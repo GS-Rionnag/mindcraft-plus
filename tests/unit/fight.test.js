@@ -69,6 +69,13 @@ test('three zombies at once', async () => {
     assert.ok(body.health > 6);
 });
 
+test('a creeper that was in view, and comes from the side while it fights another, does not get it', async () => {
+    for (const [x, z] of [[-6, 7], [-5, 5.5], [5, 5.5], [6, 7]]) {
+        const { body } = await among([at('zombie', 1, 10), at('creeper', x, z)], attack('zombie'));
+        assert.ok(body.health >= 14, `creeper from ${x} ${z}: health ${body.health}`);
+    }
+});
+
 test('too many for bare hands: it stops, gets away alive and says so', async () => {
     const { body, log, failed } = await among([at('zombie', 1, 10), at('zombie', -3, 11), at('zombie', 4, 9)], attack('zombie', 3), { items: [] });
     assert.equal(failed, true);

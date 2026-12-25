@@ -14,6 +14,8 @@ const NOTICE = 16; // blocks at which another enemy matters
 const HURT_AGAIN = 10; // states in which a second hit does nothing
 const CREEPER_OUT = 7.3; // blocks from which it goes out again
 const CREEPER_LIGHTS = 3; // blocks at which it lights
+const CREEPER_MS = 6000; // one that went out of view is still coming for so long
+const CREEPER_PACE = 2.6; // blocks a second
 const SHOOT_FROM = 6; // blocks. Nearer than this a bow is too slow
 const DRAW_STATES = 80; // of a bow that finds no free way
 const NO_WAY = 3; // journeys that led nowhere
@@ -135,9 +137,11 @@ export class Fight {
     /** Those in view or just gone out of it, with away. */
     around() {
         const now = Date.now();
-        return this.memory.entities.filter(({ living, seen_at }) => living && now - seen_at < 1200)
+        return this.memory.entities.filter(({ living, seen_at, type, dying }) => living && now - seen_at < (type === 'creeper' && !dying ? CREEPER_MS : 1200))
             .map(entity => entity.id === this.state.creature?.id ? { ...entity, ...this.state.creature } : entity)
-            .map(entity => ({ ...entity, away: flatDistance(entity, this.state), fresh: now - entity.seen_at < FRESH_MS || entity.id === this.state.creature?.id }));
+            .map(entity => ({ ...entity, away: flatDistance(entity, this.state), fresh: now - entity.seen_at < FRESH_MS || entity.id === this.state.creature?.id }))
+            // nobody sees it come, so it is taken to be as near as it can be by now
+            .map(entity => entity.type === 'creeper' && !entity.fresh ? { ...entity, away: Math.max(1, entity.away - (now - entity.seen_at) / 1000 * CREEPER_PACE) } : entity);
     }
 
     /**
@@ -205,8 +209,8 @@ export class Fight {
         this.all = all;
         const threats = this.threats = all.filter(entity => this.also(entity, entity.away) && !entity.player);
         const wanted = all.filter(entity => this.wanted(entity));
-        const cost = (entity) => entity.away - (entity.id === this.target?.id ? 1.2 : 0) - (entity.type === 'creeper' && entity.swelling ? 2 : 0) + (entity.fresh ? 0 : 3);
-        const near = threats.filter(({ away }) => away < 5);
+        const cost = (entity) => entity.away - (entity.id === this.target?.id ? 1.2 : 0) - (entity.type === 'creeper' ? entity.swelling ? 4 : 2 : 0) + (entity.fresh ? 0 : 3);
+        const near = threats.filter(({ away, type }) => away < (type === 'creeper' ? 7 : 5));
         // the one that was asked for, unless another is at one's throat
         const from = near.length ? [...near, ...wanted.filter(({ away }) => away < 5)] : wanted.length ? wanted : threats.filter(({ away }) => away < 10);
         const chosen = from.sort((a, b) => cost(a) - cost(b))[0];
@@ -228,6 +232,7 @@ export class Fight {
         if (!foe) return this._search();
         this.looked_round = 0;
         if (state.in_water) return this._inWater(foe);
+        if (!foe.fresh && foe.type === 'creeper') return this._lookFor(foe);
         const line = lineOver(this.memory, state, foe, 0.02);
         const reach = reachTo(foe, state);
         const free = foe.away - 1.2 < line.length || foe.away < reach;
@@ -257,6 +262,19 @@ export class Fight {
         if (sprint && keys.includes('forward') && !keys.includes('left') && !keys.includes('right') && state.food > 6 && !shield) keys.push('sprint');
         if (shield) keys.push('use');
         stance.hold(keys);
+        return undefined;
+    }
+
+    /** A creeper that was there a moment ago: looks where it is now, before anything else, and backs off meanwhile. */
+    _lookFor(foe) {
+        const { state, stance } = this;
+        const last = this.memory.entity(foe.id);
+        const yaw = yawTo(state, last);
+        stance.along(yaw, 15);
+        const off = { x: state.x - last.x, z: state.z - last.z };
+        stance.hold(foe.away < 5 ? step(this.memory, state, off, { last: stance.keys })?.keys ?? [] : []);
+        // it is not there any more
+        if (Math.abs(wrap(yaw - state.yaw)) < 15 && Date.now() - last.seen_at > 1200) this.memory.forgetEntity(foe.id);
         return undefined;
     }
 
@@ -307,6 +325,9 @@ export class Fight {
             return { wish: straight ? off : { x: off.x - off.z * this.side, z: off.z + off.x * this.side } };
         }
         const hits = hitsAt(foe);
+        // with a creeper about the others are let come, away from it
+        const lurks = foe.type !== 'creeper' && this.all.find(entity => entity.type === 'creeper' && entity.away < 9);
+        if (lurks && foe.away > reach) return { wish: { x: (state.x - lurks.x) / lurks.away, z: (state.z - lurks.z) / lurks.away } };
         if (foe.type === 'creeper') {
             // it lights at 3 blocks and a blow reaches a little further: in only for the blow, and out again
             if (this.since_strike < 12) return { wish: pushed(back) };

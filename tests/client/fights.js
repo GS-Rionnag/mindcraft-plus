@@ -114,7 +114,7 @@ const SCENES = {
         await summon('zombie', ...around());
         await summon('skeleton', near(-6, 6), 12);
         const one = await fight('zombie', 1, { may_flee: true });
-        return one || fight('skeleton', 1, { may_flee: true });
+        return one || await left('skeleton') && fight('skeleton', 1, { may_flee: true }); // it may have been dealt with already
     },
     async zombie_creeper() {
         await reset({});
@@ -123,12 +123,13 @@ const SCENES = {
         const one = await fight('zombie', 1, { may_flee: true });
         return one || await left('creeper') && fight('creeper', 1, { may_flee: true });
     },
-    /** With 9 of 20 health and bare hands against two: it has to run, and live. */
+    /** With 10 of 20 health that does not come back, and bare hands, against four: it has to run, and live. */
     async flee() {
-        await reset({ kit: 'fists', health: 9 });
-        await summon('zombie', -1.5, 6);
-        await summon('zombie', 2.5, 6);
-        const { status: end, message } = await run('attack', { target: { entity_type: 'zombie' }, num: 2 });
+        await reset({ kit: 'fists', health: 10 });
+        await server('gamerule natural_health_regeneration false');
+        for (const x of [-4, -1.5, 1.5, 4]) await summon('zombie', x, near(6, 8));
+        const { status: end, message } = await run('attack', { target: { entity_type: 'zombie' }, num: 4 });
+        await server('gamerule natural_health_regeneration true');
         if (end !== 'failed' || !/health was down/.test(message)) throw new Error(`${end}: ${message}`);
         if (!/got away/.test(message)) return `did not get clear: ${message}`;
         return '';
@@ -140,10 +141,14 @@ const SCENES = {
         await summon('wolf', -0.5, 4, 'Sitting:1b,Owner:[I;0,0,0,1],');
         await summon('iron_golem', -4, 6, 'NoAI:1b,');
         await summon('zombie', 3, 5, 'NoAI:1b,CustomName:"Bob",');
+        const health_of = async (kind) => Number(/data: ([\d.]+)f/.exec(await ask(`data get entity @e[type=${kind},tag=other,limit=1] Health`))?.[1] ?? 0);
+        const before = [];
+        for (const kind of ['villager', 'wolf', 'iron_golem', 'zombie']) before.push([kind, await health_of(kind)]);
+        if (before.some(([, health]) => !health)) throw new Error(`not all are there: ${before}`);
         await summon('zombie', near(-3, 3), 9);
         const result = await fight('zombie', 1);
-        for (const [kind, health] of [['villager', 20], ['wolf', 40], ['iron_golem', 100], ['zombie', 20]]) {
-            const has = Number(/data: ([\d.]+)f/.exec(await ask(`data get entity @e[type=${kind},tag=other,limit=1] Health`))?.[1] ?? 0);
+        for (const [kind, health] of before) {
+            const has = await health_of(kind);
             if (has < health) throw new Error(`the ${kind} to spare has ${has} of ${health} health`);
         }
         return result;
