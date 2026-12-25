@@ -38,7 +38,7 @@ const foundEntity = (entity) => ({ name: entity.player ?? `${entity.type} (entit
 function pick(view, target, state) {
     if (target.block_type) {
         const found = view.blocks[target.block_type];
-        return found ? foundBlock(target.block_type, nearestOf(found.nearest, middle, state)) : null;
+        return found?.nearest.length ? foundBlock(target.block_type, nearestOf(found.nearest, middle, state)) : null;
     }
     const entity = nearestOf(view.entities.filter(e => matches(e, target)), e => e, state);
     return entity ? foundEntity(entity) : null;
@@ -127,12 +127,15 @@ export async function find(ctx, target, range = 64, to_go = false) {
 /** The same with see-all, where turning around would show nothing new. */
 async function findAnywhere(ctx, target, range, to_go) {
     const { body } = ctx;
-    const view = await body.view(range, target.block_type ? [target.block_type] : []);
+    const view = await body.view(range, target.block_type ? [target.block_type] : [], to_go);
     ctx.check();
     const state = await ctx.nextState();
     const found = pick(view, target, state);
     if (!found || distance(found.point, state) > range) {
-        ctx.fail(`There is no ${describe(target)} within ${range} blocks in what is loaded around you.`);
+        const { count = 0, nearest = [] } = view.blocks[target.block_type] ?? {};
+        ctx.fail(count > nearest.length
+            ? `There is no ${describe(target)} within ${range} blocks that you can walk to: what there is of it is closed in by other blocks on all sides.`
+            : `There is no ${describe(target)} within ${range} blocks in what is loaded around you.`);
         return null;
     }
     if (!to_go) {

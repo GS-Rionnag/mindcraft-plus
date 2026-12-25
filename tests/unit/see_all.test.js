@@ -18,6 +18,8 @@ import { ToldPlaces } from '../../src/body/told_places.js';
 import { syncDir } from '../../src/mindcraft/sessions.js';
 import { FAR, NEAR, brainAgent, sleep, until, use, withOutside } from './helpers/drivers.js';
 import { MiningBody } from './helpers/mining_body.js';
+import { SeeingBody as SeeingWalker } from './helpers/seeing_body.js';
+import { SimWorld } from './helpers/sim_body.js';
 
 const home = process.cwd();
 const folder = mkdtempSync(path.join(tmpdir(), 'mindcraft-see-all-'));
@@ -105,6 +107,20 @@ test('a region is asked for in parts, and what is there already is not asked for
     link.emit('event', { event: 'vision', see_all: true, vision_id: 2 });
     await body.learnRegion([0, 50, 0], [15, 60, 15]);
     assert.equal(regions.length, 5, 'another see-all has nothing yet');
+});
+
+test('a stop does not wait for the rest of a region', async () => {
+    const link = new FakeLink();
+    let asked = 0;
+    let stopped = false;
+    link.ask = () => {
+        stopped = ++asked === 2;
+        return Promise.resolve({});
+    };
+    const body = new ClientBody(link);
+    const check = () => { if (stopped) throw new Error('stopped'); };
+    await assert.rejects(body.learnRegion([0, 60, 0], [200, 70, 200], check), /stopped/);
+    assert.equal(asked, 2);
 });
 
 test('a switch ends the task and forgets it, and is no stop', async () => {
@@ -563,6 +579,73 @@ test('ore that is closed in on all sides is left alone and reported, and the ope
         assert.match(message, /1 are closed in by other blocks/);
         assert.deepEqual(body.broken, []);
     });
+});
+
+/** Runs a task in a world of blocks, and gives {status, message, walked, states, parts}. */
+async function walkSeeing(world, task, params, { entities = [], stop_after } = {}) {
+    const body = new SeeingWalker(world);
+    body.entities = entities;
+    const runner = new TaskRunner(body, TASKS);
+    try {
+        await body.nextState();
+        const began = body.trace.length;
+        const run = runner.run(task, params, { name: 'andy' });
+        let late;
+        if (stop_after) {
+            for (let i = 0; i < stop_after; i++) await body.nextState();
+            const from = body.trace.length;
+            runner.stop('command');
+            while (body.has_control) await body.nextState();
+            late = body.trace.length - from;
+        }
+        const { status, message } = await run;
+        const trace = body.trace.slice(began);
+        return { status, message, late, parts: body.parts, states: trace.length, walked: trace.reduce((sum, { moved }) => sum + moved, 0) };
+    } finally {
+        body.stop();
+    }
+}
+/** Coal in a room under the ground, with a tunnel to the side that comes up at x, if any. */
+function cave(mouth) {
+    const world = new SimWorld();
+    world.fill(2, 57, 2, 6, 59, 6, 'air');
+    world.set(3, 56, 3, 'coal_ore');
+    if (!mouth) return world;
+    world.fill(6, 57, 3, mouth, 59, 4, 'air');
+    for (let i = 0; i < 7; i++) world.fill(mouth + i, 57 + i, 3, mouth + i, 61 + i, 4, 'air');
+    return world;
+}
+const COAL = { target: { block_type: 'coal_ore' }, closeness: 2 };
+
+test('a stop at the start of a long way gives the controls back at once', async () => {
+    const { late, parts } = await walkSeeing(new SimWorld(), 'goTo', { target: { block_loc: [60, 64, 60] } }, { stop_after: 4 });
+    assert.ok(late <= 5, `${late} states`);
+    assert.ok(parts < 5);
+});
+
+test('nobody runs about for the nearest of a type that is closed in', async () => {
+    const buried = new SimWorld();
+    buried.set(3, 57, 3, 'coal_ore');
+    const ore = await walkSeeing(buried, 'goTo', COAL);
+    assert.equal(ore.status, 'failed');
+    assert.match(ore.message, /no coal_ore within 64 blocks that you can walk to: .* closed in by other blocks/);
+    assert.match((await walkSeeing(buried, 'lookAt', COAL)).message, /coal_ore at \(3, 57, 3\)/, 'to look at it is something else');
+    assert.match((await walkSeeing(new SimWorld(), 'goTo', COAL)).message, /There is no coal_ore within 64 blocks in what is loaded/);
+    const zombie = { id: 4, type: 'zombie', x: 3.5, y: 57, z: 3.5, height: 2 };
+    for (const [params, options] of [[COAL, {}], [{ target: { entity_type: 'zombie' } }, { entities: [zombie] }]]) {
+        const { status, message, walked, states } = await walkSeeing(cave(), 'goTo', params, options);
+        assert.equal(status, 'failed');
+        assert.match(message, /no way leads there from around here/);
+        assert.ok(walked < 3 && states < 200, `${walked} blocks in ${states} states`);
+    }
+});
+
+test('a cave whose mouth is off to the side is found', async () => {
+    for (const mouth of [15, 24]) {
+        const { status, message, walked } = await walkSeeing(cave(mouth), 'goTo', COAL);
+        assert.equal(status, 'done', message);
+        assert.ok(walked < 2.8 * mouth, `${walked} blocks for a mouth ${mouth} away`);
+    }
 });
 
 test('ore under the ground is not reached by standing over it', async () => {

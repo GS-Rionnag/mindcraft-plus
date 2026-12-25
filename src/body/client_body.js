@@ -116,8 +116,9 @@ export class ClientBody extends EventEmitter {
     /**
      * Has every block between two corners [x, y, z] put into the memory, the lower corner first. Only with see-all. It asks for
      * one part after the other, and not for those it has: all of it each time cost the game frames.
+     * @param {function()} [check] - called before each part. It throws when the task was stopped, which must not wait for the rest.
      */
-    async learnRegion(from, to) {
+    async learnRegion(from, to, check = () => {}) {
         const [x1, y1, z1, x2, y2, z2] = [...from, ...to].map(n => Math.floor(n / COLUMN));
         const { world, dimension } = this.state ?? {};
         for (let x = x1; x <= x2; x++) for (let z = z1; z <= z2; z++) {
@@ -125,6 +126,7 @@ export class ClientBody extends EventEmitter {
             const keyOf = (y) => [world, dimension, x, y, z].join();
             const missing = Array.from({ length: y2 - y1 + 1 }, (_, i) => y1 + i).filter(y => !(this.regions.get(keyOf(y)) > now - LEARNED_MS));
             if (!missing.length) continue;
+            check();
             const [low, high] = [missing[0], missing.at(-1)];
             await this.link.ask('region', { from: [x, low, z].map(n => n * COLUMN), to: [x, high, z].map(n => n * COLUMN + COLUMN - 1) });
             for (let y = low; y <= high; y++) this.regions.set(keyOf(y), now);

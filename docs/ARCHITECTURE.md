@@ -254,6 +254,8 @@ screen, because the game runs commands from clicked chat and from dialogs too, a
   Loading a session never takes these refusals back. An agent can still put its knowledge in words, which nothing can stop.
 - Skills are the same in both. They ask for less than everything: `view(range, types, open)` for the nearest 24 of some types, `blocksAt`,
   and `learnRegion`, a box in the direction of a goal, for the planner. In see-all they do not turn the head to search.
+  For the nearest of a type, `travelTo` takes `BY_TYPE`: when no way is known 10 blocks to the sides it asks for 24, and then
+  gives up without walking about. A place that somebody named gets the long search.
   The mod spreads each question over ticks, at most 4 ms in each.
 
 ### Outside agents

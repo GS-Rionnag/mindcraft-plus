@@ -1,6 +1,6 @@
 import { isHidden } from './ground.js';
 import { distance, settle } from './look.js';
-import { travelTo } from './walk.js';
+import { BY_TYPE, travelTo } from './walk.js';
 import { aim, middleOf, placeText, sameBlock } from './hands.js';
 import { inScreen } from './screen.js';
 
@@ -44,12 +44,15 @@ export async function search(ctx, names, range = 32, known = []) {
 
 /** The same with see-all, where one question has all there is and the head stays as it is. */
 async function searchAll(ctx, names, range, known) {
-    const { blocks } = await ctx.body.view(range, names);
+    const { blocks } = await ctx.body.view(range, names, true);
     ctx.check();
     const state = await ctx.nextState();
     const away = ({ point }) => distance(point, { ...state, y: state.eye });
-    return names.flatMap(name => (blocks[name]?.nearest ?? []).map(at => ({ name, block: at, point: middleOf(at) })))
+    const found = names.flatMap(name => (blocks[name]?.nearest ?? []).map(at => ({ name, block: at, point: middleOf(at) })))
         .filter(place => away(place) <= range && !known.some(({ block }) => sameBlock(block, place.block))).sort((a, b) => away(a) - away(b));
+    const shut = names.filter(name => blocks[name]?.count > blocks[name]?.nearest.length);
+    if (!found.length && !known.length && shut.length) ctx.log(`What there is of ${shut.join(' and ')} around you is closed in by other blocks on all sides.`);
+    return found;
 }
 
 /** The nearest that was seen before, unless a look there shows that it is gone. */
@@ -84,7 +87,7 @@ export async function given(ctx, target, names, what) {
         ctx.check();
     }
     if (block && !names.includes(block.name)) return { problem: `The block at ${placeText(at)} is ${block.name}, not ${what}.` };
-    return { place: { name: block?.name ?? what, block: at, point: middleOf(at) } };
+    return { place: { name: block?.name ?? what, block: at, point: middleOf(at), named: true } };
 }
 
 /** Goes to a block and gets the crosshair on it. @returns {Promise<string | null>} why that did not work. */
@@ -93,15 +96,16 @@ async function reach(ctx, place) {
     const where = `the ${place.name} at ${placeText(place.block)}`;
     let state = await ctx.nextState();
     const away = () => distance(place.point, { ...state, y: state.eye });
+    const limit = place.named ? undefined : BY_TYPE; // a place that was named is worth a long search
     let problem = null;
     if (away() > NEAR) {
-        problem = await travelTo(ctx, place, 2.5);
+        problem = await travelTo(ctx, place, 2.5, limit);
         await body.hold([]);
         state = await ctx.nextState();
     }
     const isBehind = () => body.sees_all && isHidden(body.memory, state, place.block);
     if (isBehind() && !problem) {
-        problem = await travelTo(ctx, place, BESIDE);
+        problem = await travelTo(ctx, place, BESIDE, limit);
         await body.hold([]);
         state = await ctx.nextState();
     }

@@ -106,12 +106,13 @@ Any other app that can start a local (stdio) MCP server works the same way: comm
 ## See-all
 
 The bot starts in sight each time you start the game: it knows only what you could see. Type `/bot see-all` and it knows
-every block and creature your game has loaded, also behind walls and underground. `/bot sight` ends that. **Many servers
-forbid this and may ban you for it.** The server cannot see the switch itself, but it can see a player walk straight to
-hidden ore.
+every block and creature your game has loaded, also behind walls and underground. That includes players, by name, who are
+behind walls, sneaking or invisible. `/bot sight` ends it. **Many servers forbid this and may ban you for it.** The server
+cannot see the switch itself, but it can see a player walk straight to hidden ore.
 
 - Only you can switch it on, by typing the command in the game. The bot, your own agent, other players, signs and links in
-  chat cannot. What a link wrote into the chat field does not count as typed: empty the field or open the chat anew. The web page shows the mode and can switch back to sight; for see-all it only tells you what to type.
+  chat cannot. What a link wrote into the chat field does not count as typed: empty the field or open the chat anew. The web
+  page shows the mode and can switch back to sight; for see-all it only tells you what to type.
 - The label shows "SEE-ALL" in orange as long as it is on. F1 hides the label with the rest of the screen.
 - See-all has a conversation, goal and memory of its own, which begin empty. When you go back to sight they are deleted, and
   the bot goes on where it was before, with one note of which tasks it did meanwhile and no places.

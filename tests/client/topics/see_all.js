@@ -198,6 +198,10 @@ async function play() {
     console.log(`      it took ${(states.length / 20).toFixed(1)} s, the head nodded ${nod(states.map(({ pitch }) => pitch)).toFixed(0)} degrees at most; ${working.mean.toFixed(2)} ms a tick, ${working.worst.toFixed(1)} at worst`);
     const second = await wait(call, await call('collectBlocks', { type: 'diamond_ore' }));
     check('one that is closed in it leaves, and says why', /1 are closed in by other blocks/.test(second.text), second.text.replaceAll('\n', ' ').slice(0, 250));
+    const before = await status();
+    const near = await wait(call, await call('goTo', { target: { block_type: 'diamond_ore' } }));
+    const after = await status();
+    check('nor does it run about to get near it', /closed in by other blocks/.test(near.text) && Math.hypot(after.x - before.x, after.z - before.z) < 1, near.text.replaceAll('\n', ' ').slice(0, 250));
     const where = await call('lookAt', { target: { block_type: 'diamond_ore' } });
     check('an outside agent is told where the second one is', where.text.includes(`(${SECOND.join(', ')})`), first(where.text));
     await call('stop');

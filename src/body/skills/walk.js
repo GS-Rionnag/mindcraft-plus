@@ -1,10 +1,12 @@
 import { distance, find, seenAgo } from './look.js';
-import { travel } from './travel.js';
+import { NO_WAY, travel } from './travel.js';
 
 const REACH_BLOCK = 1.5; // from the middle of a solid block to that of any beside it
 const AHEAD = 24; // blocks. Those nearer are sent without asking, also with see-all
 const REGION = 48; // how far ahead to ask for what is there. The rest comes on the way
 const ASIDE = 10; // for ways around
+const FAR_ASIDE = 24; // when there is none in that, as to a cave whose mouth is off to the side
+const SEARCH_BY_TYPE = 60; // blocks walked on top of twice the way there, for a way that is known but goes far around
 const MEMORY_MS = 3000; // seen longer ago than this it may well have moved
 
 /** Task: go to something in sight, or seen before. Params: target, closeness, range. */
@@ -12,7 +14,7 @@ export async function goTo(ctx, { target, closeness = 3, range = 64 }) {
     const found = await find(ctx, target, range, true);
     if (!found) return;
     const before = await ctx.nextState();
-    const reason = await travelTo(ctx, found, closeness);
+    const reason = await travelTo(ctx, found, closeness, target.block_loc ? undefined : BY_TYPE);
     let state = await ctx.nextState();
     for (let i = 0; i < 10; i++) { // comes to a stand
         const next = await ctx.nextState();
@@ -49,24 +51,38 @@ function groundOf({ body }, { block, entity, point }) {
 }
 
 /** With see-all: has the blocks between here and a goal in the memory before a way is planned through them. */
-async function learnAhead(ctx, goal, near) {
+async function learnAhead(ctx, goal, near, aside = ASIDE) {
     const state = await ctx.nextState();
     const away = distance(goal, state);
     if (away < near) return;
     const share = Math.min(1, REGION / away);
     const ends = ['x', 'y', 'z'].map(axis => [state[axis], state[axis] + (goal[axis] - state[axis]) * share].sort((a, b) => a - b));
-    await ctx.body.learnRegion(ends.map(([low]) => Math.floor(low) - ASIDE), ends.map(([, high]) => Math.floor(high) + ASIDE));
+    const sides = [aside, ASIDE, aside]; // far up and down is seldom of use, and would double what is asked for
+    await ctx.body.learnRegion(ends.map(([low], i) => Math.floor(low) - sides[i]), ends.map(([, high], i) => Math.floor(high) + sides[i]), () => ctx.check());
     ctx.check();
 }
+
+/**
+ * As search in travelTo, for the nearest of a type and not a place somebody named. See-all knows of many that are closed in,
+ * and without this it ran about for 200 blocks before it gave one up. In sight it changes nothing.
+ */
+export const BY_TYPE = 'by type';
 
 /**
  * Goes to a target by what was seen on the way.
  * @param {{name, point, block, entity}} target - as find in look.js gives it. An entity is followed when it moves.
  * @param {number} near - how close to get, in blocks. As close as one can stand when that is less.
- * @param {number} [search] - how many blocks a way may be searched for, on top of twice the way there. For what is not worth a long search.
+ * @param {number | BY_TYPE} [search] - how many blocks a way may be searched for, on top of twice the way there. For what is not worth a long search.
  * @returns {Promise<string | null>} why it did not get there, in words, or null when it did.
  */
 export async function travelTo(ctx, target, near, search) {
+    if (search === BY_TYPE) {
+        if (!ctx.body.sees_all) return travelTo(ctx, target, near);
+        const reason = await travelTo(ctx, target, near, SEARCH_BY_TYPE);
+        if (reason !== NO_WAY) return reason;
+        await learnAhead(ctx, groundOf(ctx, target), 0, FAR_ASIDE);
+        return travelTo(ctx, target, near, SEARCH_BY_TYPE);
+    }
     // far down is not sent without asking, and without a search all of the way has to be known
     if (ctx.body.sees_all) await learnAhead(ctx, groundOf(ctx, target), search === undefined ? AHEAD : 6);
     return travel(ctx, () => {

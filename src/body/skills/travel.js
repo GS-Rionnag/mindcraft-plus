@@ -22,6 +22,8 @@ const MAX_HOVER = 40; // states in the air at one height
 const MAX_FALL = 600; // states in the air at all, which slow falling can make long
 const MAX_SEARCH = 150; // blocks walked, on top of twice the way there, without getting nearer than before, unless told otherwise
 const KNOWN_AHEAD = 48; // with see-all: as far as walk.js asks for what is there
+/** Why it gave up a target near by, by what is known around it with see-all. */
+export const NO_WAY = 'no way leads there from around here';
 const RISE_TICKS = 3.2; // a jump needs these to get a block up
 const ON_FOOT = new Set(['walk', 'step', 'drop']);
 
@@ -371,7 +373,7 @@ class Traveller {
         // with see-all what is between here and there is known, so a way that is not there would only be found far around
         if (plan.status === 'partial' && this.body.sees_all && this.search < MAX_SEARCH && distance(state, goal) < KNOWN_AHEAD) {
             this.hold([]);
-            return 'no way leads there from around here';
+            return NO_WAY;
         }
         // from the edge of a block the first move may not be free, though it is from the middle
         const own = blockOf(this._foothold());
@@ -407,7 +409,7 @@ class Traveller {
         const learned = this.memory.learned;
         if (this.body.sees_all) { // there is nothing to look for with the head
             this.rest();
-            await this.body.learnRegion(at.map(n => n - 8), at.map(n => n + 8));
+            await this.body.learnRegion(at.map(n => n - 8), at.map(n => n + 8), () => this.ctx.check());
             await this.next();
             if (!this.memory.get(...at)) this._ignore(point); // it is not loaded
             else if (this.memory.learned === learned) this.failures++;
