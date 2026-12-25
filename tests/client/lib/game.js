@@ -7,7 +7,7 @@ import process from 'node:process';
 import { createInterface } from 'node:readline';
 import { kill, sleep, start, until } from './checks.js';
 import { DRIVER_PORT, RELAY_PORT, game, mod, tempFile, token } from './places.js';
-import { showGame } from './wall.js';
+import { said, showGame } from './wall.js';
 
 export const KEY = { W: 87, T: 84, TAB: 258, ENTER: 257, ESCAPE: 256, SLASH: 47, LEFT_ALT: 342, LEFT_WINDOWS: 343 };
 export const ALT = 4;
@@ -134,6 +134,7 @@ export const tap = async (key) => { await press(key); await release(key); };
 
 /** Types a command in the game, as the owner would. */
 export async function type(text) {
+    said('owner', text);
     await tap(KEY.SLASH);
     await until('the chat screen', async () => (await status()).screen === 'ChatScreen');
     await driver('type', { text: text.substring(1) });

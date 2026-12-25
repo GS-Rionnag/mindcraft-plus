@@ -281,20 +281,20 @@ function timeText(moment) {
     return `${clock(moment.at)}, ${ago(Date.now() - moment.at)} ago`;
 }
 
-const MOUSE = ['Left button', 'Right button'];
-const KEYS = [['W'], ['A'], ['S'], ['D'], ['Shift'], ['Ctrl'], ['Space', 'wide']];
+const KEYS = [['W'], ['A'], ['S'], ['D'], ['Shift'], ['Ctrl'], ['Space', 'wide'], ['Left button', 'wide'], ['Right button', 'wide']];
 
 function drawKeys(held) {
-    const others = held.filter(key => !MOUSE.includes(key) && !KEYS.some(([name]) => name === key));
-    const rows = [...KEYS, ...others.map(name => [name])].map(([name, wide]) => [name, wide ?? '']).concat(MOUSE.map(name => [name, 'half']));
+    const others = held.filter(key => !KEYS.some(([name]) => name === key));
+    const rows = [...KEYS, ...others.map(name => [name, 'wide'])];
     const text = JSON.stringify([rows, held]);
     if (big.keys_drawn === text) return;
     big.keys_drawn = text;
-    $('keys').replaceChildren(...rows.map(([name, wide]) => make('kbd', `${wide}${held.includes(name) ? ' down' : ''}`, name)));
+    $('keys').replaceChildren(...rows.map(([name, wide]) => make('kbd', `${wide ?? ''}${held.includes(name) ? ' down' : ''}`, name)));
 }
 
 function gauge(name, value) {
-    put($(name), value === null || value === undefined ? 'not known' : `${Math.round(value * 10) / 10} of 20`);
+    $(name).parentElement.hidden = value === null || value === undefined;
+    put($(name), `${Math.round(value * 10) / 10} of 20`);
     $(`${name}_bar`).style.width = `${5 * (value ?? 0)}%`;
 }
 

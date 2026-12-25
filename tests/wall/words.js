@@ -173,7 +173,7 @@ export function momentWords(run, now = null) {
     if (does) return `The bot ${does}${moves ? `, ${moves}` : ''}`;
     if (moves && status?.bot) return `The bot is ${moves}${told ? `: ${told}` : ''}`;
     if (told) return capital(told);
-    if (run.state === 'runs') return test || log?.lines.length ? 'The game is starting' : null;
+    if (run.state === 'runs' && !test?.part) return test || log?.lines.length ? 'The game is starting' : null;
     return null;
 }
 

@@ -40,7 +40,7 @@ export function startRelay() {
             if (['aim', 'hold'].includes(op)) relay.asked.push({ after: relay.from_mod.length, message: JSON.parse(data.toString()) });
             if (op === 'say') {
                 relay.said.push(text);
-                said('bot', text);
+                said('bot', text.replace(/^\[\w+\] /, '')); // without its name
             }
             if (op === 'view') relay.views.set(id, Date.now());
             from_mod.send(data.toString());

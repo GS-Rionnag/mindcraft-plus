@@ -113,8 +113,10 @@ export class Wall {
 
     /** Whose run it is: the workspace, the agent and what it works on. */
     _whose({ by, for: for_whom, whose, root, why }) {
-        const place = this.places.find(({ path: at, agents }) => root && folder(at) === folder(root) || by && agents.some(({ id }) => id === by))
-            ?? this.places.find(({ path: at, name }) => for_whom === name || whose && whoseName(path.basename(at)) === whose);
+        // what the run says itself first. An agent may also run a copy of the code that lies in some other folder
+        const place = this.places.find(({ name }) => for_whom && whoseName(name) === whoseName(for_whom))
+            ?? this.places.find(({ agents }) => by && agents.some(({ id }) => id === by))
+            ?? this.places.find(({ path: at }) => root && folder(at) === folder(root) || whose && whoseName(path.basename(at)) === whose);
         const agent = place?.agents.find(({ id }) => id === by) ?? place?.agents.find(({ works, does }) => works && does) ?? place?.agents.find(({ does }) => does);
         const name = place?.name ?? for_whom ?? whose ?? (root ? path.basename(root) : null);
         return { whose: name && name.replaceAll(/[_-]+/g, ' '), session: by ?? agent?.id ?? null, why: why ?? agent?.does ?? null };
