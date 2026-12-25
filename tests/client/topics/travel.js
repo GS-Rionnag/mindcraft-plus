@@ -32,6 +32,11 @@ export const COURSES = {
         start: 6, to: [0, 6, 21], halt: 3, over: true,
     },
     water: { build: ['fill -14 -3 5 14 -1 15 water', 'fill -15 0 4 -15 2 16 stone', 'fill 15 0 4 15 2 16 stone', 'fill -15 0 4 -1 2 4 stone', 'fill 1 0 4 15 2 4 stone'], to: [0, 0, 20], halt: 2 },
+    // up a flight of stairs and down another. nods is for the head, which has no reason to go down on them
+    stairs: { build: [...[0, 1, 2, 3, 4].flatMap(i => [
+        `fill -16 0 ${4 + i} 16 ${i} ${4 + i} stone`, `fill -16 ${i} ${4 + i} 16 ${i} ${4 + i} oak_stairs[facing=south]`,
+        `fill -16 0 ${16 - i} 16 ${i} ${16 - i} stone`, `fill -16 ${i} ${16 - i} 16 ${i} ${16 - i} oak_stairs[facing=north]`]),
+    'fill -16 0 9 16 4 11 stone'], to: [0, 0, 20], halt: 0.5, nods: 20, wide: 3 },
     slab: { build: ['fill -6 0 -6 6 0 16 smooth_stone_slab'], start: 0.5, to: [0, 0, 14], halt: 1 },
     ladder: { build: ['fill -2 0 6 2 5 10 stone', 'fill 0 0 5 0 5 5 ladder[facing=north]'], to: [0, 6, 8], halt: 2 },
     door: { build: ['fill -20 0 7 20 3 7 stone', `setblock 0 0 7 ${oak(0, 7, 'lower')}`, `setblock 0 1 7 ${oak(0, 7, 'upper')}`], to: [0, 0, 12], halt: 1, wide: 3 },

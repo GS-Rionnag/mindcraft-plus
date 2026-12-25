@@ -283,7 +283,8 @@ class Traveller {
         const y = inside ? feet : feet - 1;
         const holds = (x, z) => [feet, feet - 1].some(at => {
             const top = this.memory.get(x, at, z)?.top;
-            return Math.abs(at + top - state.y) < 0.06 || !inside && at < feet && top >= 1;
+            // of stairs it knows only the highest point, and may be on the lower half
+            return Math.abs(at + top - state.y) < 0.06 || (inside ? at === feet && at + top > state.y : at < feet && top >= 1);
         });
         if (columns.some(([x, z]) => holds(x, z))) return null;
         const own = blockOf(state);

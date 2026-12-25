@@ -247,6 +247,27 @@ test('sets off from ground under its feet that it has not seen', async () => {
     near(await go(corner, [6, 63, 6], { start: { x: 1.2, z: 1.2 }, before: over }), [6, 63, 6]);
 });
 
+test('no look at its feet when it sets off from the lower half of stairs that it sees', async () => {
+    const world = new SimWorld();
+    for (let i = 0; i < 6; i++) {
+        world.fill(-1, 64, 4 + i, 1, 64 + i, 4 + i, 'stone');
+        world.fill(-1, 64 + i, 4 + i, 1, 64 + i, 4 + i, 'oak_stairs facing=south half=bottom');
+    }
+    world.fill(-1, 64, 10, 1, 69, 16, 'stone');
+    const lowest = ({ trace }) => Math.max(...trace.map(({ pitch }) => pitch));
+    const seen = ({ memory }) => { // it has seen the flight
+        const cells = [], types = [];
+        for (let x = -1; x <= 1; x++) for (let z = 2; z <= 11; z++) for (let y = 63; y <= 71; y++) cells.push(types.push(world.kind(x, y, z).seen) - 1, x, y, z);
+        memory.learn({ world: 'sim', dimension: 'overworld', types, cells });
+    };
+    for (const [to, yaw] of [[[0, 70, 14], 0], [[0, 64, 0], 180]]) {
+        // the lower half of the third stair
+        const result = await go(world, to, { start: { y: 66.5, z: 6.2, yaw, pitch: 20 }, before: seen });
+        near(result, to);
+        assert.ok(lowest(result) < 50, `looked down to ${lowest(result).toFixed(0)}`);
+    }
+});
+
 test('gives up with a reason when the player hangs in the air, as in creative flight', async () => {
     const hover = ({ player }) => {
         player.pos.y = 70;
