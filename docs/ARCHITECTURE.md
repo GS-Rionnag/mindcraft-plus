@@ -286,6 +286,10 @@ that is all that holds it back.
 - Where a slot is on the screen is found by asking the screen which slot is under a point, so GUI scale, window size and an
   open recipe book need no arithmetic of ours. Every click is made only while the cursor is over its slot.
 - `Motor` lets go of the mouse buttons in the tick the crosshair leaves the block they were asked for. Node would be late.
+- `Leftovers` keeps letting go after the bot lost control, until the game shows every key up: it drops a release while it loads
+  resource packs, and turns toggled keys on again when chat closes. What the owner presses is left alone.
+- `AimCurve` rests once the view is on the target, and starts again only when it is nearly off it. How far that is comes from
+  the `room` of `aim`: how far from the point still is on the thing.
 
 ## Tests
 
