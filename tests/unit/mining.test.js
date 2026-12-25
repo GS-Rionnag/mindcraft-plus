@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { TASKS } from '../../src/body/skills/index.js';
 import { bestTool, digProblem } from '../../src/body/skills/mine.js';
 import { meant } from '../../src/body/skills/names.js';
+import { pickFood } from '../../src/body/skills/use.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
 import { START, world } from './helpers/fake_body.js';
 import { MiningBody } from './helpers/mining_body.js';
@@ -180,7 +181,7 @@ test('in creative mode it says that nothing can be collected', async () => {
 });
 
 test('consume eats one from the hotbar, and says what it cannot', async () => {
-    const items = () => [{ slot: 2, name: 'bread', count: 3, food: true }, { slot: 3, name: 'stick', count: 1 }, { slot: 20, name: 'apple', count: 1, food: true }];
+    const items = () => [{ slot: 2, name: 'bread', count: 3, food: true, nutrition: 5 }, { slot: 3, name: 'stick', count: 1 }, { slot: 20, name: 'apple', count: 1, food: true }];
     await withBody({ items: items() }, async (body, runner) => {
         body.state.food = 10;
         const eat = (item_name) => runner.run('consume', { item_name });
@@ -191,6 +192,24 @@ test('consume eats one from the hotbar, and says what it cannot', async () => {
         assert.match((await eat('stick')).message, /nothing you can eat/);
         assert.match((await eat('apple')).message, /not in your hotbar/);
         assert.match((await eat('cake')).message, /You have no cake/);
+    });
+});
+
+test('"food" is real food that does no harm, and there is a plain reason when there is none', async () => {
+    const [potion, puffer, bread, apple, steak, golden] = [['potion'], ['pufferfish', 1], ['bread', 5], ['apple', 4], ['cooked_beef', 8], ['golden_apple', 4]]
+        .map(([name, nutrition], slot) => ({ slot, name, count: 1, food: true, nutrition }));
+    const all = [potion, puffer, bread, apple, steak, golden];
+    assert.equal(pickFood(all, 10).name, 'cooked_beef');
+    assert.equal(pickFood(all, 5).name, 'bread', 'nothing wasted');
+    assert.equal(pickFood([golden, apple], 10).name, 'apple');
+    assert.equal(pickFood([potion, golden], 10).name, 'golden_apple');
+    assert.match(pickFood([potion, puffer], 10).problem, /pufferfish, which can harm you/);
+    assert.match(pickFood([potion, { ...bread, slot: 20 }], 10).problem, /bread is in your inventory and not in your hotbar/);
+    assert.match(pickFood([potion], 10).problem, /no food/);
+    await withBody({ items: [potion, puffer, { ...bread, count: 2 }] }, async (body, runner) => {
+        body.state.food = 10;
+        assert.match((await runner.run('consume', { item_name: 'food' })).message, /consumed 1 bread/);
+        assert.match((await runner.run('consume', { item_name: 'pufferfish' })).message, /consumed 1 pufferfish/);
     });
 });
 

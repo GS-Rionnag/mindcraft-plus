@@ -106,7 +106,7 @@ Any other app that can start a local (stdio) MCP server works the same way: comm
 | | |
 | --- | --- |
 | `/bot collect 10 wood` | Digs what it sees with the best tool in the hotbar, and picks up the drops. "wood", "stone", "dirt", "grass" and "coal" work as well as exact names. It counts what arrived in the inventory |
-| `/bot eat something` | Eats or drinks one thing from the hotbar |
+| `/bot eat something` | Eats one food from the hotbar that does no harm: no rotten flesh, raw chicken or pufferfish unless you name it |
 | `/bot put down a torch` | Places one block on the ground in front of it |
 
 It uses only what is in the hotbar. It does not dig what it stands on, blocks with lava or water against them, or what would

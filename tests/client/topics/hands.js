@@ -41,6 +41,13 @@ const collected = async (type, num, item) => {
 };
 const attacking = () => until('digging', async () => (await status()).down.includes('key.attack'), 20);
 
+/** In peaceful one gets saturated, and that has to go first. How long it takes depends on how long the world has run. */
+async function getHungry() {
+    const food = () => relay.from_mod.findLast(({ message }) => message.event === 'state').message.food;
+    await until('hunger', () => food() <= 14, 20);
+    await server('effect clear @a');
+}
+
 /** What each builds, and what it does: null when it went well, else what went wrong. */
 const SCENES = {
     grass: [[], () => collected('grass', 3, 'dirt')],
@@ -57,14 +64,18 @@ const SCENES = {
         return !done && text.includes('lava is right') ? null : flat(text);
     }],
     eat: [['give @a stone 1', 'give @a bread 3', 'difficulty easy', 'effect give @a hunger 30 255 true'], async () => {
-        // in peaceful one gets saturated, and that has to go first. How long it takes depends on how long the world has run
-        const food = () => relay.from_mod.findLast(({ message }) => message.event === 'state').message.food;
-        await until('hunger', () => food() <= 14, 20);
-        await server('effect clear @a');
+        await getHungry();
         const { done, text } = await task('consume', { item_name: 'bread' });
         await server('difficulty peaceful');
         const [, before, after] = text.match(/from (\d+) to (\d+)/) ?? [];
         return done && await has('bread') === 2 && Number(after) > Number(before) ? null : flat(text);
+    }],
+    'eat what does no harm': [['give @a potion 1', 'give @a pufferfish 1', 'give @a bread 2', 'difficulty easy', 'effect give @a hunger 30 255 true'], async () => {
+        await getHungry();
+        const { done, text } = await task('consume', { item_name: 'food' });
+        await server('difficulty peaceful');
+        const alone = await has('bread') === 1 && await has('pufferfish') === 1 && await has('potion') === 1;
+        return done && alone ? null : flat(text);
     }],
     place: [['give @a stick 1', 'give @a cobblestone 5'], async () => {
         const { done, text } = await task('placeHere', { type: 'cobblestone' });

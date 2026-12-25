@@ -55,7 +55,7 @@ export const TASKS = {
     consume: {
         run: consume,
         description: 'Eat or drink one of an item in your hotbar.',
-        params: { item_name: { type: 'string', description: 'The item, such as "bread", or "food" for whatever there is.' } },
+        params: { item_name: { type: 'string', description: 'The item, such as "bread", or "food" for some that does no harm.' } },
         optional: [],
     },
     placeHere: {

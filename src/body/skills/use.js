@@ -30,13 +30,39 @@ const countOf = async (ctx, name) => {
     return items.filter(item => item.name === name).reduce((sum, { count }) => sum + count, 0);
 };
 
+// They poison, make hungry, send one somewhere, or nobody can tell what they do
+const HARMS = new Set(['rotten_flesh', 'spider_eye', 'poisonous_potato', 'pufferfish', 'chicken', 'suspicious_stew', 'chorus_fruit']);
+const PRECIOUS = new Set(['golden_apple', 'enchanted_golden_apple', 'golden_carrot']);
+
+/** What to eat when no food is named: {name}, or {problem}. hunger is how much of the bar is empty. */
+export function pickFood(items, hunger) {
+    const foods = items.filter(({ nutrition }) => nutrition > 0);
+    const good = foods.filter(({ name }) => !HARMS.has(name));
+    const at_hand = good.filter(({ slot }) => slot < HOTBAR);
+    if (at_hand.length) {
+        // as much as fits, and nothing precious while there is something else
+        const wasted = ({ nutrition }) => Math.max(0, nutrition - hunger);
+        const rank = (a, b) => PRECIOUS.has(a.name) - PRECIOUS.has(b.name) || wasted(a) - wasted(b) || b.nutrition - a.nutrition || a.slot - b.slot;
+        return { name: at_hand.toSorted(rank)[0].name };
+    }
+    if (good.length) return { problem: `The ${good[0].name} is in your inventory and not in your hotbar, so you cannot take it in hand yet.` };
+    if (foods.length) return { problem: `All you have to eat is ${[...new Set(foods.map(({ name }) => name))].join(' and ')}, which can harm you. Name it if you want to eat it all the same.` };
+    return { problem: 'You have no food.' };
+}
+
 /** Task: eat or drink something from the hotbar. Params: item_name. */
 export async function consume(ctx, { item_name }) {
     const { body } = ctx;
     const any = ['food', 'something', 'anything'].includes(plain(item_name));
-    if (any) item_name = (await body.inventory()).items.find(item => item.food && item.slot < HOTBAR)?.name ?? item_name;
+    if (any) {
+        const { food } = await ctx.nextState();
+        const picked = pickFood((await body.inventory()).items, 20 - food);
+        ctx.check();
+        if (picked.problem) return ctx.fail(picked.problem);
+        item_name = picked.name;
+    }
     const { item, problem } = await inHotbar(ctx, item_name, ({ food }) => food, 'eat or drink');
-    if (problem) return ctx.fail(any ? 'You have nothing to eat in your hotbar.' : problem);
+    if (problem) return ctx.fail(problem);
     await selectSlot(ctx, item.slot);
 
     // the same button opens a chest or feeds an animal, so look at nothing of the kind
