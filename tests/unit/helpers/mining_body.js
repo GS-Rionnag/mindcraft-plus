@@ -28,7 +28,17 @@ export class MiningBody extends FakeBody {
 
     at([x, y, z]) { return this.world(x, y, z)?.name; }
     aimAt(point) { this.point = [point.x, point.y, point.z]; return super.aimAt(point); }
-    aimAlong(yaw) { this.point = null; return super.aimAlong(yaw); }
+    aimAlong(yaw, pitch) {
+        const { x, eye, z } = this.state;
+        const [turn, tilt] = [yaw * Math.PI / 180, pitch * Math.PI / 180];
+        const way = [-Math.sin(turn) * Math.cos(tilt), -Math.sin(tilt), Math.cos(turn) * Math.cos(tilt)];
+        this.point = null;
+        for (let d = 0.1; d < 4.5 && !this.point; d += 0.05) {
+            const point = [x, eye, z].map((v, i) => v + way[i] * d);
+            if (this.at(point.map(Math.floor)) !== 'air') this.point = point;
+        }
+        return super.aimAlong(yaw);
+    }
     inventory() { return Promise.resolve({ items: this.items.map(item => ({ ...item })), selected: this.selected }); }
     select(slot) { return this._act('select', () => { this.selected = slot; }); }
     hold(keys, on) { return this._act('hold', () => { this.keys = keys; this.only = on; }); }
@@ -74,7 +84,8 @@ export class MiningBody extends FakeBody {
         const at = this.point?.map((n, i) => Math.floor(i === 1 ? n - 0.01 : n));
         const name = at && this.at(at);
         state.target = this.blocker ?? (name && name !== 'air' ? { block: at, name } : null);
-        const buttons = !this.only || same(state.target?.block, this.only);
+        const only = this.only && (Array.isArray(this.only[0]) ? this.only : [this.only]);
+        const buttons = !only || only.some(place => same(state.target?.block, place));
         if (this.has_control && buttons && state.target?.block && this.keys.includes('attack')) {
             this.hits.push(at.join());
             if (++this.progress >= 4 && !this.stubborn) this._break(at, name);
