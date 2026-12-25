@@ -1,6 +1,7 @@
 // Walks 100 blocks over natural terrain in a real client, from place to place it has never seen, and says how it went.
 //
 // Usage: node tests/client/terrain.js [walks] [seed]        5 walks if not given. One takes about half a minute.
+//   TERRAIN_WATCH=1   cows stand beside the way, and it is to look at one in passing
 
 import { rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -62,7 +63,23 @@ async function main() {
         if (!start) continue;
         i++;
         const to = [goal.x, goal.y + 0.01, goal.z].map(Math.floor);
-        const { answer, states, from } = await goThere(app, { block_loc: to }, 90, 3);
+        const watch = !!process.env.TERRAIN_WATCH;
+        if (watch) {
+            await server('kill @e[type=cow]');
+            const aside = [-Math.sin(angle) * 4, Math.cos(angle) * 4];
+            for (const part of [0.15, 0.3, 0.45, 0.6, 0.75, 0.9]) {
+                const [cx, cz] = [start.x + (goal.x - start.x) * part, start.z + (goal.z - start.z) * part].map((v, axis) => Math.round(v + aside[axis] * (part * 100 % 2 ? 1 : -1)));
+                await server(`summon cow ${cx} 200 ${cz} {NoAI:1b,Silent:1b,Tags:["beside"]}`);
+                await server(`spreadplayers ${cx} ${cz} 0 2 false @e[tag=beside]`);
+                await server('tag @e[tag=beside] remove beside');
+            }
+            await sleep(300);
+        }
+        const { answer, states, from } = await goThere(app, { block_loc: to }, 90, 3, watch ? { watch: { entity_type: 'cow' } } : {});
+        if (watch) {
+            const looks = relay.asked.filter(({ after, message }) => after >= from && message.op === 'aim' && message.x !== undefined).length;
+            console.log(`      look ${i}: ${looks ? 'begun' : 'none'}. ${answer.text.split('\n').filter(line => /look/.test(line)).join(' ')}`);
+        }
         const now = await status();
         const how = movement(states);
         const there = Math.hypot(now.x - goal.x, now.z - goal.z) < 4.5;
