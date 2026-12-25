@@ -161,3 +161,24 @@ test('it looks for more from in front of the hole that an ore left, and does not
     assert.match(message, /1 iron_ore arrived/);
     assert.ok(body.trace.every(({ z }) => z < 4), 'it went behind the wall');
 });
+
+test('a tunnel that was filled up again since is dug to its end, though the way round the corner is remembered as empty', async () => {
+    const world = new SimWorld();
+    const body = new SimMiner(world, {}, () => 0.4);
+    const runner = new TaskRunner(body, TASKS);
+    const results = [];
+    try {
+        for (let i = 0; i < 3; i++) {
+            rock(world);
+            world.fill(0, 64, 3, 0, 65, 8, 'coal_ore');
+            world.fill(1, 64, 8, 5, 65, 8, 'coal_ore');
+            Object.assign(body.player.pos, { x: 0.5, y: 64, z: 0.5 });
+            Object.assign(body, { yaw: 0, pitch: 10, aim: null, lying: [] });
+            await body.nextState();
+            results.push(await runner.run('collectBlocks', { type: 'coal_ore', num: 22 }));
+        }
+    } finally {
+        body.stop();
+    }
+    assert.deepEqual(results.map(({ status }) => status), ['done', 'done', 'done'], results.at(-1).message);
+});

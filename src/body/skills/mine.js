@@ -264,6 +264,7 @@ class Collecting {
     constructor(ctx, type, num) {
         this.ctx = ctx;
         this.num = num;
+        this.began = Date.now();
         this.wanted = meant(type);
         this.known = new Map(); // where wanted blocks were seen: {at, name} by key
         this.gone = new Map(); // when one that was remembered turned out to be gone, by key
@@ -460,7 +461,12 @@ class Collecting {
         if (!last || isLog(last.name) || this.peeked.has(key(last.at))) return;
         this.peeked.add(key(last.at));
         const [x, y, z] = last.at;
-        const hidden = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]].map(([dx, dy, dz]) => [x + dx, y + dy, z + dz]).find(at => !ctx.body.memory.get(...at));
+        // what was empty before this began may have been filled up since. Solid blocks seldom change
+        const unknown = (at) => {
+            const block = ctx.body.memory.get(...at);
+            return !block || block.top === undefined && block.seen_at < this.began;
+        };
+        const hidden = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]].map(([dx, dy, dz]) => [x + dx, y + dy, z + dz]).find(unknown);
         const { height, unseen } = this.landing({ x, y, z });
         if (!hidden) return;
         // the hole of one in a wall is no place to stand, and the floor of one dug from afar may not have been seen: from beside it then
@@ -470,8 +476,28 @@ class Collecting {
         if (unseen && !beside) return;
         await this.goFor(beside ?? { x: x + 0.5, y: level ?? height, z: z + 0.5 }, level === null ? 1 : BESIDE, Infinity);
         this.recallNear(await ctx.nextState());
-        if (ctx.body.memory.get(...hidden)) return;
+        if (!unknown(hidden)) return;
         await aim(ctx, wholeOf(hidden));
+        this.recallNear(await ctx.nextState());
+    }
+
+    /** One that is within reach but behind something from here, such as round the corner of a tunnel: goes to where it is open. */
+    async stepBeside() {
+        const { ctx } = this;
+        const state = ctx.body.state;
+        const hidden = [...this.hidden.keys()].filter(at => !this.peeked.has(`beside ${at}`) && !isLog(this.known.get(at)?.name ?? 'log'))
+            .map(at => ({ at, beside: this.besides(at.split(',').map(Number), state) })).filter(({ beside }) => beside)
+            .sort((a, b) => flatDistance(a.beside, state) - flatDistance(b.beside, state))[0];
+        if (!hidden) return;
+        this.peeked.add(`beside ${hidden.at}`);
+        if (flatDistance(hidden.beside, state) < 0.5) return;
+        await this.goFor(hidden.beside, 0.5, Infinity);
+        // others beside it were hidden by the same
+        for (const at of [...this.hidden.keys()]) {
+            if (distance(middleOf(at.split(',').map(Number)), hidden.beside) > REACH) continue;
+            this.hidden.delete(at);
+            this.skipped.delete(at);
+        }
         this.recallNear(await ctx.nextState());
     }
 
@@ -507,6 +533,7 @@ class Collecting {
         if (this.best(state)) return this.best(state);
         await this.lookUpTrunk();
         await this.lookRound();
+        await this.stepBeside();
         state = await ctx.nextState();
         if (this.best(state)) return this.best(state);
         for (const name of memory.names.filter(this.wanted)) this.remember(memory.nearest(name, state, RANGE));
