@@ -105,7 +105,7 @@ async function build(commands) {
     for (const line of ['fill -20 -60 -20 20 -48 20 air', 'fill -20 -61 -20 20 -61 20 grass_block', 'fill -20 -63 -20 20 -62 20 dirt',
         'kill @e[type=!player]', 'clear @a', ...commands]) await server(line);
     await home();
-    await sleep(500);
+    await sleep(1300); // who was killed for this is still to be seen for a second
 }
 
 export async function run() {
