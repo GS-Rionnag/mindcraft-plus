@@ -41,3 +41,27 @@ export function drawVersion(box, version) {
     ];
     box.replaceChildren(...lines.filter(line => line));
 }
+
+/** What the browser says when there is no server, in words that help. */
+export const LOST = 'The page cannot reach its server. Your words are still here: try again in a moment, or start it with: npm run wall';
+
+// Words that were begun, by what they were written to. They stay until they are sent or deleted by hand, also when the page is closed.
+const only_here = new Map(); // when the browser stores nothing, or has no room for them
+
+export function begun(key) {
+    if (only_here.has(key)) return only_here.get(key);
+    try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
+}
+export function setBegun(key, words) {
+    only_here.delete(key);
+    try {
+        if (words) localStorage.setItem(key, JSON.stringify(words));
+        else localStorage.removeItem(key);
+    } catch { if (words) only_here.set(key, words); }
+}
+/** All that were begun under names that start like this: [[key, words]]. */
+export function allBegun(start) {
+    let keys = [];
+    try { keys = Object.keys(localStorage); } catch { /* none */ }
+    return [...new Set([...keys, ...only_here.keys()])].filter(key => key.startsWith(start)).map(key => [key, begun(key)]).filter(([, words]) => words);
+}

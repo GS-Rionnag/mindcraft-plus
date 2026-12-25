@@ -1,7 +1,7 @@
 // The page: a tile for each test that runs, and one of them big. The server says what is, and sends pictures only of what
 // this page says it shows.
 
-import { $, drawVersion, make, put } from '/make.js';
+import { $, LOST, allBegun, begun, drawVersion, make, put, setBegun } from '/make.js';
 
 const runs = new Map(); // key: what the server says of it
 let keys = [];
@@ -225,17 +225,41 @@ function drawBelow() {
 
 const STATES = { kept: 'Kept, and not sent yet', sending: 'Being sent', sent: 'Sent to mindcraft+. No answer yet', failed: 'Not sent' };
 
+const plain = (text, does) => {
+    const made = make('button', 'act', text);
+    made.type = 'button';
+    made.addEventListener('click', does);
+    return made;
+};
+
+/** What was begun to other tests than the one that is open, also when they are gone from the page. */
+function begunRows() {
+    return allBegun('live-').filter(([key, { text }]) => key !== `live-${big.key}` && text?.trim()).map(([key, { text, about, at, typed_at, note }]) => {
+        const test = key.slice(5);
+        const state = make('p', '', `${about ?? ''}. You began this and did not send it`);
+        const row = make('div', '', make('b', '', text), state, runs.has(test) ? plain('Go on writing', () => { location.hash = encodeURIComponent(test); }) : null, ' ', plain('Send', async ({ target }) => {
+            target.disabled = true;
+            try {
+                await say({ key: test, at: typed_at ?? at, text, about, id: note });
+                setBegun(key, null);
+                drawNotes();
+            } catch (error) {
+                put(state, wrongWords(error));
+                target.disabled = false;
+            }
+        }), ' ', plain('Delete', () => { setBegun(key, null); drawNotes(); }));
+        return make('li', '', row);
+    });
+}
+
 function drawNotes() {
-    $('said').replaceChildren(...notes.map(note => {
+    const rows = begunRows();
+    $('said').replaceChildren(...rows, ...notes.map(note => {
         const words = make('div', '', make('b', '', note.text || 'This looks wrong'), make('p', '', `${note.test.about}${note.test.part ? `. ${partText(note.test.part)}` : ''}. ${new Date(note.at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}`));
         if (note.answers.length) for (const { text } of note.answers) words.append(make('blockquote', '', text));
         else words.append(make('p', note.state === 'failed' ? 'bad' : '', `${STATES[note.state]}${note.problem ? `: ${note.problem}` : ''}`));
-        if (['kept', 'failed'].includes(note.state)) {
-            const send = make('button', 'act', 'Send');
-            send.type = 'button';
-            send.addEventListener('click', () => { say({ id: note.id }).catch(() => {}); });
-            words.append(send);
-        }
+        // those to a film are sent from there, where they can still be changed
+        if (['kept', 'failed'].includes(note.state) && !note.film) words.append(plain('Send', () => { say({ id: note.id }).catch(error => put($('trouble'), wrongWords(error))); }));
         const picture = note.picture ? make('img') : null;
         if (picture) {
             picture.src = `/kept/${encodeURIComponent(note.id)}`;
@@ -244,7 +268,7 @@ function drawNotes() {
         }
         return make('li', '', picture, words);
     }));
-    if (!notes.length) $('said').append(make('li', 'empty', 'Open a test and tell what looks wrong. The answers come here.'));
+    if (!notes.length && !rows.length) $('said').append(make('li', 'empty', 'Open a test and tell what looks wrong. The answers come here.'));
 }
 
 /** What goes with the time. */
@@ -275,11 +299,14 @@ function openBig(key) {
     if (!key) {
         big.key = null;
         if ($('big').open) $('big').close();
+        drawNotes();
         return look();
     }
-    Object.assign(big, { key, moments: [], at: null, more: null, note: null, typed_at: null, strip: '' });
-    $('note_text').value = '';
-    put($('note_state'), '');
+    const words = begun(`live-${key}`);
+    Object.assign(big, { key, moments: [], at: null, more: null, note: words?.note ?? null, typed_at: words?.typed_at ?? null, strip: '' });
+    $('note_text').value = words?.text ?? '';
+    put($('note_state'), words?.text ? 'You began this and did not send it.' : '');
+    drawNotes();
     $('strip').replaceChildren();
     if (!$('big').open) $('big').showModal();
     $('big').scrollTop = 0;
@@ -403,9 +430,23 @@ $('time').addEventListener('input', () => {
 });
 $('live').addEventListener('click', () => goTo(null));
 $('big_close').addEventListener('click', () => { location.hash = ''; });
+// Esc leaves the text first, as on the page with films
+$('big').addEventListener('cancel', event => {
+    if (document.activeElement !== $('note_text')) return;
+    event.preventDefault();
+    $('note_text').blur();
+});
 $('big').addEventListener('close', () => { if (big.key) location.hash = ''; });
 
 // ---- feedback ----
+
+const wrongWords = (error) => error instanceof TypeError ? LOST : error.message;
+
+/** Every word goes to the browser's storage as it is written: Esc, Close and a reload must not cost one. */
+function remember() {
+    const text = $('note_text').value;
+    setBegun(`live-${big.key}`, text.trim() ? { text, note: big.note, typed_at: big.typed_at, about: runs.get(big.key)?.about ?? null, at: Date.now() } : null);
+}
 
 async function say(what) {
     const answer = await fetch('/feedback', { method: 'POST', body: JSON.stringify(what) });
@@ -427,12 +468,14 @@ $('wrong').addEventListener('click', async () => {
     $('wrong').disabled = true;
     try {
         const { id } = await say({ key, at, text: $('note_text').value, send: false });
+        const words = begun(`live-${key}`);
+        if (words) setBegun(`live-${key}`, { ...words, note: id });
         if (big.key !== key) return;
         big.note = id;
         put($('note_state'), `The moment of ${clock(at)} is kept. Say what is wrong, or send it as it is.`);
         $('note_text').focus();
     } catch (error) {
-        put($('note_state'), `It could not be kept: ${error.message}`);
+        if (big.key === key) put($('note_state'), `It could not be kept: ${wrongWords(error)}`);
     } finally {
         $('wrong').disabled = false;
     }
@@ -442,21 +485,30 @@ $('wrong').addEventListener('click', async () => {
 $('note_text').addEventListener('input', () => {
     if (!$('note_text').value) big.typed_at = null;
     else big.typed_at ??= seenAt();
+    remember();
 });
 
 $('note').addEventListener('submit', async event => {
     event.preventDefault();
-    const text = $('note_text').value.trim();
+    const { key } = big;
+    const written = $('note_text').value;
+    const text = written.trim();
     if (!text && !big.note) return put($('note_state'), 'Write something first, or press "This looks wrong".');
     $('send').disabled = true;
     put($('note_state'), 'Being sent');
     try {
-        const { state, problem } = await say(big.note ? { id: big.note, text } : { key: big.key, at: big.typed_at ?? seenAt(), text });
+        const { state, problem } = await say({ key, at: big.typed_at ?? seenAt(), text, id: big.note, about: runs.get(key)?.about });
+        // meanwhile the owner may write on, or to another test. Only what was sent goes
+        const words = begun(`live-${key}`);
+        if (words) setBegun(`live-${key}`, words.text === written ? null : { ...words, note: null });
+        if (big.key !== key) return drawNotes();
         put($('note_state'), state === 'sent' ? 'Sent to mindcraft+. The answer comes under "What you said".' : `It is kept, but was not sent: ${problem}. You can send it again under "What you said".`);
+        big.note = null;
+        if ($('note_text').value !== written) return;
         $('note_text').value = '';
-        Object.assign(big, { note: null, typed_at: null });
+        big.typed_at = null;
     } catch (error) {
-        put($('note_state'), `It could not be sent: ${error.message}`);
+        if (big.key === key) put($('note_state'), `It could not be sent: ${wrongWords(error)}`);
     } finally {
         $('send').disabled = false;
     }

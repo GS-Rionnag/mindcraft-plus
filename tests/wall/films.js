@@ -3,7 +3,7 @@
 
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
-import { closeSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, copyFileSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
@@ -15,6 +15,8 @@ const notes_folder = process.env.TEST_WALL_NOTES || path.join(process.env.LOCALA
 const DEEP = 2; // folders below a named one
 const MOST = { text: 20000, lines: 300, points: 5000, pictures: 40 };
 const PART = 64 * 1024;
+const MOST_COPY = 300 * 1024 * 1024;
+const LEAST_FREE = 2 * 1024 ** 3; // of the disk, after a copy
 
 const wrong = (what) => new Error(`This note cannot be kept: ${what}`);
 
@@ -66,12 +68,19 @@ function besides(film) {
     } catch { return {}; }
 }
 
+/** Writes a file so that a crash leaves the old one. */
+export function writeWhole(file, value) {
+    writeFileSync(`${file}.new`, JSON.stringify(value, null, 1));
+    renameSync(`${file}.new`, file);
+}
+
 export class Films {
     constructor({ from = places(), dir = notes_folder } = {}) {
         this.from = from;
         this.dir = dir;
         this.known = new Map(); // file: {size, at, film}
         this.films = new Map(); // id: film
+        this.past = new Map(); // id: a film that was here since the page was started, and is not any more
         this.dropped = null; // {id, note}, the last one that was deleted, which can be put back
     }
 
@@ -92,8 +101,12 @@ export class Films {
             for (const { file, size, at } of this._files(place)) {
                 let known = this.known.get(file);
                 if (known?.size !== size || known.at !== at) {
-                    const about = size ? frames(file) : null;
-                    known = { size, at, film: about && { id: nameOf(file, size), file, size, at, name: path.basename(file).replace(/\.\w+$/, '').replaceAll(/[_-]+/g, ' '), ...about } };
+                    let about = null, id = null;
+                    try {
+                        about = size ? frames(file) : null;
+                        id = about && nameOf(file, size);
+                    } catch { continue; } // someone holds it, or it is damaged. The others are shown, and this one is tried again
+                    known = { size, at, film: about && { id, file, size, at, name: path.basename(file).replace(/\.\w+$/, '').replaceAll(/[_-]+/g, ' '), ...about } };
                     this.known.set(file, known);
                 }
                 if (!known.film) continue;
@@ -104,30 +117,106 @@ export class Films {
                 found.set(film.id, { ...copy?.at <= at ? copy : film, older, commit, about });
             }
         }
+        this._addKept(found);
         const all = [...found.values()].sort((a, b) => !!a.older - !!b.older || b.at - a.at);
         for (const film of all) {
             if (!film.older) continue;
             const newer = all.find(({ file }) => file === film.older.file) ?? all.find(({ file }) => film.older.file && path.basename(file) === path.basename(film.older.file));
             film.older = { newer: newer && newer !== film ? { id: newer.id, name: newer.name } : null };
         }
+        for (const film of this.films.values()) if (!found.has(film.id)) this.past.set(film.id, { ...film, gone: true });
         this.films = new Map(all.map(film => [film.id, film]));
-        return all.map(({ id, name, at, end, times, older }) => ({ id, name, at, seconds: end, frames: times.length, notes: this.notes(id).length, older: !!older }));
+        return all.map(({ id, name, at, end, times, older }) => ({ id, name, at, seconds: end, frames: times.length, notes: this._count(id), older: !!older }));
     }
 
     get(id) {
-        if (!this.films.has(id)) this.list();
-        return this.films.get(id) ?? null;
+        if (!this._isThere(this.films.get(id))) this.list();
+        return this.films.get(id) ?? this.past.get(id) ?? null;
     }
 
+    /** Whether the file is still this film. Films are made again under the same name. */
+    _isThere(film) {
+        try {
+            const { size, mtimeMs } = statSync(film.file);
+            return size === film.size && (film.kept || this.known.get(film.file)?.at === mtimeMs);
+        } catch { return false; }
+    }
+
+    // ---- films with notes are kept, since the file they were written to may hold another film tomorrow ----
+
+    /** What is known of a film that has notes, with file being our copy of it if there is one. */
+    _kept(id) {
+        try {
+            const film = JSON.parse(readFileSync(path.join(this.dir, id, 'film.json'), 'utf8'));
+            const copy = film.copy && path.join(this.dir, id, film.copy);
+            return copy && existsSync(copy) ? { ...film, file: copy, was_at: film.file, kept: true } : { ...film, was_at: film.file, gone: true };
+        } catch { return null; }
+    }
+
+    /** Where a film lies that does not change any more, for the agent that gets the notes. */
+    lastingFile(film) {
+        const kept = this._kept(film.id);
+        return kept?.kept ? kept.file : film.file;
+    }
+
+    _keepFilm({ gone = false, older: _, kept: __, was_at = null, ...film }) {
+        const dir = path.join(this.dir, film.id);
+        mkdirSync(dir, { recursive: true });
+        const name = path.basename(film.file), half = path.join(dir, `${name}.new`);
+        let copy = null;
+        try {
+            const { bavail, bsize } = statfsSync(dir);
+            if (!gone && film.size <= MOST_COPY && bavail * bsize - film.size > LEAST_FREE) {
+                copyFileSync(film.file, half);
+                // it may have been made again in this very moment
+                if (nameOf(half, statSync(half).size) === film.id) {
+                    renameSync(half, path.join(dir, name));
+                    copy = name;
+                }
+            }
+        } catch { /* the notes are worth more than the film */ }
+        rmSync(half, { force: true });
+        writeWhole(path.join(dir, 'film.json'), { ...film, file: was_at ?? film.file, copy });
+    }
+
+    /** Adds the films that have notes and whose file is gone or holds another film by now. */
+    _addKept(found) {
+        let ids = [];
+        try { ids = readdirSync(this.dir); } catch { return; }
+        for (const id of ids) {
+            if (!this._count(id)) continue;
+            try {
+                if (found.has(id)) {
+                    if (!existsSync(path.join(this.dir, id, 'film.json'))) this._keepFilm(found.get(id));
+                    continue;
+                }
+                const film = this._kept(id);
+                if (film) found.set(id, { ...film, older: { file: film.was_at } });
+            } catch { /* it is shown the next time */ }
+        }
+    }
+
+    _count(id) { try { return this.notes(id).length; } catch { return 0; } }
+
     notes(id) {
-        try { return JSON.parse(readFileSync(path.join(this.dir, id, 'notes.json'), 'utf8')); } catch { return []; }
+        const file = path.join(this.dir, id, 'notes.json');
+        let text;
+        try {
+            text = readFileSync(file, 'utf8');
+        } catch (error) {
+            if (['ENOENT', 'ENOTDIR'].includes(error.code)) return [];
+            throw error; // or the next note would be written over all others
+        }
+        try { return JSON.parse(text); } catch {
+            renameSync(file, `${file}.damaged-${Date.now()}`);
+            return [];
+        }
     }
 
     _write(id, notes) {
         const file = path.join(this.dir, id, 'notes.json');
         mkdirSync(path.dirname(file), { recursive: true });
-        writeFileSync(`${file}.new`, JSON.stringify(notes, null, 1));
-        renameSync(`${file}.new`, file); // so that a crash leaves the old notes
+        writeWhole(file, notes);
         return notes;
     }
 
@@ -138,6 +227,7 @@ export class Films {
      */
     keep(film, { id = null, ...given }, pictures = {}) {
         const checked = checkedNote(film, given);
+        // the words first: a copy of the film may fail
         const notes = this.notes(film.id);
         const before = notes.find(note => note.id === id);
         if (id && !before) throw wrong('it is gone');
@@ -145,6 +235,7 @@ export class Films {
         mkdirSync(path.join(this.dir, film.id), { recursive: true });
         for (const { frame, body } of drawnPictures(note, pictures)) writeFileSync(this.picture(film.id, note.id, frame), body);
         this._write(film.id, [...notes.filter(other => other !== before), note].sort((a, b) => a.from - b.from || a.to - b.to));
+        if (!this._kept(film.id)) this._keepFilm(film);
         return note;
     }
 

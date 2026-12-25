@@ -11,11 +11,13 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { createInterface } from 'node:readline';
+import { setImmediate } from 'node:timers';
 import { fileURLToPath } from 'node:url';
 
 const ENDED_KEPT = 60;
 const MOST_LOG = 2 * 1024 * 1024;
 const KEPT_CHECKS = 200;
+const YOUNGER_MS = 3000;
 const SHOT_MAX_AGE = 15 * 60 * 1000;
 
 const names = (dir) => { try { return readdirSync(dir); } catch { return []; } };
@@ -26,6 +28,15 @@ export function ownCommit(folder) {
     try {
         const git = readFileSync(path.join(folder, '.git'), 'utf8').match(/^gitdir: (.+)/)[1].trim();
         return readFileSync(path.join(path.resolve(folder, git), 'HEAD'), 'utf8').match(/^[0-9a-f]{40}/)?.[0] ?? null;
+    } catch { return null; }
+}
+
+/** When a process began, where that can be read at once. null on Windows, where source.mjs asks once for many. */
+function beganAt(pid) {
+    try {
+        // the name may hold spaces and brackets. After it, the 20th word is the start, in hundredths of a second since the computer started
+        const ticks = Number(readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ').at(-1).split(' ')[19]);
+        return Date.now() - Number(readFileSync('/proc/uptime', 'utf8').split(' ')[0]) * 1000 + ticks * 10;
     } catch { return null; }
 }
 
@@ -114,6 +125,8 @@ export class Source {
         this.told = new Map(); // id: what scan() gave last, as text
         this.shots = new Map(); // folder: {file, at}
         this.commits = new Map(); // folder: the commit it was made for, which is still known when the folder is gone
+        this.gone = new Set(); // names of runs whose process has ended. Its number may belong to another one by now
+        this.asked = new Set(); // names of runs whose process was looked at
         this.current = new Map(); // id: run
         this.root_of = () => null; // the folder of a workspace by its name, for runs the queue wrote no record of
         this.agent = new http.Agent({ keepAlive: true, maxSockets: 4 });
@@ -203,6 +216,43 @@ export class Source {
         return { waiting, running, ran };
     }
 
+    /**
+     * Whether the process of a run is still there. A number is given out again soon, so its process must not be younger than the run.
+     * @param {string} id - the run
+     * @param {number} since - when it wrote itself down, which its process did itself
+     */
+    _isOn(id, pid, since) {
+        if (this.gone.has(id)) return false;
+        const began = alive(pid) ? beganAt(pid) : null;
+        if (!alive(pid) || began && since && began > since + YOUNGER_MS) {
+            this.gone.add(id);
+            return false;
+        }
+        // one that is seen from its beginning needs no question
+        if (process.platform === 'win32' && since && !this.asked.has(id)) {
+            this.asked.add(id);
+            if (Date.now() - since > 10000) this._askBeginnings(id, pid, since);
+        }
+        return true;
+    }
+
+    /** Asks the system once when processes began, all of a scan together. */
+    _askBeginnings(id, pid, since) {
+        this.beginnings ??= [];
+        this.beginnings.push({ id, pid, since });
+        if (this.beginnings.length > 1) return;
+        setImmediate(() => {
+            const runs = this.beginnings.splice(0);
+            this.beginnings = null;
+            const which = [...new Set(runs.map(run => `ProcessId=${Number(run.pid)}`))].join(' OR ');
+            execFile('powershell', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process -Filter "${which}" | ForEach-Object { "$($_.ProcessId) $(([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds())" }`],
+                { windowsHide: true, timeout: 20000 }, (error, out) => {
+                    const began = new Map((out ?? '').split(/\r?\n/).map(line => line.split(' ').map(Number)));
+                    for (const run of runs) if (began.get(run.pid) > run.since + YOUNGER_MS) this.gone.add(run.id);
+                });
+        });
+    }
+
     /** Runs of the queue as it is without records, as records. */
     _withoutRecord({ waiting, running, ran }, recorded) {
         const unknown = [];
@@ -268,14 +318,14 @@ export class Source {
     scan() {
         const queue = this._queue();
         const records = this._folder(this.runs_dir);
-        const recorded = new Set(records.filter(({ ended }) => !ended).map(({ pid }) => pid));
+        const recorded = new Set(records.filter(({ id, pid, ended, queued, started }) => !ended && this._isOn(id, pid, queued ?? started)).map(({ pid }) => pid));
         const tests = this._folder(this.tests_dir);
         const places = this._places();
         const place = new Map(queue.waiting.map(({ pid }, i) => [pid, i + 1]));
         const used = new Set();
         const runs = [];
         for (const record of [...records, ...this._withoutRecord(queue, recorded)]) {
-            const here = !record.ended && alive(record.pid);
+            const here = !record.ended && this._isOn(record.id, record.pid, record.queued ?? record.started);
             // one without a record is found by the slot it runs in, and began after its run
             const test = tests.findLast(entry => entry.run ? entry.run === record.id
                 : record.started && (record.slot ?? null) !== null && String(record.slot) === String(entry.slot) && entry.began >= record.started - 2000 && entry.began <= (record.ended ?? Infinity)) ?? null;
@@ -292,14 +342,16 @@ export class Source {
         }
         for (const test of tests) {
             if (used.has(test)) continue; // started without the queue
-            const here = !test.ended && alive(test.pid);
+            const here = !test.ended && this._isOn(`test-${test.began}-${test.pid}`, test.pid, test.began);
             runs.push(this._run({ id: `test-${test.began}-${test.pid}`, pid: test.pid, root: test.root, command: ['node', ...test.args], whose: null, by: test.by, for: test.for, why: test.why, sent_by: test.sent_by ?? null, alone: false,
                 queued: null, started: test.began, ended: here ? null : test.ended ?? test.began, code: test.code, slot: test.slot, state: here ? 'runs' : 'ended', place: null }, test));
         }
         const ended = runs.filter(({ state }) => state === 'ended').sort((a, b) => b.ended - a.ended).slice(0, ENDED_KEPT);
         const kept = [...runs.filter(({ state }) => state !== 'ended'), ...ended];
         this.current = new Map(kept.map(run => [run.id, run]));
-        for (const id of this.logs.keys()) if (!this.current.has(id)) this.logs.delete(id);
+        // those that are not shown are kept as well, or their output would be read from the start each second
+        const all = new Set(runs.map(({ id }) => id));
+        for (const id of this.logs.keys()) if (!all.has(id)) this.logs.delete(id);
         const changed = [];
         for (const { port, token, ...run } of kept) {
             const text = JSON.stringify(run);
