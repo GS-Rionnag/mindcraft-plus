@@ -1,0 +1,19 @@
+{
+    "schemaVersion": 1,
+    "id": "mindcraft-client",
+    "version": "${version}",
+    "name": "Mindcraft Client",
+    "description": "Lets mindcraft-plus play through your own Minecraft client, using only keyboard and mouse input.",
+    "authors": ["GS-Rionnag"],
+    "contact": { "sources": "https://github.com/GS-Rionnag/mindcraft-plus" },
+    "license": "MIT",
+    "environment": "client",
+    "entrypoints": { "client": ["mindcraftplus.client.MindcraftClient"] },
+    "mixins": ["mindcraft-client.mixins.json", "mindcraft-client.input.mixins.json"],
+    "depends": {
+        "fabricloader": ">=0.20.1",
+        "minecraft": "~26.1.2",
+        "java": ">=25",
+        "fabric-api": "*"
+    }
+}

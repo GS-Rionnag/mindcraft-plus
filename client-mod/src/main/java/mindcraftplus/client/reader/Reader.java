@@ -1,0 +1,56 @@
+package mindcraftplus.client.reader;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.ItemStack;
+
+/** The player's own state, which a player always knows: position, health, inventory. */
+public final class Reader {
+    private Reader() {}
+
+    static double round(double value) {
+        return Math.round(value * 1000) / 1000.0;
+    }
+
+    public static JsonObject self(Minecraft minecraft) {
+        LocalPlayer player = minecraft.player;
+        JsonObject state = new JsonObject();
+        state.addProperty("x", round(player.getX()));
+        state.addProperty("y", round(player.getY()));
+        state.addProperty("z", round(player.getZ()));
+        state.addProperty("eye", round(player.getEyeY()));
+        state.addProperty("yaw", round(player.getYRot()));
+        state.addProperty("pitch", round(player.getXRot()));
+        state.addProperty("on_ground", player.onGround());
+        state.addProperty("in_water", player.isInWater());
+        state.addProperty("health", round(player.getHealth()));
+        state.addProperty("food", player.getFoodData().getFoodLevel());
+        state.addProperty("dead", player.isDeadOrDying());
+        state.addProperty("dimension", Sight.name(minecraft.level.dimension().identifier()));
+        state.addProperty("gamemode", minecraft.gameMode.getPlayerMode().getName());
+        return state;
+    }
+
+    /** [{slot, name, count}]: 0-8 hotbar, 9-35 inventory, 36-39 boots to helmet, 40 off hand. */
+    public static JsonObject inventory(Minecraft minecraft) {
+        Inventory inventory = minecraft.player.getInventory();
+        JsonArray items = new JsonArray();
+        for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
+            ItemStack stack = inventory.getItem(slot);
+            if (stack.isEmpty()) continue;
+            JsonObject item = new JsonObject();
+            item.addProperty("slot", slot);
+            item.addProperty("name", Sight.name(BuiltInRegistries.ITEM.getKey(stack.getItem())));
+            item.addProperty("count", stack.getCount());
+            items.add(item);
+        }
+        JsonObject result = new JsonObject();
+        result.add("items", items);
+        result.addProperty("selected", inventory.getSelectedSlot());
+        return result;
+    }
+}

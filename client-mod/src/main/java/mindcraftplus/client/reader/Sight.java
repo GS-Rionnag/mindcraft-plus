@@ -1,0 +1,271 @@
+package mindcraftplus.client.reader;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.tags.FluidTags;
+import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.block.AbstractBannerBlock;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.HalfTransparentBlock;
+import net.minecraft.world.level.block.IronBarsBlock;
+import net.minecraft.world.level.block.SignBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.VoxelShape;
+
+/**
+ * What the player can see right now. Something is seen when it is inside the field of view and range, and a ray from
+ * the eye reaches some part of it. Everything the mod says about the world comes from here, so what is not seen never
+ * leaves the mod. In doubt it says "not seen": a ray stops at leaves, for instance, though they have holes.
+ */
+public final class Sight {
+    private static final int COLUMNS = 144;
+    private static final int ROWS = 81;
+    private static final long NANOS_PER_TICK = 4_000_000;
+    private static final int LISTED_PER_TYPE = 24;
+
+    private final ClientLevel level;
+    private final LocalPlayer player;
+    private final Vec3 eye;
+    private final Vec3 forward;
+    private final Vec3 right;
+    private final Vec3 up;
+    private final double tanUp;
+    private final double tanSide;
+    private final double range;
+
+    private Sight(Minecraft minecraft) {
+        level = minecraft.level;
+        player = minecraft.player;
+        eye = player.getEyePosition();
+        double yaw = Math.toRadians(player.getYRot());
+        double pitch = Math.toRadians(player.getXRot());
+        forward = new Vec3(-Math.sin(yaw) * Math.cos(pitch), -Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
+        right = new Vec3(-Math.cos(yaw), 0, -Math.sin(yaw));
+        up = new Vec3(-Math.sin(yaw) * Math.sin(pitch), Math.cos(pitch), Math.cos(yaw) * Math.sin(pitch));
+        int width = minecraft.getWindow().getWidth();
+        int height = minecraft.getWindow().getHeight();
+        double aspect = width > 0 && height > 0 ? (double) width / height : 16.0 / 9;
+        tanUp = Math.tan(Math.toRadians(minecraft.gameRenderer.getMainCamera().getFov()) / 2);
+        tanSide = tanUp * aspect;
+        range = Math.min(minecraft.options.getEffectiveRenderDistance() * 16.0, clearDistance(player));
+    }
+
+    public static Sight now() {
+        return new Sight(Minecraft.getInstance());
+    }
+
+    /** How far one can see through what is over the eyes. Rounded down from the game's fog. */
+    private static double clearDistance(LocalPlayer player) {
+        if (player.isEyeInFluid(FluidTags.LAVA)) return 1;
+        if (player.isInPowderSnow) return 1;
+        if (player.hasEffect(MobEffects.BLINDNESS)) return 4;
+        if (player.hasEffect(MobEffects.DARKNESS)) return 12;
+        if (player.isUnderWater()) return 24;
+        return Double.MAX_VALUE;
+    }
+
+    private boolean inView(Vec3 point) {
+        Vec3 to = point.subtract(eye);
+        double depth = to.dot(forward);
+        return depth > 0 && to.lengthSqr() <= range * range
+            && Math.abs(to.dot(right)) <= depth * tanSide && Math.abs(to.dot(up)) <= depth * tanUp;
+    }
+
+    /** Whether nothing opaque is between the eye and the point, leaving out the block at target itself. */
+    private boolean clear(Vec3 point, BlockPos target) {
+        return BlockGetter.traverseBlocks(eye, point, level,
+            (world, pos) -> pos.equals(target) ? Boolean.TRUE : stops(world.getBlockState(pos), pos, eye, point) ? Boolean.FALSE : null,
+            world -> Boolean.TRUE);
+    }
+
+    /** Whether a ray ends at this block. */
+    private boolean stops(BlockState state, BlockPos pos, Vec3 from, Vec3 to) {
+        if (state.isAir()) return false;
+        if (state.getFluidState().is(FluidTags.LAVA) || state.is(Blocks.POWDER_SNOW)
+            || state.is(Blocks.END_PORTAL) || state.is(Blocks.END_GATEWAY)) return true;
+        if (state.getBlock() instanceof HalfTransparentBlock || state.getBlock() instanceof IronBarsBlock) return false;
+        boolean flat = state.getBlock() instanceof SignBlock || state.getBlock() instanceof AbstractBannerBlock;
+        if (!flat && !state.canOcclude() && state.getCollisionShape(level, pos).isEmpty()) return false; // water, plants, torches
+        return state.getShape(level, pos).clip(from, to, pos) != null;
+    }
+
+    private boolean loaded(BlockPos pos) {
+        return level.isInsideBuildHeight(pos.getY()) && level.getChunkSource().hasChunk(pos.getX() >> 4, pos.getZ() >> 4);
+    }
+
+    private boolean sees(BlockPos pos, BlockState state) {
+        VoxelShape shape = state.getShape(level, pos);
+        if (shape.isEmpty()) { // air or a liquid: seen when the eye reaches into it
+            Vec3 middle = Vec3.atCenterOf(pos);
+            for (double height : new double[] {0, 0.35, -0.35}) {
+                Vec3 point = middle.add(0, height, 0);
+                if (inView(point) && clear(point, pos)) return true;
+            }
+            return false;
+        }
+        AABB box = shape.bounds().move(pos);
+        for (Direction side : Direction.values()) {
+            Vec3 normal = new Vec3(side.getStepX(), side.getStepY(), side.getStepZ());
+            Vec3 half = new Vec3(box.getXsize() / 2, box.getYsize() / 2, box.getZsize() / 2);
+            Vec3 face = box.getCenter().add(normal.multiply(half));
+            if (eye.subtract(face).dot(normal) <= 0) continue; // the far side
+            for (double a : new double[] {0, 0.8, -0.8}) {
+                for (double b : new double[] {0, 0.8, -0.8}) {
+                    Vec3 across = switch (side.getAxis()) {
+                        case X -> new Vec3(0, a, b);
+                        case Y -> new Vec3(a, 0, b);
+                        case Z -> new Vec3(a, b, 0);
+                    };
+                    Vec3 point = face.add(across.multiply(half));
+                    if (!inView(point)) continue;
+                    // a little further, into the block: the box around stairs has corners where there is nothing
+                    Vec3 into = point.add(point.subtract(eye).normalize().scale(0.05));
+                    if (shape.clip(eye, into, pos) != null && clear(into, pos)) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** The blocks at these positions, those of them that are seen. The others are left out. */
+    public JsonArray blocksAt(List<BlockPos> positions) {
+        JsonArray seen = new JsonArray();
+        for (BlockPos pos : positions) {
+            if (!loaded(pos)) continue;
+            BlockState state = level.getBlockState(pos);
+            if (sees(pos, state)) seen.add(describe(pos, state));
+        }
+        return seen;
+    }
+
+    private JsonObject describe(BlockPos pos, BlockState state) {
+        JsonObject block = new JsonObject();
+        block.addProperty("x", pos.getX());
+        block.addProperty("y", pos.getY());
+        block.addProperty("z", pos.getZ());
+        block.addProperty("name", name(BuiltInRegistries.BLOCK.getKey(state.getBlock())));
+        // the space it takes up for a body, as heights within the block. Left out when one can walk through it
+        VoxelShape collision = state.getCollisionShape(level, pos);
+        if (!collision.isEmpty()) {
+            block.addProperty("bottom", collision.min(Direction.Axis.Y));
+            block.addProperty("top", collision.max(Direction.Axis.Y));
+        }
+        if (!state.getFluidState().isEmpty()) block.addProperty("liquid", true);
+        return block;
+    }
+
+    /** The entities in view, nearest first. */
+    public JsonArray entities() {
+        List<Entity> seen = new ArrayList<>();
+        for (Entity entity : level.entitiesForRendering()) {
+            if (entity == player || entity.isInvisibleTo(player)) continue;
+            AABB box = entity.getBoundingBox();
+            Vec3 middle = box.getCenter();
+            double most = box.getYsize() * 0.45;
+            for (Vec3 point : List.of(middle, middle.add(0, most, 0), middle.add(0, -most, 0))) {
+                if (inView(point) && clear(point, null)) {
+                    seen.add(entity);
+                    break;
+                }
+            }
+        }
+        seen.sort(Comparator.comparingDouble(entity -> entity.distanceToSqr(player)));
+        JsonArray list = new JsonArray();
+        for (Entity entity : seen) {
+            JsonObject json = new JsonObject();
+            json.addProperty("id", entity.getId());
+            json.addProperty("type", name(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType())));
+            if (entity instanceof Player) json.addProperty("player", entity.getName().getString());
+            json.addProperty("x", Reader.round(entity.getX()));
+            json.addProperty("y", Reader.round(entity.getY()));
+            json.addProperty("z", Reader.round(entity.getZ()));
+            json.addProperty("height", Reader.round(entity.getBbHeight()));
+            list.add(json);
+        }
+        return list;
+    }
+
+    static String name(Identifier id) {
+        return id.getNamespace().equals("minecraft") ? id.getPath() : id.toString();
+    }
+
+    /** Looks over the whole view with a grid of rays, a few milliseconds of it per tick. */
+    public static final class Sweep {
+        private final double range;
+        private final Map<BlockPos, String> found = new HashMap<>();
+        private int next;
+
+        public Sweep(double range) {
+            this.range = range;
+        }
+
+        /** @return whether it is finished */
+        public boolean tick() {
+            Sight sight = now();
+            long start = System.nanoTime();
+            while (next < COLUMNS * ROWS) {
+                if ((next & 63) == 0 && System.nanoTime() - start > NANOS_PER_TICK) return false;
+                double x = ((next % COLUMNS) + 0.5) / COLUMNS * 2 - 1;
+                double y = 1 - ((next / COLUMNS) + 0.5) / ROWS * 2;
+                next++;
+                Vec3 direction = sight.forward.add(sight.right.scale(x * sight.tanSide)).add(sight.up.scale(y * sight.tanUp)).normalize();
+                follow(sight, sight.eye.add(direction.scale(Math.min(range, sight.range))));
+            }
+            return true;
+        }
+
+        private void follow(Sight sight, Vec3 end) {
+            BlockGetter.traverseBlocks(sight.eye, end, sight.level, (world, pos) -> {
+                BlockState state = world.getBlockState(pos);
+                if (state.isAir()) return null;
+                boolean hit = !state.getFluidState().isEmpty() || state.getShape(world, pos).clip(sight.eye, end, pos) != null;
+                if (hit) found.computeIfAbsent(pos.immutable(), at -> name(BuiltInRegistries.BLOCK.getKey(state.getBlock())));
+                return sight.stops(state, pos, sight.eye, end) ? Boolean.TRUE : null;
+            }, world -> null);
+        }
+
+        /** {blocks: {type: {count, nearest: [[x, y, z], ...]}}, entities: [...]} */
+        public JsonObject result() {
+            Sight sight = now();
+            Map<String, List<BlockPos>> byType = new HashMap<>();
+            found.forEach((pos, name) -> byType.computeIfAbsent(name, key -> new ArrayList<>()).add(pos));
+            JsonObject blocks = new JsonObject();
+            byType.forEach((name, positions) -> {
+                positions.sort(Comparator.comparingDouble(pos -> Vec3.atCenterOf(pos).distanceToSqr(sight.eye)));
+                JsonArray nearest = new JsonArray();
+                for (BlockPos pos : positions.subList(0, Math.min(LISTED_PER_TYPE, positions.size()))) {
+                    JsonArray at = new JsonArray();
+                    at.add(pos.getX());
+                    at.add(pos.getY());
+                    at.add(pos.getZ());
+                    nearest.add(at);
+                }
+                JsonObject type = new JsonObject();
+                type.addProperty("count", positions.size());
+                type.add("nearest", nearest);
+                blocks.add(name, type);
+            });
+            JsonObject result = new JsonObject();
+            result.add("blocks", blocks);
+            result.add("entities", sight.entities());
+            return result;
+        }
+    }
+}

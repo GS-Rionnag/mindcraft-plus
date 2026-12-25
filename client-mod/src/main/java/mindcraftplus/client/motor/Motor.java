@@ -1,0 +1,159 @@
+package mindcraftplus.client.motor;
+
+import java.util.EnumMap;
+import java.util.EnumSet;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import java.util.function.Predicate;
+import mindcraftplus.client.input.InputOut;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.Options;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * Carries out what Node asks for: keys to hold and a place to aim at. Node says what it wants once; the motor keeps
+ * at it every tick and frame until told otherwise, and only while it is run by MindcraftClient.
+ */
+public final class Motor {
+    public enum Key { FORWARD, BACK, LEFT, RIGHT, JUMP, SNEAK, SPRINT }
+
+    private sealed interface Aim {
+        record At(Vec3 point) implements Aim {}
+        record Along(double yaw, double pitch) implements Aim {}
+    }
+
+    private final Set<Key> wanted = EnumSet.noneOf(Key.class);
+    private final AimCurve curve = new AimCurve(new Random());
+    private Aim aim;
+    private boolean aimed;
+    private long lastFrame;
+
+    public void hold(Set<Key> keys) {
+        wanted.clear();
+        wanted.addAll(keys);
+    }
+
+    public void aimAt(Vec3 point) {
+        aim = new Aim.At(point);
+        aimed = false;
+    }
+
+    public void aimAlong(double yaw, double pitch) {
+        aim = new Aim.Along(yaw, pitch);
+        aimed = false;
+    }
+
+    /** Whether the view is on what was last aimed at. */
+    public boolean aimed() {
+        return aimed;
+    }
+
+    /** Lets go of everything and forgets what was asked. */
+    public void stop() {
+        wanted.clear();
+        aim = null;
+        aimed = false;
+        rest();
+    }
+
+    /** Lets go of everything, but remembers what was asked, for when the owner closes chat. */
+    public void rest() {
+        curve.stop();
+        lastFrame = 0;
+        matchKeys(Set.of());
+    }
+
+    public void tick() {
+        matchKeys(wanted);
+    }
+
+    /** Presses and lets go of keys until the game sees exactly these held. */
+    private void matchKeys(Set<Key> held) {
+        Options options = Minecraft.getInstance().options;
+        Map<Key, KeyMapping> movement = mappings(options);
+        for (Map.Entry<Key, KeyMapping> entry : movement.entrySet()) {
+            boolean toggles = switch (entry.getKey()) {
+                case SNEAK -> options.toggleCrouch().get();
+                case SPRINT -> options.toggleSprint().get();
+                default -> false;
+            };
+            match(entry.getValue(), held.contains(entry.getKey()), toggles);
+        }
+        // a button the owner was holding when the bot took over must not go on breaking or placing
+        match(options.keyAttack, false, options.toggleAttack().get());
+        match(options.keyUse, false, options.toggleUse().get());
+    }
+
+    private static void match(KeyMapping mapping, boolean down, boolean toggles) {
+        if (mapping.isDown() == down || !InputOut.isBound(mapping)) return;
+        if (toggles) {
+            InputOut.press(mapping);
+            InputOut.release(mapping);
+        } else if (down) {
+            InputOut.press(mapping);
+        } else {
+            InputOut.release(mapping);
+        }
+    }
+
+    private static Map<Key, KeyMapping> mappings(Options options) {
+        Map<Key, KeyMapping> map = new EnumMap<>(Key.class);
+        map.put(Key.FORWARD, options.keyUp);
+        map.put(Key.BACK, options.keyDown);
+        map.put(Key.LEFT, options.keyLeft);
+        map.put(Key.RIGHT, options.keyRight);
+        map.put(Key.JUMP, options.keyJump);
+        map.put(Key.SNEAK, options.keyShift);
+        map.put(Key.SPRINT, options.keySprint);
+        return map;
+    }
+
+    /** Whether the bot holds the key that a physical event is about. */
+    public boolean holds(Predicate<KeyMapping> isEventKey) {
+        Map<Key, KeyMapping> movement = mappings(Minecraft.getInstance().options);
+        return wanted.stream().map(movement::get).anyMatch(isEventKey);
+    }
+
+    /** Moves the mouse for one frame. */
+    public void frame() {
+        long now = System.nanoTime();
+        double seconds = lastFrame == 0 ? 0 : (now - lastFrame) / 1e9;
+        lastFrame = now;
+        Minecraft minecraft = Minecraft.getInstance();
+        LocalPlayer player = minecraft.player;
+        if (aim == null || player == null || seconds == 0) return;
+
+        double yaw;
+        double pitch;
+        switch (aim) {
+            case Aim.Along along -> {
+                yaw = along.yaw;
+                pitch = along.pitch;
+            }
+            case Aim.At at -> {
+                Vec3 eye = player.getEyePosition();
+                double dx = at.point.x - eye.x;
+                double dy = at.point.y - eye.y;
+                double dz = at.point.z - eye.z;
+                double flat = Math.sqrt(dx * dx + dz * dz);
+                // straight above or below has no direction: keep the one there is
+                yaw = flat < 1e-3 ? player.getYRot() : Math.toDegrees(Math.atan2(-dx, dz));
+                pitch = Math.toDegrees(-Math.atan2(dy, flat));
+            }
+        }
+        pitch = Math.clamp(pitch, -90, 90);
+        Options options = minecraft.options;
+        double sensitivity = options.sensitivity().get() * 0.6 + 0.2;
+        // the game's own formula: pixels times this, times 0.15, are degrees
+        double degreesPerPixel = sensitivity * sensitivity * sensitivity * 8 * 0.15;
+        int[] move = curve.frame(player.getYRot(), player.getXRot(), yaw, pitch, seconds, degreesPerPixel);
+        int dx = options.invertMouseX().get() ? -move[0] : move[0];
+        int dy = options.invertMouseY().get() ? -move[1] : move[1];
+        double off = Math.hypot(AimCurve.wrap(yaw - player.getYRot()), pitch - player.getXRot());
+        aimed = off < Math.max(AimCurve.AIMED, degreesPerPixel);
+        if (dx != 0 || dy != 0) InputOut.moveMouse(dx, dy);
+    }
+}
