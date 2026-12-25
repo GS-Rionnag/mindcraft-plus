@@ -120,7 +120,7 @@ export class MiningBody extends FakeBody {
             this.used = 0;
             held.count--;
             this.state.food = Math.min(20, this.state.food + 5);
-        } else if (held.block && target?.block && this.used % 4 === 1) {
+        } else if (held.block && target?.block && (!held.food || /^(grass_block|dirt|farmland)$/.test(target.name)) && this.used % 4 === 1) {
             const [x, y, z] = target.block;
             this.changes[`${x},${y + 1},${z}`] = held.name;
             held.count--;
