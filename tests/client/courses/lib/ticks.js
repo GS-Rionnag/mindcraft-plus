@@ -4,6 +4,8 @@ export const KEYS = ['W', 'S', 'A', 'D', 'jump', 'sneak', 'sprint', 'attack', 'u
 export const KEY = Object.fromEntries(KEYS.map((name, i) => [name, 1 << i]));
 export const TICK_S = 0.05;
 const BODY = 17; // numbers for a tick
+/** What is kept of a tick, in this order. */
+export const TICK_FIELDS = ['tick', 'ms', 'at', 'yaw', 'pitch', 'flags', 'keys', 'health', 'drop', 'ground', 'items', 'state', 'free', 'friction', 'slowness', 'food', 'charge', 'foe'];
 /** The bits of a tick's state. aimed: the crosshair is on a foe within reach. */
 export const STATE = Object.fromEntries(['sprinting', 'water', 'climbing', 'bump', 'head_bump', 'using', 'screen', 'digging', 'swimming', 'sneaking', 'aimed'].map((name, i) => [name, 1 << i]));
 
