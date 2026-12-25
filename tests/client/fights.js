@@ -11,6 +11,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { ClientBody } from '../../src/body/client_body.js';
 import { ClientLink } from '../../src/body/client_link.js';
+import { ClientModes, Reflexes } from '../../src/body/reflexes.js';
 import { TASKS } from '../../src/body/skills/index.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
 import { killAll, seconds, sleep, until } from './lib/checks.js';
@@ -24,7 +25,10 @@ const times = args.includes('--times') ? Number(args.splice(args.indexOf('--time
 
 const link = new ClientLink({ port: RELAY_PORT, token });
 const body = new ClientBody(link);
-const runner = new TaskRunner(body, TASKS);
+const modes = new ClientModes();
+const runner = new TaskRunner(body, TASKS, new Reflexes(body, modes));
+const told = []; // what reflexes did between tasks
+runner.on('reflex', text => told.push(text));
 let trace = [];
 body.on('state', state => { if (body.has_control) trace.push(state); });
 
@@ -54,6 +58,7 @@ const KIT = {
     bow: ['item replace entity @p hotbar.0 with iron_sword', 'item replace entity @p hotbar.1 with bow', 'item replace entity @p inventory.0 with arrow 64'],
     crossbow: ['item replace entity @p hotbar.0 with iron_sword', 'item replace entity @p hotbar.1 with crossbow', 'item replace entity @p inventory.0 with arrow 64'],
     fists: [],
+    bucket: ['item replace entity @p hotbar.2 with water_bucket'],
 };
 
 async function calm() {
@@ -68,6 +73,8 @@ async function calm() {
 
 async function reset({ when = 'night', kit = 'sword', health = 20 }) {
     await calm();
+    for (const { name } of modes.getList()) modes.setOn(name, name !== 'cowardice');
+    told.length = 0;
     for (const command of ['kill @e[type=!player]', 'clear @p', 'effect clear @p', `tp @p 0.5 ${G} 0.5 0 0`, `fill -30 ${G} -30 30 ${G + 8} 30 air`, `fill -30 ${G - 1} -30 30 ${G - 1} 30 grass_block`,
         `time set ${when === 'day' ? 'noon' : 'midnight'}`, 'effect give @p instant_health 1 20', 'effect give @p saturation 1 20', ...KIT[kit]]) await server(command);
     await sleep(500);
@@ -191,7 +198,107 @@ const SCENES = {
         if (kit === 'bow' && await arrows() > flying) throw new Error(`an arrow left the bow after ${hand}`);
         return `stopped by ${hand} with ${kit}, ${took} ms`;
     },
+    // ---- reflexes, on the way to a place 24 blocks off ----
+
+    /** The ground burns under its feet, with water near by, with a bucket, and with neither. */
+    async fire(round) {
+        await reset({ kit: round % 3 === 1 ? 'bucket' : 'fists' });
+        if (round % 3 === 0) await server(`fill 5 ${G - 1} 9 7 ${G - 1} 11 water`);
+        const task = run('goTo', { target: { block_loc: [0, G, 24] }, closeness: 2 });
+        await until('it to walk', () => body.state.z > 6, 10);
+        await server('execute at @p run fill ~-1 ~ ~-1 ~1 ~ ~2 fire');
+        const { status: end, message } = await task;
+        if (end !== 'done' || !/fire/.test(message)) throw new Error(`${end}: ${message}`);
+        return `${['water', 'bucket', 'neither'][round % 3]}: health ${Math.round(body.state.health)}, ${body.state.on_fire ? 'still burning' : 'out'}. ${message.replaceAll('\n', ' ')}`;
+    },
+    /** Pushed into a pool of lava, which nobody would walk into. */
+    async lava() {
+        await reset({ kit: 'fists' });
+        await server(`fill -3 ${G - 2} 6 3 ${G - 1} 9 lava`);
+        await server(`fill 7 ${G - 1} 4 9 ${G - 1} 8 water`);
+        const task = run('goTo', { target: { block_loc: [12, G, 20] }, closeness: 2 });
+        await until('it to walk', () => runner.current && body.state.z > 1.5, 10);
+        await server(`tp @p ${near(-1, 1).toFixed(1)} ${G - 1} 8`);
+        const { status: end, message } = await task;
+        if (body.state.in_lava || !/lava/.test(message)) throw new Error(`${end}: ${message}`);
+        return `${end}, health ${Math.round(body.state.health)}: ${message}`;
+    },
+    /** A zombie, a spider or a skeleton on the way: it fights back and then arrives. */
+    async attacked(round) {
+        await reset({});
+        await summon(['zombie', 'spider', 'skeleton'][round % 3], near(-2, 2), 11);
+        return walk(24);
+    },
+    /** Two zombies come while it digs: it goes on after the fight, and gets as many as it was asked for and no more. */
+    async dig() {
+        await reset({});
+        await server(`fill -3 ${G} 5 3 ${G} 5 oak_log`);
+        const task = run('collectBlocks', { type: 'oak_log', num: 5 });
+        await until('it to dig', async () => (await status()).down.includes('key.attack'), 10);
+        await summon('zombie', 6, 9);
+        await summon('zombie', -6, 9);
+        const { status: end, message } = await task;
+        const got = (await body.inventory()).items.filter(({ name }) => name === 'oak_log').reduce((sum, { count }) => sum + count, 0);
+        if (end !== 'done' || got !== 5) throw new Error(`${end} with ${got} logs: ${message}`);
+        return `${2 - await left('zombie')} zombies killed. ${message.replaceAll('\n', ' ')}`;
+    },
+    /** With self_defense off, the creeper is only backed off from. */
+    async creeper(round) {
+        await reset({});
+        modes.setOn('self_defense', round % 2 === 1);
+        await summon('creeper', near(-1, 1), 9);
+        const message = await walk(24, true);
+        return `self_defense ${modes.isOn('self_defense') ? 'on' : 'off'}: health ${Math.round(body.state.health)}. ${message}`;
+    },
+    async coward() {
+        await reset({});
+        modes.setOn('cowardice', true);
+        await summon('zombie', near(-1, 1), 10);
+        const { message } = await run('goTo', { target: { block_loc: [0, G, 24] }, closeness: 2 });
+        if (body.state.strikes > (trace[0]?.strikes ?? 0)) throw new Error(`it hit back: ${message}`);
+        return message;
+    },
+    /** Hungry, with bread in the hotbar. */
+    async hungry() {
+        await reset({ health: 9 });
+        await server('item replace entity @p hotbar.3 with bread 5');
+        await server('effect give @p hunger 6 255');
+        await until('hunger', () => body.state.food < 17, 15);
+        await server('effect clear @p');
+        const message = await walk(24);
+        if (!/ate 1 bread/.test(message)) throw new Error(message);
+        return message;
+    },
+    /** A blow by a player, as the game tells it. No second player is there to be seen. */
+    async player() {
+        await reset({});
+        const task = run('goTo', { target: { block_loc: [0, G, 24] }, closeness: 2 });
+        await until('it to walk', () => body.state.z > 4, 10);
+        await server('damage @p 1 player_attack by @p');
+        const { status: end, message } = await task;
+        if (end !== 'failed' || !/player.* hit you/i.test(message)) throw new Error(`${end}: ${message}`);
+        return message;
+    },
+    /** While the owner has control nothing happens by itself, and the bot takes nothing. */
+    async owners_turn() {
+        await reset({});
+        if (body.has_control) await body.releaseControl();
+        const before = await status();
+        await summon('zombie', 0.5, 5);
+        await until('it to be hit', () => body.state.health < 20, 12);
+        await sleep(1500);
+        const now = await status();
+        if (now.bot || now.down.length || now.yaw !== before.yaw) throw new Error(`bot ${now.bot}, held ${now.down}`);
+        return '';
+    },
 };
+
+/** Walks south, and has to arrive. @returns what the task told. */
+async function walk(z, may_end = false) {
+    const { status: end, message } = await run('goTo', { target: { block_loc: [0, G, z] }, closeness: 2 });
+    if (end !== 'done' && !may_end) throw new Error(`${end}: ${message}`);
+    return message.replaceAll('\n', ' ');
+}
 for (const kind of ['zombie', 'skeleton', 'spider', 'creeper']) for (const when of ['day', 'night']) for (const kit of Object.keys(KIT))
     SCENES[`${kind}:${when}:${kit}`] = async () => {
         await reset({ when, kit });
@@ -199,7 +306,7 @@ for (const kind of ['zombie', 'skeleton', 'spider', 'creeper']) for (const when 
         return fight(kind, 1, { may_flee: true });
     };
 
-const MAIN = Object.keys(SCENES).filter(name => !/:(shield|bow|crossbow)$/.test(name));
+const MAIN = Object.keys(SCENES).filter(name => !/:(shield|bow|crossbow|bucket)$/.test(name));
 
 async function main() {
     const chosen = args.length ? args : MAIN;

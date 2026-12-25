@@ -142,6 +142,19 @@ It leaves alone what has a name, an owner or a lead, and villagers and golems, u
 shoot when one of them is in the way. It backs off from a creeper that hisses and does not look endermen in the eyes. With a shield in
 the off hand it blocks arrows. At 6 of 20 health, or more when several are near, it stops, runs and tells you.
 
+## Staying alive
+
+While the bot has the controls it looks after itself, and then goes on with what it was doing, or tells you why not. While you play it
+does nothing by itself. These modes are switched with `/bot turn off self_defense`, on the web page, or under `modes` in the profile:
+
+| Mode | At first | |
+| --- | --- | --- |
+| `self_preservation` | on | Gets out of lava, puts out fire in water it saw near by or with a water bucket from the hotbar, backs off from a creeper that hisses, runs at low health, and eats from the hotbar when hungry or hurt |
+| `self_defense` | on | Fights back when an enemy attacks or comes close |
+| `cowardice` | off | Runs away instead |
+
+It never hits a player for hitting it. It gets away, and tells you who it was if it saw them.
+
 When you take over while it draws a bow, it changes to another hotbar slot first, so that no arrow flies off.
 
 ## Getting around
@@ -155,8 +168,8 @@ leave and come back, because it cannot tell whether that is the same world.
 
 ## What it cannot do yet
 
-Dig or build its way, or use an anvil, enchanting table or villager. If you die you have to press Respawn. It fights when you ask for it, and does not
-defend itself.
+Dig or build its way, or use an anvil, enchanting table or villager. If you die you have to press Respawn. It does not dodge
+arrows, and does not look after itself while nothing is asked of it, because you have the controls then.
 
 ## For developers
 
