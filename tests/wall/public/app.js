@@ -92,7 +92,7 @@ function drawNow() {
     $('more').hidden = !runs.length || !quiet;
     put($('more'), quiet);
     $('live_none').hidden = !!runs.length;
-    put($('live_none'), !now.reached ? 'Looking for tests.' : `${quiet || 'The bot plays in no test at the moment.'} The next one shows up here by itself. Until then, here are the last films.`);
+    put($('live_none'), !now.reached ? 'Looking for tests.' : `${quiet || 'The bot plays in no test at the moment.'} The next one you can watch shows up here by itself. Until then, here are the last films.`);
     if (game) drawGame();
 }
 
@@ -119,7 +119,7 @@ function drawGame() {
 // ---- films ----
 
 function filmCard(film) {
-    const image = make('img');
+    const image = make('img', film.width / film.height > 2 ? 'whole' : '');
     image.alt = '';
     image.loading = 'lazy';
     image.src = picture_of(film.poster);
@@ -135,6 +135,9 @@ function drawFirst() {
     $('first').hidden = !film;
     if (!film || $('first').dataset.film === film.id) return;
     $('first').dataset.film = film.id;
+    $('top').classList.toggle('wide', film.width / film.height > 2);
+    $('first_video').width = film.width; // so that nothing moves when it comes
+    $('first_video').height = film.height;
     $('first_video').poster = picture_of(film.poster);
     $('first_video').src = film_of(film.id);
     put($('first_words'), film.big ? `The big run: ${titleOf(film)}, ${length(film.seconds)}` : `The newest film: ${titleOf(film)}, ${length(film.seconds)}`);
