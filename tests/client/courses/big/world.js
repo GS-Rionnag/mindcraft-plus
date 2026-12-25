@@ -58,15 +58,15 @@ export async function make(site) {
     await must(`setworldspawn ${start.join(' ')}`);
     await must(`spawnpoint @a ${start.join(' ')}`);
     await must(`tp @a ${start[0] + 0.5} ${start[1]} ${start[2] + 0.5} ${{ south: 0, west: 90, north: 180, east: -90 }[site.over]} 0`);
-    const { hash, creatures } = await digest(area);
+    const { hash, creatures, columns } = await digest(area);
     await run('forceload remove all');
-    return { site, places: made.places, area, hash, creatures };
+    return { site, places: made.places, area, hash, creatures, columns };
 }
 
 const hashOf = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
 
 /** Saves the running world, leaves it and packs it under a name. */
-export async function pack(name, about) {
+export async function pack(name, { columns: _, ...about }) {
     await run('tick unfreeze');
     await driver('leave').catch(() => {});
     await until('the title screen', async () => (await status()).x === undefined, 60);

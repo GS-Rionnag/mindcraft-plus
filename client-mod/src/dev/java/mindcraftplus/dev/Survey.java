@@ -68,6 +68,7 @@ final class Survey {
         if (server == null) throw new IllegalStateException("no world is open");
         BlockPos from = corner(request, "from"), to = corner(request, "to");
         List<String> creatures = new ArrayList<>();
+        JsonArray columns = new JsonArray(); // one number for each, to see where two worlds differ
         answer.addProperty("hash", server.submit(() -> {
             ServerLevel level = server.overworld();
             MessageDigest hash;
@@ -76,7 +77,13 @@ final class Survey {
             } catch (NoSuchAlgorithmException e) {
                 throw new IllegalStateException(e);
             }
-            for (BlockPos at : BlockPos.betweenClosed(from, to)) hash.update(level.getBlockState(at).toString().getBytes(StandardCharsets.UTF_8));
+            BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
+            for (int z = from.getZ(); z <= to.getZ(); z++) for (int x = from.getX(); x <= to.getX(); x++) {
+                StringBuilder column = new StringBuilder();
+                for (int y = from.getY(); y <= to.getY(); y++) column.append(level.getBlockState(at.set(x, y, z)));
+                hash.update(column.toString().getBytes(StandardCharsets.UTF_8));
+                columns.add(column.toString().hashCode());
+            }
             for (var one : level.getEntities((net.minecraft.world.entity.Entity) null, AABB.encapsulatingFullBlocks(from, to), one -> !(one instanceof Player)))
                 creatures.add(BuiltInRegistries.ENTITY_TYPE.getKey(one.getType()).getPath() + " " + one.blockPosition().toShortString());
             return HexFormat.of().formatHex(hash.digest());
@@ -84,6 +91,7 @@ final class Survey {
         JsonArray listed = new JsonArray();
         creatures.stream().sorted().forEach(listed::add);
         answer.add("creatures", listed);
+        answer.add("columns", columns);
     }
 
     private static BlockPos corner(JsonObject request, String name) {

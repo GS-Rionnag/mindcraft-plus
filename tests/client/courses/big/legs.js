@@ -23,6 +23,7 @@ import { make, open, pack, packed, run } from './world.js';
 
 const TRIES = 2; // a bot that did not arrive may ask once more
 const LIMIT_S = 120; // for one leg
+const MAKES = -1; // the lane that makes the world and walks nothing
 const NEAR = 3; // blocks from the place that count as there
 const WAY = ['start', 'over', 'wood', 'front', 'room', 'front', 'over', 'start']; // the places of land.js one after the other, and the rock by itself
 const LEGS = [...WAY.slice(1).map((to, i) => [WAY[i], to]), ['over', 'rock']];
@@ -70,6 +71,9 @@ async function makeWorld() {
         await stopGame();
     }
     const [one, two] = digests;
+    const [[x, , z], [x2]] = one.area;
+    const other = one.columns.flatMap((column, i) => column === two.columns[i] ? [] : [[x + i % (x2 - x + 1), z + Math.floor(i / (x2 - x + 1))]]);
+    if (other.length) console.log(`${other.length} of ${one.columns.length} columns differ, such as ${other.filter((_, i) => i % Math.ceil(other.length / 8) === 0).join('; ')}`);
     console.log(`made twice: ${one.hash === two.hash ? 'the same blocks' : 'OTHER BLOCKS'}, ${JSON.stringify(one.creatures) === JSON.stringify(two.creatures) ? 'the same creatures' : `OTHER CREATURES ${one.creatures.length} ${two.creatures.length}`}`);
 }
 
@@ -128,7 +132,9 @@ async function lane(number) {
 async function main() {
     mkdirSync(path.join(folder, 'worlds'), { recursive: true });
     if (!packed(argv.name)) {
-        await makeWorld();
+        // in a process of its own, as this one would keep the ports that a lane needs
+        await new Promise(resolve => { fork(fileURLToPath(import.meta.url), [...process.argv.slice(2), '--lane', String(MAKES)]).on('exit', resolve); });
+        if (!packed(argv.name)) throw new Error('The world was not made.');
     }
     const slots = slotsFor(argv.games, Number(process.env.CLIENT_TEST_SLOT ?? 0));
     const rows = [];
@@ -148,7 +154,7 @@ async function main() {
     }
 }
 
-(argv.lane === undefined ? main() : lane(argv.lane)).catch(error => {
+(argv.lane === undefined ? main() : argv.lane === MAKES ? makeWorld() : lane(argv.lane)).catch(error => {
     console.error(error);
     if (agent.child) console.error(agent.child.text.slice(-1500));
     process.exitCode = 1;
