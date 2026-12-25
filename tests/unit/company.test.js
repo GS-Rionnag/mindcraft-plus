@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { follow } from '../../src/body/skills/follow.js';
 import { givePlayer } from '../../src/body/skills/give.js';
 import { landing, planToss } from '../../src/body/skills/toss.js';
+import { Track } from '../../src/body/skills/track.js';
 import { moveAway, stay } from '../../src/body/skills/place.js';
 import { SimWorld } from './helpers/sim_body.js';
 import { SimCompany, runOn } from './helpers/sim_company.js';
@@ -137,6 +138,32 @@ test('it looks round the corner behind which they went', async () => {
         assert.equal(message, '', JSON.stringify(route_behind));
         assert.ok(gap < 6, `${gap.toFixed(1)} off`);
     }
+});
+
+test('it goes on round the corner also when it sees the ground there only late, or caught but a glimpse of them', async () => {
+    const world = new SimWorld();
+    for (let x = -8; x <= 3; x++) for (let y = 64; y < 68; y++) world.set(x, y, 8, 'stone');
+    const body = new SimCompany(world, { friend: { x: 0.5, z: 4.5, drive: route([20, [4, 7], [4, 10], [-5, 11]]) } });
+    const get = body.memory.get.bind(body.memory);
+    let there = 0, done = 0;
+    body.memory.get = (x, y, z) => z > 8 && there < 30 ? undefined : get(x, y, z);
+    body.on_tick = () => {
+        if (!body.ctx) return;
+        if (flat(body.player.pos, { x: 4.5, z: 7.5 }) < 1.5) there++;
+        if (body.friend.arrived && ++done > 200) body.ctx.interrupted = true;
+    };
+    const { message } = await runOn(body, follow, { target: FRIEND });
+    assert.equal(message, '');
+    assert.ok(flat(body.friend.pos, body.player.pos) < 6);
+
+    const seen = (z) => ({ id: 7, player: 'Friend', x: 0.5, y: 64, z, height: 1.8 });
+    let now = seen(4);
+    const track = new Track({ memory: { get: () => undefined, entity: () => now, entities: [] } }, { entity: now, seen: true, name: 'Friend' });
+    for (let i = 0; i < 40; i++) {
+        if (i < 20 && i % 4 === 0 || i === 32) now = seen(4 + i * 0.2);
+        track.update();
+    }
+    assert.ok(track.moving && track.velocity.z > 0.1, JSON.stringify(track.velocity));
 });
 
 test('who is gone is lost, with where they were last', async () => {

@@ -8,6 +8,7 @@ const TRAIL_STEP = 0.5;
 const MAX_TRAIL = 200;
 const IN_AIR = 20; // states. A jump is over sooner
 const UP_DOWN = 12; // blocks to look for ground above and below
+const GLIMPSE = 60; // states out of view, after which one sighting still tells which way they go
 const NOTICE = 28; // states before they are here. To stop, and take a step aside, takes most of a second, and one sees them late
 const DEEP = 24; // blocks to look for the ground under somebody who is in the air
 
@@ -65,13 +66,15 @@ export class Track {
             return;
         }
         // after a while out of view the way in between is not known
+        const before = !this.in_view && this.unseen < GLIMPSE ? { x: this.at.x, z: this.at.z, state: this.states - this.unseen - 1 } : null;
         if (!this.in_view) this.samples = [];
         this.last = this.at = seen;
         this.id = seen.id;
         this.unseen = 0;
         this.samples.push({ x: seen.x, z: seen.z, state: this.states });
         if (this.samples.length > SAMPLES) this.samples.shift();
-        const [first] = this.samples;
+        // seen for a moment only, they would else be taken to stand there
+        const first = this.samples.length === 1 && before || this.samples[0];
         const took = this.states - first.state;
         this.velocity = took ? { x: (seen.x - first.x) / took, z: (seen.z - first.z) / took } : { x: 0, z: 0 };
         this._keepTrail();

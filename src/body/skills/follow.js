@@ -168,7 +168,13 @@ export class Companion {
         if (!on) this.no_way = reason;
         state = await this.ctx.nextState();
         const way = moving && Math.sign(wrap(yawTo({ x: 0, z: 0 }, velocity) - state.yaw)) || 1;
-        return this.lookAround(way);
+        if (await this.lookAround(way)) return true;
+        if (on || reason || !moving) return false;
+        // it had not seen the ground beyond until now
+        on = this._beyond(ground, velocity);
+        if (!on || over(await this.ctx.nextState())) return false;
+        await this.walk(() => ({ ...on, radius: 0.7 }), watch, SEARCH);
+        return track.in_view || this.lookAround(way);
     }
 
     /** A place a little further the way they went, by the ground that was seen there, or null. */
