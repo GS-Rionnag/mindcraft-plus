@@ -47,12 +47,13 @@ import net.minecraft.world.phys.Vec3;
 
 /** Puts the parts together: who has control, what Node asks for, and what the owner sees. Runs on the game's thread. */
 public final class MindcraftClient implements ClientModInitializer {
-    private static final int PROTOCOL = 5;
+    private static final int PROTOCOL = 7;
     private static final int PRESS = 1; // as GLFW has it
     private static final double AIM_ROOM = 0.1; // blocks
     private static final int MAX_POSITIONS = 512;
     private static final int MAX_REGION = 200_000; // blocks
     private static final int MAX_NAME = 24;
+    private static final int MAX_WHY = 40;
     // ticks in which Escape may be pressed to get from a menu back into the game when the bot takes over
     private static final int SETTLE_TICKS = 8;
 
@@ -66,6 +67,7 @@ public final class MindcraftClient implements ClientModInitializer {
     private static KeyMapping stopKey;
     private static boolean botHasControl;
     private static String driver = ""; // who plays when the bot has control, for the label
+    private static String why = ""; // why the bot has control, when that is not for a driver
     private static boolean wasConnected;
     private static int settle;
     private static String waitingFor;
@@ -118,6 +120,7 @@ public final class MindcraftClient implements ClientModInitializer {
         if (minecraft.player.isDeadOrDying()) return "The player is dead. The owner has to respawn first.";
         String name = plain(by).trim();
         driver = name.length() > MAX_NAME ? name.substring(0, MAX_NAME) : name;
+        why = "";
         if (!botHasControl) {
             botHasControl = true;
             settle = SETTLE_TICKS;
@@ -398,6 +401,8 @@ public final class MindcraftClient implements ClientModInitializer {
                     keys.add(Motor.Key.valueOf(key.getAsString().toUpperCase(Locale.ROOT)));
                 }
                 motor.hold(keys, request.has("on") ? position(request.get("on")) : null);
+                String reason = request.has("why") ? plain(request.get("why").getAsString()).trim() : "";
+                why = reason.length() > MAX_WHY ? reason.substring(0, MAX_WHY) : reason;
             }
             case "screen" -> {
                 return screens.read();
@@ -540,6 +545,7 @@ public final class MindcraftClient implements ClientModInitializer {
         // see-all shows for as long as it is on, whoever is there
         if (!link.connected()) return vision.seesAll() ? "mindcraft is not connected" + mode : "";
         if (!botHasControl) return "You have control" + mode;
+        if (!why.isEmpty() && waitingFor == null) return why + mode;
         return driver + (waitingFor != null ? " waits: " + waitingFor + " open" : " has control") + mode;
     }
 

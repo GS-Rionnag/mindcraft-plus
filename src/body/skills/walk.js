@@ -7,14 +7,20 @@ const REGION = 48; // how far ahead to ask for what is there. The rest comes on 
 const ASIDE = 10; // for ways around
 const FAR_ASIDE = 24; // when there is none in that, as to a cave whose mouth is off to the side
 const SEARCH_BY_TYPE = 60; // blocks walked on top of twice the way there, for a way that is known but goes far around
+const FULL_AIR = 300; // states, less with the head under water
 const MEMORY_MS = 3000; // seen longer ago than this it may well have moved
+const IN_WATER = {
+    land: ' You were in deep water and swam to land.',
+    afloat: ' You are afloat in deep water and see no land near. You are kept afloat until you go on, or the owner takes the controls.',
+    'no air': ' You are UNDER WATER WITHOUT AIR and will drown: dig a way up, or ask for help at once.',
+};
 
 /** Task: go to something in sight, or seen before. Params: target, closeness, range. */
 export async function goTo(ctx, { target, closeness = 3, range = 64 }) {
     const found = await find(ctx, target, range, true);
     if (!found) return;
     const before = await ctx.nextState();
-    const reason = await travelTo(ctx, found, closeness, target.block_loc ? undefined : BY_TYPE);
+    const { reason, water } = await journey(ctx, found, closeness, { search: target.block_loc ? undefined : BY_TYPE });
     let state = await ctx.nextState();
     for (let i = 0; i < 10; i++) { // comes to a stand
         const next = await ctx.nextState();
@@ -27,10 +33,11 @@ export async function goTo(ctx, { target, closeness = 3, range = 64 }) {
     const name = found.known && found.name !== 'air' ? found.name : `(${found.block.join(', ')})`;
     if (reason) {
         const stayed = distance(before, state) < 1;
-        ctx.fail(`You could not get to ${name}: ${reason}. You are ${stayed ? 'still' : 'now'} at ${here}, ${left} blocks from it.`);
+        ctx.fail(`You could not get to ${name}: ${reason}. You are ${stayed ? 'still' : 'now'} at ${here}, ${left} blocks from it.${IN_WATER[water] ?? ''}`);
         return;
     }
-    ctx.log(`You walked to ${name} and are at ${here}, ${left} blocks from it.`);
+    if (water === 'land') ctx.log(`You got to ${name}, and since you cannot stay in deep water you swam on to land. You are at ${here}, ${left} blocks from it.`);
+    else ctx.log(`You walked to ${name} and are at ${here}, ${left} blocks from it.${IN_WATER[water] ?? ''}`);
     // what one remembers can be gone
     const { memory } = ctx.body;
     if (found.entity && Date.now() - (memory.entity(found.entity.id)?.seen_at ?? 0) > MEMORY_MS)
@@ -54,12 +61,15 @@ function groundOf({ body }, { block, entity, point }) {
 async function learnAhead(ctx, goal, near, aside = ASIDE) {
     const state = await ctx.nextState();
     const away = distance(goal, state);
-    if (away < near) return;
+    // under water every second counts, and what is near is known
+    if (away < near || state.in_water && state.air < FULL_AIR) return;
+    if (state.in_water) await ctx.body.hold(['jump']); // the head stays out meanwhile
     const share = Math.min(1, REGION / away);
     const ends = ['x', 'y', 'z'].map(axis => [state[axis], state[axis] + (goal[axis] - state[axis]) * share].sort((a, b) => a - b));
     const sides = [aside, ASIDE, aside]; // far up and down is seldom of use, and would double what is asked for
     await ctx.body.learnRegion(ends.map(([low], i) => Math.floor(low) - sides[i]), ends.map(([, high], i) => Math.floor(high) + sides[i]), () => ctx.check());
     ctx.check();
+    if (state.in_water) await ctx.body.hold([]);
 }
 
 /**
@@ -69,25 +79,36 @@ async function learnAhead(ctx, goal, near, aside = ASIDE) {
 export const BY_TYPE = 'by type';
 
 /**
- * Goes to a target by what was seen on the way.
+ * Goes to a target by what was seen on the way, for a skill that goes on there. It may end in water then.
  * @param {{name, point, block, entity}} target - as find in look.js gives it. An entity is followed when it moves.
  * @param {number} near - how close to get, in blocks. As close as one can stand when that is less.
  * @param {number | BY_TYPE} [search] - how many blocks to walk without getting nearer before it gives up. For what is not worth a long search.
  * @returns {Promise<string | null>} why it did not get there, in words, or null when it did.
  */
 export async function travelTo(ctx, target, near, search) {
-    if (search === BY_TYPE) {
-        if (!ctx.body.sees_all) return travelTo(ctx, target, near);
-        const limit = SEARCH_BY_TYPE + 2 * distance(groundOf(ctx, target), await ctx.nextState());
-        const reason = await travelTo(ctx, target, near, limit);
-        if (reason !== NO_WAY) return reason;
+    return (await journey(ctx, target, near, { stay: true, search })).reason;
+}
+
+/** The same, with more of what came of it: {reason, water}, as travel has it. stay: it may end in deep water. */
+async function journey(ctx, target, near, { stay = false, search }) {
+    const { sees_all } = ctx.body;
+    if (search === BY_TYPE && sees_all) {
+        search = SEARCH_BY_TYPE + 2 * distance(groundOf(ctx, target), await ctx.nextState());
+        const first = await journey(ctx, target, near, { stay, search });
+        if (first.reason !== NO_WAY || first.water === 'no air') return first;
         await learnAhead(ctx, groundOf(ctx, target), 0, FAR_ASIDE);
-        return travelTo(ctx, target, near, limit);
+        const second = await journey(ctx, target, near, { stay, search });
+        return { ...second, water: second.water ?? (second.reason ? first.water : undefined) };
     }
+    if (search === BY_TYPE) search = undefined;
     // far down is not sent without asking, and without a search all of the way has to be known
-    if (ctx.body.sees_all) await learnAhead(ctx, groundOf(ctx, target), search === undefined ? AHEAD : 6);
-    return travel(ctx, () => {
+    if (sees_all) await learnAhead(ctx, groundOf(ctx, target), search === undefined ? AHEAD : 6);
+    return travel(ctx, goalAt(ctx, target, near), { stay, search });
+}
+
+function goalAt(ctx, target, near) {
+    return () => {
         const solid = target.block && ctx.body.memory.get(...target.block)?.top !== undefined;
         return { ...groundOf(ctx, target), radius: Math.max(near, solid ? REACH_BLOCK : 0.5) };
-    }, search);
+    };
 }

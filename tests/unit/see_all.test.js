@@ -17,6 +17,7 @@ import { TaskRunner } from '../../src/body/task_runner.js';
 import { ToldPlaces } from '../../src/body/told_places.js';
 import { syncDir } from '../../src/mindcraft/sessions.js';
 import { FAR, NEAR, brainAgent, sleep, until, use, withOutside } from './helpers/drivers.js';
+import { cave as flooded, hall, roofed } from './helpers/flooded.js';
 import { MiningBody } from './helpers/mining_body.js';
 import { SeeingBody as SeeingWalker } from './helpers/seeing_body.js';
 import { SimWorld } from './helpers/sim_body.js';
@@ -241,6 +242,11 @@ test('that holds over a restart, for each world by itself, and the file does not
     assert.ok(!names(['b', 'overworld'], { target: { block_loc: [7, 60, 9] } }));
     assert.ok(!names(['a', 'overworld'], { target: { block_type: 'diamond_ore' }, range: 60 }));
     assert.doesNotMatch(readFileSync(file, 'utf8'), /diamond|,/);
+    // none of many, whatever their hashes look like
+    const ids = Array.from({ length: 1000 }, (_, i) => i + 100);
+    new ToldPlaces(file).learn(['a', 'overworld'], ids.map(id => `id ${id}`).join());
+    const again = new ToldPlaces(file);
+    assert.deepEqual(ids.filter(entity_id => !again.names(['a', 'overworld'], { entity_id }, memory)), []);
 });
 
 /** What was seen in sight in the world the body is in now: every block that seen says. */
@@ -607,9 +613,9 @@ test('ore that is closed in on all sides is left alone and reported, and the ope
 });
 
 /** Runs a task in a world of blocks, and gives {status, message, walked, states, parts}. */
-async function walkSeeing(world, task, params, { entities = [], stop_after } = {}) {
-    const body = new SeeingWalker(world);
-    body.entities = entities;
+async function walkSeeing(world, task, params, { entities = [], stop_after, start, air = 300 } = {}) {
+    const body = new SeeingWalker(world, start);
+    Object.assign(body, { entities, air });
     const runner = new TaskRunner(body, TASKS);
     try {
         await body.nextState();
@@ -625,7 +631,7 @@ async function walkSeeing(world, task, params, { entities = [], stop_after } = {
         }
         const { status, message } = await run;
         const trace = body.trace.slice(began);
-        return { status, message, late, parts: body.parts, states: trace.length, walked: trace.reduce((sum, { moved }) => sum + moved, 0) };
+        return { status, message, late, end: body.state, health: Math.min(...trace.map(({ health }) => health)), parts: body.parts, states: trace.length, walked: trace.reduce((sum, { moved }) => sum + moved, 0) };
     } finally {
         body.stop();
     }
@@ -670,6 +676,28 @@ test('a cave whose mouth is off to the side is found', async () => {
         const { status, message, walked } = await walkSeeing(cave(mouth), 'goTo', COAL);
         assert.equal(status, 'done', message);
         assert.ok(walked < 2.8 * mouth, `${walked} blocks for a mouth ${mouth} away`);
+    }
+});
+
+test('with see-all it comes out alive from flooded caves and lakes under a roof', async () => {
+    const lands = ({ health, end, message }, what) => assert.ok(health === 20 && end.air > 200, `${what}: health ${health}, air ${end.air}, ${message}`);
+    for (const [make, seeds] of [[flooded, [5, 25, 605]], [roofed, [5, 9]], [hall, [2, 7]]]) for (const seed of seeds) {
+        const { world, start, goal } = make(seed);
+        lands(await walkSeeing(world, 'goTo', { target: { block_loc: goal }, closeness: 1 }, { start }), `${make.name} ${seed} by position`);
+        world.set(...goal, 'coal_ore');
+        lands(await walkSeeing(world, 'goTo', COAL, { start }), `${make.name} ${seed} by type`);
+    }
+});
+
+test('with see-all a player who is under a roof already gets out, whatever is asked', async () => {
+    const { world } = hall(1);
+    world.set(6, 56, 24, 'coal_ore'); // the other way
+    world.set(-9, 50, 20, 'iron_ore'); // closed in
+    for (const [x, z, air] of [[2.5, 16.5, 170], [-3.5, 14.5, 160], [4.5, 15.5, 200]]) {
+        for (const target of [{ block_type: 'coal_ore' }, { block_loc: [60, 64, 60] }, { block_loc: [40, 50, 40] }]) {
+            const { health, end, message } = await walkSeeing(world, 'goTo', { target, closeness: 1 }, { start: { x, y: 57.2, z }, air });
+            assert.ok(health === 20 && (end.on_ground || end.air > 200), `from ${x} ${z} to ${JSON.stringify(target)}: health ${health}, air ${end.air}, ${message}`);
+        }
     }
 });
 

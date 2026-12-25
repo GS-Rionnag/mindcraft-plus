@@ -7,7 +7,7 @@ const STEP_UP = 0.6; // higher than this needs a jump
 const JUMP_UP = 1.1; // and higher than this cannot be jumped with ease
 const MAX_DROP = 1.01;
 const STAND = 0.5; // blocks from one jump up to the next, at least
-const HURTS = new Set(['lava', 'fire', 'soul_fire', 'campfire', 'soul_campfire', 'magma_block', 'cactus', 'sweet_berry_bush', 'wither_rose',
+export const HURTS = new Set(['lava', 'fire', 'soul_fire', 'campfire', 'soul_campfire', 'magma_block', 'cactus', 'sweet_berry_bush', 'wither_rose',
     'pointed_dripstone', 'powder_snow', 'cobweb', 'nether_portal', 'end_portal']);
 
 const key = (x, y, z) => `${x},${y},${z}`;

@@ -7,7 +7,7 @@ const MOST_SEEN = 60000;
 const NEAR = 3; // blocks. Beside a place is as good as the place
 const PLACE = /(?<![\d.])(-?\d+), ?(-?\d+), ?(-?\d+)(?!\.?\d)/g; // whole numbers: where the player stands is told with decimals, and is no secret
 const ENTITY = /\b(?:id|entity) (\d+)/g;
-const SEEN = '+'; // in front of the hash of a place that sight knows
+const SEEN = '~'; // in front of the hash of a place that sight knows. No hash has it in it
 
 /** Every position within NEAR blocks of a place. */
 function* around([x, y, z]) {
