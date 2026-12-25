@@ -2,7 +2,14 @@ plugins {
     id 'net.fabricmc.fabric-loom' version "${loom_version}"
 }
 
+// the mod's own code, or that of another version, which tests/client/courses compares with it
+def modSource = findProperty('modSource') ?: projectDir
+
 sourceSets {
+    main {
+        java.srcDirs = [file("${modSource}/src/main/java")]
+        resources.srcDirs = [file("${modSource}/src/main/resources")]
+    }
     // code that acts in every way the input-only check must catch. Never part of the mod
     violations {
         compileClasspath += sourceSets.main.compileClasspath + sourceSets.main.output
@@ -58,7 +65,7 @@ test {
 }
 
 // The mod may act on the game only through keyboard and mouse input. See buildSrc/src/main/java/InputOnly.java.
-def allowed = file('input-only-allowed.txt')
+def allowed = file("${modSource}/input-only-allowed.txt")
 
 tasks.register('checkInputOnly', InputOnlyCheck) {
     description = 'Fails if the mod reaches any part of the game that is not on the reviewed list.'

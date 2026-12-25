@@ -15,9 +15,11 @@
 //   scene    commands that build what it needs, after the world was put back to lib/scene.js
 //   order    a number: higher runs later, 50 if not given. Only for a topic that spoils something for the others
 //   manual   true if it runs only when named
+//   shows_ore  true if the bot gets to see diamond ore in it. In all others the mod may not send a word of it, since the
+//            scene has some behind a wall
 // Each topic gets the scene anew, with the player at 0.5 -60 0.5 looking south, the bot stopped and the window focused.
 
-import { readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -25,7 +27,7 @@ import { agent, connected, openPage, startAgent } from './lib/agent.js';
 import { check, count, killAll, seconds, sleep, until } from './lib/checks.js';
 import { driver, endGame, newWorld, removeWorld, startGame, status } from './lib/game.js';
 import { closeApps } from './lib/outside.js';
-import { game, temp } from './lib/places.js';
+import { game, removeTemp } from './lib/places.js';
 import { relay, startRelay } from './lib/relay.js';
 import { SCENE_RULES, resetScene } from './lib/scene.js';
 
@@ -35,7 +37,7 @@ async function topics(names) {
     const all = [];
     for (const file of readdirSync(folder).filter(file => file.endsWith('.js')).sort()) {
         const topic = await import(pathToFileURL(path.join(folder, file)).href);
-        all.push({ order: 50, rules: [], scene: [], manual: false, ...topic, name: file.slice(0, -3) });
+        all.push({ order: 50, rules: [], scene: [], manual: false, shows_ore: false, ...topic, name: file.slice(0, -3) });
     }
     if (process.argv.includes('--list')) {
         for (const { name, manual } of all) console.log(name + (manual ? '  (only when named)' : ''));
@@ -63,8 +65,11 @@ async function main(chosen) {
     await newWorld();
     await connected();
     await openPage();
+    const leaks = [];
+    let from = 0;
     for (const topic of chosen) {
         await resetScene(topic.scene);
+        from ??= relay.from_mod.length; // the ore is behind its wall again
         const began = Date.now();
         try {
             await topic.run();
@@ -72,8 +77,11 @@ async function main(chosen) {
             await failed(error);
         }
         await closeApps();
+        if (!topic.shows_ore && relay.from_mod.slice(from).some(({ text }) => text.includes('diamond_ore'))) leaks.push(topic.name);
+        from = topic.shows_ore ? null : relay.from_mod.length;
         console.log(`      ${topic.name} took ${Math.round((Date.now() - began) / 1000)} s`);
     }
+    check('in no other topic did the mod send a word of the ore behind the wall', !leaks.length, leaks.join(', '));
     if (relay.view_ms.length) console.log(`\n      a look over the view took ${Math.min(...relay.view_ms)} to ${Math.max(...relay.view_ms)} ms`);
     const { said, outside_focus } = await status();
     if (outside_focus.length) console.log(`      someone else changed the focus of the window: ${outside_focus.join(', ')}`);
@@ -93,7 +101,7 @@ async function run() {
     killAll();
     await sleep(500);
     removeWorld();
-    rmSync(temp, { recursive: true, force: true });
+    removeTemp();
     console.log(`\n${count.failures ? `${count.failures} FAILED` : 'All passed'}, ${count.checks} checks in ${seconds()} s. Screenshots: ${path.join(game, 'screenshots')}`);
     process.exit(count.failures ? 1 : 0);
 }

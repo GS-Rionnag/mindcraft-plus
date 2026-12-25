@@ -1,12 +1,13 @@
 # Tests
 
-Four kinds, from quick to thorough. None needs a language model or an API key.
+Five kinds, from quick to thorough. None needs a language model or an API key.
 
 | what | where | needs | run with |
 | --- | --- | --- | --- |
 | Unit tests | `unit/` | nothing | `npm test` |
 | In-world tests | `agent/` | a Minecraft world with cheats | `npm run test:agent` |
 | Client test | `client/` | a desktop, see below | `npm run test:client` |
+| Practice courses | `client/courses/` | a desktop | `node tests/client/courses/run.js` |
 | Challenges | `challenges/` | a Paper server with RCON | `npm run challenge` |
 
 ## Unit tests
@@ -39,6 +40,11 @@ and GUI scales, without an agent: `node tests/client/screens.js [--times 5] [sce
 server has must add up. `client/hands.js` does the same kind of thing for digging, eating and placing.
 
 To run test clients from two worktrees at once, give each another `CLIENT_TEST_SLOT` (0, 1, ...), which moves its ports.
+
+## Practice courses
+
+The courses of `challenges/`, and some simple ones, played through the real client and scored the same way, for one version
+of the code or several side by side. See [client/courses/README.md](client/courses/README.md).
 
 ## Challenges
 

@@ -272,7 +272,7 @@ that is all that holds it back.
 | `screen/` | `Screens`: which open screen is the bot's own, clicks in it, and closing it without a loss. `ScreenReader`: what it shows. `CursorPath`: the way of the cursor |
 | `link/Link` | Connects, retries every 2 s, and drops a connection that is silent for 5 s |
 | `buildSrc/` | `checkInputOnly`: reads the compiled mod and allows only members listed in `input-only-allowed.txt`. `checkInputOnlyCatches` runs it on `src/violations/`, which must all be caught |
-| `src/dev/` | A second mod for `npm run test:client`. Not in the jar |
+| `src/dev/` | A second mod for the tests in `tests/client/`: plays the owner, runs commands in the test world, watches the head move. Not in the jar |
 
 - While the bot has control, `MinecraftMixin` tells the game its window is active, or it would pause and ignore the mouse
   in the background. `Guard` reads the real focus.
@@ -290,4 +290,4 @@ that is all that holds it back.
 ## Tests
 
 See [tests/README.md](../tests/README.md). `tests/unit/` needs nothing running. `tests/agent/` needs a live world, and
-`tests/challenges/` a Paper server. None of them calls an LLM.
+`tests/challenges/` a Paper server, and `tests/client/` a desktop. None of them calls an LLM.
