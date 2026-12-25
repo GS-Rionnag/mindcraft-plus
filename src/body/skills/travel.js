@@ -187,7 +187,9 @@ class Traveller {
 
     /** The places it swam through since it had its head in the air last, without the loops: a way back that is there. */
     _keepTrail(cell) {
-        if (!this.under) {
+        // a single breath under a ceiling is not the way out, and would cost it the memory of that
+        this.states_out = this.under ? 0 : (this.states_out ?? 0) + 1;
+        if (this.states_out > 2 || !this.under && !this.trail) {
             this.trail = [cell];
             return;
         }
@@ -598,8 +600,9 @@ class Traveller {
                 const { state } = this;
                 if (!this.under) {
                     if (state.air >= FULL_AIR) return true;
-                    cells = search = null;
-                    known = false;
+                    cells = this.trail?.length > 1 ? back() : null;
+                    known = !!cells;
+                    search = null;
                     this.rest();
                     await this.next();
                     continue;
@@ -713,7 +716,7 @@ class Traveller {
             swimmer.only_known = true;
             const reason = await swimmer.go();
             swam = true;
-            for (const key of ['state', 'held', 'aimed', 'under', 'airborne', 'trail', 'velocity']) this[key] = swimmer[key];
+            for (const key of ['state', 'held', 'aimed', 'under', 'airborne', 'trail', 'states_out', 'velocity']) this[key] = swimmer[key];
             // what it remembered as land can be water by now, and in low water it takes a moment to come down on the ground
             for (let j = 0; reason === null && j < 20 && !this.under; j++) {
                 if (this.state.on_ground) return 'land';

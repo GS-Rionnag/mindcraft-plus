@@ -467,7 +467,7 @@ async function withRunner(world, start, tasks, fn) {
 }
 
 test('comes out alive from random flooded caves and lakes under a roof', async () => {
-    for (const [make, seeds] of [[cave, [5, 6, 25, 30]], [roofed, [5, 9]], [hall, [2, 7]]]) for (const seed of seeds) {
+    for (const [make, seeds] of [[cave, [5, 6, 25, 30, 605]], [roofed, [5, 9]], [hall, [2, 7]]]) for (const seed of seeds) {
         const { world, start, goal } = make(seed);
         const { trace, end, reason } = await go(world, goal, { start, radius: 1, states: 6000 });
         assert.ok(Math.min(...trace.map(({ health }) => health)) === 20 && end.air > 200, `${make.name} ${seed}: health ${end.health}, air ${end.air}, ${reason}`);
