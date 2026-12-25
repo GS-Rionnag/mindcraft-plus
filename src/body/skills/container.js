@@ -9,21 +9,24 @@ const LOOKS_AROUND = 5; // views that make a full circle
 const NEAR = 4; // blocks from the eye, within reach of any part of it that is seen
 
 /**
- * The blocks of some types that can be seen, the nearest first, after looking around for them: [{name, block, point}].
- * @param {boolean} [all] - look all around even when there is one in view already.
+ * The blocks of some types that can be seen, the nearest first: [{name, block, point}]. The head turns only when there is
+ * none in view.
+ * @param {Object[]} [known] - what an earlier search found, which was not enough: look all around for others.
  */
-export async function search(ctx, names, range = 32, all = false) {
-    const { yaw } = await ctx.nextState();
+export async function search(ctx, names, range = 32, known = []) {
+    const { yaw, pitch } = await ctx.nextState();
+    const height = Math.min(35, Math.max(-20, pitch)); // as it is, unless nothing could be seen that way
     const found = new Map();
-    for (let i = 0; i < LOOKS_AROUND; i++) {
+    const old = new Set(known.map(({ block }) => block.join()));
+    for (let i = known.length ? 1 : 0; i < LOOKS_AROUND; i++) {
         if (i) {
-            await ctx.body.aimAlong(yaw + i * 360 / LOOKS_AROUND, 20);
+            await ctx.body.aimAlong(yaw + i * 360 / LOOKS_AROUND, height);
             await settle(ctx);
         }
         const { blocks } = await ctx.body.view(range);
         ctx.check();
-        for (const name of names) for (const at of blocks[name]?.nearest ?? []) found.set(at.join(), { name, block: at, point: middleOf(at) });
-        if (found.size && !all) break;
+        for (const name of names) for (const at of blocks[name]?.nearest ?? []) if (!old.has(at.join())) found.set(at.join(), { name, block: at, point: middleOf(at) });
+        if (found.size && !known.length) break;
     }
     const state = await ctx.nextState();
     const away = ({ point }) => distance(point, { ...state, y: state.eye });
@@ -39,9 +42,13 @@ export async function given(ctx, target, names, what) {
     }
     const at = target.block_loc;
     if (!at) return { problem: `That is not ${what}. Give block_loc, as [x, y, z].` };
-    await aim(ctx, middleOf(at));
-    const [block] = await ctx.body.blocksAt([at]);
+    let [block] = await ctx.body.blocksAt([at]);
     ctx.check();
+    if (!block) { // not in view
+        await aim(ctx, middleOf(at));
+        [block] = await ctx.body.blocksAt([at]);
+        ctx.check();
+    }
     if (block && !names.includes(block.name)) return { problem: `The block at ${placeText(at)} is ${block.name}, not ${what}.` };
     return { place: { name: block?.name ?? what, block: at, point: middleOf(at) } };
 }
@@ -58,9 +65,14 @@ async function reach(ctx, place) {
         await body.hold([]);
         state = await ctx.nextState();
     }
-    await aim(ctx, place.point);
-    const part = await body.partOf(place.block);
+    // one move of the head, straight to the part that is clicked, when that can be seen from here
+    let part = await body.partOf(place.block);
     ctx.check();
+    if (part.x === undefined) {
+        await aim(ctx, place.point);
+        part = await body.partOf(place.block);
+        ctx.check();
+    }
     if (part.x === undefined) {
         if (problem) return `You could not get to ${where}: ${problem}.`;
         return `You cannot click on ${where}: ${part.behind ? `${part.name} is in the way` : 'no side of it is in view and within reach'}.`;

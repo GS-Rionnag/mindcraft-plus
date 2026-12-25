@@ -168,3 +168,26 @@ test('no fuel is told, with what would do', async () => {
 test('a plan comes from what the bot carries', () => {
     assert.match(craftingPlan({ items: [{ slot: 0, name: 'oak_log', count: 3 }] }, 'wooden_pickaxe', 1), /planks[^]*stick[^]*wooden_pickaxe/);
 });
+
+test('the head moves only for a reason', async () => {
+    const chests = { [NEAR]: [{ slot: 0, name: 'bread', count: 10 }], '4,64,0': [{ slot: 0, name: 'coal', count: 3 }] };
+    await withBody({ chests, blocks: { [NEAR]: 'chest', '4,64,0': 'chest' }, items: [{ slot: 0, name: 'oak_log', count: 2 }] }, async (body, run) => {
+        const moves = [];
+        for (const name of ['aimAt', 'aimAlong']) {
+            const real = body[name].bind(body);
+            body[name] = (...to) => {
+                moves.push(name);
+                return real(...to);
+            };
+        }
+        const during = async (...task) => {
+            moves.length = 0;
+            assert.ok((await run(...task)).success);
+            return moves.join();
+        };
+        assert.equal(await during('takeFromChest', { items: { bread: 3 }, chest: { block_loc: AT } }), 'aimAt', 'one move to the chest and none after it');
+        assert.equal(await during('takeFromChest', { items: { bread: 3 } }), 'aimAt', 'no looking around with a chest in view');
+        assert.equal(await during('craftRecipe', { recipe_name: 'oak_planks' }), '');
+        assert.equal(await during('equip', { item_name: 'oak_log' }), '');
+    });
+});

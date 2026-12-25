@@ -105,13 +105,13 @@ export async function equip(ctx, { item_name }) {
 
 // ---- discard ----
 
-/** Turns so that nothing within reach is in front, or what is thrown bounces back. */
+/** Turns if something within reach is in front, the ground too: what is thrown would bounce back or land at the feet. */
 async function faceOpenSpace(ctx) {
-    const { yaw } = await ctx.nextState();
-    for (let turn = 0; turn < 4; turn++) {
+    const { yaw, target } = await ctx.nextState();
+    for (let turn = 0, blocked = target; blocked && turn < 4; turn++) {
         await ctx.body.aimAlong(yaw + turn * 90, 0);
         await settle(ctx);
-        if (!(await ctx.nextState()).target) return;
+        blocked = (await ctx.nextState()).target;
     }
 }
 
@@ -156,14 +156,14 @@ export async function discard(ctx, { items }) {
 
 // ---- chests ----
 
-/** The chests to try, the nearest first: the one given, or those in view. */
-async function chests(ctx, chest, all) {
+/** The chests to try, the nearest first: the one given, or those in view, and only when there are none those around. */
+async function chests(ctx, chest) {
     if (chest) {
         const { place, problem } = await given(ctx, chest, CHESTS, 'a chest or barrel');
         if (problem) ctx.fail(problem);
         return place ? [place] : [];
     }
-    const found = await search(ctx, CHESTS, 32, all);
+    const found = await search(ctx, CHESTS, 32);
     if (!found.length) ctx.fail('You looked all around and see no chest or barrel.');
     return found.slice(0, MAX_CHESTS);
 }
@@ -173,13 +173,15 @@ const beside = (a, b) => a[1] === b[1] && Math.abs(a[0] - b[0]) + Math.abs(a[2] 
 /**
  * Opens one chest after the other until the work is done.
  * @param {function(Work, Object): Promise<boolean>} fn - returns whether that was all.
+ * @param {boolean} [others] - whether to look around for other chests when these were not enough.
  * @returns {Promise<number>} how many were opened.
  */
-async function eachChest(ctx, places, fn) {
+async function eachChest(ctx, places, fn, others = false) {
     let opened = 0;
     const done = [];
     const problems = [];
-    for (const place of places) {
+    const queue = [...places];
+    for (let place = queue.shift(); place; place = queue.shift() ?? (others && opened < MAX_CHESTS ? await more() : undefined)) {
         // the other half of a double chest that was looked into
         if (done.some(other => other.big && other.name === place.name && beside(other.block, place.block))) continue;
         const { problem, result } = await atBlock(ctx, place, CHEST_SCREENS, async work => {
@@ -192,6 +194,12 @@ async function eachChest(ctx, places, fn) {
         }
         opened++;
         if (result.finished) break;
+    }
+
+    async function more() {
+        others = false;
+        queue.push(...(await search(ctx, CHESTS, 32, places)).slice(0, MAX_CHESTS - opened));
+        return queue.shift();
     }
     if (!opened) problems.forEach(problem => ctx.fail(problem));
     return opened;
@@ -221,7 +229,7 @@ export async function takeFromChest(ctx, { items, chest }) {
     const got = {};
     const seen = {};
     let full = false;
-    const opened = await eachChest(ctx, await chests(ctx, chest, true), async (work) => {
+    const opened = await eachChest(ctx, await chests(ctx, chest), async (work) => {
         for (const [name, count] of wanted) {
             const there = work.count(['container'], name);
             seen[name] = (seen[name] ?? 0) + there;
@@ -233,7 +241,7 @@ export async function takeFromChest(ctx, { items, chest }) {
             if (taken < want) full = true;
         }
         return full || [...wanted].every(([name, count]) => (got[name] ?? 0) >= count);
-    });
+    }, !chest);
     if (!opened) return;
     const where = opened > 1 ? `the ${opened} chests you looked into` : 'the chest';
     if (Object.values(got).some(count => count)) ctx.log(`You took ${listed(got)}.`);
