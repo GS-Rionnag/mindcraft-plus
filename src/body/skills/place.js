@@ -51,7 +51,7 @@ export async function moveAway(ctx, { distance }) {
         tried.push(yaw);
         const to = { x: start.x - Math.sin(yaw * Math.PI / 180) * (distance + PAST), z: start.z + Math.cos(yaw * Math.PI / 180) * (distance + PAST) };
         const goal = () => ({ ...to, y: groundAt(world, to.x, state.y, to.z) ?? state.y, radius: 1 });
-        const result = await travelUntil(ctx, goal, there, SEARCH + 2 * distance);
+        const result = await travelUntil(ctx, goal, there, { search: SEARCH + 2 * distance });
         reason = result.reason ?? reason;
         state = await ctx.nextState();
     }

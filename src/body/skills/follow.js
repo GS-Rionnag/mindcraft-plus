@@ -39,9 +39,10 @@ export function keysTowards(yaw, { x, z }) {
 /**
  * Walks as travel() does, until watch(state) gives something. It is asked in every state in which one can stop, not in the
  * middle of a jump.
+ * @param {Object} [options] - as those of travel().
  * @returns {Promise<{left?: *, reason?: string | null}>} what watch gave, or what travel() did.
  */
-export async function travelUntil(ctx, goal, watch, search) {
+export async function travelUntil(ctx, goal, watch, { search, stay = false } = {}) {
     let left;
     const watched = {
         __proto__: ctx,
@@ -54,7 +55,7 @@ export async function travelUntil(ctx, goal, watch, search) {
         },
     };
     try {
-        return { reason: await travel(watched, goal, search) };
+        return { reason: (await travel(watched, goal, { search, stay })).reason };
     } catch (error) {
         if (!(error instanceof Leave)) throw error;
         await ctx.body.hold([]);
@@ -93,7 +94,7 @@ export class Companion {
 
     /** Walks until watch gives something, see travelUntil. */
     async walk(goal, watch, search) {
-        const result = await travelUntil(this.ctx, goal, watch, search);
+        const result = await travelUntil(this.ctx, goal, watch, { search, stay: true }); // rest() keeps it afloat
         this.held = '';
         return result;
     }
