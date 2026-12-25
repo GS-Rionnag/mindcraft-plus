@@ -1,4 +1,4 @@
-import { distance, find, flatDistance, settle, yawTo } from './look.js';
+import { distance, findSomebody, flatDistance, settle, yawTo } from './look.js';
 import { Companion } from './follow.js';
 import { PICKED_UP_AFTER, entries, listed, throwOut } from './items.js';
 import { itemCounts } from './hands.js';
@@ -164,7 +164,7 @@ export async function givePlayer(ctx, { player_name, items }) {
     for (const { name, count } of wanted) if (!count) ctx.fail(`You have no ${name} to give.`);
     const some = wanted.filter(({ count }) => count);
     if (!some.length) return;
-    const found = await find(ctx, { player: player_name }, FAR, true);
+    const found = await findSomebody(ctx, { player: player_name }, FAR);
     if (!found) return;
     const giver = new Giver(ctx, found);
     const names = some.map(({ name }) => name);

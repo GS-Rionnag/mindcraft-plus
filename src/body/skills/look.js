@@ -123,6 +123,22 @@ export async function find(ctx, target, range = 64, to_go = false) {
     return null;
 }
 
+const JUST_NOW = 400; // ms. The mod tells who is in view every 4 states
+const HEARS = 6; // states
+
+/**
+ * Finds a player or creature as find() does, to go there, but at once when they are in view: a look over the whole view takes about a
+ * second, in which they may walk away, or into it.
+ */
+export async function findSomebody(ctx, target, range = 64) {
+    for (let i = 0; i < HEARS; i++) {
+        const state = await ctx.nextState();
+        const there = ctx.body.memory.entities.filter(e => matches(e, target) && Date.now() - e.seen_at < JUST_NOW && distance(e, state) <= range);
+        if (there.length) return { ...foundEntity(nearestOf(there, e => e, state)), seen: true, known: true };
+    }
+    return find(ctx, target, range, true);
+}
+
 /** What is in view, in words. */
 export function viewText(view, state) {
     const here = { x: state.x, y: state.y + EYE, z: state.z };
