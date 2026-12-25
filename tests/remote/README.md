@@ -13,7 +13,7 @@ names: Linux with Node 22 and git, and nothing else installed. All options are a
   commit nobody sees. What git ignores is not sent; name it with `--with` if the command needs it.
 - **What comes back** are the new files the command made, also those git ignores, up to 300 MB. A file that belongs to the code is not
   brought back when the command changes it; you are told.
-- **`--cores`** is what the command gets, 4 if not given, and it cannot use more. `npm test` needs 2: it waits for its longest file. A script that asks how many processors there are is told
+- **`--cores`** is the most the command gets, 4 if not given. It starts with fewer when only those are free; a game waits for all of its own. `npm test` needs 2: it waits for its longest file. A script that asks how many processors there are is told
   twice that many, since each core has two threads. Commands share cores with each other. Commands wait for each other there when there is no room, first the
   workspace that has waited longest since its last run, and `--last` after all others.
 - **`--games <n>`** is for client tests: `node tests/remote/remote.mjs --games 1 -- npm run test:client -- walk`. Test games there have no

@@ -105,9 +105,22 @@ const began = (who) => { try { return statSync(at('state', 'began', who)).mtimeM
 /** Whether one waiting run goes before another: --last after all others, then the workspace whose last run began longest ago, then who came first. */
 const goesFirst = (a, b) => (!!a.last - !!b.last || began(a.who) - began(b.who) || a.since - b.since) < 0;
 
+// Goes up with every change of who goes before whom. Copies of this script by other rules run at the same time, and two that each
+// let the other go first would wait for ever, with everybody behind them: so a run waits only behind those by its own rules
+const RULES = 2;
+const PASS_AFTER_MS = 5000, PASS_UNTIL_MS = 10 * 60000;
+
+/** Whether this one waits behind the other. A larger one that does not fit yet lets smaller ones go, but not for ever. */
+function waitsBehind(me, other) {
+    if (other.cores || other.rules !== RULES || !!other.game !== !!me.game || !goesFirst(other, me)) return false;
+    const waited = Date.now() - other.since;
+    const larger = other.memory > me.memory || !!me.game && other.wants > me.wants;
+    return !larger || waited < PASS_AFTER_MS || waited > PASS_UNTIL_MS;
+}
+
 /** Waits until there is room, and returns the cores this run may use. */
 async function takePlace(spec) {
-    const me = { id: spec.id, pid: process.pid, since: Date.now(), game: !!spec.games, games: spec.games, slot: 0, wants: spec.cores, memory: spec.memory, last: !!spec.last, who: spec.who.replace(/[^\w.-]/g, '_') || 'other', what: spec.command.join(' ').slice(0, 200), cores: null };
+    const me = { id: spec.id, pid: process.pid, since: Date.now(), rules: RULES, game: !!spec.games, games: spec.games, slot: 0, wants: spec.cores, memory: spec.memory, last: !!spec.last, who: spec.who.replace(/[^\w.-]/g, '_') || 'other', what: spec.command.join(' ').slice(0, 200), cores: null };
     const file = path.join(PLACES, `${spec.id}.json`);
     const save = () => { writeFileSync(`${file}.new`, JSON.stringify(me)); renameSync(`${file}.new`, file); };
     process.on('exit', () => rmSync(file, { force: true }));
@@ -117,7 +130,7 @@ async function takePlace(spec) {
     for (;;) {
         const wait = await locked(() => {
             const others = places().filter(place => place.id !== me.id);
-            const before = others.filter(place => !place.cores && !!place.game === me.game && goesFirst(place, me));
+            const before = others.filter(place => waitsBehind(me, place));
             if (before.length) return `${before.length} before this one`;
             const shared = os.loadavg()[0] < all.flat().length / 2 ? SHARED_WHEN_IDLE : SHARED;
             // the first cores are for games. They get others too while nothing else waits for those
@@ -127,7 +140,8 @@ async function takePlace(spec) {
             // so several get the same core
             const taken = (i) => others.reduce((sum, place) => sum + (place.cores?.includes(i) ? place.game ? Infinity : 1 : 0), 0);
             const free = mine.map(i => ({ i, taken: taken(i) })).filter(core => core.taken < (me.game ? 1 : shared)).sort((a, b) => a.taken - b.taken || a.i - b.i);
-            const wants = Math.min(me.wants, mine.length);
+            // a game needs all it asks for. Another command only gets slower with fewer cores than it asked for, and waiting is slower still
+            const wants = me.game ? Math.min(me.wants, mine.length) : Math.max(1, Math.min(me.wants, free.length));
             if (free.length < wants) return `${free.length} of ${mine.length} cores are free, it wants ${wants}`;
             // those that have just begun do not use all of theirs yet
             const coming = others.filter(place => place.cores && Date.now() - place.started < 60000).reduce((sum, place) => sum + place.memory, 0);
