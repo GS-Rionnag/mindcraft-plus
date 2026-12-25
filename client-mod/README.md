@@ -106,7 +106,7 @@ Any other app that can start a local (stdio) MCP server works the same way: comm
 | | |
 | --- | --- |
 | `/bot collect 10 wood` | Digs what it sees with the best tool in the hotbar, and picks up the drops. "wood", "stone", "dirt", "grass" and "coal" work as well as exact names. It counts what arrived in the inventory |
-| `/bot eat something` | Eats or drinks one thing from the hotbar |
+| `/bot eat something` | Eats one food from the hotbar that does no harm: no rotten flesh, raw chicken or pufferfish unless you name it |
 | `/bot put down a torch` | Places one block on the ground in front of it |
 
 It uses only what is in the hotbar; it can move things there, see below. It does not dig what it stands on, blocks with lava or water against them, or what would
@@ -136,6 +136,11 @@ need the option Use Item/Place Block set to Hold, as it is by default.
 It goes to things in view and to things it saw earlier, and finds a way over what it has seen: around walls, up and down
 blocks, over gaps, through water, up ladders and through wooden doors. Where it has not been it looks for a way as it goes.
 What is behind something it has not seen, and it does not pretend to know. When it cannot get somewhere it says why.
+
+It turns back for air while it still has enough, and does not stay in deep water: it swims to land when some is near, and
+stays afloat otherwise. With nothing left to do there it keeps the controls so that you do not drown, and the label says
+"Keeping you afloat". Any key or mouse movement gives them to you as always, and **you sink then**, since it lets go of every key.
+Under water with no way up it says so and goes on trying to rise. It does not dig itself out.
 
 It remembers what it saw until mindcraft is closed, for each world and dimension by itself. On a server it forgets when you
 leave and come back, because it cannot tell whether that is the same world.

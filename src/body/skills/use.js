@@ -7,6 +7,8 @@ import { meant } from './names.js';
 const REACTS = new RegExp('chest|barrel|shulker|furnace|smoker|crafting|table|anvil|grindstone|stonecutter|loom|beacon|brewing|enchant|' +
     'hopper|dispenser|dropper|crafter|door|gate|button|lever|bed$|sign|cake|bell|jukebox|note_block|repeater|comparator|daylight|lectern|' +
     'respawn_anchor|command_block|structure_block|jigsaw|pot$|campfire|composter|cauldron|berry_bush|cave_vines|beehive|bee_nest|bookshelf|shelf$|dragon_egg|candle|redstone_wire|frame|spawner|vault');
+const SOIL = new RegExp('^(grass_block|dirt|coarse_dirt|rooted_dirt|podzol|mycelium|(pale_)?moss_block|mud|muddy_mangrove_roots|farmland|' +
+    '(short|tall)_(dry_)?grass|(large_)?fern|(dead_)?bush|leaf_litter|snow)$'); // for sweet berries. The plants make way for them
 const EATING = 90; // states. The slowest food takes 32 ticks
 
 /** The slot of the hotbar with an item, or why there is none. fits tells which items can be meant. */
@@ -30,19 +32,53 @@ const countOf = async (ctx, name) => {
     return items.filter(item => item.name === name).reduce((sum, { count }) => sum + count, 0);
 };
 
+// They poison, make hungry, send one somewhere, or nobody can tell what they do
+const HARMS = new Set(['rotten_flesh', 'spider_eye', 'poisonous_potato', 'pufferfish', 'chicken', 'suspicious_stew', 'chorus_fruit']);
+const DRINKS = /potion$|^(ominous_bottle|milk_bucket)$/;
+const PRECIOUS = new Set(['golden_apple', 'enchanted_golden_apple', 'golden_carrot']);
+
+/** What to eat when no food is named: {name}, or {problem}. hunger is how much of the bar is empty. */
+export function pickFood(items, hunger) {
+    // a mod from before it told nutrition says only what can be eaten or drunk
+    const told = items.some(({ nutrition }) => nutrition !== undefined);
+    const foods = told ? items.filter(({ nutrition }) => nutrition > 0) : items.filter(({ food, name }) => food && !DRINKS.test(name)).map(item => ({ ...item, nutrition: 1 }));
+    const good = foods.filter(({ name }) => !HARMS.has(name));
+    const at_hand = good.filter(({ slot }) => slot < HOTBAR);
+    const only_precious = at_hand.length > 0 && at_hand.every(({ name }) => PRECIOUS.has(name));
+    const elsewhere = good.find(({ name, slot }) => slot >= HOTBAR && !PRECIOUS.has(name)) ?? good.find(({ slot }) => slot >= HOTBAR);
+    if (only_precious && hunger <= 0) return { problem: `You are not hungry, and ${at_hand[0].name} is worth keeping. Name it if you want to eat it all the same.` };
+    if (at_hand.length && !(only_precious && elsewhere && !PRECIOUS.has(elsewhere.name))) {
+        // as much as fits, and nothing precious while there is something else
+        const wasted = ({ nutrition }) => Math.max(0, nutrition - hunger);
+        const rank = (a, b) => PRECIOUS.has(a.name) - PRECIOUS.has(b.name) || wasted(a) - wasted(b) || b.nutrition - a.nutrition || a.slot - b.slot;
+        return { name: at_hand.toSorted(rank)[0].name };
+    }
+    if (elsewhere) return { problem: `The ${elsewhere.name} is in your inventory and not in your hotbar. Take it in hand with equip first.` };
+    if (foods.length) return { problem: `All you have to eat is ${[...new Set(foods.map(({ name }) => name))].join(' and ')}, which can harm you. Name it if you want to eat it all the same.` };
+    return { problem: 'You have no food.' };
+}
+
 /** Task: eat or drink something from the hotbar. Params: item_name. */
 export async function consume(ctx, { item_name }) {
     const { body } = ctx;
     const any = ['food', 'something', 'anything'].includes(plain(item_name));
-    if (any) item_name = (await body.inventory()).items.find(item => item.food && item.slot < HOTBAR)?.name ?? item_name;
+    if (any) {
+        const { food } = await ctx.nextState();
+        const picked = pickFood((await body.inventory()).items, 20 - food);
+        ctx.check();
+        if (picked.problem) return ctx.fail(picked.problem);
+        item_name = picked.name;
+    }
     const { item, problem } = await inHotbar(ctx, item_name, ({ food }) => food, 'eat or drink');
-    if (problem) return ctx.fail(any ? 'You have nothing to eat in your hotbar.' : problem);
+    if (problem) return ctx.fail(problem);
     await selectSlot(ctx, item.slot);
 
     // the same button opens a chest or feeds an animal, so look at nothing of the kind
     let state = await ctx.nextState();
     const { yaw, pitch } = state;
-    const inTheWay = () => state.target && (state.target.entity !== undefined || REACTS.test(state.target.name));
+    // some food is planted when it is clicked on the right ground, and eaten on any other block
+    const soil = item.name === 'sweet_berries' ? SOIL : item.block ? /^farmland$/ : null;
+    const inTheWay = () => state.target && (state.target.entity !== undefined || REACTS.test(state.target.name) || soil?.test(state.target.name));
     // as little as will do
     for (const [side, up] of [[0, 25], [30, 0], [-30, 0], [0, 50], [70, 20], [-70, 20], [180, 20], [0, 90]]) {
         if (!inTheWay()) break;
@@ -62,6 +98,10 @@ export async function consume(ctx, { item_name }) {
     }
     await body.hold([]);
     state = await ctx.nextState();
+    if (eaten && item.block) {
+        for (let i = 0; i < 10 && state.food <= food; i++) state = await ctx.nextState();
+        if (state.food <= food) return ctx.fail(`1 ${item.name} is gone, but your hunger bar did not rise. It may have been planted.`);
+    }
     if (eaten) ctx.log(`You consumed 1 ${item.name}. Your hunger bar went from ${food} to ${state.food} of 20.`);
     else ctx.fail(`The ${item.name} did not get eaten.${food >= 20 ? ' You are not hungry.' : ''}`);
 }
