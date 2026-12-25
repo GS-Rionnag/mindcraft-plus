@@ -40,13 +40,13 @@ const ALL = Object.values(KEYS);
 const told = new Uint8Array(200);
 
 export class Planner {
-    constructor(course, way, { seed = 1, allowed = 127, settings = PLAN, delay = LIMITS.reaction_ticks, limits = LIMITS, later = 0, unsteady = null } = {}) {
+    constructor(course, way, { seed = 1, allowed = 127, settings = PLAN, delay = LIMITS.reaction_ticks, limits = LIMITS, view = LIMITS, later = 0, unsteady = null } = {}) {
         Object.assign(this, { course, way, settings, delay, later, unsteady });
         this.chance = random(seed);
         this.table = settings.table ?? (settings.judge ? readJudge() : null);
         this.bits = ALL.filter(bit => bit & allowed);
         this.fingers = new Fingers(limits);
-        this.wrist = new Wrist(course.start.yaw);
+        this.wrist = new Wrist(course.start.yaw, view);
         this.known = newPlayer(course); // as it was when it was last seen, which is `delay` ticks ago
         this.now = newPlayer(course); // as it must be by now
         this.trial = newPlayer(course);
@@ -55,11 +55,12 @@ export class Planner {
         const blank = () => ({ keys: new Uint8Array(settings.ahead), yaw: new Float32Array(settings.ahead).fill(course.start.yaw) });
         this.group = Array.from({ length: settings.keeps }, () => { let plan = blank(); for (let i = 0; i < 6; i++) plan = this._change(plan); return plan; });
         this.out = { keys: 0, mouse: 0 };
+        this.last = null; // the plan it goes by
     }
 
     /** @param {{x: number, y: number, z: number, yaw: number}} state - as it is after tick t - 1. Used only after the delay */
     act(t, { x, y, z, yaw }) {
-        const { known, now, seen, did, settings, group, chance } = this;
+        const { known, now, seen, did, group } = this;
         seen.push({ x, y, z, yaw });
         const last = t - this.delay; // the newest it can know about
         if (last > 0) {
@@ -71,16 +72,7 @@ export class Planner {
         Object.assign(now, known);
         for (let i = Math.max(0, last); i < t; i++) now.tick(did[i - this.later]?.keys ?? 0, did[i].yaw - now.yaw);
 
-        for (const plan of group) plan.score = this._rate(plan, Infinity);
-        for (let i = group.length; i < settings.tries; i++) {
-            const [a, b] = [group[Math.floor(chance() * group.length)], group[Math.floor(chance() * group.length)]];
-            const plan = this._change(a.score < b.score ? a : b);
-            let worst = 0;
-            for (let j = 1; j < group.length; j++) if (group[j].score > group[worst].score) worst = j;
-            plan.score = this._rate(plan, group[worst].score);
-            if (plan.score <= group[worst].score) group[worst] = plan;
-        }
-        const best = group.reduce((a, b) => b.score < a.score ? b : a);
+        const best = this.waits ? { keys: [0], yaw: [this.wrist.yaw] } : this._choose();
         this.out.mouse = this.wrist.tick(best.yaw[0]);
         this.out.keys = this.fingers.tick(best.keys[0]);
         this.told = this.out.keys;
@@ -95,6 +87,27 @@ export class Planner {
         return this.out;
     }
 
+    /** Tries changes to its plans. @returns the plan to go by */
+    _choose() {
+        const { settings, group, chance } = this;
+        if (settings.keep) this.luck = Math.floor(chance() * 1e9);
+        for (const plan of group) plan.score = this._rate(plan, Infinity);
+        for (let i = group.length; i < settings.tries; i++) {
+            const [a, b] = [group[Math.floor(chance() * group.length)], group[Math.floor(chance() * group.length)]];
+            const plan = this._change(a.score < b.score ? a : b);
+            let worst = 0;
+            for (let j = 1; j < group.length; j++) if (group[j].score > group[worst].score) worst = j;
+            plan.score = this._rate(plan, group[worst].score);
+            if (plan.score <= group[worst].score) group[worst] = plan;
+        }
+        let best = group.reduce((a, b) => b.score < a.score ? b : a);
+        // another plan that is as good is no reason to turn round: the hands went to and fro between the two
+        if (this.last && best.score > this.last.score - (settings.keep ?? 0)) best = this.last;
+        this.last = settings.keep ? best : null;
+        if (this.last && !group.includes(best)) group[group.reduce((worst, plan, i) => plan.score > group[worst].score ? i : worst, 0)] = best;
+        return best;
+    }
+
     _correct(at) {
         [this.known.x, this.known.y, this.known.z] = [at.x, at.y, at.z];
     }
@@ -104,7 +117,8 @@ export class Planner {
         const { slips } = this.settings, steady = this._try(plan);
         if (!this.unsteady || !slips || steady > limit) return steady;
         let sum = 0;
-        for (let i = 0; i < slips; i++) sum += this._try(plan, this.unsteady.copy(this.chance));
+        // none of these is less than nothing, so once it is over the limit it stays over
+        for (let i = 0; i < slips && sum <= limit * slips; i++) sum += this._try(plan, this.unsteady.copy(this.settings.keep ? random(this.luck + i) : this.chance)); // the same luck for all plans, or the luckiest wins
         return sum / slips;
     }
 
@@ -131,10 +145,21 @@ export class Planner {
     _change(plan) {
         const { chance, bits } = this, { ahead } = this.settings;
         const keys = plan.keys.slice(), yaw = plan.yaw.slice();
+        if (this.along !== undefined && chance() < this.settings.along) {
+            // looks along the way and walks there. From the way backwards that takes three changes at once, none of use alone
+            const from = Math.floor(chance() * chance() * ahead), off = (chance() - 0.5) * (chance() - 0.5) * 160;
+            for (let t = from; t < ahead; t++) [keys[t], yaw[t]] = [keys[t] & ~(KEYS.back | KEYS.left | KEYS.right) | KEYS.forward, this.along + off];
+            return { keys, yaw };
+        }
         const piece = (longest) => Math.max(1, Math.round(Math.exp(chance() * Math.log(longest))));
         for (let i = 0, times = 1 + Math.floor(chance() * 3); i < times; i++) {
             const from = Math.floor(chance() * ahead), what = chance();
-            if (what < 0.55) {
+            if (this.settings.quiet && chance() < this.settings.quiet) {
+                // hands that go on as they are. Changes only ever add something, and a view that rests was never tried
+                const to = chance() < 0.5 ? ahead : Math.min(ahead, from + 1 + piece(ahead));
+                if (what < 0.4) keys.fill(keys[from], from, to);
+                else yaw.fill(what < 0.7 ? yaw[from] : yaw[to - 1], from, to);
+            } else if (what < 0.55) {
                 const bit = bits[Math.floor(chance() * bits.length)], down = chance() < 0.5;
                 for (let t = from, to = Math.min(ahead, from + piece(ahead)); t < to; t++) keys[t] = down ? keys[t] | bit : keys[t] & ~bit;
             } else if (what < 0.8) {

@@ -196,8 +196,11 @@ export class GroundWay {
 
     /** The block next to this floor that is not known, so that one would have to go and look, or null. */
     _edge(x, z, floor) {
-        const { blocks } = this, y = Math.floor(floor.y);
-        for (const [dx, dz] of AROUND.slice(0, 4)) {
+        const { blocks, goal, settings } = this, y = Math.floor(floor.y);
+        let sides = AROUND.slice(0, 4);
+        // the one towards the goal, or with nothing known around it, it wants to see what is behind it
+        if (settings.nearest) sides = sides.sort((a, b) => Math.hypot(goal.x - floor.x - a[0], goal.z - floor.z - a[1]) - Math.hypot(goal.x - floor.x - b[0], goal.z - floor.z - b[1]));
+        for (const [dx, dz] of sides) {
             const column = this._at(x + dx, z + dz);
             if (!column?.unknown || column.floors.some(other => Math.abs(other.y - floor.y) <= UP)) continue;
             for (const at of [y + 1, y, y - 1]) {

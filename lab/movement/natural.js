@@ -4,6 +4,9 @@
 //
 // node lab/movement/natural.js                 practice: needs results/movement-lab/ground/11-*.json.gz (client/survey.js)
 // node lab/movement/natural.js --held-out      the ground kept apart, of another world, and other tunnels
+//     --styles walker,easy   only these of STYLES     --runs 10   of each walk     --only '11-1|tunnel'   walks whose name fits this
+//     --out name             keeps the rows           --exact     with fingers that are never late
+//     --variants '{"new": {"of": "easy", "settings": {"keep": 1}}}'   others to compare, made from these
 
 import { readdirSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -16,8 +19,11 @@ import { SimBody } from '../../tests/unit/helpers/sim_body.js';
 import { PLAN, Planner } from './corners.js';
 import { GROUND, GroundWay } from './ground_way.js';
 import { judged } from './judge.js';
-import { LIMITS } from './limits.js';
+import { CALM, LIMITS } from './limits.js';
+import { HEAD, added, look, row } from './look.js';
+import { hopping } from './hop.js';
 import { AIR, FULL, KEYS, Player, UNKNOWN, touched } from './physics.js';
+import { handsOf, spread } from './person.js';
 import { arrival } from './play.js';
 import { Wrist } from './tape.js';
 import { HELD_OUT, PRACTICE, kindOf, surveyed, tunnel, walksOver } from './terrain.js';
@@ -32,12 +38,41 @@ export const SIGHT = {
     stare: 20, // ticks near something it wants to see, after which it gives that up
     unseen: 12, // ticks that a plan costs which ends at something it has not seen
 };
+
+/**
+ * The same with hands and a view that do nothing for nothing. In ticks, what a movement has to save to be worth it.
+ * Tuned on the practice ground against what people do (research/human-likeness.md), and not against the time alone.
+ */
+export const EASY = {
+    ...SIGHT,
+    effort: {
+        turn: 0.01, // for a degree
+        start: 0, // for setting the view in motion
+        back: 0.5, // for turning it the other way right after
+        press: 0.2, // for a key that goes down
+        side: 0.1, // for a tick with a key to the side
+        backwards: 0.3, // and for one with the key back
+    },
+    keep: 0.5, // ticks by which another plan has to be better than the one it is at
+    quiet: 0.15, // part of the changes to a plan which make it calmer
+    along: 0.05, // part of the plans tried that look along the way and walk
+    nearest: true, // of the unknown blocks beside a place it asks about the one nearest to the goal
+    first: 8, // ticks it looks before it goes, from the first thing it sees
+    eyes: 0.05, // ticks for a degree by which the view, at the end of a plan, misses something near that it has to see
+};
+const LOOKS = 40, NEAR = 5; // degrees to the side that are surely in view, and blocks
+const REST = 10; // ticks after which a turn the other way is a new turn and no shaking
+const IN_VIEW = 24; // degrees up or down from the middle of the view that it surely sees
+const WALKING = [5, 35]; // degrees down that show the ground ahead. Any of them will do, so the one it has is kept
 const HURT = 40, BAD = 200, LONGEST = 1200;
+const ASIDE = KEYS.left | KEYS.right;
 
 /** A body for all of them. The walker moves it as it moves any body; the planner sets its keys and view each tick. */
 export class LabBody extends SimBody {
-    constructor(terrain, start) {
+    /** @param {Unsteady} [unsteady] - fingers between what it means to press and the keys */
+    constructor(terrain, start, unsteady = null) {
         super(terrain, { ...start });
+        this.unsteady = unsteady;
         this.me = Object.assign(new Player(terrain.blocks, start), {});
         this.news = []; // what came into view: [tick, types, cells]
         this.now = 0;
@@ -59,6 +94,7 @@ export class LabBody extends SimBody {
         } else {
             this._turn();
             if (this.has_control) for (const key of this.keys) bits |= KEYS[key] ?? 0;
+            if (this.unsteady) bits = this.unsteady.tick(bits);
         }
         touched.bad = false;
         me.tick(bits, this.yaw - me.yaw);
@@ -84,12 +120,17 @@ export class GroundPlanner extends Planner {
         this.blocks = blocks;
         this.up = goal.y;
         this.before = {};
-        this.pitch = settings.pitch;
+        this.easy = !!settings.effort;
+        this.waits = this.easy && blocks.cells.includes(UNKNOWN); // it looks before it goes. Once in the air over ground it had not seen, every plan looks deadly
+        this.pitch = this.easy ? 0 : settings.pitch;
+        this.nod = new Wrist(0, options.view);
+        this.turned = { way: 0, at: -100 }; // the last movement of the view, and when
     }
 
     /** Blocks that were seen, as the bot's memory gets them. `low` is where the grid begins in the world. */
     learn(types, cells, low = { x: 0, y: 0, z: 0 }) {
         const { blocks, way } = this;
+        this.first ??= this.did.length;
         const kinds = types.map(kindOf);
         for (let i = 0; i < cells.length; i += 4) {
             const [x, y, z] = [cells[i + 1] - low.x, cells[i + 2] - low.y, cells[i + 3] - low.z];
@@ -103,18 +144,33 @@ export class GroundPlanner extends Planner {
         this._feel(this.seen[t - this.delay] ?? this.course.start);
         if (this.way.job || t % this.settings.again === 0) this.way.plan(state, this.settings.most);
         if (t % 40 === 0 && !this.way.floorUnder(state)) this.way.askAgain();
+        if (this.first !== undefined && t > this.first + this.settings.first) this.waits = false;
+        if (this.easy) {
+            const to = this.way.next(this.now), way_on = Math.atan2(this.now.x - to.x, to.z - this.now.z) * 180 / Math.PI;
+            this.along = Math.hypot(to.x - this.now.x, to.z - this.now.z) < 0.5 ? undefined : this.wrist.yaw + ((way_on - this.wrist.yaw + 180) % 360 + 360) % 360 - 180;
+        }
+        const asked = this.easy && this.way.question(state, NEAR);
+        this.to_see = asked && Math.hypot(asked.x - state.x, asked.z - state.z) > 0.4 ? asked : null;
         const out = super.act(t, state);
+        if (out.mouse) this.turned = { way: Math.sign(out.mouse), at: t };
         // the eyes go to what it wants to know next, and rest on the ground ahead when there is no such thing near
-        const eye = state.y + 1.62, question = this.way.question(state);
-        let pitch = this.settings.pitch;
+        const eye = state.y + 1.62, question = this.way.question(state), here = this.nod.yaw;
+        let pitch = this.easy ? Math.max(WALKING[0], Math.min(WALKING[1], this.down ?? this.settings.pitch)) : this.settings.pitch;
         if (question) {
             const far = Math.hypot(question.x - state.x, question.z - state.z);
-            pitch = Math.max(-45, Math.min(55, Math.atan2(eye - question.y, far) * 180 / Math.PI));
+            const at = Math.max(-45, Math.min(55, Math.atan2(eye - question.y, far) * 180 / Math.PI));
+            // no further than brings it into view
+            pitch = this.easy ? Math.max(at - IN_VIEW, Math.min(at + IN_VIEW, this.down ?? here)) : at;
             const key = `${question.x} ${question.y} ${question.z}`;
             this.asked = this.asked?.key === key ? this.asked : { key, near: 0 };
             if (far < 3 && ++this.asked.near > this.settings.stare) this.way.ignore(question);
         }
-        this.pitch += Math.max(-8, Math.min(8, pitch - this.pitch));
+        if (this.easy) {
+            // a little further than it must, so that the next question need not move it again
+            if (this.down === undefined || Math.abs(pitch - this.down) > 3) this.down = pitch + Math.sign(pitch - here) * (question ? 6 : 0);
+            this.nod.tick(this.down);
+            this.pitch = this.nod.yaw;
+        } else this.pitch += Math.max(-8, Math.min(8, pitch - this.pitch));
         return out;
     }
 
@@ -173,10 +229,19 @@ export class GroundPlanner extends Planner {
         return top;
     }
 
+    /** Ticks that it costs to end up looking past what it has to see. */
+    _blind({ x, z, yaw }) {
+        const { to_see: to } = this;
+        if (!to) return 0;
+        const off = Math.abs(((Math.atan2(x - to.x, to.z - z) * 180 / Math.PI - yaw + 180) % 360 + 360) % 360 - 180);
+        return Math.max(0, off - LOOKS) * this.settings.eyes;
+    }
+
     _try(plan, unsteady = null) {
         const { trial, way, course: { goal }, settings, did, later, before } = this, n = did.length;
         Object.assign(trial, this.now);
-        const fingers = this.fingers.copy(), wrist = Object.assign(Object.create(Wrist.prototype), this.wrist), hurt = trial.damage, told = [];
+        const fingers = this.fingers.copy(), wrist = Object.assign(Object.create(Wrist.prototype), this.wrist), hurt = trial.damage, told = [], { effort } = settings;
+        let toil = 0, pressed = this.told ?? 0, { way: turned, at: turned_at } = this.turned;
         for (let t = 0; t < settings.ahead; t++) {
             before.x = trial.x;
             before.y = trial.y;
@@ -188,19 +253,32 @@ export class GroundPlanner extends Planner {
             before.yaw = trial.yaw;
             const turn = wrist.tick(plan.yaw[t]) * LIMITS.degrees_per_step, keys = fingers.tick(plan.keys[t]);
             told[t] = keys;
+            if (effort) {
+                if (turn) {
+                    const way_now = Math.sign(turn), rested = n + t - turned_at;
+                    toil += Math.abs(turn) * effort.turn;
+                    if (rested > 1) toil += effort.start;
+                    if (turned && way_now !== turned && rested <= REST) toil += effort.back;
+                    [turned, turned_at] = [way_now, n + t];
+                }
+                for (let down = keys & ~pressed; down; down &= down - 1) toil += effort.press;
+                if (keys & ASIDE) toil += effort.side;
+                if (keys & KEYS.back) toil += effort.backwards;
+                pressed = keys;
+            }
             touched.unknown = touched.bad = false;
             trial.tick(unsteady ? unsteady.tick(keys) : t < later ? did[n + t - later]?.keys ?? 0 : told[t - later], turn);
-            if (touched.bad) return BAD + settings.ahead - t + way.left(trial) / settings.pace;
+            if (touched.bad) return toil + BAD + settings.ahead - t + way.left(trial) / settings.pace;
             // beside it, what was not seen is a wall. But nobody knows whether it holds a foot, or stops a head: a plan that
             // needs that ends before it
             if (touched.unknown && (trial.hit_ceiling || trial.on_ground && !this._held(trial))) {
-                return t + settings.unseen + judged(this.table, way, before, settings.pace) + HURT * (trial.damage - hurt + this._fall(before));
+                return toil + this._blind(before) + t + settings.unseen + judged(this.table, way, before, settings.pace) + HURT * (trial.damage - hurt + this._fall(before));
             }
             const part = arrival(goal, before.x, before.z, trial);
-            if (part >= 0 && Math.abs(trial.y - this.up) < 1.3) return t + part + HURT * (trial.damage - hurt);
+            if (part >= 0 && Math.abs(trial.y - this.up) < 1.3) return toil + t + part + HURT * (trial.damage - hurt);
         }
         const fall = trial.on_ground ? 0 : this._fall(trial);
-        return settings.ahead + judged(this.table, way, trial, settings.pace) + HURT * (trial.damage - hurt + fall);
+        return toil + this._blind(trial) + settings.ahead + judged(this.table, way, trial, settings.pace) + HURT * (trial.damage - hurt + fall);
     }
 }
 
@@ -212,12 +290,14 @@ function result(body, { goal, start }) {
     return {
         arrived: at >= 0 && !body.wet, wet: !!body.wet, ticks: run.length, damage: run.at(-1).damage, hits: run.filter(one => one.hit).length,
         straight: Math.hypot(goal.x - start.x, goal.z - start.z), halted: run.filter(one => one.moved < 0.03).length,
+        look: look(run),
         path: run.map(one => [one.x, one.y, one.z, one.yaw, one.keys].map(v => Math.round(v * 100) / 100)),
     };
 }
 
-export async function walkIt(terrain, one) {
-    const body = new LabBody(terrain, one.start);
+/** @param {{unsteady?: Unsteady, hop?: boolean}} [how] - hop: with a sprint-jump on clear ground, which it does not do itself (hop.js) */
+export async function walkIt(terrain, one, { unsteady = null, hop = false } = {}) {
+    const lab_body = new LabBody(terrain, one.start, unsteady), body = hop ? hopping(lab_body) : lab_body;
     await body.takeControl();
     let left = LONGEST;
     const { goal } = one;
@@ -228,8 +308,8 @@ export async function walkIt(terrain, one) {
     } catch (error) {
         reason = error.message;
     }
-    body.stop();
-    return { ...result(body, one), reason };
+    lab_body.stop();
+    return { ...result(lab_body, one), reason };
 }
 
 /** @returns also the tape, the keys and mouse steps it chose, to play in the game, and all it knew at the end */
@@ -269,46 +349,64 @@ export function groundCourses(held_out) {
     return list;
 }
 
-const SEEDS = 3;
+const RUNS = 3;
+/** Who goes the walks. All of them but `told` know only what they saw, and all have a person's uneven fingers. */
+export const STYLES = {
+    walker: { walker: true },
+    hop: { walker: true, hop: true }, // the walker that jumps as it sprints
+    sight: { settings: SIGHT }, // the planner as it was
+    easy: { settings: EASY, view: CALM },
+    told: { settings: SIGHT, told: true },
+};
 
-async function runs({ course: { ground, tunnel: at, one, name }, style, settings }) {
-    const terrain = ground ? surveyed(ground) : tunnel({ seed: at }).terrain;
-    const list = [];
+async function run({ course: { ground, tunnel: at, one, name }, style, variant = {}, exact, seed }) {
+    const terrain = ground ? surveyed(ground) : tunnel({ seed: at }).terrain, how = STYLES[variant.of ?? style], { settings, view } = variant;
+    const { later, unsteady } = exact ? {} : handsOf('person', 'fast', seed);
     // the walker looks for its way for a time and not for a number of steps, so it goes otherwise each time
-    if (style === 'walker') for (let i = 0; i < SEEDS; i++) list.push(await walkIt(terrain, one));
-    else for (let seed = 1; seed <= SEEDS; seed++) {
-        const run = planIt(terrain, one, { seed, told: style === 'told', settings: { ...SIGHT, ...settings } });
-        delete run.tape;
-        delete run.known;
-        list.push(run);
+    if (how.walker) return { course: name, style, seed, ...await walkIt(terrain, one, { unsteady, hop: how.hop }) };
+    const effort = how.settings.effort && { ...how.settings.effort, ...settings?.effort };
+    const done = planIt(terrain, one, { seed, told: how.told, later, unsteady, view: { ...LIMITS, ...how.view, ...view }, settings: { ...how.settings, ...settings, effort } });
+    delete done.tape;
+    delete done.known;
+    return { course: name, style, seed, ...done };
+}
+
+export const middle = (list) => { const sorted = [...list].sort((a, b) => a - b), n = sorted.length; return n % 2 ? sorted[n >> 1] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2; };
+export const secondsOf = (list) => list.some(one => one.arrived) ? middle(list.filter(one => one.arrived).map(one => one.ticks / 20)) : null;
+
+/** What came out, for natural ground and for the made ridges: the time of each walk, the gain, and how it looked. */
+export function report(rows, styles, say = console.log) {
+    for (const [title, of] of [['natural ground', row => !row.course.startsWith('tunnel')], ['ridges', row => row.course.startsWith('tunnel')]]) {
+        const mine = rows.filter(of), names = [...new Set(mine.map(one => one.course))];
+        if (!names.length) continue;
+        const times = {};
+        say(`\n${title.padEnd(14)}${styles.map(style => style.padStart(18)).join('')}   seconds (middle), arrived, half hearts lost at most`);
+        for (const name of names) say(name.padEnd(14) + styles.map(style => {
+            const list = mine.filter(one => one.course === name && one.style === style), time = secondsOf(list);
+            (times[style] ??= []).push(time);
+            return `${time?.toFixed(2) ?? '-'} ${list.filter(one => one.arrived).length}/${list.length} ${Math.max(...list.map(one => one.damage))}`.padStart(18);
+        }).join(''));
+        const all = names.map((_, i) => i).filter(i => styles.every(style => times[style][i] !== null));
+        say(`${`${all.length} together`.padEnd(14)}${styles.map(style => all.reduce((sum, i) => sum + times[style][i], 0).toFixed(1).padStart(11).padEnd(18)).join('')}`);
+        const first = styles[0], gain = (style) => middle(all.map(i => (1 - times[style][i] / times[first][i]) * 100));
+        if (styles.length > 1 && all.length) say(`middle gain   ${styles.map(style => `${gain(style).toFixed(1)}%`.padStart(11).padEnd(18)).join('')}`);
+        say(`for 100 blocks   ${HEAD}`);
+        for (const style of styles) say(style.padEnd(8) + row(added(mine.filter(one => one.style === style).map(one => one.look))));
     }
-    return { course: name, style, runs: list };
 }
 
 async function main() {
     os.setPriority(os.constants.priority.PRIORITY_BELOW_NORMAL);
-    const held_out = process.argv.includes('--held-out'), only = process.argv.indexOf('--settings');
-    const settings = only < 0 ? {} : JSON.parse(process.argv[only + 1]);
-    const { spread } = await import('./person.js');
-    const styles = only < 0 ? ['walker', 'sight', 'told'] : ['sight'];
-    const jobs = groundCourses(held_out).flatMap(course => styles.map(style => ({ course, style, settings })));
+    const option = (name, other) => { const at = process.argv.indexOf(name); return at < 0 ? other : process.argv[at + 1]; };
+    const held_out = process.argv.includes('--held-out'), variants = JSON.parse(option('--variants', '{}')), styles = [...option('--styles', Object.keys(STYLES).join()).split(',').filter(style => style), ...Object.keys(variants)], times = Number(option('--runs', RUNS));
+    const where = option('--only', ''), out = option('--out', null);
+    const jobs = groundCourses(held_out).filter(({ name }) => new RegExp(where).test(name)).flatMap(course => styles.flatMap(style => Array.from({ length: times }, (_, i) => ({ course, style, variant: variants[style], exact: process.argv.includes('--exact'), seed: i + 1 }))));
     const rows = await spread(jobs, fileURLToPath(import.meta.url), 'natural');
-    if (only < 0) writeFileSync(path.join(RESULTS, `natural_${held_out ? 'held_out' : 'practice'}.json`), JSON.stringify(rows));
-    const sums = {};
-    console.log(`${'blocks'.padStart(20)}${styles.map(style => style.padStart(26)).join('')}   seconds, runs that arrived, half hearts lost, bumps against a ceiling`);
-    for (const name of new Set(rows.map(row => row.course))) {
-        const mine = rows.filter(row => row.course === name);
-        console.log(name.padEnd(12) + mine[0].runs[0].straight.toFixed(0).padStart(8) + mine.map(({ style, runs: list }) => {
-            const good = list.filter(run => run.arrived).map(run => run.ticks / 20).sort((a, b) => a - b), middle = good[good.length >> 1];
-            (sums[style] ??= []).push(good.length ? middle : null);
-            return `${middle?.toFixed(2) ?? list[0].reason?.slice(0, 9) ?? '-'} ${good.length}/${list.length} ${Math.max(...list.map(run => run.damage))} ${list[0].hits}`.padStart(26);
-        }).join(''));
-    }
-    const all = Object.values(sums)[0].map((_, i) => i).filter(i => styles.every(style => sums[style][i] !== null));
-    console.log(`together, the ${all.length} that all of them did`, styles.map(style => `${style} ${all.reduce((sum, i) => sum + sums[style][i], 0).toFixed(1)}`).join('   '));
-    const times = rows.filter(row => row.style === 'sight').flatMap(row => row.runs);
-    console.log('sight: ms a tick', (times.reduce((sum, run) => sum + run.ms, 0) / times.length).toFixed(1), 'worst', Math.max(...times.map(run => run.worst_ms)).toFixed(0), JSON.stringify(settings));
+    if (out) writeFileSync(path.join(RESULTS, `${out}.json`), JSON.stringify(rows));
+    report(rows, styles);
+    const planned = rows.filter(one => one.ms);
+    if (planned.length) console.log(`planning: ${middle(planned.map(one => one.ms)).toFixed(1)} ms a tick, worst ${Math.max(...planned.map(one => one.worst_ms)).toFixed(0)}`, JSON.stringify(variants));
 }
 
-if (!isMainThread && workerData?.natural) parentPort.on('message', ([i, job]) => { runs(job).then(row => parentPort.postMessage([i, row]), error => { throw error; }); });
+if (!isMainThread && workerData?.natural) parentPort.on('message', ([i, job]) => { run(job).then(row => parentPort.postMessage([i, row]), error => { throw error; }); });
 else if (isMainThread && process.argv[1] === fileURLToPath(import.meta.url)) main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1,16 +1,24 @@
 // What a human hand can do, which every tape the learner tries has to respect. One tick is 50 ms.
+//
+// What the fingers can do is said in human_limits.json at the top of the repository and nowhere else: the owner tunes it
+// there, for the bot and for the lab. It says nothing about the view and about seeing, so those limits are here.
+
+import { readFileSync } from 'node:fs';
 
 export const TICK_MS = 50;
+
+const { person } = JSON.parse(readFileSync(new URL('../../human_limits.json', import.meta.url), 'utf8'));
+const ticks = (ms) => Math.max(1, Math.ceil(ms / TICK_MS - 0.001));
 
 export const LIMITS = {
     // Shortest time a key is down. People hold a typed key 116 ms on average, SD 24 ms, slow and fast typists alike: Dhakal
     // et al., "Observations on Typing from 136 Million Keystrokes", CHI 2018. Two ticks are 100 ms.
-    min_press_ticks: 2,
+    min_press_ticks: ticks(person.shortest_press_ms),
     // Shortest time a key is up between two presses. Guess: the shortest the game can notice.
-    min_release_ticks: 1,
+    min_release_ticks: ticks(person.shortest_pause_ms),
     // Most presses of one key in any second. Guess, for a practised player in a short burst. A press and a release of the
     // lengths above allow 6.7 a second, so what the learner finds is also tried with 5 a second.
-    max_presses_per_second: 7,
+    max_presses_per_second: person.presses_per_second,
     // Most presses of all keys together in any second. Guess.
     max_all_presses_per_second: 14,
     // Fastest turn, in degrees a second. Guess: the middle of what the bot's own mouse uses (AimCurve.java: 240 to 400).
@@ -28,12 +36,19 @@ export const LIMITS = {
 export const PERSON = {
     // Spread (standard deviation) of the moment a key goes down or up, around the moment meant. The project's research
     // reckons with 20 to 30 ms; typists' key holds vary by 24 ms (Dhakal et al., as above).
-    spread_ms: 25,
+    spread_ms: person.unevenness_ms,
     // Now and then one comes a whole tick late. How often is a guess.
-    slip: 0.05,
+    slip: person.late_keys_percent / 100,
     // The hand is told this many ticks ahead, as a person gets ready for a beat. Without it nothing could come too early.
     later: 1,
 };
 
 /** The two limits for tapping that are shown side by side. Both are guesses. */
 export const TAPPING = { fast: LIMITS, slow: { ...LIMITS, max_presses_per_second: 5 } };
+
+/**
+ * How the view turns when nobody hurries. LIMITS is what a hand can do, and this is what people do while they walk: a turn of
+ * 30 to 60 degrees takes them 350 ms and is fastest halfway, at 270 degrees a second (research/human-likeness.md). To reach
+ * that in half of the time takes the acceleration below.
+ */
+export const CALM = { ...LIMITS, max_turn_acceleration: 1600 };
