@@ -200,7 +200,10 @@ export class Meetings {
             return;
         }
         // what was going on when it gave the controls back is over, or the same choice would look as if it had been made already
-        if (!this.plays) this._reset();
+        if (!this.plays) {
+            this._over('the controls were given back');
+            this._reset();
+        }
         this.plays = true;
         if (this.driver !== driver) {
             this._over(this.driver ? 'another took over' : '');
