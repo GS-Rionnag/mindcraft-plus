@@ -240,7 +240,7 @@ test('that holds over a restart, for each world by itself, and the file does not
     assert.ok(!names(['a', 'overworld'], { target: { block_loc: [1, 60, 2] } }), 'where the player stood is no secret');
     assert.ok(!names(['b', 'overworld'], { target: { block_loc: [7, 60, 9] } }));
     assert.ok(!names(['a', 'overworld'], { target: { block_type: 'diamond_ore' }, range: 60 }));
-    assert.doesNotMatch(readFileSync(file, 'utf8'), /diamond|7, ?60|41,/);
+    assert.doesNotMatch(readFileSync(file, 'utf8'), /diamond|,/);
 });
 
 /** What was seen in sight in the world the body is in now: every block that seen says. */
@@ -300,7 +300,7 @@ test('places that sight knew or that the agent was given are not refused, also a
     });
     for (const at of [base, [0, 64, 2], [1, 63, 2], given]) assert.equal(names(at), false, `${at} is no secret`);
     for (const at of [ore, [7, 61, 90], [0, 61, 2], [0, 60, 2]]) assert.equal(names(at), true, `${at} is known only from see-all`);
-    assert.doesNotMatch(readFileSync(file, 'utf8'), /63|60,/);
+    assert.doesNotMatch(readFileSync(file, 'utf8'), /,|ore/);
 });
 
 test('a place that was seen after it was told stays allowed after a restart', () => {

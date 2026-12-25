@@ -72,16 +72,17 @@ export const BY_TYPE = 'by type';
  * Goes to a target by what was seen on the way.
  * @param {{name, point, block, entity}} target - as find in look.js gives it. An entity is followed when it moves.
  * @param {number} near - how close to get, in blocks. As close as one can stand when that is less.
- * @param {number | BY_TYPE} [search] - how many blocks a way may be searched for, on top of twice the way there. For what is not worth a long search.
+ * @param {number | BY_TYPE} [search] - how many blocks to walk without getting nearer before it gives up. For what is not worth a long search.
  * @returns {Promise<string | null>} why it did not get there, in words, or null when it did.
  */
 export async function travelTo(ctx, target, near, search) {
     if (search === BY_TYPE) {
         if (!ctx.body.sees_all) return travelTo(ctx, target, near);
-        const reason = await travelTo(ctx, target, near, SEARCH_BY_TYPE);
+        const limit = SEARCH_BY_TYPE + 2 * distance(groundOf(ctx, target), await ctx.nextState());
+        const reason = await travelTo(ctx, target, near, limit);
         if (reason !== NO_WAY) return reason;
         await learnAhead(ctx, groundOf(ctx, target), 0, FAR_ASIDE);
-        return travelTo(ctx, target, near, SEARCH_BY_TYPE);
+        return travelTo(ctx, target, near, limit);
     }
     // far down is not sent without asking, and without a search all of the way has to be known
     if (ctx.body.sees_all) await learnAhead(ctx, groundOf(ctx, target), search === undefined ? AHEAD : 6);

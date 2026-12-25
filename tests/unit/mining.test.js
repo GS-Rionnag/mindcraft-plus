@@ -3,8 +3,11 @@ import assert from 'node:assert/strict';
 import { TASKS } from '../../src/body/skills/index.js';
 import { bestTool, digProblem } from '../../src/body/skills/mine.js';
 import { meant } from '../../src/body/skills/names.js';
+import { pickFood } from '../../src/body/skills/use.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
 import { START, world } from './helpers/fake_body.js';
+import { SimWorld } from './helpers/sim_body.js';
+import { SimMiner } from './helpers/sim_miner.js';
 import { MiningBody } from './helpers/mining_body.js';
 
 async function withBody(options, fn) {
@@ -92,6 +95,200 @@ test('the head turns only to what it digs, where drops are and where more can be
     });
 });
 
+test('it looks up a trunk that leaves hide, also where it saw air long before the tree was there', async () => {
+    const tree = { '0,64,3': 'oak_log', '0,65,3': 'oak_log', '0,66,3': 'oak_log', '0,67,3': 'oak_log', '1,67,3': 'oak_leaves', '-1,67,3': 'oak_leaves' };
+    await withBody({ blocks: tree }, async (body, runner) => {
+        const below = () => Math.hypot(body.state.x - 0.5, body.state.z - 3.5) < 0.6;
+        const hidden = (x, y, z) => x === 0 && z === 3 && y >= 66 && !below();
+        const [get, view] = [body.memory.get, body.view.bind(body)];
+        body.memory.get = (x, y, z) => hidden(x, y, z) ? { x, y, z, name: 'air', seen_at: Date.now() - 60000 } : get(x, y, z);
+        body.view = async () => {
+            const seen = await view();
+            const logs = seen.blocks.oak_log;
+            if (logs) logs.nearest = logs.nearest.filter(at => !hidden(...at));
+            return seen;
+        };
+        const result = await collect(runner, 'wood', 4);
+        assert.equal(result.status, 'done', result.message);
+    });
+});
+
+/** Collects in a world where things fall, collide and are hidden. @returns the result, the body, and how far it went and for how many states. */
+async function collectIn(build, type, num, seed = 1, start = {}, late = null, ground = undefined, full = false) {
+    const sim = new SimWorld(ground);
+    build(sim);
+    const random = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+    if (start === 'anywhere') start = { x: 0.5 + (random() - 0.5) * 0.8, z: 0.5 + (random() - 0.5) * 0.8 };
+    const body = new SimMiner(sim, start, random);
+    body.full = full;
+    let far = 0;
+    let lowest = Infinity;
+    body.on('state', ({ x, y, z }) => {
+        lowest = Math.min(lowest, y);
+        far = Math.max(far, Math.hypot(x - 0.5, z - 0.5));
+        if (body.trace.length < 2400 || !body.has_control) return;
+        body.has_control = false; // two minutes is too long for any of these
+        body.emit('control', { bot: false, reason: 'input' });
+    });
+    if (late) { // it has seen the empty place, and then something grew there
+        for (let i = 0; i < 60; i++) await body.nextState();
+        late(sim);
+    }
+    try {
+        const { status, message } = await collect(new TaskRunner(body, TASKS), type, num);
+        return { status, message, body, far, lowest, states: body.trace.length };
+    } finally {
+        body.stop();
+    }
+}
+
+/** An oak as the game grows it. With 4 logs its leaves hang at head height. */
+function oak(sim, x, z, logs, y = 64) {
+    sim.fill(x - 2, y + logs - 3, z - 2, x + 2, y + logs - 2, z + 2, 'oak_leaves');
+    sim.fill(x - 1, y + logs - 1, z - 1, x + 1, y + logs, z + 1, 'oak_leaves');
+    sim.fill(x, y, z, x, y + logs - 1, z, 'oak_log');
+}
+
+test('from in a hole it goes to a drop on the grass, and not far away in search of it', async () => {
+    const build = sim => { sim.set(0, 63, 0, 'air'); sim.set(0, 64, 3, 'oak_log'); };
+    const results = await Promise.all([1, 2, 3].map(seed => collectIn(build, 'wood', 1, seed, { y: 63 })));
+    for (const { status, message, far, states } of results) {
+        assert.equal(status, 'done', message);
+        assert.ok(far < 6 && states < 400, `went ${far.toFixed(0)} blocks away, ${states} states`);
+    }
+});
+
+test('a tree whose leaves hang at head height gives its wood', async () => {
+    const grow = sim => oak(sim, 4, 6, 4);
+    for (const [build, late] of [[grow, null], [() => {}, grow]]) {
+        const { status, message, far } = await collectIn(build, 'wood', 4, 1, {}, late);
+        assert.equal(status, 'done', `${late ? 'where it saw air before: ' : ''}${message}`);
+        assert.ok(far < 16, `went ${far.toFixed(0)} blocks away`);
+    }
+});
+
+const slope = (x, z) => 63 + Math.max(0, Math.floor(z / 4));
+const HARD = {
+    'a rock face': [sim => sim.fill(-12, 64, 4, 12, 70, 12, 'stone'), 'stone', 1000],
+    'a hillside': [sim => sim.fill(-12, 64, 4, 12, 68, 12, 'dirt'), 'dirt', 1000],
+    'a wood on a slope': [sim => [[4, 6, 4], [-1, 9, 5], [5, 12, 4], [0, 15, 5], [-5, 13, 4]].forEach(([x, z, logs]) => oak(sim, x, z, logs, slope(x, z) + 1)), 'wood', 2000, slope],
+};
+for (const [name, [build, type, longest, ground]] of Object.entries(HARD)) {
+    test(`${name} does not send it far away for a drop it cannot get to`, async () => {
+        // starts from which it went far before
+        const results = await Promise.all([3, 4].map(n => collectIn(build, type, 10, n * 7919 + 17, 'anywhere', null, ground)));
+        for (const { status, message, far, states, body } of results) {
+            const what = `${states} states, ${far.toFixed(0)} blocks away, turned ${body.turned.toFixed(0)}: ${message}`;
+            assert.equal(status, 'done', what);
+            assert.ok(states < longest && far < 26 && body.turned < 3000, what);
+        }
+    });
+}
+
+const wall = sim => sim.fill(-12, 64, 4, 12, 70, 12, 'stone');
+const rock = sim => sim.fill(-12, 60, -12, 12, 72, 12, 'stone');
+const ONE_ORE = {
+    'a wall, at the feet': sim => { wall(sim); sim.set(1, 64, 4, 'iron_ore'); },
+    'a wall, at the head': sim => { wall(sim); sim.set(1, 65, 4, 'iron_ore'); },
+    'a wall, over the head': sim => { wall(sim); sim.set(1, 66, 4, 'iron_ore'); },
+    'a cave': sim => { rock(sim); sim.fill(-4, 64, -4, 4, 67, 4, 'air'); sim.set(1, 65, 5, 'iron_ore'); },
+    'the end of a tunnel': sim => { rock(sim); sim.fill(0, 64, 0, 0, 65, 4, 'air'); sim.set(0, 65, 5, 'iron_ore'); },
+    'the side of a tunnel': sim => { rock(sim); sim.fill(0, 64, 0, 0, 65, 7, 'air'); sim.set(1, 65, 4, 'iron_ore'); },
+};
+for (const [name, build] of Object.entries(ONE_ORE)) {
+    test(`one ore in ${name} is dug and picked up`, async () => {
+        const results = await Promise.all([1, 2, 3, 4, 5, 6].map(n => collectIn(build, 'iron_ore', 1, n * 7919 + 17, 'anywhere')));
+        const wrong = results.filter(({ status, states, body }) => status !== 'done' || states > 200 || body.turned > 500);
+        assert.deepEqual(wrong.map(({ message, states, body }) => `${states} states, turned ${body.turned.toFixed(0)}: ${message.slice(0, 90)}`), []);
+    });
+}
+
+// the row right in front of the wall is one lower or higher than where it starts
+const UNEVEN = {
+    'one lower, at y 63': [63, 63],
+    'one lower, at y 64': [63, 64],
+    'one lower, at y 65': [63, 65],
+    'one higher, at y 65': [65, 65],
+    'one higher, at y 66': [65, 66],
+};
+for (const [name, [floor, y]] of Object.entries(UNEVEN)) {
+    test(`one ore in a wall with the floor in front of it ${name}, is dug and picked up`, async () => {
+        const build = sim => {
+            rock(sim);
+            sim.fill(-4, 64, -4, 4, 68, 4, 'air');
+            sim.fill(-4, Math.min(floor, 64), 4, 4, 64, 4, floor < 64 ? 'air' : 'stone');
+            sim.set(1, y, 5, 'iron_ore');
+        };
+        const results = await Promise.all([1, 2, 3, 4, 5, 6].map(n => collectIn(build, 'iron_ore', 1, n * 7919 + 17, 'anywhere')));
+        const wrong = results.filter(({ status, body }) => body.broken.length && (status !== 'done' || body.turned > 700));
+        assert.deepEqual(wrong.map(({ message, states, body }) => `${states} states, turned ${body.turned.toFixed(0)}: ${message.slice(0, 90)}`), []);
+        assert.ok(results.some(({ status }) => status === 'done'));
+    });
+}
+
+for (const [name, below] of [['a gap in the floor', 'air'], ['lava', 'lava']]) {
+    test(`it does not step off the edge into ${name} in front of an ore`, async () => {
+        const build = sim => {
+            wall(sim);
+            sim.fill(1, 52, -3, 12, 63, 3, 'air');
+            if (below === 'lava') sim.fill(1, 62, -3, 12, 63, 3, 'lava');
+            sim.set(1, 65, 4, 'iron_ore');
+        };
+        // starts from which it slid off along the wall. From (1, 3.4) the walker itself can go over the edge, step or no step
+        const starts = [0.55, 1, 1.15].flatMap(x => [3.1, 3.65].map(z => ({ x, z })));
+        const results = await Promise.all(starts.map((start, n) => collectIn(build, 'iron_ore', 1, n * 7919 + 17, start, null, undefined, true)));
+        assert.ok(results.some(({ body }) => body.broken.length));
+        assert.deepEqual(results.map(({ lowest }, i) => ({ ...starts[i], lowest })).filter(({ lowest }) => lowest < 63.9), []);
+    });
+}
+
+test('three ores apart from each other in a wall are all picked up', async () => {
+    const build = sim => { wall(sim); sim.set(-4, 65, 4, 'iron_ore'); sim.set(1, 64, 4, 'iron_ore'); sim.set(6, 66, 4, 'iron_ore'); };
+    for (const { status, message, far } of await Promise.all([1, 2, 3, 4, 5, 6].map(n => collectIn(build, 'iron_ore', 3, n * 7919 + 17, 'anywhere')))) {
+        assert.equal(status, 'done', message);
+        assert.ok(far < 12, `went ${far.toFixed(0)} blocks away`);
+    }
+});
+
+test('a log on a ledge two blocks up is picked up from under it', async () => {
+    const build = sim => { sim.fill(-1, 64, 4, 1, 65, 4, 'stone'); sim.set(0, 66, 4, 'oak_log'); };
+    for (const { status, message, states } of await Promise.all([1, 3].map(n => collectIn(build, 'wood', 1, n * 7919 + 17, 'anywhere')))) {
+        assert.equal(status, 'done', message);
+        assert.ok(states < 210, `${states} states`);
+    }
+});
+
+test('a leaf that the crosshair keeps landing on, beside the block, is taken away', async () => {
+    await withBody({ blocks: { '0,64,3': 'oak_log', '0,65,2': 'oak_leaves' } }, async (body, runner) => {
+        Object.defineProperty(body, 'blocker', { get: () => body.point?.[2] > 3 && body.at([0, 65, 2]) === 'oak_leaves' ? { block: [0, 65, 2], name: 'oak_leaves' } : null });
+        const { status, message } = await collect(runner, 'wood', 1);
+        assert.equal(status, 'done', message);
+        assert.ok(body.broken.includes('0,65,2,oak_leaves'));
+    });
+});
+
+test('a block that was hidden is tried again once others are gone', async () => {
+    await withBody({ blocks: { '0,64,3': 'oak_log', '2,64,3': 'oak_log' } }, async (body, runner) => {
+        const digging = body.digging.bind(body);
+        let asked = 0;
+        body.digging = at => at[0] === 0 && body.at([2, 64, 3]) === 'oak_log' && ++asked ? Promise.resolve({}) : digging(at);
+        const { status, message } = await collect(runner, 'wood', 2);
+        assert.equal(status, 'done', message);
+        assert.ok(asked);
+    });
+    await withBody({ blocks: { '0,64,3': 'oak_log' } }, async (body, runner) => {
+        body.digging = () => Promise.resolve({});
+        assert.match((await collect(runner, 'wood', 1)).message, /1 left alone because it is out of view/);
+    });
+});
+
+test('drops that came by themselves are not looked for again', async () => {
+    const { message, body } = await collectIn(sim => oak(sim, 4, 6, 5), 'wood', 10);
+    assert.match(message, /see no more wood.*5 oak_log arrived/);
+    assert.doesNotMatch(message, /Drops lie/);
+    assert.ok(body.turned < 1100, `turned ${body.turned.toFixed(0)} degrees`);
+});
+
 test('stone needs a pickaxe in the hotbar, and is left alone without one', async () => {
     const blocks = { '0,64,3': 'stone', '1,64,3': 'stone' };
     await withBody({ blocks, items: [{ slot: 4, name: 'wooden_pickaxe', count: 1 }] }, async (body, runner) => {
@@ -162,7 +359,7 @@ test('in creative mode it says that nothing can be collected', async () => {
 });
 
 test('consume eats one from the hotbar, and says what it cannot', async () => {
-    const items = () => [{ slot: 2, name: 'bread', count: 3, food: true }, { slot: 3, name: 'stick', count: 1 }, { slot: 20, name: 'apple', count: 1, food: true }];
+    const items = () => [{ slot: 2, name: 'bread', count: 3, food: true, nutrition: 5 }, { slot: 3, name: 'stick', count: 1 }, { slot: 20, name: 'apple', count: 1, food: true }];
     await withBody({ items: items() }, async (body, runner) => {
         body.state.food = 10;
         const eat = (item_name) => runner.run('consume', { item_name });
@@ -174,6 +371,64 @@ test('consume eats one from the hotbar, and says what it cannot', async () => {
         assert.match((await eat('apple')).message, /not in your hotbar/);
         assert.match((await eat('cake')).message, /You have no cake/);
     });
+});
+
+test('"food" is real food that does no harm, and there is a plain reason when there is none', async () => {
+    const [potion, puffer, bread, apple, steak, golden] = [['potion'], ['pufferfish', 1], ['bread', 5], ['apple', 4], ['cooked_beef', 8], ['golden_apple', 4]]
+        .map(([name, nutrition], slot) => ({ slot, name, count: 1, food: true, nutrition }));
+    const all = [potion, puffer, bread, apple, steak, golden];
+    assert.equal(pickFood(all, 10).name, 'cooked_beef');
+    assert.equal(pickFood(all, 5).name, 'bread', 'nothing wasted');
+    assert.equal(pickFood([golden, apple], 10).name, 'apple');
+    assert.equal(pickFood([potion, golden], 10).name, 'golden_apple');
+    assert.match(pickFood([potion, puffer], 10).problem, /pufferfish, which can harm you/);
+    assert.match(pickFood([potion, { ...bread, slot: 20 }], 10).problem, /bread is in your inventory and not in your hotbar/);
+    assert.match(pickFood([potion], 10).problem, /no food/);
+    assert.match(pickFood([golden, { ...bread, slot: 20 }], 10).problem, /bread is in your inventory/, 'not the golden one for that');
+    assert.match(pickFood([golden], 0).problem, /not hungry.*worth keeping/);
+    const untold = [potion, bread].map(({ nutrition, ...item }) => item);
+    assert.equal(pickFood(untold, 10).name, 'bread', 'a mod from before nutrition');
+    await withBody({ items: [potion, puffer, { ...bread, count: 2 }] }, async (body, runner) => {
+        body.state.food = 10;
+        assert.match((await runner.run('consume', { item_name: 'food' })).message, /consumed 1 bread/);
+        assert.match((await runner.run('consume', { item_name: 'pufferfish' })).message, /consumed 1 pufferfish/);
+    });
+});
+
+test('berries are eaten and not planted', async () => {
+    const berries = { slot: 0, name: 'sweet_berries', count: 3, food: true, block: true, nutrition: 2 };
+    await withBody({ items: [berries] }, async (body, runner) => {
+        body.has_control = true;
+        await body.aimAt({ x: 0.5, y: 63.99, z: 2.5 });
+        body.has_control = false;
+        body.state.food = 10;
+        const { message } = await runner.run('consume', { item_name: 'sweet_berries' });
+        assert.match(message, /from 10 to 15/);
+        assert.ok(!Object.values(body.changes).includes('sweet_berries'));
+    });
+});
+
+for (const name of ['short_grass', 'snow']) test(`berries are not planted through ${name} either`, async () => {
+    const berries = { slot: 0, name: 'sweet_berries', count: 3, food: true, block: true, nutrition: 2 };
+    await withBody({ items: [berries] }, async (body, runner) => {
+        body.blocker = { block: [0, 64, 2], name };
+        body.state.food = 10;
+        assert.equal((await runner.run('consume', { item_name: 'food' })).status, 'failed');
+        assert.equal(count(body, 'sweet_berries'), 3);
+    });
+});
+
+test('a carrot is eaten where there are blocks all around', async () => {
+    const carrot = { slot: 0, name: 'carrot', count: 3, food: true, block: true, nutrition: 3 };
+    for (const [around, eaten] of [['stone', true], ['farmland', false]]) {
+        await withBody({ items: [{ ...carrot }] }, async (body, runner) => {
+            body.blocker = { block: [0, 65, 1], name: around };
+            body.state.food = 10;
+            const { status, message } = await runner.run('consume', { item_name: 'food' });
+            assert.equal(status, eaten ? 'done' : 'failed', message);
+            assert.equal(count(body, 'carrot'), eaten ? 2 : 3);
+        });
+    }
 });
 
 test('placeHere places one block on free ground, and not on a chest', async () => {
