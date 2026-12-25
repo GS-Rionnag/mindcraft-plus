@@ -7,6 +7,7 @@ import { meant } from './names.js';
 const REACTS = new RegExp('chest|barrel|shulker|furnace|smoker|crafting|table|anvil|grindstone|stonecutter|loom|beacon|brewing|enchant|' +
     'hopper|dispenser|dropper|crafter|door|gate|button|lever|bed$|sign|cake|bell|jukebox|note_block|repeater|comparator|daylight|lectern|' +
     'respawn_anchor|command_block|structure_block|jigsaw|pot$|campfire|composter|cauldron|berry_bush|cave_vines|beehive|bee_nest|bookshelf|shelf$|dragon_egg|candle|redstone_wire|frame|spawner|vault');
+const SOIL = /^(grass_block|dirt|coarse_dirt|rooted_dirt|podzol|mycelium|(pale_)?moss_block|mud|muddy_mangrove_roots|farmland)$/; // for sweet berries
 const EATING = 90; // states. The slowest food takes 32 ticks
 
 /** The slot of the hotbar with an item, or why there is none. fits tells which items can be meant. */
@@ -74,8 +75,9 @@ export async function consume(ctx, { item_name }) {
     // the same button opens a chest or feeds an animal, so look at nothing of the kind
     let state = await ctx.nextState();
     const { yaw, pitch } = state;
-    // sweet berries and carrots are planted when there is ground under the crosshair
-    const inTheWay = () => state.target && (state.target.entity !== undefined || item.block || REACTS.test(state.target.name));
+    // some food is planted when it is clicked on the right ground, and eaten on any other block
+    const soil = item.name === 'sweet_berries' ? SOIL : item.block ? /^farmland$/ : null;
+    const inTheWay = () => state.target && (state.target.entity !== undefined || REACTS.test(state.target.name) || soil?.test(state.target.name));
     // as little as will do
     for (const [side, up] of [[0, 25], [30, 0], [-30, 0], [0, 50], [70, 20], [-70, 20], [180, 20], [0, 90]]) {
         if (!inTheWay()) break;
