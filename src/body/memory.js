@@ -8,6 +8,7 @@ const MAX_SECTIONS = 1500; // 48 MB, or a walk of some 5 km over open ground
 const MAX_ENTITIES = 300;
 const ENTITY_MS = 10 * 60 * 1000; // a creature seen longer ago than this can be anywhere
 const FAR = 2 ** 21;
+const BEHIND = { north: [0, 0, 1], south: [0, 0, -1], west: [1, 0, 0], east: [-1, 0, 0] }; // a ladder, by where it faces
 
 const cellOf = (x, y, z) => ((y & 15) << 8) | ((z & 15) << 4) | (x & 15);
 const sectionOf = (x, y, z) => (((x >> 4) + FAR) * 2 ** 22 + (z >> 4) + FAR) * 256 + (y >> 4) + 128;
@@ -90,6 +91,9 @@ export class WorldMemory extends EventEmitter {
         for (let i = 0; i < cells.length; i += 4) {
             const [x, y, z] = [cells[i + 1], cells[i + 2], cells[i + 3]];
             if (this._put(place, ids[cells[i]], x, y, z, now)) changed.push([x, y, z]);
+            const kind = types[cells[i]];
+            const holds = kind.name === 'ladder' ? BEHIND[kind.facing] : kind.half === 'lower' && kind.name.endsWith('_door') ? [0, -1, 0] : null;
+            if (holds) this._forgetPassable(place, x + holds[0], y + holds[1], z + holds[2], now);
         }
         for (const entity of entities ?? []) {
             place.entities.delete(entity.id); // to the end: the first are the ones seen longest ago
@@ -121,6 +125,18 @@ export class WorldMemory extends EventEmitter {
         section.last = now;
         if (before !== id) this.learned++;
         return before !== 0 && before !== id;
+    }
+
+    /**
+     * Something hangs or stands on this block, and hides it. Air that was seen there is no longer true: the block came
+     * since. It becomes one that was never seen, not a guess at what it is.
+     */
+    _forgetPassable(place, x, y, z, now) {
+        const section = place.section(sectionOf(x, y, z));
+        const cell = cellOf(x, y, z);
+        if (!section?.types[cell] || section.times[cell] >= now - this.began || this.kinds[section.types[cell]].top !== undefined) return;
+        section.types[cell] = 0;
+        this.learned++;
     }
 
     /** Drops a tenth, those not looked at for longest, wherever they are. */

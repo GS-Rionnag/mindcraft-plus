@@ -202,3 +202,39 @@ test('plans again when the goal moved while it found no way to where that was', 
         body.stop();
     }
 });
+
+test('up a ladder put where it had seen only air, which hides the wall it hangs on', async () => {
+    const world = new SimWorld();
+    world.fill(-2, 64, 6, 2, 69, 10, 'stone');
+    world.fill(0, 64, 5, 0, 69, 5, 'ladder facing=north');
+    const cells = [];
+    for (let x = -4; x <= 4; x++) for (let z = 4; z <= 12; z++) for (let y = 64; y <= 72; y++) cells.push(0, x, y, z);
+    const before = ({ memory }) => memory.learn({ world: 'sim', dimension: 'overworld', types: [{ name: 'air' }], cells });
+    near(await go(world, [0, 70, 8], { start: { yaw: 180 }, before }), [0, 70, 8]);
+});
+
+test('not into a deep hole beside its feet that it has not looked into', async () => {
+    let falls = 0;
+    // with its middle over the hole already it has to know the block beside it, or cannot tell which of the two holds it
+    const before = ({ memory }) => memory.learn({ world: 'sim', dimension: 'overworld', types: [{ name: 'grass_block', bottom: 0, top: 1 }], cells: [0, 0, 63, 0] });
+    for (const x of [0.62, 0.7, 0.78, 0.86, 0.94, 1.02, 1.1, 1.18]) {
+        for (const yaw of [-90, 0, 90, 180]) {
+            const world = new SimWorld();
+            world.fill(1, 56, 0, 1, 63, 0, 'air');
+            const result = await go(world, [5, 64, 0], { start: { x, yaw }, before: x > 1 ? before : undefined });
+            if (Math.min(...result.trace.map(({ y }) => y)) < 63) falls++;
+            else near(result, [5, 64, 0]);
+        }
+    }
+    assert.equal(falls, 0);
+});
+
+test('gives up with a reason when the player hangs in the air, as in creative flight', async () => {
+    const hover = ({ player }) => {
+        player.pos.y = 70;
+        player.vel.y = 0;
+    };
+    const { reason, trace } = await go(new SimWorld(), [10, 64, 0], { start: { y: 70 }, on_tick: hover, before: hover });
+    assert.match(reason, /in the air/);
+    assert.ok(trace.length < 100, `${trace.length} ticks`);
+});
