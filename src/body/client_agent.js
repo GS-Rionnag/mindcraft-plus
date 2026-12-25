@@ -13,7 +13,7 @@ import { handleTranslation } from '../utils/translator.js';
 import { ClientBody } from './client_body.js';
 import { clientActions, clientQueries } from './client_commands.js';
 import { ClientLink, clientConfig } from './client_link.js';
-import { OutsideAgents } from './outside_agents.js';
+import { MAY_ACT, OutsideAgents } from './outside_agents.js';
 import { TASKS } from './skills/index.js';
 import { TaskRunner } from './task_runner.js';
 
@@ -99,7 +99,8 @@ export class ClientAgent extends Agent {
         this.body = new ClientBody(link);
         this.runner = new TaskRunner(this.body, TASKS);
         this.driver = { name: this.name };
-        this.outside = new OutsideAgents(this.runner, target => convertTarget('this tool', 'target', ANY_TARGET, target).error);
+        this.outside = new OutsideAgents(this.runner, target => convertTarget('this tool', 'target', ANY_TARGET, target).error,
+            { stop_file: `./bots/${this.name}/outside_stop.json` });
         link.on('agent', socket => this.outside.connect(socket));
         this.respondFunc = (from, message) => this.hear(from, message);
         if (note) this.bot.modes.behavior_log += note + '\n';
@@ -193,18 +194,15 @@ export class ClientAgent extends Agent {
      * @returns {Promise<string | undefined>} what to tell the owner, if there is something.
      */
     async resume() {
-        if (this.last_stopped && this.last_stopped !== this.driver) {
-            this.last_stopped = null;
-            return this.outside.resumeByOwner();
-        }
-        this.outside.allow();
+        if (this.outside.stopped && this.last_stopped && this.last_stopped !== this.driver) return this.outside.resumeByOwner();
+        const outside_may_act = this.outside.allow();
         const task = this.runner.unfinished?.driver === this.driver ? this.runner.unfinished : null;
         const goal = this.stopped_goal;
         const had_turn = this.stopped_turn;
         this.runner.allow();
         this.stopped_goal = null;
         this.stopped_turn = false;
-        if (!task && !goal && !had_turn) return 'There is nothing to resume.';
+        if (!task && !goal && !had_turn) return outside_may_act ? MAY_ACT : 'There is nothing to resume.';
         await this._turn(async () => {
             let result = '';
             if (task) {

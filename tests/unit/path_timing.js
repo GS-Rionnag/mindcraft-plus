@@ -3,7 +3,7 @@
 import process from 'node:process';
 import { Planning, planPath } from '../../src/body/path/plan.js';
 import { SeenBlocks } from '../../src/body/skills/ground.js';
-import { largeWorld, wallAcross } from './helpers/path_large.js';
+import { largeWorld, wallAcross, wideWall } from './helpers/path_large.js';
 
 const { world, ground, known } = largeWorld(1);
 // looked up by text, the slowest kind of memory there is likely to be
@@ -14,12 +14,14 @@ for (let x = 0; x < 100; x++) for (let y = 0; y < 40; y++) for (let z = 0; z < 1
 }
 const spot = (x, z) => ({ x: x + 0.5, y: ground(x, z) + 1, z: z + 0.5 });
 const maze = wallAcross();
+const wide = wideWall(90, 5);
 const CASES = [
     ['10 blocks', memory, spot(50, 50), { ...spot(58, 56), radius: 1 }],
     ['corner to corner', memory, spot(2, 2), { ...spot(97, 97), radius: 1 }],
     ['to unseen ground outside', memory, spot(50, 50), { x: 300, y: 20, z: 50, radius: 2 }],
     ['no way: 10 up in the air', memory, spot(2, 2), { x: 60.5, y: ground(60, 60) + 10, z: 60.5, radius: 1 }],
     ['walls with gaps at alternate ends', maze.world, maze.from, maze.goal],
+    ['round a wall 90 wide', wide.world, wide.from, wide.goal],
 ];
 console.log(`${known} known blocks, Node ${process.version}`);
 const RUNS = 40;
@@ -46,7 +48,10 @@ for (const [name, where, from, goal] of CASES) {
     console.log(name);
     measure('planPath', () => {
         const calls = [];
-        return [timed(calls, () => planPath(where, from, goal)), calls];
+        let result;
+        do result = timed(calls, () => planPath(where, from, goal, { previous: result?.look }));
+        while (result.unfinished);
+        return [result, calls];
     });
     measure('Planning, 15 ms a call', () => {
         const calls = [];

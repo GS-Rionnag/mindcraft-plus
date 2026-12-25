@@ -13,8 +13,11 @@ const EPS = 0.001;
 
 /** Blocks swum with the head under water before air is needed. A breath lasts 15 seconds, twice this at an easy pace. */
 const BREATH = 20;
-/** Places looked at in one call, which keeps it well within one of the game's states, 50 ms. */
+/** What one call may take: places looked at, and time, well within one of the game's states of 50 ms. */
 const MAX_NODES = 2000;
+const MAX_MS = 25;
+/** An unfinished search left alone for this many ms belongs to a journey that was given up. The world has changed since. */
+const FORGOTTEN = 5000;
 /** A known way is taken when it costs no more than this much of what the way through the unknown might. */
 const DETOUR = 2;
 const DETOUR_MORE = 20;
@@ -98,7 +101,7 @@ class Search {
         if (cell !== undefined) return cell;
         if (Math.abs(x - this.origin[0]) >= REACH - 8 || Math.abs(z - this.origin[2]) >= REACH - 8 || Math.abs(y - this.origin[1]) >= REACH_Y - 8) return null;
         const block = this.world.get(x, y, z);
-        cell = block ? classify(block) : null;
+        cell = block ? classify(block) : this.holds(x, y, z) ? floorOf(1) : null;
         if (cell?.trapdoor) {
             // over a ladder that faces the same way it is climbed like one
             const below = this.cell(x, y - 1, z);
@@ -106,14 +109,20 @@ class Search {
                 cell = { ...AIR, climb: true, facing: cell.facing, panel: opposite(cell.facing) };
         }
         this.cells.set(key, cell);
-        if (cell?.door && !cell.gate && !cell.upper) this.holds(x, y - 1, z);
-        else if (cell?.panel >= 0 && block.name === 'ladder') this.holds(x + DIRECTIONS[cell.panel][0], y, z + DIRECTIONS[cell.panel][1]);
         return cell;
     }
 
-    /** A shut door hides the floor it stands on, and a ladder the wall it hangs on. Without those they would fall off. */
+    /**
+     * Whether an unseen block holds a door or a ladder that was seen. A shut door hides the floor it stands on, and a ladder
+     * the wall it hangs on, but without those they would fall off. Not so a vine, which can hang from another.
+     */
     holds(x, y, z) {
-        if (this.cell(x, y, z) === null) this.cells.set(this.key(x, y, z), floorOf(1));
+        const over = this.world.get(x, y + 1, z);
+        if (over?.half === 'lower' && over.name.endsWith('_door')) return true;
+        return DIRECTIONS.some(([dx, dz], d) => {
+            const beside = this.world.get(x + dx, y, z + dz);
+            return beside?.name === 'ladder' && classify(beside).facing === d;
+        });
     }
 
     /** Whether a body fits in a column between two heights: true, false, or {unknown} with the block that decides it. */
@@ -379,7 +388,7 @@ class Search {
             // nothing seen so far leads on. Further away something may
             this.guess = null;
             if (this.heap.length) {
-                this.bound = this.bound * 2 + 1;
+                this.bound = Math.max(this.bound * 2, this.heap[0].f) + 1;
                 return false;
             }
             this.frontier = null;
@@ -425,9 +434,10 @@ class Search {
         return false;
     }
 
-    /** The most promising place to explore when there is no time to follow it further. */
+    /** Where to explore when there is no time to finish: the most promising place so far. */
     likeliest() {
         if (this.guess?.heap.length) return this.guess.heap[0].node.edge;
+        if (this.frontier) return this.frontier;
         const promise = (edge) => edge.cost + this.left(...edge.at) * UNSEEN;
         let best = null;
         for (const edge of this.edges.values()) if (!best || promise(edge) < promise(best)) best = edge;
@@ -522,8 +532,10 @@ class Search {
         if (to.door && (to.axis !== d % 2 || Math.abs(rise) > STEP_UP)) return false;
         if (to.height > place.height && !this.headroom(node, to.height)) return false;
         // coming down on it from a jump takes a little more room than standing there
-        if (rise > STEP_UP && place.stand && this.clear(to.x, to.z, to.height, to.height + HEIGHT + 0.2) === false) return false;
-        if (rise < 0 && !to.door && !this.roomFor(node, to.x, to.z, to.height, height + HEIGHT)) return false;
+        if (rise > STEP_UP && place.stand && (this.clear(to.x, to.z, to.height, to.height + HEIGHT + 0.2) === false ||
+            this.burnsOver(place.x, place.z, height) || this.burnsOver(to.x, to.z, height))) return false;
+        // into a doorway from something low, the head may be over the door
+        if (rise < 0 && !this.roomFor(node, to.x, to.z, to.door ? to.y + 2 : to.height, height + HEIGHT)) return false;
         if (this.panelBetween(place, to.x, to.z, Math.max(place.y, to.y), d)) return false;
         if (place.swim && to.y > place.y && this.cell(place.x, place.y + 1, place.z).water) return false; // up to the surface first
         if (rise < -STEP_UP) return this.down(node, to);
@@ -549,6 +561,11 @@ class Search {
     headroom(node, height) {
         const { place } = node;
         return this.roomFor(node, place.x, place.z, place.height + HEIGHT, height + HEIGHT, 2);
+    }
+
+    /** Whether the head touches something harmful at the top of a jump from this height. */
+    burnsOver(x, z, height) {
+        return !!this.cell(x, Math.floor(height + JUMP_HEIGHT + HEIGHT - EPS), z)?.hurts;
     }
 
     /** Off an edge, the block beside being free. */
@@ -605,7 +622,7 @@ class Search {
         const { x, y, z, climb, stand, floor } = node.place;
         const above = this.place(x, y + 1, z);
         if (above?.unknown) this.unseen(node, above.unknown, 1);
-        else if (above?.climb && !(stand && floor.holds_back)) this.offer(node, above, 'climb', 2);
+        else if (above?.climb && !(stand && (floor.holds_back || this.burnsOver(x, z, node.place.height)))) this.offer(node, above, 'climb', 2);
         else if (above?.swim) this.offer(node, above, 'swim', climb ? 3 : 2);
     }
 
@@ -683,6 +700,7 @@ class Search {
             if (!this.roomFor(node, x + ox, z + oz, height, top, more)) return null;
         }
         const tx = x + dx, tz = z + dz;
+        if ([[0, 0], ...over, [dx, dz]].some(([ox, oz]) => this.burnsOver(x + ox, z + oz, height))) return null;
         for (let ty = y + 1; ty >= y - 2; ty--) {
             const to = this.place(tx, ty, tz);
             if (to === null) {
@@ -773,10 +791,15 @@ function movesTo(node) {
  * found: moves lead to the goal. partial: they lead to the best place to learn more, by looking at `look`; no moves means
  * looking from here. The bottom of a hole may show only from its rim, so if the look taught nothing, look again from the
  * edge of the block. Then plan again, with `previous: look`. If looking there taught nothing at all, add it to `ignore`,
- * or it is proposed for ever. When the way is too long for one call, the moves get as near as was found and `look` is the
- * goal: plan again on the way, or use Planning. none: no way, and nothing left to explore. Before believing that, empty
- * `ignore` and plan once more if anything was learned since it was filled: what cannot be seen from one place may be seen
- * from another.
+ * or it is proposed for ever.
+ *
+ * partial with `unfinished: true`: something at the goal was seen, and whether a known way leads there takes more time than
+ * one call may. There is nothing to do or to look at yet. Stand still and call again in the next state, with the same
+ * world and with `previous: look`: it goes on where it was, and needs a number of calls that depends only on how much was
+ * seen. From another block, or for another goal, it starts anew, so one world can serve one journey at a time.
+ *
+ * none: no way, and nothing left to explore. Before believing that, empty `ignore` and plan once more if anything was
+ * learned since it was filled: what cannot be seen from one place may be seen from another.
  *
  * Plan from a stand. A step, drop or jump begins in the middle of the block before, so go there first. Exploring may lead
  * down a drop that cannot be climbed again, when nothing else is left.
@@ -788,17 +811,40 @@ function movesTo(node) {
  * @param {{x, y, z}} [options.previous] - `look` of the plan before, to not swing between two places alike.
  * @param {{x, y, z}[]} [options.ignore] - points where looking taught nothing.
  * @param {number} [options.breath] - blocks to swim under water at most, 20 with full air.
- * @param {number} [options.max_nodes] - places to look at in this call at most. A way that takes more is partial. See Planning.
- * @returns {{status: 'found' | 'partial' | 'none', moves: {type: string, to: number[]}[], reason?: string, look?: {x, y, z}}}
+ * @param {number} [options.max_nodes] - places to look at in this call at most, 2,000 if not given.
+ * @param {number} [options.ms] - time for this call, 25 if not given.
+ * @returns {{status: 'found' | 'partial' | 'none', moves: {type: string, to: number[]}[], reason?: string, look?: {x, y, z}, unfinished?: boolean}}
  */
 export function planPath(world, from, goal, options = {}) {
-    const planning = new Planning(world, from, goal, options);
-    return planning.advance({ max_nodes: options.max_nodes ?? MAX_NODES }) ?? planning.soFar();
+    const now = performance.now();
+    let before = unfinished.get(world);
+    if (now - before?.when > FORGOTTEN) before = undefined;
+    unfinished.delete(world);
+    let { planning } = before ?? {};
+    // it was not `look` that was explored before, but what came before it
+    const previous = before && options.previous === before.look ? before.previous : options.previous;
+    if (!planning?.fits(from, goal)) planning = new Planning(world, from, goal, { ...options, previous });
+    const plan = planning.advance({ ms: options.ms ?? MAX_MS, max_nodes: options.max_nodes ?? MAX_NODES });
+    const look = { x: goal.x, y: goal.y, z: goal.z };
+    if (!plan) {
+        // With nothing seen at the goal there is no known way to find, and going to look anywhere teaches something, so it
+        // comes to an end. Else half a search is not to be acted on. Going as near to the goal as it got makes one swing:
+        // from there the other half looks better, and from the other half the goal does
+        const edge = !planning.search.goal_seen && planning.search.likeliest();
+        if (edge) return planning.explore(edge);
+        unfinished.set(world, { planning, look, previous, when: now });
+        return { status: 'partial', moves: [], look, unfinished: true, reason: 'planning the way takes a moment more' };
+    }
+    if (plan.status === 'found' && !planning.leadsTo(goal)) return { ...plan, status: 'partial', look, reason: 'the goal has moved' };
+    return plan;
 }
 
+/** The search that ran out of time last, for each world. */
+const unfinished = new WeakMap();
+
 /**
- * The same as planPath, spread over several calls, for ways too long to plan at once. Give it a little time in every
- * state until it has an answer:
+ * One search, which planPath goes on with from call to call. To hold it oneself, give it a little time in every state
+ * until it has an answer:
  *
  *     const planning = new Planning(memory, state, goal);
  *     let plan;
@@ -809,6 +855,7 @@ export function planPath(world, from, goal, options = {}) {
 export class Planning {
     constructor(world, from, goal, options = {}) {
         this.goal = goal;
+        this.from = from;
         this.search = new Search(world, from, { ...goal, radius: goal.radius ?? 0 }, options);
         this.start = startPlace(this.search, from);
         if (this.start) this.search.begin(this.start);
@@ -827,16 +874,18 @@ export class Planning {
         return { status: 'none', moves: [], reason: `there is no way there that you can walk, jump, swim or climb: ${this.close()}` };
     }
 
-    /** The best there is when there is no time to finish. */
-    soFar() {
-        const { nearest } = this.search;
-        const frontier = this.search.likeliest();
-        if (nearest?.parent && (this.search.goal_seen || !frontier)) {
-            const { x, y, z } = this.goal;
-            return { status: 'partial', moves: this.moves(nearest), look: { x, y, z }, reason: `the way is too long to plan at once, and so far ${this.close()}` };
-        }
-        if (frontier) return this.explore(frontier);
-        return { status: 'none', moves: [], reason: `no way was found in reasonable time, and ${this.close()}` };
+    /** Whether this is still the search to go on with: from the same block, to a goal that has not moved much for its distance. */
+    fits(from, goal) {
+        const moved = Math.hypot(goal.x - this.goal.x, goal.y - this.goal.y, goal.z - this.goal.z);
+        const away = Math.hypot(goal.x - from.x, goal.y - from.y, goal.z - from.z);
+        return ['x', 'z'].every(axis => Math.floor(from[axis]) === Math.floor(this.from[axis])) && Math.abs(from.y - this.from.y) < 0.1 &&
+            (goal.radius ?? 0) === (this.goal.radius ?? 0) && moved <= Math.max(1.5, away / 8);
+    }
+
+    /** Whether the way found gets to this goal, which may have moved since. */
+    leadsTo(goal) {
+        this.search.goal = { ...goal, radius: goal.radius ?? 0 };
+        return this.search.reached(this.search.found.place);
     }
 
     explore({ at: [x, y, z], node }) {

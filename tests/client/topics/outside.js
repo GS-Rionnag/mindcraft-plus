@@ -1,5 +1,5 @@
 import { check, section, until } from '../lib/checks.js';
-import { AGENT } from '../lib/agent.js';
+import { AGENT, restartAgent } from '../lib/agent.js';
 import { KEY, driver, home, status, tap, type, walking } from '../lib/game.js';
 import { connectApp, first } from '../lib/outside.js';
 import { relay } from '../lib/relay.js';
@@ -34,6 +34,15 @@ export async function run() {
     let resumed = await call('wait');
     while (resumed.text.includes('STILL RUNNING')) resumed = await call('wait');
     check('/bot resume lets it finish', resumed.text.includes('DONE') && (await status()).z > 23, first(resumed.text));
+
+    await type('/bot stop');
+    await restartAgent();
+    const after = await to('gold_block');
+    check('a stop outlives a restart of the agent process', after.error && after.text.includes('owner told you to stop'), first(after.text));
+    await type('/bot resume');
+    await until('the answer', () => relay.said.some(text => text.includes('may act again')));
+    const allowed = await to('gold_block');
+    check('and /bot resume lifts it', !allowed.text.includes('told you to stop') && !allowed.error, first(allowed.text));
 
     section('it and the built-in brain');
     await home();

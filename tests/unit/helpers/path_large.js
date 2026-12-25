@@ -26,3 +26,31 @@ export function wallAcross() {
     world.enclose();
     return { world, from: { x: 1.5, y: 1, z: 50.5 }, goal: { x: 97.5, y: 1, z: 50.5, radius: 1 } };
 }
+
+/** A known flat field of 110 by 100 with a wall this wide in its middle, `before` blocks from the start. */
+export function wideWall(wide, before) {
+    const world = new DrawnWorld([110, 6, 100]);
+    world.fill(0, 0, 0, 109, 0, 99, 'stone');
+    const left = 55 - Math.floor(wide / 2);
+    world.fill(left, 1, 50, left + wide - 1, 4, 50, 'stone');
+    world.enclose();
+    return { world, from: { x: 55.5, y: 1, z: 50.5 - before }, goal: { x: 55.5, y: 1, z: 60.5, radius: 1 } };
+}
+
+/** A field of 46 by 46 with 14 walls anywhere. on_wall puts the goal on top of one, where nobody can get. */
+export function fieldOfWalls(seed, on_wall) {
+    const random = (n) => {
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+        return Math.floor((seed >> 8) % n);
+    };
+    const world = new DrawnWorld([46, 9, 46]);
+    world.fill(0, 0, 0, 45, 0, 45, 'stone').fill(0, 1, 0, 45, 4, 45, 'stone').carve(1, 1, 1, 44, 4, 44);
+    for (let i = 0; i < 14; i++) {
+        const x = 2 + random(41), z = 2 + random(41), length = 5 + random(16);
+        if (random(2)) world.fill(x, 1, z, Math.min(44, x + length), 4, z, 'stone');
+        else world.fill(x, 1, z, x, 4, Math.min(44, z + length), 'stone');
+    }
+    world.carve(1, 1, 1, 3, 4, 3).carve(41, 1, 41, 44, 4, 44);
+    if (on_wall) world.fill(43, 1, 43, 43, 4, 43, 'stone');
+    return { world, from: { x: 2.5, y: 1, z: 2.5 }, goal: { x: 43.5, y: on_wall ? 5 : 1, z: 43.5, radius: on_wall ? 0.5 : 1 } };
+}

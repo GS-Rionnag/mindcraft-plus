@@ -44,7 +44,7 @@ class Body {
             if (HURT.test(block.name)) throw new Error(`touched ${block.name} at (${x}, ${y}, ${z})`);
         }
         const under = this.world.at(Math.floor(this.x), Math.floor(this.y - 0.01), Math.floor(this.z));
-        if (this.grounded && !under) throw new Error('stood on an unseen block');
+        if (this.grounded && !under && !holds(this.world, Math.floor(this.x), Math.floor(this.y - 0.01), Math.floor(this.z))) throw new Error('stood on an unseen block');
         if (this.grounded && under && under.name !== 'powder_snow' && HURT.test(under.name)) throw new Error(`stood on ${under.name}`);
     }
 
@@ -181,8 +181,19 @@ function float(world, from, points) {
     }
 }
 
+/** Whether an unseen block must be there, because a door that was seen stands on it or a ladder hangs on it. */
+function holds(world, x, y, z) {
+    const over = world.at(x, y + 1, z);
+    return !!over && /_door$/.test(over.name) && over.half === 'lower' ||
+        [['east', 1, 0], ['west', -1, 0], ['south', 0, 1], ['north', 0, -1]].some(([facing, dx, dz]) => {
+            const beside = world.at(x + dx, y, z + dz);
+            return beside?.name === 'ladder' && beside.facing === facing;
+        });
+}
+
 /** The height of what a body in the middle of a block stands on. */
 export function restingHeight(world, [x, y, z]) {
+    if (!world.at(x, y - 1, z) && holds(world, x, y - 1, z)) return y;
     let height = null;
     for (const cy of [y - 1, y]) for (const [x1, , z1, x2, y2, z2] of world.boxes(x, cy, z)) {
         const on = x1 < 0.8 && x2 > 0.2 && z1 < 0.8 && z2 > 0.2;
