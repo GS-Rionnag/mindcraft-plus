@@ -7,7 +7,7 @@ import path from 'path';
 import process from 'process';
 import { WebSocketServer } from 'ws';
 
-const PROTOCOL = 1; // the mod's number for the messages below. Both change together
+const PROTOCOL = 2; // the mod's number for the messages below. Both change together
 const DEFAULT_PORT = 8790;
 const PING_MS = 1000; // the mod lets go of everything when it hears nothing for 5 seconds
 const SILENCE_MS = 5000;
@@ -34,7 +34,8 @@ export function clientConfig(file = clientFile()) {
 
 /**
  * The connection to the mod in the owner's client. Node listens, on this computer only, and the mod connects with the
- * token. One mod at a time.
+ * token. One mod at a time. The MCP servers of outside agents (mcp.js) connect to the same port, at /agent, and are handed
+ * on with the event 'agent'.
  *
  * Node sends {id, op, ...} and gets back {id, ...} or {id, error}. The mod sends {event, ...} by itself. Emits
  * 'connected' with the mod's hello, 'disconnected', and 'event' with everything else the mod sends.
@@ -58,12 +59,15 @@ export class ClientLink extends EventEmitter {
         });
         this.port = this.server.address().port;
         this.server.on('error', err => console.error('Client link error:', err));
-        this.server.on('connection', socket => this._connected(socket));
+        this.server.on('connection', (socket, req) => {
+            if (req.url === '/agent') this.emit('agent', socket);
+            else this._connected(socket);
+        });
     }
 
     close() {
         clearInterval(this.pinging);
-        this.socket?.terminate();
+        for (const socket of this.server.clients) socket.terminate();
         return new Promise(resolve => this.server.close(() => resolve()));
     }
 
@@ -74,8 +78,10 @@ export class ClientLink extends EventEmitter {
     _allowed(req) {
         // a web page in the owner's browser can reach this port too, and browsers always say which page it is
         if (req.headers.origin !== undefined) return false;
+        // and a name of its own that it has pointed at this computer would be in Host
+        if (![`127.0.0.1:${this.port}`, `localhost:${this.port}`].includes(req.headers.host)) return false;
         const given = Buffer.from(req.headers.authorization ?? '');
-        return given.length === this.token.length && timingSafeEqual(given, this.token) && this.socket === null;
+        return given.length === this.token.length && timingSafeEqual(given, this.token) && (req.url === '/agent' || this.socket === null);
     }
 
     _connected(socket) {

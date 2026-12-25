@@ -155,6 +155,7 @@ public final class DevDriver implements ClientModInitializer {
         answer.addProperty("grabbed", minecraft.mouseHandler.isMouseGrabbed());
         answer.addProperty("paused", minecraft.isPaused());
         answer.addProperty("bot", MindcraftClient.botHasControl());
+        answer.addProperty("label", MindcraftClient.labelText());
         answer.addProperty("fps", minecraft.getFps());
         JsonArray down = new JsonArray();
         for (var mapping : minecraft.options.keyMappings) if (mapping.isDown()) down.add(mapping.getName());

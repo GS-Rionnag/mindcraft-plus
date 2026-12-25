@@ -31,13 +31,14 @@ Running bots needs a Minecraft server and, for real models, API keys in `keys.js
 | `npm run test:agent` | a live world with cheats on |
 | `gradlew build` in `client-mod/` | nothing: it downloads Minecraft and Java 25 the first time |
 | `npm run test:client` | a desktop. Opens a game window in the background for two to three minutes; clicking it can fail the test |
+| `npm run test:client -- --outside` | the same, for outside agents. Not at the same time as the one above |
 | `npm run challenge` | a Paper server with RCON |
 
 There is no CI, so run lint and unit tests yourself and put the results in the PR.
 
 Baseline on 2026-12-24 (Node 22.24.0, Windows 11), so you can tell new failures from old ones:
 
-- `npm test`: 89 of 89 pass, and 14 more since for `src/body/`.
+- `npm test`: 89 of 89 pass, and 31 more since for `src/body/`.
 - `npx eslint .`: fails with 232 errors in 122 files checked. 32 are parse errors, because `eslint.config.js` sets
   ES2021 while the code uses static class fields and top-level `await`; files with one are not linted any further. 76
   are `no-undef`, nearly all Node globals such as `process`, because the config only declares browser globals. The rest
@@ -47,7 +48,8 @@ Baseline on 2026-12-24 (Node 22.24.0, Windows 11), so you can tell new failures 
 
 - `main.js`, `settings.js`: entry point and user settings
 - `src/agent/`: the agent; `commands/` is what the model can call, `library/` the skills behind it
-- `src/body/`: playing through the owner's own client (`body: "client"`): connection, skills, task runner, agent
+- `src/body/`: playing through the owner's own client (`body: "client"`): connection, skills, task runner, agent,
+  and the MCP server for outside agents
 - `client-mod/`: the Fabric mod in that client. `README.md` there has the owner's instructions
 - `src/models/`: LLM providers and the prompter
 - `src/mindcraft/`, `src/process/`: MindServer, web page, agent processes
@@ -75,6 +77,11 @@ Baseline on 2026-12-24 (Node 22.24.0, Windows 11), so you can tell new failures 
   `client-mod/input-only-allowed.txt`; read the top of that file before adding to it. Never weaken the check.
 - Code in `src/body/` uses the body, never a mineflayer `bot`. Skills run through `TaskRunner`, which must not know the
   agent. What the mod did not see is unknown: never treat it as air.
+- A new skill for the body is an entry in `TASKS` (`src/body/skills/index.js`), which makes it a tool for outside agents as
+  it stands; the built-in brain needs a command in `client_commands.js`. Report what could not be done with `ctx.fail`.
+- Outside agents get no key or mouse tools and no way to switch the vision mode. What they are given from the game goes
+  through `gameData`. `src/body/mcp.js` must write nothing to stdout.
+- The messages between `src/body/client_link.js` and the mod have a version, `PROTOCOL`, in both. Change them together.
 - A new LLM provider is a file in `src/models/` whose class has a static `prefix`. It is found automatically.
 - Change an npm package by editing it in `node_modules` and running `npx patch-package <name>`, which writes the patch
   to commit. Without a name it applies the existing patches.

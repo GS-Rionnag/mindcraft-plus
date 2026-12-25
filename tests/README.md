@@ -28,7 +28,9 @@ Plays through a real Minecraft client with the mod from `client-mod/`: a develop
 (`client-mod/run/dev`), offline, in a new flat world, with the real agent and the mock model. A second mod plays the
 owner by calling the window's own input callbacks, so nothing is sent to the operating system. The window opens in the
 background. It takes two to three minutes, and leaves screenshots and `agent.log` in that folder. `-- --focus` runs only
-the check that needs the computer's real focus, and takes it for a few seconds.
+the check that needs the computer's real focus, and takes it for a few seconds. `-- --outside` plays milestone 2 instead:
+a real MCP client starts `src/body/mcp.js` and plays through it. Run these one after the other, as they share the folder.
+To run test clients from two worktrees at once, give each another `CLIENT_TEST_SLOT` (0, 1, ...), which moves its ports.
 
 ## Challenges
 

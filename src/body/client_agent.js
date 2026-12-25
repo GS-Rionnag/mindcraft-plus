@@ -1,16 +1,19 @@
 import { EventEmitter } from 'events';
 import process from 'process';
 import { Agent } from '../agent/agent.js';
-import { commandExists, parseCommandBlock, replaceCommands } from '../agent/commands/index.js';
+import { commandExists, containsLegacyCommand, replaceCommands } from '../agent/commands/index.js';
+import { TARGET_FIELDS, convertTarget, targetParam } from '../agent/commands/target.js';
 import { serverProxy, sendOutputToServer } from '../agent/mindserver_proxy.js';
 import settings from '../agent/settings.js';
 import { speak } from '../agent/speak.js';
+import { createModel, selectAPI } from '../models/_model_map.js';
 import { useVersion } from '../utils/mcdata.js';
 import { profileDefaults } from '../utils/profiles.js';
 import { handleTranslation } from '../utils/translator.js';
 import { ClientBody } from './client_body.js';
 import { clientActions, clientQueries } from './client_commands.js';
 import { ClientLink, clientConfig } from './client_link.js';
+import { OutsideAgents } from './outside_agents.js';
 import { TASKS } from './skills/index.js';
 import { TaskRunner } from './task_runner.js';
 
@@ -22,6 +25,20 @@ Messages come from the owner, and your replies are shown only to them. They can 
 You know only what is in view. What is behind you or behind other blocks you have not seen, so never claim to know it.
 For now you can only look around and walk to things in sight. If asked for more, say that you cannot do it yet.
 `;
+
+const BRAIN_FAILED = 'My brain disconnected, try again.'; // what every provider in src/models answers when it fails
+const ANY_TARGET = targetParam({ accepts: TARGET_FIELDS, description: '' });
+
+/** Why no model can be made from a profile, or null when one can. */
+export function modelProblem({ model }) {
+    if (!model || model === 'none') return 'No model is set up for it.';
+    try {
+        createModel(selectAPI(typeof model === 'string' ? model : { ...model }));
+        return null;
+    } catch (error) {
+        return `Its model cannot be used: ${error.message}`; // such as the name of a missing API key
+    }
+}
 
 // what the shared agent code keeps on a mineflayer bot. It holds no part of the game, and has no modes yet
 class AgentRecord extends EventEmitter {
@@ -43,7 +60,10 @@ class AgentRecord extends EventEmitter {
     }
 }
 
-/** The LLM agent, playing through the owner's Minecraft client and not mineflayer. One driver of a TaskRunner. */
+/**
+ * The LLM agent, playing through the owner's Minecraft client and not mineflayer. One driver of a TaskRunner: the others
+ * are OutsideAgents, which it lets in. Without a model it is there for them only, and says so when the owner talks to it.
+ */
 export class ClientAgent extends Agent {
     async start(load_mem = false, init_message = null, note = null) {
         useVersion(GAME_DATA);
@@ -51,6 +71,13 @@ export class ClientAgent extends Agent {
         this.turns = 0; // prompts, and commands the owner gave, that are being worked on
         this.stopped_goal = null;
         this.stopped_turn = false;
+        this.last_stopped = null; // the driver the owner stopped last
+        this.no_brain = modelProblem(settings.profile);
+        if (this.no_brain) {
+            console.log(`${this.no_brain} Only outside agents can play.`);
+            // the shared code cannot do without a model. This one is never asked anything
+            Object.assign(settings.profile, { model: { api: 'mock' }, embedding: 'mock', code_model: undefined, vision_model: undefined });
+        }
         this._adaptProfile(settings.profile);
         await super.start(load_mem, init_message, note);
     }
@@ -71,10 +98,13 @@ export class ClientAgent extends Agent {
         const link = new ClientLink(clientConfig());
         this.body = new ClientBody(link);
         this.runner = new TaskRunner(this.body, TASKS);
+        this.driver = { name: this.name };
+        this.outside = new OutsideAgents(this.runner, target => convertTarget('this tool', 'target', ANY_TARGET, target).error);
+        link.on('agent', socket => this.outside.connect(socket));
         this.respondFunc = (from, message) => this.hear(from, message);
         if (note) this.bot.modes.behavior_log += note + '\n';
 
-        this.runner.on('stopped', reason => this._stopped(reason));
+        this.runner.on('stopped', (reason, driver) => this._stopped(reason, driver));
         this.body.on('message', ({ text }) => this.hear('owner', text));
         this.body.on('stop', () => this.stopByOwner());
         this.body.on('resume', () => {
@@ -100,6 +130,7 @@ export class ClientAgent extends Agent {
     }
 
     async _begin(save_data, init_message) {
+        if (this.no_brain) return;
         if (save_data?.self_prompt) {
             if (init_message) await this.history.add('system', init_message);
             await this.self_prompter.handleLoad(save_data.self_prompt, save_data.self_prompting_state);
@@ -122,12 +153,13 @@ export class ClientAgent extends Agent {
 
     /** Gives the controls back when there is nothing more to do. Between the actions of one turn or goal they are kept. */
     _letGo() {
-        if (this.turns || this.self_prompter.isActive() || !this.isIdle() || !this.body.has_control) return;
-        this.runner.release().catch(err => console.error('Error giving control back:', err));
+        if (this.turns || this.self_prompter.isActive() || !this.isIdle() || this.runner.driver !== this.driver) return;
+        this.runner.release(this.driver).catch(err => console.error('Error giving control back:', err));
     }
 
     /** The owner took the controls back, stopped the bot, or left the world. */
-    _stopped(reason) {
+    _stopped(reason, driver) {
+        this.last_stopped = driver;
         this.bot.interrupt_code = true;
         this.stopped_turn = this.turns > 0;
         if (this.self_prompter.isActive()) {
@@ -136,9 +168,16 @@ export class ClientAgent extends Agent {
         }
         const why = { input: 'The owner took the controls', disconnected: 'The Minecraft client disconnected', died: 'You died', left: 'The owner left the world' }[reason]
             ?? 'The owner stopped you';
+        if (driver && driver !== this.driver) return console.log(`Stopped ${driver.name}: ${reason}.`);
         const task = this.runner.unfinished;
         this.bot.modes.behavior_log += `${why}${task ? ` while you were busy with ${task.name}, which is not finished` : ''}. You stay stopped until asked for something or told to resume.\n`;
         console.log(`Stopped: ${why}${task ? ` (during ${task.name})` : ''}.`);
+    }
+
+    /** The outside agent that has the body, if one has. */
+    outsideDriver() {
+        const { driver } = this.runner;
+        return driver === this.driver ? null : driver;
     }
 
     stopByOwner() {
@@ -154,7 +193,12 @@ export class ClientAgent extends Agent {
      * @returns {Promise<string | undefined>} what to tell the owner, if there is something.
      */
     async resume() {
-        const task = this.runner.unfinished;
+        if (this.last_stopped && this.last_stopped !== this.driver) {
+            this.last_stopped = null;
+            return this.outside.resumeByOwner();
+        }
+        this.outside.allow();
+        const task = this.runner.unfinished?.driver === this.driver ? this.runner.unfinished : null;
         const goal = this.stopped_goal;
         const had_turn = this.stopped_turn;
         this.runner.allow();
@@ -192,7 +236,7 @@ export class ClientAgent extends Agent {
 
     requestInterrupt() {
         this.bot.interrupt_code = true;
-        this.runner.interrupt();
+        this.runner.interrupt(this.driver);
     }
 
     /**
@@ -201,7 +245,7 @@ export class ClientAgent extends Agent {
      */
     async runTask(name, params) {
         let result;
-        await this.actions.runAction(`action:${name}`, async () => { result = await this.runner.run(name, params); });
+        await this.actions.runAction(`action:${name}`, async () => { result = await this.runner.run(name, params, this.driver); });
         if (result?.status === 'done' || result?.status === 'failed') return `Action output:\n${result.message}`;
     }
 
@@ -217,7 +261,21 @@ export class ClientAgent extends Agent {
     }
 
     handleMessage(source, message, max_responses = null) {
+        // commands such as !stop need no model
+        if (this.no_brain && (source === 'system' || !containsLegacyCommand(message))) return this._sayNoBrain();
         return this._turn(() => super.handleMessage(source, message, max_responses));
+    }
+
+    async _sayNoBrain() {
+        if (this.self_prompter.isActive()) await this.self_prompter.stop(false);
+        await this.openChat(`I have no brain of my own, so /bot cannot answer. ${this.no_brain} Talk to an agent you connected, such as Claude, in its own app, or set a model in the profile.`);
+        return false;
+    }
+
+    /** Says what is wrong when the model failed, and what to do about it if that is known. */
+    routeResponse(to_player, message, command = null) {
+        if (message === BRAIN_FAILED) message = this.prompter.chat_model.problem ?? 'My model gave an error. The window mindcraft runs in shows it.';
+        return super.routeResponse(to_player, message, command);
     }
 
     runUserCommand(source, command, message = null) {
@@ -249,8 +307,9 @@ export class ClientAgent extends Agent {
         const state = this.body.state;
         if (!state) return null;
         const thinking = this.prompting > 0;
-        const kind = !this.isIdle() ? 'acting' : thinking ? 'thinking' : this.runner.stopped ? 'stopped' : 'idle';
-        const current = { acting: this.actions.currentActionLabel, thinking: 'Thinking', stopped: 'Stopped by the owner', idle: 'Idle' }[kind];
+        const outside = this.outsideDriver();
+        const kind = !this.isIdle() || outside ? 'acting' : thinking ? 'thinking' : this.runner.stopped ? 'stopped' : 'idle';
+        const current = { acting: outside ? `${outside.name}: ${this.runner.current?.name ?? 'thinking'}` : this.actions.currentActionLabel, thinking: 'Thinking', stopped: 'Stopped by the owner', idle: 'Idle' }[kind];
         return {
             name: this.name,
             gameplay: {

@@ -38,7 +38,7 @@ const describe = (target) => target.player ? `player ${target.player}` : target.
 /**
  * Turns to a target, looking around for it when it is not in view.
  * @param {Object} target - one of block_loc, block_type, entity_type, entity_id, player, as commands take them.
- * @returns {Promise<{name, point, block, entity, seen} | null>} null when it was not found, which has then been logged.
+ * @returns {Promise<{name, point, block, entity, seen} | null>} null when it was not found. The task has then failed, with the reason logged.
  *   seen is false for a position that was looked at but is hidden.
  */
 export async function find(ctx, target, range = 64) {
@@ -68,7 +68,7 @@ export async function find(ctx, target, range = 64) {
         await body.aimAlong(state.yaw + 360 / LOOKS_AROUND, 10);
         await settle(ctx);
     }
-    ctx.log(`You looked all around and do not see any ${describe(target)} within ${range} blocks. It may be hidden behind something.`);
+    ctx.fail(`You looked all around and do not see any ${describe(target)} within ${range} blocks. It may be hidden behind something.`);
     return null;
 }
 
@@ -87,6 +87,15 @@ export function entitiesText(view, state, range = Infinity) {
     if (!entities.length) return ' none';
     return entities.slice(0, 20).map(e =>
         `\n- ${e.player ? `player ${e.player}` : e.type}, id ${e.id}, at ${atBlock([e.x, e.y, e.z].map(Math.floor))}, ${round(e.away)} away`).join('');
+}
+
+/** What the player has, in words. */
+export function inventoryText({ items, selected }) {
+    const counts = {};
+    for (const { name, count } of items) counts[name] = (counts[name] ?? 0) + count;
+    const inSlots = (slots) => items.filter(item => slots.includes(item.slot)).map(item => item.name).join(', ') || 'Nothing';
+    return 'INVENTORY' + (Object.entries(counts).map(([name, count]) => `\n- ${name}: ${count}`).join('') || ': Nothing') +
+        `\nWEARING: ${inSlots([36, 37, 38, 39])}\nHOLDING: ${inSlots([selected])}\nOFF HAND: ${inSlots([40])}`;
 }
 
 /** Task: turn to a target and say what is there. Params: target. */

@@ -1,6 +1,8 @@
-// Plays milestone 1 in a real Minecraft client, with the real agent and the mock model.
+// Plays milestone 1, or with --outside milestone 2, in a real Minecraft client, with the real agent, the mock model and a real
+// MCP client.
 //
 // Usage: npm run test:client            (builds the mod, opens a game window for a minute or two)
+//        npm run test:client -- --outside (milestone 2, the outside agents)
 //        npm run test:client -- --focus (only that it plays on when the real focus comes and goes: takes it for a moment)
 //
 // It starts a development client in client-mod/run/dev, offline, with a new flat world, and mindcraft with body
@@ -17,6 +19,8 @@ import path from 'node:path';
 import process from 'node:process';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { Client } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { WebSocket, WebSocketServer } from 'ws';
 import { io } from 'socket.io-client';
 
@@ -25,12 +29,15 @@ const mod = path.join(root, 'client-mod');
 const game = path.join(mod, 'run/dev');
 const temp = mkdtempSync(path.join(tmpdir(), 'mindcraft-client-test-'));
 const real_focus = process.argv.includes('--focus');
+const only_outside = process.argv.includes('--outside');
 
 const AGENT = 'client_tester';
-const MINDSERVER_PORT = 8097;
-const AGENT_PORT = 8796;
-const RELAY_PORT = 8797;
-const DRIVER_PORT = 8798;
+// test clients in two worktrees can run at once when each has a slot of its own
+const SLOT = 10 * Number(process.env.CLIENT_TEST_SLOT ?? 0);
+const MINDSERVER_PORT = 8097 + SLOT;
+const AGENT_PORT = 8796 + SLOT;
+const RELAY_PORT = 8797 + SLOT;
+const DRIVER_PORT = 8798 + SLOT;
 const KEY = { W: 87, T: 84, TAB: 258, ENTER: 257, SLASH: 47, LEFT_ALT: 342, LEFT_WINDOWS: 343 };
 const ALT = 4;
 
@@ -56,6 +63,11 @@ async function until(what, fn, seconds = 15) {
     throw new Error(`Waited ${seconds} s for: ${what}`);
 }
 
+function kill(child) {
+    if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F']);
+    else child.kill();
+}
+
 function start(command, args, options) {
     const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], ...options });
     child.text = '';
@@ -66,7 +78,7 @@ function start(command, args, options) {
 
 // ---- the relay: records what the mod sends ----
 
-const relay = { from_mod: [], sockets: [], views: new Map(), view_ms: [] };
+const relay = { from_mod: [], said: [], sockets: [], views: new Map(), view_ms: [] };
 function startRelay(token) {
     const server = new WebSocketServer({ host: '127.0.0.1', port: RELAY_PORT });
     server.on('connection', (from_mod, req) => {
@@ -83,7 +95,8 @@ function startRelay(token) {
         });
         to_agent.on('open', () => early.forEach(text => to_agent.send(text)));
         to_agent.on('message', data => {
-            const { id, op } = JSON.parse(data.toString());
+            const { id, op, text } = JSON.parse(data.toString());
+            if (op === 'say') relay.said.push(text);
             if (op === 'view') relay.views.set(id, Date.now());
             from_mod.send(data.toString());
         });
@@ -179,6 +192,94 @@ async function focusTest(ask) {
     check('really losing it does not either', Math.abs(left.z - 15.5) < 2.6, `z ${left.z.toFixed(2)}`);
 }
 
+/** A Claude or Codex of our own: the SDK's client, which starts the MCP server as their apps do. */
+async function outsideTest(agent_file, restartWithoutModel) {
+    section('an outside agent plays');
+    const mcp = new Client({ name: 'test-app', title: 'Test App', version: '1' });
+    await mcp.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(root, 'src/body/mcp.js')],
+        env: { ...process.env, MINDCRAFT_CLIENT_FILE: agent_file }, stderr: 'inherit' }));
+    const heard = [];
+    const call = async (name, args = {}) => {
+        const { content, isError } = await mcp.callTool({ name, arguments: args });
+        heard.push(content[0].text);
+        return { text: content[0].text, error: !!isError };
+    };
+    const to = (block_type) => call('goTo', { target: { block_type }, closeness: 2 });
+    const first = (text) => text.split('\n')[0].slice(0, 150);
+    console.log(`      tools: ${(await mcp.listTools()).tools.map(tool => tool.name).join(', ')}`);
+
+    await driver('focus_event', { focused: true });
+    if ((await status()).screen === 'PauseScreen') await press(256);
+    await home();
+    const view = await call('view');
+    check('it is told what is in view', view.text.includes('gold_block') && !view.error);
+    const walk = to('gold_block');
+    const during = await until('walking', walking);
+    await driver('screenshot', { name: '3-outside.png' });
+    check('the label shows who plays', during.label === 'Test App has control | sight', during.label);
+    const walked = await walk;
+    const at_gold = await status();
+    check('it walked to the gold and was told so', walked.text.includes('DONE') && Math.abs(at_gold.z - 15.5) < 2.6, `z ${at_gold.z.toFixed(2)}`);
+    await call('stop');
+    check('its stop gives the controls back', (await status()).label === 'You have control | sight');
+
+    section('the owner takes over from it');
+    await home();
+    const cut = to('redstone_block');
+    await until('walking', walking);
+    await press(KEY.W);
+    await release(KEY.W);
+    const told = await cut;
+    check('it is told that the owner stopped it', told.error && told.text.includes('owner took the controls'), first(told.text));
+    const retry = await to('gold_block');
+    check('trying again is refused', retry.error && !(await status()).bot, first(retry.text));
+    await type('/bot resume');
+    await until('walking', walking);
+    let resumed = await call('wait');
+    while (resumed.text.includes('STILL RUNNING')) resumed = await call('wait');
+    check('/bot resume lets it finish', resumed.text.includes('DONE') && (await status()).z > 23, first(resumed.text));
+
+    section('it and the built-in brain');
+    await home();
+    const mine = to('redstone_block');
+    await until('walking', walking);
+    await type('/bot look at the emerald');
+    const ended = await mine;
+    check('/bot takes over from it, and it is told', ended.error && ended.text.includes(AGENT), first(ended.text));
+    await until('the brain to be done', async () => !(await status()).bot);
+    await type('/bot walk to the gold');
+    const brain = await until('walking', walking);
+    check('the label shows the brain', brain.label === `${AGENT} has control | sight`, brain.label);
+    const refused = await to('redstone_block');
+    check('it cannot take over from the brain', refused.error && refused.text.includes('REFUSED'), first(refused.text));
+    await until('the brain to be done', async () => !(await status()).bot);
+
+    section('what it is given');
+    await home();
+    await call('lookAt', { target: { block_type: 'stone_bricks' } });
+    const from = relay.from_mod.length;
+    const wall = await call('view');
+    const hunt = await call('lookAt', { target: { block_type: 'diamond_ore' } });
+    check('the ore behind the wall is not found', wall.text.includes('stone_bricks') && hunt.text.includes('FAILED'), first(hunt.text));
+    check('nor is it in a result or in what the mod sent', !relay.from_mod.slice(from).some(({ text }) => text.includes('diamond_ore')) &&
+        !heard.some(text => /diamond_ore: \d/.test(text)));
+    await call('stop');
+
+    section('without a model');
+    relay.said.length = 0;
+    await restartWithoutModel();
+    await type('/bot say hello');
+    const answer = await until('an answer', () => relay.said.find(text => text.includes('no brain')));
+    check('/bot says that there is none', answer.includes('/bot cannot answer'), answer);
+    await driver('screenshot', { name: '4-no-model.png' });
+    await home();
+    const alone = await to('gold_block');
+    check('and the outside agent still plays, through the same connection of its app', alone.text.includes('DONE'), first(alone.text));
+    await mcp.close();
+    await until('its controls to go back when its app closes', async () => !(await status()).bot, 5);
+    check('closing its app gives the controls back', true);
+}
+
 async function main() {
     const token = randomBytes(32).toString('hex');
     const file = (name, content) => {
@@ -196,9 +297,11 @@ async function main() {
     const wrapper = path.join(mod, process.platform === 'win32' ? 'gradlew.bat' : 'gradlew');
     const client = start(`"${wrapper}"`, ['--console=plain', 'runDevClient'], { cwd: mod, shell: true,
         env: { ...process.env, MINDCRAFT_CLIENT_FILE: file('mod.json', { port: RELAY_PORT, token }), MINDCRAFT_DEV_PORT: DRIVER_PORT } });
-    const agent = start(process.execPath, ['main.js'], { cwd: root,
-        env: { ...process.env, MINDCRAFT_CLIENT_FILE: file('agent.json', { port: AGENT_PORT, token }), MINDSERVER_PORT, PROFILES: JSON.stringify([file('profile.json', PROFILE)]),
+    const agent_file = file('agent.json', { port: AGENT_PORT, token });
+    const mindcraft = (profile) => start(process.execPath, ['main.js'], { cwd: root,
+        env: { ...process.env, MINDCRAFT_CLIENT_FILE: agent_file, MINDSERVER_PORT, PROFILES: JSON.stringify([profile]),
             SETTINGS_JSON: JSON.stringify({ body: 'client', init_message: '', load_memory: false, listen_cooldown: 50 }) } });
+    const agent = mindcraft(file('profile.json', PROFILE));
     client.on('exit', code => { client.gone = true; if (!main.done) console.log(client.text.slice(-3000), '\nThe client exited with', code); });
 
     await until('the game window', () => { if (client.gone) throw new Error('The client did not start.'); return driver; }, 150);
@@ -209,7 +312,8 @@ async function main() {
     await until('the mod to connect', () => agent.text.includes('is connected to the Minecraft client of TestOwner'));
 
     // the course: gold on open ground, diamonds behind a wall, an emerald behind glass, lapis across a pit
-    for (const line of ['time set noon', 'setblock 0 -60 15 gold_block', 'fill -6 -60 -8 6 -54 -8 stone_bricks', 'setblock 0 -60 -11 diamond_ore',
+    // and redstone further on, with nothing in between
+    for (const line of ['time set noon', 'setblock 6 -60 26 redstone_block', 'setblock 0 -60 15 gold_block', 'fill -6 -60 -8 6 -54 -8 stone_bricks', 'setblock 0 -60 -11 diamond_ore',
         'setblock 12 -60 0 emerald_block', 'fill 10 -60 -4 10 -57 4 glass', 'fill -10 -63 -8 -7 -61 8 air', 'setblock -18 -60 0 lapis_block']) await server(line);
     await home();
     await sleep(1000);
@@ -221,6 +325,13 @@ async function main() {
         await focusTest(ask);
         return page.close();
     }
+    if (only_outside) return outsideTest(agent_file, async () => {
+        page.close();
+        kill(agent);
+        await until('mindcraft to be gone', () => agent.exitCode !== null || agent.signalCode !== null);
+        const without = mindcraft(path.join(root, 'profiles/outside_agents.json'));
+        await until('the mod to connect to it', () => without.text.includes('is connected to the Minecraft client of TestOwner'), 40);
+    });
 
     section('/bot, with the window focused');
     await driver('focus_event', { focused: true });
@@ -408,11 +519,8 @@ async function run() {
         if (driver) console.log(JSON.stringify(await Promise.race([status(), sleep(2000)]).catch(() => null)));
     }
     main.done = true;
-    writeFileSync(path.join(game, 'agent.log'), children[1]?.text ?? '');
-    for (const child of children) {
-        if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F']);
-        else child.kill();
-    }
+    writeFileSync(path.join(game, 'agent.log'), children.slice(1).map(child => child.text).join('\n----\n'));
+    children.forEach(kill);
     await sleep(500);
     rmSync(temp, { recursive: true, force: true });
     console.log(`\n${failures ? `${failures} FAILED` : 'All passed'} in ${Math.round((Date.now() - began) / 1000)} s. Screenshots: ${path.join(game, 'screenshots')}`);

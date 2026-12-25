@@ -171,12 +171,14 @@ Several places set the movement keys, and the last to write in a tick wins:
 
 ## Playing through the owner's client
 
-Milestone 1 of [the design](superpowers/specs/2026-12-25-custom-client-design.md). For use, see
+Milestones 1 and 2 of [the design](superpowers/specs/2026-12-25-custom-client-design.md). For use, see
 [client-mod/README.md](../client-mod/README.md).
 
 ```
-ClientAgent (LLM) ──► TaskRunner ──► skills ──► ClientBody ──► ClientLink ◄── WebSocket ── mod in the client
-  src/body/client_agent.js             src/body/skills/                       127.0.0.1, token   client-mod/
+in the agent process                                                                          in the client
+ClientAgent (LLM) ─┬─► TaskRunner ──► skills ──► ClientBody ──► ClientLink ◄── WebSocket ──── mod, client-mod/
+OutsideAgents ─────┘                  src/body/skills/              ▲  127.0.0.1, token
+                                                                    └── WebSocket, /agent ─── mcp.js ◄── stdio ── Claude, Codex
 ```
 
 ### Node side, `src/body/`
@@ -187,13 +189,44 @@ ClientAgent (LLM) ──► TaskRunner ──► skills ──► ClientBody ─
   `interrupt_code`, an empty `modes`).
 - `client_commands.js` is the whole command list in this mode, put in place by `replaceCommands`. Names and params are
   those of the mineflayer commands.
-- `TaskRunner` runs one task at a time: takes control, runs the skill, reports `{status, message}`. It does not know the
-  agent, so another driver can use it. After the owner stops it, it refuses tasks until `allow()` (a new request) or
+- `TaskRunner` runs one task at a time: takes control, runs the skill, reports `{status, message}`. It knows drivers only as
+  objects with a name, see [Outside agents](#outside-agents). After the owner stops it, it refuses tasks until `allow()` (a new request) or
   `resume()`, which runs the unfinished task again.
 - Control goes back to the owner when a turn ends with no goal set.
+- When no model can be made from the profile (`"model": "none"`, no API key), `ClientAgent` puts the mock model in its place,
+  never asks it anything, and answers `/bot` with the reason. When a model fails while in use, a provider may leave a text
+  for the owner in `problem`; `ClientAgent` shows that in place of "My brain disconnected".
 - `ClientLink` listens; the mod connects. Port and token are in `~/.mindcraft-plus/client.json`
-  (`MINDCRAFT_CLIENT_FILE` overrides the path). It refuses a wrong token, any browser, and a second mod.
+  (`MINDCRAFT_CLIENT_FILE` overrides the path). It refuses a wrong token, any browser (an Origin header, or a Host that is not this PC), and a second mod.
 - `skills/ground.js` judges a straight walk by the blocks seen. Unseen is a problem of its own, never air.
+
+### Outside agents
+
+- The agent's app starts `mcp.js`, an MCP server on stdio, which all of Claude Code, Claude Desktop and Codex support. It
+  passes calls on to the running agent process and decides nothing, so it also works, and says what is missing, when
+  mindcraft is not running.
+- `tools.js` has the tools: one per entry in `TASKS`, made from the description and params there, and `status`, `inventory`,
+  `view`, `wait`, `stop`, `resume`. `outside_agents.js` carries them out, on the same `ClientBody` as the brain, so they get
+  only what passed the mod's sight filter.
+- A call that starts a task answers after 20 seconds at most. The task goes on, and `wait` gives its result.
+- Results begin with a plain word: DONE, FAILED, STILL RUNNING, STOPPED, ENDED, REFUSED. Text from the game follows in
+  `<game_data>`, because other players can write some of it.
+
+One driver has the body at a time:
+
+| Situation | What happens |
+| --- | --- |
+| The brain acts on `/bot` while an outside agent has the body | The brain takes over. The agent's task ends, and it is told why |
+| `/bot` is only answered in words | The outside agent plays on |
+| An outside agent starts a task while the brain has the body (its turn or goal is not over) | Refused, with who is playing |
+| A second outside agent starts a task while the first has the body | Refused |
+| The owner's input, `/bot stop`, the stop key, or `!stop` on the web page | Stops whoever plays. Outside agents are refused until `resume` or `/bot resume` |
+| `/bot resume` | Goes to the driver stopped last. Its task starts again |
+| `/bot <message>` after an outside agent was stopped | Is for the brain. The outside agent stays stopped |
+| An outside agent is quiet for 30 seconds, calls `stop`, has its call cancelled, or its app closes | The owner has control. Except for the quiet, its task ends |
+
+Nothing can tell whether the owner really told an agent to call `resume`. The tool and every refusal say when it may, and
+that is all that holds it back.
 
 ### The mod, `client-mod/`
 
