@@ -75,6 +75,7 @@ async function followed(play, { most = 14, end = 6, passes = false } = {}) {
     const last = await gap();
     const early = over;
     await app.call('stop');
+    await app.call('resume', { restart_task: false });
     await ended;
     const now = await status();
     const numbers = `${seen.least.toFixed(1)} to ${seen.most.toFixed(1)} blocks apart, ${last.toFixed(1)} at the end, near them ${near_after.toFixed(1)} s after they stood`;
@@ -194,12 +195,18 @@ export async function run() {
     try {
         for (const [name, [commands, play]] of Object.entries(SCENES)) {
             if (only && !only.includes(name)) continue;
-            let good = 0;
+            let good = 0, touched = 0;
             const took = [];
             for (let i = 0; i < times; i++) {
                 await build(commands);
                 const from = Date.now();
                 const wrong = await play().catch(error => error.message);
+                // the real mouse or keyboard was used in the window, which says nothing about the bot
+                if (wrong?.includes('owner took the controls') && !name.startsWith('the owner') && ++touched <= 5) {
+                    console.log(`      ${name}, time ${i + 1}: someone touched the window, once more`);
+                    i--;
+                    continue;
+                }
                 took.push(Math.round((Date.now() - from) / 1000));
                 if (wrong === null) {
                     good++;
