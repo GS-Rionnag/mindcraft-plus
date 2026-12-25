@@ -4,8 +4,9 @@ import { travel } from '../../src/body/skills/travel.js';
 import { SimBody, SimWorld } from './helpers/sim_body.js';
 
 /** Goes somewhere in a simulated world, and gives {reason, end, trace, body}. */
-async function go(world, [x, y, z], { radius = 0.6, start, states = 1200, on_tick } = {}) {
+async function go(world, [x, y, z], { radius = 0.6, start, states = 1200, on_tick, before } = {}) {
     const body = new SimBody(world, start);
+    before?.(body);
     body.on_tick = on_tick;
     await body.takeControl();
     let left = states;
@@ -126,4 +127,11 @@ test('says why when there is no way', async () => {
     for (const [x1, z1, x2, z2] of [[-5, -5, 5, -5], [-5, 5, 5, 5], [-5, -5, -5, 5], [5, -5, 5, 5]]) world.fill(x1, 64, z1, x2, 67, z2, 'stone');
     const { reason } = await go(world, [0, 64, 12]);
     assert.match(reason, /no way/);
+});
+
+test('standing on a block put under it out of view, where it remembers air', async () => {
+    const world = new SimWorld();
+    world.fill(-1, 64, -1, 1, 68, 3, 'stone');
+    const before = (body) => body.memory.learn({ world: 'sim', dimension: 'overworld', types: [{ name: 'air' }], cells: [-1, 0, 1].flatMap(x => [-1, 0, 1].flatMap(z => [68, 67, 66].flatMap(y => [0, x, y, z]))) });
+    near(await go(world, [0, 69, 3], { start: { y: 69 }, before }), [0, 69, 3]);
 });

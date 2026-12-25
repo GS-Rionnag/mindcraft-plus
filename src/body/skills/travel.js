@@ -51,12 +51,12 @@ class Traveller {
         this.sure = 0;
         this.phase = null; // how far a move that needs care has got
         this.replan = true;
-        this.own = new Map(); // what must be where the body is, seen or not
+        this.own = new Map(); // what must be where the body is, seen or not. It counts more than an old look
         this.world = {
             get: (x, y, z) => {
                 const key = `${x},${y},${z}`;
                 // a way that failed twice is not tried a third time
-                return this.blocked.get(key) >= 2 ? { x, y, z, name: 'barrier', bottom: 0, top: 1 } : this.memory.get(x, y, z) ?? this.own.get(key);
+                return this.blocked.get(key) >= 2 ? { x, y, z, name: 'barrier', bottom: 0, top: 1 } : this.own.get(key) ?? this.memory.get(x, y, z);
             },
         };
     }
@@ -94,7 +94,9 @@ class Traveller {
         this.velocity = before ? { x: state.x - before.x, y: state.y - before.y, z: state.z - before.z } : { x: 0, y: 0, z: 0 };
         this.speed = Math.hypot(this.velocity.x, this.velocity.z);
         // the game still says so in the tick in which one walks off an edge
-        this.standing = state.on_ground && !this._overNothing();
+        this.over_nothing = state.on_ground && this._overNothing() ? (this.over_nothing ?? 0) + 1 : 0;
+        // for longer than that, it is the memory that is wrong: a block was put there out of view
+        this.standing = state.on_ground && (this.over_nothing === 0 || this.over_nothing > 2);
         this.airborne = !state.on_ground && !state.in_water && !state.climbing;
         return state;
     }
@@ -174,6 +176,7 @@ class Traveller {
             const end = this._plan(goal);
             if (end !== undefined) return end;
         }
+        if (!this.plan) return undefined; // in the air still
         if (this._stuck()) {
             if (this.failures > MAX_FAILURES) return `you could not get past ${placeText(state)}`;
             await this._backOff();
@@ -219,9 +222,20 @@ class Traveller {
             put(x, feet, z, state.in_water ? { name: 'water', liquid: true } : { name: 'air' });
             put(x, feet + 1, z, { name: 'air' });
         }
+        // something was there when it last looked, and the body is there now
+        const [x, , z] = blockOf(state);
+        const full = (block) => block?.bottom === 0 && block.top >= 1 && !block.climbable && block.open === undefined;
+        for (const y of [feet, feet + 1]) if (full(this.memory.get(x, y, z))) this.own.set(`${x},${y},${z}`, { x, y, z, name: 'air' });
         if (!state.on_ground || state.y - feet > 0.05) return;
-        // if none of the blocks in view can be what it stands on, it is the one that is not
-        if (!columns.some(([x, z]) => this.memory.get(x, feet - 1, z)?.top >= 1)) for (const [x, z] of columns) put(x, feet - 1, z, { name: 'ground', bottom: 0, top: 1 });
+        const under = columns.map(([cx, cz]) => this.memory.get(cx, feet - 1, cz));
+        if (under.some(block => block?.top >= 1)) return;
+        // none of the blocks it knows can be what it stands on: it is one it does not, or one that changed out of view
+        const wrong = under.every(block => block);
+        for (const [cx, cz] of columns) {
+            const ground = { name: 'ground', bottom: 0, top: 1 };
+            if (wrong) this.own.set(`${cx},${feet - 1},${cz}`, { x: cx, y: feet - 1, z: cz, ...ground });
+            else put(cx, feet - 1, cz, ground);
+        }
     }
 
     /** Stays where it is, which takes a key in water and on a ladder. */
@@ -677,8 +691,15 @@ class Traveller {
             return;
         }
         this.hold([]);
-        if (phase.states - phase.since > 12) { // it did not open, or nobody saw that it did
+        const since = phase.states - phase.since;
+        if (since % 2 === 0) this._ask(this.body.blocksAt([[x, y, z]]).then(([seen]) => {
+            // not what it was before the click got through
+            if (seen && since >= 6) phase.shut = seen.open === false;
+        }));
+        // a second click on a door that did open would shut it again
+        if (since > 10 && phase.shut || since > 30) {
             phase.name = 'near';
+            phase.shut = false;
             if (++phase.tries >= 3) this._failed();
         }
     }

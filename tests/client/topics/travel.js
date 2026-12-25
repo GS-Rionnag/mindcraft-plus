@@ -1,7 +1,10 @@
+import { writeFileSync } from 'node:fs';
+import path from 'node:path';
 import process from 'node:process';
 import { check, section, sleep, until } from '../lib/checks.js';
 import { driver, server, status } from '../lib/game.js';
 import { connectApp, first } from '../lib/outside.js';
+import { game } from '../lib/places.js';
 import { relay } from '../lib/relay.js';
 
 // Getting around obstacles, each on ground the bot has never seen, so that it has to find its way.
@@ -109,6 +112,7 @@ export async function run() {
             const ok = there && answer.text.includes('DONE') && wet && !leaked && how.longest <= course.halt && how.fastest < 450 && how.shakes < 4;
             if (ok) worked++;
             await driver('screenshot', { name: `travel-${name}.png` });
+            writeFileSync(path.join(game, `travel-${name}-${i + 1}.json`), JSON.stringify({ answer, states: states.map(({ message }) => message) }));
             check(`${name} ${i + 1}`, ok, `${there ? 'got there' : `at ${now.x.toFixed(1)} ${now.y.toFixed(1)} ${now.z.toFixed(1)}`} in ${how.seconds.toFixed(1)} s, halted ${how.halted.toFixed(1)} s, at once ${how.longest.toFixed(1)}, ` +
                 `turned at most ${how.fastest.toFixed(0)}/s, ${how.shakes} shakes${wet ? '' : ', fell in'}${leaked ? ', LEAKED' : ''}, ${now.fps} fps${there ? '' : `: ${first(answer.text)} ${answer.text.split('\n').slice(1).join(' ').slice(0, 300)}`}`);
         }
