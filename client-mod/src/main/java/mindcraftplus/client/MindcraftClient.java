@@ -340,7 +340,7 @@ public final class MindcraftClient implements ClientModInitializer {
                     steps.add(new Motor.Step(keys(step), pixels(step, "right"), pixels(step, "down")));
                     if (steps.size() > MAX_STEPS) return error("Too many steps.");
                 }
-                motor.play(steps);
+                motor.play(steps, request.has("instead") && request.get("instead").getAsBoolean());
             }
             case "select" -> {
                 int slot = request.get("slot").getAsInt();

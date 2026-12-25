@@ -63,8 +63,13 @@ public final class Motor {
         wanted.addAll(keys);
     }
 
-    /** Adds steps to do one a tick, for when the exact tick matters. The keys of the last one stay down until told otherwise. */
-    public void play(Collection<Step> more) {
+    /**
+     * Adds steps to do one a tick, for when the exact tick matters. The keys of the last one stay down until told otherwise.
+     * @param instead whether they take the place of steps still waiting. Who sends one a tick would else stay a tick behind
+     *     for good after being late once
+     */
+    public void play(Collection<Step> more, boolean instead) {
+        if (instead) forgetSteps();
         on = null;
         aim = null;
         aimed = false;

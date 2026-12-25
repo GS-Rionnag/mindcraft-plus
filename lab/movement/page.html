@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Movement lab</title>
+<style>
+:root{--page:#f9f9f9;--card:#fff;--ink:#191919;--soft:#666;--grid:#e7e7e7;--axis:#c2c2c2;--plain:#257de0;--best:#f47230;--held:#00b894;--first:#8a8a8a;--wall:#c2c2c2;--hole:#fbe3e3}
+@media(prefers-color-scheme:dark){:root{--page:#0b0b0b;--card:#191919;--ink:#efefef;--soft:#9c9c9c;--grid:#303030;--axis:#474747;--plain:#338ced;--best:#e76624;--held:#00a888;--first:#8a8a8a;--wall:#474747;--hole:#4a2626}}
+*{box-sizing:border-box}body{margin:0;background:var(--page);color:var(--ink);font:16px/1.55 system-ui,"Segoe UI",sans-serif}
+main{max-width:1040px;margin:0 auto;padding:32px 20px 80px}h1{font-size:30px;margin:0 0 6px;line-height:1.2}h2{font-size:21px;margin:44px 0 6px}p{max-width:72ch;margin:8px 0}
+.soft{color:var(--soft)}.card{background:var(--card);border:1px solid var(--grid);border-radius:10px;padding:16px;margin:14px 0}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin:18px 0}.tile b{display:block;font-size:32px;line-height:1.2}.tile{margin:0}
+button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--axis);border-radius:7px;padding:6px 13px;cursor:pointer}button[aria-pressed=true]{background:var(--ink);color:var(--card)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}canvas,svg{display:block;width:100%}
+.key{display:inline-flex;align-items:center;gap:6px;margin-right:16px}.key i{width:12px;height:12px;border-radius:50%}
+table{border-collapse:collapse;width:100%;font-size:14.5px;font-variant-numeric:tabular-nums}th,td{text-align:right;padding:6px 8px;border-bottom:1px solid var(--grid)}th:first-child,td:first-child{text-align:left}th{color:var(--soft);font-weight:500;vertical-align:bottom}
+.wide{overflow-x:auto}.multi{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+svg text{fill:var(--soft);font-size:12px}#tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--card);padding:5px 9px;border-radius:6px;font-size:13px;display:none;z-index:9}
+input[type=range]{flex:1;min-width:160px}
+</style></head><body><main>
+<h1>Can the bot find faster ways to move by itself?</h1>
+<p id="answer"></p>
+<div class="tiles" id="tiles"></div>
+
+<h2>Watch it</h2>
+<p>Three runs of the same course at real speed: the learner's very first try, the best plain sprint, and the best run it found. These come from the fast simulator. The real game is further down.</p>
+<div class="card">
+<div class="row" id="pick"></div>
+<p class="soft" id="about"></p>
+<div class="row" style="margin:10px 0"><button id="playpause">Pause</button><button id="again">From the start</button>
+<label class="row">Speed <select id="speed"><option value="1">real</option><option value="0.5">half</option><option value="0.25">quarter</option></select></label>
+<input type="range" id="scrub" min="0" max="1000" value="0" aria-label="Time"><span id="clock" style="min-width:4em;text-align:right"></span></div>
+<b>From the side</b><canvas id="side"></canvas>
+<b>From above</b><canvas id="top"></canvas>
+<div style="margin-top:10px"><span class="key"><i style="background:var(--first)"></i>first try</span><span class="key"><i style="background:var(--plain)"></i>best plain sprint</span><span class="key"><i style="background:var(--best)"></i>best run it found</span></div>
+</div>
+
+<h2>What did it find?</h2>
+<div id="found"></div>
+
+<h2>How many tries it took</h2>
+<p>The learner presses keys at random, keeps what arrives sooner, and changes that again. Each orange line is one complete learning run with its own luck. The lower the line, the faster the best run so far. The dashed blue line is the best plain sprint. Tries grow tenfold with each step to the right.</p>
+<div class="card multi" id="curves"></div>
+
+<h2>Does a hint help?</h2>
+<p id="hint"></p>
+<div class="card" id="advice"></div>
+
+<h2>From one good run to a skill</h2>
+<p>A recording of key presses only works in the one place it was made. So I turned the runs into a small rule and let it play courses it had never seen.</p>
+<div class="card"><p style="margin-top:0"><b>The rule, in words</b></p><ul style="margin:0;padding-left:20px">
+<li>Sprint, and look at the farthest point on the way that you can walk straight to. That gives slanted lines, and not a grid.</li>
+<li id="beat"></li>
+<li>Do not begin a jump that would land in a hole or shortly before a corner.</li>
+<li>Jump at the edge of a hole.</li></ul>
+<p class="soft">The rhythm was read from the learner's runs by a program. The other three points are my design; the learner only set their numbers.</p></div>
+<div class="card wide"><table id="heldout"></table></div>
+<p class="soft">Seconds to the goal in the simulator, the middle one of 20 slightly different starts. These courses were kept apart, and played once, after the rule was finished.</p>
+
+<h2>In the real game</h2>
+<p id="real"></p>
+<div class="card wide"><table id="races"></table></div>
+<p id="exact"></p>
+
+<h2>What to know before believing this</h2>
+<ul id="limits"></ul>
+</main><div id="tip"></div>
+<script>
+const D=/*DATA*/null;
+const $=id=>document.getElementById(id),css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const C=Object.fromEntries(D.courses.map(c=>[c.name,c])),pct=(a,b)=>Math.round((1-b/a)*100);
+const sec=t=>t.toFixed(2)+' s',R=Object.fromEntries(D.races.map(r=>[r.course,r.styles]));
+const low=C.low,bt=c=>c.best.ticks/20,st=c=>c.sprint.ticks/20;
+const rl=R.low;
+$('answer').innerHTML=`Yes. Nobody told it about head hitting, and it found it in all ${low.curves.length} learning runs: in a corridor two blocks high it taps jump, bumps its head at once, lands and jumps again. That gets it through in ${sec(bt(low))} where the best plain sprint takes ${sec(st(low))}.`+(rl?` The rule made from it also works in the real game.`:'');
+const tile=(b,t)=>`<div class="card tile"><b>${b}</b><span class="soft">${t}</span></div>`;
+$('tiles').innerHTML=tile(pct(st(low),bt(low))+'% less time','low corridor, simulator: best run against best plain sprint')+(rl?.learned.middle?tile(pct(rl.plain.middle,rl.learned.middle)+'% less time',`low corridor, real game: the rule against plain sprinting, ${rl.learned.count} of ${rl.learned.tried} runs arrived`):'')+(()=>{const s=D.held_out.map(h=>h.styles.learned),n=s.reduce((a,x)=>a+(x.count||0),0),m=s.reduce((a,x)=>a+x.tried,0);return tile(`${n} of ${m}`,'runs of the rule arrived on 15 courses it had never seen, simulator')})();
+
+// ---- replay ----
+let now=low,t=0,playing=true,last=0;
+const runs=()=>[['first','first try'],['sprint','best plain sprint'],['best','best run it found']];
+const end=()=>Math.max(now.sprint.path.length,now.best.path.length)+16;
+for(const c of D.courses){const b=document.createElement('button');b.textContent=c.title;b.onclick=()=>choose(c);b.dataset.n=c.name;$('pick').append(b)}
+function choose(c){now=c;t=0;playing=true;$('playpause').textContent='Pause';for(const b of $('pick').children)b.setAttribute('aria-pressed',b.dataset.n===c.name);$('about').textContent=c.title+': '+c.about+'.';draw()}
+const at=(run,t)=>{const p=run.path,i=Math.min(p.length-1,Math.floor(t)),j=Math.min(p.length-1,i+1),f=Math.min(1,t-i);const a=p[i],b=p[j];return i>=p.length-1?p[p.length-1]:[0,1,2,3].map(k=>a[k]+(b[k]-a[k])*f).concat(b[4])};
+function canvas(id,h){const c=$(id),w=c.clientWidth,d=devicePixelRatio||1;c.style.height=h+'px';c.width=w*d;c.height=h*d;const g=c.getContext('2d');g.scale(d,d);g.font='13px system-ui';return[g,w]}
+const color={first:'--first',sprint:'--plain',best:'--best'};
+function draw(){
+ const high=(now.ceiling??3.4)+.5,W=$('side').clientWidth,left=8,s=(W-16)/(now.far+3.5),lane=high*s+44;
+ const [g]=canvas('side',lane*3+4);
+ runs().forEach(([k,label],n)=>{const run=now[k],y0=lane*(n+1)-12,X=p=>left+(p+1.2)*s;
+  g.fillStyle=css('--wall');g.fillRect(left,y0,W-16,5);g.fillStyle=css('--card');for(const h of now.holes)g.fillRect(X(h),y0,s,5);
+  if(now.ceiling){g.fillStyle=css('--wall');g.fillRect(left,y0-now.ceiling*s-5,W-16,5)}
+  g.strokeStyle=css('--ink');g.setLineDash([3,3]);g.beginPath();g.moveTo(X(now.far),y0);g.lineTo(X(now.far),y0-(now.ceiling??2.6)*s);g.stroke();g.setLineDash([]);
+  const p=at(run,t);g.strokeStyle=css(color[k]);g.lineWidth=1.5;g.globalAlpha=.55;g.beginPath();run.path.slice(0,Math.floor(t)+1).forEach((q,i)=>g[i?'lineTo':'moveTo'](X(q[3]),y0-(q[1]+.9)*s));g.stroke();g.globalAlpha=1;
+  const fy=Math.max(-1.5,p[1]);g.fillStyle=css(color[k]);g.beginPath();g.roundRect(X(p[3])-.3*s,y0-(fy+1.8)*s,.6*s,1.8*s,Math.min(4,.15*s));g.fill();
+  const done=run.arrived&&t>=run.ticks;g.fillStyle=css('--ink');g.fillText(label+(done?': '+sec(run.ticks/20):k==='first'&&t>=run.path.length-1?': did not arrive':''),left,y0-high*s-10);
+  const names=['W','S','A','D','jump','sprint','sneak'].filter((_,i)=>p[4]>>i&1).join(' + ');g.fillStyle=css('--soft');g.textAlign='right';if(!done&&t<run.path.length-1)g.fillText('keys: '+(names||'none'),W-8,y0-high*s-10);g.textAlign='left'});
+ // from above: turned so that the way goes to the right
+ let x1=0,x2=now.width,z1=0,z2=now.length;if(now.name==='open'){const xs=[now.goal.x1,now.goal.x2,...now.best.path.map(p=>p[0]),...now.first.path.map(p=>p[0])],zs=[now.goal.z1,now.goal.z2,...now.best.path.map(p=>p[2]),...now.first.path.map(p=>p[2])];x1=Math.min(...xs)-2;x2=Math.max(...xs)+2;z1=Math.min(...zs)-2;z2=Math.max(...zs)+2}
+ const u=Math.min((W-16)/(z2-z1),420/(x2-x1)),[k2]=canvas('top',(x2-x1)*u+8),X=z=>8+(z-z1)*u,Y=x=>4+(x-x1)*u;
+ for(const [x,z,kind] of now.cells){k2.fillStyle=css(kind===1?'--wall':'--hole');k2.fillRect(X(z),Y(x),u+.4,u+.4)}
+ k2.strokeStyle=css('--ink');k2.setLineDash([3,3]);k2.strokeRect(X(now.goal.z1),Y(now.goal.x1),(now.goal.z2-now.goal.z1)*u,(now.goal.x2-now.goal.x1)*u);k2.setLineDash([]);k2.fillStyle=css('--soft');k2.fillText('goal',X(now.goal.z1)+3,Y(now.goal.x1)+13);
+ for(const [k] of runs()){const run=now[k],p=at(run,t);k2.strokeStyle=k2.fillStyle=css(color[k]);k2.lineWidth=2;k2.beginPath();run.path.slice(0,Math.floor(t)+1).forEach((q,i)=>k2[i?'lineTo':'moveTo'](X(q[2]),Y(q[0])));k2.stroke();k2.beginPath();k2.arc(X(p[2]),Y(p[0]),Math.max(4,.3*u),0,7);k2.fill();k2.strokeStyle=css('--card');k2.stroke()}
+ $('clock').textContent=(t/20).toFixed(2)+' s';$('scrub').value=t/end()*1000}
+function loop(ms){if(playing){t+=(ms-last)/50*$('speed').value;if(t>=end())t=0;draw()}last=ms;requestAnimationFrame(loop)}
+$('playpause').onclick=()=>{playing=!playing;$('playpause').textContent=playing?'Pause':'Play'};$('again').onclick=()=>{t=0;draw()};$('scrub').oninput=e=>{playing=false;$('playpause').textContent='Play';t=e.target.value/1000*end();draw()};addEventListener('resize',draw);
+choose(low);last=performance.now();requestAnimationFrame(loop);
+
+// ---- words ----
+const cl=Object.fromEntries(D.claims.map(c=>[c.course,c]));
+$('found').innerHTML=`<p><b>Head hitting.</b> In its best run through the low corridor it jumps ${cl.low.as_it_is.jumps} times and hits the ceiling every time. Each jump is over after 3 ticks (0.15 s) instead of 12, and each new jump gives another push forward. It also has to let go of the key every time, for a key that stays down makes the game wait half a second. When I take the ceiling away and play exactly the same key presses, it moves at ${cl.low.without.speed.toFixed(1)} blocks a second instead of ${cl.low.as_it_is.speed.toFixed(1)}. So the ceiling is what makes it fast.</p>
+<p><b>The higher corridor, for comparison.</b> There it jumps ${cl.high.as_it_is.jumps} times, at ordinary jump rhythm. A full jump is 1.25 blocks high and there are 1.2 blocks of room, so it does brush the ceiling, but that takes 5 cm off a jump and gives almost nothing: ${cl.high.as_it_is.speed.toFixed(1)} blocks a second with the ceiling, ${cl.high.without.speed.toFixed(1)} without.</p>
+<p><b>Other things it found.</b> Jumping all the time while sprinting is faster than sprinting on any straight way. On open ground it turns once and runs straight at the goal at an odd angle. In plain sprinting it holds a sideways key as well and looks to the side, which makes a person run 2% faster.</p>`;
+$('beat').innerHTML=`Keep jumping to the rhythm that fits the ceiling: again after ${D.held_out&&3} ticks if it is 2 blocks high, after 11 if it is 3, after 12 with none. Tap the key and let go; never hold it.`;
+
+// ---- charts ----
+const tip=$('tip'),show=(e,h)=>{tip.innerHTML=h;tip.style.display='block';tip.style.left=Math.min(innerWidth-tip.offsetWidth-8,e.clientX+14)+'px';tip.style.top=e.clientY+14+'px'},hide=()=>tip.style.display='none';
+for(const c of D.courses){const w=320,h=190,l=34,b=26,lo=Math.log10(100),hi=Math.log10(200000),ys=c.curves.flat().map(p=>p[1]).filter(v=>v<c.plain_time*2),y1=Math.floor(Math.min(...ys)-.3),y2=Math.ceil(c.plain_time*1.6),X=n=>l+(Math.log10(Math.max(100,n))-lo)/(hi-lo)*(w-l-8),Y=v=>12+(y2-v)/(y2-y1)*(h-b-12);
+ let s=`<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Best time against tries, ${c.title}"><clipPath id="k${c.name}"><rect x="${l}" y="12" width="${w-l}" height="${h-b-12}"/></clipPath>`;
+ for(let v=y1;v<=y2;v+=Math.ceil((y2-y1)/5))s+=`<line x1="${l}" x2="${w-8}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--grid)"/><text x="${l-5}" y="${Y(v)+4}" text-anchor="end">${v} s</text>`;
+ for(const n of [100,1000,10000,100000])s+=`<text x="${X(n)}" y="${h-8}" text-anchor="${n===100?'start':'middle'}">${n.toLocaleString('en')}</text>`;
+ s+=`<line x1="${l}" x2="${w-8}" y1="${Y(c.plain_time)}" y2="${Y(c.plain_time)}" stroke="var(--plain)" stroke-width="2" stroke-dasharray="5 4"/><g clip-path="url(#k${c.name})">`;
+ for(const curve of c.curves){let d='';curve.forEach(([n,v],i)=>{d+=i?`H${X(n)}V${Y(v)}`:`M${X(n)} ${Y(v)}`});s+=`<path d="${d}H${w-8}" fill="none" stroke="var(--best)" stroke-width="1.6" opacity=".75"/>`}
+ const box=document.createElement('div');box.innerHTML=`<b>${c.title}</b>${s}</g></svg>`;$('curves').append(box);
+ box.onmousemove=e=>{const r=box.querySelector('svg').getBoundingClientRect(),n=10**(lo+((e.clientX-r.left)/r.width*w-l)/(w-l-8)*(hi-lo));if(n<90||n>2.2e5)return hide();const v=c.curves.map(q=>q.filter(p=>p[0]<=n).at(-1)?.[1]).filter(x=>x),k=c.curves.length;show(e,`after ${Math.round(n).toLocaleString('en')} tries<br>`+(v.length?`${v.length} of ${k} have arrived, best ${Math.min(...v).toFixed(2)} s, slowest ${Math.max(...v).toFixed(2)} s`:'none has arrived yet')+`<br>plain sprint ${c.plain_time.toFixed(2)} s`)};box.onmouseleave=hide}
+{const mid=a=>[...a].sort((x,y)=>x-y)[a.length>>1],a=D.advice,top=Math.ceil(Math.max(...a.without,...a.told)/1000)*1000,w=960,h=150,l=130,X=n=>l+n/top*(w-l-20);
+ $('hint').innerHTML=`Yes, for speed of learning, not for the result. I ran it 20 times from nothing, and 20 times beginning with the advice "sprint, and tap jump again and again". To get through the low corridor in 4.75 s it needed about <b>${mid(a.without).toLocaleString('en')}</b> tries alone and <b>${mid(a.told).toLocaleString('en')}</b> with the hint. All 40 ended at the same best time.`;
+ let s=`<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Tries needed with and without a hint">`;for(let n=0;n<=top;n+=1000)s+=`<line x1="${X(n)}" x2="${X(n)}" y1="8" y2="${h-26}" stroke="var(--grid)"/><text x="${X(n)}" y="${h-8}" text-anchor="middle">${n.toLocaleString('en')}</text>`;
+ [['no help',a.without],['with the hint',a.told]].forEach(([n,v],i)=>{const y=38+i*52;s+=`<text x="${l-14}" y="${y+4}" text-anchor="end" style="font-size:14px;fill:var(--ink)">${n}</text>`;for(const x of v)s+=`<circle cx="${X(x)}" cy="${y}" r="6" fill="var(--best)" opacity=".6" stroke="var(--card)" data-t="${n}: ${x.toLocaleString('en')} tries"/>`;s+=`<line x1="${X(mid(v))}" x2="${X(mid(v))}" y1="${y-16}" y2="${y+16}" stroke="var(--ink)" stroke-width="2"/>`});
+ $('advice').innerHTML=s+'</svg><span class="soft">Tries until it was that fast. Each dot is one learning run; the black line is the middle one.</span>';$('advice').onmousemove=e=>e.target.dataset.t?show(e,e.target.dataset.t):hide();$('advice').onmouseleave=hide}
+
+// ---- tables ----
+const NAMES={low_long:'Low corridor, 70 long',low_short:'Low corridor, 15 long',low_narrow:'Low corridor, 1 wide',low_wide_askew:'Low corridor, 5 wide, starting askew',high_long:'Higher corridor, 60 long',high_askew:'Higher corridor, starting askew',open_wide:'Open ground, 63 degrees right',open_left:'Open ground, 17 degrees left',open_behind:'Open ground, goal behind',zigzag_tight:'Zigzag, tight',zigzag_long:'Zigzag, long legs',zigzag_wide:'Zigzag, 3 wide',gaps_far:'Gaps of 3, 3, 3',gaps_many:'Five gaps',gaps_narrow:'Gaps on a path 1 wide'};
+const less=(a,b)=>{const p=pct(a,b);return p>0?p+'% less':p<0?-p+'% more':'the same'};
+$('heldout').innerHTML='<tr><th>Course it never practised on</th><th>plain sprint</th><th>sprint, jump key held</th><th>learned rule</th><th>time against plain</th><th>rule arrived</th></tr>'+D.held_out.map(({course,styles:s})=>`<tr><td>${NAMES[course]}</td><td>${s.plain.middle.toFixed(2)}</td><td>${s.held.middle.toFixed(2)}</td><td><b>${s.learned.middle.toFixed(2)}</b></td><td>${less(s.plain.middle,s.learned.middle)}</td><td>${s.learned.count} of ${s.learned.tried}</td></tr>`).join('');
+const span=s=>s.middle?`${s.middle.toFixed(2)} <span class="soft">(${s.low.toFixed(2)} to ${s.high.toFixed(2)})</span>`:'none arrived';
+$('real').textContent=D.races.length?'The same rule playing in a real Minecraft 26.1.2 client, through real key presses and mouse movement, against plain sprinting from the same starts. Seconds to the goal: the middle run, and the fastest to slowest.':'Not run yet.';
+$('races').innerHTML='<tr><th>Course</th><th>plain sprint</th><th>simulator said</th><th>learned rule</th><th>simulator said</th><th>time against plain</th><th>arrived (plain, rule)</th><th>ceiling hits by the rule</th></tr>'+D.races.map(({title,styles:{plain:p,learned:l}})=>`<tr><td>${title}</td><td>${span(p)}</td><td>${p.promised.toFixed(2)}</td><td>${span(l)}</td><td>${l.promised.toFixed(2)}</td><td>${p.middle&&l.middle?less(p.middle,l.middle):'-'}</td><td>${p.count??0} of ${p.tried}, ${l.count??0} of ${l.tried}</td><td>${l.hits}</td></tr>`).join('');
+if(D.compare.length){const exact=D.compare.filter(r=>r.turned<.01),late=D.compare.filter(r=>r.turned>=.01),ticks=D.compare.reduce((a,r)=>a+r.ticks,0);
+ $('exact').innerHTML=`<b>Can the simulator be trusted?</b> I played ${D.compare.length} recordings (${ticks.toLocaleString('en')} ticks) in both, with ceilings, jumps, corners, half blocks and random key mashing. When every mouse movement reached the game in time (${exact.length} runs), the two were never more than ${Math.max(...exact.map(r=>r.worst)).toLocaleString('en',{maximumSignificantDigits:2})} blocks apart.`+(late.length?` In ${late.length} runs a mouse movement came one tick late because the game was slow to draw a picture; then they were up to ${Math.max(...late.map(r=>r.worst)).toFixed(2)} blocks apart.`:'')}
+$('limits').innerHTML=[`<b>Tapping speed decides how much it gains.</b> The best rhythm needs 6.7 presses a second. I allowed 7, which is a guess for a practised player. With 5 a second it still finds head hitting, and takes ${sec(D.slow)} instead of ${sec(bt(low))}.`,
+`<b>In the zigzag the rule gains little.</b> Between the walls it is about as fast as plain sprinting, sometimes slower. The learner's own best run there is faster than the rule, so there is something the rule does not capture yet. The learning runs there also ended at quite different times.`,
+`<b>Over gaps and on open ground, holding jump is as good or slightly better.</b> The new part is only the low ceiling, and it makes the big difference there.`,
+`<b>Jumping makes hungry.</b> Sprint jumping costs much more food than sprinting. The learner was only told to be fast and not get hurt, so it ignores this.`,
+`<b>Other players see it.</b> A server with cheat protection may not like very regular tapping. I did not test on any server.`,
+`<b>Not tried:</b> water, ice, ladders, stairs, monsters, and ceilings that change height along the way.`].map(x=>`<li style="margin:6px 0;max-width:76ch">${x}</li>`).join('');
+</script></body></html>

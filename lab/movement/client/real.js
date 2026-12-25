@@ -112,7 +112,7 @@ export class Client {
             this.on_state = state => {
                 const now = t < limit ? act({ ...state, y: state.y - FLOOR_Y + FLOOR }, t++) : null;
                 if (!now) this.on_state = null;
-                this.link.ask('play', { steps: [now ? step(now.keys, now.mouse) : step(0)] }).then(() => { if (!now) resolve(); }, reject);
+                this.link.ask('play', { instead: true, steps: [now ? step(now.keys, now.mouse) : step(0)] }).then(() => { if (!now) resolve(); }, reject);
             };
         });
         await sleep(100);

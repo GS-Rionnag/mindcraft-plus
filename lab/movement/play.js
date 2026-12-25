@@ -11,7 +11,7 @@ export function newPlayer(course) {
 }
 
 /** The part of the last tick after which the middle of the body was in the goal, or -1. */
-function arrival(goal, x, z, player) {
+export function arrival(goal, x, z, player) {
     let first = 0, last = 1;
     for (const [from, to, low, high] of [[x, player.x, goal.x1, goal.x2], [z, player.z, goal.z1, goal.z2]]) {
         const step = to - from;
