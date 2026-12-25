@@ -134,6 +134,14 @@ public final class DevDriver implements ClientModInitializer {
                 callback.invoke(window, request.get("focused").getAsBoolean());
                 asked_focus = false;
             }
+            // what a click on text in chat, a book or a dialog of the server runs
+            case "clicked_command" -> minecraft.player.connection.sendUnattendedCommand(request.get("command").getAsString(), minecraft.screen);
+            case "timing" -> {
+                double[] taken = MindcraftClient.timing().take();
+                answer.addProperty("mean", taken[0]);
+                answer.addProperty("worst", taken[1]);
+                answer.addProperty("ticks", taken[2]);
+            }
             case "reload" -> minecraft.reloadResourcePacks(); // as when a server sends a resource pack
             case "toggles" -> {
                 minecraft.options.toggleAttack().set(request.get("on").getAsBoolean());

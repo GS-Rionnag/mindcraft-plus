@@ -105,11 +105,13 @@ net/minecraft/client/gui/components/ChatComponent.addClientSystemMessage
 net/minecraft/client/input/KeyEvent.key
 net/minecraft/client/input/KeyEvent.modifiers
 net/minecraft/client/input/MouseButtonInfo.button
+net/minecraft/client/multiplayer/ClientChunkCache.getChunk
 net/minecraft/client/multiplayer/ClientChunkCache.hasChunk
 net/minecraft/client/multiplayer/ClientLevel.dimension
 net/minecraft/client/multiplayer/ClientLevel.entitiesForRendering
 net/minecraft/client/multiplayer/ClientLevel.getBlockState
 net/minecraft/client/multiplayer/ClientLevel.getChunkSource
+net/minecraft/client/multiplayer/ClientLevel.getMinSectionY
 net/minecraft/client/multiplayer/ClientLevel.isInsideBuildHeight
 net/minecraft/client/multiplayer/MultiPlayerGameMode.getPlayerMode
 net/minecraft/client/multiplayer/ServerData.ip
@@ -194,6 +196,11 @@ net/minecraft/world/level/block/state/properties/BlockStateProperties.DOUBLE_BLO
 net/minecraft/world/level/block/state/properties/BlockStateProperties.HALF
 net/minecraft/world/level/block/state/properties/BlockStateProperties.HORIZONTAL_FACING
 net/minecraft/world/level/block/state/properties/BlockStateProperties.OPEN
+net/minecraft/world/level/chunk/LevelChunk.getSections
+net/minecraft/world/level/chunk/LevelChunkSection.getBlockState
+net/minecraft/world/level/chunk/LevelChunkSection.hasOnlyAir
+net/minecraft/world/level/chunk/LevelChunkSection.maybeHas
+net/minecraft/world/level/chunk/status/ChunkStatus.FULL
 net/minecraft/world/level/material/FluidState.is
 net/minecraft/world/level/material/FluidState.isEmpty
 net/minecraft/world/level/storage/LevelResource.ROOT
@@ -227,6 +234,7 @@ inject net/minecraft/client/MouseHandler.onButton
 inject net/minecraft/client/MouseHandler.onMove
 inject net/minecraft/client/MouseHandler.onScroll
 inject net/minecraft/client/MouseHandler.releaseMouse
+inject net/minecraft/client/gui/components/ChatComponent.logChatMessage # keeps the mod's own lines out of the log
 invoke net/minecraft/client/KeyboardHandler.keyPress
 invoke net/minecraft/client/MouseHandler.onButton
 invoke net/minecraft/client/MouseHandler.onMove

@@ -7,6 +7,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -14,13 +15,16 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
 import mindcraftplus.client.control.Guard;
+import mindcraftplus.client.control.Vision;
 import mindcraftplus.client.input.InputOut;
 import mindcraftplus.client.link.Link;
 import mindcraftplus.client.motor.Motor;
+import mindcraftplus.client.reader.Everything;
 import mindcraftplus.client.reader.Hands;
 import mindcraftplus.client.reader.Reader;
 import mindcraftplus.client.reader.Seen;
 import mindcraftplus.client.reader.Sight;
+import mindcraftplus.client.reader.Work;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
@@ -42,9 +46,11 @@ import net.minecraft.world.phys.Vec3;
 
 /** Puts the parts together: who has control, what Node asks for, and what the owner sees. Runs on the game's thread. */
 public final class MindcraftClient implements ClientModInitializer {
-    private static final int PROTOCOL = 3;
+    private static final int PROTOCOL = 4;
+    private static final int PRESS = 1; // as GLFW has it
     private static final double AIM_ROOM = 0.1; // blocks
     private static final int MAX_POSITIONS = 512;
+    private static final int MAX_REGION = 200_000; // blocks
     private static final int MAX_NAME = 24;
     // ticks in which Escape may be pressed to get from a menu back into the game when the bot takes over
     private static final int SETTLE_TICKS = 8;
@@ -52,14 +58,18 @@ public final class MindcraftClient implements ClientModInitializer {
     private static final Link link = new Link();
     private static final Guard guard = new Guard();
     private static final Motor motor = new Motor();
-    private static final Map<Integer, Sight.Sweep> sweeps = new LinkedHashMap<>();
-    private static final Seen seen = new Seen();
+    private static final Map<Integer, Work> looks = new LinkedHashMap<>();
+    private static final Vision vision = new Vision();
+    private static final Seen seen = new Seen(vision);
     private static KeyMapping stopKey;
     private static boolean botHasControl;
     private static String driver = ""; // who plays when the bot has control, for the label
     private static boolean wasConnected;
     private static int settle;
     private static String waitingFor;
+    private static final Timing timing = new Timing();
+    private static boolean toldRules; // that many servers forbid see-all
+    private static boolean unlogged; // what is shown right now is not for the game's log file
 
     @Override
     public void onInitializeClient() {
@@ -77,6 +87,8 @@ public final class MindcraftClient implements ClientModInitializer {
                 .executes(command -> command(""))
                 .then(ClientCommands.literal("stop").executes(command -> command("stop")))
                 .then(ClientCommands.literal("resume").executes(command -> command("resume")))
+                .then(ClientCommands.literal("see-all").executes(command -> command("see-all")))
+                .then(ClientCommands.literal("sight").executes(command -> command("sight")))
                 .then(ClientCommands.argument("message", StringArgumentType.greedyString())
                     .executes(command -> command(StringArgumentType.getString(command, "message"))))));
         // /Bot is not a client command, so it would go to the server, with whatever the owner wrote to the bot
@@ -146,14 +158,20 @@ public final class MindcraftClient implements ClientModInitializer {
     }
 
     public static boolean allowKey(int action, KeyEvent event) {
-        if (InputOut.emitting()) return true;
+        if (InputOut.emitting()) {
+            vision.somethingElse();
+            return true;
+        }
         Predicate<KeyMapping> isEventKey = mapping -> mapping.matches(event);
         boolean allowed = allow(guard.key(now(), action, event.key(), event.modifiers(), motor.holds(isEventKey), opensChat(isEventKey)));
         if (action != Guard.RELEASE && !botHasControl) motor.owned(isEventKey);
+        if (action == PRESS && allowed) vision.key(event.key(), Minecraft.getInstance().screen instanceof ChatScreen);
+        else vision.somethingElse();
         return allowed;
     }
 
     public static boolean allowButton(int action, MouseButtonInfo button) {
+        vision.somethingElse(); // such as a click on text that holds a command
         if (InputOut.emitting()) return true;
         InputConstants.Key key = InputConstants.Type.MOUSE.getOrCreate(button.button());
         Predicate<KeyMapping> isEventKey = mapping -> KeyMappingHelper.getBoundKeyOf(mapping).equals(key);
@@ -177,6 +195,7 @@ public final class MindcraftClient implements ClientModInitializer {
     // ---- every tick and frame ----
 
     private static void startTick(Minecraft minecraft) {
+        vision.somethingElse(); // a typed line is worked on within its key press, and never later
         while (stopKey.consumeClick()) stopBot("key");
         receive(minecraft);
         if (!botHasControl) {
@@ -204,6 +223,7 @@ public final class MindcraftClient implements ClientModInitializer {
     }
 
     public static void frame() {
+        vision.somethingElse();
         Minecraft minecraft = Minecraft.getInstance();
         receive(minecraft);
         if (botHasControl && waitingFor == null && minecraft.screen == null) motor.frame();
@@ -211,18 +231,19 @@ public final class MindcraftClient implements ClientModInitializer {
 
     private static void endTick(Minecraft minecraft) {
         if (minecraft.player == null || minecraft.level == null) {
-            sweeps.clear();
+            looks.clear();
             return;
         }
         if (!link.connected()) return;
+        long began = System.nanoTime();
         // one at a time, so that several cannot add up to a slow tick
-        sweeps.entrySet().stream().findFirst().ifPresent(first -> {
-            if (!first.getValue().tick()) return;
-            sweeps.remove(first.getKey());
-            reply(first.getKey(), first.getValue().result());
-        });
+        Map.Entry<Integer, Work> look = looks.isEmpty() ? null : looks.entrySet().iterator().next();
+        boolean finished = look != null && look.getValue().tick();
+        if (finished) looks.remove(look.getKey());
         JsonObject news = seen.tick(minecraft);
-        if (news != null) link.send(news); // before the state, so that Node knows what is there when it gets that
+        // before the state and the answer, so that Node knows what is there when it gets those
+        if (news != null) link.send(news);
+        if (finished) reply(look.getKey(), look.getValue().result());
         JsonObject state = Reader.self(minecraft);
         state.addProperty("event", "state");
         state.addProperty("world", seen.world(minecraft));
@@ -231,19 +252,22 @@ public final class MindcraftClient implements ClientModInitializer {
         state.add("target", Hands.target(minecraft));
         if (waitingFor != null) state.addProperty("waiting_for", waitingFor);
         link.sendLatest(state);
+        timing.add(System.nanoTime() - began);
     }
 
     private static void receive(Minecraft minecraft) {
         boolean connected = link.connected();
         if (connected != wasConnected) {
             wasConnected = connected;
-            sweeps.clear();
+            looks.clear();
             if (connected) {
                 seen.forget();
                 JsonObject hello = new JsonObject();
                 hello.addProperty("event", "hello");
                 hello.addProperty("protocol", PROTOCOL);
                 hello.addProperty("player", minecraft.getUser().getName());
+                hello.addProperty("see_all", vision.seesAll());
+                hello.addProperty("vision_id", vision.id());
                 link.send(hello);
             } else {
                 dropControl("disconnected");
@@ -278,7 +302,8 @@ public final class MindcraftClient implements ClientModInitializer {
         String op = request.get("op").getAsString();
         switch (op) {
             case "say" -> {
-                say(request.get("text").getAsString());
+                // what the bot knows from see-all is not for the log, also when it says it just as that is switched off
+                say(request.get("text").getAsString(), request.has("unlogged") && request.get("unlogged").getAsBoolean());
                 return new JsonObject();
             }
             case "take" -> {
@@ -292,6 +317,11 @@ public final class MindcraftClient implements ClientModInitializer {
             case "ping" -> {
                 return null;
             }
+            // the web page. There is no request for the other way: anything that gets at Node could send it
+            case "sight" -> {
+                if (switchVision(vision.sight(System.currentTimeMillis()))) say("[bot] Back to sight.");
+                return new JsonObject();
+            }
             default -> { }
         }
         if (minecraft.player == null || minecraft.level == null) return error("The game is not in a world.");
@@ -300,8 +330,15 @@ public final class MindcraftClient implements ClientModInitializer {
                 return Reader.inventory(minecraft);
             }
             case "view" -> {
-                sweeps.put(id, new Sight.Sweep(Math.clamp(request.get("range").getAsDouble(), 1, 128), seen));
-                return null; // answered when the sweep is done
+                double range = request.get("range").getAsDouble();
+                looks.put(id, vision.seesAll() ? new Everything.Look(Math.clamp(range, 1, 512), names(request), seen)
+                    : new Sight.Sweep(Math.clamp(range, 1, 128), seen));
+                return null; // answered when it is done
+            }
+            case "region" -> {
+                if (!vision.seesAll()) return error("Only what is in view can be known.");
+                looks.put(id, new Everything.Region(position(request.get("from")), position(request.get("to")), MAX_REGION, seen));
+                return null;
             }
             case "blocks" -> {
                 List<BlockPos> positions = new ArrayList<>();
@@ -310,11 +347,11 @@ public final class MindcraftClient implements ClientModInitializer {
                     if (positions.size() > MAX_POSITIONS) return error("Too many positions.");
                 }
                 JsonObject answer = new JsonObject();
-                answer.add("blocks", Sight.now().blocksAt(positions, seen));
+                answer.add("blocks", vision.seesAll() ? Everything.blocksAt(positions, seen) : Sight.now().blocksAt(positions, seen));
                 return answer;
             }
             case "dig" -> {
-                return Hands.dig(minecraft, position(request.get("at")));
+                return Hands.dig(minecraft, position(request.get("at")), vision.seesAll());
             }
             case "part" -> {
                 return Hands.part(minecraft, position(request.get("at")), request.has("side") ? request.get("side").getAsString() : null);
@@ -348,6 +385,14 @@ public final class MindcraftClient implements ClientModInitializer {
         return new JsonObject();
     }
 
+    /** The names of blocks that are asked for, or null when it is all of them. */
+    private static Set<String> names(JsonObject request) {
+        if (!request.has("only")) return null;
+        Set<String> names = new HashSet<>();
+        for (JsonElement name : request.getAsJsonArray("only")) names.add(name.getAsString());
+        return names;
+    }
+
     private static BlockPos position(JsonElement element) {
         JsonArray at = element.getAsJsonArray();
         return new BlockPos(at.get(0).getAsInt(), at.get(1).getAsInt(), at.get(2).getAsInt());
@@ -363,7 +408,21 @@ public final class MindcraftClient implements ClientModInitializer {
 
     /** Shows a line in the owner's chat window. Nobody else gets it. */
     private static void say(String text) {
-        Minecraft.getInstance().gui.getChat().addClientSystemMessage(Component.literal(plain(text)));
+        say(text, false);
+    }
+
+    private static void say(String text, boolean secret) {
+        unlogged = secret || vision.seesAll();
+        try {
+            Minecraft.getInstance().gui.getChat().addClientSystemMessage(Component.literal(plain(text)));
+        } finally {
+            unlogged = false;
+        }
+    }
+
+    /** Whether the line that is being shown must not get into the game's log file, where it would outlast see-all. */
+    public static boolean unlogged() {
+        return unlogged;
     }
 
     private static String plain(String text) {
@@ -373,7 +432,10 @@ public final class MindcraftClient implements ClientModInitializer {
     /** What the owner wrote after /bot. */
     private static int command(String text) {
         if (text.isEmpty()) {
-            say("[bot] /bot <message> talks to the bot, /bot stop stops it, /bot resume lets it carry on.");
+            say("[bot] /bot <message> talks to the bot, /bot stop stops it, /bot resume lets it carry on. "
+                + "/bot see-all lets it know everything that is loaded, /bot sight only what you could see.");
+        } else if (text.equals("see-all") || text.equals("sight")) {
+            vision(text.equals("see-all"));
         } else if (text.equals("stop")) {
             stopBot("command");
             say(link.connected() ? "[bot] Stopped. /bot resume lets it carry on." : "[bot] mindcraft is not connected.");
@@ -393,6 +455,38 @@ public final class MindcraftClient implements ClientModInitializer {
         return 1;
     }
 
+    /** The owner wants the other vision mode. */
+    private static void vision(boolean all) {
+        long now = System.currentTimeMillis();
+        if (!vision.isTyped()) {
+            say("[bot] The vision mode was not switched: something you clicked asked for it. Type /bot " + (all ? "see-all" : "sight") + " yourself if you want it.");
+        } else if (!all) {
+            say(switchVision(vision.sight(now)) ? "[bot] Back to sight: it knows only what you could see, and nothing of what see-all told it."
+                : "[bot] It is in sight already.");
+        } else if (!switchVision(vision.seeAll(now) == Vision.Answer.SWITCHED)) {
+            say("[bot] It sees all already. /bot sight ends that.");
+        } else {
+            say("[bot] It sees all now: every block and creature that is loaded, also through walls. /bot sight ends that."
+                + (toldRules ? "" : " Many servers forbid this and may ban you for it."));
+            toldRules = true;
+        }
+    }
+
+    /** What has to happen when the mode has changed. @return whether it has */
+    private static boolean switchVision(boolean switched) {
+        if (!switched) return false;
+        // what was begun in the other mode is neither finished nor sent
+        looks.clear();
+        seen.forget();
+        JsonObject event = new JsonObject();
+        event.addProperty("event", "vision");
+        event.addProperty("see_all", vision.seesAll());
+        event.addProperty("vision_id", vision.id());
+        link.send(event);
+        dropControl("vision");
+        return true;
+    }
+
     private static void stopBot(String by) {
         dropControl(by);
         JsonObject event = new JsonObject();
@@ -402,15 +496,22 @@ public final class MindcraftClient implements ClientModInitializer {
 
     /** What the label says, or an empty text when there is none. */
     public static String labelText() {
-        if (!link.connected()) return "";
-        if (!botHasControl) return "You have control | sight";
-        return driver + (waitingFor != null ? " waits: " + waitingFor + " open" : " has control") + " | sight";
+        String mode = vision.seesAll() ? " | SEE-ALL" : " | sight";
+        // see-all shows for as long as it is on, whoever is there
+        if (!link.connected()) return vision.seesAll() ? "mindcraft is not connected" + mode : "";
+        if (!botHasControl) return "You have control" + mode;
+        return driver + (waitingFor != null ? " waits: " + waitingFor + " open" : " has control") + mode;
+    }
+
+    /** How long the mod took of the ticks since this was last asked. For the test client. */
+    public static Timing timing() {
+        return timing;
     }
 
     private static void label(GuiGraphicsExtractor graphics) {
         String text = labelText();
         if (text.isEmpty()) return;
-        int color = !botHasControl ? 0xFFC0C0C0 : waitingFor != null ? 0xFFFFD75F : 0xFF7FE07F;
+        int color = vision.seesAll() ? 0xFFFF7F50 : !botHasControl ? 0xFFC0C0C0 : waitingFor != null ? 0xFFFFD75F : 0xFF7FE07F;
         Minecraft minecraft = Minecraft.getInstance();
         graphics.fill(2, 2, 8 + minecraft.font.width(text), 14, 0x90000000);
         graphics.text(minecraft.font, text, 5, 4, color);
