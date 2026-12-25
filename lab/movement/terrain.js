@@ -6,14 +6,15 @@ import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { classify } from '../../src/body/path/blocks.js';
 import { random } from './learn.js';
-import { AIR, Blocks, FULL, NOT_FOR_FEET, UNKNOWN, upTo } from './physics.js';
+import { AIR, Blocks, FULL, ICE, NOT_FOR_FEET, UNKNOWN, upTo } from './physics.js';
 import { RESULTS } from './train.js';
 
 const EVEN = { name: 'stone', bottom: 0, top: 1 }, NOTHING = { name: 'air' };
 
 /** What the simulator makes of a block, by what the mod tells about it. */
 export function kindOf(block) {
-    const { liquid, top } = block;
+    const { liquid, top, name } = block;
+    if (/^(packed_|frosted_)?ice$/.test(name)) return ICE;
     if (liquid || classify(block).hurts) return NOT_FOR_FEET;
     if (top === undefined) return AIR;
     return top >= 1 ? top > 1 ? upTo(24) : FULL : upTo(Math.round(top * 16));
@@ -28,6 +29,7 @@ export class Terrain {
         this.blocks = new Blocks(width, height, length);
         const kinds = types.map(kindOf);
         for (let i = 0; i < cells.length; i++) this.blocks.cells[i] = kinds[cells[i]];
+        this.blocks.icy = kinds.includes(ICE);
         this.shown = types.map(type => {
             const { clear, odd, ...seen } = type, solid = type.top !== undefined;
             return { seen, boxes: solid ? [[0, 0, 0, 1, type.top, 1]] : [], opaque: solid && type.top === 1 && !clear && !odd, type: 1 };
@@ -106,7 +108,7 @@ export function surface({ blocks }, x, z) {
     for (let y = blocks.height - 1; y > 0; y--) {
         const kind = blocks.get(x, y, z);
         if (kind === AIR) continue;
-        return kind === FULL ? y + 1 : null;
+        return kind === FULL || kind === ICE ? y + 1 : null;
     }
     return null;
 }

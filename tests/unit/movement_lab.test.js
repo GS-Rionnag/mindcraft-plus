@@ -5,7 +5,7 @@ import { FLOOR, build } from '../../lab/movement/courses.js';
 import { learn, random } from '../../lab/movement/learn.js';
 import { LIMITS, PERSON } from '../../lab/movement/limits.js';
 import { GroundPlanner, SIGHT, planIt } from '../../lab/movement/natural.js';
-import { Blocks, FULL, KEYS, Player, UNKNOWN } from '../../lab/movement/physics.js';
+import { Blocks, FULL, ICE, KEYS, Player, UNKNOWN } from '../../lab/movement/physics.js';
 import { Fingers, Unsteady, Wrist } from '../../lab/movement/tape.js';
 import { Terrain, tunnel } from '../../lab/movement/terrain.js';
 import { Way } from '../../lab/movement/way.js';
@@ -38,6 +38,19 @@ test('the simulator sprints and jumps by the known numbers of the game', () => {
 test('under a low ceiling a jump key that stays down waits ten ticks, and one that is let go does not', () => {
     assert.equal(run(2, () => RUN | KEYS.jump).jumps[1], 10);
     assert.equal(run(2, t => t % 3 < 2 ? RUN | KEYS.jump : RUN).jumps[1], 3);
+});
+
+test('on ice one slides on, and jumping keeps its speed', () => {
+    const far = (kind, keys) => {
+        const blocks = new Blocks(3, 14, 400);
+        blocks.fill(0, 0, 0, 2, 0, 399, kind);
+        const player = new Player(blocks, { x: 1.5, y: 1, z: 1 });
+        for (let t = 0; t < 100; t++) player.tick(keys(t));
+        return player.z;
+    };
+    const stop = (t) => t < 60 ? RUN : 0;
+    assert.ok(far(ICE, stop) - far(ICE, t => t < 60 ? RUN : KEYS.back) > 3);
+    assert.ok(far(ICE, () => RUN | KEYS.jump) > 1.15 * far(FULL, () => RUN | KEYS.jump));
 });
 
 test('no wish makes the hands do more than hands can', () => {

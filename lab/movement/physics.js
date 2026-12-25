@@ -1,7 +1,7 @@
 // How a player moves in Minecraft 26.1.2, tick by tick: keys and mouse steps in, position and speed out. Written after
 // reading what the game does, in our own words. Checked against the real client by client/compare.js.
 //
-// Left out, because no course has it: water, lava, ladders, ice and other special blocks, effects, other entities,
+// Left out, because no course has it: water, lava, ladders and special blocks other than ice, effects, other entities,
 // crawling, hunger, and being pushed out of a block.
 
 const f32 = Math.fround;
@@ -16,7 +16,9 @@ const WALK_SPEED = f32(0.1);
 const SPRINT_SPEED = f32(WALK_SPEED * (1 + f32(0.3)));
 const AIR_SPEED = f32(0.02), AIR_SPRINT_SPEED = f32(0.025999999);
 const FRICTION = f32(0.6), AIR_DRAG = f32(0.91), GROUND_DRAG = f32(FRICTION * AIR_DRAG), FALL_DRAG = f32(0.98);
-const GROUND_GRIP = f32(f32(0.21600002) / f32(f32(FRICTION * FRICTION) * FRICTION));
+const grip = (friction) => f32(f32(0.21600002) / f32(f32(friction * friction) * friction));
+const GROUND_GRIP = grip(FRICTION);
+const ON_ICE = f32(0.98), ICE_DRAG = f32(ON_ICE * AIR_DRAG), ICE_GRIP = grip(ON_ICE);
 const JUMP_SPEED = f32(0.42), JUMP_BOOST = 0.2;
 const JUMP_DELAY = 10; // ticks between jumps while the key stays down. Letting go ends it at once
 const DOUBLE_TAP = 7;
@@ -37,9 +39,11 @@ export const AIR = 0, FULL = 1, SLAB = 2;
 export const UNKNOWN = 3;
 /** Water, lava, cactus and so on. The simulator does not have them, so it only says that they were met. */
 export const NOT_FOR_FEET = 4;
+/** Ice, also packed ice. A foot slides on it. */
+export const ICE = 5;
 /** The kind for a block that is solid up to a height in sixteenths, such as snow. */
 export const upTo = (sixteenths) => 8 + sixteenths;
-export const TOPS = Float64Array.from({ length: 33 }, (_, kind) => kind >= 8 ? (kind - 8) / 16 : [0, 1, 0.5, 1, 0][kind] ?? 1);
+export const TOPS = Float64Array.from({ length: 33 }, (_, kind) => kind >= 8 ? (kind - 8) / 16 : [0, 1, 0.5, 1, 0, 1][kind] ?? 1);
 
 /** What a player came upon since this was last cleared. */
 export const touched = { unknown: false, bad: false };
@@ -48,9 +52,11 @@ export const touched = { unknown: false, bad: false };
 export class Blocks {
     constructor(width, height, length) {
         Object.assign(this, { width, height, length, cells: new Uint8Array(width * height * length) });
+        this.icy = false; // whether there is ice in it at all
     }
 
     set(x, y, z, kind) {
+        if (kind === ICE) this.icy = true;
         this.cells[(y * this.length + z) * this.width + x] = kind;
     }
 
@@ -217,8 +223,9 @@ export class Player {
             this.jump_delay = 0;
         }
 
-        const drag = this.on_ground ? GROUND_DRAG : AIR_DRAG;
-        const speed = this.on_ground ? f32((this.sprinting ? SPRINT_SPEED : WALK_SPEED) * GROUND_GRIP) : this.sprinting ? AIR_SPRINT_SPEED : AIR_SPEED;
+        const ice = this.on_ground && this.blocks.icy && this._onIce();
+        const drag = this.on_ground ? ice ? ICE_DRAG : GROUND_DRAG : AIR_DRAG;
+        const speed = this.on_ground ? f32((this.sprinting ? SPRINT_SPEED : WALK_SPEED) * (ice ? ICE_GRIP : GROUND_GRIP)) : this.sprinting ? AIR_SPRINT_SPEED : AIR_SPEED;
         const push_x = side * c - ahead * s, push_z = ahead * c + side * s;
         this.vx += push_x * speed;
         this.vz += push_z * speed;
@@ -284,6 +291,19 @@ export class Player {
         this.vx = hit_x ? 0 : vx;
         this.vz = hit_z ? 0 : vz;
         if (my !== vy) this.vy = 0;
+    }
+
+    /** Of the blocks that hold it, the one nearest to its middle decides, and of that column what is half a block down. */
+    _onIce() {
+        const { x, y, z, blocks } = this, w = HALF_WIDTH, at = Math.floor(y - 1e-6);
+        let best = Infinity, bx = Math.floor(x), bz = Math.floor(z);
+        for (let cx = Math.floor(x - w); cx < x + w; cx++) for (let cz = Math.floor(z - w); cz < z + w; cz++) {
+            const kind = blocks.get(cx, at, cz);
+            if (kind === AIR || at + TOPS[kind] < y - 1e-6) continue;
+            const far = (cx + 0.5 - x) ** 2 + (cz + 0.5 - z) ** 2;
+            if (far < best) [best, bx, bz] = [far, cx, cz];
+        }
+        return blocks.get(bx, Math.floor(y - 0.500001), bz) === ICE;
     }
 
     // ---- sneaking does not walk off an edge ----

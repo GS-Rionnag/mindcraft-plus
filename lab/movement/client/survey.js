@@ -6,6 +6,8 @@
 //
 // node C:/Users/giris/.orca/bots/mindcraft/skills/client-slot/client-slot.mjs -- node lab/movement/client/survey.js 11 6
 //     the seed of the world, and how many places
+// ... survey.js 7-3 7-5
+//     only plays the tapes, on these places that were copied before
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -59,10 +61,12 @@ async function prove(client, name, rows) {
 }
 
 async function main() {
-    const [seed, places] = process.argv.slice(2).map(Number), tapes = seed === PRACTICE ? 3 : 0, rows = [], client = new Client();
+    const names = process.argv.slice(2).filter(name => name.includes('-'));
+    const [seed, places] = names.length ? [Number(names[0].split('-')[0]), 0] : process.argv.slice(2).map(Number), tapes = seed === PRACTICE ? 3 : 0, rows = [], client = new Client();
     mkdirSync(path.join(RESULTS, 'ground'), { recursive: true });
     try {
         await client.open(seed);
+        for (const name of names) await prove(client, name, rows);
         const spawn = await status();
         for (let i = 0, found = 0; found < places && i < places * 10; i++) {
             const angle = i * 2.4, out = 160 * Math.sqrt(i);
@@ -85,7 +89,7 @@ async function main() {
         }
     } finally {
         await client.close();
-        if (rows.length) writeFileSync(path.join(RESULTS, `compare_ground_${seed}.json`), JSON.stringify(rows));
+        if (rows.length) writeFileSync(path.join(RESULTS, `compare_ground_${names.length ? names.join('_') : seed}.json`), JSON.stringify(rows));
     }
 }
 
