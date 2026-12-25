@@ -18,6 +18,7 @@ import mindcraftplus.client.input.InputOut;
 import mindcraftplus.client.link.Link;
 import mindcraftplus.client.motor.LookRound;
 import mindcraftplus.client.motor.Motor;
+import mindcraftplus.client.reader.Ears;
 import mindcraftplus.client.reader.Hands;
 import mindcraftplus.client.reader.Reader;
 import mindcraftplus.client.reader.Seen;
@@ -44,7 +45,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** Puts the parts together: who has control, what Node asks for, and what the owner sees. Runs on the game's thread. */
 public final class MindcraftClient implements ClientModInitializer {
-    private static final int PROTOCOL = 11;
+    private static final int PROTOCOL = 14;
     private static final double AIM_ROOM = 0.1; // blocks
     private static final int MAX_POSITIONS = 512;
     private static final int MAX_NAME = 24;
@@ -58,6 +59,7 @@ public final class MindcraftClient implements ClientModInitializer {
     private static final Screens screens = new Screens(MindcraftClient::reply);
     private static final Map<Integer, Sight.Sweep> sweeps = new LinkedHashMap<>();
     private static final Seen seen = new Seen();
+    private static final Ears ears = new Ears(link::send);
     private static KeyMapping stopKey;
     private static boolean botHasControl;
     private static String driver = ""; // who plays when the bot has control, for the label
@@ -191,6 +193,7 @@ public final class MindcraftClient implements ClientModInitializer {
     // ---- every tick and frame ----
 
     private static void startTick(Minecraft minecraft) {
+        ears.tick(minecraft);
         while (stopKey.consumeClick()) stopBot("key");
         receive(minecraft);
         if (!botHasControl) {

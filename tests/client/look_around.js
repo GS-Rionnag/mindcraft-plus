@@ -7,6 +7,7 @@
 //   exact               the same for a block that it is asked to look at, so that the crosshair goes onto it
 //   nothing             a whole circle for what is not there
 //   notice              how many of twelve blocks around it are noticed while the head goes round
+//   probe               three sounds, and what the mod tells of them. Only when named
 //   owner               the owner takes over at 20 random moments of a sweep, and lets it go on
 //   film                pictures for a film of block, chest and cow, with --film. Only when named, and only with a window
 //
@@ -131,6 +132,24 @@ async function play(name, params) {
     await driver('focus_event', { focused: false }); // the real mouse passing over the window would stop it
     if (end === 'interrupted') throw new Error(`Someone used the window: ${message}`);
     return { found: task?.found ?? null, message, ...motion };
+}
+
+/** A place so many blocks from home, by degrees to the right. */
+const placeAt = (angle, far) => [HOME[0] - Math.sin(angle * Math.PI / 180) * far, HOME[1], HOME[2] + Math.cos(angle * Math.PI / 180) * far];
+
+const sound = (creature, [x, y, z]) => server(`playsound minecraft:entity.${creature}.ambient ${creature === 'enderman' ? 'hostile' : 'neutral'} @a ${x} ${y + 1} ${z}`);
+
+/** What the mod tells of sounds while something is done. */
+async function heardWhile(work) {
+    const heard = [];
+    const onEvent = (event) => { if (event.event === 'heard') heard.push(event); };
+    link.on('event', onEvent);
+    try {
+        await work();
+    } finally {
+        link.off('event', onEvent);
+    }
+    return heard;
 }
 
 const THINGS = {
@@ -261,6 +280,16 @@ const SCENES = {
                 ticks.push(still);
             }
             console.log(`      ${from} to ${to} blocks away: ${seen} of ${all} noticed before the head first came to rest, ${in_the_end} in the end. ${missed.join('; ')}`);
+        }
+    },
+
+    /** Whether sounds reach the ears of a game without a sound device. */
+    async probe() {
+        for (const [where, angle, sides] of [['left', -90, ['left']], ['right', 90, ['right']], ['behind and left', -140, ['left', 'bit left']]]) {
+            await home();
+            const [message, ...more] = await heardWhile(async () => { await sound('cow', placeAt(angle, 8)); await sleep(400); });
+            console.log(`      ${where}: ${JSON.stringify([message, ...more])}`);
+            check(`a sound 8 blocks to the ${where} is heard there`, !more.length && sides.includes(message?.side) && message.away === 'mid');
         }
     },
 
