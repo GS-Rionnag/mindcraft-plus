@@ -250,7 +250,8 @@ screen, because the game runs commands from clicked chat and from dialogs too, a
 - `OutsideAgents` tells each driver of a switch before anything else, and replaces an answer that was begun in the other mode.
   `told_places.js` keeps hashes of the places and ids they were given in see-all, and in sight a task that names one, or a
   place within 3 blocks, is refused until it was seen. Places that sight knew or that the agent itself named are left out, and what sight
-  knew around a place is kept too, since the memory of sight does not outlast Node. Visits to a server count as one world there.
+  knew around a place is kept too, since the memory of sight does not outlast Node. An old look counts only while the same
+  block is there. Visits to a server count as one world there.
   Loading a session never takes these refusals back. An agent can still put its knowledge in words, which nothing can stop.
 - Skills are the same in both. They ask for less than everything: `view(range, types, open)` for the nearest 24 of some types, `blocksAt`,
   and `learnRegion`, a box in the direction of a goal, for the planner. In see-all they do not turn the head to search.

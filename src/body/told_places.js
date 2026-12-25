@@ -28,7 +28,8 @@ function placesIn(params) {
  *
  * That is not all it was told. See-all also lists what was in sight before, such as the owner's base, and repeats the places an
  * agent was given by its owner. Those are left out. What sight knows of the blocks near a place is noted beside it, because
- * the memory of sight is empty after a restart and this is not.
+ * the memory of sight is empty after a restart and this is not. An old look counts only while the same block is there: sight saw
+ * air where a chest was put since, and knows nothing of the chest.
  *
  * In the file they are hashes, so that it cannot be read as a list of what see-all found. Who tries every place around the
  * player could still work them out: it guards against reading it by chance, and no more.
@@ -39,6 +40,7 @@ export class ToldPlaces {
         this.file = file;
         this.told = new Set();
         this.seen = new Set();
+        this.changed = new Map(); // when it was told that a place is not as sight saw it, by hash
         try {
             const [salt, ...hashes] = file ? readFileSync(file, 'utf8').split('\n').filter(line => line) : [];
             this.salt = salt;
@@ -68,21 +70,34 @@ export class ToldPlaces {
      * @param {Array} where - the world and dimension.
      * @param {Object[]} own - params of tasks: the places in them came from the agent and not from see-all.
      * @param {WorldMemory | null} sight - what was seen there in sight.
+     * @param {WorldMemory | null} now - what see-all knows of it.
      */
-    learn(where, text, { own = [], sight = null } = {}) {
+    learn(where, text, { own = [], sight = null, now = null } = {}) {
         const known = new Set(own.flatMap(placesIn));
         const places = new Map([...text.matchAll(PLACE)].map(([, ...at]) => at.map(Number)).map(at => [at.join(), at]));
-        const secret = [...places.values()].filter(at => !known.has(at.join()) && !sight?.get(...at));
+        const differs = (at) => {
+            const is = now?.get(...at);
+            return !!is && is.name !== sight.get(...at).name;
+        };
+        const knows = (at) => !!sight?.get(...at) && !differs(at);
+        const secret = [...places.values()].filter(at => !known.has(at.join()) && !knows(at));
+        for (const at of secret) if (sight?.get(...at)) this._change(where, at);
         const entities = [...text.matchAll(ENTITY)].map(([, id]) => id).filter(id => !sight?.entity(Number(id)));
         const seen = new Map(); // of the blocks around, once each
-        for (const at of sight ? secret : []) for (const beside of around(at)) if (sight.get(...beside)) seen.set(beside.join(), beside);
+        for (const at of sight ? secret : []) for (const beside of around(at)) if (knows(beside)) seen.set(beside.join(), beside);
         this._note([...secret.map(at => this._hash(where, at.join())), ...entities.map(id => this._hash(where, `entity ${id}`))],
             [...seen.values()].map(at => this._seenHash(where, at)));
     }
 
+    /** What sight saw at a place holds no more. */
+    _change(where, at) {
+        this.changed.set(this._hash(where, at.join()), Date.now());
+        if (this.seen.delete(this._seenHash(where, at))) this.on_file = false; // it has to go from the file too
+    }
+
     _note(told, seen) {
         const fresh = [];
-        let full = false;
+        let full = !this.on_file;
         for (const [set, hashes, most] of [[this.told, told, MOST], [this.seen, seen, MOST_SEEN]]) {
             for (const hash of hashes) {
                 if (set.has(hash)) continue;
@@ -93,9 +108,9 @@ export class ToldPlaces {
             full = true;
             for (const hash of [...set].slice(0, set.size - Math.floor(most * 0.9))) set.delete(hash);
         }
-        if (!this.file || !fresh.length) return;
+        if (!this.file || !fresh.length && !full || !this.any) return;
         try {
-            if (!this.on_file || full) {
+            if (full) {
                 mkdirSync(path.dirname(this.file), { recursive: true });
                 writeFileSync(this.file, [this.salt, ...this.told, ...this.seen].join('\n') + '\n');
                 this.on_file = true;
@@ -117,7 +132,9 @@ export class ToldPlaces {
     }
 
     _isPlace(where, at, memory) {
-        const in_sight = !!memory.get(...at);
+        const told_at = this.changed.get(this._hash(where, at.join())) ?? -Infinity;
+        const look = memory.get(...at);
+        const in_sight = !!look && !(look.seen_at <= told_at);
         const seen = this._seenHash(where, at);
         if (this.seen.has(seen)) return false;
         for (const beside of around(at)) {

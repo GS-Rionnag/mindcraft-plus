@@ -248,7 +248,11 @@ function sightOf(body, seen) {
     const { world, dimension } = body.state;
     const sight = new WorldMemory();
     sight.enter(world, dimension);
-    sight.learn({ world, dimension, types: [{ name: 'grass_block', bottom: 0, top: 1 }], cells: seen.flatMap(at => [0, ...at]) });
+    for (const at of seen) {
+        const [x, y, z] = at;
+        const type = { name: body.world(...at)?.name ?? 'stone' };
+        sight.learn({ world, dimension, types: [type], cells: [0, x, y, z] });
+    }
     return sight;
 }
 const unseen = (...places) => Object.fromEntries(places.map(at => [at.join(), null]));
@@ -307,6 +311,27 @@ test('a place that was seen after it was told stays allowed after a restart', ()
     assert.equal(new ToldPlaces(file).names(['a'], params, new WorldMemory()), true);
     assert.equal(new ToldPlaces(file).names(['a'], params, now), false);
     assert.equal(new ToldPlaces(file).names(['a'], params, new WorldMemory()), false);
+});
+
+test('what sight saw before something else came there does not count', async () => {
+    const file = path.join(folder, 'changed', 'not_in_sight.json');
+    const at = [7, 64, 9];
+    const params = { target: { block_loc: at } };
+    const look = (sight, name) => sight.learn({ world: 'w', dimension: 'd', types: [{ name }], cells: [0, ...at] });
+    const memories = () => [new WorldMemory(), new WorldMemory()].map(memory => { memory.enter('w', 'd'); return memory; });
+    const [sight, now] = memories();
+    look(sight, 'chest');
+    look(now, 'chest');
+    const told = new ToldPlaces(file);
+    told.learn(['w', 'd'], 'an ore at (8, 64, 9)', { sight, now });
+    assert.equal(new ToldPlaces(file).names(['w', 'd'], params, new WorldMemory()), false, 'it is as sight saw it');
+    look(now, 'diamond_ore');
+    told.learn(['w', 'd'], 'diamond_ore at (7, 64, 9)', { sight, now });
+    assert.equal(told.names(['w', 'd'], params, sight), true, 'an old look');
+    assert.equal(new ToldPlaces(file).names(['w', 'd'], params, new WorldMemory()), true, 'also after a restart');
+    await sleep(5);
+    look(sight, 'diamond_ore');
+    assert.equal(told.names(['w', 'd'], params, sight), false, 'seen anew');
 });
 
 test('what sight saw in another world or dimension says nothing of this one', async () => {

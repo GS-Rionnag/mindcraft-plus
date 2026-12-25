@@ -107,7 +107,7 @@ export class OutsideAgents {
             const asked_before = this.task?.params; // status and wait repeat what was asked for
             const answer = TASKS[tool] ? await this._start(driver, tool, params) : await this[`_${tool}`](driver, params);
             if (mode !== this._mode()) return error(`${this._news(driver) ?? SIGHT} What you asked for ended with that.`);
-            if (this.body.sees_all) this.told.learn(where, answer.text, { own: [params, asked_before, this.task?.params], sight: this._sightMemory() });
+            if (this.body.sees_all) this.told.learn(where, answer.text, { own: [params, asked_before, this.task?.params], sight: this._sightMemory(), now: this.body.memory });
             return news ? { ...answer, text: `${news}\n${answer.text}` } : answer;
         } finally {
             this._holdOn(driver);
