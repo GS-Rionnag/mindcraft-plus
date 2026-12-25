@@ -32,6 +32,7 @@ public final class Reader {
         state.addProperty("climbing", player.onClimbable());
         state.addProperty("air", player.getAirSupply());
         state.addProperty("health", round(player.getHealth()));
+        state.addProperty("charge", round(player.getAttackStrengthScale(0)));
         state.addProperty("food", player.getFoodData().getFoodLevel());
         state.addProperty("dead", player.isDeadOrDying());
         state.addProperty("dimension", Sight.name(minecraft.level.dimension().identifier()));

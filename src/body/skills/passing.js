@@ -77,7 +77,7 @@ async function look(ctx, target, thing, state, moved) {
 
 /** Job beside a walk: one look at something on the way past it, at a moment when the walk can spare the eyes. */
 export async function lookInPassing(ctx, target) {
-    const { body } = ctx;
+    const { body, eyes } = ctx;
     const result = { begun: 0, finished: 0, refused: 0, why: 'it was not in view' };
     ctx.run.looks = result;
     let before = null, name = null;
@@ -86,7 +86,7 @@ export async function lookInPassing(ctx, target) {
             const state = await ctx.nextState();
             const moved = before ? { x: state.x - before.x, z: state.z - before.z } : { x: 0, z: 0 };
             before = state;
-            if (state.waiting_for || Math.hypot(moved.x, moved.z) < 0.15) continue;
+            if (state.waiting_for || eyes.lent || Math.hypot(moved.x, moved.z) < 0.15) continue;
             const thing = inMemory(body.memory, target, state, FAR + 10);
             if (!thing) continue;
             ({ name } = thing);
@@ -106,4 +106,89 @@ export async function lookInPassing(ctx, target) {
         if (result.begun) ctx.log(`You looked at ${name} on the way.`);
         else ctx.log(`You did not get to look at ${name ?? 'what you were to look at'} on the way: ${result.why}.`);
     }
+}
+
+// whether it hits on its own account is for the owner to decide. These are always hostile, and do not blow up
+const MAY_HIT = new Set(['zombie', 'husk', 'drowned', 'zombie_villager']);
+const TURN_AT = 7; // blocks from it when the view goes over to it
+const REACH = 2.9;
+const PAST = 65; // degrees from the way. Further round it is as good as past
+const HIT_STATES = 22;
+const READY = 0.6; // of the weapon when it turns to one. The rest comes on the way
+
+/** Job beside a walk: hits each of these creatures once when it comes past, with the crosshair on it. */
+export async function hitInPassing(ctx, ids) {
+    const { body, eyes, limbs } = ctx;
+    const left = new Map(ids.map(id => [id, 'it did not come near enough']));
+    ctx.run.hits = [];
+    let before = null;
+    try {
+        while (left.size) {
+            const state = await ctx.nextState();
+            const moved = before ? { x: state.x - before.x, z: state.z - before.z } : { x: 0, z: 0 };
+            before = state;
+            if (state.waiting_for || eyes.lent || Math.hypot(moved.x, moved.z) < 0.15) continue;
+            const near = [...left.keys()].map(id => body.memory.entity(id)).filter(entity => entity && Date.now() - entity.seen_at < FRESH_MS)
+                .map(entity => ({ ...entity, away: flatDistance(entity, state) })).sort((a, b) => a.away - b.away);
+            for (const entity of near) {
+                if (!MAY_HIT.has(entity.type)) {
+                    ctx.log(`You do not hit ${entity.type} (entity ${entity.id}): only zombies, husks and drowned.`);
+                    left.delete(entity.id);
+                    continue;
+                }
+                if (entity.away > TURN_AT) break;
+                const way = eyes.spare > 0 ? eyes.way : yawTo({ x: 0, z: 0 }, moved);
+                if (Math.abs(wrap(yawTo(state, entity) - way)) > PAST - 15) continue;
+                // it comes towards the player, but it need not
+                const takes = Math.max(entity.away - REACH, 0) / Math.hypot(moved.x, moved.z) * 50 + 150;
+                if (eyes.spare < takes) left.set(entity.id, eyes.why || 'the way was busy');
+                else if (state.charge < READY) left.set(entity.id, 'your weapon was not ready');
+                else if (meetsStare(body.memory, state, way, entity)) left.set(entity.id, 'an enderman was there');
+                else {
+                    // a click asked for before a stop must never come after it
+                    const others = [...left.keys()].filter(id => id !== entity.id);
+                    ctx.resumeWith({ hit: others.length ? others : undefined });
+                    const hit = await strike(ctx, entity.id, state);
+                    ctx.run.hits.push({ id: entity.id, hit });
+                    if (hit) ctx.log(`You hit ${entity.type} (entity ${entity.id}) once on the way.`);
+                    else ctx.log(`You turned to ${entity.type} (entity ${entity.id}) on the way but did not get to hit it.`);
+                    left.delete(entity.id);
+                    before = null;
+                    break;
+                }
+            }
+        }
+    } finally {
+        limbs.giveBack();
+        for (const [id, why] of left) ctx.log(`You did not hit entity ${id} on the way: ${why}.`);
+    }
+}
+
+/** Keeps the view on a creature until the click came, or it is past. @returns {Promise<boolean>} whether it clicked. */
+async function strike(ctx, id, { strikes, x, z }) {
+    const { body, limbs, eyes } = ctx;
+    limbs.borrow();
+    try {
+        await body.aimAtCreature(id, true);
+        let before = { x, z };
+        for (let states = 0; states < HIT_STATES; states++) {
+            const state = await ctx.nextState();
+            if (state.strikes > strikes) return true;
+            if (state.waiting_for) return false;
+            const entity = body.memory.entity(id);
+            if (!entity || Date.now() - entity.seen_at > FRESH_MS) return false;
+            const way = eyes.spare > 0 ? eyes.way : yawTo(before, state);
+            if (flatDistance(before, state) > 0.1 && Math.abs(wrap(yawTo(state, entity) - way)) > PAST) return false;
+            before = state;
+        }
+        return false;
+    } finally {
+        limbs.giveBack();
+    }
+}
+
+/** What to do beside a walk, by its params. */
+export function inPassing({ watch, hit }) {
+    if (!watch && !hit?.length) return null;
+    return (ctx) => Promise.all([watch && lookInPassing(ctx, watch), hit?.length && hitInPassing(ctx, hit)]);
 }

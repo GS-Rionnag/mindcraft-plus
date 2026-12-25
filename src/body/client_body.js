@@ -149,6 +149,15 @@ export class ClientBody extends EventEmitter {
         return this.link.ask('aim', { x, y, z, room });
     }
 
+    /**
+     * Turns to a creature and stays on it while it is in view.
+     * @param {boolean} [strike] - click once, as soon as the crosshair is on it, in reach, and the weapon is ready. state.strikes
+     *   counts those clicks. Any other aim, a stop or a screen before that and it is forgotten.
+     */
+    aimAtCreature(id, strike = false) {
+        return this.link.ask('aim', { entity: id, strike });
+    }
+
     /** Turns to a direction, in degrees as the game shows them. */
     aimAlong(yaw, pitch) {
         return this.link.ask('aim', { yaw, pitch });

@@ -33,6 +33,11 @@ public final class Hands {
         return minecraft.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK ? hit.getBlockPos() : null;
     }
 
+    /** The id of the creature the crosshair is on, within reach, or -1. For the mod itself, as the one above. */
+    public static int targetCreature(Minecraft minecraft) {
+        return minecraft.hitResult instanceof EntityHitResult hit ? hit.getEntity().getId() : -1;
+    }
+
     /** What the crosshair is on, within reach: {block, name}, {entity} or null, which is also said of what sight hides. */
     public static JsonObject target(Minecraft minecraft) {
         JsonObject target = new JsonObject();

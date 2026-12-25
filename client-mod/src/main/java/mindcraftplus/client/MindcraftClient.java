@@ -42,7 +42,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** Puts the parts together: who has control, what Node asks for, and what the owner sees. Runs on the game's thread. */
 public final class MindcraftClient implements ClientModInitializer {
-    private static final int PROTOCOL = 3;
+    private static final int PROTOCOL = 5;
     private static final double AIM_ROOM = 0.1; // blocks
     private static final int MAX_POSITIONS = 512;
     private static final int MAX_NAME = 24;
@@ -228,6 +228,7 @@ public final class MindcraftClient implements ClientModInitializer {
         state.addProperty("world", seen.world(minecraft));
         state.addProperty("bot", botHasControl);
         state.addProperty("aimed", motor.aimed());
+        state.addProperty("strikes", motor.strikes());
         state.add("target", Hands.target(minecraft));
         if (waitingFor != null) state.addProperty("waiting_for", waitingFor);
         link.sendLatest(state);
@@ -324,7 +325,8 @@ public final class MindcraftClient implements ClientModInitializer {
         if (!botHasControl) return error("The owner has control.");
         switch (op) {
             case "aim" -> {
-                if (request.has("yaw")) motor.aimAlong(number(request, "yaw"), number(request, "pitch"));
+                if (request.has("entity")) motor.aimAtCreature(request.get("entity").getAsInt(), request.has("strike") && request.get("strike").getAsBoolean());
+                else if (request.has("yaw")) motor.aimAlong(number(request, "yaw"), number(request, "pitch"));
                 else motor.aimAt(new Vec3(number(request, "x"), number(request, "y"), number(request, "z")),
                     request.has("room") ? Math.clamp(number(request, "room"), 0.005, 1) : AIM_ROOM);
             }

@@ -114,7 +114,9 @@ net/minecraft/client/multiplayer/ClientLevel.isInsideBuildHeight
 net/minecraft/client/multiplayer/MultiPlayerGameMode.getPlayerMode
 net/minecraft/client/multiplayer/ServerData.ip
 net/minecraft/client/player/LocalPlayer.blockInteractionRange
+net/minecraft/client/player/LocalPlayer.entityInteractionRange
 net/minecraft/client/player/LocalPlayer.getAirSupply
+net/minecraft/client/player/LocalPlayer.getAttackStrengthScale
 net/minecraft/client/player/LocalPlayer.getEyePosition
 net/minecraft/client/player/LocalPlayer.getEyeY
 net/minecraft/client/player/LocalPlayer.getFoodData

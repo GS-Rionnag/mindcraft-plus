@@ -42,6 +42,7 @@ export class Limbs {
             select: (slot) => this._act(() => body.select(slot)),
             aimAt: wish('aimAt'),
             aimAlong: wish('aimAlong'),
+            aimAtCreature: wish('aimAtCreature'),
             // it must not act on where the other job aims
             nextState: async () => this._state(await body.nextState(), !this.eyes.lent),
         });
@@ -52,6 +53,7 @@ export class Limbs {
             select: refuse,
             aimAt: withEyes('aimAt'),
             aimAlong: withEyes('aimAlong'),
+            aimAtCreature: withEyes('aimAtCreature'),
             nextState: async () => this._state(await body.nextState(), this.eyes.lent),
         });
     }

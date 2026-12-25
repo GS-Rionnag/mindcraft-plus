@@ -8,11 +8,13 @@ import java.util.Set;
 import java.util.function.Predicate;
 import mindcraftplus.client.input.InputOut;
 import mindcraftplus.client.reader.Hands;
+import mindcraftplus.client.reader.Sight;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -25,9 +27,15 @@ public final class Motor {
     private sealed interface Aim {
         record At(Vec3 point, double room) implements Aim {}
         record Along(double yaw, double pitch) implements Aim {}
+        /** @param strike to click once when the crosshair is on it. Being part of the aim, it is gone with the aim */
+        record Creature(int id, boolean strike) implements Aim {}
     }
 
     private static final double ALONG = 1; // degrees a direction may be off
+    private static final double LAG = 3.6; // ticks the curve is behind something that moves past. It aims that much ahead
+    private static final int LOST = 10; // ticks a creature that is out of sight is still aimed at where it was
+    private static final double CHARGED = 0.95; // of the weapon. A hit before that does little
+    private static final double INSIDE = 0.1; // blocks within the edge of a creature and of the reach, for a click to count
     private static final Set<Key> CARRIED = EnumSet.complementOf(EnumSet.of(Key.ATTACK, Key.USE));
 
     private final Set<Key> wanted = EnumSet.noneOf(Key.class);
@@ -38,6 +46,11 @@ public final class Motor {
     private boolean aimed;
     private long lastFrame;
     private boolean rested;
+    private AABB creature; // where the creature aimed at was seen last
+    private Vec3 creatureMoves = Vec3.ZERO; // a tick, as seen from the eye
+    private Vec3 creatureWas;
+    private int unseen;
+    private int strikes;
 
     /**
      * @param on when not null, the mouse buttons are down only while the crosshair is on this block. A block breaks between
@@ -58,6 +71,24 @@ public final class Motor {
     public void aimAlong(double yaw, double pitch) {
         aim = new Aim.Along(yaw, pitch);
         aimed = false;
+    }
+
+    /** Stays on a creature while it is seen. @param strike to click once, when the crosshair is on it and the weapon is ready */
+    public void aimAtCreature(int id, boolean strike) {
+        if (!(aim instanceof Aim.Creature before) || before.id != id) {
+            creature = null;
+            creatureWas = null;
+            creatureMoves = Vec3.ZERO;
+            unseen = 0;
+        }
+        aim = new Aim.Creature(id, strike);
+        aimed = false;
+        follow();
+    }
+
+    /** How often it has clicked on a creature. */
+    public int strikes() {
+        return strikes;
     }
 
     /** Whether the view is on what was last aimed at. */
@@ -83,6 +114,7 @@ public final class Motor {
 
     /** Lets go of everything, but remembers what was asked, for when the owner closes chat. */
     public void rest() {
+        if (aim instanceof Aim.Creature at) aim = new Aim.Creature(at.id, false); // a click must not come after a screen
         curve.stop();
         lastFrame = 0;
         rested = true;
@@ -117,7 +149,49 @@ public final class Motor {
             now = EnumSet.copyOf(CARRIED);
             now.retainAll(wanted);
         }
+        follow();
+        if (!buttons_up && aim instanceof Aim.Creature at && at.strike && canStrike(at.id)) {
+            now = EnumSet.copyOf(CARRIED);
+            now.retainAll(wanted);
+            now.add(Key.ATTACK); // up again in the next tick
+            aim = new Aim.Creature(at.id, false);
+            strikes++;
+        }
         matchKeys(now);
+    }
+
+    /** Keeps where the creature aimed at is, while it is seen, and how it moves. */
+    private void follow() {
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (!(aim instanceof Aim.Creature at) || player == null) return;
+        AABB now = Sight.now().creature(at.id);
+        if (now == null) {
+            creatureWas = null;
+            creatureMoves = Vec3.ZERO;
+            if (++unseen > LOST) aim = null;
+            return;
+        }
+        Vec3 from = now.getCenter().subtract(player.getEyePosition());
+        // half of the old, since the game moves creatures in uneven steps
+        if (creatureWas != null) creatureMoves = creatureMoves.add(from.subtract(creatureWas)).scale(0.5);
+        creatureWas = from;
+        creature = now;
+        unseen = 0;
+    }
+
+    /**
+     * Whether a click now hits this creature: the weapon is ready, the game has the crosshair on it, and the view is well
+     * inside it and within reach. The game looks again before it takes the click, a part of a tick later.
+     */
+    private boolean canStrike(int id) {
+        Minecraft minecraft = Minecraft.getInstance();
+        LocalPlayer player = minecraft.player;
+        if (unseen > 0 || creature == null || Hands.targetCreature(minecraft) != id || player.getAttackStrengthScale(0) < CHARGED) return false;
+        double yaw = Math.toRadians(player.getYRot());
+        double pitch = Math.toRadians(player.getXRot());
+        Vec3 eye = player.getEyePosition();
+        Vec3 view = new Vec3(-Math.sin(yaw) * Math.cos(pitch), -Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
+        return creature.inflate(-INSIDE).clip(eye, eye.add(view.scale(player.entityInteractionRange() - INSIDE))).isPresent();
     }
 
     /** Selects a slot of the hotbar with its key. @return whether there is a key for it */
@@ -198,6 +272,19 @@ public final class Motor {
                 yaw = along.yaw;
                 pitch = along.pitch;
                 size = ALONG;
+            }
+            case Aim.Creature at -> {
+                if (creature == null) return;
+                Vec3 eye = player.getEyePosition();
+                Vec3 middle = creature.getCenter().add(creatureMoves.scale(LAG));
+                double dx = middle.x - eye.x;
+                double dz = middle.z - eye.z;
+                // at the height of the eyes when it is that tall, which takes the least turning
+                double dy = Math.clamp(eye.y, creature.minY + creature.getYsize() * 0.3, creature.maxY - creature.getYsize() * 0.15) - eye.y;
+                double flat = Math.sqrt(dx * dx + dz * dz);
+                yaw = flat < 1e-3 ? player.getYRot() : Math.toDegrees(Math.atan2(-dx, dz));
+                pitch = Math.toDegrees(-Math.atan2(dy, flat));
+                size = Math.toDegrees(Math.atan2(creature.getXsize() / 4, flat));
             }
             case Aim.At at -> {
                 Vec3 eye = player.getEyePosition();

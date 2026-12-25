@@ -1,5 +1,6 @@
 // A look at a cow on the way past it. The numbers come from the game itself, tick by tick, and not from the mod.
-//   PASSING=straight,bend,owner,enderman   only these scenes      PASSING_REPEAT=5   each this often
+//   PASSING=straight,bend,owner,enderman,hit,two,plain,owner_hit   only these scenes      PASSING_REPEAT=5   each this often
+// The bot hits only the husks the test names to it.
 
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -87,6 +88,63 @@ async function compare(app, name, repeat) {
     check(`${name}: the median is at most 5% slower with the look`, look <= plain * 1.05, `${plain} and ${look} ticks`);
 }
 
+const husk = (x, z, more = '') => `summon husk ${x} 0 ${z} {Silent:1b,PersistenceRequired:1b,CanPickUpLoot:0b,IsBaby:0b${more}}`;
+// how far beside the way it starts, and how far on
+const COMES = [[1, 26], [-1, 26], [2, 27], [-2, 27], [1, 28], [-1, 28]];
+
+/** Runs past husks that come at it, and hits those that are named. */
+async function hits(app, name, repeat) {
+    section(`passing: ${name === 'two' ? 'two husks' : name === 'plain' ? 'a husk that is not to be hit' : 'one husk'}`);
+    await server('difficulty easy');
+    const all = [];
+    for (let i = 0; i < repeat; i++) {
+        await kill();
+        const n = i + Number(process.env.PASSING_FROM ?? 0);
+        const [x, z] = COMES[n % COMES.length];
+        const { origin, to } = await build({ to: [0, 0, 45], build: [] });
+        await server('effect clear @a');
+        await server('effect give @a instant_health 1 5 true');
+        await server('item replace entity @a hotbar.0 with iron_sword');
+        const placed = (text) => text.replace(/husk (-?\d+) 0 (\d+)/, (_, a, b) => `husk ${origin[0] + Number(a) + 0.5} -60 ${origin[1] + Number(b) + 0.5}`);
+        await server(placed(husk(x, z)));
+        if (name === 'two') await server(placed(husk(-x, z + 9)));
+        await driver('record', { on: true });
+        await sleep(150);
+        const { ticks: [first] } = await driver('record', { on: false });
+        const ids = first.mobs.filter(({ type }) => type === 'husk').map(({ id }) => id);
+        const from = relay.from_mod.length;
+        await driver('record', { on: true });
+        const { answer } = await goThere(app, { block_loc: to }, 40, 1, name === 'plain' ? {} : { hit: ids });
+        const { ticks } = await driver('record', { on: false });
+        const run = { answer, ticks, aims: aims(from), ids };
+        writeFileSync(path.join(game, `passing-${name}-${n + 1}.json`), JSON.stringify(run));
+        const how = fight(run);
+        all.push(how);
+        const ok = answer.text.includes('DONE') && how.released === 0 && how.swings === how.hurt.length && (name === 'plain' ? how.swings === 0 : how.hurt.length === ids.length);
+        check(`${name} ${n + 1}, ${x} beside`, ok, JSON.stringify(how) + (ok ? '' : ` ${answer.text.replaceAll('\n', ' ').slice(0, 400)}`));
+    }
+    console.log(`      ${name}: ${all.filter(({ hurt }) => hurt.length).length} of ${repeat} hit, median ${median(all.map(({ ticks }) => ticks))} ticks`);
+    await server('difficulty peaceful');
+}
+
+/** What came of it: the clicks, who lost health by them, and what became of the runner and of who was hit. */
+function fight({ ticks, ids }) {
+    const first = ticks.findIndex(({ keys }) => keys.includes('W')), last = ticks.findLastIndex(({ keys }) => keys.includes('W'));
+    const round = (value) => Math.round(value * 100) / 100;
+    const clicks = ticks.flatMap(({ keys }, i) => keys.includes('L') && !ticks[i - 1]?.keys.includes('L') ? [i] : []);
+    const at = (i, id) => ticks[i]?.mobs.find(mob => mob.id === id);
+    const speed = (i) => Math.hypot(ticks[i].x - ticks[i - 1].x, ticks[i].z - ticks[i - 1].z) * 20;
+    const hurt = ids.flatMap(id => {
+        const i = ticks.findIndex((_, n) => n > 0 && at(n, id)?.health < at(n - 1, id)?.health);
+        if (i < 0) return [];
+        const away = ticks.slice(i, i + 60).map((t, n) => at(i + n, id) ? Math.hypot(at(i + n, id).x - t.x, at(i + n, id).z - t.z) : 99);
+        const thrown = ticks.slice(i, i + 25).map((t, n) => at(i + n, id) ? Math.hypot(at(i + n, id).x - at(i - 1, id).x, at(i + n, id).z - at(i - 1, id).z) : 0);
+        const again = away.findIndex((d, n) => n > 5 && d < 1.2);
+        return [{ id, damage: round(at(i - 1, id).health - at(i, id).health), away: round(away[0]), thrown: round(Math.max(...thrown)), met_again: again < 0 ? null : again, slowest: round(Math.min(...ticks.slice(i, i + 25).map((_, n) => i + n < last ? speed(i + n) : 9))) }];
+    });
+    return { ticks: last - first, released: ticks.slice(first, last).filter(({ keys }) => !keys.includes('W')).length, swings: clicks.length, hurt, lost: round(ticks[0].health - Math.min(...ticks.map(({ health }) => health))) };
+}
+
 /** The owner moves the mouse at some moment of the look, and lets it go on at once. */
 async function owner(app, repeat) {
     section('passing: the owner takes the mouse during the look');
@@ -135,6 +193,7 @@ export async function run() {
     const app = await connectApp();
     for (const name of names) {
         if (SCENES[name]) await compare(app, name, repeat);
+        else if (['hit', 'two', 'plain'].includes(name)) await hits(app, name, repeat);
         else await { owner, enderman }[name](app, repeat);
     }
     await kill();

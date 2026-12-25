@@ -14,6 +14,9 @@ export class PassingBody extends SimBody {
         this.seed = seed;
         this.ticks = 0;
         this.sent = []; // {tick, op, params}, all that went to the client
+        this.strikes = 0;
+        this.charge = 1;
+        this.struck = []; // {tick, id, away, off}
         this._vary();
     }
 
@@ -29,9 +32,54 @@ export class PassingBody extends SimBody {
     }
 
     tick() {
+        if (!this.creatures) return super.tick(); // the first is before the constructor is done
         this.ticks++;
         if (this.ticks % 4 === 0) this.report();
         super.tick();
+        this.charge = Math.min(1, this.charge + 0.08); // a sword takes 12.5 ticks
+        for (const mob of this.creatures) this._walk(mob);
+        this._strike();
+    }
+
+    /** A creature with a speed walks to the player. One that was hit flies on first. */
+    _walk(mob) {
+        const { pos } = this.player;
+        const away = Math.hypot(pos.x - mob.x, pos.z - mob.z);
+        const before = [mob.x, mob.z];
+        if (mob.flies > 0) {
+            mob.flies--;
+            mob.x += mob.push[0];
+            mob.z += mob.push[1];
+        } else if (mob.speed && away < 16 && away > 0.8) {
+            mob.x += (pos.x - mob.x) / away * mob.speed / 20;
+            mob.z += (pos.z - mob.z) / away * mob.speed / 20;
+        }
+        mob.moves = [mob.x - before[0], mob.z - before[1]];
+    }
+
+    /** As canStrike in Motor.java: one click, with the view well inside the creature. */
+    _strike() {
+        const { aim } = this;
+        const mob = aim?.strike && this.has_control && this.creatures.find(({ id }) => id === aim.id);
+        if (!mob || this.charge < 0.95) return;
+        const { pos } = this.player;
+        const eye = [pos.x, pos.y + 1.62, pos.z], way = this._forward();
+        let from = 0, to = 2.9;
+        [[mob.x - 0.2, mob.x + 0.2], [mob.y + 0.1, mob.y + mob.height - 0.1], [mob.z - 0.2, mob.z + 0.2]].forEach(([low, high], axis) => {
+            const ends = [(low - eye[axis]) / way[axis], (high - eye[axis]) / way[axis]].sort((a, b) => a - b);
+            from = Math.max(from, ends[0]);
+            to = Math.min(to, ends[1]);
+        });
+        if (from > to) return;
+        aim.strike = false;
+        this.strikes++;
+        this.charge = 0;
+        this.struck.push({ tick: this.ticks, id: mob.id, away: from });
+        Object.assign(mob, { flies: 8, push: [way[0] * 0.4, way[2] * 0.4] });
+    }
+
+    _state() {
+        return { ...super._state(), strikes: this.strikes, charge: this.charge };
     }
 
     /** Tells the memory of the creatures in view, as Seen.java does every fourth tick. */
@@ -68,14 +116,23 @@ export class PassingBody extends SimBody {
     }
 
     _aimAngles() {
+        const { pos, vel } = this.player;
+        const mob = this.aim.id !== undefined && this.creatures.find(({ id }) => id === this.aim.id);
+        if (mob) { // aimed ahead, as Motor.java does
+            const [mx, mz] = mob.moves ?? [0, 0];
+            return [yawTo(pos, { x: mob.x + (mx - vel.x) * 3.6, z: mob.z + (mz - vel.z) * 3.6 }), 0];
+        }
         const { point } = this.aim;
         if (!point) return [this.aim.yaw, this.aim.pitch];
-        const { pos } = this.player;
         return [yawTo(pos, point), Math.atan2(pos.y + 1.62 - point.y, Math.hypot(point.x - pos.x, point.z - pos.z)) * 180 / Math.PI];
     }
 
     aimAt(point) { this.sent.push({ tick: this.ticks, op: 'aimAt', params: point }); return super.aimAt(point); }
     aimAlong(yaw, pitch) { this.sent.push({ tick: this.ticks, op: 'aimAlong', params: { yaw, pitch } }); return super.aimAlong(yaw, pitch); }
+    aimAtCreature(id, strike) {
+        this.sent.push({ tick: this.ticks, op: 'aimAtCreature', params: { id, strike } });
+        return this._act(() => { this.aim = { id, strike }; });
+    }
     hold(keys) { this.sent.push({ tick: this.ticks, op: 'hold', params: keys }); return super.hold(keys); }
 
     /** The owner touches the mouse: every key is let go first, as in the mod. */
@@ -90,6 +147,17 @@ export class PassingBody extends SimBody {
 
 const runners = new WeakMap();
 export const runnerOf = (body) => runners.get(body);
+
+/** Lets the world of a run that ended go on until something else is over too. */
+export async function until(body, promise) {
+    body.running = true;
+    body._run().catch(error => { body.failed = error; });
+    try {
+        return await promise;
+    } finally {
+        body.stop();
+    }
+}
 
 /** Plays one goTo as a driver asks for it. @returns {{result, body, runner, looks}} */
 export async function play(world, { start, entities = [], seed, params, on_tick, tasks = TASKS }) {

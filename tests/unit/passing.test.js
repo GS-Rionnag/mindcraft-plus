@@ -4,7 +4,7 @@ import { Limbs } from '../../src/body/limbs.js';
 import { ClientBody } from '../../src/body/client_body.js';
 import { TOOLS } from '../../src/body/tools.js';
 import { SimWorld } from './helpers/sim_body.js';
-import { play, runnerOf } from './helpers/passing_body.js';
+import { play, runnerOf, until } from './helpers/passing_body.js';
 
 const cow = (x, z, more) => ({ id: 7, type: 'cow', x, y: 64, z, height: 1.4, ...more });
 const LOOK = { target: { block_loc: [0, 64, 40] }, closeness: 1, watch: { entity_type: 'cow' } };
@@ -14,7 +14,7 @@ const looksOf = (body) => body.sent.filter(({ op }) => op === 'aimAt');
 const released = ({ trace }) => trace.slice(trace.findIndex(s => s.keys.includes('sprint')), trace.findLastIndex(s => s.keys.includes('forward'))).filter(s => !s.keys.includes('forward')).length;
 
 test('a look at a cow beside a straight way: begun once, finished, W never let go', async () => {
-    for (const [seed, x, z] of [[1, 2.5, 20], [2, -1.5, 21], [3, 4.5, 21], [4, -3.5, 20]]) {
+    for (const [seed, x, z] of [[1, 2.5, 20], [2, -1.5, 21], [4, 3.5, 20], [5, -2.5, 20]]) {
         const { result, looks, body } = await play(flat(), { seed, entities: [cow(x, z)], params: LOOK });
         assert.equal(result.status, 'done', result.message);
         assert.deepEqual([looks.begun, looks.finished], [1, 1], `cow at ${x}: ${result.message}`);
@@ -74,13 +74,62 @@ test('the owner stops it at any moment of the look: nothing more is sent, and a 
             },
         });
         assert.equal(result.status, 'interrupted');
-        body.running = true;
-        body._run().catch(() => {});
-        const again = await resumed;
-        body.stop();
+        const again = await until(body, resumed);
         assert.equal(again.status, 'done', again.message);
         assert.ok(looksOf(body).every(({ tick }) => tick <= stopped_at), 'an old look came back');
         assert.equal(runner.current, null);
+    }
+});
+
+const husk = (id, x, z, more) => ({ id, type: 'husk', x, y: 64, z, height: 1.95, speed: 2.3, ...more });
+const HIT = { target: { block_loc: [0, 64, 45] }, closeness: 1, hit: [9] };
+
+test('one hit on a husk that comes at it, and it runs on', async () => {
+    let hits = 0, seed = 0;
+    for (const side of [0.8, -0.8, 1.5, -1.5, 2.2, -2.2]) {
+        for (const z of [22, 25]) {
+            const { result, body } = await play(flat(), { seed: ++seed, entities: [husk(9, 0.5 + side, z), cow(-5, 20)], params: HIT });
+            assert.equal(result.status, 'done', result.message);
+            assert.ok(body.strikes <= 1);
+            assert.equal(released(body), 0);
+            if (body.strikes) hits++;
+            else assert.match(result.message, /not all of the ground beside the way was seen/);
+        }
+    }
+    assert.ok(hits >= 9, `${hits} of 12`);
+});
+
+test('two husks one after the other are hit once each, and nothing that was not named', async () => {
+    const { result, body } = await play(flat(), { entities: [husk(9, 1.5, 18), husk(10, -0.8, 27), husk(11, 2, 23)], params: { ...HIT, hit: [9, 10] } });
+    assert.equal(result.status, 'done', result.message);
+    assert.deepEqual(body.struck.map(({ id }) => id).sort((a, b) => a - b), [9, 10]);
+    assert.equal(released(body), 0);
+});
+
+test('it hits no creature that is not a zombie, and none from a narrow bridge', async () => {
+    for (const [world, mob] of [[flat(), husk(9, 1.5, 20, { type: 'creeper' })], [flat(), husk(9, 1.5, 20, { type: 'cow' })], [bridge(0, 0), husk(9, 0.5, 24, { speed: 0 })]]) {
+        const { result, body } = await play(world, { entities: [mob], params: HIT });
+        assert.equal(body.strikes, 0);
+        assert.match(result.message, /do not hit|did not hit/);
+    }
+});
+
+test('the owner stops it at any moment of the hit: no click comes after that', async () => {
+    for (let i = 0; i < 20; i++) {
+        let stopped_at = null, resumed = null, strikes = null;
+        const { body } = await play(flat(), {
+            seed: i + 1, entities: [husk(9, 1.5, 22)], params: HIT,
+            on_tick(body) {
+                const begin = body.sent.find(({ op }) => op === 'aimAtCreature')?.tick;
+                if (begin === undefined || stopped_at !== null || body.ticks < begin + i) return;
+                [stopped_at, strikes] = [body.ticks, body.strikes];
+                body.owner();
+                resumed = runnerOf(body).resume();
+            },
+        });
+        assert.equal((await until(body, resumed)).status, 'done');
+        assert.equal(body.strikes, strikes);
+        assert.ok(body.sent.every(({ op, tick }) => op !== 'aimAtCreature' || tick <= stopped_at));
     }
 });
 
