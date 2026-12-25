@@ -34,7 +34,8 @@ public final class Motor {
     private static final double ALONG = 1; // degrees a direction may be off
     private static final int LOST = 10; // ticks a creature that is out of sight is still aimed at where it was
     private static final double CHARGED = 0.95; // of the weapon. A hit before that does little
-    private static final double INSIDE = 0.1; // blocks within the edge of a creature and of the reach, for a click to count
+    private static final double INSIDE = 0.05; // blocks within the edge of a creature, for a click to count
+    private static final double SHORT = 0.1; // blocks within reach
     private static final Set<Key> CARRIED = EnumSet.complementOf(EnumSet.of(Key.ATTACK, Key.USE));
 
     private final Set<Key> wanted = EnumSet.noneOf(Key.class);
@@ -191,7 +192,7 @@ public final class Motor {
         double pitch = Math.toRadians(player.getXRot());
         Vec3 eye = player.getEyePosition();
         Vec3 view = new Vec3(-Math.sin(yaw) * Math.cos(pitch), -Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
-        return creature.inflate(-INSIDE).clip(eye, eye.add(view.scale(player.entityInteractionRange() - INSIDE)))
+        return creature.inflate(-INSIDE).clip(eye, eye.add(view.scale(player.entityInteractionRange() - SHORT)))
             .map(point -> Sight.now().first(id, point)).orElse(false);
     }
 
