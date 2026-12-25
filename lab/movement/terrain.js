@@ -79,7 +79,8 @@ export function tunnel({ seed, long = 24, bend = 5, wide = 2 }) {
     const from = 20, to = from + long, door = 14 + Math.floor(chance() * 14), other = door + (chance() < 0.5 ? -bend : bend), turn = from + Math.floor(long / 2), floor = 9;
     for (let x = 0; x < width; x++) for (let z = 0; z < length; z++) {
         const near = Math.max(0, 1 - Math.min(Math.abs(z - from), Math.abs(z - to)) / 6); // level with the tunnel at its ends
-        const ground = z >= from && z < to ? 24 : Math.round(hill(x, z) * (1 - near) + floor * near);
+        const edge = x === 0 || z === 0 || x === width - 1 || z === length - 1; // a wall, or a search along the edge ends in a fall
+        const ground = edge || z >= from && z < to ? 24 : Math.round(hill(x, z) * (1 - near) + floor * near);
         for (let y = 0; y < ground; y++) put(x, y, z, 1);
     }
     const dig = (x, z) => { for (let i = 0; i < wide; i++) for (let y = floor; y < floor + 2; y++) put(x + i, y, z, 0); };
