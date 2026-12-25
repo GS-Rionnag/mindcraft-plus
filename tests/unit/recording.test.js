@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { KEY } from '../client/courses/lib/ticks.js';
+import { findMoments } from '../client/courses/lib/moments.js';
+import { KEY, STATE } from '../client/courses/lib/ticks.js';
 import { sameMoment } from '../client/recording/moment.js';
 import { packNote } from '../client/recording/package.js';
 import { begin, finish, isClean, list, readRecording, readRunJson, rowAt, writeEvents, writeRun } from '../client/recording/store.js';
@@ -117,4 +118,35 @@ test('an order says which code of the bot gave it', async () => {
     assert.equal(await new Link().ask('hold', { keys: ['forward'], on: true }), 'hold');
     assert.equal(await new Link().ask('view'), 'view');
     assert.deepEqual(written.map(({ kind, text }) => [kind, text]), [['order', 'asks to hold forward']]);
+});
+
+/** A day without a fault: 30 tasks, each a walk there or back, with a pause to think before it and a chest opened after every fifth. */
+function day() {
+    const rows = [], events = [];
+    let x = 0;
+    const add = (count, more) => { for (let i = 0; i < count; i++) { const n = rows.length; rows.push({ ...row(n), at: [x += more.way ?? 0, 64, 0], keys: more.way ? KEY.W : 0, target: null, waits: 0, ...more }); } };
+    for (let task = 0; task < 30; task++) {
+        add(90, { waits: 1 });
+        events.push({ n: rows.length, kind: 'task', text: `goTo ${task}` });
+        const way = task % 2 ? -0.2 : 0.2;
+        add(200, { way, yaw: way > 0 ? -90 : 90 });
+        if (task % 5 === 0) add(60, { screen: 'ContainerScreen', state: STATE.screen, yaw: way > 0 ? -90 : 90 });
+    }
+    return { rows, events };
+}
+
+test('a faultless day with 30 pauses to think has no odd moment, and one real stop in it is found', () => {
+    const { rows, events } = day();
+    assert.deepEqual(findMoments(rows, events), []);
+    // stands still in the middle of a walk
+    const n = events[7].n + 100;
+    for (let i = n; i < rows.length; i++) rows[i] = { ...rows[i] };
+    for (let i = n; i < n + 30; i++) Object.assign(rows[i], { at: rows[n].at, keys: 0 });
+    const found = findMoments(rows, events);
+    assert.ok(found.some(({ kind, from }) => kind === 'stop' && Math.abs(from - n) < 3), JSON.stringify(found));
+});
+
+test('being dead is one moment and no stop', () => {
+    const rows = Array.from({ length: 200 }, (_, i) => ({ ...row(i), at: [i < 50 ? i * 0.2 : i < 100 ? 10 : 100 + i * 0.2, 64, 0], flags: i >= 50 && i <= 100 ? 2 : 0, keys: KEY.W, target: null }));
+    assert.deepEqual(findMoments(rows, []).map(({ kind }) => kind), ['died']);
 });
