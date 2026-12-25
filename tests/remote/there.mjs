@@ -23,6 +23,7 @@ const ORIGIN = 'https://github.com/GS-Rionnag/mindcraft-plus.git';
 // The machine is somebody's own. Cores 14 and 15 stay free for them, whatever runs here
 const OWN_CORES = 2;
 const GAME_CORES = 6; // only test games get these, or they would wait behind long simulations. They get others too when those are free
+const SHARED = 2; // commands to a core, where no game is
 const FIRST_SLOT = 1000; // of the test games
 const LEAVE_MEMORY_GB = 12;
 const STOP_MEMORY_GB = 9; // the youngest run ends when others have used up what was left
@@ -114,15 +115,17 @@ async function takePlace(spec) {
             const others = places().filter(place => place.id !== me.id);
             const before = others.filter(place => !place.cores && place.since < me.since && !!place.game === me.game);
             if (before.length) return `${before.length} before this one`;
-            const taken = new Set(others.flatMap(place => place.cores ?? []));
-            const free = mine.filter(i => !taken.has(i));
+            // a game has its cores for itself, or its ticks get longer. Other commands ask for more than they use most of the time,
+            // so each core, which has two threads, goes to two of them
+            const taken = (i) => others.reduce((sum, place) => sum + (place.cores?.includes(i) ? place.game ? SHARED : 1 : 0), 0);
+            const free = mine.map(i => ({ i, taken: taken(i) })).filter(core => core.taken < (me.game ? 1 : SHARED)).sort((a, b) => a.taken - b.taken || a.i - b.i);
             const wants = Math.min(me.wants, mine.length);
             if (free.length < wants) return `${free.length} of ${mine.length} cores are free, it wants ${wants}`;
             // those that have just begun do not use all of theirs yet
             const coming = others.filter(place => place.cores && Date.now() - place.started < 60000).reduce((sum, place) => sum + place.memory, 0);
             if (memoryFree() - coming < LEAVE_MEMORY_GB + me.memory) return `only ${memoryFree().toFixed(0)} GB of memory are free`;
             if (diskFree() < LEAVE_DISK_GB) return `only ${diskFree().toFixed(0)} GB of disk are free`;
-            me.cores = free.slice(0, wants);
+            me.cores = free.slice(0, wants).map(({ i }) => i);
             me.started = Date.now();
             // each game has ten ports by the number of its slot, and these are far from those other programs use
             const used = others.filter(place => place.cores && place.game).map(place => [place.slot, place.slot + place.games]);

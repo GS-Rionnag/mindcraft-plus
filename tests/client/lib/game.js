@@ -140,6 +140,12 @@ export async function newWorld(seed) {
 }
 
 export const status = () => driver('status');
+/** In words, how evenly the game ran since this was last asked. One that lags is no fair test of the bot. */
+export async function pace() {
+    const { frames, ticks, server } = await driver('pace');
+    const says = ({ half, p95, p99, most }) => `half in ${half} ms, 95% in ${p95}, 99% in ${p99}, all in ${most}`;
+    return `ticks 50 ms apart: ${says(ticks)}; frames: ${says(frames)}; work of the world in a tick: ${says(server)}`;
+}
 /** Runs a command as the server's console would. */
 export const server = (command) => driver('server', { command });
 export const press = (key, mods = 0) => driver('key', { key, action: 1, mods });
