@@ -234,11 +234,9 @@ OutsideAgents ─────┘                  src/body/skills/              
   whether they come at the bot. `Companion` walks with `travel`, ends a walk when they do something that calls for another,
   steps aside, and looks for them where they went out of view. `skills/give.js` is built on it, and throws only when `skills/toss.js`,
   which flies the item by the game's rules, says that it lands at their feet. `skills/place.js` has `stay` and `moveAway`.
-<<<<<<< HEAD
 - `skills/creature.js` gets the crosshair on a creature that walks about. `skills/use_on.js` clicks once and tells what was seen
   to come of it: in the inventory, in the blocks around, and on the ground. `skills/trade.js` clicks a row of a trader's list
   (`clickOffer`) and takes one result at a time, so that it makes no trade more than asked.
-=======
 - `travel` watches the air in every state under water. It keeps the way it swam in by, and when the air left is only just
   enough for the way to air, it drops everything and swims there. Only when the way it came by gets long does it search for a
   shorter one (`AirSearch` in `skills/air.js`), a few milliseconds in a state and no further than the air reaches. A search
@@ -252,7 +250,6 @@ OutsideAgents ─────┘                  src/body/skills/              
   the air it works out where it comes down with the keys it holds, and steers back to the way when that is beside it.
 - Onto a ladder from above it sneaks to the edge, taps forward once from a standstill, brakes, and goes on once it hangs
   there still.
->>>>>>> GS-Rionnag/players
 - `skills/ground.js` judges a straight walk by the blocks seen. Unseen is a problem of its own, never air.
 - `path/plan.js` plans a way over the blocks that were seen, with `Planning`, which the caller holds and gives a little
   time in every state until it has an answer. It knows no body: it gets the blocks through `get(x, y, z)` and gives moves,
