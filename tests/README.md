@@ -4,7 +4,7 @@ Five kinds, from quick to thorough. None needs a language model or an API key.
 
 | what | where | needs | run with |
 | --- | --- | --- | --- |
-| Unit tests | `unit/` | nothing | `npm test` |
+| Unit tests | `unit/` | nothing | `npm test`. A file that takes over 45 minutes is ended as hung: the longest takes up to 14 on a busy machine |
 | In-world tests | `agent/` | a Minecraft world with cheats | `npm run test:agent` |
 | Client test | `client/` | nothing, see below | `npm run test:client` |
 | Practice courses | `client/courses/` | nothing | `node tests/client/courses/run.js` |
