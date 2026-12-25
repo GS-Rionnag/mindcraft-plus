@@ -167,6 +167,21 @@ test('a leaf that the crosshair keeps landing on, beside the block, is taken awa
     });
 });
 
+test('a block that was hidden is tried again once others are gone', async () => {
+    await withBody({ blocks: { '0,64,3': 'oak_log', '2,64,3': 'oak_log' } }, async (body, runner) => {
+        const digging = body.digging.bind(body);
+        let asked = 0;
+        body.digging = at => at[0] === 0 && body.at([2, 64, 3]) === 'oak_log' && ++asked ? Promise.resolve({}) : digging(at);
+        const { status, message } = await collect(runner, 'wood', 2);
+        assert.equal(status, 'done', message);
+        assert.ok(asked);
+    });
+    await withBody({ blocks: { '0,64,3': 'oak_log' } }, async (body, runner) => {
+        body.digging = () => Promise.resolve({});
+        assert.match((await collect(runner, 'wood', 1)).message, /1 left alone because it is out of view/);
+    });
+});
+
 test('drops that came by themselves are not looked for again', async () => {
     const { message, body } = await collectIn(sim => oak(sim, 4, 6, 5), 'wood', 10);
     assert.match(message, /see no more wood.*5 oak_log arrived/);

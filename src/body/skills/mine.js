@@ -23,7 +23,13 @@ const key = (at) => at.join();
 /** How long an item falls. From overhead it takes longer than one that lies there needs to be picked up. */
 const fallMs = (height) => Math.sqrt(50 * Math.max(0, height)) * 50; // it gets faster by 0.04 blocks a tick in every tick
 
-class CannotDig extends Error {}
+class CannotDig extends Error {
+    /** @param {boolean} [passing] - it may be possible once other blocks are gone. */
+    constructor(message, passing = false) {
+        super(message);
+        this.passing = passing;
+    }
+}
 
 // ---- safety ----
 
@@ -98,7 +104,7 @@ async function dig(ctx, at, name, cleared = 0) {
             await dig(ctx, way, way_name, cleared + 1);
             return dig(ctx, at, name, cleared + 1);
         }
-        throw new CannotDig(way && !sameBlock(way, at) ? `${way_name} is in the way` : 'no part of it is in view and within reach');
+        throw new CannotDig(way && !sameBlock(way, at) ? `${way_name} is in the way` : 'no part of it is in view and within reach', true);
     }
     const seen = new Map((await body.blocksAt(around(at))).map(block => [key([block.x, block.y, block.z]), block]));
     ctx.check();
@@ -107,7 +113,7 @@ async function dig(ctx, at, name, cleared = 0) {
 
     let digging = await body.digging(at);
     ctx.check();
-    if (!digging.tools) throw new CannotDig('it is out of view');
+    if (!digging.tools) throw new CannotDig('it is out of view', true);
     const tool = bestTool(digging, (await body.inventory()).selected);
     if (tool.problem) throw new CannotDig(tool.problem);
     await selectSlot(ctx, tool.slot);
@@ -142,7 +148,7 @@ async function dig(ctx, at, name, cleared = 0) {
                 beside = { block, name: other };
                 break;
             }
-            if (++aims > 5) throw new CannotDig('something keeps getting in between');
+            if (++aims > 5) throw new CannotDig('something keeps getting in between', true);
             if (part.x !== undefined) await aim(ctx, part);
         }
     } finally {
@@ -177,6 +183,7 @@ class Collecting {
         this.known = new Map(); // where wanted blocks were seen: {at, name} by key
         this.gone = new Map(); // when one that was remembered turned out to be gone, by key
         this.skipped = new Map(); // key: why
+        this.hidden = new Map(); // of those, what may show once other blocks are gone: key: how many were broken then
         this.peeked = new Set(); // places looked at for more, by key
         this.broken = 0;
         this.open = []; // blocks broken whose drops were not fetched yet: {at, name, when}
@@ -351,6 +358,7 @@ class Collecting {
         for (const name of memory.names.filter(this.wanted)) this.remember(memory.nearest(name, state, RANGE));
         const found = this.best(state) ?? await this.view();
         if (found) return found;
+        if (this.again()) return this.best(state); // before turning all round for others
         const pitch = Math.max(0, Math.min(25, state.pitch));
         for (let i = 1; i < LOOKS_AROUND; i++) {
             await ctx.body.aimAlong(state.yaw + i * 360 / LOOKS_AROUND, pitch);
@@ -499,6 +507,16 @@ class Collecting {
         await this.gather();
     }
 
+    /** Lets go of what was skipped for being hidden, when more was dug since. @returns whether there is any. */
+    again() {
+        const ready = [...this.hidden].filter(([, broken]) => broken < this.broken);
+        for (const [at] of ready) {
+            this.hidden.delete(at);
+            this.skipped.delete(at);
+        }
+        return ready.length > 0;
+    }
+
     summary(num, type) {
         const got = Object.entries(this.gains).map(([name, count]) => `${count} ${name}`).join(', ');
         const why = this.lost.find(({ problem }) => problem)?.problem;
@@ -552,6 +570,7 @@ export async function collectBlocks(ctx, { type, num = 1 }) {
         } catch (error) {
             if (!(error instanceof CannotDig)) throw error;
             run.skipped.set(key(next.at), error.message);
+            if (error.passing) run.hidden.set(key(next.at), run.broken);
             if (run.skipped.size >= MAX_SKIPPED) why = 'You gave up after trying many.';
         }
     }
