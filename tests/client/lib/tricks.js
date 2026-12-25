@@ -53,6 +53,12 @@ export async function tricks(mode) {
     await sleep(250);
 }
 
+/** The hands for a race, or those of a person. */
+export async function race(on) {
+    ask(`!race(${on})`);
+    await sleep(250);
+}
+
 /** What happens in the game while something is done, a row for each tick. */
 export async function record(during) {
     await driver('record', { on: true });

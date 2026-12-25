@@ -13,14 +13,16 @@ import { bot, driver, endGame, focus, newWorld, removeWorld, server, startGame, 
 import { connectApp } from './lib/outside.js';
 import { game, temp } from './lib/places.js';
 import { startRelay } from './lib/relay.js';
-import { G, dig, putAt, record, tricks } from './lib/tricks.js';
+import { G, dig, putAt, race, record, tricks } from './lib/tricks.js';
 import { TUNNELS } from './lib/tunnels.js';
 import { goThere } from './topics/travel.js';
 
 const F5 = 294;
 const pictures = path.join(game, 'screenshots');
 const LIST = path.join(pictures, 'film.json');
-const SCENES = [['straight', 'eyes', 'Through its own eyes'], ['straight', 'behind', 'The same tunnel from behind'], ['bends', 'eyes', 'A low tunnel with two corners']];
+const SCENES = [['straight', 'eyes', 'Through its own eyes'], ['straight', 'behind', 'The same tunnel from behind'], ['bends', 'eyes', 'A low tunnel with two corners'],
+    ['straight', 'eyes', 'The race switch', ['person', 'race']]];
+const CAPTIONS = { off: 'BEFORE - trick off', on: 'AFTER - taps jump under the low roof', person: 'NORMAL - taps unevenly, like a person', race: 'RACE SWITCH ON - every tap exact' };
 
 async function shoot() {
     startRelay();
@@ -34,14 +36,15 @@ async function shoot() {
     const app = await connectApp();
     const takes = [];
     let view = 'eyes';
-    for (const [name, from, title] of SCENES) {
+    for (const [name, from, title, modes = ['off', 'on']] of SCENES) {
         if (from !== view) for (let i = 0; i < (from === 'behind' ? 1 : 2); i++) await tap(F5);
         view = from;
         const [x, y, z] = TUNNELS[name].to;
-        for (const mode of ['off', 'on']) {
+        for (const mode of modes) {
             const place = await dig(name);
             await putAt(place, name === 'bends' ? 1 : 0.5, 0.5);
-            await tricks(mode);
+            await tricks(mode === 'off' ? 'off' : 'on');
+            await race(mode === 'race');
             await sleep(takes.length ? 6000 : 11000); // until the chat has faded
             const file = `tunnel-${takes.length}-`;
             await driver('film', { name: file });
@@ -66,7 +69,7 @@ function cut(out) {
         const pair = takes.slice(i, i + 2);
         const longest = Math.max(...pair.map(take => take.ticks)) / 20 + 2;
         const inputs = pair.flatMap(({ file, skip }) => ['-framerate', '20', '-start_number', String(skip), '-i', path.join(pictures, `${file}%05d.png`)]);
-        const side = ({ mode, ticks }, n) => `[${n}]scale=800:-2,${text(mode === 'off' ? 'BEFORE - trick off' : 'AFTER - taps jump under the low roof', 'h-50', 24)},` +
+        const side = ({ mode, ticks }, n) => `[${n}]scale=800:-2,${text(CAPTIONS[mode], 'h-50', 24)},` +
             `${text(`there after ${(ticks / 20).toFixed(1)} s`, 'h-100', 24).replace('drawtext=', `drawtext=enable='gte(t,${(ticks / 20 + 0.5).toFixed(2)})':`)},trim=end=${(ticks / 20 + 0.6).toFixed(2)},tpad=stop_mode=clone:stop_duration=30[s${n}]`;
         const part = path.join(pictures, `part-${i}.mp4`);
         const made = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-threads', '3', ...inputs, '-filter_complex', `${side(pair[0], 0)};${side(pair[1], 1)};[s0][s1]hstack,${text(pair[0].title, 20, 28)}`,
