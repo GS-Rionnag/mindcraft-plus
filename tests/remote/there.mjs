@@ -5,8 +5,8 @@
 //   node there.mjs forget  the first line names a run whose results have arrived. It is deleted
 //   node there.mjs ready   the first line names a workspace on this machine. It gets its npm packages (agent.mjs)
 //
-// Everything stays in one folder, ~/mindcraft-tests. Nothing here listens on a port. Exit codes of its own: 75 no room, 124 took too
-// long, 130 remote.mjs is gone.
+// Everything stays in one folder, ~/mindcraft-tests. Nothing here listens on a port. Exit codes of its own: 75 no room, 76 it took more
+// than twice the memory it asked for, 124 took too long, 130 remote.mjs is gone.
 
 import { Buffer } from 'node:buffer';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
@@ -29,12 +29,15 @@ const SHARED_WHEN_IDLE = 4; // while less than half of the machine is busy: most
 const GAME_THREADS = 4; // the processors a game believes it has, or each would start a thread for all of them
 const FIRST_SLOT = 1000; // of the test games
 const LEAVE_MEMORY_GB = 8;
+const MOST_MEMORY = 2; // times what it asked for. A run that takes more ends
+const WALL_MEMORY = 3; // times, where the system itself stops one that grew faster than we look
 const STOP_MEMORY_GB = 5; // the youngest run ends when others have used up what was left
 const LEAVE_DISK_GB = 40;
 const SILENCE_S = 60; // without a word from remote.mjs, which speaks every 5 s
 const KEEP_RUN_MS = 6 * 3600 * 1000; // of results nobody took
 const KEEP_MODULES_MS = 4 * 24 * 3600 * 1000;
 const MAX_BACK_MB = 300;
+const SOME_STAYED = 3; // the exit code of take when not all could be brought, which remote.mjs knows
 
 const note = (text) => process.stderr.write(`there: ${text}\n`);
 const sleep = (ms) => new Promise(resolve => { setTimeout(resolve, ms); });
@@ -123,15 +126,17 @@ const PASS_AFTER_MS = 5000, TURN_MS = 10 * 60000;
  */
 function waitsBehind(me, other) {
     if (other.cores || other.rules !== RULES || !!other.game !== !!me.game || !goesFirst(other, me)) return false;
-    const waited = Date.now() - other.since;
     const larger = other.memory > me.memory || !!me.game && other.wants > me.wants;
-    return !larger || waited < PASS_AFTER_MS || Math.floor(waited / TURN_MS) % 2 === 1;
+    return !larger || Date.now() - other.since < PASS_AFTER_MS || holdsBack(other);
 }
+
+const holdsBack = (place) => Math.floor((Date.now() - place.since) / TURN_MS) % 2 === 1;
 
 // ---- how the games run ----
 
 const PACE = at('state', 'pace');
 const MOST_TICK_MS = 58, MOST_FRAME_MS = 36; // 95% of them come within this in a game that runs evenly. They should take 50 and 16.7
+const SIMULATIONS_SHARE = 0.5; // of the cores, while a game waits. Games come first, and with simulations on all of them ten games had uneven ticks
 const APART_MS = 10000; // from one start to the next, so that what the last one did to the others can be seen
 const MOST_STARTING = 3; // a start takes three cores for half a minute
 
@@ -139,10 +144,12 @@ const MOST_STARTING = 3; // a start takes three cores for half a minute
 // games whose code is too old to write down how they run
 const MOST_STALLED = 10; // percent, in the last ten seconds
 
-const GROUPS = `/sys/fs/cgroup/user.slice/user-${process.getuid()}.slice/user@${process.getuid()}.service/mindcrafttests.slice`;
-const unitOf = (id) => `mindcrafttests-run-${id}`;
+// The groups are the user's, and a copy of this script tried out in another home folder must not take the runs of this one for its own
+const NAME = `mindcrafttests${os.homedir() === os.userInfo().homedir ? '' : createHash('sha256').update(HOME).digest('hex').slice(0, 6)}`;
+const GROUPS = `/sys/fs/cgroup/user.slice/user-${process.getuid()}.slice/user@${process.getuid()}.service/${NAME}.slice`;
+const unitOf = (id) => `${NAME}-run-${id}`;
 /** The folder the system keeps for the group of a run, or null. */
-const groupOf = (id) => ['games', 'other'].map(kind => `${GROUPS}/mindcrafttests-${kind}.slice/${unitOf(id)}.scope`).find(folder => existsSync(folder)) ?? null;
+const groupOf = (id) => ['games', 'other'].map(kind => `${GROUPS}/${NAME}-${kind}.slice/${unitOf(id)}.scope`).find(folder => existsSync(folder)) ?? null;
 
 /** What a run takes, in GB, without what the system only keeps for it because there is room. */
 function memoryOf(id) {
@@ -154,7 +161,7 @@ function memoryOf(id) {
 }
 
 function stalled() {
-    const slice = `${GROUPS}/mindcrafttests-games.slice`;
+    const slice = `${GROUPS}/${NAME}-games.slice`;
     const all = [];
     for (const name of existsSync(slice) ? readdirSync(slice).filter(name => name.endsWith('.scope')) : []) {
         try {
@@ -195,19 +202,19 @@ function gamesLag(others) {
 // Each ssh connection is a group of its own to the processor, and nice counts only within a group. So the runs are put into two groups of
 // ours: games, and the rest with a tenth of their weight. With only what the games leave, a build stood still for minutes. Together they have half the weight of what the owner starts by hand.
 // It is all gone after a restart of the machine, and nothing is installed for it
-const SLICES = { 'mindcrafttests.slice': '50', 'mindcrafttests-games.slice': '1000', 'mindcrafttests-other.slice': '100' };
+const SLICES = { [`${NAME}.slice`]: '50', [`${NAME}-games.slice`]: '1000', [`${NAME}-other.slice`]: '100' };
 
 /** What goes before a command so that it runs in its group. Nothing where that does not work. */
-function group(game, id) {
+function group(game, id, memory) {
     const env = { ...process.env, XDG_RUNTIME_DIR: `/run/user/${process.getuid()}` };
-    const slice = `mindcrafttests-${game ? 'games' : 'other'}.slice`;
+    const slice = `${NAME}-${game ? 'games' : 'other'}.slice`;
     const scope = ['systemd-run', '--user', '--scope', '--quiet', '--collect', `--slice=${slice}`];
     if (spawnSync(scope[0], [...scope.slice(1), 'true'], { env }).status !== 0) {
         note('there are no groups for the processor here, so games and simulations get the same share');
         return [];
     }
     for (const [name, weight] of Object.entries(SLICES)) spawnSync('systemctl', ['--user', 'set-property', '--runtime', name, `CPUWeight=${weight}`], { env });
-    return ['env', `XDG_RUNTIME_DIR=${env.XDG_RUNTIME_DIR}`, ...scope, `--unit=${unitOf(id)}`, 'env', '-u', 'XDG_RUNTIME_DIR'];
+    return ['env', `XDG_RUNTIME_DIR=${env.XDG_RUNTIME_DIR}`, ...scope, `--unit=${unitOf(id)}`, `--property=MemoryMax=${Math.round(memory * WALL_MEMORY * 1024)}M`, '--property=MemorySwapMax=0', 'env', '-u', 'XDG_RUNTIME_DIR'];
 }
 
 /** Waits until there is room, and returns the cores this run may use. */
@@ -226,14 +233,18 @@ async function takePlace(spec) {
             const others = places().filter(place => place.id !== me.id);
             const before = others.filter(place => waitsBehind(me, place));
             if (before.length) return `${before.length} before this one`;
+            // or the simulations took what the smaller games leave free for a run with several
+            if (!me.game && others.some(place => place.game && place.games > 1 && !place.cores && place.rules === RULES && holdsBack(place))) return 'a run with several games waits for room';
             const shared = os.loadavg()[0] < all.flat().length / 2 ? SHARED_WHEN_IDLE : SHARED;
             // games have no cores of their own: they run on all of them and go before everything else (see SLICES), so another can start
             // while those that play keep even ticks. The other commands share cores, since most ask for more than they use
             const uneven = me.game && gamesLag(others);
             if (uneven) return uneven;
             const taken = (i) => others.reduce((sum, place) => sum + (place.cores?.includes(i) ? 1 : 0), 0);
-            const free = me.game ? [] : all.map((_, i) => ({ i, taken: taken(i) })).filter(core => core.taken < shared).sort((a, b) => a.taken - b.taken || a.i - b.i);
-            if (!me.game && !free.length) return 'all cores are busy';
+            // games wait for the machine to run evenly, and those that wait for the longest would see every core taken by simulations first
+            const most = others.some(place => place.game && !place.cores) ? Math.ceil(all.length * SIMULATIONS_SHARE) : all.length;
+            const free = me.game ? [] : all.slice(0, most).map((_, i) => ({ i, taken: taken(i) })).filter(core => core.taken < shared).sort((a, b) => a.taken - b.taken || a.i - b.i);
+            if (!me.game && !free.length) return most < all.length ? 'games wait, and leave the others only half of the cores' : 'all cores are busy';
             // those that have just begun do not use all of theirs yet
             const coming = others.filter(place => place.cores && Date.now() - place.started < 60000).reduce((sum, place) => sum + place.memory, 0);
             if (memoryFree() - coming < LEAVE_MEMORY_GB + me.memory) return `only ${memoryFree().toFixed(0)} GB of memory are free`;
@@ -288,19 +299,27 @@ async function modules(dir) {
         }
         if (existsSync(done)) break;
         note('installing the npm packages of this package.json, once');
-        rmSync(path.join(home, 'node_modules'), { recursive: true, force: true });
-        mkdirSync(path.join(home, 'patches'), { recursive: true });
-        for (const file of files) writeFileSync(path.join(home, file), readFileSync(path.join(dir, file)));
+        // in a folder of its own: an npm that outlived its run would write into the copy all others use
+        for (const name of readdirSync(home)) if (name === 'node_modules' || name.startsWith('new-') && !alive(Number(name.slice(4)))) rmSync(path.join(home, name), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+        const fresh = path.join(home, `new-${process.pid}`);
+        mkdirSync(path.join(fresh, 'patches'), { recursive: true });
+        for (const file of files) writeFileSync(path.join(fresh, file), readFileSync(path.join(dir, file)));
         // not all at once: remote.mjs has to be heard meanwhile
-        const npm = spawn('nice', ['-n', '10', 'npm', 'install', '--no-audit', '--no-fund'], { cwd: home, stdio: ['ignore', 'pipe', 'pipe'], env: surroundings(home) });
+        const npm = spawn('nice', ['-n', '10', 'npm', 'install', '--no-audit', '--no-fund'], { cwd: fresh, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: surroundings(fresh) });
+        const endNpm = () => { try { process.kill(-npm.pid, 'SIGKILL'); } catch { /* it has ended */ } };
+        process.on('exit', endNpm);
         let said = '';
         for (const stream of [npm.stdout, npm.stderr]) stream.on('data', data => { said += data; });
-        const failed = await new Promise(resolve => { npm.on('close', resolve); });
+        const failed = await new Promise(resolve => { npm.on('close', (code, signal) => resolve(code || signal)); });
+        process.off('exit', endNpm);
         if (failed) {
+            rmSync(fresh, { recursive: true, force: true });
             rmSync(claim, { force: true });
             throw new Error(`npm install failed:\n${said.slice(-3000)}`);
         }
+        renameSync(path.join(fresh, 'node_modules'), path.join(home, 'node_modules'));
         writeFileSync(done, '');
+        rmSync(fresh, { recursive: true, force: true });
     }
     utimesSync(done, new Date(), new Date());
     return path.join(home, 'node_modules');
@@ -358,9 +377,9 @@ function cleanUp() {
     const running = new Set(places().map(place => place.id));
     // groups whose run is gone, whoever took its place away
     for (const kind of ['games', 'other']) {
-        const folder = `${GROUPS}/mindcrafttests-${kind}.slice`;
+        const folder = `${GROUPS}/${NAME}-${kind}.slice`;
         for (const name of existsSync(folder) ? readdirSync(folder) : []) {
-            const id = name.match(/^mindcrafttests-run-(.+)\.scope$/)?.[1];
+            const id = name.startsWith(unitOf('')) && name.endsWith('.scope') ? name.slice(unitOf('').length, -'.scope'.length) : null;
             if (id && !running.has(id)) killRun(id);
         }
     }
@@ -452,6 +471,9 @@ async function run(spec, lines) {
         if (Date.now() - heard > SILENCE_S * 1000) end('nothing heard from the other side, so this run ends', 130);
         if (!child) return;
         if (Date.now() - began > spec.minutes * 60000) end(`it took longer than ${spec.minutes} minutes (--minutes)`, 124);
+        // others were let in, or kept waiting, by what each asked for: one that held 23 GB instead of 4 kept 65 waiting
+        const holds = memoryOf(spec.id);
+        if (holds > spec.memory * MOST_MEMORY) end(`it holds ${holds.toFixed(1)} GB of memory and asked for ${spec.memory}, so it ends. If it needs that much, say so with --memory`, 76);
         if (memoryFree() < STOP_MEMORY_GB) {
             // the one that took most beyond what it asked for, or else the youngest
             const running = places().filter(place => place.cores).map(place => ({ ...place, over: memoryOf(place.id) - place.memory }));
@@ -476,20 +498,24 @@ async function run(spec, lines) {
     note(`running on ${cpus.length} threads of ${os.hostname()}`);
     const pace = path.join(PACE, spec.id);
     if (spec.games) mkdirSync(pace, { recursive: true });
-    const before = [...group(!!spec.games, spec.id), 'nice', '-n', '10', 'taskset', '-c', cpus.join(',')];
+    const before = [...group(!!spec.games, spec.id, spec.memory), 'nice', '-n', '10', 'taskset', '-c', cpus.join(',')];
     child = spawn(before[0], [...before.slice(1), ...spec.command], { cwd: path.join(dir, spec.folder), detached: true, stdio: ['ignore', 'inherit', 'inherit'],
         env: surroundings(temp, { ...spec.env, ...(spec.games ? { CLIENT_TEST_SLOT: String(slot), MINDCRAFT_TESTS_PACE: pace, JAVA_TOOL_OPTIONS: `-XX:ActiveProcessorCount=${GAME_THREADS}` } : {}), MINDCRAFT_TESTS_RUN: spec.id }) });
     const code = await new Promise(resolve => {
         child.on('error', error => { note(error.message); resolve(127); });
         child.on('exit', (code, signal) => resolve(code ?? 128 + (os.constants.signals[signal] ?? 0)));
     });
+    if (code === 137 && !over) note(`something was killed. If it grew very fast, it may have gone over ${spec.memory * WALL_MEMORY} GB, ${WALL_MEMORY} times what it asked for with --memory`);
     killRun(spec.id, child.pid); // what it left running
     rmSync(pace, { recursive: true, force: true });
     clearInterval(watch);
     const { found, changed } = results(dir, began);
     rmSync(temp, { recursive: true, force: true });
     writeFileSync(path.join(runDir(spec.id), 'results'), found.join('\0'));
-    if (changed.length) note(`the run changed files that belong to the code; they stay here: ${changed.slice(0, 10).join(', ')}`);
+    if (changed.length) {
+        writeFileSync(path.join(runDir(spec.id), 'changed'), changed.join('\0'));
+        note(`the run changed files that belong to the code; they stay here: ${changed.slice(0, 10).join(', ')}`);
+    }
     note(`exit code ${over?.code ?? code} after ${((Date.now() - began) / 1000).toFixed(0)} s, ${found.length} files to bring back`);
     process.exit(over?.code ?? code);
 }
@@ -502,6 +528,7 @@ async function take(id) {
     let mb = 0;
     const fits = names.map(name => ({ name, size: statSync(path.join(dir, name)).size })).sort((a, b) => a.size - b.size)
         .filter(({ size }) => (mb += size / 2 ** 20) <= MAX_BACK_MB).map(({ name }) => name);
+    const stay = fits.length < names.length || existsSync(path.join(runDir(id), 'changed'));
     if (fits.length < names.length) note(`${names.length - fits.length} of the largest files were left behind: more than ${MAX_BACK_MB} MB`);
     if (fits.length) {
         writeFileSync(list, fits.join('\0'));
@@ -509,6 +536,7 @@ async function take(id) {
         const code = await new Promise(resolve => { tar.on('close', resolve); });
         if (code) process.exit(70);
     }
+    if (stay) process.exit(SOME_STAYED);
 }
 
 // ---- what was asked ----
