@@ -18,7 +18,8 @@ export class SimMiner extends SimBody {
         this.placed = []; // 'x,y,z,name'
         this.lying = [];
         this.broken = [];
-        this.hold_state = { down: false, under: null, crack: 0, pause: 0 };
+        this.hold_state = { down: false, under: null, crack: 0, digging: false, pause: 0 };
+        this.destroying = false; // else the game keeps the crack when the button comes up
         this.delay = 0;
         this.presses = 0; // of attack
         this.pauses = []; // ticks from a block that broke to the first crack in the next
@@ -67,52 +68,61 @@ export class SimMiner extends SimBody {
         const may = block && (!this.only || this.only.some(at => at.join() === block.join()));
         if (hold.under && !this.world.kind(...hold.under.split(',').map(Number)).boxes.length) {
             if (hold.crack >= 0.75) hold.pause = 5;
-            hold.under = null;
+            Object.assign(hold, { under: null, digging: false });
         }
-        if (!hold.down && !may) return false;
+        if (!hold.down) hold.pause = 0;
+        if (!hold.down && !may) return this._comesUp();
+        if (!block) hold.digging = false;
         if (!block || hold.pause > 0) {
             if (block) hold.pause--;
-            hold.under = null;
             return true;
         }
-        const after = hold.under === block.join() ? hold.crack + speed : speed >= 1 ? 1 : 0;
+        const after = hold.down && hold.under === block.join() ? hold.crack + speed : speed >= 1 ? 1 : 0;
         if (!may && (speed >= 0.5 || after >= 0.5)) {
-            hold.under = null;
-            return false;
+            return this._comesUp();
         }
-        Object.assign(hold, { under: block.join(), crack: after < 1 || speed < 1 ? after : 0 });
+        if (speed < 1) Object.assign(hold, { under: block.join(), crack: after, digging: true });
         return true;
+    }
+
+    _comesUp() {
+        const { hold_state: hold } = this;
+        Object.assign(hold, { crack: hold.digging ? 0 : hold.crack, digging: false, pause: 0 });
+        return false;
     }
 
     /** Digs what the crosshair is on, as the game: it waits 5 ticks after each block, but only while the button is held on one. */
     _dig() {
         const block = this.has_control && this.keys.includes('attack') ? this.state.target?.block : undefined;
-        if (!this.has_control || !this.keys.includes('attack')) Object.assign(this.hold_state, { down: false, under: null, pause: 0 });
+        if (!this.has_control || !this.keys.includes('attack')) this.hold_state.down = this._comesUp();
         const name = this.state.target?.name;
         const speed = block ? 1 / this._ticks(name) : 0;
         const down = this.has_control && this.keys.includes('attack') && this._holds(block, speed);
-        if (down && !this.hold_state.down) this.presses++;
+        const pressed = down && !this.hold_state.down;
+        if (pressed) this.presses++;
         this.hold_state.down = down;
         if (!down || !block) {
-            this.cracked = null;
+            if (this.destroying) this.progress = 0;
+            this.destroying = false;
             return;
         }
         if (this.delay > 0) {
             this.delay--;
             return;
         }
-        if (this.cracked !== block.join()) {
-            this.cracked = block.join();
-            this.progress = 0;
-            if (speed < 1) return;
+        const begins = pressed && !this.destroying || this.cracked !== block.join();
+        if (begins && speed < 1) {
+            Object.assign(this, { cracked: block.join(), progress: 0, destroying: true });
+            return;
         }
-        this.progress += speed;
-        if (this.progress > 0 && this.broke_at) {
+        const at_once = begins; // which leaves the crack in the other block as it is
+        if (!at_once) this.progress += speed;
+        if ((at_once || this.progress > 0) && this.broke_at) {
             this.pauses.push(this.trace.length - this.broke_at);
             this.broke_at = null;
         }
-        if (this.progress < 0.9999) return;
-        this.cracked = null;
+        if (!at_once && this.progress < 0.9999) return;
+        if (!at_once) Object.assign(this, { cracked: null, destroying: false });
         this.delay = speed < 1 ? 5 : 0;
         this.broke_at = this.trace.length;
         this.broken.push([...block, name].join());

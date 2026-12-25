@@ -53,6 +53,15 @@ class AttackHoldTest {
     }
 
     @Test
+    void aBlockKeepsItsCrackWhileAnotherBreaksAtOnce() {
+        assertTrue(tick("ore grass 1", 1, false));
+        assertTrue(tick("stone 1", 0.4, false));
+        assertTrue(tick("stone 1", 0.4, false));
+        assertTrue(tick("ore grass 2", 1, false));
+        assertFalse(tick("stone 1", 0.4, false), "the game goes on at 0.4");
+    }
+
+    @Test
     void whatBreaksAtOnceIsNeverHit() {
         breaks("ore 1");
         assertTrue(tick("stone 1", 0.1, true));

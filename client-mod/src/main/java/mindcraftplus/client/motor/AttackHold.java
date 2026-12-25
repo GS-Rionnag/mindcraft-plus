@@ -16,11 +16,12 @@ public final class AttackHold<B> {
     /** What has to be gone of a block by this count for the game to have broken it, and not somebody else. */
     private static final double BROKE = 0.75;
 
-    private B under; // what was hit in the last tick
+    private B under; // the block that got a crack last. What breaks at once does not take its place, in the game neither
     private double crack; // how much of it is gone, 1 when all
+    private boolean digging; // else the game keeps the crack when the button comes up
     private int pause;
 
-    /** The block that was hit in the last tick, or null. */
+    /** The block that got a crack last, or null. */
     public B under() {
         return under;
     }
@@ -31,7 +32,7 @@ public final class AttackHold<B> {
      * @param target the block the crosshair will be on, or null for none
      * @param mayBreak whether that one is to go
      * @param speed how much of it is gone in one tick. 1 or more when it breaks at once
-     * @param gone whether the one that was hit in the last tick is not there any more
+     * @param gone whether the one that got a crack last is not there any more
      * @param creative whether the game waits after a block that broke at once, too
      * @param creature whether a creature is under the crosshair
      */
@@ -39,31 +40,47 @@ public final class AttackHold<B> {
         if (gone) {
             if (under != null && crack >= BROKE) pause = PAUSE;
             under = null;
+            digging = false;
         }
+        if (!down) pause = 0;
         if (!down && (target == null || !mayBreak || creature)) {
-            under = null;
+            comesUp();
             return false;
         }
         // over air the game does not count its wait on, and the block it was on keeps its crack
-        if (target == null) return true;
+        if (target == null) {
+            digging = false;
+            return true;
+        }
         if (pause > 0) {
             pause--;
-            under = null;
             return true;
         }
         // the first tick on a block only breaks what breaks at once
-        double after = target.equals(under) ? crack + speed : speed >= 1 ? 1 : 0;
+        double after = down && target.equals(under) ? crack + speed : speed >= 1 ? 1 : 0;
         if (!mayBreak && (creative || speed >= MOST || after >= MOST)) {
-            under = null;
+            comesUp();
             return false;
         }
+        // after one that broke at once the game does not wait, and has not forgotten the one before
+        if (speed >= 1 && !creative) return true;
         under = target;
-        crack = after < 1 || speed < 1 || creative ? after : 0; // after one that broke at once the game does not wait
+        crack = after;
+        digging = true;
         return true;
     }
 
+    /** The button is up in the next tick. A new press does not wait. */
+    public void comesUp() {
+        if (digging) crack = 0;
+        digging = false;
+        pause = 0;
+    }
+
+    /** With another item in hand every crack begins anew. */
     public void clear() {
         under = null;
+        digging = false;
         pause = 0;
     }
 }
