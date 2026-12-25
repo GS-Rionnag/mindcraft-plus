@@ -81,7 +81,7 @@ public final class Motor {
         on = null;
         aim = null;
         aimed = false;
-        attack.clear();
+        attack.comesUp();
         rest();
     }
 
@@ -121,7 +121,7 @@ public final class Motor {
         Minecraft minecraft = Minecraft.getInstance();
         BlockPos target = Hands.targetBlock(minecraft);
         if (!buttons_up && wanted.contains(Key.USE) && (on == null || on.contains(target))) now.add(Key.USE);
-        if (buttons_up || !wanted.contains(Key.ATTACK)) attack.clear();
+        if (buttons_up || !wanted.contains(Key.ATTACK)) attack.comesUp();
         else if (on == null || mayAttack(minecraft, target)) now.add(Key.ATTACK);
         changing = false;
         matchKeys(now);
