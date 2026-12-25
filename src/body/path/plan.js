@@ -347,7 +347,9 @@ class Search {
             this.guess = { heap: [], done: new Set(), count: 0 };
             for (const edge of this.edges.values()) {
                 const [x, y, z] = edge.at;
-                const at = this.cell(x, y + 1, z)?.free ? [x, y + 1, z] : edge.at; // unseen ground is most likely ground
+                // unseen ground is most likely ground. Under a ladder is more of the ladder, and the block over it leads nowhere new
+                const over = this.cell(x, y + 1, z);
+                const at = over?.free && !over.climb ? [x, y + 1, z] : edge.at;
                 this.push(edge.cost + this.left(...at) * UNSEEN, { at, g: edge.cost, edge }, this.guess.heap);
             }
             return false;
