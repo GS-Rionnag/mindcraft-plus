@@ -51,6 +51,7 @@ export function notByFoot({ in_water, climbing, food }) {
 
 /**
  * @param {function(): {x, y, z, radius}} goal - asked again and again, since what is walked to can move
+ * body.calm.how can hold other settings and another view for the planner, for the lab to compare.
  * @returns {Promise<{there: boolean, why?: string, stuck?: boolean, thinking?: Object}>} thinking: how long the ticks took it
  */
 export async function calmWalk(ctx, goal) {
@@ -75,7 +76,7 @@ export async function calmWalk(ctx, goal) {
     memory.on('learned', seen);
     const result = { there: false };
     try {
-        worker.postMessage({ what: 'begin', id, box: box(), start: { ...state }, goal: to, seed: Math.floor(Math.random() * 2 ** 31) });
+        worker.postMessage({ what: 'begin', id, box: box(), start: { ...state }, goal: to, how: body.calm?.how, seed: Math.floor(Math.random() * 2 ** 31) });
         const { world, dimension, health } = state;
         for (let nearest = Infinity, since = 0; ; since++) {
             result.why = failed ? failed.message : state.world !== world || state.dimension !== dimension ? 'in another world' : notByFoot(state);

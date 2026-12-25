@@ -19,7 +19,7 @@ async function going(world, goal, go, { check = () => {}, ...start } = {}) {
     const walks = [];
     body.on('calm', walk => walks.push(walk));
     await body.takeControl();
-    const ctx = { body, check, nextState: async () => { check(body); return body.nextState(); } };
+    const ctx = { body, check, nextState: () => Promise.resolve().then(() => check(body)).then(() => body.nextState()) };
     try {
         return { result: await go(ctx, () => ({ radius: 0.6, ...goal })), body, walks };
     } finally {
@@ -46,7 +46,7 @@ test('at water the walker takes over, and gives back on the other side', async (
     world.fill(-20, 61, 8, 20, 63, 11, 'water');
     const { result, body, walks } = await going(world, { x: 0.5, y: 64, z: 30.5 }, travel);
     assert.equal(result.reason, null);
-    assert.ok(Math.hypot(body.state.x - 0.5, body.state.z - 34.5) < 1);
+    assert.ok(Math.hypot(body.state.x - 0.5, body.state.z - 30.5) < 1);
     assert.ok(walks.length >= 2 && walks.at(-1).there, JSON.stringify(walks));
 });
 

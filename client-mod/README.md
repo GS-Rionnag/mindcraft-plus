@@ -31,6 +31,7 @@ to it, and says so in its window.
 ## 3. Start mindcraft
 
 1. In `settings.js` in the main folder, set `"body": "client"` and one profile. `host`, `port` and `auth` are not used.
+   `"client_walk": "calm"` tries another way to walk over dry ground, which is still being worked on.
 2. Run `npm install` once, then `node main.js`.
 3. Start the instance and join a world, in either order. When they have found each other a label appears at the top left.
 

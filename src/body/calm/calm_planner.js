@@ -5,7 +5,7 @@ import { kindOf } from './kinds.js';
 import { LIMITS, PERSON } from './limits.js';
 import { normal, random } from './luck.js';
 import { AIR, FULL, KEYS, UNKNOWN, touched } from './physics.js';
-import { PLAN, Planner, arrival } from './planner.js';
+import { PLAN, Planner, arrival, newPlayer } from './planner.js';
 
 /**
  * What the calm planner goes by. A movement costs ticks, so that hands and view do nothing for nothing. Tuned on the lab's
@@ -34,6 +34,7 @@ export const EASY = {
     pitch: 6, // degrees down that it looks when nothing asks for more
     eyes_from: 0, // degrees down between which the eyes rest while it walks, as the owner wants to see it
     eyes_to: 10,
+    stops: true, // whether a plan has to end where it can stop
     first: 8, // ticks it looks before it goes, from the first thing it sees
     eyes: 0.05, // ticks for a degree by which the view, at the end of a plan, misses something near that it has to see
 };
@@ -44,6 +45,7 @@ const STILL = 3; // degrees by which the head may be off before it moves
 const HURT = 40, BAD = 200; // ticks for half a heart, and for what is no place for feet
 const LEVEL = 1.05; // blocks down that one can jump up again
 const DEEP = 3; // blocks one may drop
+const HALT = 10; // ticks in which one comes to rest
 const SNEAKLESS = 127 & ~KEYS.sneak; // ducked, it got into gaps too low to stand in, where the way knows no floor, and stayed there
 const ASIDE = KEYS.left | KEYS.right;
 const STEP = LIMITS.degrees_per_step;
@@ -61,6 +63,7 @@ export class CalmPlanner extends Planner {
         this._aimFor(goal);
         this.blocks = blocks;
         this.before = {};
+        this.halt = newPlayer(this.course);
         this.waits = blocks.cells.includes(UNKNOWN); // it looks before it goes. Once in the air over ground it had not seen, every plan looks deadly
         this.nod = new Wrist(start.pitch ?? 0, options.view);
         this.heights = []; // degrees down that it saw itself looking
@@ -93,7 +96,7 @@ export class CalmPlanner extends Planner {
     move(blocks, goal, by = { x: 0, y: 0, z: 0 }) {
         const { x, y, z } = by, shift = (at) => { at.x -= x; at.y -= y; at.z -= z; };
         for (const at of new Set([this.known, this.now, this.course.start, ...this.seen.slice(-this.delay - 2)])) shift(at);
-        for (const player of [this.known, this.now, this.trial]) player.blocks = blocks;
+        for (const player of [this.known, this.now, this.trial, this.halt]) player.blocks = blocks;
         if (this.level !== undefined) this.level -= y;
         this.course.blocks = this.blocks = blocks;
         this._aimFor(goal);
@@ -234,6 +237,23 @@ export class CalmPlanner extends Planner {
         return top;
     }
 
+    /**
+     * The same if it lets go of the keys here, on the ground. Every plan has to end where that is safe: then there is always
+     * something safe to do in the next tick. Plans that ended a step before an edge went over it by their speed alone.
+     */
+    _stop(from) {
+        const { halt } = this;
+        Object.assign(halt, from);
+        for (let t = 0; t < HALT; t++) {
+            touched.unknown = touched.bad = false;
+            halt.tick(t < this.later ? halt.keys : 0); // the fingers are as late as ever
+            if (touched.bad) return BAD / HURT;
+            if (!halt.on_ground || touched.unknown && !this._held(halt)) return this._fall(halt);
+            if (Math.abs(halt.vx) + Math.abs(halt.vz) < 0.01) break;
+        }
+        return 0;
+    }
+
     /** Ticks for coming down from a height onto this place: the same as the way reckons for it, so that neither talks the other into it. */
     _down(from, fallen, at) {
         const { way, settings } = this, down = Math.max(from - at.y, fallen > DEEP ? fallen : 0);
@@ -265,6 +285,8 @@ export class CalmPlanner extends Planner {
             before.vz = trial.vz;
             before.vy = trial.vy;
             before.yaw = trial.yaw;
+            before.on_ground = trial.on_ground;
+            before.keys = trial.keys;
             const steps = wrist.tick(plan.yaw[t]), keys = told[t] = fingers.tick(plan.keys[t]);
             const turn = (mouse ? mouse.tick(steps) : this.mouse ? steps_before : steps) * STEP;
             steps_before = steps;
@@ -295,7 +317,7 @@ export class CalmPlanner extends Planner {
             // beside it, what was not seen is a wall. But nobody knows whether it holds a foot, or stops a head: a plan that
             // needs that ends before it
             if (touched.unknown && (trial.hit_ceiling || trial.on_ground && !this._held(trial))) {
-                return toil + this._blind(before) + t + settings.unseen + judged(this.table, way, before, settings.pace) + HURT * (trial.damage - hurt + this._fall(before));
+                return toil + this._blind(before) + t + settings.unseen + judged(this.table, way, before, settings.pace) + HURT * (trial.damage - hurt + (settings.stops && before.on_ground ? this._stop(before) : this._fall(before)));
             }
             if (trial.on_ground) {
                 if (stood - trial.y > LEVEL) toil += this._down(stood, before.fallen + before.y - trial.y, trial);
@@ -304,7 +326,7 @@ export class CalmPlanner extends Planner {
             const part = trial.x > goal.x1 - 1 && trial.x < goal.x2 + 1 && trial.z > goal.z1 - 1 && trial.z < goal.z2 + 1 ? arrival(goal, before.x, before.z, trial) : -1;
             if (part >= 0 && Math.abs(trial.y - this.up) < 1.3) return toil + t + part + HURT * (trial.damage - hurt);
         }
-        const fall = trial.on_ground ? 0 : this._fall(trial);
+        const fall = !trial.on_ground ? this._fall(trial) : settings.stops && this.any_hole && this._nearHole(trial.x, trial.z) ? this._stop(trial) : 0;
         if (!trial.on_ground && this.landing) toil += this._down(stood, trial.fallen + trial.y - this.landing.y, this.landing);
         return toil + this._blind(trial) + settings.ahead + judged(this.table, way, trial, settings.pace) + HURT * (trial.damage - hurt + fall);
     }

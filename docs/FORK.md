@@ -85,7 +85,7 @@ whoever resolves the next sync knows what to keep.
   - `src/agent/commands/index.js`: `replaceCommands`, and `exampleBlock` so that the docs never show a missing command.
   - `src/agent/mindserver_proxy.js`: uses the agent's own `getFullState` if it has one.
   - `src/mindcraft/mindcraft.js`: no server lookup with `client`.
-  - `settings.js` and `settings_spec.json`: the `body` setting. `package.json`: `ws`, `test:client`, and the
+  - `settings.js` and `settings_spec.json`: the `body` and `client_walk` settings. `package.json`: `ws`, `test:client`, and the
     MCP SDK (`@modelcontextprotocol/server`, and `client` for tests).
   - `src/models/claude_code.js`: keeps what is wrong, for the owner, in `problem`, and knows an expired sign-in.
   - `eslint.config.js`: leaves out `client-mod/`, and the copies of the code in `tests/client/courses/candidates/`.

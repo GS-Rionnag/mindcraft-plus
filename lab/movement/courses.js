@@ -169,10 +169,20 @@ export const TURNED_HELD_OUT = {
 /** Corridors to learn the rhythm in for ceilings the first rule had never met, and to try it: 4 and 5 high, and one between. */
 export const CEILINGS = { high_4: { kind: 'corridor', ceiling: 4 }, high_5: { kind: 'corridor', ceiling: 5 } };
 export const CEILINGS_HELD_OUT = { high_4_long: { kind: 'corridor', ceiling: 4, length: 60, width: 2 }, high_5_askew: { kind: 'corridor', ceiling: 5, length: 35, width: 5, start_x: 0.8, yaw: -25 }, high_6: { kind: 'corridor', ceiling: 6, length: 45 } };
+/** Gaps only, for how often a plan is tried with slips near a hole (gaps.js). To practise on, and kept apart. */
+export const GAPS = { gaps: COURSES.gaps, gaps_b: COURSES.gaps_b, gaps_c: { kind: 'gaps', sizes: [3, 1, 3], run: 5, width: 2 }, gaps_d: { kind: 'gaps', sizes: [2, 2, 2, 2], run: 4, width: 3 } };
+export const GAPS_HELD_OUT = {
+    gaps_3: { kind: 'gaps', sizes: [3, 3, 2], run: 7, width: 2 },
+    gaps_4: { kind: 'gaps', sizes: [1, 3, 2, 3], run: 5, width: 3 },
+    gaps_5: { kind: 'gaps', sizes: [2, 3, 3, 2], run: 9, width: 1 },
+    gaps_6: { kind: 'gaps', sizes: [3, 2, 3], run: 6, width: 3, yaw: 25 },
+    gaps_7: { kind: 'gaps', sizes: [2, 1, 2, 1, 3], run: 4, width: 2 },
+    gaps_8: { kind: 'gaps', sizes: [3, 3, 3, 3], run: 11, width: 3 },
+};
 const JUDGE = { judge: { kind: 'open', distance: 14, angle: 0 } };
 
 export function build(name) {
-    const settings = { ...JUDGE, ...CEILINGS, ...CEILINGS_HELD_OUT, ...TURNED, ...TURNED_HELD_OUT, ...CORNERS, ...CORNERS_HELD_OUT, ...COURSES, ...HELD_OUT }[name];
+    const settings = { ...JUDGE, ...GAPS, ...GAPS_HELD_OUT, ...CEILINGS, ...CEILINGS_HELD_OUT, ...TURNED, ...TURNED_HELD_OUT, ...CORNERS, ...CORNERS_HELD_OUT, ...COURSES, ...HELD_OUT }[name];
     const { start, ...course } = KINDS[settings.kind](settings);
     return { name, kind: settings.kind, settings, ...course, start: { y: FLOOR, ...start } };
 }

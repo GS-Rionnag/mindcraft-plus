@@ -1,7 +1,8 @@
 # Movement lab
 
 An experiment: can a learner that knows only the keys, the mouse and "arrive sooner without getting hurt" find faster ways to
-move? Nothing the bot uses imports this folder.
+move? Nothing the bot uses imports this folder. What came of it for the bot is in `src/body/calm/`, off unless the setting
+`client_walk` is `calm`; the lab imports it from there.
 
 | File | What it is |
 | --- | --- |
@@ -34,9 +35,10 @@ node lab/movement/corners.js                corners: the learner that goes on le
 node lab/movement/corners.js --held-out     the same on the ways with corners kept apart. Do not tune after looking at this
 node lab/movement/corners.js --others       the same on the courses the rule was tested on
 node lab/movement/person.js                 exact hands against a person's, 7 and 5 presses a second. Nine minutes
+node lab/movement/gaps.js                   gaps: how often each plan has to be tried with hands that slip. --held-out as above
 node lab/movement/natural.js                natural ground and tunnels, practice. Needs client/survey.js 11 6 for the ground
 node lab/movement/natural.js --held-out     the same on another world's ground and other tunnels. Do not tune after looking at this
-node lab/movement/natural.js --second --styles walker,hop,sight,easy --runs 10    a third world, copied after the calm planner was done
+node lab/movement/natural.js --second --styles walker,easy --runs 10    a third world, copied after the calm planner was done
 node lab/movement/natural.js --only 11- --styles easy --variants '{"new": {"of": "easy", "settings": {"keep": 1}}}'    to tune, on practice ground
 node lab/movement/page.js out.html          the page
 ```
@@ -49,7 +51,7 @@ node lab/movement/client/race.js low high       plain sprinting against the rule
 node lab/movement/client/race.js bends_1 --plans    the same, and also the learner that goes on learning while it runs
 node lab/movement/client/race.js low --hands person --tapping slow --styles held,learned,plans    with a person's hands
 node lab/movement/client/survey.js 11 6         copies natural ground out of the game, and plays the same tapes on it in both
-node lab/movement/client/ground_race.js 1 2     the bot's walker against the planner, each with only what it sees
+node lab/movement/client/ground_race.js 1 2     the bot's walker against the calm planner, both as the bot walks
 node lab/movement/client/film.js out.mp4        before and after, side by side. Needs ffmpeg
 node lab/movement/client/stop.js                does the owner still stop it at once?
 ```
@@ -89,7 +91,7 @@ to know. A block it could not see from near by is not asked for again.
 ## Calm hands
 
 With nothing but time in its score the planner shook: 100 to 150 times in 100 blocks it turned its view straight back. `EASY` in
-`natural.js` is the calm one. In ticks, a degree of turning costs 0.03, turning back at once 1.5, a key press 0.3, a jump 1, a tick
+`src/body/calm/calm_planner.js` is the calm one. In ticks, a degree of turning costs 0.03, turning back at once 1.5, a key press 0.3, a jump 1, a tick
 with a key to the side 0.1 and one with the key back 0.3. Switched on one by one, two runs on each of
 nine practice walks, the price of turning costs about 4% more time and the others nothing one can see. What else it took:
 
@@ -101,10 +103,20 @@ nine practice walks, the price of turning costs about 4% more time and the other
 - **The head** goes up or down only for something out of view, or to see what it stands on when it had to guess.
 - **No sneak key.** Ducked, it got into gaps where the way knows no floor.
 
-What it still does wrong: it jumps down ledges it cannot climb again when it has not seen how the way goes on.
+## Ledges, holes and slow ticks
+
+- **Every plan ends where the body can stop**, also if it lets go of the keys only then. A plan that ended a step before ground it
+  had not seen looked safe, and its speed carried it over the edge.
+- **Coming down has a price** (`downCost` in `ground_way.js`): what cannot be climbed again, and more if nobody has seen how it goes
+  on from there. More than 3 blocks is the last way of all.
+- **Near a hole each plan is tried with 24 slips** and not 6. With 6 a plan that falls once in ten times looks safe in half of the
+  checks. The luck that made one plan fall is tried first on the next, and a plan that cannot win any more is dropped.
+- **A tick has a limit of tries** (`work`), and of time in the bot. Before, the number of plans that needed all their slips made some
+  ticks take four times as long as others.
 
 ## In the mod
 
 The op `play` takes steps, one a tick: the keys that are down and the pixels the mouse moves. It goes through `InputOut` like
 everything else and needed nothing new in `input-only-allowed.txt`. The owner's input, an open screen and a lost connection
-end it. `PROTOCOL` stayed the same, because nothing that was there changed. The op belongs to this experiment only.
+end it. A step can say from which tick on it
+holds (`from`), so that what comes late is not played late.

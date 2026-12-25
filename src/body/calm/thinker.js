@@ -32,11 +32,11 @@ function boxOf({ cells, size }) {
 
 const inBox = (at) => ({ ...at, x: at.x - low.x, y: at.y - low.y, z: at.z - low.z });
 
-function begin({ box, start, goal, seed, id }) {
+function begin({ box, start, goal, seed, id, how }) {
     ({ low } = box);
     [walk, next_tick, last, coming, times, late_ticks] = [id, null, null, [], [], 0];
     const hands = { later: PERSON.later, unsteady: new Unsteady(random(seed)), mouse: new UnsteadyMouse(random(seed + 1)) };
-    mind = new CalmPlanner(boxOf(box), { start: inBox(start), goal: inBox(goal) }, { seed, view: GENTLE, ...hands });
+    mind = new CalmPlanner(boxOf(box), { start: inBox(start), goal: inBox(goal) }, { seed, view: GENTLE, ...how, ...hands });
     if (box.cells.some(kind => kind !== UNKNOWN)) mind.first = 0; // the first look was before
 }
 
