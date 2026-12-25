@@ -1,4 +1,4 @@
-import { planPath } from '../path/plan.js';
+import { Planning } from '../path/plan.js';
 import { distance, flatDistance, yawTo } from './look.js';
 import { lineOver, swimOver } from './ground.js';
 
@@ -6,7 +6,11 @@ import { lineOver, swimOver } from './ground.js';
 // middle: this heads for the furthest block of the way it can go to in a straight line, which rounds off the corners, and
 // only takes the moves that need care one at a time.
 
-const PITCH_WALKING = 15; // the ground from one step ahead is in view, and what is over the head further on
+const THINK_MS = 15; // of a state, which is 50 ms. Nearly all plans take less
+// The head moves only for a reason. Any pitch in here shows the ground ahead, so one in here is kept
+const WALKING = [5, 35];
+const UPHILL = [-15, 12]; // what is over the head further on has to be seen too
+const IN_VIEW = 28; // degrees up or down from the middle of the view that are surely in it
 const LOOK_FAR = 16; // blocks of a straight line judged ahead
 const SPARE = 0.08; // room kept from corners
 const SPRINT_FROM = 5; // blocks of straight line
@@ -70,11 +74,22 @@ class Traveller {
         this._ask(this.body.hold(keys, on));
     }
 
-    /** Aims along a direction. Small changes are left out, so that the view does not tremble. */
-    aim(yaw, pitch, slack = 1) {
+    /** Aims along a direction. Small changes are left out, so that the view stays calm. */
+    aim(yaw, pitch, slack = 2.5) {
         if (this.aimed && Math.abs(wrap(yaw - this.aimed.yaw)) < slack && Math.abs(pitch - this.aimed.pitch) < Math.max(slack, 2.5)) return;
         this.aimed = { yaw, pitch };
         this._ask(this.body.aimAlong(yaw, pitch));
+    }
+
+    /** The pitch nearest to the present one that is between two. */
+    keep([low, high]) {
+        return clamp(this.aimed?.pitch ?? this.state.pitch, low, high);
+    }
+
+    /** The pitch nearest to the present one that has a point in view. */
+    glimpse(point) {
+        const down = Math.atan2(this.state.eye - point.y, flatDistance(point, this.state)) * 180 / Math.PI;
+        return this.keep([down - IN_VIEW, down + IN_VIEW]);
     }
 
     aimAt(point) {
@@ -141,9 +156,12 @@ class Traveller {
         this._feel();
         const reach = Math.min(left, 4);
         const ahead = { x: this.state.x + (goal.x - this.state.x) / left * reach, z: this.state.z + (goal.z - this.state.z) / left * reach };
-        if (!lineOver(this.world, this.state, ahead).unseen) return;
-        this.aim(yawTo(this.state, goal), 40);
-        for (let i = 0, after = 0; i < 45 && after < 3; i++) if ((await this.next()).aimed) after++;
+        const { unseen, at } = lineOver(this.world, this.state, ahead);
+        if (!unseen) return;
+        // no further down than it takes, and the walk goes on from there
+        const pitch = clamp(this.glimpse({ x: at[0] + 0.5, y: Math.min(at[1], this.state.y), z: at[2] + 0.5 }), ...WALKING);
+        this.aim(yawTo(this.state, goal), pitch);
+        for (let i = 0, after = 0; i < 45 && after < 3 && lineOver(this.world, this.state, ahead).unseen; i++) if ((await this.next()).aimed) after++;
     }
 
     /** One state's worth. @returns undefined to go on, or how it ended. */
@@ -159,7 +177,7 @@ class Traveller {
         if (this.plan?.status === 'partial' && this.memory.learned !== this.learned && this._careless()) {
             // what it goes to look at came into view, or it has seen more by now and is nearly at the end of what it knew
             const end = this.moves.at(-1);
-            const wait = this.memory.get(...blockOf(this.plan.look)) ? 2 : end && flatDistance(middle(end.to), state) < 4 ? 5 : 20;
+            const wait = this.memory.get(...blockOf(this.plan.look)) ? 2 : end && flatDistance(middle(end.to), state) < 7 ? 5 : 20;
             if (this.states_since_plan >= wait) this.replan = true;
         }
         const left = distance(state, goal);
@@ -172,9 +190,16 @@ class Traveller {
         if (this.walked > MAX_SEARCH + 2 * this.whole && this._settled())
             return `you searched for a way for ${Math.round(this.walked)} blocks and found none. The nearest you got was ${this.nearest.toFixed(0)} blocks from it`;
         this.states_since_plan++;
-        if (this.replan && this._settled()) {
-            const end = this._plan(goal);
-            if (end !== undefined) return end;
+        if (this.replan && !this.thinking && this._settled()) this._think(goal);
+        if (this.thinking && this._settled()) {
+            const plan = this.thinking.planning.advance({ ms: THINK_MS });
+            if (plan) {
+                const end = this._follow(plan);
+                if (end !== undefined) return end;
+            } else if (!this.thinking.walk_on || this.index >= this.moves.length) {
+                this.rest();
+                return undefined;
+            }
         }
         if (!this.plan) return undefined; // in the air still
         if (this._stuck()) {
@@ -244,15 +269,23 @@ class Traveller {
         this.hold(state.in_water ? ['jump'] : state.climbing && !state.on_ground ? ['sneak'] : []);
     }
 
-    _plan(goal) {
+    /** Begins to plan. A long way takes several states, in which it goes on as it was if it can. */
+    _think(goal) {
         this._feel();
-        this.replan = false;
-        this.states_since_plan = 0;
-        this.learned = this.memory.learned;
-        this.planned_goal = goal;
         const { state } = this;
         const from = this._foothold();
-        const plan = planPath(this.world, from, goal, { previous: this.plan?.look, ignore: this.ignore, breath: clamp(Math.floor(state.air / 15), 3, 20) });
+        const planning = new Planning(this.world, from, goal, { previous: this.plan?.look, ignore: this.ignore, breath: clamp(Math.floor(state.air / 15), 3, 20) });
+        this.thinking = { planning, goal, learned: this.memory.learned, walk_on: this.plan?.status === 'partial' && this._careless() };
+        this.replan = false;
+    }
+
+    _follow(plan) {
+        const { goal, learned } = this.thinking;
+        const { state } = this;
+        this.thinking = null;
+        this.states_since_plan = 0;
+        this.learned = learned;
+        this.planned_goal = goal;
         this.plan = plan;
         this.moves = plan.moves;
         this.index = 0;
@@ -261,10 +294,17 @@ class Traveller {
         this.leg = null;
         if (plan.status === 'none') {
             this.hold([]);
+            // what was hidden from one place may show from another
+            if (this.ignore.length && this.memory.learned !== this.ignored_at && this.failures < MAX_FAILURES) {
+                this.ignore = [];
+                this.failures++;
+                this.replan = true;
+                return undefined;
+            }
             return plan.reason;
         }
         // from the edge of a block the first move may not be free, though it is from the middle
-        const own = blockOf(from);
+        const own = blockOf(this._foothold());
         this.start = own; // not where the last move of the old plan ended
         if (state.on_ground && this.moves.length && !this._clearTo(this.moves[0]) && flatDistance(middle(own), state) > 0.2 && !same(this.moves[0].to, own))
             this.moves = [{ type: 'walk', to: own }, ...this.moves];
@@ -293,10 +333,15 @@ class Traveller {
     async _lookFor(point) {
         const at = blockOf(point);
         const learned = this.memory.learned;
-        const ways = [0, 0.4, -0.4].map(up => () => this.aimAt({ ...point, y: point.y + up }));
+        const over_edge = this.standing && point.y < this.state.y - 0.5 && flatDistance(point, this.state) < 3;
+        if (!over_edge && this._behindKnown(at)) {
+            this._ignore(point);
+            return;
+        }
+        // to have it in view is enough. Straight at it is for what shows only in part
+        const ways = [() => this.aim(yawTo(this.state, point), this.glimpse(point), 0.1), ...[0, 0.4, -0.4].map(up => () => this.aimAt({ ...point, y: point.y + up }))];
         // what is right under an edge shows from the edge. Sneaking, one does not fall off it
         const home = this.state;
-        const over_edge = this.standing && point.y < home.y - 0.5 && flatDistance(point, home) < 3;
         if (over_edge) ways.splice(-2, 2, () => this._sneakTo(point));
         for (const look of ways) {
             if (this.memory.get(...at)) break;
@@ -307,8 +352,34 @@ class Traveller {
             }
         }
         if (over_edge && this.held === 'sneak') await this._sneakTo(home);
-        if (!this.memory.get(...at)) this.ignore.push(point); // it is hidden from here
+        if (!this.memory.get(...at)) this._ignore(point); // it is hidden from here
         else if (this.memory.learned === learned) this.failures++;
+    }
+
+    _ignore(point) {
+        this.ignore.push(point);
+        this.ignored_at = this.memory.learned;
+    }
+
+    /** Whether blocks it knows hide a block from here, so that there is no use in stopping to look. */
+    _behindKnown([x, y, z]) {
+        const { state } = this;
+        const eye = [state.x, state.eye, state.z];
+        const hides = (cx, cy, cz) => {
+            const block = this.memory.get(cx, cy, cz);
+            return block?.bottom === 0 && block.top >= 1 && !block.climbable && block.open === undefined && !/glass|leaves/.test(block.name);
+        };
+        // the middle and the six sides, those on the far side too, which does no harm
+        return [[0.5, 0.5, 0.5], [0.05, 0.5, 0.5], [0.95, 0.5, 0.5], [0.5, 0.05, 0.5], [0.5, 0.95, 0.5], [0.5, 0.5, 0.05], [0.5, 0.5, 0.95]].every(([ax, ay, az]) => {
+            const way = [x + ax - eye[0], y + ay - eye[1], z + az - eye[2]];
+            const steps = Math.ceil(Math.hypot(...way) / 0.15);
+            for (let i = 1; i < steps; i++) {
+                const cell = way.map((v, axis) => Math.floor(eye[axis] + v * i / steps));
+                if (same(cell, [x, y, z])) return false;
+                if (hides(...cell)) return true;
+            }
+            return false;
+        });
     }
 
     async _sneakTo(point) {
@@ -358,6 +429,7 @@ class Traveller {
         }
         this.failures++;
         this.phase = null;
+        this.thinking = null;
         this.replan = true;
     }
 
@@ -368,6 +440,11 @@ class Traveller {
         this.waiting = false;
         if (ON_FOOT.has(move.type)) return this._onFoot();
         const from = this.index > 0 ? this.moves[this.index - 1].to : this.start ?? blockOf(this.state);
+        // missed what it was to land on or get off to. From here it is another way. A run-up goes back a little over a block
+        if (move.type !== 'swim' && this._settled() && flatDistance(middle(move.to), this.state) > flatDistance(middle(from), middle(move.to)) + 1.7) {
+            this._failed();
+            return this.rest();
+        }
         return this[`_${move.type}`](move, from);
     }
 
@@ -424,7 +501,7 @@ class Traveller {
         // what comes after the straight line needs a slow and exact start
         const care = following && !ON_FOOT.has(following.type) && following.type !== 'swim';
         // in a jump or a fall one keeps looking where one goes
-        if (!this.airborne || left > 1.5 || falling) this.aim(yaw, this._pitch(yaw, line));
+        if (!this.airborne || left > 1.5 || falling) this.aim(yaw, this._pitch(yaw, line), left < 1.5 ? 8 : 2.5); // close to it, a small step turns the way to it a lot
 
         if (!state.on_ground && !state.in_water) {
             if (falling || this.airborne_to) return this._steerInAir(this.airborne_to ?? to);
@@ -489,17 +566,15 @@ class Traveller {
         return side > 0.7;
     }
 
-    /** Down enough to see the ground ahead, and further when what has to be seen is down there. */
+    /** As it is, if that shows the ground ahead, or as little up or down as shows what has to be seen. */
     _pitch(yaw, line) {
         const { state, plan } = this;
         if (plan.status === 'partial') {
             const { look } = plan;
             const flat = flatDistance(look, state);
-            if (flat < 12 && Math.abs(wrap(yawTo(state, look) - yaw)) < 40 && !this.memory.get(...blockOf(look)))
-                return clamp(Math.atan2(state.eye - look.y, flat) * 180 / Math.PI, -20, 50);
+            if (flat < 12 && Math.abs(wrap(yawTo(state, look) - yaw)) < 40 && !this.memory.get(...blockOf(look))) return clamp(this.glimpse(look), -20, 50);
         }
-        if (line?.rises[0] < 4) return 8;
-        return PITCH_WALKING;
+        return this.keep(line?.rises[0] < 4 ? UPHILL : WALKING);
     }
 
     /** In the air: forwards, back or sideways, whatever brings it down on a point. */
@@ -553,7 +628,7 @@ class Traveller {
         this.phase.states++;
 
         if (this.phase.name === 'line') {
-            this.aim(yaw, 25, 0.5);
+            this.aim(yaw, this.keep([5, 30]), 0.5);
             const running = this.speed > 0.1 && (this.velocity.x * along.x + this.velocity.z * along.z) / this.speed > 0.98;
             // the longest jumps need an exact start. For a short one it is enough to face the other side
             const easy = length < 3.2;
@@ -600,7 +675,7 @@ class Traveller {
         const wet = this.world.get(...move.to)?.liquid;
         if (left < 0.45 && (wet ? Math.abs(state.y - move.to[1]) < 1 : state.on_ground && Math.abs(state.y - move.to[1]) < 0.7)) return this._done(move);
         const yaw = left > 0.4 || !this.aimed ? yawTo(state, to) : this.aimed.yaw;
-        this.aim(yaw, wet ? 12 : 5);
+        this.aim(yaw, this.keep([-5, 25]), left < 1.5 ? 8 : 2.5);
         const keys = left > 0.2 ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : [];
         const surface = !this.world.get(move.to[0], move.to[1] + 1, move.to[2])?.liquid;
         if (!wet || state.y < move.to[1] + (surface ? 0.55 : 0.2)) keys.push('jump');
@@ -617,7 +692,7 @@ class Traveller {
         const climbs = on?.climbable;
         if (!climbs) { // off it, to the side
             if (state.on_ground && left < 0.45 && Math.abs(state.y - move.to[1]) < 0.7) return this._done(move);
-            this.aim(yawTo(middle(from), to), 20);
+            this.aim(yawTo(middle(from), to), this.keep([-30, 45]));
             const high = state.y >= move.to[1] - 0.02;
             // up to the height of the way off first, held against the ladder
             const keys = high || from[1] >= move.to[1] - 1 && this._behind(from, move.to) ? ['forward'] : [];
@@ -627,13 +702,13 @@ class Traveller {
         const wall = this._wall(on, move.to);
         if (!vertical) {
             if (left < 0.3 && Math.abs(state.y - move.to[1]) < 1.1) return this._done(move);
-            this.aim(yawTo(state, to), 5);
+            this.aim(yawTo(state, to), this.keep([-20, 25]));
             return this.hold([...left > 0.2 ? ['forward'] : [], ...move.to[1] > from[1] ? ['jump'] : []]);
         }
         const up = move.to[1] > from[1];
         if (up ? state.y >= move.to[1] - 0.05 : state.y <= move.to[1] + 0.25) return this._done(move);
         const yaw = wall ?? this.aimed?.yaw ?? state.yaw;
-        this.aim(yaw, up ? -25 : 45, 3);
+        this.aim(yaw, this.keep(up ? [-45, -5] : [30, 60]), 3);
         if (up) {
             const facing = Math.abs(wrap(yaw - state.yaw)) < 30;
             if (!facing) return state.on_ground ? void this._stepOnto(to, 0.2) : this.hold(['sneak']);

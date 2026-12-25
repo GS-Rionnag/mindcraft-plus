@@ -4,6 +4,7 @@ import process from 'node:process';
 import { check, section, sleep, until } from '../lib/checks.js';
 import { driver, server, status } from '../lib/game.js';
 import { connectApp, first } from '../lib/outside.js';
+import { nod } from '../lib/nod.js';
 import { game } from '../lib/places.js';
 import { relay } from '../lib/relay.js';
 
@@ -15,9 +16,9 @@ export const order = 60;
 const G = -60; // where the feet are on the flat world
 const oak = (x, z, half) => `oak_door[facing=south,half=${half},open=false,hinge=left]`;
 
-/** Each builds at an origin, facing south: commands with ~ replaced, the start, and where to go. halt: seconds it may stand still. */
+/** Each builds at an origin, facing south: commands with ~ replaced, the start, and where to go. halt: seconds it may stand still, wide: blocks it may stray to the side, nods: degrees the head may go up or down and back. */
 export const COURSES = {
-    flat: { build: [], to: [20, 0, 98], halt: 0.3, limit: 40 },
+    flat: { build: [], to: [20, 0, 98], halt: 0.3, limit: 40, nods: 4 },
     wall: { build: ['fill -6 0 8 6 3 8 stone'], to: [0, 0, 14], halt: 1 },
     dead_end: { build: ['fill -5 0 8 5 3 8 stone', 'fill -5 0 0 -5 3 8 stone', 'fill 5 0 0 5 3 8 stone'], to: [0, 0, 14], halt: 2 },
     steps: {
@@ -32,7 +33,7 @@ export const COURSES = {
     },
     water: { build: ['fill -14 -3 5 14 -1 15 water', 'fill -15 0 4 -15 2 16 stone', 'fill 15 0 4 15 2 16 stone', 'fill -15 0 4 -1 2 4 stone', 'fill 1 0 4 15 2 4 stone'], to: [0, 0, 20], halt: 2 },
     ladder: { build: ['fill -2 0 6 2 5 10 stone', 'fill 0 0 5 0 5 5 ladder[facing=north]'], to: [0, 6, 8], halt: 2 },
-    door: { build: ['fill -20 0 7 20 3 7 stone', `setblock 0 0 7 ${oak(0, 7, 'lower')}`, `setblock 0 1 7 ${oak(0, 7, 'upper')}`], to: [0, 0, 12], halt: 2 },
+    door: { build: ['fill -20 0 7 20 3 7 stone', `setblock 0 0 7 ${oak(0, 7, 'lower')}`, `setblock 0 1 7 ${oak(0, 7, 'upper')}`], to: [0, 0, 12], halt: 1, wide: 3 },
     ore: { build: ['fill -6 0 9 6 3 9 stone', 'setblock 0 0 11 diamond_ore', 'setblock 1 0 11 diamond_ore', 'fill -2 0 10 3 0 10 stone', 'fill -2 0 11 -1 0 11 stone', 'fill 2 0 11 3 0 11 stone', 'fill -2 0 12 3 0 12 stone',
         'fill -2 1 10 3 1 12 stone'], to: [0, 0, 16], halt: 2, hidden: 'diamond_ore' },
 };
@@ -102,19 +103,22 @@ export async function run() {
         const course = COURSES[name];
         let worked = 0;
         for (let i = 0; i < repeat; i++) {
-            const { start, to: [x, y, z] } = await build(course);
+            const { origin, start, to: [x, y, z] } = await build(course);
             const { answer, states, from } = await goThere(app, { block_loc: [x, y, z] }, course.limit);
             const now = await status();
             const how = movement(states);
             const there = Math.hypot(now.x - x - 0.5, now.z - z - 0.5) < 1.7 && Math.abs(now.y - y) < 1.1;
             const wet = !course.over || Math.min(...states.map(({ message }) => message.y)) > start - 1;
+            const aside = Math.max(...states.map(({ message }) => Math.abs(message.x - origin[0] - 0.5)));
+            const straight = !course.wide || aside <= course.wide;
+            const nods = nod(states.map(({ message }) => message.pitch));
             const leaked = course.hidden && relay.from_mod.slice(from).some(({ text }) => text.includes(course.hidden));
-            const ok = there && answer.text.includes('DONE') && wet && !leaked && how.longest <= course.halt && how.fastest < 450 && how.shakes < 4;
+            const ok = there && answer.text.includes('DONE') && wet && straight && nods <= (course.nods ?? 90) && !leaked && how.longest <= course.halt && how.fastest < 450 && how.shakes < 4;
             if (ok) worked++;
             await driver('screenshot', { name: `travel-${name}.png` });
             writeFileSync(path.join(game, `travel-${name}-${i + 1}.json`), JSON.stringify({ answer, states: states.map(({ message }) => message) }));
             check(`${name} ${i + 1}`, ok, `${there ? 'got there' : `at ${now.x.toFixed(1)} ${now.y.toFixed(1)} ${now.z.toFixed(1)}`} in ${how.seconds.toFixed(1)} s, halted ${how.halted.toFixed(1)} s, at once ${how.longest.toFixed(1)}, ` +
-                `turned at most ${how.fastest.toFixed(0)}/s, ${how.shakes} shakes${wet ? '' : ', fell in'}${leaked ? ', LEAKED' : ''}, ${now.fps} fps${there ? '' : `: ${first(answer.text)} ${answer.text.split('\n').slice(1).join(' ').slice(0, 300)}`}`);
+                `turned at most ${how.fastest.toFixed(0)}/s, ${how.shakes} shakes, nodded ${nods.toFixed(0)}${wet ? '' : ', fell in'}${straight ? '' : `, went ${aside.toFixed(0)} blocks round`}${leaked ? ', LEAKED' : ''}, ${now.fps} fps${there ? '' : `: ${first(answer.text)} ${answer.text.split('\n').slice(1).join(' ').slice(0, 300)}`}`);
         }
         totals.push(`${name} ${worked}/${repeat}`);
     }

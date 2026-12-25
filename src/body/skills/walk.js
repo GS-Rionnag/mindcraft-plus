@@ -19,7 +19,7 @@ export async function goTo(ctx, { target, closeness = 3, range = 64 }) {
     }
     const left = distance(groundOf(ctx, found), state).toFixed(1);
     const here = `(${[state.x, state.y, state.z].map(n => n.toFixed(1)).join(', ')})`;
-    const name = found.known ? found.name : `(${found.block.join(', ')})`;
+    const name = found.known && found.name !== 'air' ? found.name : `(${found.block.join(', ')})`;
     if (reason) {
         const stayed = distance(before, state) < 1;
         ctx.fail(`You could not get to ${name}: ${reason}. You are ${stayed ? 'still' : 'now'} at ${here}, ${left} blocks from it.`);
