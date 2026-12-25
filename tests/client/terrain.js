@@ -3,7 +3,7 @@
 // Usage: node tests/client/terrain.js [walks] [seed]        5 walks if not given. One takes about half a minute.
 // With SEE_ALL=1 in the environment it is in see-all, and digs coal afterwards. Either way it says what the mod costs the game.
 
-import { rmSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { agent, connected, startAgent } from './lib/agent.js';
@@ -11,7 +11,7 @@ import { check, count, killAll, seconds, sleep, until } from './lib/checks.js';
 import { endGame, driver, focus, newWorld, removeWorld, server, startGame, status, type } from './lib/game.js';
 import { nod } from './lib/nod.js';
 import { connectApp } from './lib/outside.js';
-import { game, temp } from './lib/places.js';
+import { game, removeTemp } from './lib/places.js';
 import { relay, startRelay } from './lib/relay.js';
 import { goThere, movement } from './topics/travel.js';
 
@@ -124,7 +124,7 @@ main().catch(error => {
     killAll();
     await sleep(500);
     removeWorld();
-    rmSync(temp, { recursive: true, force: true });
+    removeTemp();
     console.log(`${count.failures} failed in ${seconds()} s, ${relay.from_mod.length} messages from the mod`);
     process.exit(count.failures ? 1 : 0);
 });

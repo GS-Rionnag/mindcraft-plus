@@ -1,0 +1,128 @@
+# Practice courses in the real client
+
+For agents that improve the bot that plays through a real Minecraft client (`src/body/`, `client-mod/`). The runner builds a
+course in a test client, gives the bot the goal, scores how it does, and tells whether one version of the code does better
+than another. It needs no server, account or model: the world is the test client's own.
+
+Read the human's goals in [tests/challenges/AGENTS.md](../../challenges/AGENTS.md) first, and the design's rules in
+[AGENTS.md](../../../AGENTS.md): the bot acts only through input, and knows only what it saw.
+
+## Run
+
+```
+node tests/client/courses/run.js                                              the basic courses, once each
+node tests/client/courses/run.js --courses steps_up,one_gap --repeats 5
+node tests/client/courses/run.js --suite pathfinder --tags jump --repeats 3
+node tests/client/courses/run.js --suite pathfinder --list                    what there is
+```
+
+- `basic` ([basic/index.js](basic/index.js)) is a few simple courses for this body. Every other suite is one of
+  `tests/challenges/courses`, played and scored by the same code as there.
+- `flat_walk` and `walled_off` check the runner. When the first ever fails, or the second ever passes, trust nothing else in
+  that run before you know why.
+- On a PC others test on too, go through its queue, and hold it for a few minutes at a time: with `--name` and `--add` the
+  runs of several short turns come together in one folder. The code has to be the same each time.
+- Leave the game's window alone. A click or key in it takes the controls from the bot, and the run is counted as an error.
+- One run at a time in a worktree, and not together with `npm run test:client`: they share the game's folder.
+
+## Compare
+
+```
+node tests/client/courses/run.js --candidates base,idea=../my-worktree --courses parkour,thin --suite pathfinder --repeats 8
+node tests/client/courses/run.js --candidates old=main,new=base --repeats 8
+```
+
+A candidate is `base` (this worktree as it is now, uncommitted changes too), a folder, or a commit or branch, with `name=`
+before it if you like. The others are compared with the first, at most four of them.
+
+- A folder needs `main.js`. Of `src/`, `client-mod/src/main/` and the rest it uses its own where it has them, and this
+  worktree's where it does not, so a folder with only `main.js` and a changed `src/` will do. Packages always come from this
+  worktree's `node_modules`.
+- The code is copied when the run begins, so you can go on editing.
+- Candidates play in turns in one game, so what else the PC does meets them alike. One with a changed mod needs the game
+  started again once a repeat, about 40 seconds, and its mod has to pass the input-only check.
+- The verdict comes from a permutation test on the score, within each course. `better` and `worse` mean that luck alone
+  gives such a difference in fewer than 1 of 20 comparisons, or fewer still with several candidates. `too few runs` means that no
+  result could have shown anything: one course needs at least 4 runs of each candidate.
+- **Fix the number of repeats before you begin**, and read the verdict when all are done. If you look after every `--add` and stop
+  when you like what you see, two copies of the same code come out different in 1 of 6 comparisons instead of 1 of 20.
+- `rough interval` is drawn from the runs there are. With 4 runs of one course the real difference lies outside it in about 15 of
+  100 comparisons, with 8 runs of three courses in about 8. Go by the verdict, which does not use it.
+- The score hardly notices speed, so the time of the successes is compared beside it.
+- **A candidate that jerks its head about is not better.** The owner wants the head to move only for a reason a person would
+  have. Whoever nods more, or turns or jitters clearly more on the courses both pass, does not get `better`, whatever it scores.
+  `not known` means that there were too few runs to tell.
+
+## Read the results
+
+[BASELINE.md](BASELINE.md) has the first scores, of 2026-12-25.
+
+`results/<name>/` (not in git, some 10 KB a course) has `summary.md`, `results.json` with a row for each run, a trace of
+every run that did not succeed (`[seconds, x, y, z]` in the course's coordinates, and what the bot reported), and the end of
+each candidate's log. `minutes` and `seconds` are the PC's time, the rest is the course's.
+
+The score is that of `scoreRun` in `tests/challenges/lib/job.js`: 50 for reaching the goal, up to 25 for not being hurt, 15 for
+not standing still and 10 for speed. A failure gets at most 15, for how near it got.
+
+How the head moved, measured by the test client itself from the first command until the bot has stopped:
+
+| | |
+| --- | --- |
+| `turned` | Degrees the view moved in all |
+| `nods` | How often the pitch went down and up again, or up and down, by 15° or more, with nothing dug, placed, used or hit where it turned round. There and back is one |
+| `jitter` | How often in a second the yaw or pitch turned back, with less than 2° both before and after. Taken from every frame: the 20 states a second hide about a third of it |
+
+**An error is not a failure.** A crash, a lost connection, a bot that does not start, someone at the keys of the window, or a PC too
+slow for the game says nothing about how well the bot plays. Such a run is tried once more, is in no mean, and is listed by
+itself. Whose fault it was cannot be told, though: a changed mod can bring the game down, slow the PC, or take its own input for the
+owner's. So a candidate with more errors of any kind than the first, or with no valid run of a course the first has one of, is never
+called better. When the PC was to blame, run it again. A game that hangs is ended after a minute, and a candidate that lost the game
+3 times plays no more.
+
+A bot whose command ended 5 times in a row in the same words at the same place, with nothing gained or lost in what it carries and
+no mob hit, is taken to have given up, and the run ends as a
+failure. That saves minutes a run while the bot can do little. If your change makes the bot try something new each time without
+moving, use `--patience 0`, for all candidates alike.
+
+## How many runs an hour, and why not faster
+
+About 130 to 210 course runs an hour in one game: the start takes 40 seconds, a short walk 13 seconds in all, and a course at which
+the bot gives up some 25 to 40. A longer course the bot gets through takes as long as it takes. (Windows 11, 60 frames a second,
+2026-12-25.)
+
+**Leave the tick rate at 20.** A faster one saves no time and spoils the results. The game's client never does more than 20 ticks a
+second, whatever the server is set to (`Minecraft.getTickTargetMillis`), so the bot walks, turns and digs no faster. Only the
+world does: water, lava, mobs, falling blocks and the course's clock run ahead of it. The same code, 4 runs of each course:
+
+| tick rate | flat_walk | diagonal | steps_down | real seconds for a run of flat_walk, diagonal | runs an hour |
+| --- | --- | --- | --- | --- | --- |
+| 20 | 4/4, 5.6 s | 4/4, 9.8 s | 0/4 | 13, 17 | 172 |
+| 40 | 4/4, 10.9 s | 4/4, 19.8 s | 0/4 | 12, 17 | 176 |
+| 60 | 4/4, 16.7 s | 4/4, 29.6 s | 0/4 | 12, 16 | 199 |
+
+The few seconds a run at 60 saves are waits of the server between runs, not play. On these courses nothing but the clock is against the bot, so it still passes and fails the same ones. With a zombie or a lava flow
+at double speed it would be another course. `--tick-rate` is there to check this again after an update of the game.
+
+What does save time: fewer courses with the right `--tags`, `--patience`, and candidates with the same mod.
+
+## Rules
+
+1. **No special case for a course**, its coordinates, its blocks or its name. The courses are examples of the world.
+2. **Several repeats, and no final claim from one run.** The mouse moves a little differently each time. Find ideas with 2 or 3
+   repeats, and decide with 8 or more, in a new run and not in the one that gave you the idea.
+3. **What you did not look at may have got worse.** Before you hand in a change, compare on all of `basic` and on the courses
+   with other tags.
+4. The more you try, the sooner one of them looks better by luck. Say how many you tried.
+5. Do not change a course, the scoring or the runner to make a change look better. A course of your own goes into `basic`, or
+   into the lab of `tests/challenges`.
+6. Report the numbers with their interval and errors, and the code they are of: `summary.md` has the hashes.
+
+## How it works
+
+- `lib/play.js` gives `runJob` of `tests/challenges` a console and a bot. The console is an op of the test client's second mod
+  (`client-mod/src/dev`) that runs a command in the client's own world. What the scoring knows comes from the world, not from the bot.
+- Every run is at a new place, 256 blocks from the last, so the bot cannot remember a course from the run before.
+- The bot is given `goTo` with the position of the goal (or what the course names, such as `collectBlocks`) as a command, and
+  again whenever it ends, as a model would. A command the body does not have yet ends in a failure.
+- Courses are closed in by barrier blocks, which the bot is told of when it looks at them, though a person sees nothing there.
+- Suites with several agents in a course (some of `combat`) leave those out.

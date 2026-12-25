@@ -27,6 +27,7 @@ import net.minecraft.world.phys.Vec3;
 public final class Everything {
     private static final long NANOS_PER_TICK = 4_000_000;
     private static final int LISTED_PER_TYPE = 24;
+    private static final int LISTED_OPEN = 128; // to choose from: many are in caves with no way in
     private static final int SIDE = 16;
 
     private Everything() {}
@@ -57,12 +58,17 @@ public final class Everything {
 
     /** All blocks of one name. */
     private static final class Type {
+        final int most;
         int count;
         final List<BlockPos> nearest = new ArrayList<>(); // sorted
         final List<Double> away = new ArrayList<>();
 
+        Type(int most) {
+            this.most = most;
+        }
+
         double worst() {
-            return nearest.size() < LISTED_PER_TYPE ? Double.MAX_VALUE : away.getLast();
+            return nearest.size() < most ? Double.MAX_VALUE : away.getLast();
         }
 
         void add(BlockPos pos, double distance) {
@@ -70,7 +76,7 @@ public final class Everything {
             while (at > 0 && away.get(at - 1) > distance) at--;
             nearest.add(at, pos);
             away.add(at, distance);
-            if (nearest.size() <= LISTED_PER_TYPE) return;
+            if (nearest.size() <= most) return;
             nearest.removeLast();
             away.removeLast();
         }
@@ -131,7 +137,7 @@ public final class Everything {
 
         private Type type(BlockState state) {
             return ofState.computeIfAbsent(state,
-                key -> types.computeIfAbsent(Sight.name(BuiltInRegistries.BLOCK.getKey(key.getBlock())), name -> new Type()));
+                key -> types.computeIfAbsent(Sight.name(BuiltInRegistries.BLOCK.getKey(key.getBlock())), name -> new Type(open ? LISTED_OPEN : LISTED_PER_TYPE)));
         }
 
         @Override
