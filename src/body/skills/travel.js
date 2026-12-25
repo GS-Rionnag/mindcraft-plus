@@ -1,6 +1,7 @@
 import { Planning } from '../path/plan.js';
 import { distance, flatDistance, yawTo } from './look.js';
 import { HURTS, lineOver, swimOver } from './ground.js';
+import { AT_ONCE, LEAST, chooseHeading } from './heading.js';
 import { AirSearch, SWIM_STATES, isDeep, swimLength, wayToLand, wayUp } from './air.js';
 
 // Gets the body along a planned way. The planner gives moves from block to block. A person does not walk from middle to
@@ -38,6 +39,12 @@ const EARLY = 60; // states of air before it has to go, for that search
 const MAX_RESCUE = 900; // states of looking for air, which is longer than anyone lives without
 const MAX_RESCUES = 3; // before it gives up a way that runs out of air
 const NEAR_LAND = 32; // blocks it swims to land when it ends in deep water
+const PATIENCE = 30; // states it runs on as it looks, when that seems to be a detour. The plan may change again by then
+const ROUND = 60; // degrees between the way to a place and the first steps of it, from which that goes round something
+const WIDE = 5; // blocks of the way ahead that tell where to look while the feet find the way to a place near by
+const BESIDE = 65; // degrees to the side the feet go to without a turn
+const ELSEWHERE = 60; // degrees to where the way goes on from which it is time to turn
+const NEAR = 1.2; // blocks to a place at which a small step turns the way to it a lot
 const ON_FOOT = new Set(['walk', 'step', 'drop']);
 
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
@@ -912,12 +919,18 @@ class Traveller {
             if (!line && this.index > this.sure) line = this._fallBack();
         }
         const move = moves[this.index];
-        const to = middle(move.to);
+        if (state.on_ground || state.in_water) this.running = line && !state.in_water ? this._heading() : null;
+        const { running } = this;
+        if (running) {
+            line = running.line;
+            this.leg = null; // which was for the way to one place
+        }
+        const to = running?.to ?? middle(move.to);
         if (state.on_ground && !line && this._keepsOff(to)) return;
         const left = flatDistance(to, state);
-        const following = moves[this.index + 1];
+        const following = running ? undefined : moves[this.index + 1];
         const level = Math.abs(state.y - move.to[1]) < 1;
-        if (state.on_ground && level && left < (following && !ON_FOOT.has(following.type) ? 0.25 : 0.4)) {
+        if (state.on_ground && !running && level && left < (following && !ON_FOOT.has(following.type) ? 0.25 : 0.4)) {
             this._done(move);
             if (this.index < moves.length) this._move();
             else if (this.plan.status === 'partial') this.hold([]);
@@ -931,17 +944,21 @@ class Traveller {
             this.replan = true;
             return;
         }
-        const yaw = left > 0.3 || !this.aimed ? yawTo(state, to) : this.aimed.yaw;
-        const off = Math.abs(wrap(yaw - state.yaw));
+        const yaw = running ? running.yaw : left > 0.3 || !this.aimed ? yawTo(state, to) : this.aimed.yaw;
+        let off = Math.abs(wrap(yaw - state.yaw));
         // a small drop on the way is just walked off. Below a higher one it has to come down on the right block
-        const falling = move.type === 'drop' && !line && (this.leg.y - move.to[1] > 1.3 || !following || !ON_FOOT.has(following.type));
+        const falling = move.type === 'drop' && !line && !running && (this.leg.y - move.to[1] > 1.3 || !following || !ON_FOOT.has(following.type));
         // what comes after the straight line needs a slow and exact start
         const care = following && !ON_FOOT.has(following.type) && following.type !== 'swim';
         // in a jump or a fall one keeps looking where one goes
         // close to it, a small step turns the way to it a lot. There it looks to where the way goes on, and gets to it with the keys
         const passing = left < 1.5 && state.on_ground && following && !care && !falling && !line?.rises.length && move.to[1] === following.to[1] ? moves.slice(this.index + 1).find(({ type, to }) => ON_FOOT.has(type) && flatDistance(middle(to), state) > 1.5) : null;
         const ahead = passing ? yawTo(state, middle(passing.to)) : yaw;
-        const look = passing && Math.abs(wrap(ahead - yaw)) < 100 ? ahead : yaw;
+        const calm = !running && line && !falling && !(care && left < 3) ? this._calmly(to) : null;
+        const side = calm && this._sideKeys(to);
+        if (calm) off = Math.abs(wrap(yaw - state.yaw - side.turn));
+        const beside = !running && !falling && left < NEAR && state.on_ground && this.aimed && Math.abs(wrap(yaw - this.aimed.yaw)) < 100;
+        const look = calm ? calm.yaw : beside ? this.aimed.yaw : passing && Math.abs(wrap(ahead - yaw)) < 100 ? ahead : yaw;
         if (!this.airborne || left > 1.5 || falling) this.aim(look, this._pitch(look, line), left < 1.5 ? 8 : 2.5);
 
         if (!state.on_ground && !state.in_water) {
@@ -953,7 +970,7 @@ class Traveller {
         }
         this.airborne_to = null;
         if (off > 100) return this.hold(this._brake(to)); // turning around on the spot
-        const run = line ? line.length : left;
+        const run = running && left >= 2.5 ? Infinity : line ? line.length : left; // it goes on after what was judged of a heading
         const sprint = !falling && !care && state.food > 6 && off < 25 && run > (this.held.includes('sprint') ? 2.5 : SPRINT_FROM) && !this._overshoots(line, to);
         // a jump of its own is only in the moves when there is no straight line
         const rise = line ? line.rises[0] : move.type === 'step' ? Math.max(0, this._toFace(move.to) - 0.3) : undefined;
@@ -978,11 +995,100 @@ class Traveller {
         if (slow && this.speed > 0.13) return this.hold([]);
         // turning, it slides on as it went, and may slide over an edge
         if (off > 20 && this._brake(to).length) return this.hold(this._brake(to));
-        const keys = off > (look === yaw ? 45 : 15) ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : ['forward'];
+        const keys = calm ? side.keys : off > (look === yaw ? 45 : 15) ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : ['forward'];
         if (sprint) keys.push('sprint');
         this.held_running = [...keys];
         if (jump && !needless || state.in_water) keys.push('jump');
         this.hold(keys);
+    }
+
+    /** The places to go to on foot from here, up to what needs care, and how far it is from each to the last of them. */
+    _onward() {
+        const { moves } = this;
+        if (this.onward?.moves === moves && this.index < this.onward.end) return this.onward;
+        let end = this.index;
+        while (end < moves.length && ON_FOOT.has(moves[end].type)) end++;
+        const places = moves.slice(0, end).map(({ to }) => middle(to));
+        const lengths = places.map(() => 0);
+        for (let i = end - 2; i >= 0; i--) lengths[i] = lengths[i + 1] + flatDistance(places[i], places[i + 1]);
+        // where the way most likely goes on when it ends at what was not seen: past that, towards the goal
+        let beyond = null;
+        if (end === moves.length && this.plan.status === 'partial') {
+            const { look } = this.plan, goal = this.planned_goal;
+            const left = flatDistance(look, goal), on = Math.min(left, 10);
+            beyond = left < 0.5 ? look : { x: look.x + (goal.x - look.x) / left * on, z: look.z + (goal.z - look.z) / left * on };
+        }
+        return this.onward = { moves, end, places, lengths, beyond };
+    }
+
+    /** The direction to run in with the view still, {yaw, to, line}, or null when it has to go from place to place. */
+    _heading() {
+        const { state } = this;
+        if (this.no_cut !== undefined) return null;
+        const { places, lengths, beyond } = this._onward();
+        const to = places[this.index];
+        const way = { world: this.world, from: state, places, lengths, index: this.index, left: flatDistance(state, to) + lengths[this.index], safe: (point) => this._firm(point) };
+        const now = this.aimed?.yaw ?? state.yaw;
+        const patient = (this.doubts ?? 0) < PATIENCE;
+        let heading = null;
+        if (beyond && way.left < AT_ONCE + 0.5) {
+            const left = flatDistance(state, beyond), yaw = yawTo(state, beyond);
+            if (left > AT_ONCE && Math.abs(wrap(yaw - yawTo(state, to))) < ROUND) heading = chooseHeading({ ...way, beyond, left }, now, yaw, patient);
+        }
+        if (!heading && way.left >= LEAST) heading = chooseHeading(way, now, yawTo(state, to), patient);
+        this.doubts = heading?.doubt ? (this.doubts ?? 0) + 1 : 0;
+        return heading;
+    }
+
+    /**
+     * To a place near by the feet find the way, and the view stays on where the way leads further on: {yaw}, or null
+     * where a step to the side could be a fall, or that is behind it.
+     */
+    _calmly(to) {
+        const { state } = this;
+        const { places, beyond } = this._onward();
+        const left = flatDistance(to, state);
+        for (let d = 0.5; d < left + 0.5; d++) {
+            const part = Math.min(d / left, 1);
+            if (!this._firm({ x: state.x + (to.x - state.x) * part, y: Math.max(state.y, to.y), z: state.z + (to.z - state.z) * part }, 0.5)) return null;
+        }
+        let far = places[this.index], length = flatDistance(state, far);
+        for (let i = this.index + 1; i < places.length && length < WIDE; i++) {
+            length += flatDistance(far, places[i]);
+            far = places[i];
+        }
+        if (length < WIDE && beyond) far = beyond;
+        const now = this.aimed?.yaw ?? state.yaw;
+        const there = yawTo(state, to);
+        const wide = flatDistance(far, state) > 1 ? yawTo(state, far) : there;
+        const side = (yaw) => Math.abs(wrap(there - yaw));
+        if (side(now) < BESIDE && Math.abs(wrap(wide - now)) < ELSEWHERE) return { yaw: now };
+        return { yaw: side(wide) < BESIDE ? wide : there };
+    }
+
+    /** Forwards, with a key to the side while it would pass beside a point: {keys, turn}, turn being where to that moves it. */
+    _sideKeys(to) {
+        const { state } = this;
+        const off = wrap(yawTo(state, to) - state.yaw);
+        if (Math.abs(off) > 100) return { keys: [], turn: 0 };
+        const miss = flatDistance(to, state) * Math.sin(off * Math.PI / 180);
+        const key = miss > 0 ? 'right' : 'left';
+        if (Math.abs(off) > 70) return { keys: [key], turn: Math.sign(miss) * 90 };
+        if (Math.abs(miss) < (this.held.includes(key) ? 0.08 : 0.25)) return { keys: ['forward'], turn: 0 };
+        return { keys: ['forward', key], turn: Math.sign(miss) * 45 };
+    }
+
+    /** Whether nothing it knows of close around a point is a fall that hurts, or lava and the like. */
+    _firm({ x, y, z }, around = 0.7) {
+        return [-around, around].every(dx => [-around, around].every(dz => {
+            for (let at = Math.floor(y + 0.01); at >= y - 4.1; at--) {
+                const block = this.world.get(Math.floor(x + dx), at, Math.floor(z + dz));
+                if (!block) return true;
+                if (HURTS.has(block.name)) return false;
+                if (block.top !== undefined || block.liquid) return true;
+            }
+            return false;
+        }));
     }
 
     /**
