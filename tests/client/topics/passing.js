@@ -122,7 +122,7 @@ async function hits(app, name, repeat) {
         writeFileSync(path.join(game, `passing-${name}-${n + 1}.json`), JSON.stringify(run));
         const how = fight(run);
         all.push(how);
-        const ok = answer.text.includes('DONE') && how.released === 0 && how.swings === how.hurt.length && (round ? how.swings === 0 && how.lost === 0 && how.nearest > (name === 'post' ? 3 : 1.9) : name === 'plain' ? how.swings === 0 : how.hurt.length === ids.length);
+        const ok = answer.text.includes('DONE') && how.released === 0 && how.swings === how.hurt.length && (round ? how.swings === 0 && how.lost === 0 && how.nearest > (name === 'post' ? 3 : 1.9) : name === 'plain' ? how.swings === 0 : how.hurt.length === ids.length && how.hurt.every(({ high }) => high > 0.3 && high < 0.75));
         check(`${name} ${n + 1}, ${x} beside`, ok, JSON.stringify(how) + (ok ? '' : ` ${answer.text.replaceAll('\n', ' ').slice(0, 400)}`));
     }
     const blows = all.flatMap(({ hurt }) => hurt), wide = blows.filter(({ aside }) => aside >= 28);
@@ -147,7 +147,10 @@ function fight({ ticks, ids }) {
         const mob = at(i - 1, id);
         // how far from the middle of it the crosshair was when the click came, and how far from the way
         const middle = wrap(yawTo(ticks[i - 1], mob) - ticks[i - 1].yaw);
-        return [{ id, damage: round(at(i - 1, id).health - at(i, id).health), away: round(away[0]), thrown: round(Math.max(...thrown)), met_again: again < 0 ? null : again, aside: round(Math.abs(wrap(ticks[i - 1].yaw))), middle: round(Math.abs(middle)), hit_back: ticks.slice(i, i + 80).filter((t, n) => n && t.health < ticks[i + n - 1].health).length, slowest: round(Math.min(...ticks.slice(i, i + 25).map((_, n) => i + n < last ? speed(i + n) : 9))) }];
+        // and how high on it, from 0 at the feet to 1
+        const { x, z, eye, pitch } = ticks[i - 1];
+        const high = (eye - Math.tan(pitch * Math.PI / 180) * (Math.hypot(mob.x - x, mob.z - z) - 0.2) - mob.y) / mob.height;
+        return [{ id, damage: round(at(i - 1, id).health - at(i, id).health), away: round(away[0]), thrown: round(Math.max(...thrown)), met_again: again < 0 ? null : again, aside: round(Math.abs(wrap(ticks[i - 1].yaw))), middle: round(Math.abs(middle)), high: round(high), hit_back: ticks.slice(i, i + 80).filter((t, n) => n && t.health < ticks[i + n - 1].health).length, slowest: round(Math.min(...ticks.slice(i, i + 25).map((_, n) => i + n < last ? speed(i + n) : 9))) }];
     });
     return { ticks: last - first, released: ticks.slice(first, last).filter(({ keys }) => !keys.includes('W')).length, swings: clicks.length, hurt, nearest: round(Math.min(...ticks.flatMap(t => t.mobs.filter(({ id }) => ids.includes(id)).map(mob => Math.hypot(mob.x - t.x, mob.z - t.z))))), wide: round(Math.max(...ticks.map(t => Math.abs(t.x - ticks[0].x)))), lost: round(ticks[0].health - Math.min(...ticks.map(({ health }) => health))) };
 }

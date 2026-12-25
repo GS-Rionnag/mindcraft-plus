@@ -7,6 +7,7 @@ import process from 'node:process';
 import { Limbs } from '../../src/body/limbs.js';
 import { ClientBody } from '../../src/body/client_body.js';
 import { person } from '../../src/body/practice/limits.js';
+import { hitPart } from '../../src/body/skills/hit_part.js';
 import { glanceTurn } from '../../src/body/skills/passing.js';
 import { TOOLS } from '../../src/body/tools.js';
 import { SimWorld } from './helpers/sim_body.js';
@@ -14,7 +15,7 @@ import { play, runnerOf, until } from './helpers/passing_body.js';
 
 // numbers of their own, or the owner could not tune the file without these failing, and the same chances every time
 const HANDS = { ...person(), glance_on_screen: 28, glance_on_screen_varies: 6, glance_small_turn_percent: 60, glance_none_percent: 0, glance_shortest_ms: 100, glance_longest_ms: 400,
-    hit_edge: 0.1, hit_edge_varies: 0.05, hit_edge_moving: 0.4 };
+    hit_height_from: 40, hit_height_to: 65, hit_height_varies: 5, hit_width: 50, hit_width_varies: 10 };
 process.env.MINDCRAFT_LIMITS = path.join(mkdtempSync(path.join(tmpdir(), 'mindcraft-limits-')), 'limits.json');
 writeFileSync(process.env.MINDCRAFT_LIMITS, JSON.stringify({ person: HANDS }));
 const seeded = (seed) => () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32;
@@ -60,6 +61,15 @@ test('how far the head turns for a glance', () => {
         assert.ok(off <= -26 && off >= -38, `${off} for one off the screen`);
         assert.equal(glanceTurn(20, { ...HANDS, glance_none_percent: 100 }, random), 0);
     }
+});
+
+test('each blow goes to another spot in the middle of the body', () => {
+    const random = seeded(1), parts = Array.from({ length: 50 }, () => hitPart(HANDS, random));
+    for (const { from, to, width } of parts) {
+        assert.ok(from >= 0.35 && to <= 0.7 && Math.abs(to - from - 0.25) < 1e-9, `${from} to ${to}`);
+        assert.ok(width >= 0.4 && width <= 0.6);
+    }
+    assert.ok(new Set(parts.map(({ from }) => from.toFixed(3))).size > 30);
 });
 
 test('without watch nothing is lent, and nothing aims at a cow', async () => {

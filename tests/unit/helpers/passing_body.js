@@ -14,6 +14,8 @@ function nearestYaw({ x, z }, yaw, inside) {
 }
 
 /** The simulated player with creatures about it, and with turns that vary as those of the mod do. */
+const NEAR = 0.05; // blocks, as in Motor.java
+
 export class PassingBody extends SimBody {
     /** @param {Object[]} entities - {id, type, x, y, z, height}, which on_move can move */
     constructor(world, start, entities = [], seed = 1) {
@@ -78,15 +80,16 @@ export class PassingBody extends SimBody {
         this.bitten.push({ tick: this.ticks, id: mob.id });
     }
 
-    /** As canStrike in Motor.java: one click, with the view well inside the creature. */
+    /** As canStrike in Motor.java: one click, with the view on the middle of the creature, or all but. */
     _strike() {
         const { aim } = this;
         const mob = aim?.strike && this.has_control && this.creatures.find(({ id }) => id === aim.id);
         if (!mob || this.charge < 0.95) return;
         const { pos } = this.player;
         const eye = [pos.x, pos.y + 1.62, pos.z], way = this._forward();
+        const { part } = aim, wide = 0.3 * part.width + NEAR;
         let from = 0, to = 2.9;
-        [[mob.x - 0.25, mob.x + 0.25], [mob.y + 0.05, mob.y + mob.height - 0.05], [mob.z - 0.25, mob.z + 0.25]].forEach(([low, high], axis) => {
+        [[mob.x - wide, mob.x + wide], [mob.y + part.from * mob.height - NEAR, mob.y + part.to * mob.height + NEAR], [mob.z - wide, mob.z + wide]].forEach(([low, high], axis) => {
             const ends = [(low - eye[axis]) / way[axis], (high - eye[axis]) / way[axis]].sort((a, b) => a - b);
             from = Math.max(from, ends[0]);
             to = Math.min(to, ends[1]);
@@ -95,7 +98,7 @@ export class PassingBody extends SimBody {
         aim.strike = false;
         this.strikes++;
         this.charge = 0;
-        this.struck.push({ tick: this.ticks, id: mob.id, away: from });
+        this.struck.push({ tick: this.ticks, id: mob.id, away: from, high: (eye[1] + way[1] * from - mob.y) / mob.height });
         const flat = Math.hypot(way[0], way[2]);
         Object.assign(mob, { flies: 8, push: [way[0] / flat * 0.28, way[2] / flat * 0.28] }); // 2.2 blocks, as measured in the game
     }
@@ -143,11 +146,11 @@ export class PassingBody extends SimBody {
         if (mob) { // aimed ahead, as Motor.java does
             const [mx, mz] = mob.moves ?? [0, 0];
             const rel = { x: mob.x - pos.x, z: mob.z - pos.z }, moves = { x: mx - this.went[0], z: mz - this.went[1] };
-            const inside = this.aim.edge + this.aim.moving * Math.abs(rel.x * moves.z - rel.z * moves.x) / Math.hypot(rel.x, rel.z);
             // where it is when the game looks at the click, and how fast it goes past
-            const at = (ticks) => nearestYaw({ x: rel.x + moves.x * ticks, z: rel.z + moves.z * ticks }, this.yaw, Math.min(inside, 0.28));
+            const at = (ticks) => nearestYaw({ x: rel.x + moves.x * ticks, z: rel.z + moves.z * ticks }, this.yaw, 0.3 * (1 - this.aim.part.width));
             const yaw = at(1);
-            return [yaw, Math.min(Math.max(this.pitch, -5), 25), wrap(at(2) - yaw) * 20];
+            const down = (part) => Math.atan2(1.62 - part * mob.height, Math.max(Math.hypot(rel.x, rel.z) - 0.2, 0.3)) * 180 / Math.PI;
+            return [yaw, Math.min(Math.max(this.pitch, down(this.aim.part.to)), down(this.aim.part.from)), wrap(at(2) - yaw) * 20];
         }
         const { point } = this.aim;
         if (!point) return [this.aim.yaw, this.aim.pitch];
@@ -156,9 +159,9 @@ export class PassingBody extends SimBody {
 
     aimAt(point) { this.sent.push({ tick: this.ticks, op: 'aimAt', params: point }); return super.aimAt(point); }
     aimAlong(yaw, pitch) { this.sent.push({ tick: this.ticks, op: 'aimAlong', params: { yaw, pitch } }); return super.aimAlong(yaw, pitch); }
-    aimAtCreature(id, { strike, edge, moving }) {
+    aimAtCreature(id, { strike, part }) {
         this.sent.push({ tick: this.ticks, op: 'aimAtCreature', params: { id, strike } });
-        return this._act(() => { this.aim = { id, strike, edge, moving }; });
+        return this._act(() => { this.aim = { id, strike, part }; });
     }
     hold(keys) { this.sent.push({ tick: this.ticks, op: 'hold', params: keys }); return super.hold(keys); }
 

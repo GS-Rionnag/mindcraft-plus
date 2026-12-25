@@ -4,34 +4,34 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Where on a creature to hit it. Nobody goes for the middle: the crosshair takes the shortest way onto the hitbox and stops a
- * little inside its edge. How far inside comes from human_limits.json.
+ * Where on a creature to hit it. A person takes a safe spot around the middle of the body, not the tip of the head nor the very
+ * edge, and goes there by the shortest way. How much of the body that is comes from human_limits.json.
  */
 public final class HitPoint {
-    private static final double LEAST = 0.02; // blocks of the hitbox left to aim at, however far inside is asked for
-
     private HitPoint() {}
 
     /**
-     * @param edge how far inside to aim at one that stands still, in blocks
-     * @param moving how much further for each block a tick it goes across the view
-     * @param from where it is, from the eye
-     * @param moves how that changes in a tick
+     * The middle part of a hitbox. Take it anew with the same numbers while one blow lasts, and with others for the next.
+     *
+     * @param from the lowest height, as a part of the hitbox: 0 is at the feet, 1 on top
+     * @param to the greatest height
+     * @param width how much of the width, around the middle
      */
-    public static double inside(double edge, double moving, Vec3 from, Vec3 moves) {
-        double flat = Math.hypot(from.x, from.z);
-        return edge + moving * (flat < 1e-3 ? 0 : Math.abs(from.x * moves.z - from.z * moves.x) / flat);
+    public static AABB part(AABB box, double from, double to, double width) {
+        double beside = (1 - Math.clamp(width, 0.02, 1)) / 2;
+        double low = Math.clamp(from, 0, 1);
+        double high = Math.clamp(to, low, 1);
+        double x = box.getXsize() * beside;
+        double z = box.getZsize() * beside;
+        return new AABB(box.minX + x, box.minY + box.getYsize() * low, box.minZ + z, box.maxX - x, box.minY + box.getYsize() * high, box.maxZ - z);
     }
 
-    /** The view, as {yaw, pitch}, that is on the hitbox with the least turning. The present one when that is on it already. */
-    public static double[] nearest(AABB box, Vec3 eye, double yaw, double pitch, double inside) {
-        double x = room(box.getXsize(), inside);
-        double y = room(box.getYsize(), inside);
-        double z = room(box.getZsize(), inside);
-        double minX = box.minX + x - eye.x;
-        double maxX = box.maxX - x - eye.x;
-        double minZ = box.minZ + z - eye.z;
-        double maxZ = box.maxZ - z - eye.z;
+    /** The view, as {yaw, pitch}, that is on this part with the least turning. The present one when that is on it already. */
+    public static double[] nearest(AABB part, Vec3 eye, double yaw, double pitch) {
+        double minX = part.minX - eye.x;
+        double maxX = part.maxX - eye.x;
+        double minZ = part.minZ - eye.z;
+        double maxZ = part.maxZ - eye.z;
         double toYaw = yaw;
         if (minX > 0 || maxX < 0 || minZ > 0 || maxZ < 0) { // else one stands in it
             double middle = yawTo((minX + maxX) / 2, (minZ + maxZ) / 2);
@@ -48,13 +48,9 @@ public final class HitPoint {
             toYaw = yaw + Math.clamp(off, left, right) - off;
         }
         double away = Math.max(distance(minX, maxX, minZ, maxZ, toYaw), 1e-3);
-        double highest = Math.toDegrees(Math.atan2(eye.y - (box.maxY - y), away));
-        double lowest = Math.toDegrees(Math.atan2(eye.y - (box.minY + y), away));
+        double highest = Math.toDegrees(Math.atan2(eye.y - part.maxY, away));
+        double lowest = Math.toDegrees(Math.atan2(eye.y - part.minY, away));
         return new double[] {toYaw, Math.clamp(pitch, highest, lowest)};
-    }
-
-    private static double room(double size, double inside) {
-        return Math.clamp(inside, 0, Math.max(size / 2 - LEAST, 0));
     }
 
     private static double yawTo(double x, double z) {

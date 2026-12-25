@@ -17,9 +17,11 @@ const LIMITS = {
     glance_none_percent: [0, 100],
     glance_shortest_ms: [0, 1000],
     glance_longest_ms: [0, 1000],
-    hit_edge: [0, 0.3],
-    hit_edge_varies: [0, 0.3],
-    hit_edge_moving: [0, 2],
+    hit_height_from: [5, 90],
+    hit_height_to: [10, 95],
+    hit_height_varies: [0, 20],
+    hit_width: [5, 90],
+    hit_width_varies: [0, 40],
 };
 
 /** @returns {{person: Object}} Throws with what is wrong with the file. */

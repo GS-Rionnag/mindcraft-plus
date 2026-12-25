@@ -238,8 +238,9 @@ OutsideAgents ─────┘                  src/body/skills/              
   and nothing else, when its way is safe to walk without looking (`laneAhead` in `skills/steer.js`). Meanwhile `Steer` keeps to
   the line with the keys alone. A glance leaves the way on the screen, so it is also lent (`eyes.glance`) down a slope with steps of
   one block, but not where a jump, a deeper drop or unseen ground comes. `skills/passing.js` has these jobs. `watch` is a glance: the head turns until the thing is well
-  on the screen and back (`glanceTurn`), and the crosshair does not go onto it. For a hit the mod goes to the nearest part of
-  the hitbox, a little inside its edge (`HitPoint.java`, the one place that chooses it), moves along with the creature, and clicks
+  on the screen and back (`glanceTurn`), and the crosshair does not go onto it. For a hit the mod goes to the middle
+  part of the body by the shortest way (`HitPoint.java`, the one place that chooses it; `hitPart` in `skills/hit_part.js` varies the
+  part for each blow, and never during one), moves along with the creature, and clicks
   once, only when the click will land (`canStrike` in `Motor.java`). The walk passes who is to be hit at 3 blocks (`eyes.past`,
   `skills/aside.js`), because one that is hit straight ahead lands on the way and hits back.
   `round` has the walk pass creatures at 4 blocks in the same way, and needs no eyes.

@@ -8,8 +8,9 @@
         "glance_on_screen: how many degrees from the middle of the screen that is. glance_on_screen_varies: how much more or less, at most.",
         "glance_small_turn_percent: of the way to something that is on the screen already, how much the head turns at most. glance_none_percent: how often it does not turn at all for that.",
         "glance_shortest_ms, glance_longest_ms: how long the head stays there. Any time between the two, another each time.",
-        "hit_edge: how far inside the edge of the hitbox a blow is aimed, in blocks. hit_edge_varies: how much more or less, at most. Less is lazier and misses more.",
-        "hit_edge_moving: how much further inside, for each block that the creature goes across the view in a tick of 50 ms."
+        "hit_ is for a blow: the crosshair goes to the middle part of the body, by the shortest way, and stops as soon as it is on it.",
+        "hit_height_from, hit_height_to: how high that part begins and ends, in percent of the creature's height. 0 is at the feet, 100 the top of the head. hit_width: how wide it is, in percent of the creature's width.",
+        "hit_height_varies, hit_width_varies: how many percent more or less it is, at most. Another number for each blow, the same during one."
     ],
     "person": {
         "run_view_down": 14,
@@ -20,8 +21,10 @@
         "glance_none_percent": 20,
         "glance_shortest_ms": 100,
         "glance_longest_ms": 400,
-        "hit_edge": 0.1,
-        "hit_edge_varies": 0.05,
-        "hit_edge_moving": 0.4
+        "hit_height_from": 40,
+        "hit_height_to": 65,
+        "hit_height_varies": 5,
+        "hit_width": 50,
+        "hit_width_varies": 10
     }
 }

@@ -1,4 +1,5 @@
 import { person } from '../practice/limits.js';
+import { hitPart } from './hit_part.js';
 import { distance, flatDistance, inMemory, yawTo } from './look.js';
 
 // What is done on the way past something, beside a walk that goes on.
@@ -119,7 +120,9 @@ export async function lookInPassing(ctx, target, random = Math.random) {
 
 // whether it hits on its own account is for the owner to decide. These are always hostile, and do not blow up
 const MAY_HIT = new Set(['zombie', 'husk', 'drowned', 'zombie_villager']);
-const TURN_AT = 6; // blocks from it when the view goes over to it, just in time for the click
+// Blocks from it when the view goes over to it, in one flick that ends as it comes into reach: under half a second before the
+// click. Until then the eyes stay on the way
+const TURN_AT = 6;
 const REACH = 2.9;
 const PAST = 65; // degrees from the way. Further round it is as good as past
 const HIT_STATES = 22;
@@ -178,13 +181,12 @@ export async function hitInPassing(ctx, ids) {
     }
 }
 
-/** Goes to the nearest part of a creature and clicks on the way. The view goes straight back then, or when it is past. @returns {Promise<boolean>} whether it clicked. */
+/** One flick to the middle of a creature's body, and a click on the way. The view goes straight back then, or when it is past. @returns {Promise<boolean>} whether it clicked. */
 async function strike(ctx, id, { strikes, x, z }) {
     const { body, limbs, eyes } = ctx;
     limbs.borrow();
     try {
-        const { hit_edge, hit_edge_varies, hit_edge_moving } = person();
-        await body.aimAtCreature(id, { strike: true, edge: Math.max(0, hit_edge + (Math.random() * 2 - 1) * hit_edge_varies), moving: hit_edge_moving });
+        await body.aimAtCreature(id, { strike: true, part: hitPart(person()) });
         let before = { x, z };
         for (let states = 0; states < HIT_STATES; states++) {
             const state = await ctx.nextState();

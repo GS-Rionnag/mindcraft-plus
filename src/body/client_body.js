@@ -194,15 +194,14 @@ export class ClientBody extends EventEmitter {
     }
 
     /**
-     * Turns to the nearest part of a creature and stays on that while it is in view.
-     * @param {Object} [how]
-     * @param {number} [how.edge] - how far inside the edge of its hitbox, in blocks. See HitPoint.java.
-     * @param {number} [how.moving] - how much further inside for each block a tick it goes across the view.
+     * Turns to the middle part of a creature by the shortest way and stays on that while it is in view.
+     * @param {Object} how
+     * @param {{from, to, width}} how.part - which part, as hitPart of hit_part.js gives it.
      * @param {boolean} [how.strike] - click once, as soon as the crosshair is on it, in reach, and the weapon is ready. state.strikes
      *   counts those clicks. Any other aim, a stop or a screen before that and it is forgotten.
      */
-    aimAtCreature(id, { edge = 0.1, moving = 0, strike = false } = {}) {
-        return this.link.ask('aim', { entity: id, strike, edge, moving });
+    aimAtCreature(id, { part, strike = false }) {
+        return this.link.ask('aim', { entity: id, strike, ...part });
     }
 
     /** Turns to a direction, in degrees as the game shows them. why is for whoever reads the messages. The mod does not use it. */

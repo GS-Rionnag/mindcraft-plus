@@ -25,26 +25,50 @@ class HitPointTest {
         return new Vec3(-Math.sin(y) * Math.cos(p), -Math.sin(p), Math.cos(y) * Math.cos(p));
     }
 
+    /** Its middle: from 40 to 65 percent of the height, half of the width. */
+    private static AABB middle(AABB box) {
+        return HitPoint.part(box, 0.4, 0.65, 0.5);
+    }
+
+    @Test
+    void takesTheMiddleOfTheBody() {
+        AABB part = middle(husk(2, 3));
+        assertEquals(0.78, part.minY, 1e-6);
+        assertEquals(1.2675, part.maxY, 1e-6);
+        assertEquals(1.85, part.minX, 1e-6);
+        assertEquals(2.15, part.maxX, 1e-6);
+        assertEquals(3.15, part.maxZ, 1e-6);
+    }
+
     @Test
     void doesNotTurnWhenItIsOnItAlready() {
-        assertArrayEquals(new double[] {3, 14}, HitPoint.nearest(husk(0, 3), EYE, 3, 14, 0.1), 1e-9);
-        assertArrayEquals(new double[] {363, 14}, HitPoint.nearest(husk(0, 3), EYE, 363, 14, 0.1), 1e-9);
+        assertArrayEquals(new double[] {2, 14}, HitPoint.nearest(middle(husk(0, 3)), EYE, 2, 14), 1e-9);
+        assertArrayEquals(new double[] {362, 14}, HitPoint.nearest(middle(husk(0, 3)), EYE, 362, 14), 1e-9);
     }
 
     @Test
-    void stopsAtTheNearEdgeAndNotInTheMiddle() {
-        // it is to the left, 39 degrees from the way: its near side is at 34 when 0.05 blocks inside
-        double[] point = HitPoint.nearest(husk(-1.9, 2.3), EYE, 0, 14, 0.05);
-        double middle = Math.toDegrees(Math.atan2(1.9, 2.3));
-        assertTrue(point[0] < middle - 4 && point[0] > middle - 8, "yaw " + point[0] + " of " + middle);
-        assertEquals(14, point[1], 1e-9);
-        // further inside when that is asked for, but never past the middle
-        assertTrue(HitPoint.nearest(husk(-1.9, 2.3), EYE, 0, 14, 0.2)[0] > point[0]);
-        assertEquals(middle, HitPoint.nearest(husk(-1.9, 2.3), EYE, 0, 14, 5)[0], 1);
+    void neverGoesToTheHeadOrTheFeet() {
+        for (double away = 1; away < 4; away += 0.5) {
+            double[] above = HitPoint.nearest(middle(husk(0, away)), EYE, 0, -40);
+            double[] below = HitPoint.nearest(middle(husk(0, away)), EYE, 0, 80);
+            Vec3 high = husk(0, away).clip(EYE, EYE.add(view(above[0], above[1]).scale(8))).orElseThrow();
+            Vec3 low = husk(0, away).clip(EYE, EYE.add(view(below[0], below[1]).scale(8))).orElseThrow();
+            assertTrue(high.y < 1.95 * 0.7, "too high: " + high.y);
+            assertTrue(low.y > 1.95 * 0.4, "too low: " + low.y);
+        }
     }
 
     @Test
-    void theViewItGivesMeetsTheHitboxFromEverywhere() {
+    void stopsAtTheNearSideOfTheMiddle() {
+        // it is to the left, 39.6 degrees from the way
+        double[] point = HitPoint.nearest(middle(husk(-1.9, 2.3)), EYE, 0, 12);
+        double center = Math.toDegrees(Math.atan2(1.9, 2.3));
+        assertTrue(point[0] < center - 2 && point[0] > center - 5, "yaw " + point[0] + " of " + center);
+        assertEquals(12, point[1], 1e-9);
+    }
+
+    @Test
+    void theViewItGivesMeetsTheBodyFromEverywhere() {
         Random random = new Random(3);
         for (int i = 0; i < 5000; i++) {
             double angle = random.nextDouble() * 2 * Math.PI;
@@ -52,17 +76,10 @@ class HitPointTest {
             AABB box = husk(Math.cos(angle) * away, Math.sin(angle) * away).move(0, random.nextDouble() * 3 - 1.5, 0);
             double yaw = random.nextDouble() * 720 - 360;
             double pitch = random.nextDouble() * 180 - 90;
-            double[] to = HitPoint.nearest(box, EYE, yaw, pitch, 0.05);
+            double[] to = HitPoint.nearest(middle(box), EYE, yaw, pitch);
             assertTrue(box.clip(EYE, EYE.add(view(to[0], to[1]).scale(8))).isPresent(), "missed " + box + " from " + yaw + ", " + pitch);
             double turn = Math.abs(to[0] - yaw);
             assertTrue(turn <= Math.abs(AimCurve.wrap(Math.toDegrees(Math.atan2(-box.getCenter().x, box.getCenter().z)) - yaw)) + 1e-9, "the long way: " + turn);
         }
-    }
-
-    @Test
-    void goesFurtherInsideWhenItCrossesTheView() {
-        Vec3 ahead = new Vec3(0, 0, 3);
-        assertEquals(0.1, HitPoint.inside(0.1, 0.5, ahead, new Vec3(0, 0, -0.4)), 1e-9);
-        assertEquals(0.25, HitPoint.inside(0.1, 0.5, ahead, new Vec3(0.3, 0, -0.4)), 1e-9);
     }
 }

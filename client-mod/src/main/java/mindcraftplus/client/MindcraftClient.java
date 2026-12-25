@@ -348,7 +348,7 @@ public final class MindcraftClient implements ClientModInitializer {
         switch (op) {
             case "aim" -> {
                 if (request.has("entity")) motor.aimAtCreature(request.get("entity").getAsInt(), request.has("strike") && request.get("strike").getAsBoolean(),
-                    Math.clamp(number(request, "edge"), 0, 1), Math.clamp(number(request, "moving"), 0, 5));
+                    number(request, "from"), number(request, "to"), number(request, "width"));
                 else if (request.has("yaw")) motor.aimAlong(number(request, "yaw"), number(request, "pitch"));
                 else motor.aimAt(new Vec3(number(request, "x"), number(request, "y"), number(request, "z")),
                     request.has("room") ? Math.clamp(number(request, "room"), 0.005, 1) : AIM_ROOM);
