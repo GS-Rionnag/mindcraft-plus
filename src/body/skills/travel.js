@@ -48,6 +48,7 @@ class Traveller {
         this.aimed = null;
         this.moves = [];
         this.index = 0;
+        this.sure = 0;
         this.phase = null; // how far a move that needs care has got
         this.replan = true;
         this.own = new Map(); // what must be where the body is, seen or not
@@ -227,6 +228,7 @@ class Traveller {
         globalThis.DBG?.(`plan ${plan.status} ${plan.reason ?? ''} ${JSON.stringify(plan.look ?? '')} ${plan.moves.slice(0, 14).map(m => m.type + ' ' + m.to).join(' | ')}`);
         this.moves = plan.moves;
         this.index = 0;
+        this.sure = 0; // moves before this one are behind it. Those between it and index were left out for a straight line
         this.phase = null;
         this.leg = null;
         if (plan.status === 'none') {
@@ -235,6 +237,7 @@ class Traveller {
         }
         // from the edge of a block the first move may not be free, though it is from the middle
         const own = blockOf(state);
+        this.start = own; // not where the last move of the old plan ended
         if (state.on_ground && this.moves.length && !this._clearTo(this.moves[0]) && flatDistance(middle(own), state) > 0.2 && !same(this.moves[0].to, own))
             this.moves = [{ type: 'walk', to: own }, ...this.moves];
         return undefined;
@@ -344,6 +347,7 @@ class Traveller {
     _done(move) {
         this.start = move.to;
         this.index++;
+        this.sure = this.index;
         this.phase = null;
         this.leg = null;
     }
@@ -365,6 +369,7 @@ class Traveller {
                 if (i > this.index) this.leg = null;
                 this.index = i;
             }
+            if (!line && this.index > this.sure) line = this._fallBack();
         }
         const move = moves[this.index];
         const to = middle(move.to);
@@ -400,6 +405,7 @@ class Traveller {
         }
         this.airborne_to = null;
         if (off > 100) { globalThis.DBG?.(`TURN ${off.toFixed(0)} to ${move.to}`); return this.hold([]); } // turning around on the spot
+        globalThis.DBG?.(`FOOT ${move.type} ${move.to} line ${!!line} rises ${line?.rises} off ${off.toFixed(0)} problem ${JSON.stringify(lineOver(this.world, state, to, SPARE).problem)}`);
         const run = line ? line.length : left;
         const sprint = !falling && !care && state.food > 6 && off < 25 && run > (this.held.includes('sprint') ? 2.5 : SPRINT_FROM) && !this._overshoots(line, to);
         // a jump of its own is only in the moves when there is no straight line
@@ -412,6 +418,23 @@ class Traveller {
         this.held_running = [...keys];
         if (jump || state.in_water) keys.push('jump');
         this.hold(keys);
+    }
+
+    /** It drifted off the straight line to a move further on: back to the nearest ones it had left out for that. */
+    _fallBack() {
+        const { moves, state } = this;
+        const away = (i) => flatDistance(middle(moves[i].to), state);
+        let nearest = this.sure;
+        for (let i = this.sure; i < this.index; i++) if (away(i) <= away(nearest)) nearest = i;
+        for (let i = this.index - 1; i >= nearest; i--) {
+            const line = this._clearTo(moves[i]);
+            if (!line || away(i) < 0.4) continue;
+            this.index = i;
+            this.leg = null;
+            return line;
+        }
+        if (this.states_since_plan > 3) this.replan = true;
+        return null;
     }
 
     /** After a jump up at a run one lands three blocks on: not where that is over an edge or past the end. */
@@ -508,7 +531,7 @@ class Traveller {
             const running = this.speed > 0.1 && (this.velocity.x * along.x + this.velocity.z * along.z) / this.speed > 0.98;
             // the longest jumps need an exact start. For a short one it is enough to face the other side
             const easy = length < 3.2;
-            const aligned = Math.abs(wrap(yaw - state.yaw)) < (easy ? 8 : 3) && side < (easy ? 0.25 : 0.12);
+            const aligned = Math.abs(wrap(yaw - state.yaw)) < (easy ? 20 : 3) && side < (easy ? 0.25 : 0.12);
             if (aligned && ((running || easy) && gone < 0.3 || this._stepOnto(this._runUp(takeoff, along, length)))) this.phase.name = 'run';
             else if (!aligned) this._stepOnto(this._runUp(takeoff, along, length));
             if (this.phase.states > 100) this._failed();

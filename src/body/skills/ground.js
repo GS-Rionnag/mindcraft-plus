@@ -80,6 +80,7 @@ export function lineOver(world, from, to, spare = 0) {
     for (let d = Math.min(STEP, whole); whole > 0; d = Math.min(d + STEP, whole)) {
         const supports = [];
         const [middle, ...sides] = columns(from.x + direction.x * d, from.z + direction.z * d, half);
+        const body = columns(from.x + direction.x * d, from.z + direction.z * d);
         for (const [x, z] of [middle, ...sides]) {
             const found = column(world, x, z, floor);
             const own = standing.includes(key(x, 0, z));
@@ -91,8 +92,8 @@ export function lineOver(world, from, to, spare = 0) {
             const is_side = x !== middle[0] || z !== middle[1];
             // beside a drop is fine, over it is not
             if (found.drop && is_side) continue;
-            // what only the spare room touches where it stands is no obstacle
-            if (own && is_side && (found.problem || found.support - floor > STEP_UP) && !HURTS.has(world.get(...(found.at ?? [x, Math.floor(floor + 0.01), z]))?.name)) continue;
+            // what only the spare room touches where it stands is no obstacle, but a step is one once the body gets to it
+            if (own && is_side && (found.problem || found.support - floor > STEP_UP && !body.some(([bx, bz]) => bx === x && bz === z)) && !HURTS.has(world.get(...(found.at ?? [x, Math.floor(floor + 0.01), z]))?.name)) continue;
             if (found.problem) return { problem: found.problem, unseen: found.unseen, at: found.at, length: d - STEP, floor, rises };
             supports.push(found.support);
         }
