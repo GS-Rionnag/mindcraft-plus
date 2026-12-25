@@ -144,3 +144,20 @@ test('the owner stops it between two blocks, and nothing breaks after that', asy
     assert.equal(body.broken.length, at_stop);
     assert.deepEqual(body.keys, []);
 });
+
+test('sand and gravel that fall out of their place are not told as broken', async () => {
+    for (const seed of [3, 17, 58]) {
+        const { status, message, body } = await collect(w => w.fill(-1, 64, 3, 1, 66, 4, 'gravel'), 'gravel', 8, { seed });
+        assert.equal(status, 'done', message);
+        assert.match(message, new RegExp(`broke ${body.broken.length} blocks`), `it broke ${body.broken.length}`);
+    }
+});
+
+test('it looks for more from in front of the hole that an ore left, and does not walk round the wall for that', async () => {
+    const { message, body } = await collect(w => {
+        w.fill(-3, 64, 4, 3, 67, 4, 'stone');
+        w.set(1, 66, 4, 'iron_ore');
+    }, 'iron_ore', 2);
+    assert.match(message, /1 iron_ore arrived/);
+    assert.ok(body.trace.every(({ z }) => z < 4), 'it went behind the wall');
+});
