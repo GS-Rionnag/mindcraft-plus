@@ -7,6 +7,7 @@ import { lineOver, swimOver } from './ground.js';
 // only takes the moves that need care one at a time.
 
 const THINK_MS = 15; // of a state, which is 50 ms. Nearly all plans take less
+const REST_MS = 35; // and while it stands and waits for the plan, where nothing is late but the plan
 // The head moves only for a reason. Any pitch in here shows the ground ahead, so one in here is kept
 const WALKING = [5, 35];
 const UPHILL = [-15, 12]; // what is over the head further on has to be seen too
@@ -195,7 +196,7 @@ class Traveller {
         this.states_since_plan++;
         if (this.replan && !this.thinking && this._settled()) this._think(goal);
         if (this.thinking && this._settled()) {
-            const plan = this.thinking.planning.advance({ ms: THINK_MS });
+            const plan = this.thinking.planning.advance({ ms: this.speed < 0.02 && !this.thinking.walk_on ? REST_MS : THINK_MS });
             if (plan) {
                 const end = this._follow(plan);
                 if (end !== undefined) return end;
