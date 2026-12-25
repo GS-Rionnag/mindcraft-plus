@@ -109,6 +109,7 @@ test('kept afloat it only holds jump, says why, and gives the controls back on t
         }
         await t.agent.runTask('lookAt', NEAR);
         asked.length = 0;
+        const listeners = t.body.listenerCount('state');
         Object.assign(t.body.state, { in_water: true, on_ground: false, yaw: 30, pitch: 5 });
         await t.runner.release(t.agent.driver);
         for (let i = 0; i < 50; i++) await t.body.nextState();
@@ -124,7 +125,20 @@ test('kept afloat it only holds jump, says why, and gives the controls back on t
         Object.assign(t.body.state, { on_ground: true, in_water: false });
         for (let i = 0; i < 5; i++) await t.body.nextState();
         assert.equal(t.body.has_control, false);
-        assert.equal(t.body.listenerCount('state'), 0);
+        assert.equal(t.body.listenerCount('state'), listeners);
+    });
+});
+
+test('kept afloat also when the agent lets go while the player bobs out of the water', async () => {
+    await withOutside(async (t) => {
+        await t.outside.call(t.claude, 'lookAt', NEAR);
+        Object.assign(t.body.state, { in_water: true, on_ground: false });
+        await t.body.nextState();
+        t.body.state.in_water = false;
+        await t.body.nextState();
+        await t.runner.release(t.claude);
+        assert.ok(t.body.has_control);
+        assert.deepEqual(t.body.keys, ['jump']);
     });
 });
 

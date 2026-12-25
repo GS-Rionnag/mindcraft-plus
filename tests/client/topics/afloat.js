@@ -54,6 +54,17 @@ export async function run() {
         await sleep(300);
     }
 
+    section('afloat whenever it lets go, up or down in the water');
+    const labels = [];
+    for (let i = 0; i < 10; i++) {
+        await call('lookAt', { target: { block_loc: [x, -61, z + 3] } });
+        await sleep(i * 70);
+        await call('stop');
+        await sleep(300);
+        labels.push((await status()).label);
+    }
+    check('it is kept afloat every time', labels.every(label => label === LABEL), `${labels.filter(label => label === LABEL).length} of ${labels.length}`);
+
     section('afloat, until it stands on something');
     let answer = await call('goTo', { target: { block_loc: [x, -61, z] }, closeness: 1 });
     while (answer.text.includes('STILL RUNNING')) answer = await call('wait');

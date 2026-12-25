@@ -2,6 +2,7 @@ import { EventEmitter } from 'events';
 
 const MENU_MS = 10000;
 const AFLOAT = 'Keeping you afloat'; // which the owner sees
+const BOB_STATES = 20;
 const BY_OWNER = ['input', 'command', 'key']; // and not by a death, leaving the world or a lost connection
 
 class Interrupted extends Error {}
@@ -34,6 +35,9 @@ export class TaskRunner extends EventEmitter {
         this.stopped = false;
         this.floating = false; // it has the controls for nobody, to keep the player from drowning
         this.stops = 0; // how often it was stopped. A task belongs to the count it was asked for in
+        // bobbing on the water a swimmer is out of it for a few states
+        this.wet = 0;
+        body.on('state', ({ in_water, on_ground }) => { this.wet = in_water ? BOB_STATES : on_ground ? 0 : Math.max(0, this.wet - 1); });
         body.on('control', ({ bot, reason }) => {
             if (!bot && reason !== 'released') this.stop(reason);
         });
@@ -139,8 +143,9 @@ export class TaskRunner extends EventEmitter {
 
     /** Whether the player goes under when all keys are let go. */
     _sinks() {
-        const { in_water, on_ground, air } = this.body.state ?? {};
-        return !!in_water && (!on_ground || air < 300);
+        const { in_water, on_ground, climbing, air } = this.body.state ?? {};
+        if (in_water) return !on_ground || air < 300;
+        return this.wet > 0 && !on_ground && !climbing;
     }
 
     /**
