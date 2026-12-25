@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -19,7 +19,8 @@ import { Here } from '../wall/machines.js';
 import { frames } from '../wall/mp4.js';
 import { Recordings } from '../wall/recordings.js';
 import { Wall, serve } from '../wall/server.js';
-import { Log, Source } from '../wall/source.mjs';
+import { Log, Source, ownCommit } from '../wall/source.mjs';
+import { Wishes, commitAt } from '../wall/wishes.js';
 import { commandWords, keyWords, momentWords, outcome, partWords } from '../wall/words.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -485,7 +486,6 @@ test('a run says how far it came, how fast against the last one, and what was th
     madeRun(runs, 'one', { began: 1000 });
     madeRun(runs, 'two', { began: 2000, waits: [1, 2, 3], run: { stand_in: 'brain.js', clean: false } });
     madeRun(runs, 'broken', { began: 500, run: { ended: null } });
-    writeFileSync(path.join(dir, 'lessons.json'), JSON.stringify([{ sentence: 'Keep the button held', commit: null }]));
     const recordings = new Recordings(runs);
     assert.deepEqual(recordings.list().map(({ id }) => id), ['two', 'one', 'broken']);
     assert.deepEqual(recordings.shown(), { latest: 'two', best: null, by: null });
@@ -495,7 +495,7 @@ test('a run says how far it came, how fast against the last one, and what was th
     // ten ticks are half a second, and three of them were thinking
     assert.deepEqual(two.chapters.map(({ title, from, to, seconds, against }) => [title, from, to, seconds, against]), [['At the old house', 0, 4, 0.1, 'as fast'], ['The old mine', 5, 9, 0.25, 'as fast']]);
     assert.match(two.summary, /as fast as last time\. .*Came as far as: The old mine/);
-    assert.deepEqual([two.newer, two.not_yet, two.warnings.length], [null, ['Keep the button held'], 2]);
+    assert.deepEqual([two.newer, two.warnings.length], [null, 2]);
     const one = await recordings.about(recordings.get('one'));
     assert.deepEqual([one.newer, one.best, one.best_by], ['two', true, 'owner']);
     assert.match((await recordings.about(recordings.get('broken'))).summary, /^Broke off after 0:0/);
@@ -577,4 +577,44 @@ test('a note to a run goes through its states, from the page and from the comman
         server.closeAllConnections();
         wall.machines[0].close();
     }
+});
+
+test('a version says which wishes of the owner it has, of those that concern the test', async () => {
+    const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+    const [head, before] = [git('rev-parse', 'HEAD'), git('rev-parse', 'HEAD~1')];
+    const { dir } = folders();
+    const file = path.join(dir, 'wishes.json');
+    writeFileSync(file, JSON.stringify([
+        { id: 'a', say: 'Holds still', about: ['all'], state: 'in main', commit: before, since: '2026-12-24' },
+        { id: 'b', say: 'Holds the button', about: ['dig'], state: 'in main', commit: head, since: '2026-12-25' },
+        { id: 'c', say: 'Eyes up', about: ['walk'], state: 'being built', commit: null, since: '2026-12-25' },
+        { id: 'd', say: 'Turns once', about: ['mine'], state: 'being checked', commit: 'f'.repeat(40), since: '2026-12-25' },
+    ]));
+    const wishes = new Wishes(file);
+    assert.deepEqual(await wishes.of(before, 'The bot is digging'), { known: true, missing: ['Holds the button'], there: ['Holds still'], building: [], older: true });
+    assert.deepEqual(await wishes.of(head, 'The bot digs while it walks'), { known: true, missing: [], there: ['Holds the button', 'Holds still'], building: ['Eyes up'], older: false });
+    assert.deepEqual(await wishes.of(head, 'Minecraft'), { known: true, missing: [], there: ['Holds still'], building: [], older: false });
+    assert.deepEqual(await wishes.of(null, null), { known: false, missing: [], there: [], building: ['Eyes up'], older: false });
+    assert.deepEqual([wishes.names('mining'), wishes.names('calm')], [true, false]);
+    assert.deepEqual(Object.values(wishes.groups()).map(group => group.map(({ say }) => say)), [['Holds the button', 'Holds still'], ['Turns once'], ['Eyes up']]);
+    assert.deepEqual(new Wishes(path.join(dir, 'none.json')).groups(), { there: [], checked: [], built: [] });
+});
+
+test('the version of a run is the commit its folder was at when it began', async () => {
+    const { dir } = folders();
+    const at = path.join(dir, 'code');
+    const git = (when, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: at, encoding: 'utf8', env: { ...process.env, GIT_COMMITTER_DATE: when, GIT_AUTHOR_DATE: when } }).trim();
+    mkdirSync(at);
+    git('', 'init', '-q');
+    const commits = [1, 2].map(hour => {
+        git(`2026-12-25T0${hour}:00:00Z`, 'commit', '-q', '--allow-empty', '-m', `${hour}`);
+        return git('', 'rev-parse', 'HEAD');
+    });
+    assert.equal(await commitAt(at, Date.parse('2026-12-25T01:30:00Z')), commits[0]);
+    assert.equal(await commitAt(at, Date.parse('2026-12-25T02:30:00Z')), commits[1]);
+    assert.equal(await commitAt(at, Date.parse('2026-12-25T00:30:00Z')), null);
+    assert.equal(await commitAt(path.join(dir, 'none'), Date.now()), null);
+    const own = path.join(dir, 'own');
+    git('', 'worktree', 'add', '-q', '--detach', own, commits[0]);
+    assert.deepEqual([ownCommit(own), ownCommit(at)], [commits[0], null]);
 });

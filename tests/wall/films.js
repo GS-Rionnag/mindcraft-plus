@@ -55,12 +55,15 @@ function nameOf(file, size) {
     return hash.digest('hex').slice(0, 16);
 }
 
-/** What a small file beside a film says, "film.json" for "film.mp4": {"older": true, "newer": "calm.mp4"}. */
-function olderThan(film) {
+/**
+ * What a small file beside a film says, "film.json" for "film.mp4": {"commit": "7caa8e10", "about": "walk", "older": true, "newer": "calm.mp4"}.
+ * All of it can be left out. commit is the version of the bot, about what the film shows if its name does not say it.
+ */
+function besides(film) {
     try {
-        const { older, newer } = JSON.parse(readFileSync(film.replace(/\.\w+$/, '.json'), 'utf8'));
-        return older ? { file: newer ? path.join(path.dirname(film), String(newer)) : null } : null;
-    } catch { return null; }
+        const { older, newer, commit, about } = JSON.parse(readFileSync(film.replace(/\.\w+$/, '.json'), 'utf8'));
+        return { commit: commit ?? null, about: about ? String(about) : null, older: older ? { file: newer ? path.join(path.dirname(film), String(newer)) : null } : null };
+    } catch { return {}; }
 }
 
 export class Films {
@@ -96,8 +99,9 @@ export class Films {
                 if (!known.film) continue;
                 // two copies are one film, as old as the first of them
                 const { film } = known, copy = found.get(film.id);
-                const older = olderThan(file) ?? copy?.older ?? null;
-                found.set(film.id, { ...copy?.at <= at ? copy : film, older });
+                const told = besides(file);
+                const [older, commit, about] = ['older', 'commit', 'about'].map(name => told[name] ?? copy?.[name] ?? null);
+                found.set(film.id, { ...copy?.at <= at ? copy : film, older, commit, about });
             }
         }
         const all = [...found.values()].sort((a, b) => !!a.older - !!b.older || b.at - a.at);

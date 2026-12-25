@@ -9,7 +9,7 @@ let work = Promise.resolve();
 let ending = false;
 const suites = new Map();
 
-/** @param {{n, of, versions, attempt}} page - which run of how many it is, and how the version stands, for the page that shows running tests. */
+/** @param {{n, of, versions, attempt, commit}} page - which run of how many it is, and how the version stands, for the page that shows running tests. */
 async function play({ suite, course: name, page = null, ...job }) {
     const key = JSON.stringify(suite);
     if (!suites.has(key)) suites.set(key, await suiteOf(suite));
@@ -17,7 +17,7 @@ async function play({ suite, course: name, page = null, ...job }) {
     const course = courses.find(entry => entry.name === name);
     if (page) {
         about(page.versions > 1 ? `${page.versions} versions of the bot play the same practice courses, to see which is better` : 'The bot plays practice courses, and gets a score for each');
-        part({ n: page.n, of: page.of, name: name.replaceAll('_', ' '), about: course.about, attempt: page.attempt });
+        part({ n: page.n, of: page.of, name: name.replaceAll('_', ' '), about: course.about, attempt: page.attempt, commit: page.commit });
     }
     const result = await game.play({ ...job, settings, course });
     const { row } = result;

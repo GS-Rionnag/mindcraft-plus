@@ -1,7 +1,7 @@
 // The page: a tile for each test that runs, and one of them big. The server says what is, and sends pictures only of what
 // this page says it shows.
 
-import { $, make, put } from '/make.js';
+import { $, drawVersion, make, put } from '/make.js';
 
 const runs = new Map(); // key: what the server says of it
 let keys = [];
@@ -65,12 +65,12 @@ function newTile(key) {
     const box = make('button', 'tile');
     box.type = 'button';
     box.dataset.key = key;
-    const tile = { box, image: make('img'), none: make('p', 'none'), time: make('span', 'mark time'), machine: make('span', 'mark'), age: make('span', 'mark'), doing: make('p', 'doing'),
+    const tile = { box, image: make('img'), none: make('p', 'none'), time: make('span', 'mark time'), machine: make('span', 'mark'), age: make('span', 'mark'), older: make('span', 'mark', 'Older version'), doing: make('p', 'doing'),
         about: make('p', 'about'), part: make('p', 'part'), bar: make('i'), who: make('p', 'who') };
     tile.image.alt = '';
     tile.image.hidden = true;
     tile.track = make('div', 'bar', tile.bar);
-    box.append(make('div', 'view', tile.image, tile.none, tile.time, make('div', 'marks', tile.machine, tile.age), tile.doing), make('div', 'words', tile.about, tile.part, tile.track, tile.who));
+    box.append(make('div', 'view', tile.image, tile.none, tile.time, make('div', 'marks', tile.machine, tile.age, tile.older), tile.doing), make('div', 'words', tile.about, tile.part, tile.track, tile.who));
     box.addEventListener('click', () => { location.hash = encodeURIComponent(key); });
     watcher.observe(box);
     tiles.set(key, tile);
@@ -93,6 +93,7 @@ function drawTile(key) {
     put(tile.none, picture ? '' : noPicture(run));
     put(tile.machine, run.machine);
     tile.machine.hidden = !several();
+    tile.older.hidden = !run.version?.older;
     const attempt = attemptText(run.part);
     const text = attempt || partText(run.part && { ...run.part, about: run.part.about ? '' : null });
     const wrong = run.failed ? `${run.failed} wrong` : '';
@@ -322,6 +323,7 @@ function drawBig() {
     put($('big_about'), run.about);
     const time = run.state === 'ended' ? `${WORDS[run.how]}. ${run.reason}` : run.started ? `runs for ${length(Date.now() - run.started)}` : 'waits for its turn';
     put($('big_who'), facts(whoText(run), `on ${run.machine}`, time));
+    drawVersion($('big_version'), run.version);
     const newest = big.moments.at(-1);
     const from_past = past ?? (run.state === 'ended' ? newest : null);
     const url = from_past ? `/moment/${big.key.split('/').map(encodeURIComponent).join('/')}/${from_past.at}` : live?.url;

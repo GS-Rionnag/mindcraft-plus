@@ -119,7 +119,7 @@ async function race({ suite, courses, candidates, limits, repeats, out, seeds })
     };
     let done = 0;
     let begun = 0;
-    games.page = job => ({ n: Math.min(++begun, jobs.length), of: jobs.length, versions: candidates.length, attempt: candidates.length > 1 ? standing(run.rows, job.candidate, candidates) : null });
+    games.page = job => ({ n: Math.min(++begun, jobs.length), of: jobs.length, versions: candidates.length, attempt: candidates.length > 1 ? standing(run.rows, job.candidate, candidates) : null, commit: job.candidate.origin.commit ?? null });
     await games.play(jobs, { name: suite.name, seeds }, (job, { row, trace, reports, ...recorded }, last) => {
         if (last) done++;
         run.rows.push(row);

@@ -18,6 +18,7 @@ import { History } from './history.js';
 import { Far, Here } from './machines.js';
 import { workspaces } from './orca.js';
 import { Recordings } from './recordings.js';
+import { Wishes, commitAt } from './wishes.js';
 import { commandWords, keyWords, withoutGame, momentWords, outcome, partWords } from './words.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -29,7 +30,8 @@ const TILE = { fps: 1, now_ms: 1000 };
 const BIG = { fps: 12, now_ms: 250 };
 const SLOW_LINK = 512 * 1024; // bytes on the way to a page, above which it gets no more pictures
 const FILES = { '/live': ['index.html', 'text/html'], '/page.js': ['page.js', 'text/javascript'], '/page.css': ['page.css', 'text/css'],
-    '/': ['film.html', 'text/html'], '/film.js': ['film.js', 'text/javascript'], '/film.css': ['film.css', 'text/css'], '/make.js': ['make.js', 'text/javascript'] };
+    '/': ['film.html', 'text/html'], '/film.js': ['film.js', 'text/javascript'], '/film.css': ['film.css', 'text/css'], '/make.js': ['make.js', 'text/javascript'],
+    '/asked': ['asked.html', 'text/html'], '/asked.js': ['asked.js', 'text/javascript'] };
 // workspaces that build tools: what they run is a check of those, whatever the bot does in it
 const TOOL_MAKERS = (process.env.TEST_WALL_TOOLS ?? 'test-wall,test-client').split(',');
 const MOST_BODY = 100000;
@@ -50,13 +52,14 @@ async function small(body, width) {
 }
 
 export class Wall {
-    constructor({ machines = [new Here()], feedback = new Feedback(), history = new History(), who = workspaces, films = new Films(), recordings = new Recordings() } = {}) {
+    constructor({ machines = [new Here()], feedback = new Feedback(), history = new History(), who = workspaces, films = new Films(), recordings = new Recordings(), wishes = new Wishes() } = {}) {
         this.machines = machines;
         this.feedback = feedback;
         this.history = history;
         this.who = who;
         this.films = films;
         this.recordings = recordings;
+        this.wishes = wishes;
         this.mail_at = 0;
         this.runs = new Map(); // key: {machine, run, now, view, looking}
         this.order = [];
@@ -126,9 +129,27 @@ export class Wall {
                 Object.assign(this.runs.get(key), { run });
             }
         }
-        for (const entry of this.runs.values()) if (entry.machine === machine) entry.view = this._view(entry);
+        for (const entry of this.runs.values()) {
+            if (entry.machine !== machine) continue;
+            // of those that ended only the one that is open: there are many, and git is asked for each
+            if (entry.run.state === 'runs' || [...this.pages.values()].some(({ big }) => big === entry.key)) await this._learnVersion(entry);
+            entry.view = this._view(entry);
+        }
         this._tellRuns();
         this._look();
+    }
+
+    /** Finds which version of the bot a run plays, and what of the owner's wishes is in it. */
+    async _learnVersion(entry) {
+        const { run, machine } = entry;
+        const { about, parts, every } = commandWords(run.command ?? [], run.root);
+        if (!(run.game ?? !withoutGame(run.command))) return;
+        const { test } = run;
+        // the code may be another than that of the folder it is started in, when versions are compared. What a folder of another computer was at, only that one knows
+        const here_now = machine.name === 'here' && (!run.where || run.where === 'here');
+        const commit = test?.part?.commit ?? (here_now ? await commitAt(run.root ?? test?.root, run.started) : null) ?? test?.commit ?? run.commit ?? null;
+        const text = every ? null : [test?.about ?? about, ...parts, test?.part?.name, test?.part?.about].filter(words => words).join(' ');
+        entry.version = await this.wishes.of(commit, text);
     }
 
     /** Whose run it is: the workspace, the agent and what it works on. */
@@ -143,7 +164,7 @@ export class Wall {
         return { whose: name && name.replaceAll(/[_-]+/g, ' '), session: by ?? agent?.id ?? null, why: why ?? agent?.does ?? null };
     }
 
-    _view({ key, machine, run, now }) {
+    _view({ key, machine, run, now, version = null }) {
         const { about, parts, each, vague, tool } = commandWords(run.command ?? [], run.root);
         const known = { ...run, parts, each };
         const ended = run.state === 'ended' ? { ended: run.ended, ...outcome(known) } : {};
@@ -156,7 +177,7 @@ export class Wall {
             doing: run.state === 'runs' ? momentWords(known, now) : null, ...whose, why: instead ? null : why,
             tool: run.test?.tool ?? (!!tool || TOOL_MAKERS.some(name => whose.whose === name.replaceAll(/[_-]+/g, ' '))),
             queued: run.queued, started: run.started, first: run.kind === 0, last: run.kind === 3, passed: told?.passed ?? 0, failed: told?.failed ?? 0,
-            game: run.game ?? !withoutGame(run.command), sees: run.live || machine.windows ? 'live' : run.shot_at ? 'shot' : null, told: !!(run.test || run.log?.lines.length), ...ended,
+            game: run.game ?? !withoutGame(run.command), sees: run.live || machine.windows ? 'live' : run.shot_at ? 'shot' : null, told: !!(run.test || run.log?.lines.length), version, ...ended,
         };
     }
 
@@ -380,7 +401,15 @@ export class Wall {
         this._mail().catch(() => {});
         const { file: _, run, ...known } = found.film;
         const letters = this.feedback.entries.filter(entry => entry.film?.id === id).map(({ id: letter, state, problem, answers, at }) => ({ id: letter, state, problem, answers, at }));
-        return { ...known, notes: found.keeper.notes(id), letters, run: run ? await this.recordings.about(found.film) : null };
+        return { ...known, notes: found.keeper.notes(id), letters, run: run ? this.recordings.about(found.film) : null, version: await this._filmVersion(found.film) };
+    }
+
+    /** What of the owner's wishes is in the version a film shows. */
+    _filmVersion({ name, run, commit = null, about = null }) {
+        if (run) return this.wishes.of(run.commit ?? null); // it does everything
+        const text = `${name} ${about ?? ''}`;
+        // of a film whose name says nothing, nobody knows what it leaves out
+        return this.wishes.of(commit, this.wishes.names(text) ? text : null);
     }
 
     /** What a page does with a film and its notes. */
@@ -469,6 +498,7 @@ export function serve(wall, port) {
             return res.writeHead(200, { ...HEADERS, 'content-type': `${type}; charset=utf-8` }).end(readFileSync(path.join(here, 'page', name)));
         }
         if (pathname === '/film') return res.writeHead(302, { location: '/' }).end(); // where the films were first
+        if (pathname === '/wishes') return json(wall.wishes.groups());
         if (what === 'changed') return json(wall.recordings.changed());
         if (what === 'films') {
             if (!one) return json(wall.filmList());

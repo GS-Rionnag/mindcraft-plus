@@ -1,7 +1,7 @@
 // A film of the bot, frame by frame: the owner marks stretches, draws on the picture and writes what a person would do.
 // A frame is known by its number. The server read from the file when each one shows.
 
-import { $, dayOf, make, put } from '/make.js';
+import { $, dayOf, drawVersion, make, put } from '/make.js';
 
 const video = $('video');
 const film = { id: null, times: [], notes: [], letters: [], run: null };
@@ -576,7 +576,7 @@ function drawRun() {
     $('best').disabled = run.best;
     const newer = run.newer && make('a', '', 'A newer run is there');
     if (newer) newer.href = `#${run.newer}`;
-    $('notices').replaceChildren(...[newer, run.not_yet.length ? `You said this already, and it is not in this run yet: ${run.not_yet.map(text => text.replace(/\.$/, '')).join('. ')}.` : null, ...run.warnings]
+    $('notices').replaceChildren(...[newer, ...run.warnings]
         .filter(text => text).map(text => make('li', '', text)));
     $('chapters').replaceChildren(...run.chapters.map(({ title, from, seconds, against, open, result }) => {
         const facts = [clock(seconds).slice(0, -3), against, result && result !== 'done' ? result : null].filter(text => text).join(', ');
@@ -872,6 +872,7 @@ async function open(id) {
     $('which').value = id;
     document.title = film.run ? capital(film.name) : `${capital(film.name)}, a film of the bot`;
     drawRun();
+    drawVersion($('version'), film.version);
     layOut();
     drawNotes();
     answers_timer = setTimeout(again, 20000);

@@ -22,3 +22,22 @@ export function dayOf(at) {
     const day = days === 0 ? 'today' : days === 1 ? 'yesterday' : days > 1 && days < 7 ? `${days} days ago` : then.toLocaleDateString([], { dateStyle: 'medium' });
     return `${day}, ${then.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
 }
+
+const inner = (text) => text[0].toLowerCase() + text.slice(1).replace(/\.$/, '');
+
+/** Writes what of the owner's wishes is in the version on the screen, and what is not. */
+export function drawVersion(box, version) {
+    const text = JSON.stringify(version);
+    if (box.dataset.drawn === text) return;
+    box.dataset.drawn = text;
+    box.hidden = !version;
+    if (!version) return;
+    const { known, missing, there, building } = version;
+    const all = (sentences) => `${sentences.map(inner).join('; ')}.`;
+    const lines = [
+        !known ? make('p', '', make('b', '', 'Version not known')) : missing.length ? make('p', '', make('b', '', 'Not in this version yet: '), all(missing)) : null,
+        building.length ? make('p', 'building', 'Still being worked on: ', all(building)) : null,
+        there.length ? make('details', '', make('summary', '', `Already in this version (${there.length})`), make('p', '', all(there))) : null,
+    ];
+    box.replaceChildren(...lines.filter(line => line));
+}

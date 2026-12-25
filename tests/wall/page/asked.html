@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>What you asked for</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath fill='none' stroke='%23388e5a' stroke-width='1.6' d='M1 4l2 2 4-5'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/page.css">
+<script type="module" src="/asked.js"></script>
+</head>
+<body>
+<header>
+    <nav><a href="/">The big run</a><a href="/live">Live tests</a><a href="/asked" aria-current="page">What you asked for</a></nav>
+    <p id="trouble" role="status"></p>
+</header>
+<main id="asked">
+    <section><h2>In the bot now <span id="there_count"></span></h2><ol id="there"></ol></section>
+    <section><h2>Being checked <span id="checked_count"></span></h2><ol id="checked"></ol></section>
+    <section><h2>Being built <span id="built_count"></span></h2><ol id="built"></ol></section>
+</main>
+</body>
+</html>

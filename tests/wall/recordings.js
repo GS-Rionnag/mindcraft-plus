@@ -5,14 +5,12 @@ import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
-import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { sameMoment } from '../client/recording/moment.js';
 import { checkedNote, drawnPictures } from './films.js';
 import { frames } from './mp4.js';
 import { findNote, newNumber, notesDir, notesOf, readJson, recordings_folder, setState, writeJson } from './note_file.mjs';
 
-const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const TICKS_S = 20;
 const LEAST_PAUSE = 20; // rows of thinking that are worth jumping over
 const PACK_MS = 60000;
@@ -31,7 +29,6 @@ export class Recordings {
         this.dir = dir;
         this.known = new Map(); // id: {at, film}
         this.rows = new Map(); // id: {ticks, events}
-        this.in_main = new Map(); // "commit commit": whether the first is in the second
         this.dropped = null;
     }
 
@@ -121,7 +118,7 @@ export class Recordings {
     }
 
     /** What the page says about a run, and what it needs to play it. */
-    async about(film) {
+    about(film) {
         const { id, run, times } = film;
         const per = run.film?.per_tick ?? 1;
         const films = this.list();
@@ -147,32 +144,12 @@ export class Recordings {
             per_tick: per, latest: id === latest, best: id === best, best_by: id === best ? by : null, summary: facts.join('. '),
             newer: films[0].id === id ? null : films[0].id, chapters: chapters.map(({ id: name, title, from, to, seconds, result, against: told, open }) => ({ id: name, title, from, to, seconds, result: result ?? null, against: told, open })),
             pauses: this._pauses(film).map(({ from, to, text }) => ({ from: from * per, to: (to + 1) * per - 1, text })),
-            not_yet: await this._notInIt(run),
             warnings: [
                 run.stand_in && 'A simple stand-in chose what to do next, not the bot\'s real brain.',
                 run.clean === false && 'The PC was busy, so times do not count.',
                 run.film?.pictures && per === 1 && 'The film is less smooth than the game.',
             ].filter(text => text),
         };
-    }
-
-    /** What the owner said before and that is not in the code this run was made with. */
-    async _notInIt(run) {
-        const lessons = readJson(path.join(this.dir, '..', 'lessons.json')) ?? [];
-        const missing = await Promise.all((Array.isArray(lessons) ? lessons : []).map(async ({ sentence, commit }) => !commit || run.commit && await this._isIn(commit, run.commit) === false ? sentence : null));
-        return missing.filter(sentence => sentence);
-    }
-
-    /** Whether a commit is in another. null if that cannot be told. */
-    _isIn(commit, other) {
-        const key = `${commit} ${other}`;
-        if (![commit, other].every(name => /^[0-9a-f]{7,40}$/.test(name))) return Promise.resolve(null);
-        if (!this.in_main.has(key)) {
-            this.in_main.set(key, new Promise(resolve => {
-                execFile('git', ['merge-base', '--is-ancestor', commit, other], { cwd: root, windowsHide: true }, error => resolve(!error ? true : error.code === 1 ? false : null));
-            }));
-        }
-        return this.in_main.get(key);
     }
 
     // ---- the same moment in another run ----
