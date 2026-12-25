@@ -32,7 +32,9 @@ test('never over ground that is a drop, hurts or was not seen: the other side th
     const lava = flat();
     lava.fill(2, 63, -5, 6, 63, 35, 'lava');
     assert.ok(heads(lava, [-0.5, 12.5]).x < 1.8);
-    assert.ok(heads(flat(), [-0.5, 12.5], { unseen: here }).x < 0.5);
+    // what was not seen may still come in view on the way there, until it is near
+    assert.equal(heads(flat(), [-0.5, 12.5], { unseen: here }), null);
+    assert.ok(heads(flat(), [-0.5, 5.5], { unseen: here }).x < 0.5);
 });
 
 test('does not begin steeper than a run allows, and keeps the side it chose', () => {
@@ -44,4 +46,11 @@ test('does not begin steeper than a run allows, and keeps the side it chose', ()
     const side = Math.sign(aside.point(ME, TO, SPEED, [{ id: 1, room: 3 }]).x - 0.5);
     x = 0.4; // which alone would be a reason for the other side
     assert.equal(Math.sign(aside.point(ME, TO, SPEED, [{ id: 1, room: 3 }]).x - 0.5), side);
+});
+
+test('with little space it passes closer, but never heads for the creature itself', () => {
+    for (const edge of [3, 4, 5, 6]) { // the far side ends there, and nothing was seen on the near one
+        const to = heads(flat(), [2.5, 12.5], { unseen: (x) => x < 0 || x > edge });
+        if (to) assert.ok(Math.abs(to.x - 2.5) >= 1.4, `${to.x} with free ground to ${edge}`);
+    }
 });

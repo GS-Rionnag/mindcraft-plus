@@ -11,6 +11,7 @@ const STEEPEST = 0.7; // blocks sideways for one ahead: more costs speed, and lo
 const ROOM = 0.08; // kept from corners, as the walk itself does
 const AFTER = 3; // blocks that must be free beyond the creature
 const LEVEL = 0.1;
+const WAITS = 6; // blocks before they are level, until which it waits to see the ground on the nearer side
 
 /** Finds where to head for so as to pass creatures at a distance. */
 export class Aside {
@@ -54,23 +55,29 @@ export class Aside {
     _past(state, way, speed, { track, room, along, beside }) {
         const ahead = along / (speed + track.speed) * speed; // blocks until they are level with each other
         const steepest = STEEPEST * ahead;
-        const shifted = (side) => {
+        const shifted = (side, part) => {
             // it goes for the player, so it comes along to that side
             const follows = Math.min(track.speed / speed * Math.abs(beside + side * room), 1);
-            return Math.max(-steepest, Math.min(steepest, beside + side * (room + follows)));
+            return Math.max(-steepest, Math.min(steepest, beside + side * (room + follows) * part));
         };
+        let unseen = false;
         const free = (side) => {
-            const whole = shifted(side);
-            if (whole * side <= 0) return { shift: 0 }; // far enough from the straight way as it is
+            // with less space it passes closer. Less of the whole shift could lead right to the creature
             for (const part of [1, 0.75, 0.5]) {
-                const point = this._at(state, way, Math.max(ahead, 1.5), whole * part);
-                if (this._level(state, state, point) && this._level(state, point, { x: point.x + way.x * AFTER, z: point.z + way.z * AFTER })) return { shift: whole * part, point };
+                const shift = shifted(side, part);
+                if (shift * side <= 0) return {}; // far enough from the straight way as it is
+                const point = this._at(state, way, Math.max(ahead, 1.5), shift);
+                const lines = [[state, point], [point, { x: point.x + way.x * AFTER, z: point.z + way.z * AFTER }]].map(([from, to]) => this._line(state, from, to));
+                if (lines.every(({ level }) => level)) return { point };
+                unseen ||= lines.every(line => line.level || line.unseen);
             }
             return null;
         };
         const sides = track.side ? [track.side] : beside > 0 ? [-1, 1] : [1, -1]; // the shorter way round first. Once begun it stays
         for (const side of sides) {
             const found = free(side);
+            // the other side leads across in front of the creature, and that takes longer than one more look at this one
+            if (!found && unseen && ahead > WAITS) return null;
             if (!found) continue;
             if (found.point) track.side = side;
             return found.point ?? null;
@@ -82,8 +89,8 @@ export class Aside {
         return { x: x + way.x * ahead + way.z * shift, z: z + way.z * ahead - way.x * shift };
     }
 
-    _level({ y }, from, to) {
+    _line({ y }, from, to) {
         const line = lineOver(this.world, { x: from.x, y, z: from.z }, to, ROOM);
-        return !line.problem && !line.rises.length && Math.abs(line.floor - y) < LEVEL;
+        return { level: !line.problem && !line.rises.length && Math.abs(line.floor - y) < LEVEL, unseen: line.unseen };
     }
 }
