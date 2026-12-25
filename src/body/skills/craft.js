@@ -296,7 +296,10 @@ export async function smeltItem(ctx, { item_name, num = 1, furnace }) {
             if (put < batch) return { made, problem: `Only ${put} ${item} went into the furnace` };
             const early = await waitForSmelting(ctx, work, result, batch);
             const got = await takeOut(work, 'output');
-            if (inFurnace(work, 'fuel').name === 'bucket' && total(await takeOut(work, 'fuel'))) ctx.log('You took the empty bucket back.');
+            if (inFurnace(work, 'fuel').name === 'bucket') {
+                const back = total(await takeOut(work, 'fuel'));
+                ctx.log(back ? 'You took the empty bucket back.' : 'The empty bucket is still in the furnace, because your inventory is full.');
+            }
             made += got[result] ?? 0;
             if (early) {
                 const back = await takeOut(work, 'input');

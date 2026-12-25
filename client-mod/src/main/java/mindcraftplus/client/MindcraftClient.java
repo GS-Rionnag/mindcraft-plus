@@ -194,7 +194,7 @@ public final class MindcraftClient implements ClientModInitializer {
             return;
         }
         // what opened it is still held down, and would open it again
-        if (screens.opened(minecraft)) motor.hold(Set.of(), null);
+        if (screens.opened(minecraft) || screens.clickedToOpen(minecraft)) motor.hold(Set.of(), null);
         if (minecraft.player == null) {
             dropControl("left");
         } else if (minecraft.player.isDeadOrDying()) {

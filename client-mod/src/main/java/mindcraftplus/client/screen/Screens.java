@@ -109,6 +109,14 @@ public final class Screens {
         return opened;
     }
 
+    /**
+     * Whether the click that is to open a container was made: the button went down in the tick before. The game clicks again
+     * every 4 ticks while it is down, and on a slow server a second screen would take the place of the first.
+     */
+    public boolean clickedToOpen(Minecraft minecraft) {
+        return opening >= 0 && !opening_inventory && minecraft.options.keyUse.isDown();
+    }
+
     // ---- requests ----
 
     /** The bot's screen as {screen: {...}}, or {screen: null}. */

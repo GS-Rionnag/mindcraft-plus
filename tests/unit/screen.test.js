@@ -297,3 +297,58 @@ test('a slip does not make it move more than was asked', async () => {
         if (result.success) assert.deepEqual([count(body, 'bread'), count(body, 'coal')], [2, 70], `seed ${seed}`);
     })));
 });
+
+test('a task that is replaced while a chest opens leaves no screen, and the next one gets going', async () => {
+    for (const [lag, wait] of [[1, 1], [6, 1], [6, 4], [30, 10]]) {
+        await withBody({ lag, chests: { [NEAR]: [] }, blocks: { [NEAR]: 'chest' } }, async (body) => {
+            const runner = new TaskRunner(body, TASKS);
+            const first = runner.run('viewChest', {});
+            while (!body.uses) await body.nextState();
+            for (let i = 0; i < wait; i++) await body.nextState();
+            const next = runner.run('lookAt', { target: { block_type: 'chest' } });
+            assert.equal((await first).status, 'interrupted');
+            assert.equal((await next).status, 'done', `lag ${lag}, replaced after ${wait}`);
+            assert.equal(body.open, null);
+        });
+    }
+});
+
+test('a screen left open from before is closed before any task, or the task says why not', async () => {
+    await withBody({ blocks: { [NEAR]: 'chest' } }, async (body, run) => {
+        body.has_control = true;
+        await body.openInventory();
+        await body.nextState();
+        assert.ok((await run('lookAt', { target: { block_type: 'chest' } })).success);
+        assert.equal(body.open, null);
+        await body.openInventory();
+        await body.nextState();
+        const real = body.closeScreen;
+        body.closeScreen = () => Promise.reject(new Error('Closing the screen now would drop items.'));
+        const stuck = await run('lookAt', { target: { block_type: 'chest' } });
+        assert.equal(stuck.success, false);
+        assert.match(stuck.message, /still open.*would drop items/);
+        body.closeScreen = real;
+        await body.closeScreen();
+    });
+});
+
+test('what is picked up meanwhile does not count as taken back', async () => {
+    await withBody({ chests: { [NEAR]: [] }, blocks: { [NEAR]: 'chest' }, items: [{ slot: 0, name: 'coal', count: 12 }] }, async (body, run) => {
+        const task = run('putInChest', { items: { coal: 12 } });
+        while (!body.uses) body.give('coal', 1), await body.nextState(); // on the way to the chest
+        const result = await task;
+        assert.ok(result.success, result.message);
+        assert.match(result.message, /put 12 coal/);
+    });
+});
+
+test('an empty bucket that has to stay in the furnace is told', async () => {
+    const items = [{ slot: 0, name: 'raw_iron', count: 4 }, { slot: 1, name: 'lava_bucket', count: 1 }, ...full('dirt', 2)];
+    await withBody({ furnaces: { [NEAR]: [] }, blocks: { [NEAR]: 'furnace' }, items }, async (body, run) => {
+        const task = run('smeltItem', { item_name: 'raw_iron', num: 3 });
+        while (body.boxes[NEAR][1].name !== 'bucket') await body.nextState();
+        body.give('gravel', 1); // into the slot the lava was in
+        const result = await task;
+        assert.match(result.message, /bucket is still in the furnace/, result.message);
+    });
+});

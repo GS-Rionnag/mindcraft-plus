@@ -39,6 +39,7 @@ body.clickSlot = async (index, options) => {
     const at = body.slips && clicks % 9 === 0 && index >= 0 ? index + 1 : index;
     const began = Date.now();
     const screen = await real_click(at, options);
+    await body.after_click?.();
     if (tracing) console.log(`      ${seconds()} click ${at}${at === index ? '' : ` (meant ${index})`} ${JSON.stringify(options ?? {})} ${Date.now() - began} ms, on the cursor ${screen?.carried?.count ?? 0} ${screen?.carried?.name ?? ''}`);
     return screen;
 };
@@ -225,6 +226,24 @@ const SCENES = {
         expect('with the player', own, { oak_planks: 2, wooden_pickaxe: 1 });
         expect('in the chest', boxes, { raw_iron: 4, iron_ingot: 1 });
         expect('on the ground', ground, {});
+    },
+    /** The server undoes a click after 600 ms: what was taken is gone when it hears of the click. */
+    async refused() {
+        await server('setblock 0 -60 3 chest[facing=north]');
+        await server('item replace block 0 -60 3 container.0 with diamond 5');
+        await driver('lag', { ms: 600 });
+        body.after_click = () => server('item replace block 0 -60 3 container.0 with air');
+        try {
+            const { status: end, message } = await run('takeFromChest', { items: { diamond: 5 } });
+            if (end !== 'failed' || !/server did not allow/.test(message)) throw new Error(`${end}: ${message}`);
+            const { items } = await body.inventory();
+            if (items.length) throw new Error(`the bot believes it has ${JSON.stringify(items)}`);
+        } finally {
+            body.after_click = null;
+            await driver('lag', { ms: 0 });
+        }
+        await sleep(700);
+        expect('in all', (await all()).sum, {});
     },
     /** The chest is broken while the bot takes things out of it. */
     async broken() {

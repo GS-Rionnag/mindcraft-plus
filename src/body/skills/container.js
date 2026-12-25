@@ -1,7 +1,7 @@
 import { distance, settle } from './look.js';
 import { travelTo } from './walk.js';
 import { aim, middleOf, placeText, sameBlock } from './hands.js';
-import { closeLeft, inScreen } from './screen.js';
+import { inScreen } from './screen.js';
 
 // Getting to a chest, crafting table or furnace and opening it.
 
@@ -104,16 +104,17 @@ async function reach(ctx, place) {
 /**
  * Clicks the block under the crosshair once and gives the screen that opens, or null. While the button is down the game
  * clicks again every 4 ticks, and a second screen would take the place of the first on a server that is slower than that.
+ * So the mod lets go of it after the first click, and this does too, in case the click never came.
+ *
+ * It does not look whether the task was interrupted: the screen may open all the same, and someone has to close it.
  */
 async function clickOpen(ctx, block) {
     const { body } = ctx;
     const opened = body.containerOpens().catch(() => null);
     await body.hold(['use'], block);
-    for (let i = 0; i < CLICK; i++) await ctx.nextState();
+    for (let i = 0; i < CLICK; i++) await body.nextState();
     await body.hold([]);
-    const screen = await opened;
-    ctx.check();
-    return screen;
+    return opened;
 }
 
 /**
@@ -122,11 +123,14 @@ async function clickOpen(ctx, block) {
  * @returns {Promise<{problem: string} | {result}>}
  */
 export async function atBlock(ctx, place, types, fn) {
-    await closeLeft(ctx);
     const problem = await reach(ctx, place);
     if (problem) return { problem };
     // the second click comes when the mod has waited 3 seconds, longer than any server one can play on takes
-    const screen = await clickOpen(ctx, place.block) ?? await clickOpen(ctx, place.block);
+    let screen = await clickOpen(ctx, place.block);
+    if (!screen) {
+        ctx.check();
+        screen = await clickOpen(ctx, place.block);
+    }
     if (!screen) return { problem: `The ${place.name} at ${placeText(place.block)} did not open, though you clicked it twice and waited. A block on top of a chest keeps it shut, and some places are protected.` };
     return inScreen(ctx, () => Promise.resolve(screen), async work => {
         if (!types.some(type => screen.type === type || type.test?.(screen.type))) return { problem: `Clicking the ${place.name} opened something else, which you closed again.` };

@@ -277,7 +277,11 @@ export class ScreenBody extends MiningBody {
         this.state.screen = !!this.open && !this.open.foreign;
         if (this.open?.foreign) this.state.waiting_for = 'menu';
         else delete this.state.waiting_for;
+        // the mod neither moves nor turns while the bot's screen is open
+        const { keys, aim } = this;
+        if (this.state.screen) Object.assign(this, { keys: [], aim: null });
         super.tick();
+        if (this.state.screen) Object.assign(this, { keys, aim });
     }
 
     /** While the button is down the game clicks every 4 ticks. The server opens a screen for each click, in place of the last. */
@@ -304,8 +308,11 @@ export class ScreenBody extends MiningBody {
     _undo() {
         if (!this.truth || --this.truth.left > 0) return;
         const { items, box, was } = this.truth;
-        this.items = items;
-        this.cursor = { ...EMPTY };
+        // the game takes no corrections for a chest it has closed, and goes on showing what the clicks should have done
+        if (this.open?.box === box) {
+            this.items = items;
+            this.cursor = { ...EMPTY };
+        }
         was.forEach((stack, i) => { box[i] = stack; });
         this.truth = null;
     }

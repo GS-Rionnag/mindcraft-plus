@@ -71,6 +71,8 @@ export class TaskRunner extends EventEmitter {
             await this.body.takeControl(driver?.name);
             const context = new TaskContext(this.body, run);
             context.check();
+            await this._closeLeft();
+            context.check();
             await task.run(context, params);
             if (run.failed) status = 'failed';
         } catch (error) {
@@ -87,6 +89,14 @@ export class TaskRunner extends EventEmitter {
         this.current = null;
         finished();
         return { status, message: run.log.join('\n'), by: run.by };
+    }
+
+    /** Closes a screen of the bot that is open from before. The mod neither moves nor turns while there is one. */
+    async _closeLeft() {
+        if (!this.body.state?.screen) return;
+        await this.body.closeScreen().catch(error => {
+            throw new Error(`An inventory screen is still open from before. ${error.message} The owner has to make room.`);
+        });
     }
 
     _cut(by) {
