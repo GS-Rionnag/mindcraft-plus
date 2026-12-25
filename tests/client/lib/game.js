@@ -12,7 +12,7 @@ import { DRIVER_PORT, RELAY_PORT, game, no_display, tempFile, token, windowless 
 
 export { buildClient, windowless };
 
-export const KEY = { W: 87, T: 84, TAB: 258, ENTER: 257, ESCAPE: 256, SLASH: 47, LEFT_ALT: 342, LEFT_WINDOWS: 343 };
+export const KEY = { A: 65, W: 87, T: 84, BACKSPACE: 259, TAB: 258, ENTER: 257, ESCAPE: 256, SLASH: 47, LEFT_ALT: 342, LEFT_WINDOWS: 343 };
 export const ALT = 4;
 
 let send = null; // null until the game has connected
@@ -203,7 +203,8 @@ export const walking = async () => {
 };
 
 /** Waits until the bot has the controls, or with false until the owner has. */
-export const bot = (on, limit) => until(`control to be the ${on ? 'bot' : 'owner'}'s`, async () => { const now = await status(); return now.bot === on && now; }, limit);
+// A look takes a few milliseconds of each tick, so an answer that takes 7 s on a quiet PC took over 15 on a busy machine
+export const bot = (on, limit = 30) => until(`control to be the ${on ? 'bot' : 'owner'}'s`, async () => { const now = await status(); return now.bot === on && now; }, limit);
 
 /** Puts the player where every topic begins, facing south. */
 export const home = async () => {

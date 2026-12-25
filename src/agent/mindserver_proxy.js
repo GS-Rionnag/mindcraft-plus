@@ -117,6 +117,16 @@ class MindServerProxy {
             callback?.({ modes: modes.getList() });
         });
 
+        // the owner's switch on the page, for a body in the owner's client. There is none for see-all, see ClientAgent
+        this.socket.on('switch-to-sight', async (callback) => {
+            try {
+                await this.agent.switchToSight();
+                callback?.({});
+            } catch (error) {
+                callback?.({ error: error.message });
+            }
+        });
+
         this.socket.on('get-view-frame', async (callback) => {
             try {
                 const vision = this.agent?.vision_interpreter;
@@ -208,6 +218,7 @@ class MindServerProxy {
 export const serverProxy = new MindServerProxy();
 
 // for sending general output to server for display
-export function sendOutputToServer(agentName, message) {
-    serverProxy.getSocket().emit('bot-output', agentName, message);
+// logged: false for what must not be kept in the log of all that was said
+export function sendOutputToServer(agentName, message, logged = true) {
+    serverProxy.getSocket().emit('bot-output', agentName, message, logged);
 }
