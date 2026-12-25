@@ -264,6 +264,10 @@ that is all that holds it back.
   `blocks` (which of these positions are seen), and `dig` and `part` about one seen block. All answer from `Sight`, as does
   `target` in the state, so nothing else leaves the client.
 - `Motor` lets go of the mouse buttons in the tick the crosshair leaves the block they were asked for. Node would be late.
+- `Leftovers` keeps letting go after the bot lost control, until the game shows every key up: it drops a release while it loads
+  resource packs, and turns toggled keys on again when chat closes. What the owner presses is left alone.
+- `AimCurve` rests once the view is on the target, and starts again only when it is nearly off it. How far that is comes from
+  the `room` of `aim`: how far from the point still is on the thing.
 
 ## Tests
 
