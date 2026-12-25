@@ -4,6 +4,8 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { AGENT_PORT, RELAY_PORT } from './places.js';
 
 export const relay = {
+    port: AGENT_PORT, // where the mindcraft is that the mod talks to
+    connections: 0, // how often the mod was put through to one
     from_mod: [], // {text, message}
     said: [], // what the bot showed to the owner
     sockets: [],
@@ -14,7 +16,7 @@ export const relay = {
 export function startRelay() {
     const server = new WebSocketServer({ host: '127.0.0.1', port: RELAY_PORT });
     server.on('connection', (from_mod, req) => {
-        const to_agent = new WebSocket(`ws://127.0.0.1:${AGENT_PORT}/`, { headers: { authorization: req.headers.authorization } });
+        const to_agent = new WebSocket(`ws://127.0.0.1:${relay.port}/`, { headers: { authorization: req.headers.authorization } });
         const early = [];
         relay.sockets = [from_mod, to_agent];
         relay.views.clear();
@@ -27,7 +29,10 @@ export function startRelay() {
             if (to_agent.readyState === WebSocket.OPEN) to_agent.send(text);
             else early.push(text);
         });
-        to_agent.on('open', () => early.forEach(text => to_agent.send(text)));
+        to_agent.on('open', () => {
+            relay.connections++;
+            early.forEach(text => to_agent.send(text));
+        });
         to_agent.on('message', data => {
             const { id, op, text } = JSON.parse(data.toString());
             if (op === 'say') relay.said.push(text);
@@ -41,4 +46,14 @@ export function startRelay() {
         }
     });
     return server;
+}
+
+/** Whether the mod and mindcraft are connected now. */
+export const relayOpen = () => relay.sockets.length > 0 && relay.sockets.every(socket => socket.readyState === WebSocket.OPEN);
+
+/** Puts the mod through to another mindcraft. It connects again by itself, within two seconds. */
+export function relayTo(port) {
+    if (relay.port === port) return;
+    relay.port = port;
+    relay.sockets.forEach(socket => socket.terminate());
 }

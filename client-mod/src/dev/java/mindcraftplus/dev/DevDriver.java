@@ -17,6 +17,8 @@ import net.fabricmc.api.ClientModInitializer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.commands.CommandSource;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ServerboundChatCommandPacket;
 import net.minecraft.network.protocol.game.ServerboundChatCommandSignedPacket;
@@ -73,7 +75,9 @@ public final class DevDriver implements ClientModInitializer {
                 JsonObject request = JsonParser.parseString(line).getAsJsonObject();
                 JsonObject answer = new JsonObject();
                 try {
-                    answer = minecraft.submit(() -> handle(minecraft, request)).join();
+                    // not by way of the render thread, which would drop a frame each time it waits for the world
+                    if (request.get("op").getAsString().equals("console")) console(minecraft.getSingleplayerServer(), request, answer);
+                    else answer = minecraft.submit(() -> handle(minecraft, request)).join();
                 } catch (RuntimeException failed) {
                     answer.addProperty("error", failed.toString());
                 }
@@ -84,6 +88,21 @@ public final class DevDriver implements ClientModInitializer {
             // the test script ended
         }
         minecraft.execute(minecraft::stop);
+    }
+
+    /** Runs a command on the world's console and gives what it said, as RCON does on a server. */
+    private static void console(MinecraftServer server, JsonObject request, JsonObject answer) {
+        if (server == null) throw new IllegalStateException("no world is open");
+        StringBuilder text = new StringBuilder();
+        CommandSource console = new CommandSource() {
+            @Override public void sendSystemMessage(Component message) { text.append(message.getString()); }
+            @Override public boolean acceptsSuccess() { return true; }
+            @Override public boolean acceptsFailure() { return true; }
+            @Override public boolean shouldInformAdmins() { return false; }
+        };
+        server.submit(() -> server.getCommands().performPrefixedCommand(
+            server.createCommandSourceStack().withSource(console), request.get("command").getAsString())).join();
+        answer.addProperty("text", text.toString());
     }
 
     private static JsonObject handle(Minecraft minecraft, JsonObject request) {
