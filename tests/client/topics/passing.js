@@ -57,7 +57,7 @@ async function walk(app, scene, i, watch) {
     return { answer, ticks, aims: aims(from) };
 }
 
-function measure({ ticks, aims }) {
+export function measure({ ticks, aims }) {
     const first = ticks.findIndex(({ keys }) => keys.includes('W')), last = ticks.findLastIndex(({ keys }) => keys.includes('W'));
     const speed = ticks.map((t, i) => i ? Math.hypot(t.x - ticks[i - 1].x, t.z - ticks[i - 1].z) * 20 : 0);
     const how = { ticks: last - first, released: ticks.slice(first, last).filter(({ keys }) => !keys.includes('W')).length };
@@ -66,8 +66,9 @@ function measure({ ticks, aims }) {
     if (!begin) return { ...how, begun };
     const end = aims.find(({ look }, i) => !look && i > aims.indexOf(begin));
     const mob = ticks[begin.at]?.mobs.find(({ type }) => type === 'cow');
-    const back = ticks.findIndex((t, i) => i > end.at && Math.abs(wrap(t.yaw - end.yaw)) < 5);
-    return { ...how, begun, away: end.at - begin.at, on: looked(ticks, [begin.at, end.at], mob), back: back - end.at,
+    // on the way it goes at that moment, which can be another than when the look ended
+    const back = ticks.findIndex((t, i) => i > end.at && Math.abs(wrap(t.yaw - aims.findLast(({ at, look }) => !look && at < i).yaw)) < 5);
+    return { ...how, begun, away: end.at - begin.at, on: looked(ticks, [begin.at, end.at], mob), back: back < 0 ? 99 : back - end.at,
         turned: Math.max(...ticks.slice(begin.at, end.at + 3).map(t => Math.abs(wrap(t.yaw - ticks[begin.at].yaw)))),
         slowest: Math.min(...speed.slice(begin.at, end.at + 12)), aside: Math.max(...ticks.slice(begin.at, end.at + 12).map(t => Math.abs(t.x - ticks[begin.at].x))) };
 }
@@ -82,7 +83,7 @@ async function compare(app, name, repeat) {
             all[kind].push(how);
             writeFileSync(path.join(game, `passing-${name}-${kind}-${i + 1}.json`), JSON.stringify(run));
             const arrived = run.answer.text.includes('DONE');
-            const ok = arrived && how.released === 0 && (kind === 'without' || how.begun === 1 && how.on >= 6 && how.slowest >= scene.slowest);
+            const ok = arrived && how.released === 0 && (kind === 'without' || how.begun === 1 && how.on >= 6 && how.back >= 0 && how.back <= 10 && how.slowest >= scene.slowest);
             check(`${name} ${kind} ${i + 1}`, ok, JSON.stringify(how, (key, value) => typeof value === 'number' ? Math.round(value * 100) / 100 : value) + (ok ? '' : ` ${run.answer.text.replaceAll('\n', ' ').slice(0, 300)}`));
         }
     }
@@ -152,6 +153,7 @@ function fight({ ticks, ids }) {
 async function owner(app, repeat, hit = false) {
     section(`passing: the owner takes the mouse during the ${hit ? 'hit' : 'look'}`);
     if (hit) await server('difficulty easy');
+    let refused = 0;
     for (let i = FROM; i < FROM + repeat; i++) {
         await kill();
         const { origin, to: [x, y, z] } = await build({ to: [0, 0, 40], build: hit ? [] : [summon('cow', 3, 20)] });
@@ -166,7 +168,15 @@ async function owner(app, repeat, hit = false) {
         await driver('move', { x: 500, y: 300 });
         await driver('record', { on: true });
         const going = app.call('goTo', { target: { block_loc: [x, y, z] }, closeness: 1, ...more });
-        await until(hit ? 'the turn to the husk' : 'the look', () => aims(from).some(({ look, strike }) => look || strike), 15);
+        const began = await until(hit ? 'the turn to the husk' : 'the look', () => aims(from).some(({ look, strike }) => look || strike), 9).catch(() => false);
+        if (!began) { // it may refuse, which is no stop to test: again
+            if (++refused > 8) throw new Error('it never began');
+            await app.call('stop');
+            await going;
+            await driver('record', { on: false });
+            i--;
+            continue;
+        }
         const wait = Math.random() * (hit ? 600 : 1100);
         await sleep(wait);
         // the first move after the cursor was grabbed may be the grab's own
@@ -190,6 +200,7 @@ async function owner(app, repeat, hit = false) {
         await resumed;
         await sleep(100);
     }
+    console.log(`      ${refused} times it did not begin`);
     if (hit) await server('difficulty peaceful');
 }
 
