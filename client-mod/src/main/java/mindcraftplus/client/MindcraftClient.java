@@ -27,6 +27,7 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -68,6 +69,8 @@ public final class MindcraftClient implements ClientModInitializer {
             new KeyMapping("key.mindcraft-client.stop", InputConstants.UNKNOWN.getValue(), category));
         ClientTickEvents.START_CLIENT_TICK.register(MindcraftClient::startTick);
         ClientTickEvents.END_CLIENT_TICK.register(MindcraftClient::endTick);
+        // not for a change of dimension, after which what was seen still holds
+        ClientPlayConnectionEvents.JOIN.register((connection, sender, minecraft) -> seen.joined());
         HudElementRegistry.addLast(id("label"), (graphics, delta) -> label(graphics));
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, context) -> dispatcher.register(
             ClientCommands.literal("bot")
