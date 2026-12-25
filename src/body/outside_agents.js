@@ -96,9 +96,11 @@ export class OutsideAgents {
         clearTimeout(driver.timer);
         try {
             const mode = this._mode();
+            const is_new = driver.mode === undefined;
             const news = this._news(driver);
-            // it was asked for with the other mode in mind
-            if (news && (TASKS[tool] || tool === 'resume')) return error(`${news} Nothing was done now. Ask again if you still want it.`);
+            // it was asked for with the other mode in mind. One that has just connected in sight may go on: what it must not
+            // use is refused by itself
+            if (news && TASKS[tool] && !(is_new && !this.body.sees_all)) return error(`${news} Nothing was done now. Ask again if you still want it.`);
             const where = this._where();
             const answer = TASKS[tool] ? await this._start(driver, tool, params) : await this[`_${tool}`](driver, params);
             if (mode !== this._mode()) return error(`${this._news(driver) ?? SIGHT} What you asked for ended with that.`);

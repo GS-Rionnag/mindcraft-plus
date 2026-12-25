@@ -173,6 +173,25 @@ test('what an outside agent knows only from see-all is refused in sight, until i
     }, {}, hidden);
 });
 
+test('one that connects in sight long after a see-all is reminded, and its first request is done all the same', async () => {
+    await withOutside(async ({ body, runner, outside, claude, join }) => {
+        outside.told.learn([], `diamond_ore at ${ORE}`);
+        runner.stop('command');
+        const resumed = await outside.call(claude, 'resume', {});
+        assert.match(resumed.text, /^The mode is SIGHT[^]*You may act again/);
+        const codex = join('Codex');
+        const walked = await outside.call(codex, 'goTo', NEAR);
+        assert.match(walked.text, /^The mode is SIGHT[^]*DONE/);
+        assert.match((await outside.call(codex, 'goTo', NEAR)).text, /^Task/, 'and only once');
+        // after a switch there is no old task that resume could start, so it is no harm either
+        await outside.call(codex, 'stop', {});
+        runner.stop('command');
+        switchTo(body, true);
+        assert.match((await outside.call(claude, 'resume', {})).text, /SEE-ALL[^]*You may act again/);
+        assert.equal(outside.stopped, null);
+    });
+});
+
 test('that holds over a restart, for each world by itself, and the file does not say what it was', () => {
     const file = path.join(folder, 'told', 'not_in_sight.json');
     const memory = { get: () => undefined, entity: () => undefined };
