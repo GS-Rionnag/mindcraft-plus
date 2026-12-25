@@ -1,0 +1,129 @@
+import { distance, flatDistance } from './look.js';
+
+// Keeps track of one creature or player by what was seen of them, and never guesses that they are anywhere else.
+
+const SAMPLES = 4; // sightings to tell the speed by. They come every 4 states
+const MOVING = 0.04; // blocks per state. Sneaking is 0.065
+const TRAIL_STEP = 0.5;
+const MAX_TRAIL = 200;
+const IN_AIR = 20; // states. A jump is over sooner
+const DEEP = 24; // blocks to look for the ground under somebody who is in the air
+
+/** How many states without a sighting mean that they are out of view. */
+export const OUT_OF_VIEW = 9;
+
+export class Track {
+    /** @param {Object} found - what find() in look.js gave for an entity. */
+    constructor({ memory }, { entity, seen, name }) {
+        this.memory = memory;
+        this.name = name;
+        this.player = entity.player;
+        this.id = entity.id;
+        this.at = entity; // where they were seen last
+        this.last = memory.entity(entity.id);
+        this.unseen = seen ? 0 : OUT_OF_VIEW; // states since then
+        this.samples = [];
+        this.trail = [];
+        this.states = 0;
+        this.grounded_at = 0;
+        this.velocity = { x: 0, z: 0 }; // per state
+        this.ground = this._under(entity) ?? pointOf(entity);
+    }
+
+    get in_view() {
+        return this.unseen < OUT_OF_VIEW;
+    }
+
+    get speed() {
+        return Math.hypot(this.velocity.x, this.velocity.z);
+    }
+
+    get moving() {
+        return this.speed > MOVING;
+    }
+
+    /** To be called once in every state. */
+    update() {
+        this.states++;
+        const seen = this._lookUp();
+        if (!seen || seen === this.last) {
+            this.unseen++;
+            return;
+        }
+        // after a while out of view the way in between is not known
+        if (!this.in_view) this.samples = [];
+        this.last = this.at = seen;
+        this.id = seen.id;
+        this.unseen = 0;
+        this.samples.push({ x: seen.x, z: seen.z, state: this.states });
+        if (this.samples.length > SAMPLES) this.samples.shift();
+        const [first] = this.samples;
+        const took = this.states - first.state;
+        this.velocity = took ? { x: (seen.x - first.x) / took, z: (seen.z - first.z) / took } : { x: 0, z: 0 };
+        this._keepTrail();
+    }
+
+    _lookUp() {
+        const own = this.memory.entity(this.id);
+        if (this.player === undefined) return own;
+        // who comes back into the world has another id
+        return this.memory.entities.findLast(entity => entity.player === this.player) ?? own;
+    }
+
+    _keepTrail() {
+        const { at } = this;
+        if (this._stands(at)) {
+            this.ground = pointOf(at);
+            this.grounded_at = this.states;
+        } else if (this.states - this.grounded_at > IN_AIR) {
+            this.ground = this._under(at) ?? this.ground; // flies, or stands on something that was not seen
+            return;
+        } else {
+            return;
+        }
+        const last = this.trail.at(-1);
+        if (last && distance(last, at) < TRAIL_STEP) return;
+        this.trail.push(pointOf(at));
+        if (this.trail.length > MAX_TRAIL) this.trail.shift();
+    }
+
+    /** Whether they are on the ground, in water or on a ladder there. */
+    _stands({ x, y, z }) {
+        const cell = (dy) => this.memory.get(Math.floor(x), Math.floor(y + 0.01) + dy, Math.floor(z));
+        const own = cell(0), under = cell(-1);
+        if (own?.liquid || own?.climbable) return true;
+        const height = y - Math.floor(y + 0.01);
+        if (own?.top !== undefined && Math.abs(own.top - height) < 0.1) return true;
+        if (Math.abs(height) > 0.05) return false;
+        return !under || under.top !== undefined; // unseen ground is most likely there when they are level with it
+    }
+
+    /** The ground that was seen under a point, or null. */
+    _under({ x, y, z }) {
+        for (let level = Math.floor(y + 0.01), left = DEEP; left > 0; level--, left--) {
+            const block = this.memory.get(Math.floor(x), level, Math.floor(z));
+            if (block?.liquid) return { x, y: level, z };
+            if (block?.top !== undefined && level + block.top <= y + 0.1) return { x, y: level + block.top, z };
+        }
+        return null;
+    }
+
+    /** The last point of their way that is so far from where they are now, or null. */
+    behind(away) {
+        return this.trail.findLast(point => distance(point, this.at) >= away) ?? null;
+    }
+
+    /**
+     * Whether they walk at a point and will be there soon: {along: their direction, side: how far it is off their line, to the left
+     * when above 0}, or null.
+     */
+    comesAt(point, near = 3.5, wide = 0.9) {
+        if (!this.in_view || !this.moving || flatDistance(point, this.at) > near || Math.abs(point.y - this.at.y) > 1.9) return null;
+        const along = { x: this.velocity.x / this.speed, z: this.velocity.z / this.speed };
+        const off = { x: point.x - this.at.x, z: point.z - this.at.z };
+        const side = off.x * along.z - off.z * along.x;
+        return off.x * along.x + off.z * along.z > 0 && Math.abs(side) < wide ? { along, side } : null;
+    }
+}
+
+const pointOf = ({ x, y, z }) => ({ x, y, z });

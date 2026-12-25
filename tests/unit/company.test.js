@@ -1,0 +1,227 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { follow } from '../../src/body/skills/follow.js';
+import { givePlayer } from '../../src/body/skills/give.js';
+import { landing, planToss } from '../../src/body/skills/toss.js';
+import { moveAway, stay } from '../../src/body/skills/place.js';
+import { SimWorld } from './helpers/sim_body.js';
+import { SimCompany, runOn } from './helpers/sim_company.js';
+
+const FRIEND = { player: 'Friend' };
+const flat = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+
+/** Walks the friend through points, with these keys, and then lets them stand. A number in between is a wait in ticks. */
+function route(points, keys = ['forward']) {
+    let i = 0, wait = 0;
+    return (friend) => {
+        if (wait > 0) {
+            wait--;
+            return;
+        }
+        const point = points[i];
+        if (point === undefined) {
+            friend.keys = [];
+            friend.arrived = true;
+        } else if (typeof point === 'number') {
+            wait = point;
+            friend.keys = [];
+            i++;
+        } else {
+            const [x, z, more = []] = point;
+            const to = { x: x + 0.5, z: z + 0.5 };
+            if (flat(friend.pos, to) < 0.4) {
+                i++;
+                return;
+            }
+            friend.yaw = Math.atan2(-(to.x - friend.pos.x), to.z - friend.pos.z) * 180 / Math.PI;
+            const care = more.includes('gap') && friend.pos.z > point[1] - 3.4;
+            friend.keys = [...keys, ...more.filter(key => key !== 'gap'), ...care ? ['jump'] : []];
+        }
+    };
+}
+
+/** Follows until some ticks after the friend has arrived. */
+async function followed(world, friend, { params = {}, after = 100, start = {}, each } = {}) {
+    const body = new SimCompany(world, { ...start, friend });
+    const gaps = [];
+    let done = 0;
+    body.on_tick = () => {
+        if (!body.friend || !body.ctx) return;
+        gaps.push(flat(body.friend.pos, body.player.pos));
+        each?.(body);
+        if (body.friend.arrived && ++done > after) body.ctx.interrupted = true;
+    };
+    const result = await runOn(body, follow, { target: FRIEND, ...params });
+    return { ...result, gaps, gap: gaps.at(-1) };
+}
+
+test('it walks behind somebody, stops when they stop, and never touches them', async () => {
+    const { gap, gaps, body, message } = await followed(new SimWorld(), { x: 0.5, z: 5.5, drive: route([20, [0, 40], [25, 50], 60, [25, 90]]) });
+    assert.equal(message, '');
+    assert.equal(body.pushed, 0);
+    assert.ok(gap > 2.5 && gap < 5.5, `ended ${gap.toFixed(1)} off`);
+    assert.ok(Math.max(...gaps) < 9, `fell ${Math.max(...gaps).toFixed(1)} behind`);
+    assert.ok(Math.min(...gaps) > 2.5, `came as near as ${Math.min(...gaps).toFixed(1)}`);
+});
+
+test('it runs with somebody who runs', async () => {
+    const { gap, gaps, body } = await followed(new SimWorld(), { x: 0.5, z: 5.5, drive: route([20, [0, 60], [40, 90]], ['forward', 'sprint']) });
+    assert.equal(body.pushed, 0);
+    assert.ok(gap < 5.5 && Math.max(...gaps) < 13, `${gap.toFixed(1)} off in the end, ${Math.max(...gaps).toFixed(1)} at most`);
+});
+
+test('the head rests while they stand, and turns once when they go round it', async () => {
+    const still = await followed(new SimWorld(), { x: 0.5, z: 4.5, drive: route([10]) }, { after: 200 });
+    const yaws = still.body.trace.map(({ yaw }) => yaw);
+    assert.ok(Math.max(...yaws) - Math.min(...yaws) < 1, 'it moved the head for nothing');
+    // a walk around it, within the distance it keeps
+    const round = Array.from({ length: 9 }, (_, i) => [Math.round(3 * Math.sin(i / 4 * Math.PI)), Math.round(3 * Math.cos(i / 4 * Math.PI))]);
+    const { body, message } = await followed(new SimWorld(), { x: 0.5, z: 3.5, drive: route(round) });
+    assert.equal(message, '');
+    const to = Math.atan2(body.player.pos.x - body.friend.pos.x, body.friend.pos.z - body.player.pos.z) * 180 / Math.PI;
+    assert.ok(Math.abs(((to - body.yaw + 540) % 360) - 180) < 50, 'they are out of view');
+    const turning = body.trace.map(({ yaw }, i, all) => i > 0 && Math.abs(yaw - all[i - 1].yaw) > 0.2);
+    assert.ok(turning.filter(on => !on).length > turning.length * 0.35, 'it stares');
+});
+
+test('it steps aside for somebody who walks at it', async () => {
+    const { body, message } = await followed(new SimWorld(), { x: 0.5, z: 8.5, drive: route([30, [0, -12]]) });
+    assert.equal(message, '');
+    assert.equal(body.pushed, 0);
+});
+
+test('in a passage one wide it backs off for them', async () => {
+    const world = new SimWorld();
+    for (const x of [-1, 1]) world.fill(x, 64, -14, x, 66, 14, 'stone');
+    const { body } = await followed(world, { x: 0.5, z: 9.5, drive: route([40, [0, 0]]) }, { after: 40 });
+    assert.ok(body.pushed <= 2, `${body.pushed} ticks in each other`);
+});
+
+test('it follows round corners and over a gap by its own way', async () => {
+    const world = new SimWorld();
+    world.fill(-20, 64, 10, 3, 67, 10, 'stone');
+    const corner = await followed(world, { x: 0.5, z: 4.5, drive: route([20, [6, 8], [6, 14], [-10, 16]]) });
+    assert.equal(corner.message, '');
+    assert.ok(corner.gap < 5.5, `${corner.gap.toFixed(1)} off`);
+
+    const gap = new SimWorld(() => 55);
+    gap.fill(-1, 63, -3, 1, 63, 9, 'stone');
+    gap.fill(-1, 63, 12, 1, 63, 30, 'stone');
+    let lowest = 64;
+    const over = await followed(gap, { x: 0.5, z: 4.5, drive: route([20, [0, 8], [0, 13, ['sprint', 'gap']], [0, 26]]) },
+        { each: body => { lowest = Math.min(lowest, body.player.pos.y); } });
+    assert.ok(over.body.friend.pos.y > 63.9, 'the friend fell in, so this shows nothing');
+    assert.equal(over.message, '');
+    assert.ok(lowest > 63.9 && over.gap < 5.5, `fell to ${lowest}, ${over.gap.toFixed(1)} off`);
+});
+
+test('who is gone is lost, with where they were last', async () => {
+    const world = new SimWorld();
+    world.fill(-30, 64, 12, 30, 68, 12, 'stone');
+    world.set(4, 64, 12, 'air');
+    world.set(4, 65, 12, 'air');
+    const go = route([10, [4, 10], [4, 14]]);
+    const drive = (friend, tick, body) => {
+        go(friend, tick);
+        if (friend.pos.z > 13.5) friend.player.pos.y = 300; // to another world
+        friend.arrived = false;
+        void body;
+    };
+    const { failed, message, body } = await followed(world, { x: 0.5, z: 4.5, drive });
+    assert.ok(failed);
+    const [, x, , z] = message.match(/^You lost Friend\. You saw them last at \((-?\d+), (-?\d+), (-?\d+)\)/) ?? [];
+    assert.ok(Math.abs(x - 4) <= 1 && Math.abs(z - 12) <= 2, message);
+    assert.match(message, /going south/);
+    assert.ok(flat(body.player.pos, { x: 4.5, z: 12.5 }) < 4);
+});
+
+test('it waits below somebody it cannot get to', async () => {
+    const world = new SimWorld();
+    world.fill(-1, 64, 12, 1, 70, 14, 'stone');
+    const { message, body } = await followed(world, { x: 0.5, y: 71, z: 12.5, drive: route([400]) }, { after: 10 });
+    assert.match(message, /^You cannot get nearer to Friend than \d+ blocks/);
+    assert.equal(message.split('\n').length, 1);
+    assert.ok(body.trace.slice(-60).every(({ moved }) => moved < 0.01) || body.trace.length > 300);
+});
+
+test('it goes on for the time it was asked for', async () => {
+    const body = new SimCompany(new SimWorld(), { friend: { x: 0.5, z: 5.5 } });
+    const { failed, message } = await runOn(body, follow, { target: FRIEND, seconds: 1 });
+    assert.ok(!failed);
+    assert.match(message, /You followed Friend for 1 seconds/);
+});
+
+test('stay does not move, and moveAway gets away', async () => {
+    const quiet = await runOn(new SimCompany(new SimWorld()), stay, { seconds: 1 });
+    assert.match(quiet.message, /You stayed for 1 seconds/);
+    for (const distance of [3, 12, 40]) {
+        const { failed, message, body } = await runOn(new SimCompany(new SimWorld()), moveAway, { distance });
+        assert.ok(!failed, message);
+        assert.ok(flat(body.player.pos, { x: 0.5, z: 0.5 }) >= distance - 0.1 && flat(body.player.pos, { x: 0.5, z: 0.5 }) < distance + 2.5, message);
+    }
+});
+
+test('moveAway finds the way out, does not go over an edge, and tells when there is none', async () => {
+    const dead_end = new SimWorld();
+    dead_end.fill(-3, 64, 3, 3, 67, 3, 'stone');
+    for (const x of [-3, 3]) dead_end.fill(x, 64, -4, x, 67, 3, 'stone');
+    const out = await runOn(new SimCompany(dead_end), moveAway, { distance: 10 });
+    assert.ok(!out.failed, out.message);
+
+    const island = new SimWorld(() => 40);
+    island.fill(-3, 63, -3, 3, 63, 3, 'stone');
+    const stuck = await runOn(new SimCompany(island), moveAway, { distance: 20 });
+    assert.ok(stuck.failed && /could not get 20 blocks away/.test(stuck.message), stuck.message);
+    assert.ok(stuck.body.player.pos.y > 63.9, 'it fell off');
+});
+
+test('a throw is worked out as the game does it', () => {
+    const world = new SimWorld();
+    const get = (x, y, z) => world.kind(x, y, z).seen;
+    const state = { x: 0.5, y: 64, z: 0.5, eye: 65.62 };
+    const level = landing({ get }, state, 0, 0);
+    assert.ok(level.z > 2.7 && level.z < 4.3 && Math.abs(level.y - 64) < 0.05, JSON.stringify(level));
+    world.set(0, 65, 2, 'glass');
+    assert.ok(landing({ get }, state, 0, 0).z < 2, 'it went through glass');
+    assert.equal(landing({ get: () => undefined }, state, 0, 0), null);
+    assert.equal(planToss({ get }, state, { x: 0.5, y: 64, z: 9.5, height: 1.8 }), null);
+});
+
+const BREAD = [{ slot: 3, name: 'bread', count: 10 }, { slot: 12, name: 'stick', count: 20 }];
+
+test('givePlayer throws exactly what was asked to their feet, and does not take it back', async () => {
+    let seed = 7;
+    const random = () => (seed = seed * 48271 % 2147483647) / 2147483647;
+    for (const friend of [{ x: 0.5, z: 9.5 }, { x: 0.5, z: 1.6 }, { x: -7.5, z: -6.5 }, { x: 0.5, z: 12.5, drive: route([30, [8, 16]]) }]) {
+        const body = new SimCompany(new SimWorld(), { friend, items: BREAD, random });
+        const { failed, message } = await runOn(body, givePlayer, { player_name: 'Friend', items: { bread: 7, stick: 20 } });
+        assert.ok(!failed, message);
+        assert.deepEqual(body.friend.got, { bread: 7, stick: 20 }, message);
+        assert.deepEqual([body.has('bread'), body.has('stick'), body.took_back], [3, 0, undefined]);
+        assert.match(message, /You threw 7 bread, 20 stick to Friend\. They are gone from the ground/);
+        assert.equal(body.pushed, 0);
+    }
+});
+
+test('givePlayer tells what still lies there, and what it does not have', async () => {
+    const friend = { x: 0.5, z: 6.5, drive: (who) => { who.takes_nothing = true; } };
+    const body = new SimCompany(new SimWorld(), { friend, items: BREAD });
+    const { failed, message } = await runOn(body, givePlayer, { player_name: 'friend', items: { bread: 50, diamond: 1 } });
+    assert.ok(failed);
+    assert.match(message, /You have no diamond to give/);
+    assert.match(message, /You threw 10 bread to Friend\. They lie at .* are not picked up yet/);
+    assert.match(message, /all the bread you had, of the 50/);
+});
+
+test('givePlayer throws nothing at a pane of glass', async () => {
+    const world = new SimWorld();
+    world.fill(-12, 64, 4, 12, 67, 4, 'glass');
+    world.fill(-12, 64, 5, -12, 67, 12, 'glass');
+    world.fill(12, 64, 5, 12, 67, 12, 'glass');
+    world.fill(-12, 64, 12, 12, 67, 12, 'glass');
+    const body = new SimCompany(world, { friend: { x: 0.5, z: 6.5 }, items: BREAD });
+    const { failed, message } = await runOn(body, givePlayer, { player_name: 'Friend', items: { bread: 5 } });
+    assert.ok(failed, message);
+    assert.equal(body.has('bread'), 10);
+    assert.match(message, /You gave Friend nothing, and still have it all/);
+});
