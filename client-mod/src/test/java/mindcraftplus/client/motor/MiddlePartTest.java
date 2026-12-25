@@ -103,6 +103,14 @@ class MiddlePartTest {
     }
 
     @Test
+    void theViewFollowsOneThatFliesUpOnlyWhenABlowIsDue() {
+        MiddlePart part = new MiddlePart(0.05, 0.02, 0.5);
+        AABB up = creature(KINDS[3], 2.5, 0.9);
+        assertEquals(28, part.pitch(up, EYE, 0, 0, 28, true));
+        assertTrue(part.pitch(up, EYE, 0, 0, 28, false) < 12);
+    }
+
+    @Test
     void oneOnAPillarIsLookedAtWhereItIs() {
         AABB up = creature(KINDS[0], 5, 3);
         double pitch = new MiddlePart(0, 0, 0).pitch(up, EYE, 0, 0, -90, true);
