@@ -2,17 +2,21 @@ package mindcraftplus.client.motor;
 
 import java.util.EnumMap;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
 import java.util.function.Predicate;
 import mindcraftplus.client.input.InputOut;
 import mindcraftplus.client.reader.Hands;
+import mindcraftplus.client.reader.Sight;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -25,9 +29,27 @@ public final class Motor {
     private sealed interface Aim {
         record At(Vec3 point, double room) implements Aim {}
         record Along(double yaw, double pitch) implements Aim {}
+        record Creature(Orders orders) implements Aim {}
     }
 
+    /**
+     * What to do with a creature the view stays on.
+     * @param strike to click whenever the crosshair is on it and the weapon is ready
+     * @param speed of the arrow, in blocks per tick, to aim where the two meet and let go of the bow there. 0 for no shooting
+     * @param spare creatures that must not be hit: a sweep of the sword reaches those beside this one, and an arrow those in its way
+     */
+    public record Orders(int id, boolean strike, double speed, Set<Integer> spare) {}
+
     private static final double ALONG = 1; // degrees a direction may be off
+    private static final int LOST = 10; // ticks a creature that is out of sight is still aimed at where it was
+    private static final double CHARGED = 0.95; // of the weapon. A hit before that does little
+    private static final double INSIDE = 0.1; // blocks within the edge of a creature and of the reach, for a click to count
+    private static final double SWEEP = 1.4; // blocks around it that a sword reaches too, with some room
+    private static final double[] BODY = {0.3, 0.85}; // of its height, between which it is aimed at
+    private static final double STARE = 12; // degrees kept from the eyes of an enderman
+    private static final int DRAWN = 21; // ticks
+    private static final double ARROW_ROOM = 1; // blocks between an arrow and what is to be spared
+    private static final double PAST = 12; // blocks an arrow that misses flies on
     private static final Set<Key> CARRIED = EnumSet.complementOf(EnumSet.of(Key.ATTACK, Key.USE));
 
     private final Set<Key> wanted = EnumSet.noneOf(Key.class);
@@ -38,6 +60,15 @@ public final class Motor {
     private boolean aimed;
     private long lastFrame;
     private boolean rested;
+    private AABB creature; // where the creature aimed at was seen last
+    private Vec3 creatureMoves = Vec3.ZERO; // a tick, as seen from the eye
+    private Vec3 creatureWalks = Vec3.ZERO; // a tick, over the ground
+    private AABB creatureWas;
+    private Vec3 eyeWas;
+    private List<Vec3> stares = List.of();
+    private int unseen;
+    private int strikes;
+    private int shots;
 
     /**
      * @param on when not null, the mouse buttons are down only while the crosshair is on this block. A block breaks between
@@ -60,6 +91,33 @@ public final class Motor {
         aimed = false;
     }
 
+    /** Stays on a creature while it is seen, and hits or shoots it as ordered. */
+    public void aimAt(Orders orders) {
+        if (!(aim instanceof Aim.Creature before) || before.orders.id != orders.id) {
+            creature = creatureWas = null;
+            creatureMoves = creatureWalks = Vec3.ZERO;
+            unseen = 0;
+        }
+        aim = new Aim.Creature(orders);
+        aimed = false;
+        if (creature == null) follow(orders);
+    }
+
+    /** The creature it stays on, or -1. */
+    public int creature() {
+        return aim instanceof Aim.Creature at ? at.orders.id : -1;
+    }
+
+    /** How often it has clicked on a creature. */
+    public int strikes() {
+        return strikes;
+    }
+
+    /** How often it has let go of a bow. */
+    public int shots() {
+        return shots;
+    }
+
     /** Whether the view is on what was last aimed at. */
     public boolean aimed() {
         return aimed;
@@ -73,6 +131,7 @@ public final class Motor {
 
     /** Lets go of everything and forgets what was asked. */
     public void stop() {
+        putBowAway();
         leftovers.add(EnumSet.allOf(Key.class)); // whatever it held of these at some time. The owner's own are taken out
         wanted.clear();
         on = null;
@@ -117,7 +176,112 @@ public final class Motor {
             now = EnumSet.copyOf(CARRIED);
             now.retainAll(wanted);
         }
+        boolean strike = false;
+        if (aim instanceof Aim.Creature at) {
+            follow(at.orders);
+            strike = !buttons_up && at.orders.strike && canStrike(at.orders);
+            if (!buttons_up && at.orders.speed > 0 && now.contains(Key.USE) && canShoot(at.orders)) {
+                wanted.remove(Key.USE); // until asked for again
+                now = EnumSet.copyOf(wanted);
+                shots++;
+            }
+        }
         matchKeys(now);
+        if (strike) {
+            KeyMapping attack = Minecraft.getInstance().options.keyAttack;
+            if (!InputOut.isBound(attack)) return;
+            // both in one tick, which the game takes for one click
+            InputOut.press(attack);
+            InputOut.release(attack);
+            strikes++;
+        }
+    }
+
+    /** Keeps where the creature aimed at is, while it is seen, and how it moves. */
+    private void follow(Orders orders) {
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (player == null) return;
+        Sight sight = Sight.now();
+        stares = sight.stares();
+        AABB now = sight.creature(orders.id);
+        if (now == null) {
+            creatureWas = null;
+            creatureMoves = creatureWalks = Vec3.ZERO;
+            if (++unseen > LOST) aim = null;
+            return;
+        }
+        Vec3 eye = player.getEyePosition();
+        if (creatureWas != null) {
+            Vec3 walked = now.getCenter().subtract(creatureWas.getCenter());
+            // part of the old, since the game moves creatures in uneven steps
+            creatureMoves = creatureMoves.add(walked.subtract(eye.subtract(eyeWas))).scale(0.5);
+            creatureWalks = creatureWalks.scale(0.7).add(walked.scale(0.3));
+        }
+        creatureWas = creature = now;
+        eyeWas = eye;
+        unseen = 0;
+    }
+
+    private static Vec3 view(LocalPlayer player) {
+        double yaw = Math.toRadians(player.getYRot());
+        double pitch = Math.toRadians(player.getXRot());
+        return new Vec3(-Math.sin(yaw) * Math.cos(pitch), -Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
+    }
+
+    /**
+     * Whether a click now hits this creature: the weapon is ready, and the view is well inside it, within reach and with
+     * nothing before it. The game looks for itself, from the same places, right before it takes the click. What it has under
+     * the crosshair until then is of the last picture, in which a creature that comes past is still a part of a tick behind.
+     */
+    private boolean canStrike(Orders orders) {
+        LocalPlayer player = Minecraft.getInstance().player;
+        // with a shield up, or a bow drawn, the game throws the click away
+        if (unseen > 0 || creature == null || player.isUsingItem() || player.getAttackStrengthScale(0) < CHARGED) return false;
+        Sight sight = Sight.now();
+        if (sight.stillHurt(orders.id)) return false;
+        Vec3 eye = player.getEyePosition();
+        boolean on_it = creature.inflate(-INSIDE).clip(eye, eye.add(view(player).scale(player.entityInteractionRange() - INSIDE)))
+            .map(point -> sight.first(orders.id, point)).orElse(false);
+        return on_it && spares(sight, orders, creature.inflate(SWEEP, 0.5, SWEEP));
+    }
+
+    private static boolean spares(Sight sight, Orders orders, AABB space) {
+        for (int id : orders.spare) {
+            AABB other = sight.creature(id);
+            if (other != null && other.intersects(space)) return false;
+        }
+        return true;
+    }
+
+    /** Whether an arrow let go of now flies free and hits the creature where it will be then, with nothing to spare near its way. */
+    private boolean canShoot(Orders orders) {
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (unseen > 0 || creature == null || !player.isUsingItem() || player.getTicksUsingItem() < DRAWN) return false;
+        Sight sight = Sight.now();
+        List<AABB> spared = orders.spare.stream().map(sight::creature).filter(Objects::nonNull).map(box -> box.inflate(ARROW_ROOM)).toList();
+        Vec3 from = player.getEyePosition().subtract(0, 0.1, 0);
+        double flat = Math.hypot(creature.getCenter().x - from.x, creature.getCenter().z - from.z);
+        Vec3 moves = view(player).scale(orders.speed);
+        boolean hits = false;
+        for (int tick = 0; tick < 100 && !(hits && Math.hypot(from.x - player.getX(), from.z - player.getZ()) > flat + PAST); tick++) {
+            Vec3 to = from.add(moves);
+            Vec3 start = from;
+            if (!hits) hits = creature.move(creatureWalks.x * (tick + 1), 0, creatureWalks.z * (tick + 1)).clip(start, to).isPresent();
+            for (AABB box : spared) if (box.contains(start) || box.clip(start, to).isPresent()) return false;
+            if (!sight.flies(start, to)) return hits;
+            from = to;
+            moves = moves.scale(0.99).subtract(0, 0.05, 0);
+        }
+        return hits;
+    }
+
+    /** Letting go of a bow that is drawn shoots, at whatever is there. With another thing in hand it does not. */
+    private void putBowAway() {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.player == null || !minecraft.player.isUsingItem() || !wanted.contains(Key.USE)) return;
+        if (!Hands.drawsBow(minecraft.player)) return;
+        int slot = minecraft.player.getInventory().getSelectedSlot();
+        select(slot == 8 ? 7 : slot + 1);
     }
 
     /** Selects a slot of the hotbar with its key. @return whether there is a key for it */
@@ -194,6 +358,13 @@ public final class Motor {
         double pitch;
         double size;
         switch (aim) {
+            case Aim.Creature at -> {
+                if (creature == null) return;
+                double[] to = at.orders.speed > 0 ? ahead(player, at.orders.speed) : onBody(player);
+                yaw = to[0];
+                pitch = to[1];
+                size = to[2];
+            }
             case Aim.Along along -> {
                 yaw = along.yaw;
                 pitch = along.pitch;
@@ -221,5 +392,41 @@ public final class Motor {
         int dy = options.invertMouseY().get() ? -move[1] : move[1];
         aimed = curve.still();
         if (dx != 0 || dy != 0) InputOut.moveMouse(dx, dy);
+    }
+
+    /** Where to look to have the view on its body: {yaw, pitch, size}. The pitch stays as it is while that is on it, so that the head does not nod. */
+    private double[] onBody(LocalPlayer player) {
+        Vec3 eye = player.getEyePosition();
+        // as far ahead as this turn is behind
+        Vec3 middle = creature.getCenter().add(creatureMoves.scale(curve.lag() * 20));
+        double flat = Math.hypot(middle.x - eye.x, middle.z - eye.z);
+        double yaw = flat < 1e-3 ? player.getYRot() : Math.toDegrees(Math.atan2(eye.x - middle.x, middle.z - eye.z));
+        double near = Math.max(flat - creature.getXsize() / 2, 0.3);
+        double low = Math.toDegrees(-Math.atan2(creature.minY + creature.getYsize() * BODY[0] - eye.y, near));
+        double high = Math.toDegrees(-Math.atan2(creature.minY + creature.getYsize() * BODY[1] - eye.y, near));
+        double pitch = Math.clamp(player.getXRot(), Math.min(high, low), Math.max(high, low));
+        for (Vec3 stare : stares) {
+            Vec3 to = stare.subtract(eye).normalize();
+            double down = Math.toRadians(pitch);
+            Vec3 look = new Vec3(-Math.sin(Math.toRadians(yaw)) * Math.cos(down), -Math.sin(down), Math.cos(Math.toRadians(yaw)) * Math.cos(down));
+            if (to.dot(look) > Math.cos(Math.toRadians(STARE))) pitch = Math.max(high, low);
+        }
+        return new double[] {yaw, pitch, Math.toDegrees(Math.atan2(creature.getXsize() / 4, near))};
+    }
+
+    /** Where to look for an arrow to meet it: {yaw, pitch, size}. */
+    private double[] ahead(LocalPlayer player, double speed) {
+        Vec3 from = player.getEyePosition().subtract(0, 0.1, 0);
+        Vec3 to = creature.getCenter();
+        Flight.Shot shot = null;
+        for (int i = 0; i < 3; i++) { // it has moved on by the time the arrow is there
+            shot = Flight.aim(speed, Math.max(Math.hypot(to.x - from.x, to.z - from.z), 0.5), to.y - from.y);
+            if (shot == null) return onBody(player);
+            Vec3 center = creature.getCenter();
+            double ticks = shot.ticks() + curve.lag() * 20;
+            to = new Vec3(center.x + creatureWalks.x * ticks, center.y, center.z + creatureWalks.z * ticks);
+        }
+        double flat = Math.hypot(to.x - from.x, to.z - from.z);
+        return new double[] {Math.toDegrees(Math.atan2(from.x - to.x, to.z - from.z)), shot.pitch(), Math.toDegrees(Math.atan2(creature.getXsize() / 4, flat))};
     }
 }

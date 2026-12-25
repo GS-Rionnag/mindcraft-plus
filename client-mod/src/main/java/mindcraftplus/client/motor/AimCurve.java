@@ -40,6 +40,11 @@ public final class AimCurve {
         lastTargetYaw = lastTargetPitch = Double.NaN;
     }
 
+    /** How long the view is behind something that goes past evenly, in seconds. It is another with every turn. */
+    public double lag() {
+        return 2 / yawStiffness;
+    }
+
     /** Whether it has arrived and rests. */
     public boolean still() {
         return yawStill && pitchStill;

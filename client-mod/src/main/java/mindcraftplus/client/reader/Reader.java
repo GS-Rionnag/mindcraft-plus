@@ -8,6 +8,7 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.CrossbowItem;
 import net.minecraft.world.item.ItemStack;
 
 /** The player's own state, which a player always knows: position, health, inventory. */
@@ -32,6 +33,8 @@ public final class Reader {
         state.addProperty("climbing", player.onClimbable());
         state.addProperty("air", player.getAirSupply());
         state.addProperty("health", round(player.getHealth()));
+        state.addProperty("charge", round(player.getAttackStrengthScale(0))); // of the weapon, 1 when it is ready
+        if (player.isUsingItem()) state.addProperty("using", player.getTicksUsingItem()); // eats, blocks or draws a bow, for so many ticks
         state.addProperty("food", player.getFoodData().getFoodLevel());
         state.addProperty("dead", player.isDeadOrDying());
         state.addProperty("dimension", Sight.name(minecraft.level.dimension().identifier()));
@@ -39,7 +42,7 @@ public final class Reader {
         return state;
     }
 
-    /** [{slot, name, count, block, food}], the last two when it can be placed, and eaten or drunk. 0-8 hotbar, 9-35 inventory, 36-39 boots to helmet, 40 off hand. */
+    /** [{slot, name, count, block, food, loaded}], the last three when it can be placed, eaten or drunk, and is a loaded crossbow. 0-8 hotbar, 9-35 inventory, 36-39 boots to helmet, 40 off hand. */
     public static JsonObject inventory(Minecraft minecraft) {
         Inventory inventory = minecraft.player.getInventory();
         JsonArray items = new JsonArray();
@@ -52,6 +55,7 @@ public final class Reader {
             item.addProperty("count", stack.getCount());
             if (stack.getItem() instanceof BlockItem) item.addProperty("block", true);
             if (stack.has(DataComponents.CONSUMABLE)) item.addProperty("food", true);
+            if (stack.getItem() instanceof CrossbowItem && CrossbowItem.isCharged(stack)) item.addProperty("loaded", true);
             items.add(item);
         }
         JsonObject result = new JsonObject();

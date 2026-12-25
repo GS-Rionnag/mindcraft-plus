@@ -12,6 +12,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.BowItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.state.BlockState;
@@ -31,6 +32,11 @@ public final class Hands {
     /** The block the crosshair is on, within reach, or null. For the mod itself: it does not ask whether sight allows it. */
     public static BlockPos targetBlock(Minecraft minecraft) {
         return minecraft.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK ? hit.getBlockPos() : null;
+    }
+
+    /** Whether the player holds a bow drawn, which shoots when let go. */
+    public static boolean drawsBow(LocalPlayer player) {
+        return player.isUsingItem() && player.getUseItem().getItem() instanceof BowItem;
     }
 
     /** What the crosshair is on, within reach: {block, name}, {entity} or null, which is also said of what sight hides. */

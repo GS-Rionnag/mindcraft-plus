@@ -7,6 +7,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -18,6 +19,7 @@ import mindcraftplus.client.input.InputOut;
 import mindcraftplus.client.link.Link;
 import mindcraftplus.client.motor.Motor;
 import mindcraftplus.client.reader.Hands;
+import mindcraftplus.client.reader.Hurt;
 import mindcraftplus.client.reader.Reader;
 import mindcraftplus.client.reader.Seen;
 import mindcraftplus.client.reader.Sight;
@@ -43,7 +45,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** Puts the parts together: who has control, what Node asks for, and what the owner sees. Runs on the game's thread. */
 public final class MindcraftClient implements ClientModInitializer {
-    private static final int PROTOCOL = 4;
+    private static final int PROTOCOL = 5;
     private static final double AIM_ROOM = 0.1; // blocks
     private static final int MAX_POSITIONS = 512;
     private static final int MAX_NAME = 24;
@@ -56,6 +58,7 @@ public final class MindcraftClient implements ClientModInitializer {
     private static final Screens screens = new Screens(MindcraftClient::reply);
     private static final Map<Integer, Sight.Sweep> sweeps = new LinkedHashMap<>();
     private static final Seen seen = new Seen();
+    private static final Hurt hurt = new Hurt();
     private static KeyMapping stopKey;
     private static boolean botHasControl;
     private static String driver = ""; // who plays when the bot has control, for the label
@@ -246,6 +249,11 @@ public final class MindcraftClient implements ClientModInitializer {
         state.addProperty("world", seen.world(minecraft));
         state.addProperty("bot", botHasControl);
         state.addProperty("aimed", motor.aimed());
+        state.addProperty("strikes", motor.strikes());
+        state.addProperty("shots", motor.shots());
+        state.add("hurt", hurt.tick(minecraft));
+        // every tick, while others in view are told of five times a second
+        if (botHasControl && motor.creature() >= 0) state.add("creature", Sight.now().creatureNow(motor.creature()));
         state.add("target", Hands.target(minecraft));
         if (waitingFor != null) state.addProperty("waiting_for", waitingFor);
         if (botHasControl && screens.owns(minecraft)) state.addProperty("screen", true);
@@ -343,7 +351,8 @@ public final class MindcraftClient implements ClientModInitializer {
         if (!botHasControl) return error("The owner has control.");
         switch (op) {
             case "aim" -> {
-                if (request.has("yaw")) motor.aimAlong(number(request, "yaw"), number(request, "pitch"));
+                if (request.has("entity")) motor.aimAt(orders(request));
+                else if (request.has("yaw")) motor.aimAlong(number(request, "yaw"), number(request, "pitch"));
                 else motor.aimAt(new Vec3(number(request, "x"), number(request, "y"), number(request, "z")),
                     request.has("room") ? Math.clamp(number(request, "room"), 0.005, 1) : AIM_ROOM);
             }
@@ -378,6 +387,13 @@ public final class MindcraftClient implements ClientModInitializer {
             }
         }
         return new JsonObject();
+    }
+
+    private static Motor.Orders orders(JsonObject request) {
+        Set<Integer> spare = new HashSet<>();
+        if (request.has("spare")) for (JsonElement id : request.getAsJsonArray("spare")) spare.add(id.getAsInt());
+        return new Motor.Orders(request.get("entity").getAsInt(), request.has("strike") && request.get("strike").getAsBoolean(),
+            request.has("speed") ? Math.clamp(number(request, "speed"), 0, 10) : 0, spare);
     }
 
     private static BlockPos position(JsonElement element) {
