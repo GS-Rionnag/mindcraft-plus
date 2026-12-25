@@ -14,6 +14,8 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import mindcraftplus.client.MindcraftClient;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.screens.TitleScreen;
@@ -46,6 +48,35 @@ public final class DevDriver implements ClientModInitializer {
         if (!asked_focus) outside_focus.add((focused ? "gained " : "lost ") + java.time.LocalTime.now());
     }
 
+    /** Where the player was after each tick, while asked to write it down. */
+    private static JsonArray record;
+    private static String film; // the beginning of the names of the pictures, or null
+    private static int pictures;
+
+    private static void writeDown(Minecraft minecraft) {
+        if (minecraft.player == null || minecraft.isPaused()) return;
+        if (record != null) {
+            JsonArray row = new JsonArray();
+            row.add(minecraft.player.getX());
+            row.add(minecraft.player.getY());
+            row.add(minecraft.player.getZ());
+            row.add(minecraft.player.getYRot());
+            row.add(minecraft.player.onGround());
+            row.add(minecraft.player.isSprinting());
+            row.add(minecraft.player.getHealth());
+            row.add(minecraft.player.verticalCollision && !minecraft.player.verticalCollisionBelow);
+            int keys = 0;
+            var options = minecraft.options;
+            KeyMapping[] all = {options.keyUp, options.keyDown, options.keyLeft, options.keyRight, options.keyJump, options.keySprint, options.keyShift};
+            for (int i = 0; i < all.length; i++) if (all[i].isDown()) keys |= 1 << i;
+            row.add(keys);
+            row.add(minecraft.player.getXRot());
+            row.add(MindcraftClient.botHasControl());
+            record.add(row);
+        }
+        if (film != null) Screenshot.grab(minecraft.gameDirectory, film + String.format("%05d.png", pictures++), minecraft.getMainRenderTarget(), 1, done -> { });
+    }
+
     public static void sent(Packet<?> packet) {
         switch (packet) {
             case ServerboundChatPacket chat -> said.add(chat.message());
@@ -59,6 +90,7 @@ public final class DevDriver implements ClientModInitializer {
     public void onInitializeClient() {
         String port = System.getenv("MINDCRAFT_DEV_PORT");
         if (port == null) return;
+        ClientTickEvents.END_CLIENT_TICK.register(DevDriver::writeDown);
         Thread thread = new Thread(() -> serve(Integer.parseInt(port)), "mindcraft-dev");
         thread.setDaemon(true);
         thread.start();
@@ -97,6 +129,8 @@ public final class DevDriver implements ClientModInitializer {
                 new WorldOptions(request.has("seed") ? request.get("seed").getAsLong() : 1, false, false),
                 // with a seed it has hills and rivers
                 request.has("seed") ? WorldPresets::createNormalWorldDimensions : WorldPresets::createFlatWorldDimensions, new TitleScreen());
+            case "open_world" -> minecraft.createWorldOpenFlows().openWorld(request.get("name").getAsString(), () -> minecraft.setScreen(new TitleScreen()));
+            case "leave" -> minecraft.disconnectFromWorld(net.minecraft.network.chat.Component.literal("test")); // saves it
             case "server" -> {
                 MinecraftServer server = minecraft.getSingleplayerServer();
                 server.execute(() -> server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), request.get("command").getAsString()));
@@ -143,6 +177,14 @@ public final class DevDriver implements ClientModInitializer {
             case "minimize" -> GLFW.glfwIconifyWindow(window);
             case "restore" -> GLFW.glfwRestoreWindow(window);
             case "take_focus" -> GLFW.glfwFocusWindow(window);
+            case "record" -> {
+                if (record != null) answer.add("ticks", record);
+                record = request.get("on").getAsBoolean() ? new JsonArray() : null;
+            }
+            case "film" -> {
+                film = request.has("name") ? request.get("name").getAsString() : null;
+                pictures = 0;
+            }
             case "screenshot" -> Screenshot.grab(minecraft.gameDirectory, request.get("name").getAsString(), minecraft.getMainRenderTarget(), 1, done -> { });
             default -> throw new IllegalArgumentException("unknown op");
         }

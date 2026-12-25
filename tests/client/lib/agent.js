@@ -23,7 +23,7 @@ function launch(profile) {
     agent.file ??= tempFile('agent.json', { port: AGENT_PORT, token });
     agent.child = start(process.execPath, ['main.js'], { cwd: root,
         env: { ...process.env, MINDCRAFT_CLIENT_FILE: agent.file, MINDSERVER_PORT, PROFILES: JSON.stringify([profile]),
-            SETTINGS_JSON: JSON.stringify({ body: 'client', init_message: '', load_memory: false, listen_cooldown: 50 }) } });
+            SETTINGS_JSON: JSON.stringify({ body: 'client', init_message: '', load_memory: false, listen_cooldown: 50, tricks: process.env.TRICKS ?? 'off' }) } });
     agent.runs.push(agent.child);
 }
 

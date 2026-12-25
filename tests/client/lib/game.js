@@ -81,6 +81,20 @@ export async function newWorld(seed) {
     await until('the world', async () => (await status()).x !== undefined, 60);
 }
 
+/** Joins a world made before, by another run of the test client. */
+export async function oldWorld(name) {
+    world = name;
+    await driver('open_world', { name });
+    await until('the world', async () => (await status()).x !== undefined, 60);
+}
+
+/** The world is not deleted at the end, for a run that comes back to it. @returns its name */
+export function keepWorld() {
+    const name = world;
+    world = null;
+    return name;
+}
+
 export const status = () => driver('status');
 /** Runs a command as the server's console would. */
 export const server = (command) => driver('server', { command });
