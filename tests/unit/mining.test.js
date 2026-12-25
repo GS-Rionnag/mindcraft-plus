@@ -96,7 +96,7 @@ test('the head turns only to what it digs, where drops are and where more can be
 });
 
 test('it looks up a trunk that leaves hide, also where it saw air long before the tree was there', async () => {
-    const tree = { '0,64,3': 'oak_log', '0,65,3': 'oak_log', '0,66,3': 'oak_log', '0,67,3': 'oak_log' };
+    const tree = { '0,64,3': 'oak_log', '0,65,3': 'oak_log', '0,66,3': 'oak_log', '0,67,3': 'oak_log', '1,67,3': 'oak_leaves', '-1,67,3': 'oak_leaves' };
     await withBody({ blocks: tree }, async (body, runner) => {
         const below = () => Math.hypot(body.state.x - 0.5, body.state.z - 3.5) < 0.6;
         const hidden = (x, y, z) => x === 0 && z === 3 && y >= 66 && !below();
@@ -114,13 +114,17 @@ test('it looks up a trunk that leaves hide, also where it saw air long before th
 });
 
 /** Collects in a world where things fall, collide and are hidden. @returns the result, the body, and how far it went and for how many states. */
-async function collectIn(build, type, num, seed = 1, start = {}) {
+async function collectIn(build, type, num, seed = 1, start = {}, late = null) {
     const sim = new SimWorld();
     build(sim);
     const random = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
     const body = new SimMiner(sim, start, random);
     let far = 0;
     body.on('state', ({ x, z }) => { far = Math.max(far, Math.hypot(x - 0.5, z - 0.5)); });
+    if (late) { // it has seen the empty place, and then something grew there
+        for (let i = 0; i < 60; i++) await body.nextState();
+        late(sim);
+    }
     try {
         const { status, message } = await collect(new TaskRunner(body, TASKS), type, num);
         return { status, message, body, far, states: body.trace.length };
@@ -146,9 +150,12 @@ test('from in a hole it goes to a drop on the grass, and not far away in search 
 });
 
 test('a tree whose leaves hang at head height gives its wood', async () => {
-    const { status, message, far } = await collectIn(sim => oak(sim, 4, 6, 4), 'wood', 4);
-    assert.equal(status, 'done', message);
-    assert.ok(far < 16, `went ${far.toFixed(0)} blocks away`);
+    const grow = sim => oak(sim, 4, 6, 4);
+    for (const [build, late] of [[grow, null], [() => {}, grow]]) {
+        const { status, message, far } = await collectIn(build, 'wood', 4, 1, {}, late);
+        assert.equal(status, 'done', `${late ? 'where it saw air before: ' : ''}${message}`);
+        assert.ok(far < 16, `went ${far.toFixed(0)} blocks away`);
+    }
 });
 
 test('drops that came by themselves are not looked for again', async () => {

@@ -13,7 +13,6 @@ const MAX_SKIPPED = 12;
 const SEARCH = 12; // blocks walked to find a way to one block or drop. There are others, and a longer search looks lost
 const WAY_CLEARED = 12; // leaves taken out of one way
 const AT_ONCE = 6; // blocks dug before their drops are fetched
-const AGAIN_MS = 10000; // what is in view is sent again within 8 s. What was not has been out of view
 const SETTLED_MS = 150; // an answer about a block can have been on its way when it broke
 const FALLS = /^(sand|red_sand|suspicious_sand|gravel|suspicious_gravel|dragon_egg|.*_concrete_powder|(chipped_|damaged_)?anvil)$/;
 // what one may clear away to get at something. Not torches, crops and other things a person put there
@@ -240,25 +239,34 @@ class Collecting {
     }
 
     /**
+     * The first leaves that a straight walk to a point runs into, or undefined. Only the last few blocks of it count. What
+     * is behind the leaves is hidden, and may be remembered as it was before the tree grew.
+     */
+    leavesOnWay(point, state) {
+        const { memory } = this.ctx.body;
+        const way = flatDistance(point, state);
+        const [ux, uz] = [(point.x - state.x) / way, (point.z - state.z) / way];
+        const feet = Math.floor(state.y + 0.01);
+        for (let along = Math.max(0, way - REACH - 1.5); along <= way; along += 0.2) {
+            for (const side of [0, HALF_WIDTH, -HALF_WIDTH]) for (const y of [feet + 1, feet]) {
+                const block = memory.get(Math.floor(state.x + ux * along - uz * side), y, Math.floor(state.z + uz * along + ux * side));
+                if (block && isLeaves(block.name)) return block;
+            }
+        }
+        return undefined;
+    }
+
+    /**
      * Takes away the leaves that a straight walk to a point runs into, as under a low tree. Only over a few blocks of level
      * ground, and only leaves: anything else is walked around.
      */
     async clearWay(point) {
         const { ctx } = this;
-        const { memory } = ctx.body;
         for (let i = 0; i < WAY_CLEARED; i++) {
             const state = await ctx.nextState();
             const way = flatDistance(point, state);
             if (way < 0.3 || way > REACH + 1.5 || Math.abs(point.y - state.y) > 1.1) return;
-            const [ux, uz] = [(point.x - state.x) / way, (point.z - state.z) / way];
-            const feet = Math.floor(state.y + 0.01);
-            let leaf;
-            for (let along = 0; along <= way && !leaf; along += 0.2) {
-                for (const side of [0, HALF_WIDTH, -HALF_WIDTH]) for (const y of [feet + 1, feet]) {
-                    const block = memory.get(Math.floor(state.x + ux * along - uz * side), y, Math.floor(state.z + uz * along + ux * side));
-                    if (!leaf && block && isLeaves(block.name)) leaf = block;
-                }
-            }
+            const leaf = this.leavesOnWay(point, state);
             if (!leaf) return;
             const at = [leaf.x, leaf.y, leaf.z];
             if (distance(middleOf(at), { ...state, y: state.eye }) > REACH) return;
@@ -272,21 +280,6 @@ class Collecting {
         }
     }
 
-    /** Whether leaves at head height keep one from standing near a block, by what was seen. */
-    leavesAround([x, y, z], state) {
-        const { memory } = this.ctx.body;
-        const feet = Math.floor(state.y + 0.01);
-        if (y - feet > 3) return false;
-        let leaves = false;
-        for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
-            if (!dx && !dz) continue;
-            const [body, head, ground] = [0, 1, -1].map(dy => memory.get(x + dx, feet + dy, z + dz));
-            if (head && isLeaves(head.name) || body && isLeaves(body.name)) leaves = true;
-            else if (body && head && body.top === undefined && head.top === undefined && ground?.top !== undefined) return false;
-        }
-        return leaves;
-    }
-
     /** Leaves hide the upper part of a trunk: looks up where it goes on, from below if need be. */
     async lookUpTrunk() {
         const { ctx, last } = this;
@@ -295,8 +288,11 @@ class Collecting {
         const [x, , z] = last.at;
         let y = last.at[1] + 1;
         const dug = this.gone.get(key(last.at));
-        // air seen long before may have become leaves and trunk since, with nothing of that to be seen from outside
-        const cleared = (at) => this.gone.has(key(at)) || memory.get(...at)?.name === 'air' && memory.get(...at).seen_at > dug - AGAIN_MS;
+        // air seen before may have become leaves and trunk since, with nothing of that to be seen from outside. In a bare
+        // trunk it would show
+        const amongLeaves = ([cx, cy, cz]) => [-1, 0, 1].some(dx => [-1, 0, 1].some(dz => [0, 1].some(dy =>
+            isLeaves(memory.get(cx + 2 * dx, cy + dy, cz + 2 * dz)?.name) || isLeaves(memory.get(cx + dx, cy + dy, cz + dz)?.name))));
+        const cleared = (at) => this.gone.has(key(at)) || memory.get(...at)?.name === 'air' && (memory.get(...at).seen_at > dug || !amongLeaves(at));
         while (y < last.at[1] + 8 && this.gone.has(key([x, y, z]))) y++;
         const up = [x, y, z];
         if (this.peeked.has(key(up)) || cleared(up)) return;
@@ -367,8 +363,8 @@ class Collecting {
             if (up > REACH + 0.4 && flatDistance(point, state) < 4) throw new CannotDig(at[1] > state.y ? 'it is too high up' : 'it is too far down');
             const goTo = (near) => travelTo(ctx, { name, point, block: at }, Math.hypot(near, at[1] - state.y), SEARCH);
             // under a low tree nobody can stand. From further off its leaves can be reached
-            problem = await goTo(this.leavesAround(at, state) ? furthest : Math.min(2.5, furthest));
-            if (problem && furthest > 2.5 && this.leavesAround(at, await ctx.nextState())) problem = await goTo(furthest);
+            problem = await goTo(this.leavesOnWay(point, state) ? furthest : Math.min(2.5, furthest));
+            if (problem && furthest > 2.5 && this.leavesOnWay(point, await ctx.nextState())) problem = await goTo(furthest);
             await ctx.body.hold([]);
         }
         const there = await ctx.nextState();
