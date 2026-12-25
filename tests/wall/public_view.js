@@ -19,7 +19,7 @@ const WISH = [{ say: text, since: day }];
 
 /** What changes all the time. */
 export const NOW = {
-    runs: [{ id: name, about: text, part: { n: number, of: number, about: text }, doing: text, keys: [key], health: number, food: number, seconds: number, picture: name }],
+    runs: [{ id: name, about: text, part: { n: number, of: number, about: text }, doing: text, hands: yes, keys: [key], health: number, food: number, seconds: number, picture: name }],
     more: number, // that run without a picture
     reached: yes,
 };
@@ -61,7 +61,7 @@ export function runForAll({ id, view, now = null, picture = null, time = Date.no
     const { part } = view;
     return {
         id, about: aboutOf(view) ?? 'The bot plays in the real game', part: part && { n: part.n, of: part.of, about: part.about ?? part.name },
-        doing: now?.doing ?? view.doing, keys: now?.keys ?? [], health: now?.health, food: now?.food,
+        doing: now?.doing ?? view.doing, hands: Array.isArray(now?.keys), keys: now?.keys, health: now?.health, food: now?.food,
         seconds: view.started ? Math.max(0, Math.round((time - view.started) / 1000)) : null, picture,
     };
 }

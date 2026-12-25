@@ -242,7 +242,9 @@ function drawNotes() {
             picture.alt = 'The moment you marked';
             picture.loading = 'lazy';
         }
-        return make('li', '', picture, words);
+        const row = make('li', '', picture, words);
+        if (note.state === 'sent' && !note.note) row.dataset.public = note.id; // public.js puts the check box there
+        return row;
     }));
     if (!notes.length) $('said').append(make('li', 'empty', 'Open a test and tell what looks wrong. The answers come here.'));
 }

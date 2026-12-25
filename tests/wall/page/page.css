@@ -140,6 +140,14 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .75rem/1.4 "Cascadia
 #asked li { display: flex; justify-content: space-between; gap: 16px; border-top: 1px solid var(--edge); padding: 9px 0; }
 #asked time { font-size: .84rem; white-space: nowrap; }
 
+#public { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin-left: auto; font-size: .88rem; color: var(--quiet); }
+#public a { color: inherit; }
+#public button { background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; }
+#public details { font-size: inherit; color: var(--warm); }
+.public { font-size: .82rem; color: var(--quiet); }
+.public input { accent-color: var(--good); vertical-align: -1px; }
+.public p { color: var(--warm); overflow-wrap: anywhere; }
+
 @media (max-width: 1000px) {
     #asked { grid-template-columns: minmax(0, 1fr); }
     #below, .big_body { grid-template-columns: minmax(0, 1fr); }

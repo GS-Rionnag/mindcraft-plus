@@ -34,6 +34,17 @@ const capital = (text) => text ? text[0].toUpperCase() + text.slice(1) : '';
 const day = (at) => new Date(at).toLocaleDateString([], { day: 'numeric', month: 'long' });
 const titleOf = (film) => capital(film.name) || 'A film';
 
+/** A picture that is asked for again when the page had too much to do. */
+function pictureIn(name, id, words = '') {
+    const image = make('img', name);
+    image.alt = words;
+    image.loading = 'lazy';
+    let tries = 0;
+    image.addEventListener('error', () => { if (tries++ < 5) setTimeout(() => { image.src = picture_of(id); }, 3000 * tries + Math.random() * 5000); });
+    image.src = picture_of(id);
+    return image;
+}
+
 async function get(where) {
     const answer = await fetch(where, { signal: AbortSignal.timeout(15000) });
     if (!answer.ok) throw new Error(answer.status === 503 ? await answer.text() : 'The page cannot be reached. It tries again by itself.');
@@ -108,6 +119,8 @@ function drawGame() {
     put($('game_doing'), run.doing);
     put($('game_time'), run.seconds === null ? '' : `Has run for ${lasts(run.seconds)}`);
     show($('game_picture'), run.picture, () => put($('game_none'), ''));
+    $('hands').hidden = !run.hands;
+    $('gauges').hidden = run.health === null && run.food === null;
     const more = run.keys.filter(key => !HAND.some(([name]) => name === key));
     $('keys').replaceChildren(...[...HAND, ...more.map(key => [key])].map(([key, wide = '']) => make('kbd', `${wide} ${run.keys.includes(key) ? 'down' : ''}`, key)));
     for (const name of ['health', 'food']) {
@@ -119,10 +132,7 @@ function drawGame() {
 // ---- films ----
 
 function filmCard(film) {
-    const image = make('img', film.width / film.height > 2 ? 'whole' : '');
-    image.alt = '';
-    image.loading = 'lazy';
-    image.src = picture_of(film.poster);
+    const image = pictureIn(film.width / film.height > 2 ? 'whole' : '', film.poster);
     const facts = [film.older ? 'An earlier version of the bot' : film.best ? 'The best run so far' : day(film.at), film.notes.length ? `${film.notes.length} ${film.notes.length === 1 ? 'note' : 'notes'}` : ''].filter(text => text);
     const box = button('tile', '', () => { location.hash = `film-${film.id}`; });
     box.append(make('span', 'view', image, make('span', 'long', length(film.seconds))), make('span', 'words', make('b', '', titleOf(film)), make('small', '', facts.join(', '))));
@@ -170,6 +180,7 @@ function openFilm(id, note = null) {
     if (!film) return;
     stretch = null;
     step_to = null;
+    $('stage').style.aspectRatio = `${film.width} / ${film.height}`;
     video.poster = picture_of(film.poster);
     video.src = film_of(film.id);
     video.playbackRate = video.defaultPlaybackRate = Number($('speed').value);
@@ -310,13 +321,7 @@ function askItem(ask) {
     const { id, about, quotes, answers, picture, pairs } = ask;
     const shown = page.films.find(one => one.id === ask.film);
     const said = make('div', 'said', make('h3', '', `${day(ask.at)}, ${shown ? 'about a film' : 'about a live test'}`));
-    if (picture) {
-        const image = make('img');
-        image.alt = 'What was on the screen at that moment';
-        image.loading = 'lazy';
-        image.src = picture_of(picture);
-        said.append(image);
-    }
+    if (picture) said.append(pictureIn('', picture, 'What was on the screen at that moment'));
     if (about) said.append(make('p', 'none', about));
     for (const quote of quotes) said.append(...foldable(make('blockquote', '', quote.text), quote.text));
     if (shown) {

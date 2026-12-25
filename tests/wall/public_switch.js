@@ -27,17 +27,18 @@ export class PublicSwitch {
 
     /**
      * What the owner's page draws.
-     * @returns {{on, running, watching, address, letters: Object<string, {hidden, held}>, others}} letters by their id, held being
-     *   sentences on what is held back. others: the same for texts that belong to no letter.
+     * @returns {{on, running, watching, address, hidden, held: Object<string, string[]>, others}} hidden: the ids the owner does not show.
+     *   held: by the id of a letter, sentences on what of it is held back. others: the same for texts that belong to no letter.
      */
     told({ feedback, films, recordings, wishes }) {
         const { on, hidden, address } = this.state.settings();
         const names = this.state.names();
         const now = this.state.told();
-        const letters = {};
+        const held = {};
         for (const entry of feedback.entries.filter(isAsk)) {
             const notes = entry.film?.run ? recordings.notes(entry.film.id) : [];
-            letters[entry.id] = { hidden: hidden.includes(entry.id), held: heldBack(entry, notes, names).map(({ what, why, found }) => `Not on the public page: ${what} holds ${why} ("${found}").`) };
+            const all = hidden.includes(entry.id) ? [] : heldBack(entry, notes, names);
+            if (all.length) held[entry.id] = all.map(({ what, why, found }) => `Not on the public page: ${what} holds ${why} ("${found}").`);
         }
         const others = [];
         const look = (what, text) => {
@@ -46,7 +47,7 @@ export class PublicSwitch {
         };
         for (const { name } of [...films.list(), ...recordings.list()]) look('The name of the film', name);
         for (const { say } of wishes.list()) look('The wish', say);
-        return { on, running: !!now, watching: now?.watching ?? 0, address: address ?? (now ? `http://127.0.0.1:${now.port}/` : null), letters, others };
+        return { on, running: !!now, watching: now?.watching ?? 0, address: address ?? (now ? `http://127.0.0.1:${now.port}/` : null), hidden, held, others };
     }
 
     /** What the owner's page asks for: {on} or {id, hidden}. */

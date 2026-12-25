@@ -539,8 +539,11 @@ function drawNotes() {
             showNear(kept.from, kept.to);
         });
         const away = fixed ? null : button('Delete', () => drop(kept));
-        return make('li', kept.id === note?.id ? 'on' : '', where, kept.text ? make('p', '', kept.text) : null, ...kept.states ? becameOf(kept) : [],
+        const row = make('li', kept.id === note?.id ? 'on' : '', where, kept.text ? make('p', '', kept.text) : null, ...kept.states ? becameOf(kept) : [],
             make('div', 'foot', [kept.number && `Note ${kept.number}`, kept.lines.length && 'With a drawing', !kept.state && (isSent(kept) ? 'Sent' : 'Not sent yet')].filter(part => part).join('. '), away));
+        // public.js puts the check box there. What was sent in one letter has one answer, so it is shown or hidden together
+        if (isSent(kept)) Object.assign(row.dataset, { public: kept.letter, together: film.notes.filter(({ letter }) => letter === kept.letter).length });
+        return row;
     }));
     if (dropped) {
         const back = make('button', '', 'Put it back');
@@ -844,6 +847,7 @@ async function open(id) {
     const got = await ask(`/films/${id}`);
     clearTimeout(answers_timer);
     Object.assign(film, got);
+    $('public_film').dataset.public = film.id;
     dropped = draft = note = null;
     near_count = Math.min(120, Math.max(20, film.times.length));
     near_from = 0;

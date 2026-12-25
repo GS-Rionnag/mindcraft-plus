@@ -1,0 +1,410 @@
+// The page for everyone: that it shows only what is named, holds back what tells too much, and cannot be made to do anything else.
+
+import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import net from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import process from 'node:process';
+import { after, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { Feedback } from '../wall/feedback.js';
+import { Films } from '../wall/films.js';
+import { PublicPage, servePublic } from '../wall/public.js';
+import { PublicFilms, cleanJpeg } from '../wall/public_films.js';
+import { Limits, Measure, visitorOf } from '../wall/public_limits.js';
+import { PublicState } from '../wall/public_state.js';
+import { PublicSwitch } from '../wall/public_switch.js';
+import { NOW, PAGE, gate, isShown, isSure, runForAll } from '../wall/public_view.js';
+import { namesIn, secretIn } from '../wall/public_words.js';
+import { Recordings } from '../wall/recordings.js';
+import { Wall, serve } from '../wall/server.js';
+import { Wishes } from '../wall/wishes.js';
+
+const wall_dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '../wall');
+const temp = mkdtempSync(path.join(tmpdir(), 'public-test-'));
+after(() => rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+let made = 0;
+const folder = () => { const dir = path.join(temp, String(made++)); mkdirSync(dir); return dir; };
+const wait = (ms) => new Promise(resolve => { setTimeout(resolve, ms); });
+async function until(what, fn, limit = 15000) {
+    for (const end = Date.now() + limit; Date.now() < end; await wait(40)) { const got = await fn(); if (got) return got; }
+    assert.fail(`waited too long: ${what}`);
+}
+const has_ffmpeg = spawnSync('ffmpeg', ['-version']).status === 0;
+
+/** A small JPEG of a given width, with a comment and a place in it, and something behind it. */
+function jpeg(width = 640) {
+    const part = (mark, body) => { const head = Buffer.from([0xff, mark, 0, 0]); head.writeUInt16BE(body.length + 2, 2); return Buffer.concat([head, body]); };
+    const size = Buffer.from([8, 0, 90, 0, 0, 1, 1, 0x11, 0]);
+    size.writeUInt16BE(width, 3);
+    return Buffer.concat([Buffer.from([0xff, 0xd8]), part(0xe0, Buffer.from('JFIF\0')), part(0xe1, Buffer.from('Exif C:\\Users\\someone')), part(0xfe, Buffer.from('LEAK comment')),
+        part(0xdb, Buffer.alloc(65)), part(0xc0, size), part(0xda, Buffer.from([1, 1, 0, 0, 63, 0])), Buffer.from([1, 2, 3, 0xff, 0xd9]), Buffer.from('LEAK behind')]);
+}
+
+// ---- texts ----
+
+test('texts that tell too much are held back', () => {
+    const never = {
+        'a file path': ['see C:\\Users\\x', 'in C:/work', 'at /home/me/it', 'under ~/things', 'the folder tests/client/topics', '..\\up', '/etc/passwd', 'src/body/skills'],
+        'a file name': ['look at travel.js', 'calm.mp4 is new', 'keys.json'],
+        'a mail address': ['write to someone@example.com'], 'an IP address': ['at 192.168.1.20', 'at fe80::1ff:fe23:4567:890a', 'on 2001:db8:0:0:1:0:0:1'],
+        'a web address': ['go to https://x.y/z', 'my-tunnel.trycloudflare.com', 'on pc.local'],
+        'a key or password': ['sk-ant-api03-abcdefgh', 'ghp_abcdefghijklmnop', 'the password is hunter2', 'token: abc', 'Zm9vYmFyYmF6cXV4MTIzNDU2'],
+        'a port': ['it runs on port 8600', 'localhost', 'at :8610'], 'a commit': ['fixed in 7caa8e10', '9fae17be2c0d4b1f'], 'an id': ['msg_72ebd243dcd4', 'task_f8083256fad1', 'dispatch:ctx1', '71fa3a88-4d7d-4e13-8cee-96e5f0de59a5'],
+        'the name of a branch': ['on someone/film-note-place', 'origin/main'], 'a command': ['npm run wall', 'git push it', 'with --alone', 'ssh box'], 'a process number': ['process 48368', 'pid 12'], 'a setting of the computer': ['in %LOCALAPPDATA%', 'TEST_WALL_FILMS'],
+    };
+    for (const [why, texts] of Object.entries(never)) for (const text of texts) assert.equal(secretIn(`Well, ${text} and so on`)?.why, why, text);
+    // hidden from the eye, and as in an address
+    for (const text of ['C\u200b:\\Users', '/ho\u00adme/me/it', 'someone＠example.com', '%43%3A%5CUsers', 'C:\u202e\\x']) assert.ok(secretIn(text), JSON.stringify(text));
+});
+
+test('names are found in each way they are written, and plain words are none', () => {
+    const names = namesIn({ people: ['giri', 'nzxt'], places: ['tunnel-run', 'mining', 'dev_tmp'] });
+    for (const text of ['Giri said', 'girish', 'on NZXT', 'in tunnel-run', 'in tunnel_run', 'tunnelrun', 'dev-tmp']) assert.equal(secretIn(text, names)?.why, 'a name', text);
+    for (const text of ['a tunnel run is fast', 'mining is slow', 'the origin', 'my dev tmpx']) assert.equal(secretIn(text, names), null, text);
+    assert.equal(namesIn({ people: ['', 'ab'], places: ['plain'] }), null);
+});
+
+test('plain words of the owner and the answers pass', () => {
+    for (const text of ['it should try to optimize its speed by doing head hitters, right?', 'A stair of 21 blocks took 18 seconds instead of 35, with 3 or 4 presses instead of 21.', 'It turned 363/s, and/or 9 instead of 27 times per 100 blocks (0 to 10 degrees).',
+        'fix a small drift with a short tap of A or D', 'At 1:05, 5.0 s faster than last time. 0:05 more for thinking', 'hold M1... they do not like stop the M1', 'Pull request 22 brings it', 'The bot fights: a spider by day with a sword', '10/10 went well; W/A/S/D', 'It says /bot resume in the chat'])
+        assert.equal(secretIn(text), null, text);
+});
+
+// ---- the list of fields ----
+
+/** Inner data as the owner's page has it, with more in every place than may be shown. */
+const view = (more = {}) => ({ key: 'here/1798231387915-48368', machine: 'LEAK machine', far: false, state: 'runs', about: 'The bot walks', about_told: true, by_queue: true, part: { n: 1, of: 3, about: 'Around a wall', attempt: { by: 'LEAK' }, commit: 'LEAK', LEAK: 1 }, doing: 'It walks',
+    whose: 'LEAK whose', session: 'LEAK-session', why: 'LEAK why', tool: false, game: true, sees: 'live', started: Date.now() - 5000, version: { missing: ['LEAK'] }, command: 'LEAK', LEAK: 'LEAK', ...more });
+
+test('only fields that are named go out, each of its kind', () => {
+    const run = runForAll({ id: 'a'.repeat(16), view: view(), now: { doing: 'It walks on', keys: ['W', 'LEAK', { LEAK: 1 }], health: 20, food: 'LEAK', at_place: ['LEAK'], LEAK: 1 }, picture: 'LEAK' });
+    const out = gate(NOW, { runs: [{ ...run, LEAK: 'x' }], more: 2, reached: 'LEAK', LEAK: 1 });
+    assert.doesNotMatch(JSON.stringify(out), /LEAK/);
+    assert.deepEqual(out, { runs: [{ id: 'a'.repeat(16), about: 'The bot walks', part: { n: 1, of: 3, about: 'Around a wall' }, doing: 'It walks on', hands: true, keys: ['W'], health: 20, food: null, seconds: 5, picture: null }], more: 2, reached: false });
+    // every field of the page, given something else than it takes
+    const poison = (form) => typeof form === 'function' ? { LEAK: 'LEAK' } : Array.isArray(form) ? [poison(form[0]), 'in C:\\LEAK', null] : { ...Object.fromEntries(Object.entries(form).map(([name, inner]) => [name, poison(inner)])), LEAK: 'LEAK' };
+    for (const form of [NOW, PAGE]) assert.doesNotMatch(JSON.stringify(gate(form, poison(form))), /LEAK/);
+    const inherited = Object.create({ about: 'LEAK' });
+    assert.doesNotMatch(JSON.stringify(gate(NOW, { runs: [inherited] })), /LEAK/);
+});
+
+test('why an agent runs a test, and its command, are not shown as what it is about', () => {
+    const about = (more) => runForAll({ id: '', view: view(more) }).about;
+    assert.equal(about({ about: 'LEAK why', about_told: false }), 'The bot plays in the real game');
+    // an owner's page of an older version does not say it
+    assert.equal(about({ about: 'LEAK why', about_told: undefined, why: null }), 'The bot plays in the real game');
+    assert.equal(about({ about: 'Runs "leak"', about_told: undefined }), 'The bot plays in the real game');
+});
+
+test('pictures come only from games the queue started, and only bots that play are shown', () => {
+    assert.equal(isSure(view()), true);
+    assert.equal(isSure(view({ by_queue: false })), false);
+    for (const key of ['here/old-123-1798231387915', 'here/test-1798231387915-12', 'nzxt/1798231387915-48368', 'nzxt/place-1']) assert.equal(isSure(view({ by_queue: undefined, key })), false, key);
+    assert.equal(isSure(view({ by_queue: undefined })), true);
+    for (const more of [{ state: 'waits' }, { state: 'ended' }, { game: false }, { tool: true }, { tool: undefined }, { game: undefined }]) assert.equal(isShown(view(more)), false);
+});
+
+test('a picture keeps nothing but what one sees', () => {
+    const { body, width } = cleanJpeg(jpeg());
+    assert.equal(width, 640);
+    assert.doesNotMatch(body.toString('latin1'), /LEAK|Exif|Users|JFIF/);
+    assert.deepEqual([...body.subarray(-2)], [0xff, 0xd9]);
+    assert.equal(cleanJpeg(jpeg(1280), 640), null);
+    for (const wrong of [Buffer.alloc(0), Buffer.from('LEAK'), jpeg().subarray(0, 60), Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0xff, 0xff])]) assert.equal(cleanJpeg(wrong), null);
+});
+
+// ---- the program has nothing else in it ----
+
+test('no code that writes notes, sends mail or gives orders is loaded', () => {
+    const seen = new Set();
+    const read = (name) => {
+        if (seen.has(name)) return;
+        seen.add(name);
+        const text = readFileSync(path.join(wall_dir, name), 'utf8');
+        for (const [, other] of text.matchAll(/from '\.\/([^']+)'/g)) read(other);
+        for (const [, other] of text.matchAll(/from '([^']+)'/g)) assert.match(other, /^(node:|\.\/)/, `${name} uses a package`);
+        assert.doesNotMatch(text, /\bimport\(|\beval\(|new Function/);
+        if (name !== 'public_films.js') assert.doesNotMatch(text, /child_process/);
+    };
+    read('public.js');
+    assert.deepEqual([...seen].sort(), ['mp4.js', 'public.js', 'public_films.js', 'public_limits.js', 'public_owner.js', 'public_state.js', 'public_view.js', 'public_words.js']);
+});
+
+// ---- limits ----
+
+test('a visitor and all together have a limit, and it fills up again', () => {
+    let now = 1e6;
+    const limits = new Limits({ visitor: { per_s: 2, most: 3 }, all: { per_s: 100, most: 8 }, visitors: 3 }, () => now);
+    const from = (address) => limits.ask({ 'cf-connecting-ip': address });
+    assert.deepEqual([1, 2, 3, 4].map(() => !!from('1.1.1.1')), [true, true, true, false]);
+    assert.ok(from('1.1.1.2'));
+    now += 1000;
+    assert.ok(from('1.1.1.1'));
+    for (let i = 0; i < 50; i++) from(`2.2.2.${i}`);
+    assert.ok(limits.visitors.size <= 4, 'those that are remembered stay few');
+    assert.equal(from('1.1.1.9'), null, 'all together have had enough');
+    now += 1e6;
+    limits.forget();
+    assert.equal(limits.visitors.size, 0);
+    const measure = new Measure(1000, 1000, () => now);
+    assert.equal(measure.borrow(1000), 0);
+    assert.equal(measure.borrow(500), 500);
+});
+
+test('who asks is known by the address of Cloudflare, and a household with IPv6 is one', () => {
+    const who = (address) => visitorOf({ 'cf-connecting-ip': address });
+    assert.equal(who('9.8.7.6'), '9.8.7.6');
+    assert.equal(who('2001:db8:1:2:aaaa::1'), who('2001:0db8:0001:0002:bbbb:cccc:dddd:eeee'));
+    assert.notEqual(who('2001:db8:1:3::1'), who('2001:db8:1:2::1'));
+    for (const odd of [undefined, '', 'x', '1.1.1.1, 2.2.2.2', '::ffff:1.2.3.4', ['1.1.1.1']]) assert.equal(who(odd), 'here');
+});
+
+// ---- the server ----
+
+/** A request as it is written, so that it can be an odd one. */
+function raw(port, text) {
+    return new Promise((resolve, reject) => {
+        const socket = net.connect(port, '127.0.0.1', () => socket.end(text));
+        const parts = [];
+        socket.on('data', part => parts.push(part));
+        socket.on('close', () => resolve(Buffer.concat(parts).toString('latin1')));
+        socket.on('error', reject);
+        socket.setTimeout(8000, () => socket.destroy());
+    });
+}
+
+async function site({ settings = {}, limits, hosts } = {}) {
+    const dir = folder();
+    const state = new PublicState(dir);
+    state.begin();
+    state.change(settings);
+    const page = new PublicPage({ state, limits, owner_port: 1 });
+    const server = await servePublic(page, 0, { hosts });
+    const { port } = server.address();
+    const close = () => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); });
+    const get = (where, headers = {}, method = 'GET') => raw(port, `${method} ${where} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n${Object.entries(headers).map(([name, value]) => `${name}: ${value}\r\n`).join('')}\r\n`);
+    return { dir, state, page, port, close, get };
+}
+const status = (answer) => Number(answer.match(/^HTTP\/1\.1 (\d+)/)?.[1] ?? 0);
+
+test('there is only what is on the list of addresses, and only to look at', async () => {
+    const { page, port, get, close } = await site({ limits: new Limits({ visitor: { per_s: 1000, most: 1000 } }) });
+    try {
+        const html = await get('/');
+        assert.equal(status(html), 200);
+        const files = [...html.matchAll(/(?:src|href)="(\/[^"]+)"/g)].map(([, where]) => where);
+        assert.equal(files.length, 3);
+        for (const where of ['/', '/page.json', '/now.json', ...files]) {
+            const answer = await get(where);
+            assert.equal(status(answer), 200, where);
+            assert.match(answer, /content-security-policy: default-src 'none';/);
+            assert.match(answer, /x-frame-options: DENY/);
+            assert.doesNotMatch(answer, /set-cookie|x-powered-by|access-control/i);
+            const head = await get(where, {}, 'HEAD');
+            assert.equal(status(head), 200);
+            assert.equal(head.split('\r\n\r\n')[1], '');
+            for (const method of ['POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS', 'TRACE', 'PROPFIND']) assert.equal(status(await get(where, {}, method)), 404, `${method} ${where}`);
+        }
+        const odd = ['/index.html', '/public.js', '/app.js', '/live', '/films', '/feedback', '/public', '/wishes', '/kept/x', '//', '/./', '/?', '/?a=b', '/now.json?x=1', '/page.json/', '/%2e%2e/public.js', '/../server.js', '/..%2f..%2fkeys.json', '/film/../../x.mp4', '\\', '/film/..\\x.mp4',
+            `/film/${'a'.repeat(32)}.mp4`, `/film/${'a'.repeat(32)}.mp4%00`, `/picture/${'A'.repeat(32)}.jpg`, '/live/0000000000000000.jpg', '/constructor', '/__proto__', '/toString', 'http://127.0.0.1:8600/films', 'http://127.0.0.1/', '*', `/${'a'.repeat(9000)}`, '/C:/Windows/win.ini', '/con', '/page.json\t', '/#x'];
+        for (const where of odd) {
+            const answer = await get(where);
+            assert.ok([404, 0].includes(status(answer)), `${where}: ${status(answer)}`);
+            assert.doesNotMatch(answer, /Error|\bat |node:|[A-Z]:\\|8600/, where);
+        }
+        // a body is not read, and a second request hidden in it is not answered as one
+        assert.equal(status(await raw(port, `POST /page.json HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nContent-Length: 50\r\n\r\nGET / HTTP/1.1\r\nHost: x\r\n\r\n`)), 404);
+        for (const text of ['GET / HTTP/1.1\r\n\r\n', 'LEAK\r\n\r\n', `GET / HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n`, `CONNECT 127.0.0.1:8600 HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n\r\n`, `GET / HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nX: ${'a'.repeat(20000)}\r\n\r\n`])
+            assert.ok([0, 400, 404].includes(status(await raw(port, text))), text.slice(0, 40));
+        const upgrade = await get('/live', { upgrade: 'websocket', connection: 'upgrade', 'sec-websocket-key': 'x', 'sec-websocket-version': 13 });
+        assert.equal(status(upgrade), 404);
+        for (const host of ['127.0.0.1:8600', 'evil.example', 'mindcraft.rionnag.net.evil.example', '']) assert.equal(status(await raw(port, `GET / HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`)), 404, host);
+        assert.equal(status(await raw(port, 'GET / HTTP/1.1\r\nHost: mindcraft.rionnag.net\r\nConnection: close\r\n\r\n')), 200);
+        // headers that others trust change nothing
+        assert.equal(status(await get('/', { 'x-forwarded-for': '1.1.1.1', 'x-original-url': '/public', 'x-forwarded-host': 'x', origin: 'http://x', cookie: 'a=b', referer: 'http://x' })), 200);
+        assert.match((await get('/page.json', { 'accept-encoding': 'gzip' })), /content-encoding: gzip/);
+        const etag = (await get('/page.json')).match(/etag: (.+)\r/)[1];
+        assert.equal(status(await get('/page.json', { 'if-none-match': etag })), 304);
+        // a mistake inside tells nothing
+        page.find = () => { throw new Error('LEAK C:\\Users'); };
+        const broken = await get('/page.json');
+        assert.equal(status(broken), 404);
+        assert.doesNotMatch(broken, /LEAK|Users/);
+    } finally {
+        await close();
+    }
+});
+
+test('too many are told to come back, and the switch turns it off at once', async () => {
+    const { page, state, get, close } = await site({ limits: new Limits({ visitor: { per_s: 0.001, most: 4 } }) });
+    try {
+        const from = (address) => get('/', { 'cf-connecting-ip': address });
+        for (let i = 0; i < 4; i++) assert.equal(status(await from('1.1.1.1')), 200);
+        const busy = await from('1.1.1.1');
+        assert.equal(status(busy), 503);
+        assert.match(busy, /retry-after: 60/);
+        assert.match(busy, /Many people are watching/);
+        assert.match(busy, /Try again in a minute/);
+        assert.equal(status(await from('1.1.1.2')), 200, 'another visitor feels nothing of it');
+        state.change({ on: false });
+        await until('it is off', () => !page.on, 2000);
+        for (const where of ['/', '/page.json', '/now.json', '/film/x.mp4']) {
+            const answer = await get(where, { 'cf-connecting-ip': `3.3.3.${where.length}` });
+            assert.equal(status(answer), 503, where);
+            assert.match(answer, /resting/);
+        }
+        state.change({ on: true });
+        await until('it is on', () => page.on, 2000);
+        assert.equal(status(await from('4.4.4.4')), 200);
+        // what is hidden is not known any more
+        writeFileSync(path.join(state.dir, 'settings.json'), '{"on": true, "hid');
+        await until('it is off again', () => !page.on, 2000);
+        assert.throws(() => new PublicSwitch(new PublicState(state.dir)).change({ on: true }), /cannot be read/);
+    } finally {
+        await close();
+    }
+});
+
+test('one picture a second for all, and none when nobody looks or it is not sure', async () => {
+    const { page, get, close } = await site();
+    try {
+        const sent = [];
+        page.owner.open = () => {};
+        page.owner.close = () => {};
+        page.owner.look = (keys) => sent.push(keys);
+        const [sure, not_sure] = ['here/1798231387915-1', 'here/old-1-1'];
+        page.owner.runs.set(sure, { view: view({ key: sure }) });
+        page.owner.runs.set(not_sure, { view: view({ key: not_sure, by_queue: false }) });
+        await wait(1200);
+        assert.deepEqual(sent.flat(), [], 'nobody looks');
+        const now = async () => JSON.parse((await get('/now.json')).split('\r\n\r\n')[1]);
+        let { runs, more } = await now();
+        assert.equal(runs.length, 1);
+        assert.equal(more, 1);
+        await until('it is asked for', () => sent.at(-1)?.length, 3000);
+        assert.deepEqual(sent.at(-1), [sure]);
+        for (let i = 0; i < 20; i++) page._picture(sure, { old: false, body: jpeg() });
+        assert.equal(page.live_pictures.size, 1);
+        page._picture(not_sure, { old: false, body: jpeg() });
+        page.live.get(sure).at = 0;
+        page._picture(sure, { old: true, body: jpeg() });
+        page._picture(sure, { old: false, body: jpeg(1280) });
+        page._picture('here/unknown', { old: false, body: jpeg() });
+        assert.equal(page.live_pictures.size, 1);
+        ({ runs } = await now());
+        assert.match(runs[0].picture, /^[0-9a-f]{16}$/);
+        const picture = await get(`/live/${runs[0].picture}.jpg`);
+        assert.equal(status(picture), 200);
+        assert.doesNotMatch(picture, /LEAK|Exif/);
+        for (let i = 0; i < 9; i++) { page.live.get(sure).at = 0; page._picture(sure, { old: false, body: jpeg() }); }
+        assert.equal(page.live_pictures.size, 4, 'only the last ones are kept');
+        for (const visitor of page.limits.visitors.values()) visitor.looked = 0;
+        await until('nobody looks', () => sent.at(-1).length === 0 && page.live_pictures.size === 0, 3000);
+    } finally {
+        await close();
+    }
+});
+
+// ---- together with the owner's page ----
+
+test('a letter and a film go from the owner\'s page to everyone, without anything else', { skip: !has_ffmpeg && 'needs ffmpeg' }, async () => {
+    const [notes_dir, films_dir, feedback_dir, wishes_dir, dir] = [folder(), folder(), folder(), folder(), folder()];
+    const film = path.join(films_dir, 'low_tunnel.mp4');
+    const done = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=20:duration=3', '-f', 'lavfi', '-i', 'sine=duration=3', '-metadata', 'title=LEAK title', '-metadata', 'comment=C:\\Users\\LEAK', '-pix_fmt', 'yuv420p', film], { encoding: 'utf8' });
+    assert.equal(done.status, 0, done.stderr);
+    const wishes_file = path.join(wishes_dir, 'wishes.json');
+    writeFileSync(wishes_file, JSON.stringify([{ id: 'LEAK', say: 'Digs with the button held', about: ['dig'], state: 'in main', commit: '7caa8e10', since: '2026-12-25' }, { id: 'b', say: 'See LEAK.js', state: 'being built' }]));
+    const letters = { sent: 1, thread: 'x' };
+    const feedback = new Feedback(feedback_dir, { send: () => Promise.resolve(`msg_${letters.sent++}`), mail: () => Promise.resolve([]) });
+    const films = new Films({ from: [films_dir], dir: notes_dir });
+    const [{ id }] = films.list();
+    const state = new PublicState(dir);
+    state.begin();
+    const wall = new Wall({ machines: [], feedback, films, recordings: new Recordings(folder()), wishes: new Wishes(wishes_file), who: () => Promise.resolve([{ path: 'C:/x/LEAK-place', name: 'LEAK-place', agents: [] }]), for_all: new PublicSwitch(state) });
+    const owner = await serve(wall, 0);
+    const owner_port = owner.address().port;
+    const ask = async (where, what) => (await fetch(`http://127.0.0.1:${owner_port}${where}`, what && { method: 'POST', headers: { origin: `http://127.0.0.1:${owner_port}` }, body: JSON.stringify(what) })).json();
+    await wall.noteFilm(id, 'keep', { note: { from: 10, to: 30, text: 'keep the head still here' } });
+    await wall.noteFilm(id, 'send', {});
+    await wall.noteFilm(id, 'keep', { note: { from: 5, to: 5, text: 'LEAK not sent yet' } });
+    const [first] = feedback.entries;
+    first.answers.push({ id: 'LEAK', text: 'It does now.', at: '2026-12-25T20:45:15Z' }, { id: 'LEAK2', text: 'See C:\\LEAK', at: '2026-12-25T20:46:15Z' });
+    const live = feedback.keep({ at: Date.now(), text: 'why does it look down', test: { about: 'The bot walks', whose: 'LEAK', session: 'LEAK', why: 'LEAK', command: 'LEAK' }, moment: { at: 1, body: jpeg(), doing: 'LEAK' }, before: [] });
+    await feedback.send(live.id);
+    const secret = feedback.keep({ at: Date.now(), text: 'it says LEAK.js there', test: { about: 'The bot walks' } });
+    await feedback.send(secret.id);
+
+    const page = new PublicPage({ state, owner_port });
+    const server = await servePublic(page, 0);
+    const { port } = server.address();
+    try {
+        const read = async () => (await fetch(`http://127.0.0.1:${port}/page.json`)).json();
+        const got = await until('the film is there', async () => { const now = await read(); return now.films.length && now.asks.length && now; });
+        assert.doesNotMatch(JSON.stringify(got), /LEAK|7caa8e10|msg_|low_tunnel/);
+        assert.equal(got.asks.length, 2);
+        const [about_live, about_film] = got.asks;
+        assert.deepEqual(about_live.quotes.map(({ text }) => text), ['why does it look down']);
+        assert.deepEqual(about_film.answers.map(({ text }) => text), ['It does now.']);
+        assert.deepEqual(about_film.quotes, [{ text: 'keep the head still here', from_s: 0.5, to_s: 1.5 }]);
+        assert.deepEqual(got.films[0].notes, [{ from: 10, to: 30, text: 'keep the head still here', ask: about_film.id }]);
+        assert.equal(got.films[0].step, 0.05);
+        assert.deepEqual(got.wishes.there, [{ say: 'Digs with the button held', since: '2026-12-25' }]);
+        assert.deepEqual(got.wishes.built, []);
+
+        const where = `http://127.0.0.1:${port}/film/${got.films[0].id}.mp4`;
+        const whole = await fetch(where);
+        assert.match(whole.headers.get('cache-control'), /public, max-age=\d{6,}, immutable/);
+        const body = Buffer.from(await whole.arrayBuffer());
+        assert.doesNotMatch(body.toString('latin1'), /LEAK|soun/, 'no title, no comment, no sound');
+        const piece = await fetch(where, { headers: { range: 'bytes=100-199' } });
+        assert.equal(piece.status, 206);
+        assert.ok(Buffer.from(await piece.arrayBuffer()).equals(body.subarray(100, 200)));
+        assert.equal((await fetch(where, { headers: { range: 'bytes=99999999-' } })).status, 416);
+        for (const range of ['bytes=-1', 'bytes=0-0,5-6', 'bytes=5-1', 'x', `bytes=${'9'.repeat(400)}-`]) { const answer = await fetch(where, { headers: { range } }); assert.ok([200, 206, 416].includes(answer.status), range); await answer.arrayBuffer(); }
+        for (const name of [got.films[0].poster, about_live.picture]) {
+            const picture = await fetch(`http://127.0.0.1:${port}/picture/${name}.jpg`);
+            assert.equal(picture.status, 200);
+            assert.doesNotMatch(Buffer.from(await picture.arrayBuffer()).toString('latin1'), /LEAK|Exif/);
+        }
+
+        // the owner is told, and hides one
+        const told = await until('the workspaces are known', async () => { const now = await ask('/public'); return state.settings().places.length && now; });
+        assert.equal(told.running, true);
+        assert.match(told.held[first.id].join(), /an answer holds a file path/);
+        assert.match(told.held[secret.id].join(), /your note holds a file name \("LEAK\.js"\)/);
+        assert.equal(told.others.length, 1);
+        const shown_picture = `http://127.0.0.1:${port}/picture/${about_live.picture}.jpg`;
+        await ask('/public', { id: live.id, hidden: true });
+        await until('it is gone', async () => (await read()).asks.length === 1, 3000);
+        assert.equal((await fetch(shown_picture)).status, 404, 'and its picture with it');
+        await ask('/public', { id, hidden: true });
+        await until('the film is gone, and what was said to it', async () => { const now = await read(); return !now.films.length && !now.asks.length; }, 3000);
+        assert.equal((await fetch(where)).status, 404);
+        const refused = await fetch(`http://127.0.0.1:${owner_port}/public`, { method: 'POST', body: '{"on":true}' });
+        assert.equal(refused.status, 403, 'another page in the browser cannot turn it on');
+    } finally {
+        for (const [other] of wall.pages) other.terminate();
+        for (const one of [server, owner]) { one.close(); one.closeAllConnections(); }
+        wall.timers.forEach(clearInterval);
+        clearTimeout(wall.closing);
+    }
+});
+
+test('copies of films that are gone are deleted', () => {
+    const dir = folder();
+    const films = new PublicFilms(dir);
+    for (const id of ['a', 'b']) {
+        writeFileSync(path.join(dir, `${id}.mp4`), id);
+        writeFileSync(path.join(dir, 'p.jpg'), 'p');
+        films._add(id, { id, poster: 'p' });
+    }
+    films.keepOnly(new Set(['b']));
+    assert.equal(films.get('a'), null);
+    assert.equal(films.files.has('a'), false);
+    assert.ok(films.posters.has('p'), 'the other one has the same picture');
+    assert.deepEqual([...new PublicFilms(dir).kept.keys()], ['b'], 'and it is still known after a restart');
+});

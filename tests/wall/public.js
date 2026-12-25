@@ -75,6 +75,7 @@ export class PublicPage {
         this.owner = new OwnerPage({ port: owner_port, told: () => { this.now_at = 0; }, picture: (key, picture) => this._picture(key, picture) });
         this.page_files = pageFiles();
         this.on = state.settings().on;
+        this.hidden_known = state.settings().hidden.join();
         this.ids = new Map(); // inner name: the made-up one, the same as long as the program runs
         this.live = new Map(); // key: {pictures: [names], at}
         this.live_pictures = new Map(); // name: Buffer
@@ -124,7 +125,7 @@ export class PublicPage {
                 this.live_pictures.clear();
             }
         }
-        if (this.hidden_known !== undefined && this.hidden_known !== hidden) this._build();
+        if (this.hidden_known !== hidden) this._build();
         this.hidden_known = hidden;
         const watching = this.on ? this.limits.count('seen', STAYS_MS) : 0;
         if (watching !== this.watching) {
@@ -375,7 +376,7 @@ export function servePublic(page, port, { hosts = (process.env.TEST_PUBLIC_HOSTS
             else nothing(req, res);
         });
     });
-    server.maxConnections = 500;
+    server.maxConnections = 1500; // through Cloudflare's tunnel there are some hundred at most
     server.setTimeout(120000, socket => socket.destroy());
     server.on('clientError', (error, socket) => socket.destroy());
     server.on('checkExpectation', nothing);

@@ -12,7 +12,7 @@ import { namesIn } from './public_words.js';
 
 export const public_folder = process.env.TEST_PUBLIC_DIR || path.join(process.env.LOCALAPPDATA || path.join(homedir(), '.local/share'), 'mindcraft-plus-tests', 'public');
 const FIRST = { on: true, hidden: [], names: [], places: [] };
-const PLAIN = /^(?:computer|desktop|laptop|pc|localhost|user|admin|root|owner|minecraft)$/i; // as the name of a computer or user it tells nothing
+const PLAIN = /^(?:computer|desktop|laptop|pc|localhost|user|admin|root|owner|minecraft|mindcraft-plus)$/i; // tells nothing, or everyone knows it
 
 export class PublicState {
     constructor(dir = public_folder) {
@@ -67,17 +67,17 @@ export class PublicState {
         let user = '';
         try { user = userInfo().username; } catch { /* it has none */ }
         const people = [user, hostname(), ...(process.env.TEST_WALL_FAR ?? 'nzxt').split(',')].filter(name => !PLAIN.test(name));
-        return namesIn({ people: [...people, ...names], places });
+        return namesIn({ people: [...people, ...names], places: places.filter(name => !PLAIN.test(name)) });
     }
 
     tell(state) { this._write('state.json', state); }
 
-    /** {watching, port} of the public page, or null when it does not run. */
+    /** {pid, port, watching} of the public page, or null when it does not run. */
     told() {
         try {
             const { pid, port, watching } = JSON.parse(readFileSync(this._file('state.json'), 'utf8'));
             process.kill(pid, 0);
-            return { port, watching };
+            return { pid, port, watching };
         } catch { return null; }
     }
 }

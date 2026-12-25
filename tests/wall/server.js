@@ -17,9 +17,9 @@ import { Films, sendFilm } from './films.js';
 import { History } from './history.js';
 import { Far, Here } from './machines.js';
 import { workspaces } from './orca.js';
+import { PublicSwitch } from './public_switch.js';
 import { Recordings } from './recordings.js';
 import { Wishes, commitAt } from './wishes.js';
-import { PublicSwitch } from './public_switch.js';
 import { commandWords, keyWords, withoutGame, momentWords, outcome, partWords } from './words.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -33,7 +33,7 @@ const SMALL = { width: 640, ms: 950 }; // for the public page, whatever the owne
 const SLOW_LINK = 512 * 1024; // bytes on the way to a page, above which it gets no more pictures
 const FILES = { '/live': ['index.html', 'text/html'], '/page.js': ['page.js', 'text/javascript'], '/page.css': ['page.css', 'text/css'],
     '/': ['film.html', 'text/html'], '/film.js': ['film.js', 'text/javascript'], '/film.css': ['film.css', 'text/css'], '/make.js': ['make.js', 'text/javascript'],
-    '/asked': ['asked.html', 'text/html'], '/asked.js': ['asked.js', 'text/javascript'] };
+    '/asked': ['asked.html', 'text/html'], '/asked.js': ['asked.js', 'text/javascript'], '/public.js': ['public.js', 'text/javascript'] };
 // workspaces that build tools: what they run is a check of those, whatever the bot does in it
 const TOOL_MAKERS = (process.env.TEST_WALL_TOOLS ?? 'test-wall,test-client').split(',');
 const MOST_BODY = 100000;
@@ -95,8 +95,8 @@ export class Wall {
         };
         every(WHO_MS, async () => {
             this.places = await this.who();
-            const local = this.machines[0].source;
             this.for_all.places(this.places);
+            const local = this.machines[0].source;
             if (local) local.root_of = whose => this.places.find(({ path: at }) => whoseName(path.basename(at)) === whose)?.path ?? null;
         });
         for (const machine of this.machines) every(SCAN_MS, () => this._scan(machine));

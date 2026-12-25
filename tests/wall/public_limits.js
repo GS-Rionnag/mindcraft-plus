@@ -69,7 +69,6 @@ export class Limits {
 
     /** The visitor who asks, or null when there is too much of it. */
     ask(headers) {
-        if (!this.all.take()) return null;
         let who = visitorOf(headers);
         if (!this.visitors.has(who)) {
             if (this.visitors.size >= this.limits.visitors) who = 'others';
@@ -78,7 +77,8 @@ export class Limits {
         }
         const visitor = this.visitors.get(who);
         visitor.asked = this.clock();
-        return visitor.measure.take() ? visitor : null;
+        // what one visitor asks too much is not taken from the others
+        return visitor.measure.take() && this.all.take() ? visitor : null;
     }
 
     /** Begins to send a film. Returns what to call at its end, or null when too many are under way. */
