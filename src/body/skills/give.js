@@ -40,11 +40,12 @@ class Giver extends Companion {
             if (!await this._toStanding(until)) return track.in_view ? `${track.name} does not stand still` : this.lostText();
             const state = await this.ctx.nextState();
             if (this.gap(state) < NEAREST) await this._backUp(state);
-            const now = await this.ctx.nextState();
+            const now = await this._atRest();
             const plan = this._plan(now);
-            if (!plan) {
-                const spot = this._spot(now, barred);
-                if (!spot) break;
+            // where chance can spoil it, a step to a better place is worth it, but not a search without end
+            const spot = plan && (plan.sure || tries >= TRIES / 2) ? null : this._spot(now, barred, !!plan);
+            if (!plan && !spot) break;
+            if (spot) {
                 barred.push(spot);
                 ({ reason = null } = await this.walk(() => ({ ...spot, radius: 0.5 }), () => track.moving && track.in_view, 20));
                 continue;
@@ -52,19 +53,32 @@ class Giver extends Companion {
             await this.body.aimAlong(plan.yaw, plan.pitch);
             await settle(this.ctx);
             const after = await this.ctx.nextState();
-            if (this._ready(after)) return null;
+            // the aim is for the place it was worked out at
+            if (distance(after, now) < 0.1 && this._ready(after)) return null;
         }
         return `there is no place from which you can throw something to their feet${reason ? `: ${reason}` : ''}`;
     }
 
+    /** Waits until it has stopped. It slides on for a moment, and can come down from an edge with that. */
+    async _atRest() {
+        let state = await this.ctx.nextState();
+        for (let i = 0, still = 0; i < 40 && still < 2; i++) {
+            const before = state;
+            state = await this.ctx.nextState();
+            still = distance(state, before) < 0.01 ? still + 1 : 0;
+        }
+        return state;
+    }
+
     _plan(state) {
-        return this.gap(state) <= NEAR + 1.5 ? planToss(this.world, state, this.track.at) : null;
+        const gap = this.gap(state);
+        return gap >= OUT_OF_REACH && gap <= NEAR + 1.5 ? planToss(this.world, state, this.track.at) : null;
     }
 
     /** Whether what it throws now gets there. */
     _ready(state) {
         const { track } = this;
-        return track.in_view && !track.moving && this.gap(state) >= OUT_OF_REACH && !!this._plan(state);
+        return track.in_view && !track.moving && !!this._plan(state);
     }
 
     /** Goes after them until they are near and stand. */
@@ -119,8 +133,8 @@ class Giver extends Companion {
         if (to) await this.stepTo(to);
     }
 
-    /** The nearest place around them from which a throw would reach them, by what was seen. */
-    _spot(state, barred) {
+    /** The nearest place around them from which a throw would reach them, by what was seen, and one where that is sure before others. */
+    _spot(state, barred, only_sure) {
         const { at } = this.track;
         const spots = [];
         for (let i = 0; i < ROUND; i++) {
@@ -128,11 +142,12 @@ class Giver extends Companion {
                 const angle = i / ROUND * 2 * Math.PI;
                 const [x, z] = [at.x + Math.cos(angle) * away, at.z + Math.sin(angle) * away].map(v => Math.floor(v) + 0.5);
                 const y = groundAt(this.world, x, at.y, z);
-                if (y === null || Math.abs(y - at.y) > 3 || barred.some(spot => flatDistance(spot, { x, z }) < 0.9)) continue;
-                if (planToss(this.world, { x, y, z, eye: y + 1.62 }, at)) spots.push({ x, y, z });
+                if (y === null || Math.abs(y - at.y) > 3 || flatDistance({ x, z }, at) < NEAREST || barred.some(spot => flatDistance(spot, { x, z }) < 0.9)) continue;
+                const plan = planToss(this.world, { x, y, z, eye: y + 1.62 }, at);
+                if (plan && (plan.sure || !only_sure)) spots.push({ x, y, z, sure: plan.sure });
             }
         }
-        return spots.sort((a, b) => distance(a, state) - distance(b, state))[0] ?? null;
+        return spots.sort((a, b) => b.sure - a.sure || distance(a, state) - distance(b, state))[0] ?? null;
     }
 
     /** Those of some entities that are items of these names near them. */

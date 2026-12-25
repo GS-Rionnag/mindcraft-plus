@@ -13,6 +13,8 @@ const TICKS = 80;
 
 /** Within this of their feet they pick it up without a step. The game adds a little chance to each throw. */
 export const AT_FEET = 1;
+const CHANCE = 0.07; // blocks a tick more or less upwards. The game goes to 0.1, and mostly stays well within this
+const PICKED_UP = 1.35; // blocks from them. They reach a little further
 /** Further than this from its own feet it does not pick it up again. */
 export const OUT_OF_REACH = 1.7;
 
@@ -25,10 +27,10 @@ function solid(world, x, y, z) {
 }
 
 /** @returns {{x, y, z} | null} where it comes to rest, or null when it meets something that was not seen, or is burnt. */
-export function landing(world, state, yaw, pitch) {
+export function landing(world, state, yaw, pitch, chance = 0) {
     const [a, b] = [yaw, pitch].map(degrees => degrees * Math.PI / 180);
     const item = { x: state.x, y: state.eye - HAND, z: state.z };
-    const speed = { x: -Math.sin(a) * Math.cos(b) * SPEED, y: -Math.sin(b) * SPEED + UP, z: Math.cos(a) * Math.cos(b) * SPEED };
+    const speed = { x: -Math.sin(a) * Math.cos(b) * SPEED, y: -Math.sin(b) * SPEED + UP + chance, z: Math.cos(a) * Math.cos(b) * SPEED };
     for (let tick = 0, lies = false; tick < TICKS; tick++) {
         speed.y -= GRAVITY;
         for (const axis of ['x', 'z']) {
@@ -60,19 +62,25 @@ export function landing(world, state, yaw, pitch) {
 }
 
 /**
- * How to look so that what is thrown lands at somebody's feet: {yaw, pitch}, as near as can be to looking at their face, or null
- * when nothing does from here.
+ * How to look so that what is thrown lands at somebody's feet: {yaw, pitch, sure}, as near as can be to looking at their face, or null
+ * when nothing does from here. sure is whether it also gets there by a throw that comes out a little higher or lower. One up onto a
+ * step often does not, and then lies in front of it.
  * @param {{x, y, z, height}} to - where they stand.
  */
 export function planToss(world, state, to) {
     const yaw = yawTo(state, to);
     const face = -Math.atan2(to.y + to.height * 0.85 - state.eye, flatDistance(state, to)) * 180 / Math.PI;
-    const lands = (pitch) => {
-        const item = landing(world, state, yaw, pitch);
-        return !!item && flatDistance(item, to) <= AT_FEET && Math.abs(item.y - to.y) < 0.6 && flatDistance(item, state) >= OUT_OF_REACH;
+    const lands = (pitch, near, chance) => {
+        const item = landing(world, state, yaw, pitch, chance);
+        return !!item && flatDistance(item, to) <= near && Math.abs(item.y - to.y) < 0.6 && flatDistance(item, state) >= OUT_OF_REACH;
     };
+    let unsure = null;
     for (let off = 0; off <= 60; off += 4) {
-        for (const pitch of [face + off, face - off]) if (Math.abs(pitch) < 70 && lands(pitch)) return { yaw, pitch };
+        for (const pitch of [face + off, face - off]) {
+            if (Math.abs(pitch) >= 70 || !lands(pitch, AT_FEET, 0)) continue;
+            if (lands(pitch, PICKED_UP, CHANCE) && lands(pitch, PICKED_UP, -CHANCE)) return { yaw, pitch, sure: true };
+            unsure ??= { yaw, pitch, sure: false };
+        }
     }
-    return null;
+    return unsure;
 }

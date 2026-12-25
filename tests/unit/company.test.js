@@ -225,6 +225,21 @@ test('givePlayer throws exactly what was asked to their feet, and does not take 
     }
 });
 
+test('givePlayer throws up onto a step so that chance does not drop it in front of that', async () => {
+    const short = [];
+    for (const [low, high] of [[0.15, 0.85], [0.85, 0.15]]) for (const x of [-6, -2, 0.5, 2.5, 5]) {
+        let i = 0;
+        const random = () => [0.5, 0, low, high][i++ % 4]; // every throw comes out 0.07 lower, or higher
+        const world = new SimWorld();
+        world.fill(1, 64, 5, 5, 64, 9, 'stone');
+        world.fill(1, 65, 6, 5, 65, 9, 'stone');
+        const body = new SimCompany(world, { x, friend: { x: 2.5, y: 66, z: 6.5 }, items: BREAD, random });
+        const { message } = await runOn(body, givePlayer, { player_name: 'Friend', items: { bread: 3 } });
+        if (body.friend.got.bread !== 3) short.push(`from ${x}: ${message}`);
+    }
+    assert.deepEqual(short, []);
+});
+
 test('givePlayer tells what still lies there, and what it does not have', async () => {
     const friend = { x: 0.5, z: 6.5, drive: (who) => { who.takes_nothing = true; } };
     const body = new SimCompany(new SimWorld(), { friend, items: BREAD });
