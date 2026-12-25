@@ -12,6 +12,7 @@ const LIMITS = {
     look_reaction_ms: [0, 2000],
     look_reaction_varies_ms: [0, 1000],
     look_speed: [30, 1000],
+    look_again_speed: [30, 1000],
     look_speed_varies_percent: [0, 50],
     look_speed_up_ms: [50, 2000],
     look_slow_down_ms: [100, 2000],

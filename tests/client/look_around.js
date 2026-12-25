@@ -198,7 +198,7 @@ const SCENES = {
             for (const way of WAYS) {
                 await home();
                 forget();
-                const row = await play(`${way} find`, { target: { block_type: 'beacon' }, range: 64 });
+                const row = await play(`${way} find`, { target: { block_type: 'beacon' }, range: 24 }); // further off it looks twice
                 rows.push({ way, ...row, at: undefined, head: row.at.map(({ ms, yaw, pitch }) => [ms, yaw, pitch]) });
             }
         }
@@ -206,6 +206,10 @@ const SCENES = {
             const some = rows.filter(row => row.way === way);
             console.log(`      ${way.padEnd(6)} a whole circle: seconds ${inWords(some.map(row => (row.ends - row.begins) / 1000), 2)}; stops ${some.map(row => row.stops).join(' ')}; top speed ${inWords(some.map(row => row.top))}; turned ${inWords(some.map(row => row.turned))}`);
         }
+        await home();
+        forget();
+        const twice = await play('now find', { target: { block_type: 'beacon' }, range: 64 });
+        console.log(`      now    when it can be far off, with the second look: seconds ${((twice.ends - twice.begins) / 1000).toFixed(2)}, turned ${twice.turned.toFixed(0)}, stops ${twice.stops}`);
         mkdirSync(results, { recursive: true });
         writeFileSync(path.join(results, 'nothing.json'), JSON.stringify(rows));
         const now = rows.filter(row => row.way === 'now');
@@ -216,7 +220,7 @@ const SCENES = {
     async notice() {
         const colors = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'cyan', 'purple', 'blue', 'red'];
         for (const [from, to] of [[4, 12], [12, 24], [24, 40]]) {
-            let seen = 0, all = 0;
+            let seen = 0, all = 0, in_the_end = 0;
             const missed = [], ticks = [];
             for (let round = 0; round < 3 * rounds; round++) {
                 const places = colors.map((color, i) => {
@@ -239,13 +243,14 @@ const SCENES = {
                 for (const [color, x, , z] of places) {
                     all++;
                     const at = told.get(`${color}_wool`);
+                    if (at !== undefined) in_the_end++;
                     if (at !== undefined && at <= still) seen++;
-                    else missed.push(`${color} ${Math.round(Math.hypot(x, z))} away${at === undefined ? '' : ', seen at rest'}`);
+                    else missed.push(`${color} ${Math.round(Math.hypot(x, z))} away${at === undefined ? '' : ', seen later'}`);
                     await server(`setblock ${x} -60 ${z} air`);
                 }
                 ticks.push(still);
             }
-            console.log(`      ${from} to ${to} blocks away: ${seen} of ${all} noticed before the head came to rest. ${missed.join('; ')}`);
+            console.log(`      ${from} to ${to} blocks away: ${seen} of ${all} noticed before the head first came to rest, ${in_the_end} in the end. ${missed.join('; ')}`);
         }
     },
 

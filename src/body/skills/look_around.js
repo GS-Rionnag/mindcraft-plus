@@ -6,6 +6,7 @@ import { readLimits } from '../practice/limits.js';
 
 const CIRCLE = 300; // degrees to turn. The view is some 100 wide, so that is all there is and a little of the beginning again
 const ENDS = 25; // degrees before the end at which it has seen everything, and is slowing down already
+const SURE = 24; // blocks. In the game nothing nearer went by unnoticed at full speed, and one in nine of what was further off
 const TICK_MS = 50;
 const LAG_MS = 50; // from when something is in view until it is known here, and back until the head moves by it
 const SLOWEST = 200; // states. A window that is minimized draws few pictures, and the head moves with those
@@ -22,11 +23,13 @@ const clamp = (value, [least, most]) => Math.min(Math.max(value, least), most);
  *   {point} or {yaw, pitch}, or null. It may change its mind until the head turns there.
  * @param {number[]} how.height - the least and the most pitch the view may have on the way. Within that it stays as it is.
  * @param {{x, z}} [how.last] - where such a thing was seen before, to begin with that side.
+ * @param {number} [how.way] - 1 to go round to the right and -1 to the left, when that is decided already.
+ * @param {boolean} [how.again] - it is the second look, which is slower.
  * @param {boolean} [how.all] - see everything there is before turning to what notice gives then.
  * @param {function(): Promise} [how.look_well] - called at the end when nothing was found, before notice is asked once more.
  * @returns {Promise<Object|null>} what notice gave.
  */
-export async function lookAround(ctx, { notice, height, last, all = false, look_well, random = Math.random }) {
+export async function lookAround(ctx, { notice, height, last, all = false, look_well, random = Math.random, way, again = false }) {
     const { body } = ctx;
     const person = limits();
     let state = await ctx.nextState();
@@ -34,8 +37,8 @@ export async function lookAround(ctx, { notice, height, last, all = false, look_
     let found = null, seen_for = null, turned = 0, { yaw } = state;
     const yaws = []; // one for each state on the way
     await body.lookRound({
-        turn: CIRCLE * wayRound(body.memory, state, last, random), pitch: clamp(state.pitch, height),
-        speed: person.look_speed, varies: person.look_speed_varies_percent / 100, drift: person.look_height_drift,
+        turn: CIRCLE * (way ?? wayRound(body.memory, state, last, random)), pitch: clamp(state.pitch, height),
+        speed: again ? person.look_again_speed : person.look_speed, varies: person.look_speed_varies_percent / 100, drift: person.look_height_drift,
         speed_up: person.look_speed_up_ms / 1000, slow_down: person.look_slow_down_ms / 1000,
     });
     for (let i = 0; i < SLOWEST; i++) {
@@ -144,8 +147,18 @@ export class Lookout {
         return this.nearest(state);
     }
 
-    /** Looks around, see lookAround. @returns {Promise<Object[]>} what was noticed, the nearest first. It turns to that one. */
-    async around(how) {
+    /**
+     * Looks around, see lookAround. When it saw nothing and what it looks for can be far off, it goes on round once more,
+     * slower.
+     * @returns {Promise<Object[]>} what was noticed, the nearest first. It turns to that one.
+     */
+    async around({ last, ...how }) {
+        const way = wayRound(this.memory, await this.ctx.nextState(), last, Math.random);
+        const found = await this._round({ ...how, way });
+        return found.length || this.range <= SURE ? found : await this._round({ ...how, way, again: true });
+    }
+
+    async _round(how) {
         let nearest = [];
         const notice = (state) => {
             nearest = this.nearest(state);

@@ -42,19 +42,29 @@ test('a thing behind is found in one movement that ends on it', async t => {
         assert.deepEqual(result.block, [x, 64, z]);
         const off = wrap(Math.atan2(0.5 - x - 0.5, z + 0.5 - 0.5) * 180 / Math.PI - trace.at(-1).yaw);
         assert.ok(Math.abs(off) < 2, `${off} degrees off`);
-        assert.ok(stood(steps) <= 1, 'it stood on the way'); // the tick in which it turns back to what it ran past
+        assert.ok(stood(steps) <= 1, `it stood on the way: ${steps.map(step => step.toFixed(1)).join(' ')}`); // the tick in which it turns back to what it ran past
         assert.ok(turned < 400, `turned ${turned}`);
     }
 });
 
 test('with nothing to find it goes round once, does not stop, and rests where it is', async t => {
-    const { end, trace, steps, turned } = await look(t, ctx => find(ctx, { block_type: 'gold_block' }));
+    const { end, trace, steps, turned } = await look(t, ctx => find(ctx, { block_type: 'gold_block' }, 24));
     assert.equal(end.status, 'failed');
     assert.match(end.message, /looked all around/);
     assert.equal(stood(steps), 0);
     assert.ok(Math.abs(turned - 300) < 5, `turned ${turned}`);
     assert.ok(steps.every(step => step * Math.sign(steps[5]) >= -0.01), 'it turned back');
     assert.ok(secondsOf(trace) < 2.2, `${secondsOf(trace)} s`);
+});
+
+test('it says there is nothing far off only after a second look, which is slower and goes on the same way', async t => {
+    const { end, steps, turned } = await look(t, ctx => find(ctx, { block_type: 'gold_block' }));
+    assert.equal(end.status, 'failed');
+    assert.ok(Math.abs(turned - 600) < 10, `turned ${turned}`);
+    assert.ok(steps.every(step => step * Math.sign(steps[5]) >= -0.01), 'it turned back');
+    const fastest = (list) => Math.max(...list.map(Math.abs));
+    const between = steps.findIndex((step, i) => i > 20 && Math.abs(step) < 0.1);
+    assert.ok(fastest(steps.slice(between)) < fastest(steps.slice(0, between)) * 0.6);
 });
 
 test('what is remembered is gone to at once, without looking around', async t => {

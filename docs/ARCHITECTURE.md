@@ -222,7 +222,9 @@ OutsideAgents ─────┘                  src/body/skills/              
   movement (`LookRound` there), asks a function in every state whether there is something, and a reaction time later aims
   at it, which the mod does out of the speed the head has. `Lookout` is that function for things: it collects what the mod
   tells while it is in view, and keeps asking for views, so that small things are noticed too while the head turns. It
-  begins with the side where such a thing was seen last, else with the side less seen. What was seen before is gone to
+  begins with the side where such a thing was seen last, else with the side less seen. Within 24 blocks nothing went by
+  unnoticed in the game (`node tests/client/look_around.js notice` counts it); further off it looks a second time, slower,
+  before it says that there is none. What was seen before is gone to
   without looking around. `practice/limits.js` reads the numbers of the person from `human_limits.json`, at every look.
 - `skills/walk.js` has `goTo` and `travelTo(ctx, target, near)`, which other skills use to get somewhere. `skills/travel.js`
   does the work: it asks the planner in `path/` for moves over the memory, heads for the furthest block of them that a

@@ -330,8 +330,26 @@ export class SimBody extends EventEmitter {
         if (this.failed) return Promise.reject(this.failed);
         return new Promise(resolve => { this.once('state', resolve); });
     }
-    view() {
-        return Promise.resolve({ blocks: {}, entities: [] });
+    /** Of what was set in the world, that is, and not the ground: whatever a ray to its middle reaches. */
+    view(range = 64) {
+        const blocks = {};
+        const eye = this.player.pos.offset(0, 1.62, 0);
+        for (const place of this.world.blocks.keys()) {
+            const at = place.split(',').map(Number);
+            const { boxes, seen: { name } } = this.world.kind(...at);
+            const middle = { x: at[0] + 0.5, y: at[1] + 0.5, z: at[2] + 0.5 };
+            const [yaw, pitch] = this._angles(middle);
+            const away = Math.hypot(middle.x - eye.x, middle.y - eye.y, middle.z - eye.z);
+            if (!boxes.length || away > range || Math.abs(wrap(yaw - this.yaw)) > 51 || Math.abs(pitch - this.pitch) > 35) continue;
+            let seen = false;
+            this._ray([middle.x - eye.x, middle.y - eye.y, middle.z - eye.z].map(v => v / away), away, (cell, kind, hit) => {
+                seen = cell.every((n, i) => n === at[i]);
+                return seen || hit && kind.seen.name !== 'glass';
+            });
+            if (seen) (blocks[name] ??= { count: 0, nearest: [] }).nearest.push(at);
+        }
+        for (const type of Object.values(blocks)) type.count = type.nearest.length;
+        return Promise.resolve({ blocks, entities: [] });
     }
     blocksAt(positions) {
         return Promise.resolve(positions.map(at => this.memory.get(...at)).filter(block => block));
