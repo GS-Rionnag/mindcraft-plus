@@ -51,3 +51,13 @@ export function roofed(seed) {
     const angle = next() * 2 * Math.PI, far = between(8, 15);
     return { world, start: { ...BANK, x: next(), z: next(), yaw: next() * 360 - 180 }, goal: [Math.round(far * Math.cos(angle)), 63 - between(2, depth), Math.round(5 + far * Math.sin(angle))] };
 }
+
+/** A wide low hall full of water, with one shaft and a doorway two blocks high to it. */
+export function hall(seed) {
+    const { next, between } = random(seed);
+    const world = new SimWorld();
+    world.fill(-1, 57, 3, 1, 63, 5, 'water');
+    world.fill(0, 57, 6, 0, 58, 7, 'water');
+    world.fill(-11, 57, 8, 11, 58, 30, 'water');
+    return { world, start: { x: next() * 3 - 1, z: next() * 2 - 0.5, yaw: next() * 360 - 180 }, goal: [between(-5, 5), 57, between(12, 16)] };
+}

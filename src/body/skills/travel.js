@@ -28,6 +28,7 @@ const RISE_TICKS = 3.2; // a jump needs these to get a block up
 const FULL_AIR = 300; // states with the head under water
 const SPARE_AIR = 40; // states of air kept on top of what the way up takes
 const SEARCH_MS = 8; // of a state, for a shorter way to air than the one it came by
+const QUICK_STATES = 8; // for a block, when it swims on without stopping. SWIM_STATES is for setting off in time
 const EARLY = 60; // states of air before it has to go, for that search
 const MAX_RESCUE = 900; // states of looking for air, which is longer than anyone lives without
 const MAX_RESCUES = 3; // before it gives up a way that runs out of air
@@ -582,8 +583,9 @@ class Traveller {
         this.rescuing = true;
         try {
             // cells: the way it swims. known: that ends in air
-            let cells = this.trail ? this.trail.slice(0, -1).toReversed() : null, known = !!cells;
-            let search = null, still = 0, far = 1;
+            const back = () => this.trail?.slice(0, -1).toReversed() ?? null;
+            let cells = back(), known = !!cells;
+            let search = null, still = 0, far = 1, decided = false;
             for (let i = 0; i < MAX_RESCUE; i++) {
                 const { state } = this;
                 if (!this.under) {
@@ -605,20 +607,25 @@ class Traveller {
                 }
                 const lost = cells?.length && distance(middle(cells[0]), state) > 2.5;
                 const shown = cells?.length && !known && [0, 1].every(up => this.waters.get(cells.at(-1)[0], cells.at(-1)[1] + up, cells.at(-1)[2]));
-                if (lost || shown || cells && !cells.length && !known) cells = search = null;
+                if (lost || shown || cells && !cells.length && !known) {
+                    // nothing there, so the way it came by after all
+                    cells = lost ? null : back();
+                    known = !!cells;
+                    search = null;
+                }
                 if (!cells) known = false;
                 const left = known ? swimLength([from, ...cells]) : Infinity;
-                const reach = Math.max(state.air, 60) / SWIM_STATES;
+                // to get out hurt is better than to look for air where there may be none
+                const at_most = Math.max(5, (state.air + 5 * state.health) / QUICK_STATES);
                 const up = wayUp(this.waters, from);
+                // whether it gets out by the way it knows with some air left. Decided once, for a roof has unseen bits everywhere
+                const doubtful = !known || !decided && left * QUICK_STATES + 30 > state.air;
+                decided ||= known;
                 if (up && !up.unseen && up.length < left) {
                     ({ cells } = up);
                     known = true;
-                } else if (up?.unseen && left > reach && up.length < left) {
-                    // it cannot get as far as the air it knows, and there is likely some right over it
-                    ({ cells } = up);
-                    known = false;
                 } else {
-                    search ??= new AirSearch(this.waters, from, known ? Math.min(left, reach) : reach * far);
+                    search ??= new AirSearch(this.waters, from, known ? Math.min(left, at_most) : at_most * far);
                     const ended = !search.done && search.advance(SEARCH_MS);
                     if (ended && search.way) {
                         if (search.way.length < left) {
@@ -626,6 +633,10 @@ class Traveller {
                             cells = same(search.from, from) ? search.way.cells : [search.from, ...search.way.cells];
                             known = true;
                         }
+                    } else if (up?.unseen && up.length < left && doubtful) {
+                        // there is likely some air right over it
+                        ({ cells } = up);
+                        known = false;
                     } else if (ended && !known) {
                         if (search.unseen) ({ cells } = search.unseen);
                         else if (!search.cut) return false;

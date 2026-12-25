@@ -7,7 +7,7 @@ import { TaskRunner } from '../../src/body/task_runner.js';
 import { nod } from '../client/lib/nod.js';
 import { goTo } from '../../src/body/skills/walk.js';
 import { SimBody, SimWorld } from './helpers/sim_body.js';
-import { cave, roofed } from './helpers/flooded.js';
+import { cave, hall, roofed } from './helpers/flooded.js';
 
 /** Goes somewhere in a simulated world, and gives {reason, end, trace, body}. */
 async function go(world, [x, y, z], { radius = 0.6, start, states = 1200, on_tick, before } = {}) {
@@ -467,7 +467,7 @@ async function withRunner(world, start, tasks, fn) {
 }
 
 test('comes out alive from random flooded caves and lakes under a roof', async () => {
-    for (const [make, seeds] of [[cave, [5, 6, 25, 30]], [roofed, [5, 9]]]) for (const seed of seeds) {
+    for (const [make, seeds] of [[cave, [5, 6, 25, 30]], [roofed, [5, 9]], [hall, [2, 7]]]) for (const seed of seeds) {
         const { world, start, goal } = make(seed);
         const { trace, end, reason } = await go(world, goal, { start, radius: 1, states: 6000 });
         assert.ok(Math.min(...trace.map(({ health }) => health)) === 20 && end.air > 200, `${make.name} ${seed}: health ${end.health}, air ${end.air}, ${reason}`);
@@ -500,6 +500,20 @@ test('under a roof it does not swim for air that was there before the water', as
         const { trace, end } = await go(world, [3, 57, 13], { radius: 1, start: { x, z: 0.5 }, before: oldAir, states: 3000 });
         assert.ok(trace.some(({ z }) => z > 12), 'it went in');
         assert.ok(least(trace) > 0 && end.on_ground, `least air ${least(trace)}`);
+    }
+});
+
+test('short of air it takes the way out it knows, rather than look for air at a roof it has not seen', async () => {
+    const { world } = hall(1);
+    for (const [x, z, air] of [[2.5, 16.5, 170], [-3.5, 14.5, 160], [4.5, 15.5, 170]]) {
+        const before = (body) => {
+            body.air = air;
+            const types = [], cells = [];
+            for (let bx = -12; bx <= 12; bx++) for (let y = 56; y <= 65; y++) for (let bz = 2; bz <= 31; bz++) if (y !== 59 || bz < 8) cells.push(types.push(world.kind(bx, y, bz).seen) - 1, bx, y, bz);
+            body.memory.learn({ world: 'sim', dimension: 'overworld', types, cells });
+        };
+        const { trace, end } = await go(world, [Math.floor(x), 57, Math.floor(z)], { radius: 1, start: { x, y: 57.2, z }, before });
+        assert.ok(least(trace) > 0 && end.on_ground, `from ${x} ${z}: least air ${least(trace)}`);
     }
 });
 
