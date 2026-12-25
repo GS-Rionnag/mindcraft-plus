@@ -59,7 +59,8 @@ async function walker(client, real, { goal }, hop) {
     const to = { x: goal.x + client.low.x, y: goal.y + client.low.y, z: goal.z + client.low.z, radius: 0.6 };
     let reason = null;
     try {
-        reason = await travel(ctx, () => to);
+        const end = await travel(ctx, () => to);
+        reason = end && typeof end === 'object' ? end.reason : end; // Main's walker says more than the reason since e5ee2cde.
     } catch (error) {
         reason = error.message;
     }

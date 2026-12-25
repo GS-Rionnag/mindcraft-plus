@@ -331,7 +331,7 @@ export async function walkIt(terrain, one, { unsteady = null, hop = null, go = t
         reason = error.message;
     }
     lab_body.stop();
-    return { ...result(lab_body, one), reason };
+    return { ...result(lab_body, one), reason: reason && typeof reason === 'object' ? reason.reason : reason };
 }
 
 /** @returns also the tape, the keys and mouse steps it chose, to play in the game, and all it knew at the end */
