@@ -32,6 +32,9 @@ const HOLE = 4;
 const OVER_A_GAP = 4;
 /** Looks towards the goal first, for a way that may cost this much more than the best, found much sooner. */
 const HASTE = 1.3;
+/** For each block of the first ones that is straight aside of where it runs, and twice that for one behind it. */
+const TURN = 0.7;
+const TURN_NEAR = 9; // blocks from the start
 const STAY = 6; // how much better another frontier must be than the one being explored, and how near counts as the same
 
 // What a jump can cross, by the distance from the middle of one block to the middle of the other. See
@@ -249,9 +252,17 @@ class Search {
         return !place.door && !place.climb && !place.under && this.distance(place) <= goal.radius;
     }
 
+    /** What it costs extra to set off in another direction than the one it runs in, or each new plan would turn the head. */
+    turning({ x, z }) {
+        const { running } = this.options;
+        if (!running) return 0;
+        const dx = x - this.origin[0], dz = z - this.origin[2], far = Math.hypot(dx, dz);
+        return far > 0 && far < TURN_NEAR ? TURN * (1 - (dx * running.x + dz * running.z) / far) : 0;
+    }
+
     /** A way to a place. via is the block run through before a long jump. */
     offer(parent, place, type, cost, via = null) {
-        const g = (parent?.g ?? 0) + cost + place.cost;
+        const g = (parent?.g ?? 0) + cost + place.cost + this.turning(place);
         const breath = place.under ? (parent?.breath ?? 0) + 1 : 0;
         if (breath > (this.options.breath ?? BREATH)) return;
         const known = this.index.get(place.key);
@@ -808,6 +819,7 @@ export class Planning {
      * @param {Object} [options]
      * @param {{x, y, z}} [options.previous] - `look` of the plan before, to not swing between two places alike.
      * @param {{x, y, z}[]} [options.ignore] - points where looking taught nothing.
+     * @param {{x, z}} [options.running] - the direction it runs in, as long as 1, which it then rather keeps.
      * @param {number} [options.breath] - blocks to swim under water at most, 20 with full air.
      */
     constructor(world, from, goal, options = {}) {

@@ -496,7 +496,10 @@ class Traveller {
         this._feel();
         const { state } = this;
         const from = this._foothold();
-        const planning = new Planning(this.world, from, goal, { previous: this.plan?.look, ignore: this.ignore, breath: clamp(Math.floor(state.air / 15), 3, 20) });
+        // along the view, as it may be on its way round something for now
+        const yaw = (this.aimed?.yaw ?? state.yaw) * Math.PI / 180;
+        const running = this.speed > 0.1 && state.on_ground ? { x: -Math.sin(yaw), z: Math.cos(yaw) } : undefined;
+        const planning = new Planning(this.world, from, goal, { previous: this.plan?.look, ignore: this.ignore, running, breath: clamp(Math.floor(state.air / 15), 3, 20) });
         this.thinking = { planning, goal, learned: this.memory.learned, walk_on: this.plan?.status === 'partial' && this._careless(), states: 0 };
         this.replan = false;
     }
