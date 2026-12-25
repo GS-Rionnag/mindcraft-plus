@@ -1,6 +1,6 @@
 // Digs, collects, eats and places in a real client, with the skills but no agent.
 //
-// Usage: node tests/client/hands.js [--times 5] [scene ...]
+// Usage: node tests/client/hands.js [--times 5] [--trace] [scene ...]
 //
 // Each scene builds what it needs in a flat survival world and is repeated that many times. See run.js for the client.
 
@@ -25,10 +25,12 @@ const SLOT = 10 * Number(process.env.CLIENT_TEST_SLOT ?? 0);
 const LINK_PORT = 8797 + SLOT;
 const DRIVER_PORT = 8798 + SLOT;
 const args = process.argv.slice(2);
+const tracing = args.includes('--trace') && args.splice(args.indexOf('--trace'), 1).length > 0;
 const times = args.includes('--times') ? Number(args.splice(args.indexOf('--times'), 2)[1]) : 1;
 
 const sleep = (ms) => new Promise(resolve => { setTimeout(resolve, ms); });
 const began = Date.now();
+const trace = (...what) => tracing && console.log(`      ${((Date.now() - began) / 1000).toFixed(2)}`, ...what);
 const token = randomBytes(32).toString('hex');
 let driver = null;
 let client = null;
@@ -64,6 +66,17 @@ const status = () => driver('status');
 const link = new ClientLink({ port: LINK_PORT, token });
 const body = new ClientBody(link);
 const runner = new TaskRunner(body, TASKS);
+body.on('control', ({ bot, reason }) => { if (!bot && reason !== 'released') trace(`control lost: ${reason}`); });
+if (tracing) {
+    for (const name of ['aimAt', 'aimAlong', 'hold', 'select', 'view', 'partOf', 'digging']) {
+        const real = body[name].bind(body);
+        body[name] = async (...given) => {
+            const answer = await real(...given);
+            trace(name, JSON.stringify(given), ['partOf', 'digging'].includes(name) ? JSON.stringify(answer).slice(0, 110) : '');
+            return answer;
+        };
+    }
+}
 
 const server = async (...commands) => {
     for (const command of commands) await driver('server', { command });
@@ -107,7 +120,7 @@ const SCENES = {
     async dirt() {
         await server('fill 2 -60 3 4 -60 3 dirt', 'setblock 3 -59 3 dirt');
         const { status: end, message } = await run('collectBlocks', { type: 'dirt', num: 4 });
-        return end === 'done' && await has('dirt') >= 4 ? null : message;
+        return end === 'done' && await has('dirt') >= 4 ? null : `${end}: ${message}`;
     },
     async tree() {
         await server(...TREE);
@@ -141,6 +154,7 @@ const SCENES = {
         const task = run('collectBlocks', { type: 'wood', num: 1 });
         await until('digging', async () => (await status()).down.includes('key.attack'), 10);
         await sleep(500);
+        await driver('focus_event', { focused: true });
         await driver('move', { x: 500, y: 300 });
         await driver('move', { x: 503, y: 300 });
         const now = await status();
@@ -169,7 +183,8 @@ const SCENES = {
 
 async function reset() {
     if (body.has_control) await body.releaseControl();
-    await driver('focus_event', { focused: true });
+    // unfocused, or the real mouse passing over the window counts as the owner's hand
+    await driver('focus_event', { focused: false });
     if ((await status()).screen === 'PauseScreen') await driver('key', { key: 256, action: 1, mods: 0 });
     await server('tp @a 0.5 -60 0.5 0 0', 'fill -20 -60 -20 20 -48 20 air', 'fill -20 -61 -20 20 -61 20 grass_block', 'fill -20 -63 -20 20 -62 20 dirt',
         'kill @e[type=!player]', 'clear @a', 'effect clear @a', 'tp @a 0.5 -60 0.5 0 0');
@@ -180,7 +195,7 @@ async function main() {
     const chosen = args.length ? args : Object.keys(SCENES);
     await link.listen();
     mkdirSync(game, { recursive: true });
-    writeFileSync(path.join(game, 'options.txt'), ['onboardAccessibility:false', 'pauseOnLostFocus:true', 'soundCategory_master:0.0',
+    writeFileSync(path.join(game, 'options.txt'), ['onboardAccessibility:false', 'pauseOnLostFocus:false', 'soundCategory_master:0.0',
         'tutorialStep:none', 'renderDistance:6', 'narrator:0', 'skipMultiplayerWarning:true', 'maxFps:60'].join('\n') + '\n');
     const file = path.join(temp, 'mod.json');
     writeFileSync(file, JSON.stringify({ port: LINK_PORT, token }));
@@ -219,14 +234,21 @@ async function main() {
     return failures;
 }
 
-let failures = 1;
-try {
-    failures = await main();
-} catch (error) {
-    console.log('FAIL ', error.message);
+async function play() {
+    let failures = 1;
+    try {
+        failures = await main();
+    } catch (error) {
+        console.log('FAIL ', error.message);
+    }
+    if (client?.pid) spawnSync('taskkill', ['/PID', String(client.pid), '/T', '/F']);
+    await sleep(500);
+    rmSync(temp, { recursive: true, force: true });
+    console.log(`${failures ? `${failures} FAILED` : 'All passed'} in ${Math.round((Date.now() - began) / 1000)} s`);
+    process.exit(failures ? 1 : 0);
 }
-if (client?.pid) spawnSync('taskkill', ['/PID', String(client.pid), '/T', '/F']);
-await sleep(500);
-rmSync(temp, { recursive: true, force: true });
-console.log(`${failures ? `${failures} FAILED` : 'All passed'} in ${Math.round((Date.now() - began) / 1000)} s`);
-process.exit(failures ? 1 : 0);
+
+play().catch(error => {
+    console.error(error);
+    process.exit(1);
+});

@@ -142,7 +142,7 @@ class Collecting {
         this.skipped = new Map(); // key: why
         this.got = {}; // items that arrived, by name
         this.broken = 0;
-        this.lying = 0; // drops that could not be fetched
+        this.missed = []; // where drops lie that could not be fetched, and why: {at, problem}
         this.last = null; // the block broken last
     }
 
@@ -160,8 +160,9 @@ class Collecting {
     next(state) {
         const eye = { ...state, y: state.eye };
         // one under the feet can be dug once the player has moved on
-        const under = (at) => inOwnColumn(state, at) && at[1] < state.y ? 100 : 0;
-        const cost = (at) => distance(middleOf(at), eye) + under(at);
+        // and what stands on the ground is better than a hole in it
+        const low = (at) => at[1] >= state.y - 0.01 ? 0 : inOwnColumn(state, at) ? 100 : 2;
+        const cost = (at) => distance(middleOf(at), eye) + low(at);
         return [...this.known.values()].filter(at => !this.skipped.has(key(at))).sort((a, b) => cost(a) - cost(b))[0];
     }
 
@@ -276,31 +277,40 @@ class Collecting {
             return items.sort((a, b) => flatDistance(a, state) - flatDistance(b, state));
         };
         let done = await waitForGain(14); // a drop cannot be picked up for half a second
-        for (let i = 0; i < 3 && !done; i++) {
+        let problem = null;
+        // one reaches a little over a block to the side, but not down into a hole
+        for (const near of [1.25, 0.8, 0.3]) {
+            if (done) break;
             const [item] = await lying();
-            if (!item) {
+            const from = await ctx.nextState();
+            if (item) {
+                problem = await travelTo(ctx, { name: item.item, entity: item, point: { x: item.x, y: item.y, z: item.z } }, near);
+            } else {
                 // it fell into a hole, or there was none
-                if (i || flatDistance(middleOf(at), await ctx.nextState()) < 1.3) break;
-                await travelTo(ctx, { name: 'where it was', point: middleOf(at), block: at }, 1.2);
-                await ctx.body.hold([]);
-                done = await waitForGain(3);
-                continue;
+                if (flatDistance(middleOf(at), from) < 1.3) break;
+                problem = await travelTo(ctx, { name: 'where it was', point: middleOf(at), block: at }, 1.2);
             }
-            const target = { name: item.item, entity: item, point: { x: item.x, y: item.y, z: item.z } };
-            await travelTo(ctx, target, i ? 0.3 : 0.9);
             await ctx.body.hold([]);
             done = await waitForGain(9);
+            if (problem && flatDistance(from, await ctx.nextState()) < 0.2) break; // the same again would fail again
         }
         const gains = await gained();
         for (const [name, count] of gains) this.got[name] = (this.got[name] ?? 0) + count;
-        if (!gains.length && drops.size) this.lying++;
+        if (!gains.length && drops.size) this.missed.push({ at, problem });
         return gains.length > 0;
+    }
+
+    /** Tries again for the drops that were out of reach: a block that was in the way may be gone. */
+    async pickUpMissed() {
+        const missed = this.missed.splice(0);
+        for (const { at } of missed) await this.pickUp(at, await itemCounts(this.ctx));
     }
 
     summary(num, type) {
         const got = Object.entries(this.got).map(([name, count]) => `${count} ${name}`).join(', ');
+        const why = this.missed.find(({ problem }) => problem)?.problem;
         return `${got ? `${got} arrived in your inventory` : 'Nothing arrived in your inventory'} (asked for ${num} ${type}, broke ${this.broken} blocks).` +
-            (this.lying ? ` The drops of ${this.lying} blocks lie where you could not pick them up, or your inventory is full.` : '');
+            (this.missed.length && this.arrived < num ? ` Drops lie where you could not pick them up${why ? ` (${why})` : ', or your inventory is full'}.` : '');
     }
 
     reasons() {
@@ -317,9 +327,15 @@ export async function collectBlocks(ctx, { type, num = 1 }) {
     const run = new Collecting(ctx, type);
     let without = 0; // broken since something last arrived
     let returned = 0;
+    let tried_again = false;
     let why = null;
     while (run.arrived < num) {
         const at = await run.find();
+        if (!at && run.missed.length && !tried_again) {
+            tried_again = true;
+            await run.pickUpMissed();
+            continue;
+        }
         if (!at) {
             why = `You looked around and see no ${run.broken || run.skipped.size ? 'more ' : ''}${type} that you can get.`;
             break;

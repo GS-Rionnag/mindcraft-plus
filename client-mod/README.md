@@ -1,8 +1,8 @@
 # Mindcraft client mod
 
 Lets mindcraft play through your own Minecraft client, with your keyboard and mouse. For Minecraft 26.1.2 with Fabric.
-So far it can look around, walk to things in sight, and talk with you
-(milestones 1 and 2 of [the design](../docs/superpowers/specs/2026-12-25-custom-client-design.md)). You talk to it with `/bot`
+So far it can look around, walk to things in sight, dig and collect blocks, eat, place blocks, and talk with you
+(milestones 1 and 2, and the first part of 5, of [the design](../docs/superpowers/specs/2026-12-25-custom-client-design.md)). You talk to it with `/bot`
 in the game, or to your own agent, such as Claude or Codex, which then plays: see
 [Playing with your own agent](#playing-with-your-own-agent).
 
@@ -101,9 +101,20 @@ Any other app that can start a local (stdio) MCP server works the same way: comm
   while it is thinking.
 - The label says who has control. "sight" means the bot knows only what is in view.
 
+## Digging, eating and placing
+
+| | |
+| --- | --- |
+| `/bot collect 10 wood` | Digs what it sees with the best tool in the hotbar, and picks up the drops. "wood", "stone", "dirt", "grass" and "coal" work as well as exact names. It counts what arrived in the inventory |
+| `/bot eat something` | Eats or drinks one thing from the hotbar |
+| `/bot put down a torch` | Places one block on the ground in front of it |
+
+It uses only what is in the hotbar. It does not dig what it stands on, blocks with lava or water against them, or what would
+fall on it, and it leaves stone alone when it has no pickaxe.
+
 ## What it cannot do yet
 
-Jump, swim, climb, go around things, open doors or menus, mine, build or fight. It walks in a straight line over open
+Jump, swim, climb, go around things, open doors or menus, build or fight. It walks in a straight line over open
 ground and stops, saying why, at anything else. If you die you have to press Respawn. It does not defend itself.
 
 ## For developers
