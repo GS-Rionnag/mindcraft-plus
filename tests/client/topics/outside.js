@@ -39,6 +39,7 @@ export async function run() {
     await restartAgent();
     const after = await to('gold_block');
     check('a stop outlives a restart of the agent process', after.error && after.text.includes('owner told you to stop'), first(after.text));
+    relay.said.length = 0;
     await type('/bot resume');
     await until('the answer', () => relay.said.some(text => text.includes('may act again')));
     const allowed = await to('gold_block');
