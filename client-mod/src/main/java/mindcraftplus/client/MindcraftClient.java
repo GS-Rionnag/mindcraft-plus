@@ -104,7 +104,7 @@ public final class MindcraftClient implements ClientModInitializer {
         if (!botHasControl) {
             botHasControl = true;
             settle = SETTLE_TICKS;
-            motor.stop(); // also lets go of what the owner was holding
+            motor.start();
             sendControl("taken");
         }
         return null;
@@ -145,14 +145,18 @@ public final class MindcraftClient implements ClientModInitializer {
     public static boolean allowKey(int action, KeyEvent event) {
         if (InputOut.emitting()) return true;
         Predicate<KeyMapping> isEventKey = mapping -> mapping.matches(event);
-        return allow(guard.key(now(), action, event.key(), event.modifiers(), motor.holds(isEventKey), opensChat(isEventKey)));
+        boolean allowed = allow(guard.key(now(), action, event.key(), event.modifiers(), motor.holds(isEventKey), opensChat(isEventKey)));
+        if (action != Guard.RELEASE && !botHasControl) motor.owned(isEventKey);
+        return allowed;
     }
 
     public static boolean allowButton(int action, MouseButtonInfo button) {
         if (InputOut.emitting()) return true;
         InputConstants.Key key = InputConstants.Type.MOUSE.getOrCreate(button.button());
         Predicate<KeyMapping> isEventKey = mapping -> KeyMappingHelper.getBoundKeyOf(mapping).equals(key);
-        return allow(guard.button(now(), action, motor.holds(isEventKey), opensChat(isEventKey)));
+        boolean allowed = allow(guard.button(now(), action, motor.holds(isEventKey), opensChat(isEventKey)));
+        if (action != Guard.RELEASE && !botHasControl) motor.owned(isEventKey);
+        return allowed;
     }
 
     public static boolean allowScroll() {
@@ -172,7 +176,10 @@ public final class MindcraftClient implements ClientModInitializer {
     private static void startTick(Minecraft minecraft) {
         while (stopKey.consumeClick()) stopBot("key");
         receive(minecraft);
-        if (!botHasControl) return;
+        if (!botHasControl) {
+            motor.tickIdle();
+            return;
+        }
         if (minecraft.player == null) {
             dropControl("left");
         } else if (minecraft.player.isDeadOrDying()) {

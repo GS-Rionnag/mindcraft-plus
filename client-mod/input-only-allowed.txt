@@ -61,6 +61,7 @@ net/minecraft/client/Minecraft.gameRenderer
 net/minecraft/client/Minecraft.getCurrentServer
 net/minecraft/client/Minecraft.getInstance
 net/minecraft/client/Minecraft.getSingleplayerServer
+net/minecraft/client/Minecraft.getOverlay
 net/minecraft/client/Minecraft.getUser
 net/minecraft/client/Minecraft.getWindow
 net/minecraft/client/Minecraft.gui

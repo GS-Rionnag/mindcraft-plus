@@ -134,6 +134,12 @@ public final class DevDriver implements ClientModInitializer {
                 callback.invoke(window, request.get("focused").getAsBoolean());
                 asked_focus = false;
             }
+            case "reload" -> minecraft.reloadResourcePacks(); // as when a server sends a resource pack
+            case "toggles" -> {
+                minecraft.options.toggleAttack().set(request.get("on").getAsBoolean());
+                minecraft.options.toggleCrouch().set(request.get("on").getAsBoolean());
+                minecraft.options.toggleSprint().set(request.get("on").getAsBoolean());
+            }
             case "minimize" -> GLFW.glfwIconifyWindow(window);
             case "restore" -> GLFW.glfwRestoreWindow(window);
             case "take_focus" -> GLFW.glfwFocusWindow(window);
