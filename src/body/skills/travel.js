@@ -294,6 +294,7 @@ class Traveller {
         this.leg = null;
         if (plan.status === 'none') {
             this.hold([]);
+            this.plan = null;
             // that was about where the goal was when the planning began
             if (distance(this.goal(), goal) > 0.5 && this.failures < MAX_FAILURES) {
                 this.failures++;

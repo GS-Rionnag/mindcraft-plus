@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { travel } from '../../src/body/skills/travel.js';
+import { Planning } from '../../src/body/path/plan.js';
 import { lineOver } from '../../src/body/skills/ground.js';
 import { nod } from '../client/lib/nod.js';
 import { SimBody, SimWorld } from './helpers/sim_body.js';
@@ -176,8 +177,10 @@ test('past the corner of a flight of steps is no straight line up it', () => {
     assert.deepEqual(lineOver(seen, { x: 0.5, y: 64, z: 3.5 }, { x: 0.5, z: 7.5 }).rises.length, 3, 'from the front it is');
 });
 
-test('plans again when the goal moved while it found no way to where that was', async () => {
+test('plans again when the goal moved while it found no way to where that was', async (t) => {
     const world = new SimWorld();
+    world.fill(-12, 64, -12, 12, 67, 12, 'glass'); // closed off, so that there is nothing to explore
+    world.fill(-11, 64, -11, 11, 67, 11, 'air');
     world.fill(-2, 64, 4, 2, 67, 8, 'glass'); // the goal begins in the middle of this
     world.fill(-1, 64, 5, 1, 66, 7, 'air');
     const body = new SimBody(world);
@@ -185,9 +188,14 @@ test('plans again when the goal moved while it found no way to where that was', 
         cells: Array.from({ length: 41 * 41 * 9 }, (_, i) => [i % 41 - 20, 63 + Math.floor(i / 1681), Math.floor(i / 41) % 41 - 20])
             .flatMap(([x, y, z]) => [['glass', 'air', 'grass_block'].indexOf(world.kind(x, y, z).seen.name), x, y, z]) });
     await body.takeControl();
-    let asked = 0;
-    // it steps out while the first plan is made
-    const goal = () => ++asked < 4 ? { x: 0.5, y: 64, z: 6.5, radius: 0.6 } : { x: 6.5, y: 64, z: 2.5, radius: 0.6 };
+    let out = false;
+    const { advance } = Planning.prototype;
+    t.mock.method(Planning.prototype, 'advance', function (limits) {
+        const plan = advance.call(this, limits);
+        if (plan) out = true; // it stepped out while the first plan was made
+        return plan;
+    });
+    const goal = () => !out ? { x: 0.5, y: 64, z: 6.5, radius: 0.6 } : { x: 6.5, y: 64, z: 2.5, radius: 0.6 };
     try {
         assert.equal(await travel({ body, check() {}, nextState: () => body.nextState() }, goal), null);
     } finally {
