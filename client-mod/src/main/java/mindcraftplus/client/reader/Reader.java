@@ -29,6 +29,8 @@ public final class Reader {
         state.addProperty("pitch", round(player.getXRot()));
         state.addProperty("on_ground", player.onGround());
         state.addProperty("in_water", player.isInWater());
+        state.addProperty("climbing", player.onClimbable());
+        state.addProperty("air", player.getAirSupply());
         state.addProperty("health", round(player.getHealth()));
         state.addProperty("food", player.getFoodData().getFoodLevel());
         state.addProperty("dead", player.isDeadOrDying());

@@ -9,8 +9,8 @@ const LOOKS_AROUND = 5; // views that make a full circle
 const NEAR = 4; // blocks from the eye, within reach of any part of it that is seen
 
 /**
- * The blocks of some types that can be seen, the nearest first: [{name, block, point}]. The head turns only when there is
- * none in view.
+ * The blocks of some types that can be seen, the nearest first: [{name, block, point}]. When there
+ * is none in view it goes by what was seen before, and only then looks around.
  * @param {Object[]} [known] - what an earlier search found, which was not enough: look all around for others.
  */
 export async function search(ctx, names, range = 32, known = []) {
@@ -27,10 +27,29 @@ export async function search(ctx, names, range = 32, known = []) {
         ctx.check();
         for (const name of names) for (const at of blocks[name]?.nearest ?? []) if (!old.has(at.join())) found.set(at.join(), { name, block: at, point: middleOf(at) });
         if (found.size && !known.length) break;
+        if (i === 0) {
+            const place = await recall(ctx, names, range);
+            if (place) return [place];
+        }
     }
     const state = await ctx.nextState();
     const away = ({ point }) => distance(point, { ...state, y: state.eye });
     return [...found.values()].filter(place => away(place) <= range).sort((a, b) => away(a) - away(b));
+}
+
+/** The nearest that was seen before, unless a look there shows that it is gone. */
+async function recall(ctx, names, range) {
+    const state = await ctx.nextState();
+    const blocks = names.map(name => ctx.body.memory.nearest(name, state, range)).filter(block => block);
+    const away = (block) => distance(middleOf([block.x, block.y, block.z]), { ...state, y: state.eye });
+    const [block] = blocks.sort((a, b) => away(a) - away(b));
+    if (!block) return null;
+    const at = [block.x, block.y, block.z];
+    const point = middleOf(at);
+    await aim(ctx, point);
+    const [now] = await ctx.body.blocksAt([at]);
+    ctx.check();
+    return now && now.name !== block.name ? null : { name: block.name, block: at, point };
 }
 
 /** The block a param points at, or the reason why not: {place} or {problem}. */

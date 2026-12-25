@@ -108,7 +108,9 @@ public final class DevDriver implements ClientModInitializer {
             case "world" -> minecraft.createWorldOpenFlows().createFreshLevel(request.get("name").getAsString(),
                 new LevelSettings("test", GameType.SURVIVAL,
                     new LevelSettings.DifficultySettings(Difficulty.PEACEFUL, false, false), true, WorldDataConfiguration.DEFAULT),
-                new WorldOptions(1, false, false), WorldPresets::createFlatWorldDimensions, new TitleScreen());
+                new WorldOptions(request.has("seed") ? request.get("seed").getAsLong() : 1, false, false),
+                // with a seed it has hills and rivers
+                request.has("seed") ? WorldPresets::createNormalWorldDimensions : WorldPresets::createFlatWorldDimensions, new TitleScreen());
             case "server" -> {
                 MinecraftServer server = minecraft.getSingleplayerServer();
                 server.execute(() -> server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), request.get("command").getAsString()));

@@ -12,6 +12,7 @@ com/google/gson/JsonElement.*
 com/google/gson/JsonObject.*
 com/google/gson/JsonParser.*
 net/minecraft/core/BlockPos.*
+net/minecraft/core/BlockPos$MutableBlockPos.*
 net/minecraft/core/Direction.*
 net/minecraft/core/Direction$Axis.*
 net/minecraft/world/phys/AABB.*
@@ -62,7 +63,9 @@ net/minecraft/client/KeyMapping.matches
 net/minecraft/client/Minecraft.font
 net/minecraft/client/Minecraft.gameMode
 net/minecraft/client/Minecraft.gameRenderer
+net/minecraft/client/Minecraft.getCurrentServer
 net/minecraft/client/Minecraft.getInstance
+net/minecraft/client/Minecraft.getSingleplayerServer
 net/minecraft/client/Minecraft.getUser
 net/minecraft/client/Minecraft.getWindow
 net/minecraft/client/Minecraft.gui
@@ -123,7 +126,9 @@ net/minecraft/client/multiplayer/ClientLevel.getBlockState
 net/minecraft/client/multiplayer/ClientLevel.getChunkSource
 net/minecraft/client/multiplayer/ClientLevel.isInsideBuildHeight
 net/minecraft/client/multiplayer/MultiPlayerGameMode.getPlayerMode
+net/minecraft/client/multiplayer/ServerData.ip
 net/minecraft/client/player/LocalPlayer.blockInteractionRange
+net/minecraft/client/player/LocalPlayer.getAirSupply
 net/minecraft/client/player/LocalPlayer.getEyePosition
 net/minecraft/client/player/LocalPlayer.getEyeY
 net/minecraft/client/player/LocalPlayer.getFoodData
@@ -140,8 +145,10 @@ net/minecraft/client/player/LocalPlayer.isEyeInFluid
 net/minecraft/client/player/LocalPlayer.isInPowderSnow
 net/minecraft/client/player/LocalPlayer.isInWater
 net/minecraft/client/player/LocalPlayer.isUnderWater
+net/minecraft/client/player/LocalPlayer.onClimbable
 net/minecraft/client/player/LocalPlayer.onGround
 net/minecraft/client/renderer/GameRenderer.getMainCamera
+net/minecraft/client/server/IntegratedServer.getWorldPath
 net/minecraft/core/DefaultedRegistry.getKey
 net/minecraft/core/NonNullList.get
 net/minecraft/core/NonNullList.iterator
@@ -161,6 +168,7 @@ net/minecraft/resources/Identifier.getNamespace
 net/minecraft/resources/Identifier.getPath
 net/minecraft/resources/Identifier.toString
 net/minecraft/resources/ResourceKey.identifier
+net/minecraft/tags/BlockTags.CLIMBABLE
 net/minecraft/tags/FluidTags.LAVA
 net/minecraft/world/effect/MobEffects.BLINDNESS
 net/minecraft/world/effect/MobEffects.DARKNESS
@@ -217,12 +225,19 @@ net/minecraft/world/level/block/state/BlockState.getCollisionShape
 net/minecraft/world/level/block/state/BlockState.getDestroyProgress
 net/minecraft/world/level/block/state/BlockState.getDestroySpeed
 net/minecraft/world/level/block/state/BlockState.getFluidState
+net/minecraft/world/level/block/state/BlockState.getOptionalValue
 net/minecraft/world/level/block/state/BlockState.getShape
 net/minecraft/world/level/block/state/BlockState.is
 net/minecraft/world/level/block/state/BlockState.isAir
+net/minecraft/world/level/block/state/BlockState.isSolidRender
 net/minecraft/world/level/block/state/BlockState.requiresCorrectToolForDrops
+net/minecraft/world/level/block/state/properties/BlockStateProperties.DOUBLE_BLOCK_HALF
+net/minecraft/world/level/block/state/properties/BlockStateProperties.HALF
+net/minecraft/world/level/block/state/properties/BlockStateProperties.HORIZONTAL_FACING
+net/minecraft/world/level/block/state/properties/BlockStateProperties.OPEN
 net/minecraft/world/level/material/FluidState.is
 net/minecraft/world/level/material/FluidState.isEmpty
+net/minecraft/world/level/storage/LevelResource.ROOT
 net/minecraft/world/phys/BlockHitResult.getBlockPos
 net/minecraft/world/phys/BlockHitResult.getDirection
 net/minecraft/world/phys/BlockHitResult.getType

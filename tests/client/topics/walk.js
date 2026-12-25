@@ -1,6 +1,7 @@
 import { check, section, until } from '../lib/checks.js';
 import { ask } from '../lib/agent.js';
 import { bot, driver, home, status, type, walking } from '../lib/game.js';
+import { relay } from '../lib/relay.js';
 
 export async function run() {
     section('walking, and what it looks like');
@@ -16,6 +17,8 @@ export async function run() {
     await home();
     ask('walk to the lapis');
     await bot(true);
-    const pit = await bot(false, 25);
-    check('it stops at the edge', pit.x > -6.4 && pit.x < -2 && pit.y > -60.1, `x ${pit.x.toFixed(2)}, pit from -6`);
+    const from = relay.from_mod.length;
+    const beyond = await bot(false, 25);
+    const lowest = Math.min(...relay.from_mod.slice(from).filter(({ message }) => message.event === 'state').map(({ message }) => message.y));
+    check('it goes round it', Math.hypot(beyond.x + 17.5, beyond.z - 0.5) < 2.6 && lowest > -60.1, `x ${beyond.x.toFixed(2)}, lapis at -18, lowest y ${lowest.toFixed(2)}`);
 }

@@ -1,9 +1,10 @@
-// Whether a straight walk is safe, judged only by blocks that were seen. What was not seen is unknown, never air.
+// Whether a straight line can be walked, judged only by blocks that were seen. What was not seen is unknown, never air.
 
 const STEP = 0.25;
 const HALF_WIDTH = 0.3; // of the player
 const HEIGHT = 1.8;
 const STEP_UP = 0.6; // higher than this needs a jump
+const JUMP_UP = 1.1; // and higher than this cannot be jumped with ease
 const MAX_DROP = 1.01;
 const HURTS = new Set(['lava', 'fire', 'soul_fire', 'campfire', 'soul_campfire', 'magma_block', 'cactus', 'sweet_berry_bush', 'wither_rose',
     'pointed_dripstone', 'powder_snow', 'cobweb', 'nether_portal', 'end_portal']);
@@ -11,27 +12,11 @@ const HURTS = new Set(['lava', 'fire', 'soul_fire', 'campfire', 'soul_campfire',
 const key = (x, y, z) => `${x},${y},${z}`;
 const at = ([x, y, z]) => `(${x}, ${y}, ${z})`;
 
-/** The blocks seen so far on a walk. A newer look at a place replaces the older one. */
-export class SeenBlocks {
-    constructor(blocks = []) {
-        this.blocks = new Map();
-        this.add(blocks);
-    }
-
-    add(blocks) {
-        for (const block of blocks) this.blocks.set(key(block.x, block.y, block.z), block);
-    }
-
-    get(x, y, z) {
-        return this.blocks.get(key(x, y, z));
-    }
-}
-
 /** The columns the player's body is over, standing at x, z. The first is the one under its middle. */
-function columns(x, z) {
+function columns(x, z, half = HALF_WIDTH) {
     const list = [[Math.floor(x), Math.floor(z)]];
-    for (const dx of [-HALF_WIDTH, HALF_WIDTH]) {
-        for (const dz of [-HALF_WIDTH, HALF_WIDTH]) {
+    for (const dx of [-half, half]) {
+        for (const dz of [-half, half]) {
             const column = [Math.floor(x + dx), Math.floor(z + dz)];
             if (!list.some(([cx, cz]) => cx === column[0] && cz === column[1])) list.push(column);
         }
@@ -39,41 +24,31 @@ function columns(x, z) {
     return list;
 }
 
-/** The positions to look at for a walk of this length, as [x, y, z]. */
-export function stripPositions(from, direction, length) {
-    const positions = new Map();
-    const feet = Math.floor(from.y + 0.01);
-    for (let d = 0; d <= length + STEP; d += STEP) {
-        for (const [x, z] of columns(from.x + direction.x * d, from.z + direction.z * d)) {
-            for (let y = feet - 2; y <= feet + 2; y++) positions.set(key(x, y, z), [x, y, z]);
-        }
-    }
-    return [...positions.values()];
-}
-
-/** What is in one column for a body whose feet are at height floor: {support} or {problem, unseen, at}. */
-function column(seen, x, z, floor) {
+/** What is in one column for a body whose feet are at height floor: {support} or {problem, unseen, at, drop}. */
+function column(world, x, z, floor) {
     const feet = Math.floor(floor + 0.01);
     const problem = (text, y, unseen = false) => ({ problem: `${text} at ${at([x, y, z])}`, unseen, at: [x, y, z] });
     const look = (y) => {
-        const block = seen.get(x, y, z);
+        const block = world.get(x, y, z);
         if (!block) return problem('ground or space you have not seen', y, true);
         if (HURTS.has(block.name)) return problem(block.name, y);
-        if (block.liquid) return problem(`${block.name}, and you cannot swim yet,`, y);
+        if (block.liquid) return problem(block.name, y);
+        // panels and ladders are not as wide as their height says, and are left to the planner
+        if (block.climbable || block.open !== undefined && block.top !== undefined) return problem(`${block.name} in the way`, y);
         return { block };
     };
     const own = look(feet);
     if (own.problem) return own;
-    let support = own.block.top === undefined ? null : feet + own.block.top;
-    if (support !== null && support - floor > STEP_UP) {
-        const above = seen.get(x, feet + 1, z);
-        const low = support - floor <= 1.01 && above && above.top === undefined;
-        return problem(low ? `${own.block.name}, a step up you cannot climb yet,` : `${own.block.name} in the way`, feet);
-    }
-    for (let y = feet + 1; y < (support ?? floor) + HEIGHT; y++) {
+    const support_in = own.block.top === undefined ? null : feet + own.block.top;
+    if (support_in !== null && support_in - floor > JUMP_UP) return problem(`${own.block.name} in the way`, feet);
+    let support = support_in;
+    for (let y = feet + 1; y < (support ?? floor) + HEIGHT - 0.001; y++) {
         const head = look(y);
         if (head.problem) return head;
-        if (head.block.top !== undefined) return problem(`${head.block.name} in the way`, y);
+        if (head.block.top === undefined) continue;
+        // on a slab, the next block up can still be low enough to get on
+        if (y !== feet + 1 || y + head.block.top - floor > JUMP_UP) return problem(`${head.block.name} in the way`, y);
+        support = y + head.block.top;
     }
     for (let y = feet - 1; support === null && y >= feet - 2; y--) {
         const below = look(y);
@@ -85,31 +60,70 @@ function column(seen, x, z, floor) {
 }
 
 /**
- * Whether the player can walk this far in a straight line.
- * @param {SeenBlocks} seen
+ * What a body meets on a straight line over what was seen.
+ * @param {{get}} world - as WorldMemory.
  * @param {{x, y, z}} from - where the feet are, on the ground.
- * @param {{x, z}} direction - of length 1.
- * @returns {{problem: string, unseen: boolean, at: number[]} | null} what is wrong first, or null.
+ * @param {{x, z}} to
+ * @param {number} [spare] - room to keep on both sides.
+ * @returns {{problem?: string, unseen?: boolean, at?: number[], length: number, floor: number, rises: number[]}} problem
+ *   is the first thing that stops a walk with jumps up single blocks and drops of one, and length how far it goes before
+ *   that. floor is the height at the end. rises are the distances at which the body meets a block to jump up.
  */
-export function walkProblem(seen, from, direction, length) {
+export function lineOver(world, from, to, spare = 0) {
+    const whole = Math.hypot(to.x - from.x, to.z - from.z);
+    const direction = whole > 0 ? { x: (to.x - from.x) / whole, z: (to.z - from.z) / whole } : { x: 0, z: 0 };
+    const half = HALF_WIDTH + spare;
+    const standing = columns(from.x, from.z, half).map(([x, z]) => key(x, 0, z));
+    const rises = [];
     let floor = from.y;
-    const standing = columns(from.x, from.z).map(([x, z]) => key(x, 0, z));
-    for (let d = STEP; d <= length + 0.001; d += STEP) {
+    let before = [];
+    for (let d = Math.min(STEP, whole); whole > 0; d = Math.min(d + STEP, whole)) {
         const supports = [];
-        const [middle, ...sides] = columns(from.x + direction.x * d, from.z + direction.z * d);
+        const [middle, ...sides] = columns(from.x + direction.x * d, from.z + direction.z * d, half);
+        const body = columns(from.x + direction.x * d, from.z + direction.z * d);
         for (const [x, z] of [middle, ...sides]) {
-            const found = column(seen, x, z, floor);
+            const found = column(world, x, z, floor);
+            const own = standing.includes(key(x, 0, z));
             // the player fits where it stands, and stands on something, seen or not
-            if (found.unseen && standing.includes(key(x, 0, z))) {
+            if (found.unseen && own) {
                 supports.push(floor);
                 continue;
             }
+            const is_side = x !== middle[0] || z !== middle[1];
             // beside a drop is fine, over it is not
-            if (found.drop && (x !== middle[0] || z !== middle[1])) continue;
-            if (found.problem) return { problem: found.problem, unseen: found.unseen, at: found.at };
+            if (found.drop && is_side) continue;
+            // what only the spare room touches where it stands is no obstacle, but a step is one once the body gets to it
+            if (own && is_side && (found.problem || found.support - floor > STEP_UP && !body.some(([bx, bz]) => bx === x && bz === z)) && !HURTS.has(world.get(...(found.at ?? [x, Math.floor(floor + 0.01), z]))?.name)) continue;
+            if (found.problem) return { problem: found.problem, unseen: found.unseen, at: found.at, length: d - STEP, floor, rises };
             supports.push(found.support);
         }
-        floor = Math.max(...supports);
+        const next = supports.length ? Math.max(...supports) : floor;
+        if (next - floor > STEP_UP) {
+            // the jump goes up from the columns before, over which there must be room
+            for (const [x, z] of before.length ? before : columns(from.x, from.z)) {
+                for (let y = Math.floor(floor + HEIGHT - 0.001) + 1; y < next + HEIGHT - 0.001; y++) {
+                    const block = world.get(x, y, z);
+                    if (!block || block.top !== undefined || block.liquid)
+                        return { problem: `${block ? block.name : 'space you have not seen'} over your head at ${at([x, y, z])}`, unseen: !block, at: [x, y, z], length: d - STEP, floor, rises };
+                }
+            }
+            rises.push(d);
+        }
+        floor = next;
+        before = [middle, ...sides];
+        if (d >= whole) break;
     }
-    return null;
+    return { length: whole, floor, rises };
+}
+
+/** Whether a body can swim in a straight line at this height, in water that was seen. */
+export function swimOver(world, from, to, y) {
+    const whole = Math.hypot(to.x - from.x, to.z - from.z);
+    for (let d = 0; whole > 0 && d <= whole; d += STEP) {
+        for (const [x, z] of columns(from.x + (to.x - from.x) * d / whole, from.z + (to.z - from.z) * d / whole, HALF_WIDTH)) {
+            const own = world.get(x, y, z), head = world.get(x, y + 1, z);
+            if (!own?.liquid || own.top !== undefined || HURTS.has(own.name) || !head || head.top !== undefined || HURTS.has(head.name)) return false;
+        }
+    }
+    return true;
 }

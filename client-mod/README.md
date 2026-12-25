@@ -1,8 +1,8 @@
 # Mindcraft client mod
 
 Lets mindcraft play through your own Minecraft client, with your keyboard and mouse. For Minecraft 26.1.2 with Fabric.
-So far it can look around, walk to things in sight, dig and collect blocks, eat, place blocks, and talk with you
-(milestones 1 and 2, and the first part of 5, of [the design](../docs/superpowers/specs/2026-12-25-custom-client-design.md)). You talk to it with `/bot`
+So far it can look around, find its way to things it sees or has seen, dig and collect blocks, eat, place blocks, and talk
+with you (milestones 1 and 2, and parts of 4 and 5, of [the design](../docs/superpowers/specs/2026-12-25-custom-client-design.md)). You talk to it with `/bot`
 in the game, or to your own agent, such as Claude or Codex, which then plays: see
 [Playing with your own agent](#playing-with-your-own-agent).
 
@@ -17,7 +17,7 @@ In PowerShell, in this folder:
 ```
 
 This needs any Java 17 or newer. The first time it downloads Gradle, Minecraft and a Java 25 for itself into
-`%USERPROFILE%\.gradle`; nothing is installed on the system. The mod is `build\libs\mindcraft-client-0.2.0.jar`.
+`%USERPROFILE%\.gradle`; nothing is installed on the system. The mod is `build\libs\mindcraft-client-0.3.0.jar`.
 
 ## 2. Install it in Prism
 
@@ -25,7 +25,7 @@ This needs any Java 17 or newer. The first time it downloads Gradle, Minecraft a
 2. Edit the instance, Mods, Download mods: **Fabric API**.
 3. Same page, Add file: the jar from step 1.
 
-After a change to the mod, build again and replace the jar. If you have version 0.1.0, replace it: mindcraft no longer talks
+After a change to the mod, build again and replace the jar. If you have version 0.2.0 or older, replace it: mindcraft no longer talks
 to it, and says so in its window.
 
 ## 3. Start mindcraft
@@ -129,10 +129,18 @@ the inventory has no room for those items, the screen stays open so that nothing
 It uses only screens it opened itself. While you have one open it waits. Screens do not work while the game is minimized
 (behind other windows is fine), in creative mode, or with the touchscreen option on.
 
+## Getting around
+
+It goes to things in view and to things it saw earlier, and finds a way over what it has seen: around walls, up and down
+blocks, over gaps, through water, up ladders and through wooden doors. Where it has not been it looks for a way as it goes.
+What is behind something it has not seen, and it does not pretend to know. When it cannot get somewhere it says why.
+
+It remembers what it saw until mindcraft is closed, for each world and dimension by itself. On a server it forgets when you
+leave and come back, because it cannot tell whether that is the same world.
+
 ## What it cannot do yet
 
-Jump, swim, climb, go around things, open doors, use an anvil, enchanting table or villager, build or fight. It walks in a straight line over open
-ground and stops, saying why, at anything else. If you die you have to press Respawn. It does not defend itself.
+Dig or build its way, use an anvil, enchanting table or villager, or fight. If you die you have to press Respawn. It does not defend itself.
 
 ## For developers
 

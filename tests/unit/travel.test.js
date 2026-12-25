@@ -1,0 +1,137 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { travel } from '../../src/body/skills/travel.js';
+import { SimBody, SimWorld } from './helpers/sim_body.js';
+
+/** Goes somewhere in a simulated world, and gives {reason, end, trace, body}. */
+async function go(world, [x, y, z], { radius = 0.6, start, states = 1200, on_tick, before } = {}) {
+    const body = new SimBody(world, start);
+    before?.(body);
+    body.on_tick = on_tick;
+    await body.takeControl();
+    let left = states;
+    const ctx = {
+        body,
+        check() {},
+        nextState() {
+            if (left-- < 0) return Promise.reject(new Error(`still going after ${states} states, at ${JSON.stringify(body.player.pos)}`));
+            return body.nextState();
+        },
+    };
+    try {
+        const reason = await travel(ctx, () => ({ x: x + 0.5, y, z: z + 0.5, radius }));
+        return { reason, end: body.state, trace: body.trace, body };
+    } finally {
+        body.stop();
+    }
+}
+
+/** The longest time without moving between the first step and the last, in ticks. */
+function longestHalt(trace) {
+    const moving = trace.map(({ moved }) => moved > 0.03);
+    let longest = 0, now = 0;
+    for (let i = moving.indexOf(true); i <= moving.lastIndexOf(true); i++) {
+        now = moving[i] ? 0 : now + 1;
+        longest = Math.max(longest, now);
+    }
+    return longest;
+}
+
+const near = ({ end, reason }, [x, y, z]) => {
+    assert.equal(reason, null);
+    assert.ok(Math.hypot(end.x - x - 0.5, end.z - z - 0.5) < 1 && Math.abs(end.y - y) < 0.6, `ended at ${end.x.toFixed(2)} ${end.y.toFixed(2)} ${end.z.toFixed(2)}`);
+};
+
+test('100 blocks over flat ground without a halt', async () => {
+    const result = await go(new SimWorld(), [30, 64, 95]);
+    near(result, [30, 64, 95]);
+    assert.equal(longestHalt(result.trace), 0);
+    assert.ok(result.trace.length < 100 / 0.28 * 1.25, `${result.trace.length} ticks`);
+});
+
+test('100 blocks over hills without a halt', async () => {
+    const hills = (x, z) => Math.round(66 + 4 * Math.sin(x / 9) + 4 * Math.sin(z / 7 + 1));
+    const world = new SimWorld(hills);
+    const at = [20, hills(20, 98) + 1, 98];
+    const result = await go(world, at, { start: { y: hills(0, 0) + 1 } });
+    near(result, at);
+    assert.ok(longestHalt(result.trace) <= 2, `halted for ${longestHalt(result.trace)}`);
+});
+
+test('around a wall, and out of a dead end', async () => {
+    const world = new SimWorld();
+    world.fill(-6, 64, 8, 6, 67, 8, 'stone');
+    near(await go(world, [0, 64, 14]), [0, 64, 14]);
+    world.fill(-6, 64, 0, -6, 67, 8, 'stone');
+    world.fill(6, 64, 0, 6, 67, 8, 'stone');
+    near(await go(world, [0, 64, 14]), [0, 64, 14]);
+});
+
+test('up steps, down steps and off a ledge', async () => {
+    const world = new SimWorld();
+    for (let i = 0; i < 5; i++) world.fill(-1, 64, 5 + i, 1, 64 + i, 5 + i, 'stone');
+    world.fill(-1, 64, 10, 1, 68, 14, 'stone');
+    near(await go(world, [0, 69, 13]), [0, 69, 13]);
+    near(await go(world, [0, 64, 0], { start: { z: 13.5, y: 69, yaw: 180 } }), [0, 64, 0]);
+    world.fill(-1, 64, 15, 1, 65, 15, 'stone');
+    near(await go(world, [0, 66, 15], { start: { z: 12.5, y: 69 } }), [0, 66, 15]);
+});
+
+for (const gap of [1, 2, 3]) {
+    test(`over a gap of ${gap}, level and with a landing a block wide`, async () => {
+        const world = new SimWorld(() => 40);
+        world.fill(0, 63, -3, 0, 63, 3, 'stone');
+        // the longest jump needs a block to run from
+        world.fill(0, 63, 4 + gap, 0, 63, 4 + gap, 'stone');
+        if (gap === 3) world.set(0, 63, 6 + gap, 'stone');
+        if (gap === 3) world.set(0, 63, 5 + gap, 'stone');
+        world.fill(0, 63, 5 + gap * 2, 0, 63, 12 + gap * 2, 'stone');
+        near(await go(world, [0, 64, 10 + gap * 2]), [0, 64, 10 + gap * 2]);
+    });
+}
+
+test('through water and out of it', async () => {
+    const world = new SimWorld();
+    world.fill(-20, 60, 5, 20, 63, 14, 'water');
+    near(await go(world, [0, 64, 18]), [0, 64, 18]);
+});
+
+test('up a ladder and down again', async () => {
+    const world = new SimWorld();
+    world.fill(-1, 64, 6, 1, 69, 9, 'stone');
+    world.fill(0, 64, 5, 0, 69, 5, 'ladder facing=north');
+    near(await go(world, [0, 70, 8]), [0, 70, 8]);
+    near(await go(world, [0, 64, 0], { start: { y: 70, z: 8.5, yaw: 180 } }), [0, 64, 0]);
+});
+
+test('through a door', async () => {
+    const world = new SimWorld();
+    world.fill(-30, 64, 6, 30, 67, 6, 'stone');
+    world.set(0, 64, 6, 'oak_door facing=south open=false half=lower');
+    world.set(0, 65, 6, 'oak_door facing=south open=false half=upper');
+    const result = await go(world, [0, 64, 10]);
+    near(result, [0, 64, 10]);
+    assert.equal(world.kind(0, 64, 6).seen.open, true);
+});
+
+test('a way that is shut while walking is given up for another', async () => {
+    const world = new SimWorld();
+    world.fill(-8, 64, 10, 8, 67, 10, 'stone');
+    world.fill(0, 64, 10, 0, 65, 10, 'air');
+    const result = await go(world, [0, 64, 15], { on_tick: ({ player }) => { if (player.pos.z > 6) world.fill(0, 64, 10, 0, 65, 10, 'stone'); } });
+    near(result, [0, 64, 15]);
+});
+
+test('says why when there is no way', async () => {
+    const world = new SimWorld();
+    for (const [x1, z1, x2, z2] of [[-5, -5, 5, -5], [-5, 5, 5, 5], [-5, -5, -5, 5], [5, -5, 5, 5]]) world.fill(x1, 64, z1, x2, 67, z2, 'stone');
+    const { reason } = await go(world, [0, 64, 12]);
+    assert.match(reason, /no way/);
+});
+
+test('standing on a block put under it out of view, where it remembers air', async () => {
+    const world = new SimWorld();
+    world.fill(-1, 64, -1, 1, 68, 3, 'stone');
+    const before = (body) => body.memory.learn({ world: 'sim', dimension: 'overworld', types: [{ name: 'air' }], cells: [-1, 0, 1].flatMap(x => [-1, 0, 1].flatMap(z => [68, 67, 66].flatMap(y => [0, x, y, z]))) });
+    near(await go(world, [0, 69, 3], { start: { y: 69 }, before }), [0, 69, 3]);
+});

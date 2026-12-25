@@ -19,6 +19,7 @@ import mindcraftplus.client.link.Link;
 import mindcraftplus.client.motor.Motor;
 import mindcraftplus.client.reader.Hands;
 import mindcraftplus.client.reader.Reader;
+import mindcraftplus.client.reader.Seen;
 import mindcraftplus.client.reader.Sight;
 import mindcraftplus.client.screen.Screens;
 import net.fabricmc.api.ClientModInitializer;
@@ -41,7 +42,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** Puts the parts together: who has control, what Node asks for, and what the owner sees. Runs on the game's thread. */
 public final class MindcraftClient implements ClientModInitializer {
-    private static final int PROTOCOL = 3;
+    private static final int PROTOCOL = 4;
     private static final int MAX_POSITIONS = 512;
     private static final int MAX_NAME = 24;
     // ticks in which Escape may be pressed to get from a menu back into the game when the bot takes over
@@ -52,6 +53,7 @@ public final class MindcraftClient implements ClientModInitializer {
     private static final Motor motor = new Motor();
     private static final Screens screens = new Screens(MindcraftClient::reply);
     private static final Map<Integer, Sight.Sweep> sweeps = new LinkedHashMap<>();
+    private static final Seen seen = new Seen();
     private static KeyMapping stopKey;
     private static boolean botHasControl;
     private static String driver = ""; // who plays when the bot has control, for the label
@@ -226,8 +228,11 @@ public final class MindcraftClient implements ClientModInitializer {
             sweeps.remove(first.getKey());
             reply(first.getKey(), first.getValue().result());
         });
+        JsonObject news = seen.tick(minecraft);
+        if (news != null) link.send(news); // before the state, so that Node knows what is there when it gets that
         JsonObject state = Reader.self(minecraft);
         state.addProperty("event", "state");
+        state.addProperty("world", seen.world(minecraft));
         state.addProperty("bot", botHasControl);
         state.addProperty("aimed", motor.aimed());
         state.add("target", Hands.target(minecraft));
@@ -242,6 +247,7 @@ public final class MindcraftClient implements ClientModInitializer {
             wasConnected = connected;
             sweeps.clear();
             if (connected) {
+                seen.forget();
                 JsonObject hello = new JsonObject();
                 hello.addProperty("event", "hello");
                 hello.addProperty("protocol", PROTOCOL);
@@ -302,7 +308,7 @@ public final class MindcraftClient implements ClientModInitializer {
                 return Reader.inventory(minecraft);
             }
             case "view" -> {
-                sweeps.put(id, new Sight.Sweep(Math.clamp(request.get("range").getAsDouble(), 1, 128)));
+                sweeps.put(id, new Sight.Sweep(Math.clamp(request.get("range").getAsDouble(), 1, 128), seen));
                 return null; // answered when the sweep is done
             }
             case "blocks" -> {
@@ -312,7 +318,7 @@ public final class MindcraftClient implements ClientModInitializer {
                     if (positions.size() > MAX_POSITIONS) return error("Too many positions.");
                 }
                 JsonObject answer = new JsonObject();
-                answer.add("blocks", Sight.now().blocksAt(positions));
+                answer.add("blocks", Sight.now().blocksAt(positions, seen));
                 return answer;
             }
             case "dig" -> {

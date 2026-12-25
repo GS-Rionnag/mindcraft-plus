@@ -20,7 +20,7 @@ clicks, and it loses nothing when a click goes wrong, the inventory is full or t
 ## Node
 
 - `client_body.js`: `screen()`, `clickSlot(index, {button, shift, times})`, `openInventory()`, `containerOpens()`,
-  `closeScreen()`. Protocol 3.
+  `closeScreen()`. Protocol 4.
 - `skills/screen.js`: working in a screen. Every click is compared with what the game's rules say it must give, with one
   way back: put down what is on the cursor and look again.
 - `skills/container.js`: getting to a chest, table or furnace and opening it.

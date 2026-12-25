@@ -18,6 +18,7 @@ export class MiningBody extends FakeBody {
             if (name === null) return null;
             return PASSABLE.has(name) ? { x, y, z, name } : { x, y, z, name, bottom: 0, top: 1, ...(['lava', 'water'].includes(name) && { liquid: true, top: undefined }) };
         };
+        this.memory.world = this.world;
         Object.assign(this, { items, unbreakable, protect, selected: 0, drops: [], broken: [], hits: [], progress: 0 });
         this.state.gamemode = 'survival';
     }
