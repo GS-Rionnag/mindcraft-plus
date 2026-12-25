@@ -605,7 +605,8 @@ export class Meetings {
         const { row } = entity;
         const { current } = this.runner;
         const goes_on = current && !current.reflex ? `${current.name} goes on` : 'nothing is done about it';
-        const then = this.busy_since ? '' : row?.do[0] === 'ignore' || row?.do.includes('ignore') && this.now?.choice.do === 'ignore' ? `Your order is to ignore it, so ${goes_on}.` : row ? '' : `You have no order that fits it, so ${goes_on}.`;
+        const leaves = row && row.leave !== null && state.health <= row.leave; // that is told when it is done
+        const then = this.busy_since || leaves ? '' : row?.do[0] === 'ignore' || row?.do.includes('ignore') && this.now?.choice.do === 'ignore' ? `Your order is to ignore it, so ${goes_on}.` : row ? '' : `You have no order that fits it, so ${goes_on}.`;
         this._report(`${capital(aOr(kind))} hit you: ${Math.round(state.health)} of 20 health left. ${then}`.trim(), !row);
     }
 
