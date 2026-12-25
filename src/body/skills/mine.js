@@ -18,15 +18,15 @@ const WAY_CLEARED = 12; // leaves taken out of one way
 const MAX_CLEARED = 5; // things taken away to get at one block, one behind the other
 const AT_ONCE = 6; // blocks dug before their drops are fetched
 const SETTLED_MS = 150; // an answer about a block can have been on its way when it broke
-const FALLS = /^(sand|red_sand|suspicious_sand|gravel|suspicious_gravel|dragon_egg|.*_concrete_powder|(chipped_|damaged_)?anvil)$/;
+export const FALLS = /^(sand|red_sand|suspicious_sand|gravel|suspicious_gravel|dragon_egg|.*_concrete_powder|(chipped_|damaged_)?anvil)$/;
 // what one may clear away to get at something. Not torches, crops and other things a person put there
-const SOFT = /_leaves$|^(short_grass|tall_grass|fern|large_fern|dead_bush|bush|short_dry_grass|tall_dry_grass|leaf_litter|vine|snow|glow_lichen|hanging_roots|cobweb)$/;
+export const SOFT = /_leaves$|^(short_grass|tall_grass|fern|large_fern|dead_bush|bush|short_dry_grass|tall_dry_grass|leaf_litter|vine|snow|glow_lichen|hanging_roots|cobweb)$/;
 
 const key = (at) => at.join();
 /** How long an item falls. From overhead it takes longer than one that lies there needs to be picked up. */
 const fallMs = (height) => Math.sqrt(50 * Math.max(0, height)) * 50; // it gets faster by 0.04 blocks a tick in every tick
 
-class CannotDig extends Error {
+export class CannotDig extends Error {
     /** @param {boolean} [passing] - it may be possible once other blocks are gone. */
     constructor(message, passing = false) {
         super(message);
@@ -67,9 +67,12 @@ const around = ([x, y, z]) => [[x, y, z], [x, y + 1, z], [x, y - 1, z], [x + 1, 
 
 // ---- one block ----
 
-/** The slot of the hotbar to dig with: {slot} or {problem}. digging is the body's answer. */
-export function bestTool({ needs_tool, tools }, selected) {
-    const usable = needs_tool ? tools.filter(tool => tool.correct) : tools;
+/**
+ * The slot of the hotbar to dig with: {slot} or {problem}. digging is the body's answer. any_tool: the block only has to go,
+ * and may give nothing.
+ */
+export function bestTool({ needs_tool, tools }, selected, any_tool = false) {
+    const usable = needs_tool && !any_tool ? tools.filter(tool => tool.correct) : tools;
     const hotbar = usable.filter(tool => tool.slot < HOTBAR);
     if (!hotbar.length) {
         return { problem: usable.length ? 'the tool for it is in your inventory and not in your hotbar, so take it in hand with equip first'
@@ -91,7 +94,7 @@ async function blockAt(ctx, at) {
  * Breaks a block within reach: the crosshair goes to a part of it that is seen, and stays until it has broken.
  * Throws CannotDig with the reason when that cannot be or does not work.
  */
-async function dig(ctx, at, name, cleared = 0) {
+export async function dig(ctx, at, name, cleared = 0, any_tool = false) {
     const { body } = ctx;
     let state = await ctx.nextState();
     let part = await body.partOf(at);
@@ -105,7 +108,7 @@ async function dig(ctx, at, name, cleared = 0) {
         const [way, way_name] = part.behind ? [part.behind, part.name] : [state.target?.block, state.target?.name];
         if (cleared < MAX_CLEARED && way && !sameBlock(way, at) && SOFT.test(way_name)) {
             await dig(ctx, way, way_name, cleared + 1);
-            return dig(ctx, at, name, cleared + 1);
+            return dig(ctx, at, name, cleared + 1, any_tool);
         }
         throw new CannotDig(way && !sameBlock(way, at) ? `${way_name} is in the way` : 'no part of it is in view and within reach', true);
     }
@@ -117,7 +120,7 @@ async function dig(ctx, at, name, cleared = 0) {
     let digging = await body.digging(at);
     ctx.check();
     if (!digging.tools) throw new CannotDig('it is out of view', true);
-    const tool = bestTool(digging, (await body.inventory()).selected);
+    const tool = bestTool(digging, (await body.inventory()).selected, any_tool);
     if (tool.problem) throw new CannotDig(tool.problem);
     await selectSlot(ctx, tool.slot);
     digging = await body.digging(at);
@@ -159,7 +162,7 @@ async function dig(ctx, at, name, cleared = 0) {
     }
     if (beside) {
         await dig(ctx, beside.block, beside.name, cleared + 1);
-        return dig(ctx, at, name, cleared + 1);
+        return dig(ctx, at, name, cleared + 1, any_tool);
     }
     throw new CannotDig('it does not break');
 }
@@ -454,6 +457,8 @@ class Collecting {
             const next = memory.get(x + dx, at, z + dz);
             if (!next || next.top !== undefined || next.liquid) return [];
             const ground = this.landing({ x: x + dx, y: height, z: z + dz });
+            // the hole of the ore beside it is no place to stand
+            if (memory.get(x + dx, Math.floor(ground.height + 0.01) + 1, z + dz)?.top !== undefined) return [];
             return !ground.unseen && height - ground.height <= 2.2 && Math.abs(ground.height - state.y) < 1.1 ? [ground.height] : [];
         });
         const level = levels.sort((a, b) => Math.abs(a - state.y) - Math.abs(b - state.y))[0] ?? state.y;

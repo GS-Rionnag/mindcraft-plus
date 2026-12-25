@@ -242,6 +242,16 @@ for (const [name, below] of [['a gap in the floor', 'air'], ['lava', 'lava']]) {
     });
 }
 
+test('the hole of the ore beside it is not taken for the floor to stand on', async () => {
+    const build = sim => { wall(sim); sim.set(0, 65, 4, 'iron_ore'); sim.set(1, 65, 4, 'iron_ore'); };
+    // the player looks level at the wall, and so never saw the floor in front of it
+    const starts = [{ x: 0.4, z: 3.2, yaw: 9, pitch: -6 }, { x: 1.35, z: 3.05, yaw: 0, pitch: 5 }, { x: 0.6, z: 3.1, yaw: -10, pitch: -5 }];
+    for (const { status, message, body, far } of await Promise.all(starts.flatMap(start => [1, 2, 3, 4].map(seed => collectIn(build, 'iron_ore', 2, seed * 7919 + 17, start))))) {
+        assert.equal(status, 'done', message);
+        assert.ok(far < 5 && body.turned < 700, `went ${far.toFixed(0)} blocks away, turned ${body.turned.toFixed(0)}`);
+    }
+});
+
 test('three ores apart from each other in a wall are all picked up', async () => {
     const build = sim => { wall(sim); sim.set(-4, 65, 4, 'iron_ore'); sim.set(1, 64, 4, 'iron_ore'); sim.set(6, 66, 4, 'iron_ore'); };
     for (const { status, message, far } of await Promise.all([1, 2, 3, 4, 5, 6].map(n => collectIn(build, 'iron_ore', 3, n * 7919 + 17, 'anywhere')))) {
