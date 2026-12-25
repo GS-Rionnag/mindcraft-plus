@@ -6,14 +6,13 @@
 
 import path from 'node:path';
 import process from 'node:process';
-import { rmSync } from 'node:fs';
 import { ClientBody } from '../../src/body/client_body.js';
 import { ClientLink } from '../../src/body/client_link.js';
 import { TASKS } from '../../src/body/skills/index.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
 import { killAll, seconds, sleep, until } from './lib/checks.js';
 import { KEY, driver, endGame, newWorld, press, release, removeWorld, server, startGame, status } from './lib/game.js';
-import { RELAY_PORT, game, temp, token } from './lib/places.js';
+import { RELAY_PORT, game, removeTemp, token } from './lib/places.js';
 
 const args = process.argv.slice(2);
 const tracing = args.includes('--trace') && args.splice(args.indexOf('--trace'), 1).length > 0;
@@ -430,7 +429,7 @@ async function play() {
     killAll();
     await sleep(500);
     removeWorld();
-    rmSync(temp, { recursive: true, force: true });
+    removeTemp();
     console.log(`${failures ? `${failures} FAILED` : 'All passed'}, ${clicks} clicks, ${seconds()} s. Screenshots: ${path.join(game, 'screenshots')}`);
     process.exit(failures ? 1 : 0);
 }
