@@ -237,6 +237,18 @@ test('it goes down where it cannot come up again only for a good reason', () => 
     assert.equal(downCost(EASY, 1, 0), 0);
 });
 
+test('at a run it cannot stop on the last block before an edge, and knows it', () => {
+    const blocks = new Blocks(5, 40, 40);
+    blocks.cells.fill(UNKNOWN);
+    for (let z = 0; z < 40; z++) for (let x = 0; x < 5; x++) for (let y = 0; y < 40; y++) if (z < 20 || y >= 30) blocks.set(x, y, z, y < 30 && z < 20 ? FULL : 0);
+    const mind = new CalmPlanner(blocks, { start: { x: 2.5, y: 30, z: 2.5, yaw: 0 }, goal: { x: 2.5, y: 30, z: 37.5 } }), me = new Player(blocks, { x: 2.5, y: 30, z: 2.5 });
+    while (me.z < 16) me.tick(RUN);
+    assert.equal(mind._stop({ ...me }), 0);
+    while (me.z < 19.9) me.tick(RUN);
+    assert.ok(mind._stop({ ...me }) > 20);
+    assert.equal(mind._stop({ ...me, vz: 0 }), 0);
+});
+
 test('what it says that the hands will do next is what they do when it has no time to think', () => {
     const { terrain, walks: [one] } = tunnel({ seed: 4 }), unsteady = new Unsteady(random(5)), mouse = new UnsteadyMouse(random(6));
     const mind = new CalmPlanner(terrain.blocks, one, { settings: { ...EASY, tries: 40 }, view: GENTLE, later: 1, unsteady, mouse }), me = new Player(terrain.blocks, one.start);

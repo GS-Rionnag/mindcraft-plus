@@ -11,11 +11,11 @@ import { GENTLE, PERSON } from './limits.js';
 import { random } from './luck.js';
 import { Blocks, FULL, Player, UNKNOWN } from './physics.js';
 
-const THINK_MS = 25; // of a tick, for trying plans. What comes before and after takes some milliseconds more
+const THINK_MS = 36; // of a tick, for trying plans. What comes before and after takes some milliseconds more
 const TAIL = 7; // ticks said ahead. After them it lets go of everything
 const STILL = { keys: 0, mouse: 0, down: 0 };
 
-let mind = null, walk = 0, low, next_tick, last, coming, times, late_ticks;
+let mind = null, walk = 0, low, next_tick, last, coming, times, plays, late_ticks;
 const queue = [];
 let waiting = false;
 
@@ -34,7 +34,7 @@ const inBox = (at) => ({ ...at, x: at.x - low.x, y: at.y - low.y, z: at.z - low.
 
 function begin({ box, start, goal, seed, id, how }) {
     ({ low } = box);
-    [walk, next_tick, last, coming, times, late_ticks] = [id, null, null, [], [], 0];
+    [walk, next_tick, last, coming, times, plays, late_ticks] = [id, null, null, [], [], [], 0];
     const hands = { later: PERSON.later, unsteady: new Unsteady(random(seed)), mouse: new UnsteadyMouse(random(seed + 1)) };
     mind = new CalmPlanner(boxOf(box), { start: inBox(start), goal: inBox(goal) }, { seed, view: GENTLE, ...how, ...hands });
     if (box.cells.some(kind => kind !== UNKNOWN)) mind.first = 0; // the first look was before
@@ -74,6 +74,7 @@ function step({ state }, newest) {
         return late = queue.some(isState);
     }) };
     times.push(performance.now() - began);
+    plays.push(mind.work);
     if (late) return late_ticks++;
     const floor = mind.way.floorUnder(mind.now);
     parentPort.postMessage({ id: walk, from: next_tick, steps: [now, ...mind.ahead(TAIL), STILL], left: floor ? mind.way.left(mind.now) : null });
@@ -85,8 +86,8 @@ function work() {
         const message = queue.shift();
         if (message.what === 'begin') begin(message);
         else if (message.what === 'end') {
-            times.sort((a, b) => a - b);
-            parentPort.postMessage({ id: walk, ended: { ticks: mind.did.length, late: late_ticks, middle: times[times.length >> 1] ?? 0, worst: times.at(-1) ?? 0 } });
+            for (const list of [times, plays]) list.sort((a, b) => a - b);
+            parentPort.postMessage({ id: walk, ended: { ticks: mind.did.length, late: late_ticks, astray: mind.astray, middle: times[times.length >> 1] ?? 0, worst: times.at(-1) ?? 0, plays: plays[plays.length >> 1] ?? 0 } });
             mind = null;
         } else if (!mind) continue;
         else if (message.what === 'move') move(message);

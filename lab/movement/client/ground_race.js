@@ -88,7 +88,7 @@ async function run(client, one, { course, style, time }, film) {
         path: way.map(tick => [tick.x, tick.y, tick.z, tick.yaw, tick.keys].map(v => Math.round(v * 100) / 100)), reason, said, look: look(way),
     };
     const { reversals, bursts, presses, degrees_a_minute, diagonal } = rates(row.look);
-    console.log(`${course} ${style.padEnd(7)} ${row.arrived ? `${(row.ticks / 20).toFixed(2)} s` : 'FAILED'}, ceiling hits ${row.hits}, hurt ${row.hurt}, for 100 blocks ${reversals.toFixed(0)} reversals ${bursts.toFixed(0)} bursts ${presses.toFixed(0)} presses, ${degrees_a_minute.toFixed(0)} degrees a minute, diagonal ${diagonal.toFixed(0)}%, ${reason}${said.map(({ there, why, thinking }) => `, calm: ${there ? 'there' : why}${thinking ? `, ${thinking.ticks} ticks, ${thinking.late} late, ${thinking.middle.toFixed(1)} ms, worst ${thinking.worst.toFixed(0)}` : ''}`).join('')}`);
+    console.log(`${course} ${style.padEnd(7)} ${row.arrived ? `${(row.ticks / 20).toFixed(2)} s` : 'FAILED'}, ceiling hits ${row.hits}, hurt ${row.hurt}, for 100 blocks ${reversals.toFixed(0)} reversals ${bursts.toFixed(0)} bursts ${presses.toFixed(0)} presses, ${degrees_a_minute.toFixed(0)} degrees a minute, diagonal ${diagonal.toFixed(0)}%, ${reason}${said.map(({ there, why, thinking }) => `, calm: ${there ? 'there' : why}${thinking ? `, ${thinking.ticks} ticks, ${thinking.late} late, ${thinking.astray} astray, ${thinking.middle.toFixed(1)} ms, worst ${thinking.worst.toFixed(0)}, ${thinking.plays} plays` : ''}`).join('')}`);
     return row;
 }
 

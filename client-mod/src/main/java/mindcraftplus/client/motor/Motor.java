@@ -69,7 +69,9 @@ public final class Motor {
      *     for good after being late once
      */
     public void play(Collection<Step> more, boolean instead) {
-        if (instead) forgetSteps();
+        // the mouse may have gone a part of the first one's way in this tick already. The one that takes its place goes on from
+        // there: forgotten, that part was gone twice, and the view turned too far whenever an answer came late in a tick
+        if (instead) steps.clear();
         on = null;
         aim = null;
         aimed = false;
@@ -153,10 +155,10 @@ public final class Motor {
         if (step != null) {
             moveMouse(step, 1); // what no frame came for in time
             steps.remove();
-            movedRight = movedDown = 0;
             wanted.clear();
             wanted.addAll(step.keys);
         }
+        movedRight = movedDown = 0;
         Set<Key> now = wanted;
         // after a screen the game ignores attack until it has seen the button up for a tick
         boolean buttons_up = rested;

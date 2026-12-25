@@ -44,6 +44,7 @@ export class Planner {
         this.now = newPlayer(course); // as it must be by now
         this.trial = newPlayer(course);
         this.seen = [];
+        this.astray = 0; // ticks after which it was not where it had reckoned
         this.did = []; // what the hands were told in each tick, keys and mouse steps, and what the fingers did
         this.holes = new Uint8Array(WIDE * WIDE); // the columns around that are holes, or next to one
         const blank = () => ({ keys: new Uint8Array(settings.ahead), yaw: new Float32Array(settings.ahead).fill(course.start.yaw) });
@@ -97,7 +98,10 @@ export class Planner {
             const at = seen[last];
             known.tick(did[last - 1].really, at.yaw - known.yaw);
             // it went otherwise than reckoned
-            if (Math.abs(at.x - known.x) + Math.abs(at.y - known.y) + Math.abs(at.z - known.z) > 0.01) this._correct(at, seen[last - 1]);
+            if (Math.abs(at.x - known.x) + Math.abs(at.y - known.y) + Math.abs(at.z - known.z) > 0.01) {
+                this.astray++;
+                this._correct(at, seen[last - 1]);
+            }
         }
         Object.assign(now, known);
         for (let i = Math.max(0, last); i < t; i++) now.tick(did[i - this.later]?.keys ?? 0, (did[mouse ? i - 1 : i]?.mouse ?? 0) * STEP);
