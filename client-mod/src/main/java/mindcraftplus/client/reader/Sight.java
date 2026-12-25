@@ -7,6 +7,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BiConsumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -20,8 +21,11 @@ import net.minecraft.tags.FluidTags;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.NeutralMob;
+import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.EnderMan;
+import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.AbstractBannerBlock;
@@ -262,6 +266,20 @@ public final class Sight {
             if (box.contains(eye) || box.clip(eye, point).isPresent()) return false;
         }
         return open(point);
+    }
+
+    /**
+     * Whether somebody a sword must not sweep over is in a space, seen or not. The one answer here about what is not seen: it only holds a
+     * blow back, and must never be told to anybody. An enemy does not count, unless it has a name or was calm until now.
+     * @param known those of whom it was said whether they may be hit
+     */
+    public boolean bystander(AABB space, Set<Integer> known) {
+        for (Entity entity : level.entitiesForRendering()) {
+            if (entity == player || known.contains(entity.getId()) || !(entity instanceof LivingEntity living) || entity instanceof ArmorStand || living.isDeadOrDying()) continue;
+            if (entity instanceof Enemy && !(entity instanceof NeutralMob) && !entity.hasCustomName()) continue;
+            if (space.intersects(entity.getBoundingBox())) return true;
+        }
+        return false;
     }
 
     /** Whether no block is between the eye and a point, not even grass: what a click would meet. */

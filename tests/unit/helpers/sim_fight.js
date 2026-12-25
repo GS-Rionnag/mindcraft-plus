@@ -166,7 +166,13 @@ export class SimFight extends SimBody {
         return !SWORDS[this.holding] || this._falls() || !this._spared().some(({ x, z, width, at }) => {
             const room = SWEEP + (foe.width + width) / 2 + (this.ticks > at ? 0.6 : 0);
             return Math.abs(x - foe.x) < room && Math.abs(z - foe.z) < room;
-        });
+        }) && !this._bystander(foe);
+    }
+
+    /** The mod holds a sweep back for others too, seen or not, and does not say so. */
+    _bystander(foe) {
+        const known = [foe.id, ...this.orders?.spare ?? [], ...this.orders?.fair ?? []];
+        return this.mobs.some(mob => !known.includes(mob.id) && !mob.gone && !mob.dying && (!mob.enemy || mob.named) && Math.abs(mob.x - foe.x) < SWEEP + (foe.width + mob.width) / 2 && Math.abs(mob.z - foe.z) < SWEEP + (foe.width + mob.width) / 2);
     }
 
     /** Those of a list that are near the way of an arrow along the view. */

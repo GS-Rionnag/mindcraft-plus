@@ -66,7 +66,7 @@ export function toSpare(entities, id, fair_game) {
  */
 export const blowAt = (foe, state, entities, fair, strike = true) =>
     // the click waits for the crosshair in any case
-    ({ strike: strike && foe.away < reachTo(foe, state) + 1.5, spare: toSpare(entities, foe.id, fair) });
+    ({ strike: strike && foe.away < reachTo(foe, state) + 1.5, spare: toSpare(entities, foe.id, fair), fair: [...new Set(fair.map(({ id }) => id))].sort((a, b) => a - b) });
 
 /** How far from its middle a creature hits, on level ground: its own width, the reach the game gives it, and the player's half. */
 export const hitsAt = (entity) => (entity.width ?? 0.6) / 2 + 0.83 + 0.3;

@@ -37,8 +37,9 @@ public final class Motor {
      * @param speed of the arrow, in blocks per tick, to aim where the two meet and let go of the bow there. 0 for no shooting
      * @param loaded whether it is a loaded crossbow, which a click shoots
      * @param spare creatures that must not be hit: a sweep of the sword reaches those beside this one, and an arrow those in its way
+     * @param known these, those that may be hit, and the creature itself. A sweep must not reach anybody else, seen or not
      */
-    public record Orders(int id, boolean strike, double speed, boolean loaded, Set<Integer> spare) {}
+    public record Orders(int id, boolean strike, double speed, boolean loaded, Set<Integer> spare, Set<Integer> known) {}
 
     private static final double ALONG = 1; // degrees a direction may be off
     private static final int LOST = 10; // ticks a creature that is out of sight is still aimed at where it was
@@ -232,7 +233,7 @@ public final class Motor {
             strike = !buttons_up && at.orders.strike && canStrike(at.orders);
             if (!buttons_up && at.orders.loaded && canShoot(at.orders)) {
                 Orders one = at.orders;
-                aim = new Aim.Creature(new Orders(one.id, one.strike, one.speed, false, one.spare)); // once
+                aim = new Aim.Creature(new Orders(one.id, one.strike, one.speed, false, one.spare, one.known)); // once
                 shoot = true;
             } else if (!buttons_up && at.orders.speed > 0 && now.contains(Key.USE) && canShoot(at.orders)) {
                 wanted.remove(Key.USE); // until asked for again
@@ -320,7 +321,7 @@ public final class Motor {
         Vec3 on = Heights.hit(creature, eye, view(player), player.entityInteractionRange()).filter(point -> sight.first(orders.id, point)).orElse(null);
         if (on == null) return false;
         AABB space = creature.inflate(SWEEP, 0.5, SWEEP);
-        boolean beside = Hands.sweeps(player) && spared.boxes(orders.spare).stream().anyMatch(space::intersects);
+        boolean beside = Hands.sweeps(player) && (spared.boxes(orders.spare).stream().anyMatch(space::intersects) || sight.bystander(space, orders.known));
         // Out of a jump the blow comes late on the way down: that does half as much again, and the view need not go up and down with the jump. With one to spare beside it
         // the blow must fall in the air, where a sword has no sweep
         if (!player.onGround() && !player.isInWater() && !player.onClimbable() && (!jump.falls() || !beside && player.getY() > jump.ground() + LANDS)) return false;

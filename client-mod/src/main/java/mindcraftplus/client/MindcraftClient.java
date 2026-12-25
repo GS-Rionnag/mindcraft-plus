@@ -47,7 +47,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** Puts the parts together: who has control, what Node asks for, and what the owner sees. Runs on the game's thread. */
 public final class MindcraftClient implements ClientModInitializer {
-    private static final int PROTOCOL = 7;
+    private static final int PROTOCOL = 8;
     private static final double AIM_ROOM = 0.1; // blocks
     private static final int MAX_POSITIONS = 512;
     private static final int MAX_NAME = 24;
@@ -424,11 +424,19 @@ public final class MindcraftClient implements ClientModInitializer {
     }
 
     private static Motor.Orders orders(JsonObject request) {
-        Set<Integer> spare = new HashSet<>();
-        if (request.has("spare")) for (JsonElement id : request.getAsJsonArray("spare")) spare.add(id.getAsInt());
+        Set<Integer> spare = ids(request, "spare");
+        Set<Integer> known = ids(request, "fair");
+        known.addAll(spare);
+        known.add(request.get("entity").getAsInt());
         return new Motor.Orders(request.get("entity").getAsInt(), request.has("strike") && request.get("strike").getAsBoolean(),
             request.has("speed") ? Math.clamp(number(request, "speed"), 0, 10) : 0,
-            request.has("loaded") && request.get("loaded").getAsBoolean(), spare);
+            request.has("loaded") && request.get("loaded").getAsBoolean(), spare, known);
+    }
+
+    private static Set<Integer> ids(JsonObject request, String name) {
+        Set<Integer> ids = new HashSet<>();
+        if (request.has(name)) for (JsonElement id : request.getAsJsonArray(name)) ids.add(id.getAsInt());
+        return ids;
     }
 
     private static BlockPos position(JsonElement element) {

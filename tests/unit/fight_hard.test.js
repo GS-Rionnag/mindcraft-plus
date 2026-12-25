@@ -85,6 +85,17 @@ test('one that is spared and never leaves the enemy does not make it helpless', 
     assert.deepEqual(types(body), ['zombie']);
 });
 
+test('nobody is swept over who was never seen, and the enemy dies all the same', async () => {
+    for (const seed of [1, 2, 3, 4]) {
+        const { body, log, failed } = await among([at('zombie', 0.5, 9), at('villager', 1.2, 8, { hidden: true })], attack('zombie'), {
+            known: true, seed, on_tick: ({ mobs }) => { const friend = mobs.find(({ type }) => type === 'villager'); if (mobs[0].type === 'zombie') Object.assign(friend, { x: mobs[0].x + 0.9, z: mobs[0].z + 0.3 }); },
+        });
+        assert.equal(failed, false, log);
+        assert.deepEqual(types(body), ['zombie']);
+        assert.doesNotMatch(log, /villager/);
+    }
+});
+
 // ---- dying without need ----
 
 test('in a river it does not stay with a creeper until it blows up', async () => {

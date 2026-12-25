@@ -28,6 +28,7 @@ const SHOOT_FROM = 6; // blocks. Nearer than this a bow is too slow
 const DRAW_STATES = 80; // of a bow that finds no free way
 const SPARED_MS = 3000; // where one to spare was seen counts for so long
 const HELD_BACK = 6; // states a blow is held back for one to spare, before it jumps for it
+const NO_REASON = 15; // states a blow with a sword does not come and nobody to spare is seen. The mod does not say whether somebody is
 const BESIDE = 3; // blocks from the enemy at which one to spare can be what holds it back
 const BEHIND = 40; // states for which one that hit and was not seen is taken to be there yet
 const TURN = 14; // states to turn round to it
@@ -363,6 +364,7 @@ export class Fight {
     /** Where one to spare stays beside the enemy a sword would never be let go. A blow that falls out of a jump has no sweep. */
     _jumpsForIt(foe) {
         if (this.held_back <= HELD_BACK) return false;
+        if (this.held_back % (2 * NO_REASON) >= NO_REASON && this.held_back % NO_REASON < 3 && this.state.creature?.id === foe.id && /sword/.test(this.kit.melee.name)) return true;
         const fair = new Set(this.fair().map(({ id }) => id));
         return this.toSpare().some(entity => entity.id !== foe.id && !fair.has(entity.id) && flatDistance(entity, foe) < BESIDE);
     }
