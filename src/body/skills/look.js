@@ -69,10 +69,10 @@ function recall(memory, target, state, range) {
  * What was heard of a creature that was not found, in words: where it would be by ear. That is worked out here from the
  * rough side and distance alone. A place in the open is left out, as long as there is another: it would have been seen.
  */
-function heardText(memory, heard, state) {
+function heardText({ memory, ears }, heard, state) {
     const { blocks, places } = placesOf(heard);
     const hidden = places.filter(({ x, z }) => !(memory.get(Math.floor(x), Math.floor(state.eye), Math.floor(z)) && maySee(memory, state, { x, y: state.eye, z })));
-    const ago = Math.max(1, Math.round(heard.ago / 1000));
+    const ago = Math.max(1, ears.secondsSince(heard.at));
     const text = ` You heard one ${ago} second${ago === 1 ? '' : 's'} ago${blocks ? `, by ear about ${blocks} blocks away` : ''}, and do not see it.`;
     if (!places.length) return text;
     return `${text} That would be about ${(hidden.length ? hidden : places).map(({ x, z }) => atBlock([x, state.y, z].map(Math.floor))).join(' or ')}. Ears do not tell how high.`;
@@ -149,7 +149,7 @@ export async function find(ctx, target, range = 64, to_go = false) {
     }
     const state = await ctx.nextState();
     heard = listen(state) ?? heard;
-    const by_ear = heard ? heardText(memory, heard, state) : '';
+    const by_ear = heard ? heardText(body, heard, state) : '';
     const before = recall(memory, target, state, range);
     if (before) {
         const at = before.block ?? [before.entity.x, before.entity.y, before.entity.z].map(Math.floor);

@@ -42,7 +42,7 @@ test('it goes by the newest sound it had the time to react to, for ten seconds a
     ears.hear(cow, here);
     assert.equal(ears.last('cow', here, person), null);
     now = 1000;
-    assert.deepEqual(ears.last('cow', here, person), { side: 'left', away: 'mid', yaw: 0, x: 0, z: 0, ago: 1000 });
+    assert.deepEqual(ears.last('cow', here, person), { side: 'left', away: 'mid', yaw: 0, x: 0, z: 0, at: 0 });
     assert.equal(ears.last('pig', here, person), null);
     ears.hear({ ...cow, side: 'right' }, here);
     assert.equal(ears.last('cow', here, person).side, 'left');
@@ -209,6 +209,35 @@ test('it says what it heard and where that would be by ear, when it does not see
 
 // ---- endermen ----
 
+/** For how many ticks in a row the crosshair was so near the eyes of an enderman that it counts. It gets angry after 5. */
+function staredAt(it, trace) {
+    let longest = 0, now = 0;
+    for (const { x, eye, z, yaw, pitch } of trace) {
+        const way = [it.x - x, it.y + 2.55 - eye, it.z - z], away = Math.hypot(...way);
+        const [a, b] = [yaw * Math.PI / 180, pitch * Math.PI / 180];
+        const along = (-Math.sin(a) * Math.cos(b) * way[0] - Math.sin(b) * way[1] + Math.cos(a) * Math.cos(b) * way[2]) / away;
+        now = along > 1 - 0.025 / away ? now + 1 : 0; // as the game has it
+        longest = Math.max(longest, now);
+    }
+    return longest;
+}
+
+test('nor on the way up a hill to it', async t => {
+    for (const steep of [1, 2, 4]) {
+        // a step up every so many blocks, and the enderman at the top
+        const world = new SimWorld((x, z) => 63 + Math.min(5, Math.max(0, Math.floor((z - 2) / steep))));
+        const z = 2 + steep * 5 + 2;
+        const it = { ...creature('enderman', 0, 0), z: z + 0.5, y: 69 };
+        const body = new SimBody(world);
+        t.after(() => body.stop());
+        body.creatures = [it];
+        const { status } = await new TaskRunner(body, TASKS).run('goTo', { target: { entity_type: 'enderman' } });
+        assert.equal(status, 'done');
+        const longest = staredAt(it, body.trace);
+        assert.ok(longest <= 4, `${longest} ticks with a step every ${steep} blocks`);
+    }
+});
+
 test('an enderman is never stared at, near or far', async t => {
     const all = [];
     for (let far = 3; far <= 24; far += 3) for (const angle of [-150, -80, 10, 60, 130, 180]) for (const to_go of [true, false]) all.push([far, angle, to_go]);
@@ -217,14 +246,7 @@ test('an enderman is never stared at, near or far', async t => {
         const { result, body, trace } = await search(t, { creatures: [it], target: { entity_type: 'enderman' }, range: 64, to_go });
         assert.equal(result?.entity.id, 7);
         for (let i = 0; i < 20; i++) await body.nextState();
-        let longest = 0, now = 0;
-        for (const { x, eye, z, yaw, pitch } of [...trace, ...body.trace.slice(-20)]) {
-            const way = [it.x - x, it.y + 2.55 - eye, it.z - z], away = Math.hypot(...way);
-            const [a, b] = [yaw * Math.PI / 180, pitch * Math.PI / 180];
-            const along = (-Math.sin(a) * Math.cos(b) * way[0] - Math.sin(b) * way[1] + Math.cos(a) * Math.cos(b) * way[2]) / away;
-            now = along > 1 - 0.025 / away ? now + 1 : 0; // as the game has it
-            longest = Math.max(longest, now);
-        }
+        const longest = staredAt(it, [...trace, ...body.trace.slice(-20)]);
         assert.ok(longest <= 4, `${longest} ticks at ${far} blocks, ${angle} degrees, ${to_go ? 'to go there' : 'to look at it'}`);
     }
 });

@@ -149,8 +149,13 @@ leave and come back, because it cannot tell whether that is the same world.
 
 When it does not see what it looks for, it turns its head round in one movement, and as soon as the thing comes into view the
 head slows down and rests with it well on the screen. The crosshair goes onto it only when you ask to look at exactly that
-thing, or when it digs or clicks it. How quick its eyes and hands are is in `human_limits.json` in the main folder: the reaction time, how
-fast the head turns, how much that varies, how long it takes to speed up and to come to rest, and how far from the middle of
+thing, or when it digs or clicks it. It also hears creatures. When it looks for one that made a sound in the last ten seconds, it turns to that side first, the
+short way. It hears no more than you do: whether the sound came from the left or the right and roughly how far away, but not
+whether from ahead or behind, nor how high. It hears with the volume at 0 too, as the game's captions do. An enderman it looks
+at by the legs, so that it does not get angry.
+
+How quick its eyes and hands are is in `human_limits.json` in the main folder: the reaction time, how
+fast the head turns, how much that varies, how long it takes to speed up and to come to rest, how soon and how long it goes by a sound, and how far from the middle of
 the screen a thing may stay. Each number is explained at the
 top of that file. Change one and save: it holds from the next look on, with nothing to restart. If something in the file is
 wrong, mindcraft says what in its window and goes on with the numbers from before.

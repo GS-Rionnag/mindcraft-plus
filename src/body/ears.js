@@ -71,15 +71,18 @@ export class Ears {
      * The newest sound of a type of creature that a person here would go by, or null: one they had the time to react to,
      * have not forgotten, and did not walk away from.
      * @param {Object} person - as human_limits.json has it.
-     * @returns {{side, away, yaw, x, z, ago} | null} side is as seen along yaw from x, z. ago is in ms.
+     * @returns {{side, away, yaw, x, z, at} | null} side is as seen along yaw from x, z. secondsSince gives how long ago at is.
      */
     last(type, state, person, random = Math.random) {
         const now = this.clock();
         const reaction = person.hear_reaction_ms + (random() * 2 - 1) * person.hear_reaction_varies_ms;
         const sound = this.heard.get(type)?.findLast(({ at }) => now - at >= reaction);
         if (!sound || now - sound.at > person.hear_remember_s * 1000 || Math.hypot(sound.x - state.x, sound.z - state.z) > WALKED) return null;
-        const { at, ...rest } = sound;
-        return { ...rest, ago: now - at };
+        return sound;
+    }
+
+    secondsSince(at) {
+        return Math.round((this.clock() - at) / 1000);
     }
 }
 

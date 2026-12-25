@@ -69,8 +69,8 @@ export function driver(op, params = {}) {
 
 /** What the game is told by its surroundings when it has no window. */
 function surroundings() {
-    if (!windowless) return {};
-    // sound goes nowhere, by the sound library's own way for that
+    // sound goes nowhere, by the sound library's own way for that. The game plays it all the same, so the mod hears it
+    if (!windowless) return { ALSOFT_DRIVERS: 'null' };
     const env = { MINDCRAFT_DEV_WINDOWLESS: '1', ALSOFT_DRIVERS: 'null' };
     if (!no_display) return env;
     // the processor does what is left to draw, even if the machine has a graphics card: that may be busy with something else

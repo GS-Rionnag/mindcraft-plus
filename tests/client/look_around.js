@@ -12,9 +12,12 @@
 //   heard_wall          a cow behind a wall that made a sound: it is not found, and the report says about where it is by ear
 //   enderman_look       at night, 20 times asked to look at a living enderman: none gets angry
 //   enderman_go         and 20 times to go to one
+//   enderman_hill       and 10 times to go to one at the top of a hill, where the eyes go up on the way
 //   probe               three sounds, and what the mod tells of them. Only when named
 //   owner               the owner takes over at 20 random moments of a sweep, and lets it go on
 //   film                pictures for a film of block, chest and cow, with --film. Only when named, and only with a window
+//   film_heard          the same for creatures that made a sound: an enderman behind to the left, a cow to the right, one behind a
+//                       house, and one that is silent. The game's captions show what sounded
 //
 // The numbers go to client-mod/run/dev/look_around/, a file for each scene.
 
@@ -36,7 +39,7 @@ const option = (name, value) => args.includes(name) ? args.splice(args.indexOf(n
 const against = option('--against', null);
 const rounds = Number(option('--rounds', 1));
 const film = option('--film', null);
-const chosen = args.length ? args : ['block', 'chest', 'cow', 'exact', 'nothing', 'notice', 'heard_cow', 'heard_enderman', 'heard_wall', 'enderman_look', 'enderman_go', 'owner'];
+const chosen = args.length ? args : ['block', 'chest', 'cow', 'exact', 'nothing', 'notice', 'heard_cow', 'heard_enderman', 'heard_wall', 'enderman_look', 'enderman_go', 'enderman_hill', 'owner'];
 const results = path.join(game, 'look_around');
 
 const HOME = [0.5, -60, 0.5];
@@ -271,16 +274,14 @@ async function heard(name) {
 }
 
 /** Living endermen at night, 5 to 24 blocks away, and none may be angry afterwards. */
-async function endermen(task) {
+async function endermen(task, { times = 20, place = n => placeAt(n * 137.5, 5 + n) } = {}) {
     await server('difficulty easy');
     await server('time set midnight');
     await server('effect give @a resistance infinite 255 true'); // an angry one hits
     const angry = Object.fromEntries(WAYS.map(way => [way, []]));
-    const times = 20;
     for (let i = 0; i < times * WAYS.length; i++) {
         const way = WAYS[i % WAYS.length], n = Math.floor(i / WAYS.length);
-        const angle = n * 137.5, far = 5 + n;
-        const [x, y, z] = placeAt(angle, far);
+        const [x, y, z] = place(n);
         await home();
         forget();
         await server(`summon enderman ${x} ${y} ${z} {PersistenceRequired:1b}`);
@@ -288,7 +289,7 @@ async function endermen(task) {
         await play(`${way} ${task}`, { target: { entity_type: 'enderman' }, range: 64 });
         await sleep(500);
         const { text } = await driver('console', { command: 'data get entity @e[type=enderman,limit=1] angry_at' });
-        if (/following entity data/.test(text)) angry[way].push(`${Math.round(wrap(angle))} degrees, ${far} away`);
+        if (/following entity data/.test(text)) angry[way].push([x, y, z].map(Math.floor).join(' '));
         else if (!/no elements/i.test(text)) throw new Error(`Cannot tell whether it is angry: ${text}`);
         await server('tp @e[type=enderman] 0 -200 0');
         await server('kill @e[type=enderman]');
@@ -303,6 +304,11 @@ const SCENES = {
     heard_enderman: () => heard('enderman'),
     enderman_look: () => endermen('exact'),
     enderman_go: () => endermen('go'),
+    async enderman_hill() {
+        for (let up = 0; up < 6; up++) await server(`fill -8 ${-60 + up} ${3 + 2 * up} 8 ${-60 + up} 26 stone`);
+        await endermen('go', { times: 10, place: n => [n % 5 - 1.5, -54, 14.5 + n] });
+        await server('fill -8 -60 3 8 -55 26 air');
+    },
 
     async heard_wall() {
         const messages = [];
@@ -452,38 +458,57 @@ const SCENES = {
     },
 
     async film() {
-        const takes = [];
-        mkdirSync(film, { recursive: true });
         for (const line of ['fill -14 -60 13 -9 -57 13 oak_planks', 'fill 9 -60 -16 13 -57 -16 stone_bricks', 'place feature oak -12 -60 -6', 'place feature oak 13 -60 9', 'place feature birch 5 -60 18',
             'place feature oak -6 -60 -18', 'fill 16 -60 -4 16 -58 2 cobblestone', 'setblock 7 -60 6 hay_block', 'setblock -7 -60 7 pumpkin']) await server(line);
-        await sleep(9000); // until what stands in the chat has faded
-        for (const [name, at] of [['block', [-8, -60, -7]], ['chest', [6, -60, -9]], ['cow', [-4, -60, -11]]]) {
-            for (const way of WAYS) {
-                const { put, away, task, params } = THINGS[name];
-                await sleep(8500); // the mod tells what it told before only after 8 seconds
-                await home();
-                forget();
-                await server(put(at));
-                await sleep(600);
-                await driver('film', { name: `look-${name}-${way}-` });
-                await sleep(500);
-                const { at: head, ...row } = await play(`${way} ${task}`, params);
-                await sleep(1200);
-                await driver('film');
-                takes.push({ name, way, ...row, frames: head.length });
-                await server(away(at));
-            }
-        }
-        await sleep(3000); // the last pictures are still being written
-        writeFileSync(path.join(film, 'takes.json'), JSON.stringify(takes));
-        console.log(`      the pictures are in ${path.join(game, 'screenshots')}`);
+        await filmed([['block', [-8, -60, -7]], ['chest', [6, -60, -9]], ['cow', [-4, -60, -11]]].map(([name, at]) => ({ name, at, thing: THINGS[name] })));
+    },
+
+    async film_heard() {
+        await server('difficulty easy'); // endermen are not there in a peaceful world
+        for (const line of ['place feature oak -12 -60 9', 'place feature birch 9 -60 14', 'fill 16 -60 -4 16 -58 2 cobblestone', 'setblock 7 -60 9 hay_block',
+            'fill 5 -60 -13 11 -56 -8 oak_planks', 'fill 6 -59 -12 10 -57 -9 air', 'setblock 4 -59 -10 glass', 'setblock 8 -58 -8 glass']) await server(line);
+        await filmed([
+            { name: 'enderman', at: [5, -60, -6], thing: THINGS.enderman, sounds: 'enderman' },
+            { name: 'cow', at: [-9, -60, 0], thing: THINGS.cow, sounds: 'cow' },
+            { name: 'hidden', at: [8, -60, -15], thing: THINGS.cow, sounds: 'cow' }, // behind the house
+            { name: 'silent', at: [-9, -60, 0], thing: THINGS.cow },
+        ]);
     },
 };
+
+/** Pictures of the bot looking for each of these things, a while after it made a sound if it makes one. */
+async function filmed(scenes) {
+    const takes = [];
+    mkdirSync(film, { recursive: true });
+    await sleep(9000); // until what stands in the chat has faded
+    for (const { name, at, thing: { put, away, task, params }, sounds } of scenes) {
+        for (const way of WAYS) {
+            await sleep(8500); // the mod tells what it told before only after 8 seconds
+            await home();
+            forget();
+            await server(put(at));
+            await sleep(600);
+            await driver('film', { name: `look-${name}-${way}-` });
+            await sleep(500);
+            if (sounds) await sound(sounds, [at[0] + 0.5, at[1], at[2] + 0.5]);
+            await sleep(600);
+            const { at: head, ...row } = await play(`${way} ${task}`, params);
+            await sleep(1200);
+            await driver('film');
+            takes.push({ name, way, ...row, frames: head.length });
+            console.log(`      ${name}, ${way}: ${(row.ends / 1000).toFixed(2)} s, ${row.turned.toFixed(0)} degrees. ${row.message}`);
+            await server(away(at));
+        }
+    }
+    await sleep(3000); // the last pictures are still being written
+    writeFileSync(path.join(film, 'takes.json'), JSON.stringify(takes));
+    console.log(`      the pictures are in ${path.join(game, 'screenshots')}`);
+}
 
 async function main() {
     for (const way of WAYS) for (const [name, run] of Object.entries(way === 'now' ? await skillsIn(root) : await otherSkills())) tasks[`${way} ${name}`] = { run };
     await link.listen();
-    await startGame();
+    await startGame({ options: chosen.includes('film_heard') ? ['showSubtitles:true'] : [] });
     await newWorld();
     await until('the mod', () => link.connected && body.state, 30);
     await focus();

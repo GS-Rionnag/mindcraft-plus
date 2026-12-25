@@ -224,13 +224,20 @@ OutsideAgents ─────┘                  src/body/skills/              
   undefined for never seen, which is never treated as air. It is filled by the mod's `seen` messages alone. Each world and
   dimension has its own; the sections looked at longest ago are dropped when it is full. It emits `changed`, and `seen` for
   all that is told as it is told.
+- `ears.js` (`body.ears`) keeps what was heard of creatures: the last ten sounds of each type, with where the player stood.
+  The mod tells a name, one of five sides (`left`, `bit left`, `middle`, `bit right`, `right`, which are the same ahead and
+  behind) and `near`, `mid` or `far`. A sound is no creature that was seen, so it never goes into the memory. `find` in
+  `look.js` asks for the last one when it looks for a type of creature and knows of none, or only of one seen long ago and
+  surely further away than the sound. Then the head goes round the shorter way to that side (`wayToHeard`). The order is: on
+  the screen, known, ear, turn. A side counts for 10 seconds and 5 blocks. When nothing is found, the report says about
+  where it would be by ear, worked out from the side and the distance told.
 - `skills/look_around.js` is the one way to look around for something. `lookAround` has the mod turn the head round in one
   movement (`LookRound` there), asks a function in every state whether there is something, and a reaction time later has
   the head come to rest, which the mod does out of the speed it has, where the thing is well on the screen (`restingPlace`).
   Only `lookAt` puts the crosshair on it (`exact`); what digs or clicks aims for itself when it gets there. `glanceAt` in
   `look.js` looks in the same way to a place that is known. `Lookout` is that function for things: it collects what the mod
   tells while it is in view, and keeps asking for views, so that small things are noticed too while the head turns. It
-  begins with the side where such a thing was seen last, else with the side less seen. Within 24 blocks nothing went by
+  begins with the side where such a creature was heard, else where such a thing was seen last, else with the side less seen. Within 24 blocks nothing went by
   unnoticed in the game (`node tests/client/look_around.js notice` counts it); further off it looks a second time, slower,
   before it says that there is none. What was seen before is gone to
   without looking around. `practice/limits.js` reads the numbers of the person from `human_limits.json`, at every look.
@@ -298,7 +305,7 @@ that is all that holds it back.
 | `input/InputOut` | The only code that acts: hands key, button and mouse-move events to the game's own handlers |
 | `control/Guard` | For each physical event: let it pass, swallow it, or stop the bot. An event is physical unless `InputOut` is sending |
 | `motor/` | Per tick makes the held keys match what was asked; per frame moves the mouse along `AimCurve`, or along `LookRound` while it looks around and comes to rest from that |
-| `reader/` | `Reader`: the player's own state. `Sight`: what a ray from the eye reaches inside the field of view. `Seen`: looks along each tick, for 2 ms, and sends the blocks that are new, changed or not sent for 8 s. `Hands`: what the crosshair is on, where to aim at a block, how fast each tool breaks it |
+| `reader/` | `Reader`: the player's own state. `Sight`: what a ray from the eye reaches inside the field of view. `Seen`: looks along each tick, for 2 ms, and sends the blocks that are new, changed or not sent for 8 s. `Ears`: is told by the game when a sound begins, as the captions are, and sends what `Heard` makes of it, which is never where it was. `Hands`: what the crosshair is on, where to aim at a block, how fast each tool breaks it |
 | `screen/` | `Screens`: which open screen is the bot's own, clicks in it, and closing it without a loss. `ScreenReader`: what it shows. `CursorPath`: the way of the cursor |
 | `link/Link` | Connects, retries every 2 s, and drops a connection that is silent for 5 s |
 | `buildSrc/` | `checkInputOnly`: reads the compiled mod and allows only members listed in `input-only-allowed.txt`. `checkInputOnlyCatches` runs it on `src/violations/`, which must all be caught |
