@@ -13,7 +13,7 @@ const TAKES = 20; // states for the server to fill the slots
 const TRIES = 3;
 
 const stackText = ({ name, count, enchantments }) => `${count} ${name}${enchantments ? ` (${Object.entries(enchantments).map(([what, level]) => `${what} ${level}`).join(', ')})` : ''}`;
-const offerText = ({ costs, result, out_of_stock }, i) => `${i + 1}. ${costs.map(stackText).join(' + ')} -> ${stackText(result)}${out_of_stock ? ' (sold out for now)' : ''}`;
+const offerText = ({ costs, result, out_of_stock }, i) => `${i + 1}. ${stackText(result)} for ${costs.map(stackText).join(' and ')}${out_of_stock ? ' (sold out for now)' : ''}`;
 
 /** Opens the screen of a trader and works in it. @returns {Promise<*>} what fn gives, or undefined when the task has failed. */
 async function atTrader(ctx, target, fn) {
@@ -44,7 +44,7 @@ async function atTrader(ctx, target, fn) {
 /** Task: see what a villager offers. Params: villager. */
 export async function showVillagerTrades(ctx, { villager }) {
     await atTrader(ctx, villager, (work, name) => {
-        ctx.log(`${name} offers:\n${work.screen.offers.map(offerText).join('\n')}`);
+        ctx.log(`${name} gives:\n${work.screen.offers.map(offerText).join('\n')}`);
         return Promise.resolve();
     });
 }

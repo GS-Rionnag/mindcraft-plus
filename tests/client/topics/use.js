@@ -55,7 +55,7 @@ const trades = (index, num, right) => async () => {
 
 /** What each builds, and what it does: null when it went well, else what went wrong. */
 const SCENES = {
-    shears: [['summon sheep 2.5 -60 8.5', 'give @a stick 1', 'give @a shears 1'], uses('shears', { entity_type: 'sheep' }, async () => ((await items()).ground.white_wool ?? 0) + Number(await own('white_wool')) > 0)],
+    shears: [['summon sheep 2.5 -60 8.5 {Color:0b}', 'give @a stick 1', 'give @a shears 1'], uses('shears', { entity_type: 'sheep' }, async () => ((await items()).ground.white_wool ?? 0) + Number(await own('white_wool')) > 0)],
     'milk a cow': [['summon cow -2.5 -60 7.5', 'give @a bucket 2'], uses('bucket', { entity_type: 'cow' }, async () => await own('bucket', 'milk_bucket') === '1,1')],
     'fill a bucket': [['fill 2 -61 6 3 -61 7 water', 'give @a bucket 1'], uses('bucket', { block_type: 'water' }, async () => await own('bucket', 'water_bucket') === '0,1')],
     'bone meal': [['setblock 1 -61 5 farmland[moisture=7]', 'setblock 1 -60 5 wheat', 'give @a bone_meal 5'],
@@ -64,7 +64,7 @@ const SCENES = {
     'the bare hand on a lever': [['setblock 0 -60 6 stone', 'setblock 0 -60 5 lever[face=wall,facing=north]', 'give @a stone 5'], uses('hand', { block_type: 'lever' }, () => isBlock('0 -60 5', 'lever[powered=true]'))],
     'show trades': [[villager(OFFERS)], async () => {
         const { done, text } = await task('showVillagerTrades', { villager: { entity_id: await idOf('villager') } });
-        return done && text.includes('2. 1 emerald -> 6 bread') && text.includes('3. 2 emerald + 3 bread -> 1 cake') && /4 apple \(sold out/.test(text) ? null : flat(text);
+        return done && text.includes('2. 6 bread for 1 emerald') && text.includes('3. 1 cake for 2 emerald and 3 bread') && /4 apple for 1 emerald \(sold out/.test(text) ? null : flat(text);
     }],
     trade: [[villager(OFFERS), 'give @a stone 64', 'give @a emerald 10'], trades(2, 4, (done, text, has) => done && has.emerald === 6 && has.bread === 24 && has.stone === 64)],
     'trade for two things': [[villager(OFFERS), 'give @a bread 5', 'give @a emerald 5'], trades(3, 1, (done, text, has) => done && has.emerald === 3 && has.bread === 2 && has.cake === 1)],

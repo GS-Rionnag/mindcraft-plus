@@ -80,7 +80,7 @@ test('does not use on a player what can hurt, nor open screens it cannot use', a
 test('shows what a villager offers', async () => {
     const { done, message } = await run({ creatures: [farmer(OFFERS())] }, 'showVillagerTrades', { villager: { entity_id: 7 } });
     assert.ok(done, message);
-    assert.match(message, /1\. 20 wheat -> 1 emerald\n2\. 1 emerald -> 6 bread\n3\. 1 emerald \+ 2 bread -> 1 cake\n4\. 1 emerald -> 4 apple \(sold out/);
+    assert.match(message, /1\. 1 emerald for 20 wheat\n2\. 6 bread for 1 emerald\n3\. 1 cake for 1 emerald and 2 bread\n4\. 4 apple for 1 emerald \(sold out/);
 });
 
 test('trades as often as asked, and neither more nor less', async () => {
