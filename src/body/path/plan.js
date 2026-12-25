@@ -766,8 +766,10 @@ function movesTo(node) {
  * found: moves lead to the goal. partial: they lead to the best place to learn more, by looking at `look`; no moves means
  * looking from here. The bottom of a hole may show only from its rim, so if the look taught nothing, look again from the
  * edge of the block. Then plan again, with `previous: look`. If looking there taught nothing at all, add it to `ignore`,
- * or it is proposed for ever. none: no way, and nothing left to explore. Before believing that, empty `ignore` and plan once more if
- * anything was learned since it was filled: what cannot be seen from one place may be seen from another.
+ * or it is proposed for ever. When the way is too long for one call, the moves get as near as was found and `look` is the
+ * goal: plan again on the way, or use Planning. none: no way, and nothing left to explore. Before believing that, empty
+ * `ignore` and plan once more if anything was learned since it was filled: what cannot be seen from one place may be seen
+ * from another.
  *
  * Plan from a stand. A step, drop or jump begins in the middle of the block before, so go there first. Exploring may lead
  * down a drop that cannot be climbed again, when nothing else is left.

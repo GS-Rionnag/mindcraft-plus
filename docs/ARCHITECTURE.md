@@ -199,6 +199,10 @@ OutsideAgents ─────┘                  src/body/skills/              
 - `ClientLink` listens; the mod connects. Port and token are in `~/.mindcraft-plus/client.json`
   (`MINDCRAFT_CLIENT_FILE` overrides the path). It refuses a wrong token, any browser (an Origin header, or a Host that is not this PC), and a second mod.
 - `skills/ground.js` judges a straight walk by the blocks seen. Unseen is a problem of its own, never air.
+- `path/plan.js` plans a way over the blocks that were seen, with `planPath`, or `Planning` to spread a long one over several
+  states. It knows no body: it gets the blocks through `get(x, y, z)` and gives moves, or the point to look at when the way
+  is not known. What each move means is in the comment on `planPath`. `path/blocks.js` says what a block is for a body, by name
+  where its heights do not say enough: a new odd block goes there.
 
 ### Outside agents
 
