@@ -215,7 +215,7 @@ const SCENES = {
     },
     /** Its chest is at the back wall of a house, and after a restart it stands behind that wall or beside the house. */
     async house(round) {
-        await server('fill -4 -60 3 4 -57 9 oak_planks hollow');
+        await server('fill -4 -61 3 4 -57 9 oak_planks hollow');
         await server('fill 0 -60 3 0 -59 3 air');
         await server('setblock 2 -60 8 chest[facing=north]');
         await server('item replace block 2 -60 8 container.4 with iron_ingot 20');
