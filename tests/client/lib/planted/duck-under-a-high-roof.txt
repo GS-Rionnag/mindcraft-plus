@@ -1,0 +1,8 @@
+# Planted for the tests: it promises to be quicker and is slower. The bot has to find that out by itself.
+name: duck under a high roof
+about: Tapping sneak under a roof three blocks high is said to be much quicker.
+roof: 3 blocks above the floor
+ahead: 3.5 blocks, along the way it moves
+key: sneak
+down: 2 2 2 3
+every: 4 4 4 4 3 5

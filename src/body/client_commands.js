@@ -66,6 +66,20 @@ export function clientActions() {
             description: 'Let the bot carry on after you stopped it or played yourself.',
             perform: (agent) => agent.resume(),
         },
+        {
+            name: '!tricks',
+            operatorOnly: true,
+            description: 'Whether the bot uses tricks when it walks, such as tapping jump under a low roof. off: never. on: wherever one fits. learn: it tries plain walking and the trick in turns, and keeps the faster one for each place.',
+            params: { mode: { type: 'string', description: 'off, on or learn.' } },
+            perform: (agent, mode) => {
+                try {
+                    agent.book.set(mode);
+                    return `Tricks: ${mode}. It holds from the next walk on.`;
+                } catch (error) {
+                    return error.message;
+                }
+            },
+        },
         rebuilt(actionsList, '!goTo', {
             description: TASKS.goTo.description,
             perform: (agent, target, closeness, range) => agent.runTask('goTo', { target, closeness, range }),

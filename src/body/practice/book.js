@@ -1,0 +1,249 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { HURTS } from '../path/blocks.js';
+import { readCards } from './card.js';
+import { Notes, PLAIN, choose } from './notes.js';
+
+// The book holds the cards, and gives each walk a Trick, which may add one key to those the walker holds. It decides only
+// by what was seen, and by what the walker is doing. The walker does not know what a card says.
+
+export const MODES = ['off', 'on', 'learn'];
+
+const HALF_WIDTH = 0.3; // of the player
+const FRESH_MS = 12000; // seen longer ago than this somebody may have changed it. The mod sends what stays in view every 8 s
+const TURNING = 20; // degrees between where it moves and where it wants to go
+const RUNNING = 0.18; // blocks a tick
+const GAP = 4; // states the card may not fit in the middle of a stretch
+const SHORTEST = 6; // blocks of a stretch worth a note
+const NEAR_MOB = 2; // blocks from which it can be in the way or push
+const MOB_MS = 1500;
+const NOT_FLAT = /(^|_)(bars|pane|chain|wall|fence|gate|trapdoor|door|rod|head|skull|candle|lantern)$/;
+
+const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
+const angle = (x, z) => Math.atan2(-x, z) * 180 / Math.PI;
+const empty = (block) => block && block.top === undefined && !block.liquid && !block.climbable && !HURTS.has(block.name);
+const full = (block) => block?.bottom === 0 && block.top === 1 && block.open === undefined && !HURTS.has(block.name) && !NOT_FLAT.test(block.name);
+
+/** Whether for some blocks along a direction the floor is level, nothing is in the way and the roof is as high as a card says. */
+export function fits(card, memory, { x, y, z }, way, now = Date.now()) {
+    const feet = Math.floor(y + 0.01);
+    const seen = (cx, cy, cz) => {
+        const block = memory.get(cx, cy, cz);
+        return block && now - block.seen_at < FRESH_MS ? block : undefined;
+    };
+    for (let d = 0; d <= card.ahead; d += 0.5) {
+        const at = [x + way.x * d, z + way.z * d];
+        const columns = new Set([[0, 0], ...[-HALF_WIDTH, HALF_WIDTH].flatMap(dx => [-HALF_WIDTH, HALF_WIDTH].map(dz => [dx, dz]))]
+            .map(([dx, dz]) => `${Math.floor(at[0] + dx)},${Math.floor(at[1] + dz)}`));
+        let first = true;
+        for (const column of columns) {
+            const [cx, cz] = column.split(',').map(Number);
+            const middle = first;
+            first = false;
+            // a wall beside the way is the walker's business. It cannot be under a body that is there
+            if (!middle && full(memory.get(cx, feet, cz))) continue;
+            if (!full(seen(cx, feet - 1, cz)) || !full(seen(cx, feet + card.roof, cz))) return false;
+            for (let up = 0; up < card.roof; up++) if (!empty(seen(cx, feet + up, cz))) return false;
+        }
+    }
+    return true;
+}
+
+export class Book {
+    /**
+     * @param {Object} options
+     * @param {string} [options.mode] - off: walking is as if there were no book. on: a card is used wherever it fits.
+     *   learn: plain walking and the cards take turns on each stretch, and the fastest is kept.
+     * @param {string} [options.folder] - where the notes are kept.
+     */
+    constructor({ mode = 'off', cards = readCards(), folder = null, random = Math.random } = {}) {
+        this.cards = cards;
+        this.folder = folder;
+        this.notes = new Notes(folder);
+        this.random = random;
+        this.mode = 'off';
+        this.set(mode);
+    }
+
+    set(mode) {
+        if (!MODES.includes(mode)) throw new Error(`Tricks can be ${MODES.join(', ')}, not "${mode}".`);
+        this.mode = mode;
+    }
+
+    /** What goes with one walk, or null when the book is shut. */
+    open(ctx) {
+        return this.mode === 'off' ? null : new Trick(this, ctx);
+    }
+
+    /** What the last walk was like, for the tests and for whoever wants to know what it did. */
+    _keep(walk) {
+        this.last_walk = walk;
+        if (!this.folder) return;
+        try {
+            mkdirSync(this.folder, { recursive: true });
+            writeFileSync(path.join(this.folder, 'last_walk.json'), JSON.stringify(walk));
+        } catch (error) {
+            console.error('Could not write down the walk:', error.message);
+        }
+    }
+}
+
+class Trick {
+    constructor(book, ctx) {
+        this.book = book;
+        this.ctx = ctx;
+        this.learns = book.mode === 'learn';
+        this.path = []; // a row for each state: x, y, z, and what disturbed it
+        this.taps = [];
+        this.runs = []; // stretches it was on: {stretch, ways, way, heading, first, last}
+        this.run = null;
+        this.card = null; // the one that fits now
+        this.down = 0; // states the key stays down
+        this.since = 99; // states since it went down
+        this.gap = 0;
+        this.waited = ctx.waited;
+    }
+
+    draw(list) {
+        return list[Math.floor(this.book.random() * list.length)];
+    }
+
+    /** To be called with every new state, before the walker acts on it. */
+    see(walker) {
+        const { state, velocity, speed } = walker;
+        this.decided = false;
+        this.since++;
+        if (this.down > 0) this.down--;
+        const disturbed = this._disturbed(state, walker.memory);
+        if (disturbed === 'chat') this.down = 0;
+        this.path.push([state.x, state.y, state.z, disturbed]);
+        this.health = state.health;
+        this.on_ground = state.on_ground;
+        const way = speed > RUNNING ? { x: velocity.x / speed, z: velocity.z / speed } : null;
+        const fitting = way && !state.in_water && !this._turning(walker, way)
+            ? this.book.cards.filter(card => state.food > card.food && !card['not in'].includes(state.gamemode) && fits(card, walker.memory, state, way)) : [];
+        this._follow(walker, fitting, way);
+        const chosen = this.run && this.run.way !== PLAIN ? this.run.way : null;
+        this.card = fitting.find(card => card.name === chosen) ?? null;
+    }
+
+    /** Whether it is on its way round a corner: where it moves is then not where it is going. */
+    _turning({ moves, index, state }, way) {
+        const to = moves[index]?.to;
+        if (!to) return true;
+        const off = { x: to[0] + 0.5 - state.x, z: to[2] + 0.5 - state.z };
+        return Math.hypot(off.x, off.z) > 1 && Math.abs(wrap(angle(off.x, off.z) - angle(way.x, way.z))) > TURNING;
+    }
+
+    _disturbed(state, memory) {
+        if (this.ctx.waited !== this.waited) {
+            this.waited = this.ctx.waited;
+            return 'chat';
+        }
+        const now = Date.now();
+        const close = memory.entities.some(entity => now - entity.seen_at < MOB_MS && Math.hypot(entity.x - state.x, entity.z - state.z) < NEAR_MOB && Math.abs(entity.y - state.y) < 3 && entity.height > 0.3);
+        if (close) return 'mob';
+        return state.health < this.health ? 'hurt' : null;
+    }
+
+    // ---- which stretch it is on ----
+
+    _follow({ state }, fitting, way) {
+        const t = this.path.length - 1;
+        if (this.run) {
+            if (fitting.length) this.run.last = t;
+            const { stretch, heading } = this.run;
+            const over = stretch ? (state[heading.axis] - stretch.to) * heading.sign >= 0 : false;
+            const away = way && (heading.axis === 'x' ? way.x : way.z) * heading.sign < 0.5;
+            if (over || away || t - this.run.last > GAP) this.run = null;
+        }
+        if (this.run || !fitting.length) return;
+        const axis = Math.abs(way.x) > Math.abs(way.z) ? 'x' : 'z';
+        const heading = { axis, sign: Math.sign(way[axis]) };
+        const ways = [PLAIN, ...fitting.map(card => card.name)];
+        this.place ??= this.learns ? this.book.notes.place(state.world, state.dimension) : null;
+        const stretch = this.place && this.book.notes.find(this.place, state, heading);
+        const before = this.runs.at(-1);
+        // it fits again on the stretch it was on just now: the same try goes on
+        const same = before && before.stretch && before.stretch === stretch;
+        this.run = same ? before : { stretch, heading, first: t, way: !this.learns ? ways[1] : stretch ? choose(stretch, ways) : PLAIN };
+        this.run.last = t;
+        if (!same) this.runs.push(this.run);
+    }
+
+    // ---- the key ----
+
+    /** The keys to hold: those the walker wants, and one more while a card has it down. */
+    keys(wanted) {
+        const { card } = this;
+        if (!wanted.includes('sprint') || wanted.includes('jump')) {
+            this.down = 0;
+            if (wanted.includes('jump')) this.since = 0;
+            return wanted;
+        }
+        if (!this.decided && card && this.on_ground && this.since >= this.gap) {
+            this.gap = this.draw(card.every);
+            // it has to be up for a tick before the next, or the game takes the two for one
+            this.down = Math.min(this.draw(card.down), this.gap - 1);
+            this.since = 0;
+            this.key = card.key;
+            this.taps.push({ t: this.path.length - 1, x: this.path.at(-1)[0], y: this.path.at(-1)[1], z: this.path.at(-1)[2], down: this.down, every: this.gap });
+        }
+        this.decided = true;
+        return this.down > 0 ? [...wanted, this.key] : wanted;
+    }
+
+    // ---- what comes of it ----
+
+    /** The walk is over. @param {boolean} finished - false when it was cut off */
+    close(finished) {
+        const runs = this.runs.map(run => this._result(run, finished));
+        if (this.place && runs.some(run => run)) {
+            try {
+                this.book.notes.save(this.place);
+            } catch (error) {
+                console.error('Could not keep the notes:', error.message);
+            }
+        }
+        this.book._keep({ at: Date.now(), mode: this.book.mode, finished, taps: this.taps, runs: runs.filter(run => run), states: this.path.length });
+    }
+
+    /** Times a run over exactly the blocks of its stretch, so that all runs of it can be compared. */
+    _result(run, finished) {
+        const { heading, way } = run;
+        const { axis, sign } = heading;
+        // which way counts as forward, so that numbers go up along it
+        const along = (row) => row[axis === 'x' ? 0 : 2] * sign;
+        let { stretch } = run;
+        const [first, last] = [this.path[run.first], this.path[run.last]];
+        if (!stretch) {
+            const from = Math.ceil(along(first)), to = Math.floor(along(last));
+            if (to - from < SHORTEST) return null;
+            const place = { axis, sign, from: from * sign, to: to * sign, side: first[axis === 'x' ? 2 : 0], y: Math.floor(first[1] + 0.01) };
+            stretch = this.place ? this.book.notes.add(this.place, place) : { ...place, out: [], runs: [] };
+        }
+        // when it went through the plane at the beginning and the one at the end, between two states
+        const crossed = (plane, from) => {
+            for (let t = Math.max(from, 1); t < this.path.length; t++) {
+                const [a, b] = [along(this.path[t - 1]), along(this.path[t])];
+                if (a < plane && b >= plane) return t - 1 + (plane - a) / (b - a);
+            }
+            return null;
+        };
+        const begin = crossed(stretch.from * sign, run.first - 25);
+        const end = begin === null ? null : crossed(stretch.to * sign, Math.ceil(begin));
+        if (begin === null) return null; // it set out in the middle of it
+        const rows = this.path.slice(Math.floor(begin), end === null ? undefined : Math.ceil(end) + 1);
+        const seen = rows.map(row => row[3]).filter(what => what);
+        const mob = seen.includes('mob');
+        let disturbed = !finished && end === null ? 'it was stopped' : mob ? 'a mob was near' : seen.includes('chat') ? 'a chat or menu was open' : end === null ? 'it went another way' : undefined;
+        if (seen.includes('hurt') && !mob) {
+            disturbed ??= 'it was hurt';
+            // nobody else did that: the trick is not used here any more
+            if (way !== PLAIN && !stretch.out.includes(way)) stretch.out.push(way);
+        }
+        const result = { way, ticks: end === null ? null : Math.round((end - begin) * 100) / 100, ...disturbed && { disturbed }, at: Date.now() };
+        this.book.notes.write(stretch, result);
+        return { ...result, from: stretch.from, to: stretch.to, axis, sign, side: stretch.side, y: stretch.y };
+    }
+}

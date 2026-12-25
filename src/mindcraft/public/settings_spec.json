@@ -10,6 +10,12 @@
         "default": "mineflayer",
         "options": ["mineflayer", "client"]
     },
+    "tricks": {
+        "type": "string",
+        "description": "With body client: tricks when it walks, such as tapping jump under a low roof. on uses them wherever they fit. learn tries with and without in turns on each stretch and keeps the faster.",
+        "default": "off",
+        "options": ["off", "on", "learn"]
+    },
     "minecraft_version": {
         "type": "string",
         "description": "The version of Minecraft to use. Set to 'auto' to automatically detect the version.",

@@ -14,6 +14,8 @@ import { ClientBody } from './client_body.js';
 import { clientActions, clientQueries } from './client_commands.js';
 import { ClientLink, clientConfig } from './client_link.js';
 import { MAY_ACT, OutsideAgents } from './outside_agents.js';
+import { Book } from './practice/book.js';
+import { readCards } from './practice/card.js';
 import { TASKS } from './skills/index.js';
 import { TaskRunner } from './task_runner.js';
 
@@ -97,7 +99,9 @@ export class ClientAgent extends Agent {
         this.bot = new AgentRecord();
         const link = new ClientLink(clientConfig());
         this.body = new ClientBody(link);
-        this.runner = new TaskRunner(this.body, TASKS);
+        // tests bring cards of their own
+        this.book = new Book({ mode: settings.tricks ?? 'off', cards: readCards(process.env.MINDCRAFT_TECHNIQUES), folder: `./bots/${this.name}/practice` });
+        this.runner = new TaskRunner(this.body, TASKS, this.book);
         this.driver = { name: this.name };
         this.outside = new OutsideAgents(this.runner, target => convertTarget('this tool', 'target', ANY_TARGET, target).error,
             { stop_file: `./bots/${this.name}/outside_stop.json` });

@@ -1,0 +1,18 @@
+# A trick for walking, as a card. src/body/practice/card.js says what each line may hold.
+name: tap under a low roof
+about: Under a roof two blocks high a jump is over at once, and every jump of a sprint gives a push forward.
+
+# when: it sprints over ground it has seen, level and with nothing in the way, and has seen the roof
+roof: 2 blocks above the floor
+ahead: 3.5 blocks, along the way it moves
+food: over 6
+not in: creative
+
+# do: the ticks the key stays down, and the ticks from one press to the next. One of each is drawn every time
+key: jump
+down: 2 2 2 3
+every: 4 4 4 4 3 5
+
+stop: when any of this no longer holds, so about 3.5 blocks before a corner, a step or the end of the roof
+cost: about 4 food points in 100 blocks, where running takes 2.5
+made for: 26.1.2

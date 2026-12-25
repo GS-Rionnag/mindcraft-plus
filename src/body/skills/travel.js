@@ -9,6 +9,7 @@ import { lineOver, swimOver } from './ground.js';
 const THINK_MS = 15; // of a state, which is 50 ms. Nearly all plans take less
 // The head moves only for a reason. Any pitch in here shows the ground ahead, so one in here is kept
 const WALKING = [5, 35];
+const UNDER_ROOFS = [5, 25]; // with a book of tricks. Further down, a low roof ahead is out of the picture
 const UPHILL = [-15, 12]; // what is over the head further on has to be seen too
 const IN_VIEW = 28; // degrees up or down from the middle of the view that are surely in it
 const LOOK_FAR = 16; // blocks of a straight line judged ahead
@@ -51,6 +52,8 @@ class Traveller {
         this.blocked = new Map(); // blocks a move to failed, and how often
         this.failures = 0;
         this.held = '';
+        this.trick = ctx.book?.open(ctx) ?? null; // adds a key where a card of the book fits
+        this.walking = this.trick ? UNDER_ROOFS : WALKING;
         this.aimed = null;
         this.moves = [];
         this.index = 0;
@@ -71,8 +74,24 @@ class Traveller {
 
     hold(keys, on) {
         const text = keys.join() + (on ?? '');
+        if (this.trick) {
+            this.held = text;
+            this.wanted = [keys, on];
+            return this._withTrick();
+        }
         if (text === this.held) return;
         this.held = text;
+        this._ask(this.body.hold(keys, on));
+    }
+
+    /** What the walker holds, and what a card adds or lets go of again in this state. */
+    _withTrick() {
+        if (!this.wanted) return;
+        const [wanted, on] = this.wanted;
+        const keys = on ? wanted : this.trick.keys(wanted);
+        const text = keys.join() + (on ?? '');
+        if (text === this.pressed) return;
+        this.pressed = text;
         this._ask(this.body.hold(keys, on));
     }
 
@@ -115,6 +134,7 @@ class Traveller {
         // for longer than that, it is the memory that is wrong: a block was put there out of view
         this.standing = state.on_ground && (this.over_nothing === 0 || this.over_nothing > 2);
         this.airborne = !state.on_ground && !state.in_water && !state.climbing;
+        this.trick?.see(this);
         return state;
     }
 
@@ -143,6 +163,7 @@ class Traveller {
                 if (this.state.world !== world || this.state.dimension !== dimension) return 'you are in another world now';
                 const reason = await this._act();
                 if (reason !== undefined) return reason;
+                if (this.trick) this._withTrick(); // not every state asks for keys, and the finger has to come up in time
                 await this.next();
             }
         } finally {
@@ -161,7 +182,7 @@ class Traveller {
         const { unseen, at } = lineOver(this.world, this.state, ahead);
         if (!unseen) return;
         // no further down than it takes, and the walk goes on from there
-        const pitch = clamp(this.glimpse({ x: at[0] + 0.5, y: Math.min(at[1], this.state.y), z: at[2] + 0.5 }), ...WALKING);
+        const pitch = clamp(this.glimpse({ x: at[0] + 0.5, y: Math.min(at[1], this.state.y), z: at[2] + 0.5 }), ...this.walking);
         this.aim(yawTo(this.state, goal), pitch);
         for (let i = 0, after = 0; i < 45 && after < 3 && lineOver(this.world, this.state, ahead).unseen; i++) if ((await this.next()).aimed) after++;
     }
@@ -592,7 +613,7 @@ class Traveller {
             const flat = flatDistance(look, state);
             if (flat < 12 && Math.abs(wrap(yawTo(state, look) - yaw)) < 40 && !this.memory.get(...blockOf(look))) return clamp(this.glimpse(look), -20, 50);
         }
-        const [low, high] = line?.rises[0] < 4 ? UPHILL : WALKING;
+        const [low, high] = line?.rises[0] < 4 ? UPHILL : this.walking;
         // a way to something high up, such as a ladder, shows only with the head up
         const goal = this.planned_goal;
         const up = goal.y - state.y > 2 && flatDistance(goal, state) < 20 ? Math.atan2(goal.y - state.eye, flatDistance(goal, state)) * 180 / Math.PI : -90;
@@ -816,7 +837,13 @@ class Traveller {
  */
 export async function travel(ctx, goal) {
     const traveller = new Traveller(ctx, goal);
-    const reason = await traveller.run();
-    await ctx.body.hold([]);
-    return reason;
+    let finished = false;
+    try {
+        const reason = await traveller.run();
+        finished = true;
+        await ctx.body.hold([]);
+        return reason;
+    } finally {
+        traveller.trick?.close(finished);
+    }
 }

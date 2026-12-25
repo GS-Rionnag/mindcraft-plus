@@ -19,11 +19,13 @@ export class TaskRunner extends EventEmitter {
     /**
      * @param {ClientBody} body
      * @param {Object<string, {run: function(TaskContext, Object): Promise}>} tasks - by name.
+     * @param {Book} [book] - the tricks a skill may use.
      */
-    constructor(body, tasks) {
+    constructor(body, tasks, book = null) {
         super();
         this.body = body;
         this.tasks = tasks;
+        this.book = book;
         this.driver = null; // who has the body
         this.current = null; // {name, params, driver, interrupted, failed, log, done}
         this.unfinished = null; // the task the owner stopped, as {name, params, driver}
@@ -63,7 +65,7 @@ export class TaskRunner extends EventEmitter {
         let status = 'done';
         try {
             await this.body.takeControl(driver?.name);
-            await task.run(new TaskContext(this.body, run), params);
+            await task.run(new TaskContext(this.body, run, this.book), params);
             if (run.failed) status = 'failed';
         } catch (error) {
             status = 'failed';
@@ -120,9 +122,11 @@ export class TaskRunner extends EventEmitter {
 
 /** What a skill gets: the body, a way to report, and waits that end the skill when it is interrupted. */
 class TaskContext {
-    constructor(body, run) {
+    constructor(body, run, book) {
         this.body = body;
         this.run = run;
+        this.book = book;
+        this.waited = 0; // states in which chat or a menu was open
     }
 
     /** Tells the driver something, in words meant for a model. */
@@ -148,6 +152,7 @@ class TaskContext {
             const state = await this.body.nextState();
             this.check();
             if (!state.waiting_for) return state;
+            this.waited++;
             // chat closes when the owner is done with it, but nobody may be there to close a menu the server opened
             if (state.waiting_for !== 'chat' && Date.now() - began > MENU_MS)
                 throw new Error('A menu is open in the game, and you cannot use menus yet. The owner has to close it.');
