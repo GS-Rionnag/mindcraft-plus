@@ -244,8 +244,12 @@ OutsideAgents ─────┘                  src/body/skills/              
 - A plan begins at the middle of a block, and the player may hang half over its edge, or have moved on while it thought. With
   a drop or lava under its middle it first sneaks to the block that holds it (`_homeFirst`). When it did not see what holds
   it (`guess`), it only sneaks until it did. What a block over a drop hides is looked at from the edge, on the way there.
-- Close to the next block of a way, `travel` looks to where the way goes on and gets there with the keys, or its view would
-  swing at every block.
+- `travel` runs in one direction and not from block to block (`skills/heading.js`). It keeps the direction it looks in while
+  that leads on over seen ground and is hardly a detour, and steps aside for a tree with A or D. Otherwise it turns once, to
+  the direction that is good for longest. From place to place it goes only where that matters: beside a drop, before a
+  jump or a ladder, at the end. There too the feet find the way when a step to the side is safe. In the planner, setting off
+  away from where it runs costs something, so that a new plan does not turn the head.
+- `tests/client/lib/heading.js` measures how steady the view of a walk is. `tests/client/terrain.js` prints it.
 - Onto a ladder from above it sneaks to the edge, taps forward once from a standstill, brakes, and goes on once it hangs
   there still.
 - `skills/ground.js` judges a straight walk by the blocks seen. Unseen is a problem of its own, never air.
