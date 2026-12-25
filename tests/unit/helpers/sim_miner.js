@@ -43,15 +43,19 @@ export class SimMiner extends SimBody {
         this._items();
     }
 
-    /** Sand and gravel over a place that was dug come down, a block in 7 ticks, and hurt whoever has them in the head. */
+    /** Sand and gravel over a place that was dug come down a block, 9 ticks after what they lay on is gone, and hurt whoever has them in the head. */
     _fall() {
-        if (this.trace.length % 7) return;
-        for (const [x, y, z] of this.falling.splice(0)) {
+        for (const [x, y, z, when = this.trace.length + 9] of this.falling.splice(0)) {
+            if (when > this.trace.length) {
+                this.falling.push([x, y, z, when]);
+                continue;
+            }
             const { name } = this.world.kind(x, y, z).seen;
             if (!/^(sand|gravel)$/.test(name) || this.world.kind(x, y - 1, z).boxes.length) continue;
             this.world.set(x, y, z, 'air');
             this.world.set(x, y - 1, z, name);
-            this.falling.push([x, y - 1, z], [x, y + 1, z]);
+            // what hangs beside it is told, too
+            this.falling.push([x, y - 1, z], ...FACES.map(([dx, dy, dz]) => [x + dx, y + dy, z + dz]));
         }
         const { x, y, z } = this.player.pos;
         if (/^(sand|gravel)$/.test(this.world.kind(Math.floor(x), Math.floor(y + 1.62), Math.floor(z)).seen.name)) this.buried++;
@@ -76,7 +80,7 @@ export class SimMiner extends SimBody {
             hold.under = null;
             return false;
         }
-        Object.assign(hold, { under: block.join(), crack: after });
+        Object.assign(hold, { under: block.join(), crack: after < 1 || speed < 1 ? after : 0 });
         return true;
     }
 
@@ -113,7 +117,7 @@ export class SimMiner extends SimBody {
         this.broke_at = this.trace.length;
         this.broken.push([...block, name].join());
         this.world.set(...block, 'air');
-        this.falling.push([block[0], block[1] + 1, block[2]]);
+        this.falling.push(...FACES.map(face => face.map((v, i) => v + block[i])));
         if (/_leaves$/.test(name)) return;
         const [x, y, z] = block;
         const off = () => 0.5 + (this.random() - 0.5) * 0.5;

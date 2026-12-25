@@ -118,6 +118,7 @@ async function tooledUp(ctx, at, any_tool) {
  * @param {{yaw, pitch}} [options.view] - that has the crosshair on it. Without one it goes to a part of it that is seen.
  * @param {function(Object): Object | null} [options.next] - the view for the block after it. The crosshair goes there as far as
  *   it can stay on this one.
+ * @returns {Promise<boolean>} false for sand and the like that fell out of its place before it broke.
  */
 async function digOne(ctx, { at, name }, { cleared = 0, any_tool = false, view = null, next = null } = {}) {
     const { body } = ctx;
@@ -157,6 +158,7 @@ async function digOne(ctx, { at, name }, { cleared = 0, any_tool = false, view =
     let on = 0;
     let off = 0;
     let aims = 0;
+    const broke = () => !FALLS.test(name) || on >= Math.floor(ticks / 2);
     for (let left = ticks * 1.5 + 60; left > 0; left--) {
         state = await ctx.nextState();
         if (sameBlock(state.target?.block, at)) {
@@ -170,13 +172,13 @@ async function digOne(ctx, { at, name }, { cleared = 0, any_tool = false, view =
         }
         if (!on && !state.aimed && ++turning < 40) continue;
         const now = await blockAt(ctx, at);
-        if (now && now.name !== name) return;
+        if (now && now.name !== name) return broke();
         if (++off < 2) continue;
         off = 0;
         part = await body.partOf(at);
         ctx.check();
         // where a block was can be hidden, as in the leaves of a tree. No part of it is left where one was just now
-        if (!now && part.x === undefined && state.target?.entity === undefined) return;
+        if (!now && part.x === undefined && state.target?.entity === undefined) return broke();
         // something walked in between, or the view is a little off. A leaf that is still there after another try goes
         const { block, name: other } = state.target ?? {};
         if (aims && block && SOFT.test(other) && cleared < MAX_CLEARED) {
@@ -196,10 +198,11 @@ async function digOne(ctx, { at, name }, { cleared = 0, any_tool = false, view =
  * @param {function(Object): Promise<Array<{at, name}>>} ask - which are still to go, by what is seen now. It gets the player's
  *   state, and is asked again after each block, for one that was hidden may not be safe to dig.
  * @param {function({at, name}): void} [options.broke] - told of each.
+ * @param {function({at, name}): void} [options.fell] - told of sand and the like that fell out of its place instead.
  * @param {boolean} [options.any_tool] - the blocks only have to go, and may give nothing.
  * @param {boolean} [options.hold_on] - leaves the button down at the end, for who digs on in a moment. That one lets go.
  */
-export async function digAll(ctx, ask, { broke = () => {}, any_tool = false, hold_on = false } = {}) {
+export async function digAll(ctx, ask, { broke = () => {}, fell = () => {}, any_tool = false, hold_on = false } = {}) {
     const { body } = ctx;
     const gone = new Set();
     let done = false;
@@ -217,14 +220,16 @@ export async function digAll(ctx, ask, { broke = () => {}, any_tool = false, hol
             const others = blocks.filter(other => other !== block);
             const empty = new Set([...gone, key(block.at)]);
             const next = (now) => others.length ? bestView(now, others, body.memory, empty) : null;
+            let dug;
             try {
-                await digOne(ctx, block, { any_tool, view, next });
+                dug = await digOne(ctx, block, { any_tool, view, next });
             } catch (error) {
                 if (error instanceof CannotDig) error.block = block;
                 throw error;
             }
             gone.add(key(block.at));
-            broke(block);
+            if (dug) broke(block);
+            else fell(block);
         }
     } finally {
         if (!(done && hold_on) && body.has_control) await body.hold([]);
@@ -457,12 +462,28 @@ class Collecting {
         const [x, y, z] = last.at;
         const hidden = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]].map(([dx, dy, dz]) => [x + dx, y + dy, z + dz]).find(at => !ctx.body.memory.get(...at));
         const { height, unseen } = this.landing({ x, y, z });
-        if (!hidden || unseen) return;
-        await this.goFor({ x: x + 0.5, y: height, z: z + 0.5 }, 1, Infinity);
+        if (!hidden) return;
+        // the hole of one in a wall is no place to stand, and the floor of one dug from afar may not have been seen: from beside it then
+        const state = await ctx.nextState();
+        const level = unseen ? null : this.fromBeside(x, height, z, state);
+        const beside = unseen ? this.besides([x, y, z], state) : null;
+        if (unseen && !beside) return;
+        await this.goFor(beside ?? { x: x + 0.5, y: level ?? height, z: z + 0.5 }, level === null ? 1 : BESIDE, Infinity);
         this.recallNear(await ctx.nextState());
         if (ctx.body.memory.get(...hidden)) return;
         await aim(ctx, wholeOf(hidden));
         this.recallNear(await ctx.nextState());
+    }
+
+    /** The nearest place to stand in front of a hole, by what is known, or null. */
+    besides([x, y, z], state) {
+        const { memory } = this.ctx.body;
+        return [[1, 0], [-1, 0], [0, 1], [0, -1]].flatMap(([dx, dz]) => {
+            const next = memory.get(x + dx, y, z + dz);
+            if (!next || next.top !== undefined || next.liquid) return [];
+            const { height, unseen } = this.landing({ x: x + dx, y, z: z + dz });
+            return unseen || Math.abs(height - state.y) > 1.1 ? [] : [{ x: x + dx + 0.5, y: height, z: z + dz + 0.5 }];
+        }).sort((a, b) => flatDistance(a, state) - flatDistance(b, state))[0] ?? null;
     }
 
     async view() {
@@ -537,13 +558,17 @@ class Collecting {
             this.broken++;
             first = null;
         };
+        const fell = (block) => {
+            this.forget(block.at);
+            first = null;
+        };
         await digAll(ctx, async (state_now) => {
             if (first) return [first, ...this.within(state_now).filter(other => !sameBlock(other.at, at)).slice(0, this.room - 1)];
             // what it uncovered is seen a tick later
             this.recallNear(await ctx.nextState());
             if (!this.room) await this.settleOpen();
             return this.within(ctx.body.state).slice(0, this.room);
-        }, { broke });
+        }, { broke, fell });
     }
 
     /** How many more to break before their drops are fetched. */
