@@ -190,11 +190,12 @@ export class Lookout {
      */
     async around({ last, ...how }) {
         const way = wayRound(this.memory, await this.ctx.nextState(), last, Math.random);
-        const found = await this._round({ ...how, way });
-        return found.length || this.range <= SURE ? found : await this._round({ ...how, way, again: true });
+        const twice = this.range > SURE;
+        const found = await this._round({ ...how, way, last_round: !twice });
+        return found.length || !twice ? found : await this._round({ ...how, way, again: true });
     }
 
-    async _round({ best = ([first]) => first ?? null, ...how }) {
+    async _round({ best = ([first]) => first ?? null, last_round = true, ...how }) {
         let nearest = [];
         const notice = (state) => {
             nearest = this.nearest(state);
@@ -204,7 +205,7 @@ export class Lookout {
         const views = (async () => {
             await this.viewing;
             while (round && this.open) {
-                await this._view();
+                await (this.viewing = this._view());
                 await new Promise(resolve => { setImmediate(resolve); }); // the head and the owner come before the next look
             }
         })();
@@ -216,7 +217,8 @@ export class Lookout {
             await this._view();
         };
         try {
-            return await lookAround(this.ctx, { ...how, notice, look_well }) ? nearest : [];
+            // a second round goes on at once, and shows all of this again
+            return await lookAround(this.ctx, { ...how, notice, look_well: last_round ? look_well : undefined }) ? nearest : [];
         } finally {
             round = false;
         }
