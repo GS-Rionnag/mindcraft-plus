@@ -322,14 +322,17 @@ export class Wall {
     }
 
     /** Keeps a moment of a test for the owner, and sends it if asked to. */
-    async say({ key, at, text = null, send = true, id = null }) {
-        let entry;
-        if (id) {
-            entry = this.feedback.entries.find(kept => kept.id === id);
-        } else {
-            const known = this.runs.get(key);
-            if (!known) throw new Error('This test is not known any more.');
-            const when = Number(at) || Date.now();
+    async say({ key, at, text = null, send = true, id = null, about = null }) {
+        let entry = id ? this.feedback.entries.find(kept => kept.id === id) : null;
+        // more words to one that is on its way already are a new one
+        const anew = !entry || !this.feedback.isUnsent(id) && !!text?.trim() && text.trim() !== entry.text;
+        const known = this.runs.get(key);
+        const when = Number(at) || Date.now();
+        if (anew && !known) {
+            // the test is gone from the list, and what was written to it is not
+            if (!text?.trim()) throw new Error('This test is not known any more.');
+            entry = this.feedback.keep({ at: when, text: String(text), test: { about: String(about ?? 'A test that is gone from the page').slice(0, 400), part: null, whose: null, session: null, why: null, machine: null, command: '' } });
+        } else if (anew) {
             const { view, run, now } = known;
             const moment = this.history.at(key, when);
             const { port, token, ...told } = run;
@@ -342,7 +345,7 @@ export class Wall {
         if (!entry) throw new Error('This moment is not known any more.');
         this._tellFeedback();
         if (send) {
-            const sending = this.feedback.send(entry.id, id ? text : null);
+            const sending = this.feedback.send(entry.id, anew ? null : text);
             this._tellFeedback();
             await sending;
             this._tellFeedback();
@@ -357,29 +360,30 @@ export class Wall {
         const film = this.films.get(id);
         if (!film) return null;
         this._mail().catch(() => {});
-        const { file: _, ...known } = film;
-        const letters = this.feedback.entries.filter(entry => entry.film?.id === id).map(({ id: letter, state, problem, answers, at }) => ({ id: letter, state, problem, answers, at }));
-        return { ...known, notes: this.films.notes(id), letters };
+        const { file: _, was_at: __, ...known } = film;
+        const notes = this.films.notes(id);
+        const letters = this.feedback.entries.filter(entry => entry.film?.id === id && (!this.feedback.isUnsent(entry.id) || notes.some(note => note.letter === entry.id))).map(({ id: letter, state, problem, answers, at }) => ({ id: letter, state, problem, answers, at }));
+        return { ...known, notes, letters };
     }
 
     /** What a page does with the notes of a film. */
-    async noteFilm(id, what, { note, pictures, letter }) {
+    async noteFilm(id, what, { note, pictures }) {
         const film = this.films.get(id);
         if (!film) throw new Error('This film is not there any more.');
         if (what === 'keep') return { note: this.films.keep(film, note, pictures) };
         if (what === 'drop') return this.films.drop(id, note.id) ?? {};
         if (what === 'put-back') return this.films.putBack(id) ?? {};
         if (what !== 'send') throw new Error('Not known');
-        if (!letter) {
-            const notes = this.films.notes(id).filter(entry => !entry.letter);
-            if (!notes.length) throw new Error('There is no new note to send.');
-            const files = this.films.pictures(id, notes);
-            const told = notes.map(({ from, to, from_s, to_s, text, lines }, i) => ({ from, to, from_s, to_s, text, lines, pictures: files.map(({ name }) => name).filter(name => name.startsWith(`note-${i + 1}-`)) }));
-            const text = notes.length === 1 ? notes[0].text : `${notes.length} notes to a film: ${notes.map(entry => entry.text).filter(words => words).join(' / ')}`;
-            const entry = this.feedback.keep({ at: Date.now(), text, test: { about: `Film: ${film.name}`, part: null }, film: { id, name: film.name, file: film.file, frames: film.times.length, notes: told }, files });
-            this.films.sent(id, notes.map(kept => kept.id), entry.id);
-            letter = entry.id;
-        }
+        // a letter that did not go out is written anew, since its notes may be changed or deleted by now
+        const notes = this.films.notes(id).filter(entry => !entry.letter || this.feedback.isUnsent(entry.letter));
+        if (!notes.length) throw new Error('There is no new note to send.');
+        const files = this.films.pictures(id, notes);
+        const told = notes.map(({ from, to, from_s, to_s, text, lines }, i) => ({ from, to, from_s, to_s, text, lines, pictures: files.map(({ name }) => name).filter(name => name.startsWith(`note-${i + 1}-`)) }));
+        const text = notes.length === 1 ? notes[0].text : `${notes.length} notes to a film: ${notes.map(entry => entry.text).filter(words => words).join(' / ')}`;
+        const { id: letter } = this.feedback.keep({ at: Date.now(), text, test: { about: `Film: ${film.name}`, part: null }, files,
+            film: { id, name: film.name, file: this.films.lastingFile(film), was_at: film.was_at ?? film.file, gone: !!film.gone, frames: film.times.length, notes: told } });
+        this.films.sent(id, notes.map(kept => kept.id), letter);
+        for (const { id: old, film: its } of [...this.feedback.entries]) if (old !== letter && its?.id === id && this.feedback.isUnsent(old)) this.feedback.replace(old, letter);
         const sending = this.feedback.send(letter);
         this._tellFeedback();
         const sent = await sending;
@@ -430,7 +434,7 @@ export function serve(wall, port) {
         if (what === 'films') {
             if (!one) return json(wall.films.list());
             const film = two === 'video' ? wall.films.get(one) : wall.film(one);
-            if (film) return two === 'video' ? sendFilm(req, res, film, HEADERS) : json(film);
+            if (film && !(two === 'video' && film.gone)) return two === 'video' ? sendFilm(req, res, film, HEADERS) : json(film);
         }
         if (what === 'moment') return jpeg(wall.history.at(`${one}/${two}`, Number(three))?.body);
         if (what === 'kept' && wall.feedback.entries.some(({ id, picture }) => id === one && picture)) return jpeg(readFileSync(path.join(wall.feedback.dir, one, 'picture.jpg')));

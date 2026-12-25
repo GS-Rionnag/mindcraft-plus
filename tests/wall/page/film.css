@@ -29,15 +29,15 @@ aside #note label { margin-top: 4px; }
 #stretch { font-size: .92rem; min-height: 1.4em; }
 #state { flex: 1; font-size: .88rem; color: var(--quiet); }
 .notes_head { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 34px; }
-#notes li, #letters li { border-top: 1px solid var(--edge); padding: 8px 0; font-size: .92rem; overflow-wrap: anywhere; }
+#notes li, #letters li, #begun li { border-top: 1px solid var(--edge); padding: 8px 0; font-size: .92rem; overflow-wrap: anywhere; }
 #notes li.on { box-shadow: -3px 0 0 var(--mark); padding-left: 8px; }
-#notes p { white-space: pre-wrap; }
+#notes p, #begun p { white-space: pre-wrap; }
 #notes .where { all: unset; cursor: pointer; font-weight: 600; font-size: .86rem; }
 #film #notes .where:hover { text-decoration: underline; }
 #film #notes .where { background: none; border: 0; padding: 0; }
 #notes .where:focus-visible { outline: 3px solid var(--good); }
-#notes .foot { display: flex; align-items: center; gap: 12px; color: var(--quiet); font-size: .84rem; margin-top: 2px; }
-#film #notes .foot button { background: none; border: 0; padding: 0; color: var(--quiet); text-decoration: underline; }
+#notes .foot, #begun .foot { display: flex; align-items: center; gap: 12px; color: var(--quiet); font-size: .84rem; margin-top: 2px; }
+#film #notes .foot button, #film #begun .foot button { background: none; border: 0; padding: 0; color: var(--quiet); text-decoration: underline; }
 #letters p { color: var(--quiet); font-size: .86rem; }
 #letters blockquote { margin: 4px 0 0; padding: 6px 10px; background: var(--card); border-radius: 6px; font-size: .9rem; white-space: pre-wrap; }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 5px 12px; margin-top: 8px; }

@@ -1,16 +1,22 @@
 # Takes pictures of the windows of test games, for windows.js. It only looks: it sends no input and moves no window.
 #
-# A line "id pid width" comes in: the window of the game that belongs to the test run with that process. A line "id <base64 of a
-# JPEG>" goes out, or "id -" when there is no window to see. A game belongs to a run when it is connected to a process the run
-# started, as every test game is to its test. So the game of the owner, which is connected to none, is never found.
+# A line "id pid width since" comes in: the window of the game that belongs to the test run with that process. A line "id <base64
+# of a JPEG>" goes out, or "id -" when there is no window to see.
+#
+# The owner's own game must never be shown, so all of this has to be true of a window, and what cannot be told counts as no:
+# - the process of the run is not younger than the run (since, in ms of 1970): Windows gives numbers of ended processes out again
+# - its game is connected to a process the run started, as every test game is to its test, over parents older than their children
+# - the game was started by the build of the mod, with files of fabric-loom or loom-cache on its command line. A game from a launcher never has those
+# - the window still belongs to that same process
 
-Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
+Add-Type -ReferencedAssemblies System.Drawing, System.Management -TypeDefinition @'
 using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Management;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -37,9 +43,15 @@ public static class Windows {
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
     [DllImport("iphlpapi.dll")] static extern uint GetExtendedTcpTable(IntPtr table, ref int size, bool sorted, int family, int kind, int reserved);
 
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+    [DllImport("kernel32.dll")] static extern bool GetProcessTimes(IntPtr process, out long began, out long ended, out long kernel, out long user);
+
+    class Game { public IntPtr window; public uint pid; public long began; }
+    const long YOUNGER = 3L * 10000000;
     const uint CLIENT_ONLY = 1, FULL_CONTENT = 2;
-    static readonly Dictionary<uint, IntPtr> known = new Dictionary<uint, IntPtr>();
-    static readonly Dictionary<uint, DateTime> looked = new Dictionary<uint, DateTime>();
+    // by the process of the run and when that began
+    static readonly Dictionary<string, Game> known = new Dictionary<string, Game>();
+    static readonly Dictionary<string, DateTime> looked = new Dictionary<string, DateTime>();
     static ImageCodecInfo jpeg;
     static EncoderParameters quality;
 
@@ -60,11 +72,34 @@ public static class Windows {
         return parents;
     }
 
+    /** When a process began, in the ticks of a file time. 0 when that cannot be told. */
+    static long Began(uint pid) {
+        IntPtr process = OpenProcess(0x1000, false, pid);
+        if (process == IntPtr.Zero) return 0;
+        long began, ended, kernel, user;
+        bool told = GetProcessTimes(process, out began, out ended, out kernel, out user);
+        CloseHandle(process);
+        return told ? began : 0;
+    }
+
     static bool StartedBy(uint pid, uint run, Dictionary<uint, uint> parents) {
-        for (int steps = 0; steps < 12; steps++) {
+        long child = Began(pid);
+        for (int steps = 0; steps < 12 && child != 0; steps++) {
             if (pid == run) return true;
             if (!parents.TryGetValue(pid, out pid) || pid == 0) return false;
+            long parent = Began(pid);
+            if (parent > child) return false; // the parent has ended, and this one only has its number
+            child = parent;
         }
+        return false;
+    }
+
+    static bool IsTestGame(uint pid) {
+        using (var found = new ManagementObjectSearcher("SELECT CommandLine FROM Win32_Process WHERE ProcessId=" + pid).Get())
+            foreach (ManagementObject process in found) {
+                string line = process["CommandLine"] as string;
+                return line != null && (line.IndexOf("fabric-loom", StringComparison.OrdinalIgnoreCase) >= 0 || line.IndexOf("loom-cache", StringComparison.OrdinalIgnoreCase) >= 0);
+            }
         return false;
     }
 
@@ -99,14 +134,23 @@ public static class Windows {
         return found;
     }
 
-    static IntPtr Find(uint run) {
-        IntPtr window;
-        if (known.TryGetValue(run, out window) && IsWindow(window)) return window;
+    static bool Belongs(Game game) {
+        uint pid;
+        return IsWindow(game.window) && GetWindowThreadProcessId(game.window, out pid) != 0 && pid == game.pid && Began(pid) == game.began;
+    }
+
+    static IntPtr Find(uint run, long since) {
+        long began = Began(run);
+        if (began == 0 || began > since + YOUNGER) return IntPtr.Zero;
+        string name_of_run = run + " " + began;
+        Game found;
+        if (known.TryGetValue(name_of_run, out found) && Belongs(found)) return found.window;
+        known.Remove(name_of_run);
         DateTime last;
-        if (looked.TryGetValue(run, out last) && (DateTime.UtcNow - last).TotalSeconds < 2) return IntPtr.Zero;
-        looked[run] = DateTime.UtcNow;
+        if (looked.TryGetValue(name_of_run, out last) && (DateTime.UtcNow - last).TotalSeconds < 2) return IntPtr.Zero;
+        looked[name_of_run] = DateTime.UtcNow;
         var processes = Connected(run);
-        IntPtr game = IntPtr.Zero;
+        Game game = null;
         EnumWindows((each, data) => {
             uint pid;
             GetWindowThreadProcessId(each, out pid);
@@ -114,15 +158,17 @@ public static class Windows {
             var name = new StringBuilder(64);
             GetClassName(each, name, 64);
             if (!name.ToString().StartsWith("GLFW")) return true;
-            game = each;
+            if (!IsTestGame(pid)) return true;
+            game = new Game { window = each, pid = pid, began = Began(pid) };
             return false;
         }, IntPtr.Zero);
-        known[run] = game;
-        return game;
+        if (game == null || game.began == 0) return IntPtr.Zero;
+        known[name_of_run] = game;
+        return game.window;
     }
 
-    public static string Picture(uint run, int width) {
-        IntPtr window = Find(run);
+    public static string Picture(uint run, int width, long since) {
+        IntPtr window = Find(run, DateTimeOffset.FromUnixTimeMilliseconds(since).ToFileTime());
         RECT rect;
         if (window == IntPtr.Zero || IsIconic(window) || !IsWindowVisible(window) || IsHungAppWindow(window) || !GetClientRect(window, out rect)) return "-";
         int w = rect.right, h = rect.bottom;
@@ -157,7 +203,7 @@ public static class Windows {
         for (string line = Console.In.ReadLine(); line != null; line = Console.In.ReadLine()) {
             string[] words = line.Split(' ');
             string answer = "-";
-            try { answer = Picture(uint.Parse(words[1]), int.Parse(words[2])); } catch (Exception) { }
+            try { answer = Picture(uint.Parse(words[1]), int.Parse(words[2]), long.Parse(words[3])); } catch (Exception) { }
             Console.Out.WriteLine(words[0] + " " + answer);
             Console.Out.Flush();
         }

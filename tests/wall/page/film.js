@@ -1,13 +1,12 @@
 // A film of the bot, frame by frame: the owner marks stretches, draws on the picture and writes what a person would do.
 // A frame is known by its number. The server read from the file when each one shows.
 
-import { $, dayOf, make, put } from '/make.js';
+import { $, LOST, allBegun, begun, dayOf, make, put, setBegun } from '/make.js';
 
 const video = $('video');
 const film = { id: null, times: [], notes: [], letters: [] };
 let frame = 0; // the one on the screen, or on its way there
 let note = null; // the one being written: {id, from, to, text, lines, pictures}
-let draft = null; // a new note that was begun, while an older one is open
 let repeats = false;
 let draws = false;
 let dropped = null; // the note that was deleted last, to put it back
@@ -22,7 +21,7 @@ const within = (value, low, high) => Math.min(high, Math.max(low, value));
 // begun: the frame that was on the screen at the first word, which a note without a stretch belongs to
 const empty = () => ({ id: null, from: null, to: null, begun: null, text: '', lines: [], pictures: {} });
 const capital = (text) => text ? text[0].toUpperCase() + text.slice(1) : '';
-const failed = (error) => put($('state'), error instanceof TypeError ? 'The page cannot reach its server. Nothing is lost: try again in a moment.' : error.message);
+const failed = (error) => put($('state'), error instanceof TypeError ? LOST : error.message);
 
 async function ask(where, what) {
     const answer = await fetch(where, what && { method: 'POST', body: JSON.stringify(what) });
@@ -115,12 +114,16 @@ function faster(by) {
 
 const marked = () => note !== null && note.from !== null;
 
+// the new note of a film has a place in the browser's storage, and each older one that is being changed
+const placeOf = (id) => `note-${film.id}${id ? `-${id}` : ''}`;
+const same = (a, b) => a.text === b.text && a.from === b.from && a.to === b.to && JSON.stringify(a.lines) === JSON.stringify(b.lines);
+
+/** Every word is stored as it is written, so that no click, key or closed page costs one. */
 function remember() {
-    try {
-        const { pictures: _, ...words } = note;
-        if (marked() || note.text) localStorage.setItem(`note-${film.id}`, JSON.stringify(words));
-        else localStorage.removeItem(`note-${film.id}`);
-    } catch { /* it is only for a page that is closed by mistake */ }
+    const { pictures: _, ...words } = note;
+    const kept = note.id && film.notes.find(({ id }) => id === note.id);
+    const nothing = kept ? same(kept, note) : !marked() && !note.text;
+    setBegun(placeOf(note.id), nothing ? null : { ...words, film_id: film.id, film: film.name });
 }
 
 function mark(from, to) {
@@ -140,9 +143,9 @@ function changed() {
 }
 
 function openNote(kept) {
-    if (kept && note && !note.id && (note.text || note.lines.length)) draft = note;
-    note = kept ? { ...kept, lines: [...kept.lines], pictures: {} } : draft ?? empty();
-    if (!kept) draft = null;
+    note = { ...empty(), ...kept, lines: [...kept?.lines ?? []] };
+    const words = begun(placeOf(kept?.id));
+    if (words && (words.from === null || words.to <= last())) Object.assign(note, { text: words.text, from: words.from, to: words.to, begun: words.begun ?? null, lines: words.lines ?? [] });
     $('text').value = note.text;
     setDraws(false);
     setRepeats(repeats && marked());
@@ -157,7 +160,10 @@ function openNote(kept) {
 
 /** Takes the stretch away with what is drawn in it. What is written stays. */
 function unmark() {
-    if (note.id) return openNote(null);
+    if (note.id) {
+        setBegun(placeOf(note.id), null);
+        return openNote(null);
+    }
     Object.assign(note, { from: null, to: null, lines: [], pictures: {} });
     setRepeats(false);
     changed();
@@ -176,20 +182,41 @@ async function keep() {
     }
     // words without a stretch are about what was on the screen when they were begun
     if (!marked()) mark(note.begun ?? onScreen(), note.begun ?? onScreen());
-    $('keep').disabled = true;
+    $('keep').disabled = $('text').readOnly = true;
+    const mine = note;
+    const place_of_mine = placeOf(mine.id), film_id = film.id;
     try {
-        const { id, from, to, text, lines, pictures } = note;
-        const kept = await ask(`/films/${film.id}/keep`, { note: { id, from, to, text, lines }, pictures });
+        await makePictures();
+        const { id, from, to, text, lines, pictures } = mine;
+        const kept = await ask(`/films/${film_id}/keep`, { note: { id, from, to, text, lines }, pictures });
+        setBegun(place_of_mine, null);
+        if (film.id !== film_id) return;
         film.notes = [...film.notes.filter(other => other.id !== kept.note.id), kept.note].sort((a, b) => a.from - b.from || a.to - b.to);
-        if (!id) note = null; // it is no draft any more
+        if (note !== mine) return drawNotes(); // another one was opened meanwhile
         openNote(null);
         $('text').blur(); // the keys are the film's again
         put($('state'), 'Kept.');
     } catch (error) {
         failed(error);
     } finally {
-        $('keep').disabled = false;
+        $('keep').disabled = $('text').readOnly = false;
     }
+}
+
+/** Makes the pictures of drawings that have none: after the page was loaded again, or a line was taken back from another frame. */
+async function makePictures() {
+    const mine = note, before = frame;
+    const kept = film.notes.find(({ id }) => id === mine.id);
+    const on = (lines, at) => JSON.stringify(lines?.filter(entry => entry.frame === at));
+    for (const at of new Set(mine.lines.map(entry => entry.frame))) {
+        if (mine.pictures[at] || film.gone || on(kept?.lines, at) === on(mine.lines, at)) continue;
+        stop();
+        goTo(at);
+        for (const end = Date.now() + 5000; (video.seeking || wanted !== null) && Date.now() < end;) await new Promise(resolve => { setTimeout(resolve, 30); });
+        if (note !== mine) return;
+        keepPicture(at);
+    }
+    if (frame !== before) goTo(before);
 }
 
 async function drop(kept) {
@@ -213,11 +240,11 @@ async function putBack() {
     } catch (error) { failed(error); }
 }
 
-async function send(letter = null) {
+async function send() {
     $('send').disabled = true;
     put($('state'), 'Being sent');
     try {
-        const { state, problem } = await ask(`/films/${film.id}/send`, { letter });
+        const { state, problem } = await ask(`/films/${film.id}/send`, {});
         put($('state'), state === 'sent' ? 'Sent to mindcraft+. The answer comes below.' : `The notes are kept, but were not sent: ${problem}`);
     } catch (error) { failed(error); }
     $('send').disabled = false;
@@ -235,6 +262,7 @@ async function again() {
         put($('trouble'), '');
         drawNotes();
         draw();
+        await lookForFilms();
     } catch (error) { put($('trouble'), error instanceof TypeError ? 'The page has lost its server. Start it again with: npm run wall' : error.message); }
     answers_timer = setTimeout(again, 20000);
 }
@@ -279,6 +307,7 @@ for (const event of ['pointerup', 'pointercancel']) $('drawing').addEventListene
 function undo() {
     const gone = note.lines.pop();
     if (!gone) return;
+    delete note.pictures[gone.frame]; // the line is still in it
     keepPicture(gone.frame);
     changed();
 }
@@ -436,11 +465,13 @@ function drawNote() {
     put($('keep'), note.id ? 'Keep the change' : 'Keep note');
 }
 
-/** One whose letter is gone from the list was sent long ago. */
-const isSent = ({ letter }) => !!letter && (film.letters.find(({ id }) => id === letter)?.state ?? 'sent') === 'sent';
+/** One whose letter is gone from the list was sent long ago. One whose letter did not go out counts as new. */
+const stateOf = ({ letter }) => letter ? film.letters.find(({ id }) => id === letter)?.state ?? 'sent' : 'kept';
+const isNew = (kept) => ['kept', 'failed'].includes(stateOf(kept));
+const SENT = { sent: 'Sent', sending: 'Being sent' };
 
 function drawNotes() {
-    const fresh = film.notes.filter(({ letter }) => !letter).length;
+    const fresh = film.notes.filter(isNew).length;
     $('send').hidden = !fresh;
     put($('send'), `Send ${plural(fresh, 'new note')}`);
     $('notes').replaceChildren(...film.notes.map(kept => {
@@ -451,7 +482,7 @@ function drawNotes() {
         away.type = 'button';
         away.addEventListener('click', () => drop(kept));
         return make('li', kept.id === note?.id ? 'on' : '', where, kept.text ? make('p', '', kept.text) : null,
-            make('div', 'foot', [kept.lines.length && 'With a drawing', isSent(kept) ? 'Sent' : 'Not sent yet'].filter(part => part).join('. '), away));
+            make('div', 'foot', [kept.lines.length && 'With a drawing', SENT[stateOf(kept)] ?? 'Not sent yet', kept.id !== note?.id && begun(placeOf(kept.id)) && 'You began to change it'].filter(part => part).join('. '), away));
     }));
     if (dropped) {
         const back = make('button', '', 'Put it back');
@@ -461,16 +492,10 @@ function drawNotes() {
     }
     if (!film.notes.length && !dropped) $('notes').append(make('li', 'empty', 'No note to this film yet.'));
     $('letters_box').hidden = !film.letters.length;
-    $('letters').replaceChildren(...[...film.letters].reverse().map(({ id, state, problem, answers, at }) => {
+    $('letters').replaceChildren(...[...film.letters].reverse().map(({ state, problem, answers, at }) => {
         const when = new Date(at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
         const row = make('li', '', make('p', '', state === 'sent' ? `Sent ${when}.${answers.length ? '' : ' No answer yet.'}` : state === 'sending' ? 'Being sent' : `Not sent: ${problem ?? 'the page was closed'}`));
         for (const { text } of answers) row.append(make('blockquote', '', text));
-        if (state === 'failed' || state === 'kept') {
-            const once_more = make('button', '', 'Send again');
-            once_more.type = 'button';
-            once_more.addEventListener('click', () => send(id));
-            row.append(once_more);
-        }
         return row;
     }));
 }
@@ -588,7 +613,10 @@ $('here').addEventListener('click', () => {
     changed();
 });
 $('send').addEventListener('click', () => send());
-$('which').addEventListener('change', () => { location.hash = $('which').value; });
+$('which').addEventListener('change', () => {
+    location.hash = $('which').value;
+    $('which').blur(); // the keys are the film's
+});
 
 // ---- keyboard ----
 
@@ -596,7 +624,7 @@ const KEYS = {
     ' ': play, ArrowLeft: (event) => step(event.shiftKey ? -perSecond() : -1), ArrowRight: (event) => step(event.shiftKey ? perSecond() : 1),
     ArrowUp: () => faster(1), ArrowDown: () => faster(-1), Home: () => step(-Infinity), End: () => step(Infinity),
     i: markBegin, o: markEnd, d: () => setDraws(!draws), n: () => $('text').focus(), r: () => { if (marked()) $('again').click(); },
-    Escape: () => { if (draws) setDraws(false); else if (note.id || !note.lines.length) unmark(); }, // a drawing is not lost by a key
+    Escape: () => { if (draws) setDraws(false); else if (note.id) openNote(null); else if (!note.lines.length) unmark(); }, // a drawing is not lost by a key
 };
 const perSecond = () => Math.max(1, Math.round(film.times.length / film.end));
 
@@ -629,7 +657,7 @@ async function open(id) {
     const got = await ask(`/films/${id}`);
     clearTimeout(answers_timer);
     Object.assign(film, got);
-    dropped = draft = note = null;
+    dropped = note = null;
     near_count = Math.min(120, Math.max(20, film.times.length));
     near_from = 0;
     frame = 0;
@@ -638,42 +666,72 @@ async function open(id) {
     video.src = `/films/${id}/video`;
     setSpeed($('speed').value);
     $('film').hidden = false;
-    $('older').hidden = !film.older;
-    if (film.older) {
+    $('older').hidden = !film.older && !film.gone;
+    if (film.gone) {
+        put($('older'), 'This film is gone, or was made again under the same name, so it cannot be played. Your notes to it are here, and can still be sent.');
+    } else if (film.older) {
         const { newer } = film.older;
         const link = newer && make('a', '', capital(newer.name));
         if (link) link.href = `#${newer.id}`;
         $('older').replaceChildren(...newer ? ['This shows an older version. The newer one is ', link, '.'] : ['This shows an older version.']);
     }
-    let began = null;
-    try { began = JSON.parse(localStorage.getItem(`note-${id}`)); } catch { /* none */ }
-    openNote(null);
-    if (began && (began.from === null || began.to <= last())) {
-        note = { ...empty(), ...began, id: film.notes.some(kept => kept.id === began.id) ? began.id : null };
-        $('text').value = note.text;
-        if (marked()) goTo(note.from);
-        changed();
+    // an earlier version of the page kept a changed note in the place of the new one
+    const old = begun(placeOf(null));
+    if (old?.id) {
+        setBegun(placeOf(null), film.notes.some(kept => kept.id === old.id) ? null : { ...old, id: null });
+        if (film.notes.some(kept => kept.id === old.id)) setBegun(placeOf(old.id), old);
     }
+    openNote(null);
+    if (marked()) goTo(note.from);
     $('which').value = id;
     document.title = `${film.name[0].toUpperCase()}${film.name.slice(1)}, a film of the bot`;
     layOut();
     drawNotes();
     answers_timer = setTimeout(again, 20000);
 }
-video.addEventListener('error', () => put($('trouble'), 'The browser cannot play this film.'));
+video.addEventListener('error', () => { if (!film.gone) put($('trouble'), 'The browser cannot play this film.'); });
 video.addEventListener('loadeddata', () => goTo(frame));
 
+/** Words to films that are gone from the list, which no other place shows. */
+function drawBegun(films) {
+    const rows = allBegun('note-').filter(([, { text, film_id }]) => text && film_id && !films.some(({ id }) => id === film_id));
+    $('begun_box').hidden = !rows.length;
+    $('begun').replaceChildren(...rows.map(([key, { text, film: name }]) => {
+        const away = make('button', '', 'Delete');
+        away.type = 'button';
+        away.addEventListener('click', () => {
+            setBegun(key, null);
+            drawBegun(films);
+        });
+        return make('li', '', make('p', '', text), make('div', 'foot', `To "${name}", a film that is gone. Not kept yet.`, away));
+    }));
+}
+
+let listed = '';
+/** Puts the films in the list, unless they are there already. */
+async function lookForFilms() {
+    const films = await ask('/films');
+    drawBegun(films);
+    const text = JSON.stringify(films);
+    if (text === listed || document.activeElement === $('which')) return films;
+    listed = text;
+    $('nothing').hidden = films.length > 0;
+    $('which_label').hidden = !films.length;
+    const option = ({ id, name, at, seconds, notes }) => new Option([capital(name), dayOf(at), `${clock(seconds).slice(0, -3)} long`, notes && plural(notes, 'note')].filter(text => text).join(', '), id);
+    const old = make('optgroup', '', ...films.filter(({ older }) => older).map(option));
+    old.label = 'Older versions';
+    $('which').replaceChildren(...films.filter(({ older }) => !older).map(option), ...old.children.length ? [old] : []);
+    if (film.id) $('which').value = film.id;
+    return films;
+}
+
 async function begin() {
+    clearTimeout(begin.again);
     try {
-        const films = await ask('/films');
-        $('nothing').hidden = films.length > 0;
-        $('which_label').hidden = !films.length;
-        const option = ({ id, name, at, seconds, notes }) => new Option([capital(name), dayOf(at), `${clock(seconds).slice(0, -3)} long`, notes && plural(notes, 'note')].filter(text => text).join(', '), id);
-        const old = make('optgroup', '', ...films.filter(({ older }) => older).map(option));
-        old.label = 'Older versions';
-        $('which').replaceChildren(...films.filter(({ older }) => !older).map(option), ...old.children.length ? [old] : []);
+        const films = await lookForFilms();
         const id = location.hash.slice(1);
         if (films.length) await open(films.some(entry => entry.id === id) ? id : films[0].id);
+        else begin.again = setTimeout(begin, 5000);
     } catch (error) {
         put($('trouble'), error instanceof TypeError ? 'The page has no server. Start it with: npm run wall' : error.message);
     }

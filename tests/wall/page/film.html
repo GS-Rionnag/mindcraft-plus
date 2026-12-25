@@ -48,13 +48,14 @@
                 <button id="clear" type="button" >Unmark</button>
             </div>
             <label for="text">What is wrong here, and what would a person do?</label>
-            <textarea id="text" rows="4" maxlength="4000" title="N"></textarea>
+            <textarea id="text" rows="4" maxlength="20000" title="N"></textarea>
             <div class="note_row"><button id="keep" type="submit" title="Ctrl+Enter">Keep note</button><p id="state" role="status"></p></div>
         </form>
         <section>
             <div class="notes_head"><h2>Notes</h2><button id="send" type="button"></button></div>
             <ol id="notes"></ol>
         </section>
+        <section id="begun_box" hidden><h2>Begun and not kept</h2><ol id="begun"></ol></section>
         <section id="letters_box"><h2>What came back</h2><ol id="letters"></ol></section>
         <details>
             <summary>Keys</summary>
