@@ -4,8 +4,8 @@
 //   TAGS_SCENES=all          every scene, or some of their names with commas between. "none" for only the rules
 //   TAGS_TIMES=10            each so many times
 //   TAGS_BEFORE=1            each also with the tags kept from the bot, as it was before it knew of them
-//   TAGS_FILM=folder         writes what the bot saw as pictures there, ten for each second, <scene>-<tags>-<time>/<number>.jpg. Drawing would slow the
-//                            game, so both are put where they were once more afterwards, one picture after the other
+//   TAGS_FILM=folder         writes there where both were, <scene>-<tags>-<time>.txt, and of the first time what the bot saw, ten pictures for each
+//                            second. Drawing would slow the game, so for these both are put where they were once more afterwards
 
 import { Buffer } from 'node:buffer';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -240,6 +240,7 @@ function walks(points) {
 
 async function drawAgain(folder, way) {
     mkdirSync(folder, { recursive: true });
+    await focus();
     const place = ({ x, y, z }, yaw, pitch) => [x, y, z, yaw, pitch].map(n => n.toFixed(3)).join(' ');
     for (let ms = 0, n = 0; ms <= way.at(-1).ms; ms += 100) {
         const { me, them, yaw } = way.findLast(at => at.ms <= ms) ?? way[0];
@@ -266,15 +267,17 @@ async function followed(name, tags, i) {
     await driver('motion'); // forgets what was before
     const walk = walks(scene.points(times < 2 ? 0 : i / (times - 1) - 0.5));
     const entity = Object.values(friend.bot.players).find(({ username }) => username === FRIEND).entity.id;
-    let stops = 0, still = 0, stood = null, behind = null, was = null, seen_from = relay.from_mod.length, seen_at = 0;
+    let stops = 0, still = 0, stood = null, behind = null, was = null, seen_from = relay.from_mod.length, seen_at = 0, tag_at = 0;
     const way = [];
     const began = Date.now();
     while (ended === null) {
         const me = await status();
         const now = Date.now(), them = friend.position();
-        way.push({ ms: now - began, me, them, yaw: 180 - friend.bot.entity.yaw * 180 / Math.PI });
         const gap = Math.hypot(me.x - them.x, me.y - them.y, me.z - them.z);
-        if (told(seen_from).entities.has(entity)) seen_at = now;
+        const new_there = told(seen_from);
+        if (new_there.entities.has(entity)) seen_at = now;
+        if (new_there.tags.has(entity)) tag_at = now;
+        way.push({ ms: now - began, me, them, tag: now - tag_at < 300, yaw: 180 - friend.bot.entity.yaw * 180 / Math.PI });
         seen_from = relay.from_mod.length;
         // without a step for 0.3 s, as in the simulator
         if (!was || Math.hypot(me.x - was.x, me.z - was.z) > STILL || gap <= NEAR) {
@@ -298,7 +301,12 @@ async function followed(name, tags, i) {
     for (let j = 3; j < motion.length; j += 3) if (!(motion[j + 2] & 2)) turned += Math.abs(((motion[j] - motion[j - 3] + 180) % 360 + 360) % 360 - 180);
     await app.call('stop');
     relay.tags = true;
-    if (film) await drawAgain(path.join(film, `${name.replaceAll(' ', '-')}-${tags ? 'now' : 'before'}-${i + 1}`), way);
+    if (film) {
+        const file = path.join(film, `${name.replaceAll(' ', '-')}-${tags ? 'now' : 'before'}-${i + 1}`);
+        const round = (n) => Math.round(n * 100) / 100;
+        writeFileSync(`${file}.txt`, way.map(({ ms, me, them, tag }) => [ms, me.x - X, me.y - Y, me.z - Z, me.yaw, me.pitch, them.x - X, them.y - Y, them.z - Z].map(round).join(' ') + (tag ? ' tag' : '')).join('\n'));
+        if (i === 0) await drawAgain(file, way);
+    }
     return { behind, stops, turned: Math.round(turned), ended: early };
 }
 
