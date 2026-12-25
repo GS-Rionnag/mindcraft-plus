@@ -7,13 +7,14 @@
 // node lab/movement/natural.js --second        ground of a third world, copied after the calm planner was done
 //     --styles walker,easy   only these of STYLES     --runs 10   of each walk     --only '11-1|tunnel'   walks whose name fits this
 //     --out name             keeps the rows           --exact     with fingers that are never late
-//     --variants '{"new": {"of": "easy", "settings": {"keep": 1}}}'   others to compare, made from these
+//     --variants '{"new": {"of": "easy", "settings": {"keep": 1}}}'   others to compare, made from these.
+//                            "src" of a walker is the src folder of another commit
 
 import { readdirSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { travel } from '../../src/body/skills/travel.js';
 import { SimBody } from '../../tests/unit/helpers/sim_body.js';
@@ -22,7 +23,7 @@ import { GROUND, GroundWay } from './ground_way.js';
 import { judged } from './judge.js';
 import { CALM, LIMITS } from './limits.js';
 import { HEAD, added, look, row } from './look.js';
-import { hopping } from './hop.js';
+import { HOP, hopping } from './hop.js';
 import { AIR, FULL, KEYS, Player, UNKNOWN, touched } from './physics.js';
 import { handsOf, spread } from './person.js';
 import { arrival } from './play.js';
@@ -316,16 +317,16 @@ function result(body, { goal, start }) {
     };
 }
 
-/** @param {{unsteady?: Unsteady, hop?: boolean}} [how] - hop: with a sprint-jump on clear ground, which it does not do itself (hop.js) */
-export async function walkIt(terrain, one, { unsteady = null, hop = false } = {}) {
-    const lab_body = new LabBody(terrain, one.start, unsteady), body = hop ? hopping(lab_body) : lab_body;
+/** @param {{unsteady?: Unsteady, hop?: Object}} [how] - hop: with a sprint-jump by these settings on clear ground, which it does not do itself (hop.js) */
+export async function walkIt(terrain, one, { unsteady = null, hop = null, go = travel } = {}) {
+    const lab_body = new LabBody(terrain, one.start, unsteady), body = hop ? hopping(lab_body, hop) : lab_body;
     await body.takeControl();
     let left = LONGEST;
     const { goal } = one;
     const ctx = { body, check() {}, nextState: () => left-- < 0 ? Promise.reject(new Error('too long')) : body.nextState() };
     let reason;
     try {
-        reason = await travel(ctx, () => ({ x: goal.x, y: goal.y, z: goal.z, radius: 0.6 }));
+        reason = await go(ctx, () => ({ x: goal.x, y: goal.y, z: goal.z, radius: 0.6 }));
     } catch (error) {
         reason = error.message;
     }
@@ -385,7 +386,8 @@ async function run({ course: { ground, tunnel: at, one, name }, style, variant =
     const terrain = ground ? surveyed(ground) : tunnel({ seed: at }).terrain, how = STYLES[variant.of ?? style], { settings, view } = variant;
     const { later, unsteady } = exact ? {} : handsOf('person', 'fast', seed);
     // the walker looks for its way for a time and not for a number of steps, so it goes otherwise each time
-    if (how.walker) return { course: name, style, seed, ...await walkIt(terrain, one, { unsteady, hop: how.hop }) };
+    const go = variant.src && (await import(pathToFileURL(path.resolve(variant.src, 'body/skills/travel.js')))).travel;
+    if (how.walker) return { course: name, style, seed, ...await walkIt(terrain, one, { unsteady, go, hop: how.hop && { ...HOP, ...settings } }) };
     const effort = how.settings.effort && { ...how.settings.effort, ...settings?.effort };
     const done = planIt(terrain, one, { seed, told: how.told, later, unsteady, view: { ...LIMITS, ...how.view, ...view }, settings: { ...how.settings, ...settings, effort } });
     delete done.tape;
