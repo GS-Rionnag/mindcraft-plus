@@ -11,6 +11,7 @@
 //   --games <n>                 it plays in so many test games at once: they have cores of their own there and do not wait behind simulations. The
 //                               command gets the number of the first in CLIENT_TEST_SLOT and may use the n - 1 after it too. --cores is 2 a game
 //                               and --memory 3 a game if not given
+//   --first                     go before all others: only for what others wait on
 //   --last                      let all others go first: for long series nobody waits for
 //   --memory <GB>               it needs at most, 4 if not given
 //   --minutes <n>               it is ended after so long, 120 if not given
@@ -21,6 +22,8 @@
 //
 // The workspace goes there as a git commit nobody sees: new files too, unless git ignores them, and only what the other side does not have.
 // Your index, branch and files are not touched. When this is stopped, in whatever way, the run there is stopped as well.
+// Its own exit codes: 69 the other machine cannot be reached and nothing ran, 70 something else went wrong before it ran, 255 the
+// connection was lost, and those at the top of there.mjs.
 // Where to look when something is wrong there: there.mjs.
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
@@ -38,18 +41,19 @@ const MAX_WITH_MB = 100;
 
 const usage = (problem) => {
     console.error(problem);
-    console.error('Usage: remote.mjs [--from <folder or commit>] [--cores n] [--games n] [--last] [--memory GB] [--minutes n] [--with path] [--env NAME] [--no-back] [--host name] -- <command>');
+    console.error('Usage: remote.mjs [--from <folder or commit>] [--cores n] [--games n] [--first | --last] [--memory GB] [--minutes n] [--with path] [--env NAME] [--no-back] [--host name] -- <command>');
     process.exit(2);
 };
 
 const split = process.argv.indexOf('--');
-const command = split < 0 ? [] : process.argv.slice(split + 1);
+let command = split < 0 ? [] : process.argv.slice(split + 1);
 if (!command.length) usage('There is no command after --.');
-const options = { from: null, cores: 0, memory: 0, minutes: 120, with: [], env: [], back: true, games: 0, last: false, host: process.env.MINDCRAFT_TEST_HOST ?? 'nzxt' };
+if (command.length === 1 && /\s/.test(command[0])) command = ['bash', '-c', command[0]]; // a whole line for a shell
+const options = { from: null, cores: 0, memory: 0, minutes: 120, with: [], env: [], back: true, games: 0, first: false, last: false, host: process.env.MINDCRAFT_TEST_HOST ?? 'nzxt' };
 for (let args = process.argv.slice(2, split); args.length;) {
     const name = args.shift().replace(/^--/, '');
     if (name === 'no-back') options.back = false;
-    else if (name === 'last') options.last = true;
+    else if (name === 'first' || name === 'last') options[name] = true;
     else if (!(name in options) || !args.length) usage(`Unknown option or no value: --${name}`);
     else if (Array.isArray(options[name])) options[name].push(args.shift());
     else if (typeof options[name] === 'number') options[name] = Number(args.shift());
@@ -115,6 +119,11 @@ async function patiently(connect) {
     }
 }
 
+function unreachable(why) {
+    console.error(`remote: ${options.host} cannot be reached with ssh: ${why}`);
+    process.exit(69);
+}
+
 /** Makes sure that there.mjs and the repository are there. */
 async function prepare() {
     const ssh = (command, more) => patiently(() => {
@@ -124,7 +133,8 @@ async function prepare() {
     const known = await ssh(`test -d ${HOME}/repo.git && touch ${script} 2>/dev/null && test -s ${script}`);
     if (!known.status) return;
     const put = await ssh(`mkdir -p ${HOME}/bin && cat > ${script}.$$ && mv ${script}.$$ ${script}`, { input: readFileSync(there) });
-    if (put.status) throw new Error(`${options.host} cannot be reached with ssh: ${put.stderr}`);
+    if (put.refused) unreachable(put.stderr);
+    if (put.status) throw new Error(`there.mjs could not be put on ${options.host}: ${put.stderr}`);
     const made = await ssh(`node ${script} prepare`, { input: '{}\n' });
     if (made.status) throw new Error(`the repository could not be copied there: ${made.stderr}`);
 }
@@ -163,7 +173,7 @@ env.TEST_RUN_BY ??= process.env.ORCA_AGENT_SESSION_ID ?? '';
 env.TEST_RUN_FOR ??= path.basename(root);
 
 const id = `${Date.now()}-${randomBytes(3).toString('hex')}`;
-const speech = { cores: options.cores, memory: options.memory, minutes: options.minutes, games: options.games, last: options.last };
+const speech = { cores: options.cores, memory: options.memory, minutes: options.minutes, games: options.games, first: options.first, last: options.last };
 let stop = () => process.exit(130);
 
 /** Runs it there. refused is whether there was no connection at all, so that nothing has begun. */
@@ -208,6 +218,13 @@ async function main() {
 }
 
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => stop());
+// client-slot.mjs starts this and may be killed without a word
+const parent = Number(process.env.MINDCRAFT_REMOTE_PARENT);
+if (parent) {
+    setInterval(() => {
+        try { process.kill(parent, 0); } catch (error) { if (error.code !== 'EPERM') stop(); }
+    }, 3000).unref();
+}
 main().then(() => process.stdout.write('', () => process.exit()), error => {
     console.error(`remote: ${error.message}`);
     process.exit(70);
