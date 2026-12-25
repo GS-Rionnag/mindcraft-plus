@@ -93,6 +93,7 @@ const SCENES = {
 async function build(commands) {
     await focus();
     await app.call('stop');
+    await app.call('resume', { restart_task: false });
     await server('tp @a 0.5 -60 0.5 0 0');
     for (const line of ['fill -20 -60 -20 20 -48 20 air', 'fill -20 -61 -20 20 -61 20 grass_block', 'fill -20 -63 -20 20 -62 20 dirt',
         'kill @e[type=!player]', 'clear @a', ...commands]) await server(line);
@@ -105,12 +106,18 @@ export async function run() {
     app = await connectApp();
     for (const [name, [commands, play]] of Object.entries(SCENES)) {
         if (only && !only.includes(name)) continue;
-        let good = 0;
+        let good = 0, touched = 0;
         const took = [];
         for (let i = 0; i < times; i++) {
             await build(commands);
             const from = Date.now();
             const wrong = await play().catch(error => error.message);
+            // the real mouse or keyboard was used in the window, which says nothing about the bot
+            if (wrong?.includes('owner took the controls') && !name.startsWith('the owner') && ++touched <= 5) {
+                console.log(`      ${name}, time ${i + 1}: someone touched the window, once more`);
+                i--;
+                continue;
+            }
             took.push(Math.round((Date.now() - from) / 1000));
             if (wrong === null) {
                 good++;
