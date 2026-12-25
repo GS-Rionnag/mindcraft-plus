@@ -119,7 +119,8 @@ blocks, over gaps, through water, up ladders and through wooden doors. Where it 
 What is behind something it has not seen, and it does not pretend to know. When it cannot get somewhere it says why.
 
 It turns back for air while it still has enough, and does not stay in deep water: it swims to land when some is near, and
-stays afloat otherwise. **It sinks when it gives you the controls, or when you stop it**, since it then lets go of every key.
+stays afloat otherwise. With nothing left to do there it keeps the controls so that you do not drown, and the label says
+"Keeping you afloat". Any key or mouse movement gives them to you as always, and **you sink then**, since it lets go of every key.
 Under water with no way up it says so and goes on trying to rise. It does not dig itself out.
 
 It remembers what it saw until mindcraft is closed, for each world and dimension by itself. On a server it forgets when you

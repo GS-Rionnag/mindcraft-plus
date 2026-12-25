@@ -1,6 +1,7 @@
 import { EventEmitter } from 'events';
 
 const MENU_MS = 10000;
+const AFLOAT = 'Keeping you afloat'; // which the owner sees
 const BY_OWNER = ['input', 'command', 'key']; // and not by a death, leaving the world or a lost connection
 
 class Interrupted extends Error {}
@@ -31,6 +32,7 @@ export class TaskRunner extends EventEmitter {
         this.current = null; // {name, params, driver, interrupted, failed, log, done}
         this.unfinished = null; // the task the owner stopped, as {name, params, driver}
         this.stopped = false;
+        this.floating = false; // it has the controls for nobody, to keep the player from drowning
         this.stops = 0; // how often it was stopped. A task belongs to the count it was asked for in
         body.on('control', ({ bot, reason }) => {
             if (!bot && reason !== 'released') this.stop(reason);
@@ -80,9 +82,7 @@ export class TaskRunner extends EventEmitter {
         }
         // the owner has the keys when the bot no longer has control, and the mod refuses this
         // in deep water it goes on swimming until the next task, or it would sink and drown
-        const { in_water, on_ground, air } = this.body.state ?? {};
-        const afloat = in_water && (!on_ground || air < 300) && !stopped();
-        if (this.body.has_control) await this.body.hold(afloat ? ['jump'] : []).catch(() => {});
+        if (this.body.has_control) await this.body.hold(!stopped() && this._sinks() ? ['jump'] : []).catch(() => {});
         // the mod lets go by itself when it is stopped in the game, but not when that is done elsewhere, such as on the web
         // page, or when it gave control only after the stop
         if (stopped()) await this._giveBack();
@@ -129,11 +129,43 @@ export class TaskRunner extends EventEmitter {
         return { ...await this.run(task.name, task.params, task.driver), ...task };
     }
 
-    /** Hands control to the owner when the driver has the body and nothing is running. */
+    /** Hands control to the owner when the driver has the body and nothing is running. In deep water, once that is safe. */
     async release(driver = null) {
-        if (this.current || this.driver !== driver) return;
+        if (this.current || this.driver !== driver || this.floating) return;
         this.driver = null;
+        if (this.body.has_control && this._sinks()) return this._keepAfloat();
         await this._giveBack();
+    }
+
+    /** Whether the player goes under when all keys are let go. */
+    _sinks() {
+        const { in_water, on_ground, air } = this.body.state ?? {};
+        return !!in_water && (!on_ground || air < 300);
+    }
+
+    /**
+     * The owner may be away, and would drown. So the bot keeps the controls and only holds jump, until the player stands on
+     * something, another task begins, or the owner takes the controls or stops it, which works as always.
+     */
+    async _keepAfloat() {
+        const { body } = this;
+        this.floating = true;
+        const end = () => {
+            this.floating = false;
+            body.off('state', watch);
+            body.off('control', end);
+        };
+        const watch = ({ on_ground, air }) => {
+            if (this.current || this.driver || this.stopped || !body.has_control) return end();
+            if (!on_ground || air < 300) return;
+            end();
+            this._giveBack().catch(err => console.error('Error giving control back:', err));
+        };
+        body.on('state', watch);
+        body.on('control', end);
+        const { yaw, pitch } = body.state;
+        // not towards what it looked at last, which moves as it drifts. Neither takes control when the owner has it by now
+        await Promise.all([body.aimAlong(yaw, pitch), body.hold(['jump'], undefined, AFLOAT)]).catch(() => {});
     }
 
     async _giveBack() {

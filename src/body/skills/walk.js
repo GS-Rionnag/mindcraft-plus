@@ -5,7 +5,7 @@ const REACH_BLOCK = 1.5; // from the middle of a solid block to that of any besi
 const MEMORY_MS = 3000; // seen longer ago than this it may well have moved
 const IN_WATER = {
     land: ' You were in deep water and swam to land.',
-    afloat: ' You are afloat in deep water and see no land near. You sink when the controls are given back, so go to land first.',
+    afloat: ' You are afloat in deep water and see no land near. You are kept afloat until you go on, or the owner takes the controls.',
     'no air': ' You are UNDER WATER WITHOUT AIR and will drown: dig a way up, or ask for help at once.',
 };
 

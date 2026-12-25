@@ -199,7 +199,10 @@ OutsideAgents ─────┘                  src/body/skills/              
   `_turn` and act through commands. A goal that is stopped or ended gives up its `SelfPrompter`, and the next one gets a new
   one, so that it does not wait for the model to answer for the old. `/bot resume` brings a stopped goal back, unless
   `!endGoal` or a new goal came since. `tests/unit/owner_stops.test.js` plays stops and everything else in random orders.
-- Control goes back to the owner when a turn ends with no goal set.
+- Control goes back to the owner when a turn ends with no goal set. The one exception is a player in deep water, who would
+  drown with the owner away: `TaskRunner.release` then keeps the controls for no driver, holds jump and does nothing else,
+  and the label says "Keeping you afloat". That ends when the player stands on something, another task begins, or the owner
+  touches a key or the mouse or stops the bot in any other way, which gives the controls back at once as always.
 - When no model can be made from the profile (`"model": "none"`, no API key), `ClientAgent` puts the mock model in its place,
   never asks it anything, and answers `/bot` with the reason. When a model fails while in use, a provider may leave a text
   for the owner in `problem`; `ClientAgent` shows that in place of "My brain disconnected".
