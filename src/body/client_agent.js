@@ -373,8 +373,10 @@ export class ClientAgent extends Agent {
      * players could talk it into that.
      */
     ownerNamed(player) {
-        const letters = player.replace(/[^\w]/g, '');
-        return letters.length > 0 && (this.owner_wrote ?? []).some(line => new RegExp(`(^|\\W)${letters}($|\\W)`, 'i').test(line));
+        // the whole name and as it is written: Steve is another than .Steve, and not every name has Latin letters
+        if (!/[\p{L}\p{N}]/u.test(player)) return false;
+        const name = new RegExp(`(?<![\\p{L}\\p{N}_.-])${player.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')}(?![\\p{L}\\p{N}_])`, 'iu');
+        return (this.owner_wrote ?? []).some(line => name.test(line));
     }
 
     handleMessage(source, message, max_responses = null) {

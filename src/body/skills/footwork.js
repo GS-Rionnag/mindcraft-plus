@@ -12,16 +12,58 @@ const unit = ({ x, z }) => { const length = Math.hypot(x, z); return length < 1e
 /** A direction along a yaw. */
 export const along = (yaw) => ({ x: -Math.sin(yaw * Math.PI / 180), z: Math.cos(yaw * Math.PI / 180) });
 
+const isWater = (block) => !!block?.liquid && block.top === undefined && block.name !== 'lava';
+
+/**
+ * How the world is for one who stands or floats in water: the uppermost water is as air, and what is below it bears. On land, and for one on
+ * land, water stays what it is, which is not walked into, unless it is to wade.
+ * @returns {{world: {get}, state: Object, deep: boolean}} state with y where the feet are for that. deep: there is no ground to stand on.
+ */
+export function inWater(world, state, wade = false) {
+    const seen = {
+        get(bx, by, bz) {
+            const block = world.get(bx, by, bz);
+            if (!isWater(block)) return block;
+            const over = world.get(bx, by + 1, bz);
+            return over && { name: block.name, ...isWater(over) && { bottom: 0, top: 1 } };
+        },
+    };
+    if (!state.in_water) return { world: wade ? seen : world, state, deep: false };
+    const x = Math.floor(state.x), z = Math.floor(state.z);
+    const feet = Math.floor(state.y + 0.01);
+    let top = feet;
+    while (isWater(world.get(x, top + 1, z))) top++;
+    // the head bobs, and the feet may be over the water for a moment
+    if (!isWater(world.get(x, top, z)) && isWater(world.get(x, top - 1, z))) top--;
+    if (!isWater(world.get(x, top, z))) return { world: wade ? seen : world, state, deep: false }; // only its side is wet
+    const deep = isWater(world.get(x, top - 1, z));
+    return { world: seen, state: { ...state, y: deep || state.y < top ? top : state.y }, deep };
+}
+
+/** Whether something stands in water that is one block deep. */
+export function inShallows(world, { x, y, z }) {
+    const [bx, by, bz] = [x, y + 0.01, z].map(Math.floor);
+    const below = world.get(bx, by - 1, bz);
+    return isWater(world.get(bx, by, bz)) && !!below && !isWater(below);
+}
+
+/** What a body meets on a straight line, as lineOver has it, also through water for one who is in it or is to wade. */
+export function lineTo(memory, now, to, spare, wade) {
+    const { world, state } = inWater(memory, now, wade);
+    return lineOver(world, state, to, spare);
+}
+
 /**
  * The keys for a step.
  * @param {{get}} world - what was seen.
  * @param {Object} state - the player's.
  * @param {{x, z}} wish - where to, as a direction. Its length does not matter.
  * @param {string[]} [last] - the keys held now, which are kept when another step is hardly better.
- * @returns {{keys: string[], fits: number, jump: boolean} | null} fits is 1 for exactly there, and 0 across. Null when no step leads
+ * @returns {{keys: string[], fits: number, jump: boolean} | null} jump is also to keep the head out of deep water. fits is 1 for exactly there, and 0 across. Null when no step leads
  *   even roughly there.
  */
-export function step(world, state, wish, { last = [], least = 0.3, look = LOOK } = {}) {
+export function step(memory, now, wish, { last = [], least = 0.3, look = LOOK, wade = false } = {}) {
+    const { world, state, deep } = inWater(memory, now, wade);
     const to = unit(wish);
     if (!to.x && !to.z) return null;
     let best = null;
@@ -33,7 +75,7 @@ export function step(world, state, wish, { last = [], least = 0.3, look = LOOK }
         if (best && worth <= best.worth) return;
         const line = lineOver(world, state, { x: state.x + way.x * look, z: state.z + way.z * look }, 0.05);
         if (line.problem) return;
-        best = { keys, fits, worth, jump: line.rises[0] < RISE };
+        best = { keys, fits, worth, jump: deep || line.rises[0] < RISE };
     });
     return best;
 }
@@ -43,7 +85,8 @@ export function step(world, state, wish, { last = [], least = 0.3, look = LOOK }
  * @param {{x, z}[]} from
  * @returns {{yaw, room} | null} room is how many blocks of it are known to be free.
  */
-export function wayOut(world, state, from, heading, far = 6) {
+export function wayOut(memory, now, from, heading, far = 6) {
+    const { world, state } = inWater(memory, now);
     let best = null;
     for (let i = 0; i < 16; i++) {
         const yaw = i * 22.5 - 180;

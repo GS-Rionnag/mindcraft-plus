@@ -217,7 +217,9 @@ OutsideAgents ─────┘                  src/body/skills/              
 - `skills/fight.js` is `attack`, `hitOnce`, `shoot` and `attackPlayer`. `Fight` decides in every state whom to face and where to step: in when
   the weapon is ready, out while it is not, away from a creeper that is lit. The mod does what a tick late would miss: it follows the
   creature with the view, clicks when that hits, and lets an arrow go. `skills/evade.js` has `flee`, `keepAway` and `raiseShield`.
-  `blowAt` in `foes.js` gives the orders for one blow, and can be used beside a walk.
+  `blowAt` in `foes.js` gives the orders for one blow, and can be used beside a walk. The mod keeps an order to hit until it gets another, so
+  whoever gives one ends with `Stance.rest`. Letting go of `use` with a drawn bow shoots, so take another slot first (`Fight.putBowAway`).
+  `foes.js` tells `isThreat`, who may be hit back, from `attacks`, who is told of and got away from: also a player, a wolf or a golem.
   `skills/foes.js` says who is a threat, who is spared and what the best weapon is; `skills/footwork.js` which keys lead somewhere while the
   eyes are on something else, over ground that was seen. A player is attacked only through `attackPlayer`, and the brain gets to that only
   with a name the owner wrote (`ClientAgent.ownerNamed`), since what other players write reaches the brain too.
@@ -277,8 +279,8 @@ that is all that holds it back.
 | `MindcraftClient` | Who has control, requests from Node, `/bot`, the label |
 | `input/InputOut` | The only code that acts: hands key, button and mouse-move events to the game's own handlers |
 | `control/Guard` | For each physical event: let it pass, swallow it, or stop the bot. An event is physical unless `InputOut` is sending |
-| `motor/` | Per tick makes the held keys match what was asked; per frame moves the mouse along `AimCurve`. Follows a creature, clicks when it is under the crosshair and the weapon is charged, and lets go of a bow when the arrow would hit (`Flight`). Neither goes off when something to spare is in the way |
-| `reader/` | `Reader`: the player's own state. `Sight`: what a ray from the eye reaches inside the field of view. `Seen`: looks along each tick, for 2 ms, and sends the blocks that are new, changed or not sent for 8 s. `Looks`: what one sees of a creature, such as whether it is tame, angry or draws a bow. `Hurt`: from where the player was hurt, and by whom if that is in view. `Hands`: what the crosshair is on, where to aim at a block, how fast each tool breaks it |
+| `motor/` | Per tick makes the held keys match what was asked; per frame moves the mouse along `AimCurve`. Follows a creature, clicks when it is under the crosshair and the weapon is charged, and lets go of a bow when the arrow would hit (`Flight`). Neither goes off when something to spare is in the way, or was a moment ago (`Spared`). `BowInHand`: when to change the slot, so that a drawn bow does not go off because a button came up |
+| `reader/` | `Reader`: the player's own state. `Sight`: what a ray from the eye reaches inside the field of view. `Seen`: looks along each tick, for 2 ms, and sends the blocks that are new, changed or not sent for 8 s. `Looks`: what one sees of a creature, such as whether it is tame, angry or draws a bow. A name goes along only when the game shows it. Of others comes just `named`, for sparing them: do not tell the model. `Hurt`: from where the player was hurt, and by whom if that is in view. `Hands`: what the crosshair is on, where to aim at a block, how fast each tool breaks it |
 | `screen/` | `Screens`: which open screen is the bot's own, clicks in it, and closing it without a loss. `ScreenReader`: what it shows. `CursorPath`: the way of the cursor |
 | `link/Link` | Connects, retries every 2 s, and drops a connection that is silent for 5 s |
 | `buildSrc/` | `checkInputOnly`: reads the compiled mod and allows only members listed in `input-only-allowed.txt`. `checkInputOnlyCatches` runs it on `src/violations/`, which must all be caught |

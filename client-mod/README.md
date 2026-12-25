@@ -141,10 +141,12 @@ need the option Use Item/Place Block set to Hold, as it is by default.
 | `/bot attack Steve` | Attacks a player. It does so only when you write the name yourself |
 
 It leaves alone what has a name, an owner or a lead, and villagers and golems, unless you ask for exactly that one, and does not hit or
-shoot when one of them is in the way. It backs off from a creeper that hisses and does not look endermen in the eyes. With a shield in
+shoot when one of them is in the way. An enemy with a name that hits it during a fight is hit back. From a player who hits it, it gets away and tells
+who it was, but it does not hit back. It backs off from a creeper that hisses and does not look endermen in the eyes. With a shield in
 the off hand it blocks arrows. At the health the model chose for this fight it stops, backs off and tells the model.
 
-When you take over while it draws a bow, it changes to another hotbar slot first, so that no arrow flies off.
+When you take over or open chat while it draws a bow, it changes to another hotbar slot first, so that no arrow flies off. When chat closes it takes
+the bow again.
 
 ## Getting around
 

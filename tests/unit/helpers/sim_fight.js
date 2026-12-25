@@ -9,9 +9,12 @@ const KINDS = { // speed in blocks per tick
     skeleton: { health: 20, speed: 0.1377, damage: 3, width: 0.6, height: 1.99, enemy: true, holds: 'bow' },
     creeper: { health: 20, speed: 0.1377, damage: 22, width: 0.6, height: 1.7, enemy: true },
     wolf: { health: 40, speed: 0.1, damage: 0, width: 0.6, height: 0.85, tame: true },
+    cow: { health: 10, speed: 0, damage: 0, width: 0.9, height: 1.4 },
+    iron_golem: { health: 100, speed: 0.1, damage: 7, width: 1.4, height: 2.7 },
     villager: { health: 20, speed: 0, damage: 0, width: 0.6, height: 1.95 },
     player: { health: 20, speed: 0, damage: 0, width: 0.6, height: 1.8, player: 'Steve' },
 };
+const SWEEP = 1.4, REMEMBERED = 60, LOST = 10; // as Motor.java and Spared.java have them
 const SWORDS = { iron_sword: [6, 12.5], stone_sword: [5, 12.5], wooden_sword: [4, 12.5] };
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
 
@@ -29,7 +32,10 @@ export class SimFight extends SimBody {
         this.orders = null;
         this.blocking = 0;
         this.drawn = 0; // ticks of a bow
-        this.unasked = 0; // bolts that left without the check for whom they would hit
+        this.unasked = 0; // arrows and bolts that left without the check for whom they would hit
+        this.loose = []; // arrows that left because the button was let go of: {drawn, met}, who stood in line
+        this.last_seen = new Map(); // id: {x, z, at}, of those to spare
+        this.unseen = 0;
         this.answers = []; // what the inventory was, on its way
         this.hits = []; // who was struck: {id, type, damage}
         this.arrows = [];
@@ -49,12 +55,15 @@ export class SimFight extends SimBody {
         const foe = this.orders && this.mobs.find(({ id }) => id === this.orders.id);
         if (foe && this._sees(foe)) this.aim = { point: { x: foe.x, y: Math.min(Math.max(this.player.pos.y + 1.62, foe.y + foe.height * 0.3), foe.y + foe.height * 0.85), z: foe.z } };
         this._mobs();
+        this._follow(foe);
         const shield = this.has_control && this.keys.includes('use') && this.items.some(({ slot, name }) => slot === 40 && name === 'shield') && !/bow$/.test(this.holding);
         this.blocking = shield ? this.blocking + 1 : 0;
         const draws = this.has_control && this.keys.includes('use') && this.holding === 'bow' && !this.let_go;
         if (!this.keys.includes('use')) this.let_go = false;
+        // the game shoots when the button comes up with the bow still in hand, whoever asked for that
+        if (this.drawn >= 3 && !draws && this.has_control && this.holding === 'bow') this._loose();
         this.drawn = draws ? this.drawn + 1 : 0;
-        if (this.drawn >= 20 && this.orders?.speed && foe && this._sees(foe) && this.arrows_left !== 0) {
+        if (this.drawn >= 20 && this.orders?.speed && foe && this._sees(foe) && !this._inLine(this._spared(), foe, 12).length) {
             this.shots++;
             this.drawn = 0;
             this.let_go = true; // use counts again once it was up
@@ -66,8 +75,58 @@ export class SimFight extends SimBody {
         const [damage, period] = SWORDS[this.holding] ?? [1, 5];
         this.charge = Math.min(this.charge + 1, period);
         this.strength = this.charge / period;
-        if (this.has_control && foe && this.orders.strike && !shield && this.strength >= 0.95 && !foe.red && this._onIt(foe)) this._strike(foe, damage);
+        if (this.has_control && foe && this.orders?.strike && !shield && this.strength >= 0.95 && !foe.red && this._onIt(foe) && this._free(foe)) this._strike(foe, damage);
         super.tick();
+    }
+
+    /** The mod lets go of a creature that is out of view for a while, and with it of the order to hit it. */
+    _follow(foe) {
+        for (const id of this.orders?.spare ?? []) {
+            const mob = this.mobs.find(other => other.id === id);
+            if (mob && this._sees(mob)) this.last_seen.set(id, { id, type: mob.type, width: mob.width, x: mob.x, z: mob.z, at: this.ticks });
+        }
+        if (!this.orders) return;
+        this.unseen = foe && !foe.hidden && this._sees(foe) ? 0 : this.unseen + 1;
+        if (this.unseen > LOST) {
+            this.orders = null;
+            this.aim = null;
+            this.unseen = 0;
+        }
+    }
+
+    _falls() {
+        return !this.player.onGround && this.player.vel.y < -0.1;
+    }
+
+    _spared() {
+        return (this.orders?.spare ?? []).map(id => this.last_seen.get(id)).filter(last => last && this.ticks - last.at < REMEMBERED);
+    }
+
+    /** Whether the sweep of a sword reaches none of those to spare, where they were seen last. */
+    _free(foe) {
+        // a blow that falls out of a jump has no sweep
+        return !SWORDS[this.holding] || this._falls() || !this._spared().some(({ x, z, width, at }) => {
+            const room = SWEEP + (foe.width + width) / 2 + (this.ticks > at ? 0.6 : 0);
+            return Math.abs(x - foe.x) < room && Math.abs(z - foe.z) < room;
+        });
+    }
+
+    /** Those of a list that are near the way of an arrow along the view. */
+    _inLine(list, foe, past = 0) {
+        const { x, z } = this.player.pos;
+        const way = { x: -Math.sin(this.yaw * Math.PI / 180), z: Math.cos(this.yaw * Math.PI / 180) };
+        const far = foe ? Math.hypot(foe.x - x, foe.z - z) + past : 30;
+        return list.filter(mob => {
+            const ahead = (mob.x - x) * way.x + (mob.z - z) * way.z;
+            return ahead > 0 && ahead < far && Math.abs((mob.x - x) * way.z - (mob.z - z) * way.x) < mob.width / 2 + (past ? 1 : 0.2);
+        });
+    }
+
+    _loose() {
+        this.unasked++;
+        const met = this._inLine(this.mobs.filter(({ gone, dying }) => !gone && !dying)).sort((a, b) => Math.hypot(a.x - this.player.pos.x, a.z - this.player.pos.z) - Math.hypot(b.x - this.player.pos.x, b.z - this.player.pos.z));
+        this.loose.push({ drawn: this.drawn, met: met.map(({ type }) => type) });
+        if (met[0]) this._reach(met[0], 4);
     }
 
     /** Held for 25 ticks and let go it is loaded, and then the next press shoots. */
@@ -97,7 +156,7 @@ export class SimFight extends SimBody {
     _strike(foe, damage) {
         this.strikes++;
         this.charge = 0;
-        const reached = [foe, ...this.holding ? this.mobs.filter(mob => mob !== foe && !mob.gone && Math.hypot(mob.x - foe.x, mob.z - foe.z) < 1.4) : []];
+        const reached = [foe, ...SWORDS[this.holding] && !this.sprinting && !this._falls() ? this.mobs.filter(mob => mob !== foe && !mob.gone && Math.hypot(mob.x - foe.x, mob.z - foe.z) < 1.4) : []];
         for (const mob of reached) this._reach(mob, mob === foe ? damage : 1, mob === foe && this.sprinting ? 0.9 : 0.4);
     }
 
@@ -120,7 +179,8 @@ export class SimFight extends SimBody {
             && !this.mobs.some(mob => mob !== foe && !mob.gone && Math.hypot(mob.x - x, mob.z - z) < away - 0.3 && Math.abs(wrap(Math.atan2(x - mob.x, mob.z - z) * 180 / Math.PI - this.yaw)) < 8);
     }
 
-    _sees({ x, z }) {
+    _sees({ x, z, hidden }) {
+        if (hidden) return false;
         const { pos } = this.player;
         return Math.abs(wrap(Math.atan2(pos.x - x, z - pos.z) * 180 / Math.PI - this.yaw)) < 51;
     }
@@ -132,8 +192,9 @@ export class SimFight extends SimBody {
             if (mob.dying) continue;
             if (mob.red) mob.red--;
             const dx = pos.x - mob.x, dz = pos.z - mob.z, away = Math.hypot(dx, dz) || 1e-3;
-            let speed = mob.speed;
-            if (!mob.enemy) speed = mob.still || away < 2 ? 0 : speed;
+            mob.y = this._floor(mob);
+            let speed = mob.speed * (this.world.kind(...[mob.x, mob.y, mob.z].map(Math.floor)).seen.liquid ? 0.5 : 1);
+            if (!mob.enemy && !mob.damage) speed = mob.still || away < 2 ? 0 : speed;
             if (mob.type === 'skeleton') {
                 if (away < 15) speed = 0;
                 if (mob.draw > 0 && ++mob.draw > 20) {
@@ -171,17 +232,25 @@ export class SimFight extends SimBody {
         if (this.ticks % 4 === 0) this.memory.learn({ world: 'sim', dimension: 'overworld', types: [], cells: [], entities: this.mobs.filter(mob => this._sees(mob)).map(mob => this._told(mob)) });
     }
 
+    /** The height of the ground where one stands, through water. */
+    _floor({ x, y, z }) {
+        for (let at = Math.floor(y) + 1; at > y - 5; at--) if (this.world.kind(Math.floor(x), at, Math.floor(z)).boxes.length) return at + 1;
+        return y;
+    }
+
+    // a name is drawn only from near by, and the mod says of others just that there is one
     _told({ id, type, x, y, z, width, height, enemy, tame, name_tag, holds, angry, player, dying, draw, swell }) {
-        return { id, type, x, y, z, width, height, living: true, enemy, tame, name_tag, holds, angry, player, dying: !!dying || undefined, using: draw || undefined, swelling: swell ? swell / 30 : undefined };
+        return { id, type, x, y, z, width, height, living: true, enemy, tame, named: name_tag !== undefined || undefined, holds, angry, player, dying: !!dying || undefined, using: draw || undefined, swelling: swell ? swell / 30 : undefined };
     }
 
     _hurt(damage, mob) {
         const { pos } = this.player;
         const yaw = Math.atan2(pos.x - mob.x, mob.z - pos.z) * 180 / Math.PI;
         this.blocked = this.blocking > 5 && Math.abs(wrap(yaw - this.yaw)) < 90;
-        if (this.blocked) return;
+        if (this.blocked || this.ticks - this.hurt_at < 10) return; // it is red yet
+        this.hurt_at = this.ticks;
         this.health -= damage;
-        this.hurt = { count: this.hurt.count + 1, from: yaw, kind: 'mob', by: this._sees(mob) ? mob.id : undefined };
+        this.hurt = { count: this.hurt.count + 1, from: yaw, kind: mob.type === 'creeper' ? 'explosion' : mob.type === 'skeleton' ? 'arrow' : mob.player ? 'player' : 'mob', by: this._sees(mob) ? mob.id : undefined };
         if (this.health <= 0) {
             this.dead = true;
             this.failed = new Error('dead');
@@ -191,7 +260,7 @@ export class SimFight extends SimBody {
 
     _state() {
         const seen = this.orders && this.mobs.find(mob => mob.id === this.orders.id && this._sees(mob));
-        return { ...super._state(), health: this.health, charge: this.strength, strikes: this.strikes, shots: this.shots, hurt: { ...this.hurt }, using: this.blocking || this.drawn || this.pull || undefined,
+        return { ...super._state(), health: this.health, charge: this.strength, strikes: this.strikes, shots: this.shots, hurt: { ...this.hurt, ago: this.hurt_at === undefined ? undefined : this.ticks - this.hurt_at }, using: this.blocking || this.drawn || this.pull || undefined,
             creature: seen ? this._told(seen) : undefined, target: null };
     }
 

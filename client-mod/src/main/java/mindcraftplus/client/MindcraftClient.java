@@ -173,7 +173,9 @@ public final class MindcraftClient implements ClientModInitializer {
     public static boolean allowKey(int action, KeyEvent event) {
         if (InputOut.emitting()) return true;
         Predicate<KeyMapping> isEventKey = mapping -> mapping.matches(event);
-        boolean allowed = allow(guard.key(now(), action, event.key(), event.modifiers(), motor.holds(isEventKey), opensChat(isEventKey)));
+        boolean opens_chat = opensChat(isEventKey);
+        boolean allowed = allow(guard.key(now(), action, event.key(), event.modifiers(), motor.holds(isEventKey), opens_chat));
+        if (allowed && opens_chat && action == Guard.PRESS && botHasControl) motor.screenOpens();
         if (action != Guard.RELEASE && !botHasControl) motor.owned(isEventKey);
         return allowed;
     }
@@ -182,7 +184,9 @@ public final class MindcraftClient implements ClientModInitializer {
         if (InputOut.emitting()) return true;
         InputConstants.Key key = InputConstants.Type.MOUSE.getOrCreate(button.button());
         Predicate<KeyMapping> isEventKey = mapping -> KeyMappingHelper.getBoundKeyOf(mapping).equals(key);
-        boolean allowed = allow(guard.button(now(), action, motor.holds(isEventKey), opensChat(isEventKey)));
+        boolean opens_chat = opensChat(isEventKey);
+        boolean allowed = allow(guard.button(now(), action, motor.holds(isEventKey), opens_chat));
+        if (allowed && opens_chat && action == Guard.PRESS && botHasControl) motor.screenOpens();
         if (action != Guard.RELEASE && !botHasControl) motor.owned(isEventKey);
         return allowed;
     }
@@ -392,7 +396,7 @@ public final class MindcraftClient implements ClientModInitializer {
                 int slot = request.get("slot").getAsInt();
                 if (slot < 0 || slot > 8) return error("There is no hotbar slot " + slot + ".");
                 if (waitingFor != null) return error("A screen is open.");
-                if (!Motor.select(slot)) return error("The game has no key set for hotbar slot " + (slot + 1) + ".");
+                if (!motor.choose(slot)) return error("The game has no key set for hotbar slot " + (slot + 1) + ".");
             }
             default -> {
                 return error("Unknown request: " + op);

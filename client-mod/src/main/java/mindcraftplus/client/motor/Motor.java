@@ -4,7 +4,6 @@ import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -57,6 +56,10 @@ public final class Motor {
     private Human human;
     private AimCurve curve; // both from when the bot first takes control
     private final Leftovers<Key> leftovers = new Leftovers<>();
+    private final Spared spared = new Spared();
+    private final BowInHand bow = new BowInHand();
+    private boolean screenOpens;
+    private boolean selected; // a slot was asked for since the last tick
     private BlockPos on; // the only block the mouse buttons are for, or null
     private Aim aim;
     private boolean aimed;
@@ -70,6 +73,8 @@ public final class Motor {
     private List<Vec3> stares = List.of();
     private int unseen;
     private int seen; // for how many ticks on end
+    private boolean falls;
+    private double heightWas;
     private int sinceClick = 1000;
     private int strikes;
     private int shots;
@@ -137,13 +142,21 @@ public final class Motor {
 
     /** Lets go of everything and forgets what was asked. */
     public void stop() {
-        putBowAway();
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (bow.stop(player != null && Hands.drawsBow(player))) putBowAway(player);
+        screenOpens = false;
+        spared.forget();
         leftovers.add(EnumSet.allOf(Key.class)); // whatever it held of these at some time. The owner's own are taken out
         wanted.clear();
         on = null;
         aim = null;
         aimed = false;
         rest();
+    }
+
+    /** The owner presses a key that opens chat. The game then lets go of every key, in the tick that comes now. */
+    public void screenOpens() {
+        screenOpens = true;
     }
 
     /** Lets go of everything, but remembers what was asked, for when the owner closes chat. */
@@ -163,6 +176,8 @@ public final class Motor {
             if (mapping.isDown()) down.add(key);
         });
         boolean listening = minecraft.screen == null && minecraft.getOverlay() == null;
+        LocalPlayer player = minecraft.player;
+        if (bow.idle(player != null && Hands.drawsBow(player), !listening)) putBowAway(player);
         for (Key key : leftovers.tick(down, listening)) match(keys.get(key), false, toggles(minecraft.options, key));
     }
 
@@ -175,18 +190,26 @@ public final class Motor {
 
     public void tick() {
         Set<Key> now = wanted;
+        double height = Minecraft.getInstance().player.getY();
+        falls = height < heightWas;
+        heightWas = height;
         // after a screen the game ignores attack until it has seen the button up for a tick
-        boolean buttons_up = rested;
-        rested = false;
+        LocalPlayer player = Minecraft.getInstance().player;
+        boolean pause = rested || screenOpens;
+        boolean buttons_up = pause || bow.isAway();
+        rested = screenOpens = false;
         if (buttons_up || on != null && !on.equals(Hands.targetBlock(Minecraft.getInstance()))) {
             now = EnumSet.copyOf(CARRIED);
             now.retainAll(wanted);
         }
         boolean strike = false;
         boolean shoot = false;
+        boolean let_go = false;
         sinceClick++;
         if (aim instanceof Aim.Creature at) {
             follow(at.orders);
+            Sight sight = Sight.now();
+            spared.tick(at.orders.spare, sight::creature);
             strike = !buttons_up && at.orders.strike && canStrike(at.orders);
             if (!buttons_up && at.orders.loaded && canShoot(at.orders)) {
                 Orders one = at.orders;
@@ -196,8 +219,16 @@ public final class Motor {
                 wanted.remove(Key.USE); // until asked for again
                 now = EnumSet.copyOf(wanted);
                 shots++;
+                let_go = true;
             }
         }
+        // before the keys: the button must not come up with the bow in hand unless the arrow was let go on purpose
+        switch (bow.tick(Hands.drawsBow(player), pause, now.contains(Key.USE) || let_go, selected, player.getInventory().getSelectedSlot())) {
+            case PUT_AWAY -> putBowAway(player);
+            case TAKE_BACK -> select(bow.takeBack());
+            default -> { }
+        }
+        selected = false;
         matchKeys(now);
         Options options = Minecraft.getInstance().options;
         if (strike && click(options.keyAttack)) {
@@ -267,15 +298,11 @@ public final class Motor {
         Vec3 eye = player.getEyePosition();
         boolean on_it = creature.inflate(-INSIDE).clip(eye, eye.add(view(player).scale(player.entityInteractionRange() - INSIDE)))
             .map(point -> sight.first(orders.id, point)).orElse(false);
-        return on_it && spares(sight, orders, creature.inflate(SWEEP, 0.5, SWEEP));
-    }
-
-    private static boolean spares(Sight sight, Orders orders, AABB space) {
-        for (int id : orders.spare) {
-            AABB other = sight.creature(id);
-            if (other != null && other.intersects(space)) return false;
-        }
-        return true;
+        if (!on_it) return false;
+        // only a sword has a sweep, and not in a blow that falls out of a jump
+        if (!Hands.sweeps(player) || !player.onGround() && falls) return true;
+        AABB space = creature.inflate(SWEEP, 0.5, SWEEP);
+        return spared.boxes(orders.spare).stream().noneMatch(space::intersects);
     }
 
     /** Whether an arrow let go of now flies free and hits the creature where it will be then, with nothing to spare near its way. */
@@ -283,7 +310,7 @@ public final class Motor {
         LocalPlayer player = Minecraft.getInstance().player;
         if (seen < human.reactionTicks() || unseen > 0 || creature == null || !orders.loaded && (!player.isUsingItem() || player.getTicksUsingItem() < DRAWN)) return false;
         Sight sight = Sight.now();
-        List<AABB> spared = orders.spare.stream().map(sight::creature).filter(Objects::nonNull).map(box -> box.inflate(ARROW_ROOM)).toList();
+        List<AABB> avoid = spared.boxes(orders.spare).stream().map(box -> box.inflate(ARROW_ROOM)).toList();
         Vec3 from = player.getEyePosition().subtract(0, 0.1, 0);
         double flat = Math.hypot(creature.getCenter().x - from.x, creature.getCenter().z - from.z);
         Vec3 moves = view(player).scale(orders.speed);
@@ -292,7 +319,7 @@ public final class Motor {
             Vec3 to = from.add(moves);
             Vec3 start = from;
             if (!hits) hits = creature.move(creatureWalks.x * (tick + 1), 0, creatureWalks.z * (tick + 1)).clip(start, to).isPresent();
-            for (AABB box : spared) if (box.contains(start) || box.clip(start, to).isPresent()) return false;
+            for (AABB box : avoid) if (box.contains(start) || box.clip(start, to).isPresent()) return false;
             if (!sight.flies(start, to)) return hits;
             from = to;
             moves = moves.scale(0.99).subtract(0, 0.05, 0);
@@ -300,17 +327,20 @@ public final class Motor {
         return hits;
     }
 
-    /** Letting go of a bow that is drawn shoots, at whatever is there. With another thing in hand it does not. */
-    private void putBowAway() {
-        Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.player == null || !minecraft.player.isUsingItem() || !wanted.contains(Key.USE)) return;
-        if (!Hands.drawsBow(minecraft.player)) return;
-        int slot = minecraft.player.getInventory().getSelectedSlot();
+    /** With another thing in hand the arrow goes back. */
+    private static void putBowAway(LocalPlayer player) {
+        int slot = player.getInventory().getSelectedSlot();
         select(slot == 8 ? 7 : slot + 1);
     }
 
-    /** Selects a slot of the hotbar with its key. @return whether there is a key for it */
-    public static boolean select(int slot) {
+    /** Node asks for a slot of the hotbar. @return whether there is a key for it */
+    public boolean choose(int slot) {
+        selected = true;
+        return select(slot);
+    }
+
+    /** Selects a slot of the hotbar with its key. */
+    private static boolean select(int slot) {
         KeyMapping key = Minecraft.getInstance().options.keyHotbarSlots[slot];
         return click(key);
     }

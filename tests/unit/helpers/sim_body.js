@@ -110,7 +110,10 @@ export class SimBody extends EventEmitter {
         this.running = true;
         this.sprinting = false;
         this.on_tick = null; // called with this every tick
-        this._run().catch(error => { this.failed = error; });
+        this._run().catch(error => {
+            this.failed = error;
+            this.emit('state', this.state); // or whoever waits for the next would wait for ever
+        });
     }
 
     async _run() {

@@ -134,6 +134,7 @@ net/minecraft/client/player/LocalPlayer.getFoodData
 net/minecraft/client/player/LocalPlayer.getHealth
 net/minecraft/client/player/LocalPlayer.getHurtDir
 net/minecraft/client/player/LocalPlayer.getInventory
+net/minecraft/client/player/LocalPlayer.getMainHandItem
 net/minecraft/client/player/LocalPlayer.getLastDamageSource
 net/minecraft/client/player/LocalPlayer.getTicksUsingItem
 net/minecraft/client/player/LocalPlayer.getUseItem
@@ -175,6 +176,7 @@ net/minecraft/resources/Identifier.toString
 net/minecraft/resources/ResourceKey.identifier
 net/minecraft/tags/BlockTags.CLIMBABLE
 net/minecraft/tags/FluidTags.LAVA
+net/minecraft/tags/ItemTags.SWORDS
 net/minecraft/world/damagesource/DamageSource.getEntity
 net/minecraft/world/damagesource/DamageSource.getMsgId
 net/minecraft/world/damagesource/DamageSource.getSourcePosition
@@ -193,6 +195,7 @@ net/minecraft/world/entity/Entity.getX
 net/minecraft/world/entity/Entity.getY
 net/minecraft/world/entity/Entity.getZ
 net/minecraft/world/entity/Entity.hasCustomName
+net/minecraft/world/entity/Entity.isCustomNameVisible
 net/minecraft/world/entity/Entity.isInvisibleTo
 net/minecraft/world/entity/EquipmentSlot.CHEST
 net/minecraft/world/entity/EquipmentSlot.FEET
@@ -246,6 +249,7 @@ net/minecraft/world/item/ItemStack.getMaxDamage
 net/minecraft/world/item/ItemStack.getMaxStackSize
 net/minecraft/world/item/ItemStack.has
 net/minecraft/world/item/ItemStack.hashItemAndComponents
+net/minecraft/world/item/ItemStack.is
 net/minecraft/world/item/ItemStack.isCorrectToolForDrops
 net/minecraft/world/item/ItemStack.isDamageableItem
 net/minecraft/world/item/ItemStack.isEmpty

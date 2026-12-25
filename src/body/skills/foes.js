@@ -11,7 +11,9 @@ const NOTICED_AT = 5; // blocks at which a spider that comes near is taken for o
 /** Why a creature is left alone unless exactly this one was asked for, or null. */
 export function spared(entity) {
     if (entity.player !== undefined) return 'is a player';
-    if (entity.name_tag !== undefined) return 'has a name';
+    // that it has a name is known from afar, so that it is not hit. The one who asks is told of it only when the game shows it
+    if (entity.name_tag !== undefined) return `is named ${entity.name_tag}`;
+    if (entity.named) return 'is one to leave alone';
     if (entity.tame) return 'is a pet';
     if (entity.leashed) return 'is on a lead';
     return null;
@@ -28,6 +30,18 @@ export function isThreat(entity, away, hurt_by) {
     return !!entity.angry || entity.type.endsWith('spider') && away < NOTICED_AT;
 }
 
+// what is no enemy by the game's word, and shows when it is after somebody. A golem does so too, but mostly it is after an enemy
+const BITES = new Set(['wolf', 'bee', 'polar_bear', 'panda', 'dolphin', 'llama', 'trader_llama', 'goat']);
+/**
+ * Whether to tell of a creature as one that attacks, and to get away from it. That is more than may be hit: also a player, a wolf or a golem.
+ * @param {Set<number>} hurt_by - the ids of those who hurt the player lately.
+ */
+export const attacks = (entity, away, hurt_by) => !entity.dying && (hurt_by.has(entity.id) || isThreat(entity, away) || !!entity.angry && BITES.has(entity.type) && !spared(entity));
+
+const BLOWS = new Set(['mob', 'player', 'sting']);
+/** Whether it was hurt by one within reach, by the game's name for it, and not by an arrow or a fall. */
+export const isBlow = ({ kind }) => BLOWS.has(kind);
+
 const FUSE = 30; // ticks
 /** Whether a creeper is about to blow up, and has been for as long as it takes to see that. */
 export const isLit = ({ swelling }) => swelling * FUSE >= REACTION_TICKS;
@@ -37,9 +51,9 @@ const REACTS = /chest|barrel|shulker|furnace|smoker|table|anvil|door|gate|button
 /** Whether the button that puts the shield up or draws the bow would do something to what is under the crosshair. */
 export const wouldUse = ({ target }, foe, held) => !!target && (target.block ? REACTS.test(target.name) || /axe$/.test(held ?? '') : target.entity !== foe?.id);
 
-/** The ids of what a blow at one creature must not reach: all that lives and is no threat. */
-export function toSpare(entities, id, threats) {
-    const fair = new Set([id, ...threats.map(threat => threat.id)]);
+/** The ids of what a blow at one creature must not reach: all that lives and is neither a threat nor asked for. */
+export function toSpare(entities, id, fair_game) {
+    const fair = new Set([id, ...fair_game.map(entity => entity.id)]);
     return entities.filter(entity => entity.living && !fair.has(entity.id)).map(entity => entity.id);
 }
 
@@ -48,11 +62,11 @@ export function toSpare(entities, id, threats) {
  * near. It needs neither the feet nor a wait, so it can also be asked for beside a walk, in every state.
  * @param {Object} foe - an entity with away, how far it is over the ground.
  * @param {Object[]} entities - all that are there.
- * @param {Object[]} threats - those of them that may be hit as well.
+ * @param {Object[]} fair - those of them that may be hit as well.
  */
-export const blowAt = (foe, state, entities, threats, strike = true) =>
+export const blowAt = (foe, state, entities, fair, strike = true) =>
     // the click waits for the crosshair in any case
-    ({ strike: strike && foe.away < reachTo(foe, state) + 1.5, spare: toSpare(entities, foe.id, threats) });
+    ({ strike: strike && foe.away < reachTo(foe, state) + 1.5, spare: toSpare(entities, foe.id, fair) });
 
 /** How far from its middle a creature hits, on level ground: its own width, the reach the game gives it, and the player's half. */
 export const hitsAt = (entity) => (entity.width ?? 0.6) / 2 + 0.83 + 0.3;
@@ -83,19 +97,19 @@ export function weaponOf(name) {
 const perSecond = (name) => { const { damage, speed } = weaponOf(name) ?? FIST; return damage * Math.min(speed, 2); };
 
 /**
- * What there is to fight with: {melee: {slot, name, ticks}, better, bow: {slot, name, loaded}, shield, shield_at, spares}.
+ * What there is to fight with: {melee: {slot, name, ticks}, better, bow: {slot, name, loaded}, shield, shield_at}.
  * @param {Object[]} items - as body.inventory() has them. melee.name is undefined for a bare hand. better is the name of a better weapon that
  *   is not in the hotbar, shield whether one is in the off hand, and shield_at the slot of one that is elsewhere.
  */
 export function kitOf(items, selected) {
     const hotbar = items.filter(({ slot }) => slot < HOTBAR);
-    const best = (list) => list.filter(({ name }) => weaponOf(name)).sort((a, b) => perSecond(b.name) - perSecond(a.name) || a.slot - b.slot)[0];
-    let melee = best(hotbar);
-    if (!melee) {
-        // rather an empty hand than one that opens, places or eats something. A thing in hand hits as hard as the fist
-        const empty = [selected, ...Array(HOTBAR).keys()].find(slot => !hotbar.some(item => item.slot === slot));
-        melee = empty !== undefined ? { slot: empty } : hotbar.find(({ block, food, name }) => !block && !food && !/bow$|bucket|egg|pearl|snowball|potion|rod$/.test(name)) ?? { slot: selected };
-    }
+    const shield = items.some(({ slot, name }) => slot === 40 && name === 'shield');
+    // the button that raises the shield would draw a trident in the other hand, and throw it
+    const best = (list) => list.filter(({ name }) => weaponOf(name) && !(shield && name === 'trident')).sort((a, b) => perSecond(b.name) - perSecond(a.name) || a.slot - b.slot)[0];
+    // rather an empty hand than one that opens, places, eats or throws something. A thing in hand hits as hard as the fist
+    const empty = [selected, ...Array(HOTBAR).keys()].find(slot => !hotbar.some(item => item.slot === slot));
+    const plain = empty !== undefined ? { slot: empty } : hotbar.find(({ block, food, name }) => !block && !food && !/bow$|bucket|egg|pearl|snowball|potion|rod$|trident|_sword$/.test(name)) ?? { slot: selected };
+    const melee = best(hotbar) ?? plain;
     const other = best(items.filter(({ slot }) => slot >= HOTBAR && slot < 36));
     const arrows = items.some(({ name }) => /^(arrow|spectral_arrow|tipped_arrow)$/.test(name));
     const bow = hotbar.filter(({ name, loaded }) => loaded || arrows && /^(bow|crossbow)$/.test(name)).sort((a, b) => !!b.loaded - !!a.loaded || (a.name === 'bow' ? -1 : 1))[0];
@@ -103,7 +117,7 @@ export function kitOf(items, selected) {
         melee: { slot: melee.slot, name: melee.name, ticks: 20 / (weaponOf(melee.name) ?? FIST).speed },
         better: other && perSecond(other.name) > perSecond(melee.name) ? other.name : null,
         bow: bow ? { slot: bow.slot, name: bow.name, loaded: !!bow.loaded } : null,
-        shield: items.some(({ slot, name }) => slot === 40 && name === 'shield'),
+        shield,
         shield_at: items.find(({ slot, name }) => slot < 36 && name === 'shield')?.slot,
     };
 }

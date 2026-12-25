@@ -28,6 +28,7 @@ export function seenAgo(seen_at) {
 const nearestOf = (list, position, state) => list.toSorted((a, b) => distance(position(a), state) - distance(position(b), state))[0];
 
 function matches(entity, target) {
+    if (entity.dying) return false; // it lies there for a second yet
     if (target.player) return entity.player?.toLowerCase() === target.player.toLowerCase();
     return target.entity_id !== undefined ? entity.id === target.entity_id : entity.type === target.entity_type;
 }
