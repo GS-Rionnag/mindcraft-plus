@@ -201,7 +201,7 @@ async function owner(app, repeat, hit = false) {
         const old = relay.asked.slice(asked).filter(({ message }) => message.op === 'aim' && (message.why === 'glance' || message.entity !== undefined));
         const late = ticks.slice(stop).filter(({ keys }) => keys.includes('L')).length;
         check(`stop ${i + 1}, ${Math.round(wait)} ms into it`, stop > 0 && !now.bot && now.down.length === 0 && pressed.length === 0 && old.length === 0 && late === 0 && ticks.at(-1).keys.includes('W'),
-            `held then: ${now.down.join() || 'nothing'}, held while the owner had control: ${pressed.length} ticks, aims at it afterwards: ${old.length}, clicks: ${late}, after resume: ${ticks.at(-1).keys}`);
+            `let go at tick ${stop} of ${ticks.length}, the bot in control right after: ${now.bot}, held then: ${now.down.join() || 'nothing'}, held while the owner had control: ${pressed.length} ticks, aims at it afterwards: ${old.length}, clicks: ${late}, after resume: ${ticks.at(-1).keys}`);
         await app.call('stop');
         await resumed;
         await sleep(100);
