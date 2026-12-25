@@ -54,6 +54,13 @@ function recall(memory, target, state, range) {
     return entity ? foundEntity(entity) : null;
 }
 
+/** What a target is by what was seen, with nothing asked of the body: {name, point, block, entity}, or null. */
+export function inMemory(memory, target, state, range) {
+    if (!target.block_loc) return recall(memory, target, state, range);
+    const block = memory.get(...target.block_loc);
+    return block ? foundBlock(block.name, target.block_loc) : null;
+}
+
 const describe = (target) => target.player ? `player ${target.player}` : target.entity_id !== undefined ? `entity ${target.entity_id}` : target.entity_type ?? target.block_type;
 
 /**

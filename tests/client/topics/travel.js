@@ -85,10 +85,10 @@ export function movement(states) {
 }
 
 /** Goes there with the tool of an outside agent, and waits for the end. */
-export async function goThere(app, target, limit = 60, closeness = 1) {
+export async function goThere(app, target, limit = 60, closeness = 1, more = {}) {
     const from = relay.from_mod.length;
     const began = Date.now();
-    let answer = await app.call('goTo', { target, closeness });
+    let answer = await app.call('goTo', { target, closeness, ...more });
     while (answer.text.includes('STILL RUNNING') && Date.now() - began < limit * 1000) answer = await app.call('wait');
     return { answer, states: relay.from_mod.slice(from).filter(({ message }) => message.event === 'state' && message.bot), from };
 }

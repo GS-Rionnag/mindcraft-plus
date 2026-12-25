@@ -26,7 +26,7 @@ function columns(x, z, half = HALF_WIDTH) {
 }
 
 /** What is in one column for a body whose feet are at height floor: {support} or {problem, unseen, at, drop}. */
-function column(world, x, z, floor) {
+export function column(world, x, z, floor) {
     const feet = Math.floor(floor + 0.01);
     const problem = (text, y, unseen = false) => ({ problem: `${text} at ${at([x, y, z])}`, unseen, at: [x, y, z] });
     const look = (y) => {

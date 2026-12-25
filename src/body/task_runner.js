@@ -1,4 +1,5 @@
 import { EventEmitter } from 'events';
+import { withBeside } from './beside.js';
 
 const MENU_MS = 10000;
 const BY_OWNER = ['input', 'command', 'key']; // and not by a death, leaving the world or a lost connection
@@ -21,7 +22,8 @@ class Interrupted extends Error {}
 export class TaskRunner extends EventEmitter {
     /**
      * @param {ClientBody} body
-     * @param {Object<string, {run: function(TaskContext, Object): Promise}>} tasks - by name.
+     * @param {Object<string, {run: function(TaskContext, Object): Promise, beside: function(Object)}>} tasks - by name. beside,
+     *   if there, gives the job to do beside the task with these params, or nothing.
      */
     constructor(body, tasks) {
         super();
@@ -69,9 +71,13 @@ export class TaskRunner extends EventEmitter {
         let status = 'done';
         try {
             await this.body.takeControl(driver?.name);
-            const context = new TaskContext(this.body, run);
-            context.check();
-            await task.run(context, params);
+            const start = (body, eyes) => {
+                const context = new TaskContext(body, run, eyes);
+                context.check();
+                return task.run(context, params);
+            };
+            const beside = task.beside?.(params); // a job to do meanwhile
+            await (beside ? withBeside(this.body, run, beside, start) : start(this.body));
             if (run.failed) status = 'failed';
         } catch (error) {
             status = 'failed';
@@ -140,9 +146,11 @@ export class TaskRunner extends EventEmitter {
 
 /** What a skill gets: the body, a way to report, and waits that end the skill when it is interrupted. */
 class TaskContext {
-    constructor(body, run) {
+    /** @param {Object} [eyes] - as Limbs has them, when another job may borrow them. */
+    constructor(body, run, eyes) {
         this.body = body;
         this.run = run;
+        this.eyes = eyes;
     }
 
     /** Tells the driver something, in words meant for a model. */

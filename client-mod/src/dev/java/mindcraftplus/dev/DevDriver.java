@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import mindcraftplus.client.MindcraftClient;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.screens.TitleScreen;
@@ -23,6 +24,8 @@ import net.minecraft.network.protocol.game.ServerboundChatCommandSignedPacket;
 import net.minecraft.network.protocol.game.ServerboundChatPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.Difficulty;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
@@ -46,6 +49,57 @@ public final class DevDriver implements ClientModInitializer {
         if (!asked_focus) outside_focus.add((focused ? "gained " : "lost ") + java.time.LocalTime.now());
     }
 
+    /** What the game did in each tick, while asked to write it down: the player, the keys, and the creatures around. */
+    private static JsonArray record;
+    private static String film; // the beginning of the names of the pictures, one a tick, or null
+    private static int pictures;
+
+    private static void writeDown(Minecraft minecraft) {
+        if (minecraft.player == null || minecraft.isPaused()) return;
+        if (record != null) {
+            JsonObject row = new JsonObject();
+            row.addProperty("x", minecraft.player.getX());
+            row.addProperty("y", minecraft.player.getY());
+            row.addProperty("z", minecraft.player.getZ());
+            row.addProperty("eye", minecraft.player.getEyeY());
+            row.addProperty("yaw", minecraft.player.getYRot());
+            row.addProperty("pitch", minecraft.player.getXRot());
+            row.addProperty("sprinting", minecraft.player.isSprinting());
+            row.addProperty("health", minecraft.player.getHealth());
+            row.addProperty("charge", minecraft.player.getAttackStrengthScale(0));
+            row.addProperty("swing", minecraft.player.swinging);
+            row.addProperty("bot", MindcraftClient.botHasControl());
+            if (minecraft.hitResult instanceof EntityHitResult hit) row.addProperty("on", hit.getEntity().getId());
+            var options = minecraft.options;
+            StringBuilder keys = new StringBuilder();
+            if (options.keyUp.isDown()) keys.append('W');
+            if (options.keyLeft.isDown()) keys.append('A');
+            if (options.keyDown.isDown()) keys.append('S');
+            if (options.keyRight.isDown()) keys.append('D');
+            if (options.keyJump.isDown()) keys.append('J');
+            if (options.keySprint.isDown()) keys.append('R');
+            if (options.keyAttack.isDown()) keys.append('L');
+            if (options.keyUse.isDown()) keys.append('U');
+            row.addProperty("keys", keys.toString());
+            JsonArray mobs = new JsonArray();
+            for (var entity : minecraft.level.entitiesForRendering()) {
+                if (entity == minecraft.player || !(entity instanceof LivingEntity mob) || mob.distanceTo(minecraft.player) > 40) continue;
+                JsonObject about = new JsonObject();
+                about.addProperty("id", mob.getId());
+                about.addProperty("type", mob.getType().toShortString());
+                about.addProperty("x", mob.getX());
+                about.addProperty("y", mob.getY());
+                about.addProperty("z", mob.getZ());
+                about.addProperty("height", mob.getBbHeight());
+                about.addProperty("health", mob.getHealth());
+                mobs.add(about);
+            }
+            row.add("mobs", mobs);
+            record.add(row);
+        }
+        if (film != null) Screenshot.grab(minecraft.gameDirectory, film + String.format("%05d.png", pictures++), minecraft.getMainRenderTarget(), 1, done -> { });
+    }
+
     public static void sent(Packet<?> packet) {
         switch (packet) {
             case ServerboundChatPacket chat -> said.add(chat.message());
@@ -59,6 +113,7 @@ public final class DevDriver implements ClientModInitializer {
     public void onInitializeClient() {
         String port = System.getenv("MINDCRAFT_DEV_PORT");
         if (port == null) return;
+        ClientTickEvents.END_CLIENT_TICK.register(DevDriver::writeDown);
         Thread thread = new Thread(() -> serve(Integer.parseInt(port)), "mindcraft-dev");
         thread.setDaemon(true);
         thread.start();
@@ -143,6 +198,14 @@ public final class DevDriver implements ClientModInitializer {
             case "minimize" -> GLFW.glfwIconifyWindow(window);
             case "restore" -> GLFW.glfwRestoreWindow(window);
             case "take_focus" -> GLFW.glfwFocusWindow(window);
+            case "record" -> {
+                if (record != null) answer.add("ticks", record);
+                record = request.get("on").getAsBoolean() ? new JsonArray() : null;
+            }
+            case "film" -> {
+                film = request.has("name") ? request.get("name").getAsString() : null;
+                pictures = 0;
+            }
             case "screenshot" -> Screenshot.grab(minecraft.gameDirectory, request.get("name").getAsString(), minecraft.getMainRenderTarget(), 1, done -> { });
             default -> throw new IllegalArgumentException("unknown op");
         }

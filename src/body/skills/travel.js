@@ -1,6 +1,7 @@
 import { Planning } from '../path/plan.js';
 import { distance, flatDistance, yawTo } from './look.js';
 import { lineOver, swimOver } from './ground.js';
+import { Steer, laneAhead, onLine } from './steer.js';
 
 // Gets the body along a planned way. The planner gives moves from block to block. A person does not walk from middle to
 // middle: this heads for the furthest block of the way it can go to in a straight line, which rounds off the corners, and
@@ -45,6 +46,9 @@ class Traveller {
     constructor(ctx, goal) {
         this.ctx = ctx;
         this.body = ctx.body;
+        this.eyes = ctx.eyes; // when another job may borrow them. See limbs.js
+        this.steer = new Steer();
+        this.steering = false; // the view is not on the way: another job has the eyes, or had them a moment ago
         this.memory = ctx.body.memory;
         this.goal = goal;
         this.ignore = []; // points where looking taught nothing
@@ -169,6 +173,7 @@ class Traveller {
     /** One state's worth. @returns undefined to go on, or how it ended. */
     async _act() {
         const { state } = this;
+        if (this.eyes) Object.assign(this.eyes, { spare: 0, why: '' }); // unless this state turns out to be a good one
         const goal = this.goal();
         if (this._settled() && distance(state, goal) <= goal.radius && !state.climbing) {
             this.hold([]);
@@ -456,6 +461,7 @@ class Traveller {
     _move() {
         const move = this.moves[this.index];
         this.waiting = false;
+        if (this.eyes?.lent && !ON_FOOT.has(move.type)) return this.rest(); // these need eyes. It is not lent where one comes soon
         if (ON_FOOT.has(move.type)) return this._onFoot();
         const from = this.index > 0 ? this.moves[this.index - 1].to : this.start ?? blockOf(this.state);
         // missed what it was to land on or get off to. From here it is another way. A run-up goes back a little over a block
@@ -488,7 +494,8 @@ class Traveller {
                 const clear = this._clearTo(moves[i]);
                 if (!clear) continue;
                 line = clear;
-                if (i > this.index) this.leg = null;
+                // with the eyes away the line stays, or it would keep every drift from it
+                if (i > this.index) this.leg = this.leg && this.steering ? onLine(this.leg, middle(moves[this.index].to), state) : null;
                 this.index = i;
             }
             if (!line && this.index > this.sure) line = this._fallBack();
@@ -521,6 +528,12 @@ class Traveller {
         // in a jump or a fall one keeps looking where one goes
         if (!this.airborne || left > 1.5 || falling) this.aim(yaw, this._pitch(yaw, line), left < 1.5 ? 8 : 2.5); // close to it, a small step turns the way to it a lot
 
+        if (this._eyesAway(off) && !falling && !this.airborne_to && !state.in_water) {
+            const keys = this.steer.keys(state, this.leg, to);
+            if (keys.includes('forward') && state.food > 6 && (line?.length ?? left) > 1) keys.push('sprint');
+            this.held_running = [...keys];
+            return this.hold(keys);
+        }
         if (!state.on_ground && !state.in_water) {
             if (falling || this.airborne_to) return this._steerInAir(this.airborne_to ?? to);
             return this.hold(off < 90 ? this.held_running ?? ['forward'] : []);
@@ -537,8 +550,18 @@ class Traveller {
         const keys = off > 45 ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : ['forward'];
         if (sprint) keys.push('sprint');
         this.held_running = [...keys];
+        if (this.eyes && line && sprint && !care && !this.thinking) Object.assign(this.eyes, laneAhead(this.world, state, moves, this.index, this.speed));
         if (jump || state.in_water) keys.push('jump');
         this.hold(keys);
+    }
+
+    /** Whether to steer without the view: while the eyes are lent, and until they are nearly back on the way. */
+    _eyesAway(off) {
+        this.steering = !!this.eyes?.lent || this.steering && off > 10;
+        if (!this.steering) this.steer.reset();
+        // not planned on by what a look aside happens to show, but once the ground ahead has been in view again
+        else this.states_since_plan = -4;
+        return this.steering;
     }
 
     /** It drifted off the straight line to a move further on: back to the nearest ones it had left out for that. */

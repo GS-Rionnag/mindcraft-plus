@@ -75,7 +75,8 @@ export function clientActions() {
         },
         rebuilt(actionsList, '!goTo', {
             description: TASKS.goTo.description,
-            perform: (agent, target, closeness, range) => agent.runTask('goTo', { target, closeness, range }),
+            params: { ...from(actionsList, '!goTo').params, watch: { ...from(actionsList, '!lookAt').params.target, description: TASKS.goTo.params.watch.description, optional: true } },
+            perform: (agent, target, closeness, range, watch) => agent.runTask('goTo', { target, closeness, range, ...watch && { watch } }),
         }),
         rebuilt(actionsList, '!lookAt', {
             description: TASKS.lookAt.description,

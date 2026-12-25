@@ -114,7 +114,7 @@ export class OutsideAgents {
 
     _start(driver, name, params) {
         if (this.stopped) return error(this._stopText());
-        const problem = params.target && this.targetProblem(params.target);
+        const problem = [params.target, params.watch].map(target => target && this.targetProblem(target)).find(text => text);
         if (problem) return error(problem);
         const { runner } = this;
         // told here and not by the runner, so that the task that is going on stays the latest

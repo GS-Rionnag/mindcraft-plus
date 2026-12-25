@@ -1,5 +1,6 @@
 import { lookAt } from './look.js';
 import { collectBlocks } from './mine.js';
+import { lookInPassing } from './passing.js';
 import { consume, placeHere } from './use.js';
 import { goTo } from './walk.js';
 
@@ -32,6 +33,7 @@ export const TASKS = {
     },
     goTo: {
         run: goTo,
+        beside: ({ watch }) => watch && (ctx => lookInPassing(ctx, watch)),
         description: 'Go to a player, the nearest entity or block of a type, one entity by its id, or a position. It can be in view, or something you saw before. ' +
             'You find a way around what is in between: you walk, jump up blocks and over gaps, swim, climb ladders and open wooden doors, and look around for a way where you have not been. ' +
             'You do not dig or build. If you cannot get there you are told why.',
@@ -39,8 +41,9 @@ export const TASKS = {
             target: TARGET,
             closeness: { type: 'number', minimum: 0, description: 'How close to get to it, in blocks. 3 if not given.' },
             range: { type: 'number', minimum: 10, maximum: 512, description: 'How far to look for the nearest of a type, in blocks. 64 if not given.' },
+            watch: { ...TARGET, description: 'Something to look at once on the way past it, without stopping, such as an animal beside the way. Give exactly one of the fields. Only when asked to.' },
         },
-        optional: ['closeness', 'range'],
+        optional: ['closeness', 'range', 'watch'],
     },
     collectBlocks: {
         run: collectBlocks,
