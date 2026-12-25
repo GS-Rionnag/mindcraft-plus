@@ -10,7 +10,9 @@ import { fileURLToPath } from 'node:url';
 import { root } from '../../lib/places.js';
 
 export const MAX_CANDIDATES = 16;
-const copies = path.join(path.dirname(fileURLToPath(import.meta.url)), '../candidates', String(Number(process.env.CLIENT_TEST_SLOT ?? 0)));
+const all_copies = path.join(path.dirname(fileURLToPath(import.meta.url)), '../candidates');
+// each process has its own: a second one that shared it once deleted the code of a race that was still going on
+const copies = path.join(all_copies, String(process.pid));
 
 const PARTS = ['main.js', 'settings.js', 'package.json', 'src', 'profiles', 'bots/execTemplate.js', 'bots/lintTemplate.js',
     'client-mod/src/main', 'client-mod/input-only-allowed.txt'];
@@ -70,9 +72,11 @@ export function copyCode({ name, where }) {
         for (const file of [LIMITS, STAND_IN]) if (existsSync(path.join(folder, file))) cpSync(path.join(folder, file), path.join(dir, file));
         if (existsSync(path.join(folder, IDEA))) idea = readFileSync(path.join(folder, IDEA), 'utf8');
         try {
+            // a plain folder inside another repository, such as ideas/ here, would get the commit of that one
+            if (git(['rev-parse', '--show-prefix'], { cwd: folder }).trim()) throw new Error('not a checkout of its own');
             origin.commit = git(['rev-parse', '--short', 'HEAD'], { cwd: folder });
             origin.changed = git(['status', '--porcelain', '--', 'src', 'client-mod/src/main'], { cwd: folder }).split('\n').filter(line => line).map(line => line.trim());
-        } catch { /* not a git folder */ }
+        } catch { /* not a git checkout */ }
     } else {
         try {
             origin.commit = git(['rev-parse', '--short', '--verify', `${where}^{commit}`]);
@@ -92,6 +96,21 @@ export function copyCode({ name, where }) {
     return { name, dir, origin };
 }
 
+function isAlive(pid) {
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch (err) {
+        return err.code === 'EPERM';
+    }
+}
+
+/** Removes the copies of this process, and those of processes that ended without doing it. */
 export function removeCopies() {
-    rmSync(copies, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    if (!existsSync(all_copies)) return;
+    for (const name of readdirSync(all_copies)) {
+        const pid = Number(name);
+        if (pid !== process.pid && !(pid > 0 && !isAlive(pid))) continue;
+        rmSync(path.join(all_copies, name), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    }
 }

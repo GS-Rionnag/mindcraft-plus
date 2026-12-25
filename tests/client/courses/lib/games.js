@@ -10,12 +10,17 @@ const MAX_GAMES_LOST = 3; // by one candidate. Each costs the time of a new star
 const MAX_STARTS_FAILED = 2; // of the game with one mod, or of a bot
 const CLOSING_S = 60;
 
-/**
- * The slots of the games of one run. One game has the slot it was given. Several have numbers of their own, from 10 up, so that
- * they never meet what plays in the slots of the queue. The harness adds 10 times the slot to each of its ports.
- */
-export const slotsFor = (games, given) => games === 1 ? [given] : Array.from({ length: games }, (_, i) => 10 * (given + 1) + i);
 export const MAX_GAMES = 10;
+const QUEUE = 10; // the queue of a PC with windows gives slots below this, one for a run
+
+/**
+ * The slots of the games of one run. The harness adds 10 times the slot to each of its ports. tests/remote gives the first of as
+ * many as were asked for. The queue gives one, so more games take numbers of their own there, which never meet another run's.
+ */
+export function slotsFor(games, given) {
+    const first = games === 1 || given >= QUEUE ? given : MAX_GAMES * (given + 1);
+    return Array.from({ length: games }, (_, i) => first + i);
+}
 
 export class Games {
     /** @param {{games: number, slot: number, options: Object}} what - options are for lane.js. */

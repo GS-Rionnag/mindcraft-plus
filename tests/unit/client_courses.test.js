@@ -299,6 +299,7 @@ test('candidates change games when they share a mod, and keep theirs when a chan
 
 test('the games of a race never have a slot of the queue or of another race', () => {
     assert.deepEqual(slotsFor(1, 2), [2]);
+    assert.deepEqual(slotsFor(3, 1000), [1000, 1001, 1002]);
     const all = [0, 1, 2].flatMap(given => slotsFor(10, given));
     assert.equal(new Set(all).size, 30);
     assert.ok(Math.min(...all) >= 10);
