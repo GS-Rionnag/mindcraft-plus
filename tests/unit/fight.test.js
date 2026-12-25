@@ -2,7 +2,7 @@ import { afterEach, beforeEach, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { TASKS } from '../../src/body/skills/index.js';
-import { Approach } from '../../src/body/skills/danger.js';
+import { Approach, facts } from '../../src/body/skills/danger.js';
 import { getAway } from '../../src/body/skills/evade.js';
 import { isLit, isShooter, isThreat, kitOf, spared, toSpare } from '../../src/body/skills/foes.js';
 import { KEY_TICKS } from '../../src/body/human.js';
@@ -47,8 +47,8 @@ async function among(mobs, act, { items = SWORD, health, world = new SimWorld(),
         body.stop();
     }
 }
-const attack = (entity_type, num = 1, more) => (ctx) => TASKS.attack.run(ctx, { target: { entity_type }, num, ...more });
-const task = (name, params) => (ctx) => TASKS[name].run(ctx, params);
+const attack = (entity_type, num = 1, more) => (ctx) => TASKS.attack.run(ctx, { target: { entity_type }, num, min_health: 6, ...more });
+const task = (name, params) => (ctx) => TASKS[name].run(ctx, { min_health: 6, ...params });
 const zombie = { target: { entity_type: 'zombie' } };
 
 for (const [name, kind, mobs, items, least] of [
@@ -83,9 +83,9 @@ test('a creeper that was in view, and comes from the side while it fights anothe
 });
 
 test('too many for bare hands: it stops, gets away alive and says so', async () => {
-    const { body, log, failed } = await among([at('zombie', 1, 10), at('zombie', -3, 11), at('zombie', 4, 9)], attack('zombie', 3), { items: [] });
+    const { body, log, failed } = await among([at('zombie', 1, 10), at('zombie', -3, 11), at('zombie', 4, 9)], attack('zombie', 3, { min_health: 10 }), { items: [] });
     assert.equal(failed, true);
-    assert.match(log, /because your health was down to \d, and your limit is 6\. You backed off\./);
+    assert.match(log, /because your health was down to \d, and your limit is 10\. You backed off\./);
     assert.match(log, /Enemies in view: .*zombie \(entity \d+\) \d+ blocks away.* You have \d+ of 20 health, .*bare hands/);
     assert.ok(body.health > 0);
 });
@@ -94,10 +94,10 @@ test('at what health a fight ends is for the model to say', async () => {
     const early = await among([at('zombie', 1, 10), at('zombie', -3, 11), at('zombie', 4, 9)], attack('zombie', 3, { min_health: 17 }), { items: [] });
     assert.match(early.log, /your limit is 17/);
     assert.ok(early.body.health >= 11, `health ${early.body.health}`);
-    // one asked to fight with little health does, and is not told off for it
-    const low = await among([at('zombie', 1, 10)], attack('zombie'), { health: 5 });
-    assert.ok(low.body.strikes > 0);
-    assert.match(low.log, /You killed 1 zombie|your limit is 3/);
+    const last = await among([at('zombie', 1, 10)], attack('zombie', 1, { min_health: 0 }), { health: 5 });
+    assert.match(last.log, /You killed 1 zombie/, 'to the last, when that was asked');
+    const none = await among([at('zombie', 1, 10)], attack('zombie'), { health: 5 });
+    assert.equal(none.body.strikes, 0, 'below the limit it does not begin');
 });
 
 test('hit once and be done', async () => {
@@ -160,6 +160,13 @@ test('it keeps away from a zombie, and flees from several', async () => {
     assert.match(fled.log, /You ran \d+ blocks and got away/);
     assert.ok(fled.body.health >= 17, `health ${fled.body.health}`);
     assert.match((await among([], task('flee', {}))).log, /not seen anything to flee from/);
+});
+
+test('the facts have what one sees: fire, armour, and how worn the sword is', () => {
+    const body = new EventEmitter();
+    body.memory = { entity: () => undefined, entities: [{ id: 1, type: 'zombie', living: true, enemy: true, seen_at: Date.now(), x: 0, y: 64, z: 5, burning: true, holds: 'iron_shovel', wears: ['iron_helmet', 'iron_boots'] }] };
+    const text = facts(body, { x: 0, y: 64, z: 0, health: 14, food: 20 }, { items: [{ slot: 0, name: 'stone_sword', count: 1, uses: 131, uses_left: 90 }], selected: 0 });
+    assert.equal(text, 'Enemies in view: zombie (entity 1) 5 blocks away, burning, holds iron_shovel, wears iron_helmet and iron_boots. You have 14 of 20 health, 20 of 20 hunger, stone_sword (90 of 131 uses left).');
 });
 
 test('who comes nearer by itself is told from who is walked up to', () => {

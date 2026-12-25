@@ -142,7 +142,7 @@ need the option Use Item/Place Block set to Hold, as it is by default.
 
 It leaves alone what has a name, an owner or a lead, and villagers and golems, unless you ask for exactly that one, and does not hit or
 shoot when one of them is in the way. It backs off from a creeper that hisses and does not look endermen in the eyes. With a shield in
-the off hand it blocks arrows. At 6 of 20 health, or another limit the model chose, it stops, backs off and tells the model.
+the off hand it blocks arrows. At the health the model chose for this fight it stops, backs off and tells the model.
 
 ## Staying alive
 

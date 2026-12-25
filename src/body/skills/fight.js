@@ -14,8 +14,6 @@ import { travelTo } from './walk.js';
 
 const FRESH_MS = 450; // creatures in view are told of five times a second
 const LOST_MS = 4000; // out of view for longer than this, one that was fought is gone
-/** The health at which a fight ends unless the model says another. */
-export const LOW_HEALTH = 6;
 const NOTICE = 16; // blocks at which another enemy matters
 const HURT_AGAIN = 10; // states in which a second hit does nothing
 const CREEPER_OUT = 7.3; // blocks from which it goes out again
@@ -35,13 +33,13 @@ export class Fight {
     /**
      * @param {function(Object): boolean} wanted - whether an entity is one to fight, of those in view.
      * @param {Object} [options]
-     * @param {number} [options.low] - the health at which it ends. What then is for whoever asked to say.
+     * @param {number} options.low - the health at which it ends. Whoever asks for a fight has to say that.
      * @param {boolean} [options.once] - it ends with the first blow at one that is wanted.
      * @param {'leave' | 'fight'} [options.shoot] - with the bow or crossbow, and what to do once one is too near for that.
      * @param {number} [options.hurt_from] - the yaw from which it was hurt just now.
      * @param {function(Object, number): boolean} [options.also] - who else is fought when it comes near, by entity and distance.
      */
-    constructor(ctx, wanted, { low = LOW_HEALTH, also, once = false, shoot = null, hurt_from } = {}) {
+    constructor(ctx, wanted, { low, also, once = false, shoot = null, hurt_from }) {
         this.ctx = ctx;
         this.body = ctx.body;
         this.memory = ctx.body.memory;
@@ -450,11 +448,8 @@ async function findOne(ctx, target, wanted, range) {
  * @param {string} what - their name, for the report.
  * @param {Object} [options] - num to kill, min_health to stop at, and once and shoot as Fight has them.
  */
-async function fightThem(ctx, target, wanted, what, { num = 1, min_health, once = false, shoot = null, range = 48 } = {}) {
+async function fightThem(ctx, target, wanted, what, { num = 1, min_health, once = false, shoot = null, range = 48 }) {
     approachOf(ctx.body);
-    const start = await ctx.nextState();
-    // one who asks for a fight with less than that knows it, or learns it soon enough
-    const low = min_health ?? Math.min(LOW_HEALTH, start.health / 2);
     const killed = [];
     let mine = 0, losses = 0, hurt_from, last = null;
     const so_far = () => killed.length ? `You killed ${listed(killed)}. ` : '';
@@ -469,7 +464,7 @@ async function fightThem(ctx, target, wanted, what, { num = 1, min_health, once 
             if (!(error instanceof CutShort)) throw error;
             hurt_from = (await ctx.nextState()).hurt?.from;
         }
-        const fight = new Fight(ctx, wanted, { low, once, shoot, hurt_from });
+        const fight = new Fight(ctx, wanted, { low: min_health, once, shoot, hurt_from });
         const { ended, name = what } = await fight.run(num - mine);
         hurt_from = undefined;
         mine += fight.done ?? 0;
@@ -484,7 +479,7 @@ async function fightThem(ctx, target, wanted, what, { num = 1, min_health, once 
             if (++losses < LOSSES) continue;
             return over(`The ${name} keeps getting out of view, so you stopped.`);
         }
-        if (ended === 'hurt') return over(`You stopped fighting the ${name}, because your health was down to ${Math.round(fight.state.health)}, and your limit is ${Math.round(low)}. ${await backOut(ctx, from)}`);
+        if (ended === 'hurt') return over(`You stopped fighting the ${name}, because your health was down to ${Math.round(fight.state.health)}, and your limit is ${min_health}. ${await backOut(ctx, from)}`);
         if (ended === 'near') return over(`The ${name} came too near to shoot. ${await backOut(ctx, from)}`);
         if (ended === 'no shot') return over(`You have no free shot at the ${name}: something is in the way, or one that must not be hit.`);
         if (ended === 'no arrows') return over('You have no bow or crossbow in your hotbar, or no arrows.');

@@ -36,7 +36,7 @@ const G = -60;
 const ask = async (command) => (await driver('console', { command })).text;
 const run = (name, params) => {
     runner.allow();
-    return runner.run(name, params);
+    return runner.run(name, /^(attack|hitOnce|shoot|raiseShield)$/.test(name) ? { min_health: 6, ...params } : params);
 };
 const near = (from, to) => from + Math.random() * (to - from);
 
@@ -114,7 +114,7 @@ const SCENES = {
     async three_zombies() {
         await reset({});
         for (const x of [-5, 0, 5]) await summon('zombie', x + near(-1, 1), near(8, 11));
-        return fight('zombie', 3, { may_flee: true });
+        return fight('zombie', 3, { may_flee: true, min_health: 10 });
     },
     async zombie_skeleton() {
         await reset({});
@@ -135,7 +135,7 @@ const SCENES = {
         await reset({ kit: 'fists', health: 10 });
         await server('gamerule natural_health_regeneration false');
         for (const x of [-4, -1.5, 1.5, 4]) await summon('zombie', x, near(6, 8));
-        const { status: end, message } = await run('attack', { target: { entity_type: 'zombie' }, num: 4 });
+        const { status: end, message } = await run('attack', { target: { entity_type: 'zombie' }, num: 4, min_health: 9 });
         await server('gamerule natural_health_regeneration true');
         if (end !== 'failed' || !/health was down/.test(message)) throw new Error(`${end}: ${message}`);
         if (!/You backed off/.test(message)) return `not won, it did not get clear: ${message}`;
@@ -150,6 +150,19 @@ const SCENES = {
         if (end !== 'done') throw new Error(`${end}: ${message}`);
         await sleep(300);
         if (body.state.strikes !== strikes + 1 || !await left('zombie')) throw new Error(`${body.state.strikes - strikes} blows, ${await left('zombie')} left: ${message}`);
+        return '';
+    },
+    /** What the mod tells of a creature in view and of the own sword, and nothing of one behind the player. */
+    async looks() {
+        await reset({ when: 'day' });
+        await server('item replace entity @p hotbar.0 with iron_sword[damage=100]');
+        await server(`summon zombie 0.5 ${G} 6 {NoAI:1b,PersistenceRequired:1b,Tags:["foe"],Fire:400s,equipment:{head:{id:"minecraft:golden_helmet",count:1},feet:{id:"minecraft:iron_boots",count:1}}}`);
+        await server(`summon husk 0.5 ${G} -5 {NoAI:1b,PersistenceRequired:1b,equipment:{chest:{id:"minecraft:iron_chestplate",count:1}}}`);
+        await sleep(700);
+        const zombie = body.memory.entities.find(({ type: kind }) => kind === 'zombie');
+        const { uses, uses_left } = (await body.inventory()).items.find(({ name }) => name === 'iron_sword');
+        const got = JSON.stringify([zombie?.burning, zombie?.wears, uses, uses_left, body.memory.entities.some(({ type: kind }) => kind === 'husk')]);
+        if (got !== '[true,["golden_helmet","iron_boots"],250,150,false]') throw new Error(got);
         return '';
     },
     /** Three zombies: it runs, and none is near when it says so. */
