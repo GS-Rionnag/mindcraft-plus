@@ -131,6 +131,19 @@ open first, unless that would drop something. Screens do not work while the game
 (behind other windows is fine), in creative mode, or with the touchscreen option on. Chests, crafting tables and furnaces also
 need the option Use Item/Place Block set to Hold, as it is by default.
 
+## Fighting
+
+| | |
+| --- | --- |
+| `/bot kill the zombie` | Fights the nearest of a kind with the best sword or axe in the hotbar, else with its fists. It steps in to hit and back out, and shoots from further off when it has a bow or a crossbow with arrows in the hotbar |
+| `/bot attack Steve` | Attacks a player. It does so only when you write the name yourself |
+
+It leaves alone what has a name, an owner or a lead, and villagers and golems, unless you ask for exactly that one, and does not hit or
+shoot when one of them is in the way. It backs off from a creeper that hisses and does not look endermen in the eyes. With a shield in
+the off hand it blocks arrows. At 6 of 20 health, or more when several are near, it stops, runs and tells you.
+
+When you take over while it draws a bow, it changes to another hotbar slot first, so that no arrow flies off.
+
 ## Getting around
 
 It goes to things in view and to things it saw earlier, and finds a way over what it has seen: around walls, up and down
@@ -142,12 +155,14 @@ leave and come back, because it cannot tell whether that is the same world.
 
 ## What it cannot do yet
 
-Dig or build its way, use an anvil, enchanting table or villager, or fight. If you die you have to press Respawn. It does not defend itself.
+Dig or build its way, or use an anvil, enchanting table or villager. If you die you have to press Respawn. It fights when you ask for it, and does not
+defend itself.
 
 ## For developers
 
 - `gradlew build` also runs the unit tests and the check that the mod acts only through input. The check's list is
   `input-only-allowed.txt`.
 - `node tests/client/screens.js --times 5` in the main folder does inventory work in a real client and counts the items.
+- `node tests/client/fights.js --times 5` in the main folder fights in a real client and counts wins and deaths.
 - `npm run test:client` in the main folder plays through all of this, outside agents too, in
   a separate test client. It never touches your instances.
