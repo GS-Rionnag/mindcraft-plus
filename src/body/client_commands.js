@@ -1,5 +1,7 @@
 import { actionsList } from '../agent/commands/actions.js';
+import { targetParam } from '../agent/commands/target.js';
 import { queryList } from '../agent/commands/queries.js';
+import { REMEMBERING } from './tools.js';
 import { TASKS } from './skills/index.js';
 import { craftingPlan } from './skills/craft.js';
 import { entitiesText, inventoryText, viewText } from './skills/look.js';
@@ -21,6 +23,17 @@ const needsWorld = (fn) => async (agent, ...args) => {
     } catch (error) {
         return pad(error.message);
     }
+};
+
+const BLOCK = targetParam({ accepts: ['block_loc'], description: 'The block.' });
+
+/** Tells the owner what is remembered from now on, in the words of the notes, and the model too. */
+const toldBoth = (change) => async (agent, ...args) => {
+    if (!agent.body.state) return pad('The Minecraft client is not connected, or not in a world.');
+    const { text, done } = change(agent.body.notes, agent.ownersWords(), ...args);
+    if (!done) return pad(text);
+    await agent.openChat(text);
+    return pad(`${text} The owner was told this.`);
 };
 
 /** The commands, which do nothing for a turn of the model that a stop has ended. Its answer can come long after that. */
@@ -52,6 +65,12 @@ export function clientQueries() {
             description: 'Get the players and entities in view, with the id of each.',
             perform: needsWorld(async (agent, range) => `ENTITIES_IN_VIEW${entitiesText(await agent.recentView(), agent.body.state, range)}`),
         }),
+        {
+            name: '!recall',
+            description: REMEMBERING.recall,
+            params: { about: { type: 'string', description: 'An item, such as "iron". Everything if not given.', optional: true } },
+            perform: needsWorld((agent, about) => Promise.resolve(agent.body.notes.recall(agent.body.state, about ?? ''))),
+        },
         rebuilt(queryList, '!getCraftingPlan', {
             perform: needsWorld(async (agent, item_name, num) => craftingPlan(await agent.body.inventory(), item_name, num)),
         }),
@@ -78,6 +97,24 @@ export function clientActions() {
             operatorOnly: true,
             description: 'Let the bot carry on after you stopped it or played yourself.',
             perform: (agent) => agent.resume(),
+        },
+        {
+            name: '!leaveAlone',
+            description: REMEMBERING.leaveAlone,
+            params: { block: BLOCK },
+            perform: toldBoth((notes, words, { block_loc }) => notes.forbid(block_loc, words)),
+        },
+        {
+            name: '!mayOpenAgain',
+            description: REMEMBERING.mayOpenAgain,
+            params: { block: BLOCK },
+            perform: toldBoth((notes, words, { block_loc }) => notes.permit(block_loc, words)),
+        },
+        {
+            name: '!nameServer',
+            description: REMEMBERING.nameServer,
+            params: { name: { type: 'string', description: 'What the owner calls it.' } },
+            perform: toldBoth((notes, words, name) => words ? notes.nameServer(name) : { done: false, text: 'Only the owner knows that. Do it when they have just said it.' }),
         },
         rebuilt(actionsList, '!goTo', {
             description: TASKS.goTo.description,

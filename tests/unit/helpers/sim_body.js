@@ -4,6 +4,7 @@ import minecraftData from 'minecraft-data';
 import prismarine_physics from 'prismarine-physics';
 import { Vec3 } from 'vec3';
 import { WorldMemory } from '../../../src/body/memory.js';
+import { Notebook } from '../../../src/body/remember/notebook.js';
 
 // A player that moves as in the game, sees only what is in view, and turns as the mod turns it. No game needed, and a
 // hundred times quicker than one.
@@ -88,7 +89,8 @@ const NEAR = OFFSETS.findIndex(at => Math.hypot(...at) > 7);
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
 
 export class SimBody extends EventEmitter {
-    constructor(world, { x = 0.5, y = 64, z = 0.5, yaw = 0, pitch = 0 } = {}) {
+    /** @param {Notebook} [notes] - what it remembers from an earlier day. */
+    constructor(world, { x = 0.5, y = 64, z = 0.5, yaw = 0, pitch = 0 } = {}, notes = new Notebook()) {
         super();
         this.setMaxListeners(50);
         this.world = world;
@@ -100,6 +102,10 @@ export class SimBody extends EventEmitter {
         };
         this.memory = new WorldMemory();
         this.memory.enter('sim', 'overworld');
+        this.notes = notes;
+        notes.block = (...at) => this.memory.get(...at);
+        this.memory.on('seen', seen => notes.see(seen));
+        notes.enter('single:sim', 'overworld');
         this.has_control = false;
         this.keys = [];
         this.yaw = yaw;

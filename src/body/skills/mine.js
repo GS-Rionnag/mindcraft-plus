@@ -114,6 +114,8 @@ async function dig(ctx, at, name, cleared = 0) {
     ctx.check();
     const problem = digProblem(state, name, at, (...where) => seen.get(key(where)));
     if (problem) throw new CannotDig(problem);
+    const ban = body.notes.banOn(at, name);
+    if (ban) throw new CannotDig(`it is to be left alone: "${ban.words}"`);
 
     let digging = await body.digging(at);
     ctx.check();

@@ -224,6 +224,19 @@ OutsideAgents ─────┘                  src/body/skills/              
   undefined for never seen, which is never treated as air. It is filled by the mod's `seen` messages alone. Each world and
   dimension has its own; the sections looked at longest ago are dropped when it is full. It emits `changed`, and `seen` for
   all that is told as it is told.
+- `remember/` (`body.notes`) is what it remembers for good, in `memories/<bot>/`, which git leaves out. `notebook.js` has
+  what was in each chest it opened, by world and dimension. `takeFromChest` goes to a chest within 32 blocks that had the
+  item, then to those it never opened, then to those it looked into longer than 10 minutes ago. A note is corrected when the
+  chest is opened, and dropped when something else is seen in its place. What is seen counts, never the note. `lines` gives a
+  prompt ten lines at most, picked by the bans and by the words of the goal and the owner's latest messages.
+- `remember/yours.js` has what the owner told it to leave alone, in their words, in `yours.txt`. The program only adds lines, and the
+  owner may edit it. The model says which block is meant, but the ban holds in code: `atBlock` opens nothing that is under one, and `mine.js` does
+  not dig it. The brain's commands take the words from the owner's own message, and work only in a turn that it began. What
+  an outside agent says is marked as told by it, and it cannot lift what the owner said.
+- `remember/store.js` writes a file beside the old one, forces it to disk, and keeps the one before for when it is damaged.
+- A server is a new world at every visit, because another world may be behind the same address. The owner says which it
+  is (`nameServer`), and the notes under that name count then, together with those of the visit. Without a name they are dropped when the next visit
+  begins. Until it has a name, bans from all servers hold. The address is in the name the mod gives a world, so that name goes into no prompt, log or file: only a hash of it.
 - `skills/look_around.js` is the one way to look around for something. `lookAround` has the mod turn the head round in one
   movement (`LookRound` there), asks a function in every state whether there is something, and a reaction time later has
   the head come to rest, which the mod does out of the speed it has, where the thing is well on the screen (`restingPlace`).

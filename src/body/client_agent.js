@@ -17,6 +17,7 @@ import { clientActions, clientQueries, endedByStop } from './client_commands.js'
 import { ClientLink, clientConfig } from './client_link.js';
 import { KeptStops } from './kept_stops.js';
 import { MAY_ACT, OutsideAgents } from './outside_agents.js';
+import { Notebook } from './remember/notebook.js';
 import { TASKS } from './skills/index.js';
 import { TaskRunner } from './task_runner.js';
 
@@ -27,7 +28,12 @@ const ABOUT_BODY = `You play through the owner's own Minecraft client, with thei
 Messages come from the owner, and your replies are shown only to them. They can take the controls back at any time, and then you stop until they ask for something.
 You know only what is in view and what you saw before, which may have changed since. What is behind other blocks you have not seen, so never claim to know it.
 For now you can only look around, go to places, dig and collect blocks, eat or place what is in your hotbar, equip and discard items, craft, and use chests and furnaces. If asked for more, say that you cannot do it yet.
+What you remember of the chests you opened is below. It is enough to answer from, and to choose where to go, without looking again. takeFromChest goes to the right chest by itself.
+When the owner says to leave a chest or another block alone, use leaveAlone at once. When they say which server this is, use nameServer.
+<REMEMBERED>
 `;
+const REMEMBERED = '<REMEMBERED>'; // where that goes in a prompt
+const SPOKEN = 3; // of the owner's latest messages say what is being talked about
 
 const BRAIN_FAILED = 'My brain disconnected, try again.'; // what every provider in src/models answers when it fails
 const ANY_TARGET = targetParam({ accepts: TARGET_FIELDS, description: '' });
@@ -101,12 +107,14 @@ export class ClientAgent extends Agent {
     async startBody(save_data, init_message, note) {
         this.bot = new AgentRecord();
         const link = new ClientLink(clientConfig());
-        this.body = new ClientBody(link);
+        // not in bots/, where loading an older session deletes what is newer
+        this.body = new ClientBody(link, new Notebook(`./memories/${this.name}`));
         this.runner = new TaskRunner(this.body, TASKS);
         this.driver = { name: this.name };
         this.kept = new KeptStops(`./bots/${this.name}/stopped.json`);
         this.outside = new OutsideAgents(this.runner, target => convertTarget('this tool', 'target', ANY_TARGET, target).error, { kept: this.kept });
         this._startPeriods();
+        this._tellRemembered();
         link.on('agent', socket => this.outside.connect(socket));
         this.respondFunc = (from, message) => this.hear(from, message);
         if (note) this.bot.modes.behavior_log += note + '\n';
@@ -162,8 +170,39 @@ export class ClientAgent extends Agent {
             const now = Date.now();
             this.self_prompter.update(now - last);
             this._letGo();
+            this._tellNews();
             last = now;
         }, 300);
+    }
+
+    // ---- what it remembers ----
+
+    /** Has each prompt say what is remembered of what is being talked about. */
+    _tellRemembered() {
+        const { prompter } = this;
+        const fill = prompter.replaceStrings.bind(prompter);
+        prompter.replaceStrings = async (prompt, messages, ...rest) => {
+            const text = await fill(prompt, messages, ...rest);
+            // last, so that nothing in the owner's words is taken for a placeholder
+            return text.replace(REMEMBERED, () => this.remembered(messages ?? []));
+        };
+    }
+
+    remembered(messages) {
+        const spoken = messages.filter(({ role }) => role === 'user').slice(-SPOKEN).map(({ content }) => content);
+        if (this.self_prompter.isActive()) spoken.push(this.self_prompter.prompt);
+        return this.body.notes.lines(this.body.state, spoken.join('\n'));
+    }
+
+    /** Says to the owner what the notes have to say, once they are there to read it. */
+    _tellNews() {
+        const { news } = this.body.notes;
+        while (this.body.state && news.length) this.openChat(news.shift()).catch(err => console.error('Error telling the owner:', err));
+    }
+
+    /** What the owner said to begin the turn that asks, word for word, or null when they did not begin it. */
+    ownersWords() {
+        return this.for_goal.getStore()?.words ?? null;
     }
 
     // ---- control ----
@@ -172,7 +211,8 @@ export class ClientAgent extends Agent {
         const stopped = this.kept.get('brain');
         this.period = stopped ? null : { turns: 0 }; // turns: the prompts, and commands the owner gave, being worked on. Null while stopped
         this.begun = new AsyncLocalStorage(); // the period in which the code that asks was begun
-        this.for_goal = new AsyncLocalStorage(); // {goal, next}: the SelfPrompter a turn was begun by, null when it was not a goal, and the one after it when the turn itself ended the goal
+        this.heard = []; // what the owner said and was not begun to be answered
+        this.for_goal = new AsyncLocalStorage(); // {goal, next, words}: words is what the owner said to begin the turn. the SelfPrompter a turn was begun by, null when it was not a goal, and the one after it when the turn itself ended the goal
         this.cut = { task: null, goal: null, turn: false, ...stopped }; // what a stop cut off, for /bot resume
         this.runner.on('stopped', (reason, driver) => this._stopped(reason, driver));
 
@@ -254,6 +294,7 @@ export class ClientAgent extends Agent {
         clearTimeout(this.player_message_timer);
         this.player_message_timer = null;
         this.player_messages = [];
+        this.heard = [];
         for (const timer of this.timers) clearTimeout(timer.handle);
         if (this.timers.length) this.bot.modes.behavior_log += `The timers you had set are gone: ${this.timers.map(({ message }) => `"${message}"`).join(', ')}.\n`;
         this.timers = [];
@@ -363,14 +404,18 @@ export class ClientAgent extends Agent {
             this.runUserCommand(from, { commandName: '!stop' }).catch(err => console.error('Error stopping:', err));
             return;
         }
+        this.heard.push(message);
         Promise.resolve(this.begun.run(this._open(), () => this.gatherMessage(from, message))).catch(err => console.error('Error handling message:', err));
     }
 
     handleMessage(source, message, max_responses = null) {
         // commands such as !stop need no model
         if (this.no_brain && (source === 'system' || !containsLegacyCommand(message))) return this._sayNoBrain();
+        // several that came at once are answered together
+        const last = source === 'system' ? -1 : this.heard.lastIndexOf(message);
+        const words = last < 0 ? null : this.heard.splice(0, last + 1).join(' ');
         // only the goal's loop asks without a limit
-        return this.for_goal.run({ goal: max_responses === -1 ? this.self_prompter : null, next: null }, () => this._turn(() => super.handleMessage(source, message, max_responses)));
+        return this.for_goal.run({ goal: max_responses === -1 ? this.self_prompter : null, next: null, words }, () => this._turn(() => super.handleMessage(source, message, max_responses)));
     }
 
     async _sayNoBrain() {
@@ -440,6 +485,7 @@ export class ClientAgent extends Agent {
     async cleanKill(msg = 'Killing agent process...', code = 1) {
         this.history.add('system', msg).catch(() => {});
         await this.history.save();
+        await this.body?.notes.saved();
         process.exit(code); // the mod lets go of everything when the connection drops
     }
 }

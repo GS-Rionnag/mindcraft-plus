@@ -1,5 +1,6 @@
 import { EventEmitter } from 'events';
 import { WorldMemory } from './memory.js';
+import { Notebook } from './remember/notebook.js';
 
 // names of players come from the server, which can put anything in them: a line of its own, for instance
 const plainName = (name) => name.replace(/\p{C}+/gu, ' ').slice(0, 40);
@@ -18,7 +19,8 @@ const named = (entity) => entity.player === undefined ? entity : { ...entity, pl
  * changes hands, and 'message' ({text}), 'stop' and 'resume' for what the owner writes after /bot.
  */
 export class ClientBody extends EventEmitter {
-    constructor(link) {
+    /** @param {Notebook} [notes] - what it remembers for good. Without one that ends with the program. */
+    constructor(link, notes = new Notebook()) {
         super();
         this.setMaxListeners(50);
         this.link = link;
@@ -26,6 +28,9 @@ export class ClientBody extends EventEmitter {
         this.state = null; // the player's own state, null when not in a world
         this.has_control = false;
         this.memory = new WorldMemory(); // what was seen, also what is out of view now
+        this.notes = notes;
+        notes.block = (x, y, z) => this.memory.get(x, y, z);
+        this.memory.on('seen', seen => notes.see(seen));
         link.on('connected', hello => {
             this.player = hello.player;
             this.emit('connected');
@@ -39,6 +44,8 @@ export class ClientBody extends EventEmitter {
         link.on('event', event => {
             if (event.event === 'state') {
                 this.memory.enter(event.world, event.dimension);
+                this.notes.enter(event.world, event.dimension);
+                if (!event.bot && event.target?.block) this.notes.doubt(event.target.block);
                 this.state = event;
                 this.emit('state', event);
             } else if (event.event === 'seen') {

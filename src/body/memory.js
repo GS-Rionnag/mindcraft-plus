@@ -169,8 +169,8 @@ export class WorldMemory extends EventEmitter {
         return [...new Set(this.kinds.flatMap(kind => kind ? [kind.name] : []))];
     }
 
-    /** The nearest remembered block of a type to a point, or undefined. */
-    nearest(name, from, range = Infinity) {
+    /** The nearest remembered block of a type to a point, or undefined. except: gets [x, y, z], and says which not to give. */
+    nearest(name, from, range = Infinity, except = null) {
         const ids = new Set(this.kinds.flatMap((kind, id) => kind?.name === name ? [id] : []));
         let best, best_distance = range;
         for (const section of ids.size ? this.place.sections.values() : []) {
@@ -182,7 +182,7 @@ export class WorldMemory extends EventEmitter {
                 if (!ids.has(section.types[cell])) continue;
                 const [x, y, z] = [section.x * SIZE + (cell & 15), section.y * SIZE + (cell >> 8), section.z * SIZE + ((cell >> 4) & 15)];
                 const distance = Math.hypot(x + 0.5 - from.x, y + 0.5 - from.y, z + 0.5 - from.z);
-                if (distance <= best_distance) [best, best_distance] = [[x, y, z], distance];
+                if (distance <= best_distance && !except?.([x, y, z])) [best, best_distance] = [[x, y, z], distance];
             }
         }
         return best && this.get(...best);

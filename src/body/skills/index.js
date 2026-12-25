@@ -102,13 +102,13 @@ export const TASKS = {
     },
     viewChest: {
         run: viewChest,
-        description: 'Open a chest or barrel in view and get a list of what is in it.',
+        description: 'Open a chest or barrel in view and get a list of what is in it. What was in one you opened before you remember: this is to look again.',
         params: { chest: CHEST },
         optional: ['chest'],
     },
     takeFromChest: {
         run: takeFromChest,
-        description: 'Take items out of a chest or barrel. With none given, those in view are looked into, the nearest first, until the items are found.',
+        description: 'Take items out of a chest or barrel. With none given, it goes to the ones where you remember the items, within 32 blocks, and then looks into others there until they are found. Give one that is further away.',
         params: { items: itemCounts('The items to take and how many of each, like {"iron_ingot": 3, "bread": 5}.'), chest: CHEST },
         optional: ['chest'],
     },

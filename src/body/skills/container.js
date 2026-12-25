@@ -15,26 +15,28 @@ const NEAR = 4; // blocks from the eye, within reach of any part of it that is s
 
 /**
  * The blocks of some types that can be seen, the nearest first: [{name, block, point}]. When there
- * is none in view it goes by what was seen before, and only then looks around.
+ * is none in view it goes by what was seen before, and only then looks around. One that is to be left shut is not given.
  * @param {Object[]} [known] - what an earlier search found, which was not enough: look all around for others.
+ * @param {function(string, number[]): boolean} [leave] - says which of them not to give.
  */
-export async function search(ctx, names, range = 32, known = []) {
+export async function search(ctx, names, range = 32, known = [], leave = () => false) {
     const old = new Set(known.map(({ block }) => block.join()));
-    const placeOf = (name, at) => names.includes(name) && !old.has(at.join()) ? { name, block: at, point: middleOf(at) } : null;
+    const skip = (name, at) => old.has(at.join()) || leave(name, at) || ctx.body.notes.banOn(at, name) !== null;
+    const placeOf = (name, at) => names.includes(name) && !skip(name, at) ? { name, block: at, point: middleOf(at) } : null;
     const eyes = new Lookout(ctx, { block: placeOf }, range);
     try {
         if (!known.length) {
             const found = await eyes.glance();
             if (found.length) return found;
             for (let i = 0; i < TRIPS; i++) {
-                const place = await recall(ctx, names, range);
+                const place = await recall(ctx, names, range, skip);
                 if (place) return [place];
                 const others = eyes.nearest(await ctx.nextState()); // it may have come by one
                 if (others.length) return others;
             }
         }
         const state = await ctx.nextState();
-        const [last] = names.map(name => ctx.body.memory.nearest(name, state)).filter(block => block && !old.has([block.x, block.y, block.z].join()));
+        const [last] = names.map(name => ctx.body.memory.nearest(name, state, Infinity, at => skip(name, at))).filter(block => block);
         return await eyes.around({ height: HEIGHT, last, all: known.length > 0 });
     } finally {
         eyes.close();
@@ -42,18 +44,34 @@ export async function search(ctx, names, range = 32, known = []) {
 }
 
 /** The nearest that was seen before, unless it is seen to be gone, by a look or on the way there. */
-async function recall(ctx, names, range) {
+async function recall(ctx, names, range, skip) {
+    const { memory, notes } = ctx.body;
     const state = await ctx.nextState();
-    const blocks = names.map(name => ctx.body.memory.nearest(name, state, range)).filter(block => block);
+    const blocks = names.map(name => memory.nearest(name, state, range, at => skip(name, at))).filter(block => block);
+    // one it opened on another day
+    const note = notes.near(state, range).find(({ name, at }) => names.includes(name) && !skip(name, at));
+    if (note) blocks.push({ name: note.name, x: note.at[0], y: note.at[1], z: note.at[2] });
     const away = (block) => distance(middleOf([block.x, block.y, block.z]), { ...state, y: state.eye });
     const [block] = blocks.sort((a, b) => away(a) - away(b));
-    if (!block) return null;
-    const at = [block.x, block.y, block.z];
-    const point = middleOf(at);
-    const { now, problem } = await see(ctx, at, name => name === block.name);
-    if (!now || now.name === block.name) return { name: block.name, block: at, point, problem };
-    ctx.log(`The ${block.name} at ${placeText(at)} is gone.`);
+    return block ? goBack(ctx, block.name, [block.x, block.y, block.z]) : null;
+}
+
+/** A block that is remembered, as search gives it, or null when it is seen to be gone. That is said, and corrects the notes. */
+export async function goBack(ctx, name, at) {
+    let [now] = await ctx.body.blocksAt([at]);
+    ctx.check();
+    let problem;
+    if (!now) ({ now, problem } = await see(ctx, at, seen => seen === name));
+    if (!now || now.name === name) return { name, block: at, point: middleOf(at), problem };
+    ctx.log(`The ${name} at ${placeText(at)} is gone.`);
+    ctx.body.notes.forget(at);
     return null;
+}
+
+/** Why a block is not to be opened, or null when it may be. */
+function forbidden(ctx, at, name) {
+    const ban = ctx.body.notes.banOn(at, name);
+    return ban && `The ${ban.name} at ${placeText(ban.at)} is to be left shut: ${ban.by ? `${ban.by} said` : 'the owner said'} "${ban.words}". It stays so until the owner says that it may be opened.`;
 }
 
 /**
@@ -90,6 +108,8 @@ export async function given(ctx, target, names, what) {
     }
     const at = target.block_loc;
     if (!at) return { problem: `That is not ${what}. Give block_loc, as [x, y, z].` };
+    const ban = forbidden(ctx, at, ctx.body.memory.get(...at)?.name); // before it goes there
+    if (ban) return { problem: ban };
     let [block] = await ctx.body.blocksAt([at]);
     ctx.check();
     let problem;
@@ -155,7 +175,8 @@ async function clickOpen(ctx, block) {
  * @returns {Promise<{problem: string} | {result}>}
  */
 export async function atBlock(ctx, place, types, fn) {
-    const problem = await reach(ctx, place);
+    // whatever wants to open something comes by here. It may also be said on the way there
+    const problem = forbidden(ctx, place.block, place.name) ?? await reach(ctx, place) ?? forbidden(ctx, place.block, place.name);
     if (problem) return { problem };
     // the second click comes when the mod has waited 3 seconds, longer than any server one can play on takes
     await ctx.nextState(); // waits while the owner has chat open

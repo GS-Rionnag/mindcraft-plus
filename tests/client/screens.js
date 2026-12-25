@@ -4,10 +4,13 @@
 //
 // Each scene is repeated that many times, going round the WINDOWS below, or in one of them, counted from 1. After each one the items the server has, wherever they are, must add up to what they were before.
 
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { ClientBody } from '../../src/body/client_body.js';
 import { ClientLink } from '../../src/body/client_link.js';
+import { Notebook } from '../../src/body/remember/notebook.js';
 import { TASKS } from '../../src/body/skills/index.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
 import { killAll, seconds, sleep, until } from './lib/checks.js';
@@ -28,21 +31,55 @@ const WINDOWS = [
 ];
 
 const link = new ClientLink({ port: RELAY_PORT, token });
-const body = new ClientBody(link);
-const runner = new TaskRunner(body, TASKS);
+let body, runner, real_click;
 let clicks = 0;
-const real_click = body.clickSlot.bind(body);
-body.clickSlot = async (index, options) => {
-    clicks++;
-    // a hand that slips: every ninth click goes to the slot after the one meant
-    const at = body.slips && clicks % 9 === 0 && index >= 0 ? index + 1 : index;
-    const began = Date.now();
-    const screen = await real_click(at, options);
-    await body.after_click?.();
-    if (tracing) console.log(`      ${seconds()} click ${at}${at === index ? '' : ` (meant ${index})`} ${JSON.stringify(options ?? {})} ${Date.now() - began} ms, on the cursor ${screen?.carried?.count ?? 0} ${screen?.carried?.name ?? ''}`);
-    return screen;
-};
-body.on('control', ({ bot, reason }) => { if (!bot && reason !== 'released' && tracing) console.log(`      control lost: ${reason}`); });
+let opened = 0; // containers
+
+/** A bot that knows nothing but these notes. */
+function startBot(notes) {
+    link.removeAllListeners();
+    body = new ClientBody(link, notes);
+    runner = new TaskRunner(body, TASKS);
+    real_click = body.clickSlot.bind(body);
+    body.clickSlot = async (index, options) => {
+        clicks++;
+        // a hand that slips: every ninth click goes to the slot after the one meant
+        const at = body.slips && clicks % 9 === 0 && index >= 0 ? index + 1 : index;
+        const began = Date.now();
+        const screen = await real_click(at, options);
+        await body.after_click?.();
+        if (tracing) console.log(`      ${seconds()} click ${at}${at === index ? '' : ` (meant ${index})`} ${JSON.stringify(options ?? {})} ${Date.now() - began} ms, on the cursor ${screen?.carried?.count ?? 0} ${screen?.carried?.name ?? ''}`);
+        return screen;
+    };
+    const real_open = body.containerOpens.bind(body);
+    body.containerOpens = async () => {
+        const screen = await real_open();
+        opened++;
+        return screen;
+    };
+    body.on('control', ({ bot, reason }) => { if (!bot && reason !== 'released' && tracing) console.log(`      control lost: ${reason}`); });
+}
+startBot();
+
+/** The bot is started again: the game connects anew, and only what is in the folder is left of what it knew. */
+async function restartBot(folder) {
+    await body.notes.saved();
+    startBot(new Notebook(folder));
+    link.socket.terminate();
+    await until('the game to connect again', () => link.connected && body.state, 15);
+}
+
+/** Gives a scene a folder for notes, and a bot without them afterwards. */
+async function withNotes(scene) {
+    const folder = mkdtempSync(path.join(tmpdir(), 'mindcraft-notes-'));
+    try {
+        await restartBot(folder);
+        await scene(folder);
+    } finally {
+        await restartBot(null);
+        rmSync(folder, { recursive: true, force: true });
+    }
+}
 
 const run = (name, params) => {
     runner.allow();
@@ -152,6 +189,46 @@ const SCENES = {
         expect('with the player', own, { iron_ingot: 65, bread: 3, cobblestone: 30 });
         expect('in the chest', boxes, { iron_ingot: 5, bread: 7, cobblestone: 70, coal: 12 });
         expect('in all', sum, before);
+    },
+    /** It looks into chests for iron, is started again, and opens the right one alone. Then the iron is gone. */
+    async iron() {
+        const right = '8 -60 -6';
+        for (const at of ['-6 -60 5', '6 -60 6', '-7 -60 -5', right, '0 -60 -9']) {
+            await server(`setblock ${at} chest`);
+            await server(`item replace block ${at} container.4 with ${at === right ? 'iron_ingot 20' : 'dirt 9'}`);
+        }
+        const back = () => server('tp @a 0.5 -60 0.5 0 0');
+        await withNotes(async folder => {
+            await good('takeFromChest', { items: { iron_ingot: 5 } });
+            for (const [has, wanted] of [[10, 'done'], [10, 'failed']]) {
+                if (wanted === 'failed') await server(`item replace block ${right} container.4 with air`);
+                await body.releaseControl();
+                await back();
+                await restartBot(folder);
+                opened = 0;
+                const { status: end, message } = await run('takeFromChest', { items: { iron_ingot: 5 } });
+                if (end !== wanted || wanted === 'failed' && !/There is no iron_ingot in the chest at \(8, -60, -6\) any more/.test(message)) throw new Error(`${end}: ${message}`);
+                if (opened !== 1 && wanted === 'done') throw new Error(`it opened ${opened} chests`);
+                expect('with the player', { iron_ingot: (await all()).own.iron_ingot }, { iron_ingot: has });
+            }
+        });
+    },
+    /** The owner's barrel holds the only iron, and stays shut. */
+    async barrel() {
+        await server('setblock 4 -60 5 barrel');
+        await server('item replace block 4 -60 5 container.0 with iron_ingot 30');
+        await withNotes(async folder => {
+            await until('the barrel in view', () => body.memory.get(4, -60, 5)?.name === 'barrel', 5);
+            const { done, text: answer } = body.notes.forbid([4, -60, 5], 'never take from my barrel');
+            if (!done) throw new Error(answer);
+            await restartBot(folder);
+            opened = 0;
+            for (const chest of [undefined, { block_loc: [4, -60, 5] }]) {
+                const { status: end, message } = await run('takeFromChest', { items: { iron_ingot: 1 }, ...(chest && { chest }) });
+                if (end !== 'failed' || !/never take from my barrel/.test(message)) throw new Error(`${end}: ${message}`);
+            }
+            if (opened) throw new Error('it opened the barrel');
+        });
     },
     async full() {
         await server('setblock 0 -60 3 barrel[facing=up]');

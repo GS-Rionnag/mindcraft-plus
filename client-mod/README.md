@@ -142,8 +142,24 @@ stays afloat otherwise. With nothing left to do there it keeps the controls so t
 "Keeping you afloat". Any key or mouse movement gives them to you as always, and **you sink then**, since it lets go of every key.
 Under water with no way up it says so and goes on trying to rise. It does not dig itself out.
 
-It remembers what it saw until mindcraft is closed, for each world and dimension by itself. On a server it forgets when you
+It remembers the blocks it saw until mindcraft is closed, for each world and dimension by itself. On a server it forgets them when you
 leave and come back, because it cannot tell whether that is the same world.
+
+## What it remembers for good
+
+| | |
+| --- | --- |
+| `/bot get me iron` | It looks into chests until it finds some, and remembers what was in each. The next time, also after a restart, it goes straight to the right one |
+| `/bot where did we have coal?` | It answers from memory, without moving |
+| `/bot never take from my barrel` | That barrel stays shut, whoever asks, and it is not dug either. It reads your words back to you with the place, so check that it is the right one |
+| `/bot you can use my barrel again` | Lifts that |
+| `/bot this is Tom's server` | On a server it cannot tell where it is. Say it once each time you join, and it uses what it noted there before, and keeps what it notes now. Without that it forgets its notes when you leave |
+
+- When a chest is gone, or no longer holds what it remembered, it says so once and corrects its notes.
+- Everything is in the folder `memories`, on this PC only. `yours.txt` there has what you told it to leave alone. You may edit
+  it: a line that you take out no longer holds. The rest only the program writes.
+- The address of a server is not kept. Give it a name, not the address.
+- It cannot see what you do in a chest yourself. If you were at one, it says that its note may be old.
 
 ## How it looks around
 
