@@ -376,6 +376,11 @@ class Traveller {
         }
         // something was there when it last looked, and the body is there now
         const [x, , z] = blockOf(state);
+        // or nothing was, and it swims there
+        for (const [y, wet] of [[feet, state.in_water], [feet + 1, this.under]]) {
+            const block = this.memory.get(x, y, z);
+            if (wet && block && block.top === undefined && !block.liquid) this.own.set(`${x},${y},${z}`, { x, y, z, name: 'water', liquid: true });
+        }
         const full = (block) => block?.bottom === 0 && block.top >= 1 && !block.climbable && block.open === undefined;
         // but part of the way up in a block it is on the lower half of stairs, which are as high as a full one
         for (const y of state.y - feet > 0.05 && this.memory.get(x, feet, z)?.name.endsWith('_stairs') ? [feet + 1] : [feet, feet + 1]) if (full(this.memory.get(x, y, z))) this.own.set(`${x},${y},${z}`, { x, y, z, name: 'air' });

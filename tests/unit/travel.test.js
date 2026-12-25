@@ -484,6 +484,34 @@ test('back out of a flooded room through an opening two blocks high', async () =
     assert.ok(least(trace) > 0 && end.on_ground);
 });
 
+/** What it saw before the water and the roof over it were there. */
+function oldAir(body) {
+    const types = [], cells = [];
+    for (let x = -8; x <= 8; x++) for (let y = 55; y <= 63; y++) for (let z = -4; z <= 7; z++) cells.push(types.push({ name: 'air' }) - 1, x, y, z);
+    body.memory.learn({ world: 'sim', dimension: 'overworld', types, cells });
+}
+
+test('under a roof it does not swim for air that was there before the water', async () => {
+    const world = new SimWorld();
+    world.fill(-1, 57, 3, 1, 63, 5, 'water');
+    world.fill(0, 57, 6, 0, 58, 7, 'water');
+    world.fill(-11, 57, 8, 11, 58, 30, 'water');
+    for (const x of [0.5, 0.2, 0.8, -0.4]) {
+        const { trace, end } = await go(world, [3, 57, 13], { radius: 1, start: { x, z: 0.5 }, before: oldAir, states: 3000 });
+        assert.ok(trace.some(({ z }) => z > 12), 'it went in');
+        assert.ok(least(trace) > 0 && end.on_ground, `least air ${least(trace)}`);
+    }
+});
+
+test('it swims on where it remembers air', async () => {
+    const world = new SimWorld();
+    world.fill(-8, 55, -4, 8, 63, 7, 'water');
+    for (const y of [57.3, 60.95]) {
+        const { reason } = await go(world, [0, 64, 10], { start: { y }, before: oldAir, states: 2000 });
+        assert.equal(reason, null);
+    }
+});
+
 test('under ice it swims to the hole it knows, though the lake is wide and deep', async () => {
     const world = new SimWorld();
     world.fill(-24, 48, -24, 24, 62, 24, 'water');

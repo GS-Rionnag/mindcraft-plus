@@ -64,10 +64,15 @@ export class AirSearch {
         let kind = this.kinds.get(key);
         if (kind === undefined) {
             const block = this.world.get(x, y, z);
-            kind = !block ? UNSEEN : !free(block) ? SOLID : block.liquid ? WATER : AIR;
+            kind = !block || airy(block) && this._floods(x, y, z) ? UNSEEN : !free(block) ? SOLID : block.liquid ? WATER : AIR;
             this.kinds.set(key, kind);
         }
         return kind;
+    }
+
+    /** Air beside or under water is from before the water came: it would flow in there. */
+    _floods(x, y, z) {
+        return [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]].some(([dx, dy, dz]) => wet(this.world.get(x + dx, y + dy, z + dz)));
     }
 
     _fits(x, y, z) {
