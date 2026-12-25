@@ -3,6 +3,9 @@ import { WorldMemory } from './memory.js';
 
 // names of players come from the server, which can put anything in them: a line of its own, for instance
 const plainName = (name) => name.replace(/\p{C}+/gu, ' ').slice(0, 40);
+const LOOKS = ['view', 'region', 'blocks', 'dig', 'part', 'inventory']; // what is asked to know something, and not to do it
+const VIEW = 64;
+const AROUND = 32; // with see-all: also what is behind walls, which is so much more
 const named = (entity) => entity.player === undefined ? entity : { ...entity, player: plainName(entity.player) };
 
 /**
@@ -10,10 +13,12 @@ const named = (entity) => entity.player === undefined ? entity : { ...entity, pl
  * this and never a mineflayer bot.
  *
  * What it senses has already passed the vision mode in the mod: a block or entity that is not here was not seen, and
- * that does not mean it is not there.
+ * that does not mean it is not there. sees_all says that the owner has switched to see-all, in which everything loaded is
+ * here. Nothing in Node can switch that on. What was learned in one mode is not there in the other: each has a memory of
+ * its own, and the one for see-all begins empty each time.
  *
  * Emits 'connected', 'disconnected', 'state' (20 times a second in a world), 'control' ({bot, reason}) when control
- * changes hands, and 'message' ({text}), 'stop' and 'resume' for what the owner writes after /bot.
+ * changes hands, 'vision' ({see_all, id}) when the owner switched the mode, and 'message' ({text}), 'stop' and 'resume' for what the owner writes after /bot.
  */
 export class ClientBody extends EventEmitter {
     constructor(link) {
@@ -23,9 +28,12 @@ export class ClientBody extends EventEmitter {
         this.player = null; // the name of the account being played
         this.state = null; // the player's own state, null when not in a world
         this.has_control = false;
-        this.memory = new WorldMemory(); // what was seen, also what is out of view now
+        this.sees_all = false;
+        this.vision_id = 0; // another one after each switch
+        this.memory = this.sight_memory = new WorldMemory(); // what was seen, also what is out of view now
         link.on('connected', hello => {
             this.player = hello.player;
+            this._vision(hello);
             this.emit('connected');
         });
         link.on('disconnected', () => {
@@ -41,12 +49,25 @@ export class ClientBody extends EventEmitter {
                 this.emit('state', event);
             } else if (event.event === 'seen') {
                 this.memory.learn({ ...event, entities: event.entities?.map(named) });
+            } else if (event.event === 'vision') {
+                this._vision(event);
             } else if (event.event === 'control') {
                 this._control(event.bot, event.reason);
             } else if (['message', 'stop', 'resume'].includes(event.event)) {
                 this.emit(event.event, event);
             }
         });
+    }
+
+    /** The mode the mod is in. All that comes from it after this is of that mode, and all before it was of the last. */
+    _vision({ see_all = false, vision_id = 0 }) {
+        if (see_all === this.sees_all && (!see_all || vision_id === this.vision_id)) return;
+        this.sees_all = see_all;
+        this.vision_id = vision_id;
+        this.memory = see_all ? new WorldMemory() : this.sight_memory;
+        if (this.state) this.memory.enter(this.state.world, this.state.dimension);
+        this.link.giveUp(LOOKS, `The owner switched to ${see_all ? 'see-all' : 'sight'} in the meantime.`);
+        this.emit('vision', { see_all, id: vision_id });
     }
 
     _control(bot, reason) {
@@ -76,11 +97,19 @@ export class ClientBody extends EventEmitter {
 
     /**
      * Everything in view: {blocks: {type: {count, nearest: [[x, y, z], ...]}}, entities: [{id, type, player, x, y, z, height}]}.
-     * Small and distant things can be missed, as a person would.
+     * Small and distant things can be missed, as a person would. With see-all it is everything around, and nearest has up to 24.
+     * @param {number} [range]
+     * @param {string[]} [only] - the types of block that matter. Only see-all goes by it, and then needs much less time.
+     * @param {boolean} [open] - with see-all: nearest has only blocks with a side that is not closed in. count has all.
      */
-    async view(range = 64) {
-        const { blocks, entities } = await this.link.ask('view', { range });
+    async view(range = this.sees_all ? AROUND : VIEW, only = undefined, open = undefined) {
+        const { blocks, entities } = await this.link.ask('view', { range, only, open });
         return { blocks, entities: entities.map(named) };
+    }
+
+    /** Has every block between two corners [x, y, z] put into the memory, 200000 at most. Only with see-all. */
+    async learnRegion(from, to) {
+        await this.link.ask('region', { from, to });
     }
 
     /**
@@ -154,8 +183,13 @@ export class ClientBody extends EventEmitter {
         return this.link.ask('aim', { yaw, pitch });
     }
 
-    /** Shows a line to the owner only. */
+    /** Shows a line to the owner only. What is said with see-all is kept out of the game's log file. */
     say(text) {
-        return this.link.ask('say', { text });
+        return this.link.ask('say', { text, unlogged: this.sees_all });
+    }
+
+    /** Switches to sight, for the owner. There is no such thing the other way. */
+    backToSight() {
+        return this.link.ask('sight');
     }
 }

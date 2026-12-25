@@ -82,6 +82,7 @@ public final class Everything {
 
         private final double range;
         private final Set<String> only;
+        private final boolean open;
         private final Seen memory;
         private final Vec3 from;
         private final ClientLevel level;
@@ -92,10 +93,14 @@ public final class Everything {
         private int column;
         private int section;
 
-        /** @param only names of blocks, or null for all. With names it ends as soon as there can be no nearer ones. */
-        public Look(double range, Set<String> only, Seen memory) {
+        /**
+         * @param only names of blocks, or null for all. With names it ends as soon as there can be no nearer ones.
+         * @param open lists only blocks with a side that is not closed in by others. All are counted.
+         */
+        public Look(double range, Set<String> only, boolean open, Seen memory) {
             this.range = range;
             this.only = only;
+            this.open = open;
             this.memory = memory;
             from = Minecraft.getInstance().player.getEyePosition();
             level = Minecraft.getInstance().level;
@@ -172,7 +177,9 @@ public final class Everything {
                         double dy = y0 + y + 0.5 - from.y;
                         double dz = z0 + z + 0.5 - from.z;
                         double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
-                        if (distance < type.worst()) type.add(new BlockPos(x0 + x, y0 + y, z0 + z), distance);
+                        if (distance >= type.worst()) continue;
+                        BlockPos pos = new BlockPos(x0 + x, y0 + y, z0 + z);
+                        if (!open || !Seen.buried(level, pos)) type.add(pos, distance);
                     }
                 }
             }

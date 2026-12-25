@@ -2,6 +2,9 @@ import { distance, find, seenAgo } from './look.js';
 import { travel } from './travel.js';
 
 const REACH_BLOCK = 1.5; // from the middle of a solid block to that of any beside it
+const AHEAD = 24; // blocks. Those nearer are sent without asking, also with see-all
+const REGION = 48; // how far ahead to ask for what is there. The rest comes on the way
+const ASIDE = 10; // for ways around
 const MEMORY_MS = 3000; // seen longer ago than this it may well have moved
 
 /** Task: go to something in sight, or seen before. Params: target, closeness, range. */
@@ -45,13 +48,25 @@ function groundOf({ body }, { block, entity, point }) {
     return block ? { x: block[0] + 0.5, y: block[1], z: block[2] + 0.5 } : point;
 }
 
+/** With see-all: has the blocks between here and a goal in the memory before a way is planned through them. */
+async function learnAhead(ctx, goal) {
+    const state = await ctx.nextState();
+    const away = distance(goal, state);
+    if (away < AHEAD) return;
+    const share = Math.min(1, REGION / away);
+    const ends = ['x', 'y', 'z'].map(axis => [state[axis], state[axis] + (goal[axis] - state[axis]) * share].sort((a, b) => a - b));
+    await ctx.body.learnRegion(ends.map(([low]) => Math.floor(low) - ASIDE), ends.map(([, high]) => Math.floor(high) + ASIDE));
+    ctx.check();
+}
+
 /**
  * Goes to a target by what was seen on the way.
  * @param {{name, point, block, entity}} target - as find in look.js gives it. An entity is followed when it moves.
  * @param {number} near - how close to get, in blocks. As close as one can stand when that is less.
  * @returns {Promise<string | null>} why it did not get there, in words, or null when it did.
  */
-export function travelTo(ctx, target, near) {
+export async function travelTo(ctx, target, near) {
+    if (ctx.body.sees_all) await learnAhead(ctx, groundOf(ctx, target));
     return travel(ctx, () => {
         const solid = target.block && ctx.body.memory.get(...target.block)?.top !== undefined;
         return { ...groundOf(ctx, target), radius: Math.max(near, solid ? REACH_BLOCK : 0.5) };

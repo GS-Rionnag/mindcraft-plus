@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, statSync, copyFileSync, utimesSync, rmSync, readFileSync, writeFileSync, renameSync, openSync, readSync, closeSync, appendFileSync } from 'fs';
 import path from 'path';
+import { SEE_ALL_FOLDER } from '../body/see_all_folder.js';
 
 // Sessions: a set of agents and all they have on disk, saved under a name and loaded again later.
 //
@@ -40,7 +41,8 @@ export const sessionBots = (name) => path.join(sessionDir(name), 'bots');
 export function syncDir(from, to) {
     mkdirSync(to, { recursive: true });
     let copied = 0;
-    const names = new Set(readdirSync(from));
+    // what see-all writes down is deleted when that ends, which a copy would outlast
+    const names = new Set(readdirSync(from).filter(name => name !== SEE_ALL_FOLDER));
     for (const name of names) {
         const source = path.join(from, name), target = path.join(to, name);
         const stat = statSync(source);

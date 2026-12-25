@@ -1,0 +1,381 @@
+// See-all: that what it knows ends with it. The switch itself is in the mod, see VisionTest.java and the client topic see_all.
+
+import { after, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import process from 'node:process';
+import { History } from '../../src/agent/history.js';
+import { ClientBody } from '../../src/body/client_body.js';
+import { SeeAllFolder } from '../../src/body/minds.js';
+import { TASKS } from '../../src/body/skills/index.js';
+import { TaskRunner } from '../../src/body/task_runner.js';
+import { ToldPlaces } from '../../src/body/told_places.js';
+import { syncDir } from '../../src/mindcraft/sessions.js';
+import { FAR, NEAR, brainAgent, sleep, until, use, withOutside } from './helpers/drivers.js';
+import { MiningBody } from './helpers/mining_body.js';
+
+const home = process.cwd();
+const folder = mkdtempSync(path.join(tmpdir(), 'mindcraft-see-all-'));
+process.chdir(folder); // the agents write to ./bots
+after(() => {
+    process.chdir(home);
+    rmSync(folder, { recursive: true, force: true });
+});
+
+let next_id = 1;
+/** The owner switches the mode, in the order the mod tells it. */
+function switchTo(body, see_all) {
+    body.sees_all = see_all;
+    body.vision_id = next_id++;
+    body.emit('vision', { see_all, id: body.vision_id });
+    if (body.has_control) body.owner('vision');
+}
+
+/** All that is in the files of a folder, as one text. */
+const written = (dir) => !existsSync(dir) ? '' : readdirSync(dir, { withFileTypes: true, recursive: true })
+    .filter(entry => entry.isFile()).map(entry => readFileSync(path.join(entry.parentPath, entry.name), 'utf8')).join('\n');
+
+const ORE = '(7, 60, 9)';
+
+// ---- the body and the runner ----
+
+class FakeLink extends EventEmitter {
+    constructor() {
+        super();
+        this.asked = [];
+        this.given_up = [];
+    }
+    ask(op, params) { this.asked.push({ op, params }); return new Promise(() => {}); }
+    giveUp(ops, why) { this.given_up.push({ ops, why }); }
+}
+
+test('each mode has a memory of its own, and the one of see-all begins empty each time', () => {
+    const link = new FakeLink();
+    const body = new ClientBody(link);
+    const event = (name, more) => link.emit('event', { event: name, world: 'w', dimension: 'd', ...more });
+    const see = (name, x) => event('seen', { types: [{ name }], cells: [0, x, 60, 0] });
+    link.emit('connected', { player: 'Owner', see_all: false, vision_id: 0 });
+    event('state');
+    see('gold_block', 1);
+    event('vision', { see_all: true, vision_id: 5 });
+    assert.equal(body.sees_all, true);
+    assert.deepEqual(link.given_up[0].ops, ['view', 'region', 'blocks', 'dig', 'part', 'inventory'], 'answers of the other mode reach nobody');
+    assert.equal(body.memory.get(1, 60, 0), undefined, 'nor does see-all know what sight does');
+    see('diamond_ore', 2);
+    assert.equal(body.memory.get(2, 60, 0).name, 'diamond_ore');
+    event('vision', { see_all: false, vision_id: 6 });
+    assert.equal(body.memory.get(1, 60, 0).name, 'gold_block');
+    assert.equal(body.memory.get(2, 60, 0), undefined);
+    assert.ok(!body.memory.names.includes('diamond_ore'));
+    event('vision', { see_all: true, vision_id: 7 });
+    assert.equal(body.memory.get(2, 60, 0), undefined);
+    // a mod that comes back in another mode, as after a restart of the game
+    link.emit('connected', { player: 'Owner', see_all: false, vision_id: 0 });
+    assert.equal(body.sees_all, false);
+    assert.equal(body.memory.get(1, 60, 0).name, 'gold_block');
+});
+
+test('nothing the body asks the mod for switches see-all on', () => {
+    const link = new FakeLink();
+    const body = new ClientBody(link);
+    body.backToSight();
+    assert.deepEqual(link.asked, [{ op: 'sight', params: undefined }]);
+    const methods = Object.getOwnPropertyNames(ClientBody.prototype);
+    assert.deepEqual(methods.filter(name => /see_?all|vision/i.test(name)), ['_vision']);
+});
+
+test('a switch ends the task and forgets it, and is no stop', async () => {
+    await withOutside(async ({ body, runner }) => {
+        const stops = [];
+        runner.on('stopped', reason => stops.push(reason));
+        const driver = { name: 'andy' };
+        const run = runner.run('goTo', FAR, driver);
+        await until(body, state => state.z > 2);
+        switchTo(body, true);
+        const ended = await run;
+        assert.deepEqual([ended.status, ended.by], ['interrupted', 'vision']);
+        const again = runner.run('goTo', FAR, driver);
+        const waits = runner.run('goTo', FAR, driver);
+        switchTo(body, false);
+        await again;
+        assert.equal((await waits).status, 'refused', 'it was asked for in the other mode');
+        assert.deepEqual([runner.unfinished, runner.stopped, body.has_control, stops], [null, false, false, []]);
+        body.state.z = 0.5;
+        assert.equal((await runner.run('goTo', NEAR, driver)).status, 'done');
+    });
+});
+
+// ---- outside agents ----
+
+test('an outside agent is told of a switch before anything else, and nothing it asked for before that is done', async () => {
+    await withOutside(async ({ body, runner, outside, claude, join }) => {
+        assert.doesNotMatch((await outside.call(claude, 'view', {})).text, /see-all/i);
+        const walk = outside.call(claude, 'goTo', FAR);
+        await until(body, state => state.z > 2);
+        switchTo(body, true);
+        const cut = await walk;
+        assert.match(cut.text, /switched on SEE-ALL[^]*ended with that/);
+        assert.equal(cut.error, true);
+        assert.match((await outside.call(claude, 'view', {})).text, /^<game_data[^]*Blocks around you/);
+        const codex = join('Codex');
+        const first = await outside.call(codex, 'goTo', NEAR);
+        assert.match(first.text, /SEE-ALL[^]*Nothing was done/);
+        assert.equal(runner.current, null);
+        assert.match((await outside.call(codex, 'status', {})).text, /Vision mode: see-all/);
+
+        switchTo(body, false);
+        const back = await outside.call(claude, 'status', {});
+        assert.match(back.text, /^The owner has switched back to SIGHT[^]*Vision mode: sight/);
+        assert.match(back.text, /No task has been started yet/, 'the latest task was one of see-all');
+        assert.match((await outside.call(codex, 'goTo', NEAR)).text, /SIGHT[^]*Nothing was done/);
+        assert.match((await outside.call(codex, 'goTo', NEAR)).text, /DONE/);
+    });
+});
+
+test('an answer that see-all gave too late does not reach an outside agent', async () => {
+    await withOutside(async ({ body, outside, claude }) => {
+        switchTo(body, true);
+        await outside.call(claude, 'status', {});
+        let answer;
+        body.view = () => new Promise(resolve => { answer = resolve; });
+        const view = outside.call(claude, 'view', {});
+        await sleep(5);
+        switchTo(body, false);
+        answer({ blocks: { diamond_ore: { count: 1, nearest: [[7, 60, 9]] } }, entities: [] });
+        const { text } = await view;
+        assert.match(text, /switched back to SIGHT/);
+        assert.doesNotMatch(text, /diamond|60/);
+    });
+});
+
+test('what an outside agent knows only from see-all is refused in sight, until it is seen', async () => {
+    const hidden = Object.fromEntries([[7, 60, 9], [8, 60, 9], [7, 60, 30]].map(at => [at.join(), null]));
+    await withOutside(async ({ body, outside, claude }) => {
+        switchTo(body, true);
+        body.seen = { blocks: { diamond_ore: { count: 1, nearest: [[7, 60, 9]] } }, entities: [{ id: 41, type: 'zombie', x: 20.5, y: 60, z: 20.5, height: 2 }] };
+        await outside.call(claude, 'status', {});
+        assert.ok((await outside.call(claude, 'view', {})).text.includes(ORE));
+        switchTo(body, false);
+        await outside.call(claude, 'status', {});
+        const go = (target) => outside.call(claude, 'goTo', { target, closeness: 1 });
+        for (const target of [{ block_loc: [7, 60, 9] }, { block_loc: [8, 60, 9] }, { entity_id: 41 }]) {
+            const { text, error } = await go(target);
+            assert.match(text, /REFUSED: you know this place or creature only from see-all/);
+            assert.ok(error);
+            assert.doesNotMatch(text, /60|41/, 'and it does not say again where that is');
+        }
+        assert.doesNotMatch((await outside.call(claude, 'lookAt', { target: { block_loc: [7, 60, 30] } })).text, /REFUSED/, 'nobody told it of this one');
+        delete hidden['7,60,9'];
+        assert.doesNotMatch((await outside.call(claude, 'lookAt', { target: { block_loc: [7, 60, 9] } })).text, /REFUSED/, 'it has been seen since');
+    }, {}, hidden);
+});
+
+test('that holds over a restart, for each world by itself, and the file does not say what it was', () => {
+    const file = path.join(folder, 'told', 'not_in_sight.json');
+    const memory = { get: () => undefined, entity: () => undefined };
+    new ToldPlaces(file).learn(['a', 'overworld'], `diamond_ore: 1 seen, nearest at ${ORE}, id 41, now at (1.5, 60.0, 2.5) {"block_loc":[-3,70,4]}`);
+    const told = new ToldPlaces(file);
+    const names = (where, params) => told.names(where, params, memory);
+    assert.ok(names(['a', 'overworld'], { target: { block_loc: [7, 60, 9] } }));
+    assert.ok(names(['a', 'overworld'], { target: { block_loc: [-3, 70, 4] } }));
+    assert.ok(names(['a', 'overworld'], { target: { entity_id: 41 } }));
+    assert.ok(!names(['a', 'overworld'], { target: { block_loc: [1, 60, 2] } }), 'where the player stood is no secret');
+    assert.ok(!names(['b', 'overworld'], { target: { block_loc: [7, 60, 9] } }));
+    assert.ok(!names(['a', 'overworld'], { target: { block_type: 'diamond_ore' }, range: 60 }));
+    assert.doesNotMatch(readFileSync(file, 'utf8'), /diamond|7, ?60|41,/);
+});
+
+// ---- the brain ----
+
+/** A brain with minds, a real history in a folder of its own, and what was printed. */
+function brainWithMinds(t, name) {
+    mkdirSync(`bots/${name}`, { recursive: true });
+    const agent = brainAgent(t);
+    agent.name = name;
+    agent.load_mem = true;
+    agent.history = new History(agent);
+    agent.prompts = [];
+    Object.assign(agent.prompter, {
+        profile: { conversing: 'Mode: $VISION_MODE' }, agent, _saveLog: () => { agent.saved_logs = (agent.saved_logs ?? 0) + 1; return Promise.resolve(); },
+        chat_model: { sendRequest: () => Promise.resolve('an answer') },
+        promptMemSaving: () => Promise.resolve('memory'),
+    });
+    agent._startMinds(new SeeAllFolder(`bots/${name}`));
+    return agent;
+}
+const conversation = (agent) => agent.history.getHistory().map(({ content }) => content).join('\n');
+const asked = async (agent, times) => { while (agent.asked.length < times) await sleep(1); };
+
+test('see-all has its own conversation and goal, and switching back restores those of sight with one note', async () => {
+    await withOutside(async (t) => {
+        const { body } = t;
+        const agent = brainWithMinds(t, 'ann');
+        agent.hear('owner', 'dig in the garden');
+        await asked(agent, 1);
+        agent.asked[0].answer(use('goal', { prompt: 'garden' }));
+        await asked(agent, 2);
+        const before = conversation(agent);
+        assert.match(before, /dig in the garden/);
+        assert.match(agent.prompter.profile.conversing, /only what is in view/);
+
+        switchTo(body, true);
+        assert.equal(conversation(agent), '');
+        assert.equal(agent.self_prompter.isActive(), false);
+        assert.match(agent.prompter.profile.conversing, /switched on see-all/);
+        const parked = JSON.parse(readFileSync('bots/ann/memory.json', 'utf8'));
+        assert.deepEqual([parked.self_prompt, parked.self_prompting_state], ['garden', 1], 'a restart in see-all does not lose the goal of sight');
+        agent.asked[1].answer('Late words of sight.');
+        agent.hear('owner', 'find diamonds');
+        await asked(agent, 3);
+        agent.asked[2].answer(`There is an ore at ${ORE}. ` + use('goTo', NEAR));
+        await asked(agent, 4);
+        console.log(`printed ${ORE}`);
+        await agent.history.save();
+        assert.match(conversation(agent), /find diamonds[^]*7, 60, 9/);
+        assert.match(written('bots/ann/see_all'), /printed \(7, 60, 9\)/);
+        await agent.prompter._saveLog('prompt');
+        assert.equal(agent.saved_logs, undefined, 'the logs of prompts stay after see-all');
+        const { begun } = agent;
+        const late = begun.run({ turns: 0, mind: agent.mind }, () => () => begun.getStore());
+        const see_all_mind = agent.mind;
+
+        switchTo(body, false);
+        assert.ok(late);
+        const after_switch = conversation(agent);
+        assert.ok(after_switch.startsWith(before), 'the conversation is as it was');
+        assert.equal(after_switch.match(/see-all, another mode/g).length, 1);
+        assert.match(after_switch, /goTo \(1 time\)/);
+        assert.equal(agent.self_prompter.isActive(), true);
+        assert.equal(agent.self_prompter.prompt, 'garden');
+        // the model answers for see-all only now, and what it says goes nowhere
+        agent.asked[3].answer(`Another ore is at ${ORE}.`);
+        await see_all_mind.history.add('system', ORE);
+        await see_all_mind.history.save();
+        await begun.run({ turns: 0, mind: see_all_mind }, async () => {
+            console.log(ORE);
+            assert.equal(await agent.prompter.chat_model.sendRequest([]), '');
+        });
+        await sleep(20);
+        assert.ok(!existsSync('bots/ann/see_all'));
+        assert.doesNotMatch(conversation(agent) + written('bots/ann'), /7, 60, 9|diamond|NEAR/);
+        assert.ok(!agent.said.slice(-1).join().includes('Another ore'));
+    });
+});
+
+test('a stop holds over a switch, either way', async () => {
+    await withOutside((t) => {
+        const agent = brainWithMinds(t, 'bo');
+        agent.stopByOwner();
+        switchTo(t.body, true);
+        assert.equal(agent.mayAct(), false);
+        agent._open();
+        assert.equal(agent.mayAct(), true, 'until the owner asks for something');
+        switchTo(t.body, false);
+        assert.equal(agent.mayAct(), false, 'sight was stopped and stays so');
+    });
+    await withOutside((t) => {
+        const agent = brainWithMinds(t, 'cy');
+        agent.begun.run(agent.period, () => agent.setGoal('garden'));
+        switchTo(t.body, true);
+        agent.stopByOwner();
+        switchTo(t.body, false);
+        assert.equal(agent.mayAct(), false);
+        assert.equal(agent.self_prompter.isActive(), false);
+        assert.equal(agent.cut.goal, 'garden', 'and /bot resume brings its goal back');
+    });
+});
+
+test('a restart in see-all takes it up again, and one after it was over leaves nothing of it', async () => {
+    await withOutside(async (t) => {
+        const agent = brainWithMinds(t, 'di');
+        switchTo(t.body, true);
+        await agent.history.add('system', `An ore at ${ORE}.`);
+        await agent.history.save();
+    });
+    const id = next_id - 1;
+    const restart = (fn) => withOutside(async (t) => {
+        const agent = brainWithMinds(t, 'di');
+        agent.start_with = { save_data: { self_prompt: 'garden', self_prompting_state: 1 }, init_message: null };
+        await fn(t, agent);
+        agent.period = null;
+    });
+    await restart(({ body }, agent) => {
+        Object.assign(body, { sees_all: true, vision_id: id });
+        body.emit('vision', { see_all: true, id });
+        assert.ok(conversation(agent).includes(ORE), 'the same see-all is still on');
+        assert.equal(agent.sight_mind.parked.goal, 'garden');
+    });
+    await restart(async (t, agent) => {
+        await agent._begin({ self_prompt: null }, null);
+        assert.match(conversation(agent), /the owner had you in see-all/);
+        assert.ok(!conversation(agent).includes(ORE));
+        assert.ok(!existsSync('bots/di/see_all'));
+    });
+});
+
+test('a saved session leaves out what see-all wrote', () => {
+    mkdirSync('bots/ed/see_all/histories', { recursive: true });
+    writeFileSync('bots/ed/memory.json', '{}');
+    writeFileSync('bots/ed/see_all/memory.json', ORE);
+    syncDir('bots/ed', 'sessions/ed');
+    assert.ok(existsSync('sessions/ed/memory.json'));
+    assert.ok(!existsSync('sessions/ed/see_all'));
+});
+
+// ---- the skills ----
+
+/** A MiningBody that knows everything. */
+class SeeingBody extends MiningBody {
+    constructor(options) {
+        super(options);
+        this.sees_all = true;
+        this.turns = [];
+    }
+    aimAlong(yaw) { this.turns.push(yaw); return super.aimAlong(yaw); }
+    learnRegion() { return Promise.resolve(); }
+    async view(range, only, open) {
+        const { blocks, entities } = await super.view();
+        const closed = ([x, y, z]) => [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].every(([dx, dy, dz]) => this.world(x + dx, y + dy, z + dz)?.top === 1);
+        const listed = Object.entries(blocks).filter(([name]) => !only || only.includes(name))
+            .map(([name, { nearest }]) => [name, { count: nearest.length, nearest: open ? nearest.filter(at => !closed(at)) : nearest }]);
+        return { blocks: Object.fromEntries(listed), entities };
+    }
+}
+
+async function withSeeing(options, fn) {
+    const body = new SeeingBody(options);
+    try {
+        await fn(body, new TaskRunner(body, TASKS));
+    } finally {
+        clearInterval(body.timer);
+    }
+}
+const PICKAXE = { items: [{ slot: 0, name: 'iron_pickaxe', count: 1 }] };
+
+test('with see-all what is not there is known at once, without looking around', async () => {
+    await withSeeing(PICKAXE, async (body, runner) => {
+        const looked = await runner.run('lookAt', { target: { block_type: 'diamond_ore' } });
+        assert.equal(looked.status, 'failed');
+        assert.match(looked.message, /no diamond_ore within 64 blocks in what is loaded/);
+        const dug = await runner.run('collectBlocks', { type: 'iron_ore', num: 1 });
+        assert.match(dug.message, /There is no iron_ore that you can get in what is loaded/);
+        assert.deepEqual(body.turns, []);
+    });
+});
+
+test('ore that is closed in on all sides is left alone and reported, and the open one is dug', async () => {
+    const blocks = { '0,60,3': 'iron_ore', '3,64,3': 'iron_ore' };
+    await withSeeing({ ...PICKAXE, blocks }, async (body, runner) => {
+        const { status, message } = await runner.run('collectBlocks', { type: 'iron_ore', num: 1 });
+        assert.equal(status, 'done', message);
+        assert.deepEqual(body.broken, ['3,64,3,iron_ore']);
+    });
+    await withSeeing({ ...PICKAXE, blocks: { '0,62,3': 'iron_ore' } }, async (body, runner) => {
+        const { message } = await runner.run('collectBlocks', { type: 'iron_ore', num: 1 });
+        assert.match(message, /1 are closed in by other blocks/);
+        assert.deepEqual(body.broken, []);
+    });
+});

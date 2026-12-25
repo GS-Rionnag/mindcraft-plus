@@ -1,6 +1,6 @@
 import { Planning } from '../path/plan.js';
 import { distance, flatDistance, yawTo } from './look.js';
-import { lineOver, swimOver } from './ground.js';
+import { isHidden, lineOver, swimOver } from './ground.js';
 
 // Gets the body along a planned way. The planner gives moves from block to block. A person does not walk from middle to
 // middle: this heads for the furthest block of the way it can go to in a straight line, which rounds off the corners, and
@@ -157,7 +157,7 @@ class Traveller {
     async _glanceAhead() {
         const goal = this.goal();
         const left = flatDistance(goal, this.state);
-        if (left < 1 || !this.state.on_ground) return;
+        if (left < 1 || !this.state.on_ground || this.body.sees_all) return;
         this._feel();
         const reach = Math.min(left, 4);
         const ahead = { x: this.state.x + (goal.x - this.state.x) / left * reach, z: this.state.z + (goal.z - this.state.z) / left * reach };
@@ -398,6 +398,14 @@ class Traveller {
     async _lookFor(point) {
         const at = blockOf(point);
         const learned = this.memory.learned;
+        if (this.body.sees_all) { // there is nothing to look for with the head
+            this.rest();
+            await this.body.learnRegion(at.map(n => n - 8), at.map(n => n + 8));
+            await this.next();
+            if (!this.memory.get(...at)) this._ignore(point); // it is not loaded
+            else if (this.memory.learned === learned) this.failures++;
+            return;
+        }
         const over_edge = this.standing && point.y < this.state.y - 0.5 && flatDistance(point, this.state) < 3;
         if (!over_edge && this._behindKnown(at)) {
             this._ignore(point);
@@ -427,24 +435,8 @@ class Traveller {
     }
 
     /** Whether blocks it knows hide a block from here, so that there is no use in stopping to look. */
-    _behindKnown([x, y, z]) {
-        const { state } = this;
-        const eye = [state.x, state.eye, state.z];
-        const hides = (cx, cy, cz) => {
-            const block = this.memory.get(cx, cy, cz);
-            return block?.bottom === 0 && block.top >= 1 && !block.climbable && block.open === undefined && !/glass|leaves/.test(block.name);
-        };
-        // the middle and the six sides, those on the far side too, which does no harm
-        return [[0.5, 0.5, 0.5], [0.05, 0.5, 0.5], [0.95, 0.5, 0.5], [0.5, 0.05, 0.5], [0.5, 0.95, 0.5], [0.5, 0.5, 0.05], [0.5, 0.5, 0.95]].every(([ax, ay, az]) => {
-            const way = [x + ax - eye[0], y + ay - eye[1], z + az - eye[2]];
-            const steps = Math.ceil(Math.hypot(...way) / 0.15);
-            for (let i = 1; i < steps; i++) {
-                const cell = way.map((v, axis) => Math.floor(eye[axis] + v * i / steps));
-                if (same(cell, [x, y, z])) return false;
-                if (hides(...cell)) return true;
-            }
-            return false;
-        });
+    _behindKnown(at) {
+        return isHidden(this.memory, this.state, at);
     }
 
     async _sneakTo(point) {
@@ -634,6 +626,7 @@ class Traveller {
     /** As it is, if that shows the ground ahead, or as little up or down as shows what has to be seen. */
     _pitch(yaw, line) {
         const { state, plan } = this;
+        if (this.body.sees_all) return this.keep(WALKING);
         if (plan.status === 'partial') {
             const { look } = plan;
             const flat = flatDistance(look, state);

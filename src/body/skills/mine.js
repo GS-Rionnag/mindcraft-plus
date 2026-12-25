@@ -1,3 +1,5 @@
+import { getAllBlocks } from '../../utils/mcdata.js';
+import { isHidden, isOpaque } from './ground.js';
 import { distance, flatDistance, settle } from './look.js';
 import { travelTo } from './walk.js';
 import { HOTBAR, aim, itemCounts, middleOf, sameBlock, selectSlot, wholeOf } from './hands.js';
@@ -6,6 +8,8 @@ import { isLeaves, isLog, meant } from './names.js';
 const REACH = 4.2; // the game allows 4.5 from the eye to the side of a block
 const HALF_WIDTH = 0.3; // of the player
 const RANGE = 48; // how far to look for blocks
+const FAR_RANGE = 128; // with see-all, when there is none in that
+const BESIDE = 1.5; // from the middle of a block to that of the one beside it, where no wall is in between
 const LOOKS_AROUND = 5; // views that make a full circle
 const LONGEST = 1200; // ticks. What takes longer is not worth standing there for
 const NOTHING_CAME = 8; // blocks broken in a row with nothing to show for it
@@ -222,7 +226,32 @@ class Collecting {
             const low = at[1] >= state.y - 0.01 ? 0 : inOwnColumn(state, at) ? 100 : 2;
             return (away <= REACH ? away * 0.3 : away) + turnTo(state, point) / 30 + low;
         };
-        return [...this.known.values()].filter(({ at }) => !this.skipped.has(key(at))).map(block => ({ ...block, cost: cost(block) })).sort((a, b) => a.cost - b.cost);
+        const can = ({ at }) => !this.skipped.has(key(at)) && !this.isShut(at);
+        return [...this.known.values()].filter(can).map(block => ({ ...block, cost: cost(block) })).sort((a, b) => a.cost - b.cost);
+    }
+
+    /** Whether other blocks close it in on all sides, which only see-all can know of a block. There is no way to dig it from. */
+    isShut([x, y, z]) {
+        const { sees_all, memory } = this.ctx.body;
+        return sees_all && [[0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]].every(([dx, dy, dz]) => isOpaque(memory.get(x + dx, y + dy, z + dz)));
+    }
+
+    /** Looks for it in all that is loaded, without turning the head. */
+    async findAnywhere() {
+        const { body } = this.ctx;
+        const names = getAllBlocks().map(({ name }) => name).filter(this.wanted);
+        for (const range of [RANGE, FAR_RANGE]) {
+            const { blocks } = await body.view(range, names, true);
+            this.ctx.check();
+            this.shut = 0;
+            for (const [name, { count, nearest }] of Object.entries(blocks)) {
+                if (!nearest.length) this.shut += count;
+                for (const at of nearest) this.add(at, name);
+            }
+            const found = this.best(await this.ctx.nextState());
+            if (found) return found;
+        }
+        return null;
     }
 
     /** The next one that can be dug from here. */
@@ -280,6 +309,7 @@ class Collecting {
         let state = await ctx.nextState();
         this.recallNear(state);
         if (this.best(state)) return this.best(state);
+        if (ctx.body.sees_all) return this.findAnywhere();
         await this.lookUpTrunk();
         state = await ctx.nextState();
         if (this.best(state)) return this.best(state);
@@ -310,7 +340,14 @@ class Collecting {
             problem = await travelTo(ctx, { name, point, block: at }, Math.hypot(near, at[1] - state.y));
             await ctx.body.hold([]);
         }
-        const there = await ctx.nextState();
+        let there = await ctx.nextState();
+        const isBehind = () => ctx.body.sees_all && isHidden(ctx.body.memory, there, at);
+        if (isBehind()) {
+            problem = await travelTo(ctx, { name, point, block: at }, Math.hypot(BESIDE, at[1] - there.y));
+            await ctx.body.hold([]);
+            there = await ctx.nextState();
+            if (isBehind()) throw new CannotDig(problem ? `you could not get to it: ${problem}` : 'other blocks are in front of it');
+        }
         if (distance(point, { ...there, y: there.eye }) > REACH + 0.4) throw new CannotDig(problem ? `you could not get to it: ${problem}` : 'you cannot get within reach of it');
         const now = await blockAt(ctx, at);
         if (now && !this.wanted(now.name)) return this.forget(at); // it is gone, or something else by now
@@ -436,7 +473,9 @@ export async function collectBlocks(ctx, { type, num = 1 }) {
             continue;
         }
         if (!next) {
-            why = `You looked around and see no ${run.broken || run.skipped.size ? 'more ' : ''}${type} that you can get.`;
+            const more = run.broken || run.skipped.size ? 'more ' : '';
+            why = ctx.body.sees_all ? `There is no ${more}${type} that you can get in what is loaded around you.${run.shut ? ` ${run.shut} are closed in by other blocks on all sides, and you do not dig a way to them.` : ''}`
+                : `You looked around and see no ${more}${type} that you can get.`;
             break;
         }
         try {

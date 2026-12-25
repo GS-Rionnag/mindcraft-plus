@@ -155,13 +155,14 @@ public final class Seen {
             i = i + 3 >= to ? from : i + 3;
             if (!all && !sight.near(pos) || !sight.loaded(pos)) continue;
             BlockState state = level.getBlockState(pos);
-            if (isSent(pos, id(state)) || !all && !state.isAir() && buried(pos)) continue;
+            if (isSent(pos, id(state)) || !all && !state.isAir() && buried(level, pos)) continue;
             if (all || sight.sees(pos, state)) record(sight, pos, state);
         }
         return i;
     }
 
-    private boolean buried(BlockPos pos) {
+    /** Whether full blocks close it in on all sides. */
+    static boolean buried(ClientLevel level, BlockPos pos) {
         return level.getBlockState(pos.above()).isSolidRender() && level.getBlockState(pos.below()).isSolidRender()
             && level.getBlockState(pos.north()).isSolidRender() && level.getBlockState(pos.south()).isSolidRender()
             && level.getBlockState(pos.west()).isSolidRender() && level.getBlockState(pos.east()).isSolidRender();
