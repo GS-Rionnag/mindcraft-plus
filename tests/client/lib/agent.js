@@ -40,7 +40,10 @@ export async function openPage() {
 /** Asks the bot something from the web page. */
 export const ask = (message) => agent.page.emit('send-message', AGENT, { from: 'ADMIN', message });
 
-/** Restarts the agent process, as the button on the web page does. */
+/** Runs a command with the web page's form for it. */
+export const askCommand = (name, params = {}) => new Promise(resolve => { agent.page.emit('run-command', AGENT, { name, params }, resolve); });
+
+/** Starts the agent's process again, as the web page can. */
 export async function restartAgent() {
     const before = connections();
     agent.page.emit('restart-agent', AGENT);

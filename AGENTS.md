@@ -40,7 +40,7 @@ There is no CI, so run lint and unit tests yourself and put the results in the P
 
 Baseline on 2026-12-24 (Node 22.24.0, Windows 11), so you can tell new failures from old ones:
 
-- `npm test`: 89 of 89 pass, and 128 more since for `src/body/`.
+- `npm test`: 89 of 89 pass, and 174 more since for `src/body/`.
 - `npx eslint .`: fails with 232 errors in 122 files checked. 32 are parse errors, because `eslint.config.js` sets
   ES2021 while the code uses static class fields and top-level `await`; files with one are not linted any further. 76
   are `no-undef`, nearly all Node globals such as `process`, because the config only declares browser globals. The rest
