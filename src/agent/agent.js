@@ -66,7 +66,11 @@ export class Agent {
         }
         this.blocked_actions = settings.blocked_actions;
         blacklistCommands(this.blocked_actions);
+        await this.startBody(save_data, init_message, note);
+    }
 
+    /** Joins the game, and starts listening and acting once in it. ClientAgent in src/body/ does this another way. */
+    startBody(save_data, init_message, note) {
         console.log(this.name, 'logging into minecraft...');
         this.bot = initBot(this.name);
         watchAggro(this.bot);

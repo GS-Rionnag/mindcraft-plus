@@ -1,5 +1,7 @@
 import { Agent } from '../agent/agent.js';
+import { ClientAgent } from '../body/client_agent.js';
 import { serverProxy } from '../agent/mindserver_proxy.js';
+import settings from '../agent/settings.js';
 import yargs from 'yargs';
 
 const args = process.argv.slice(2);
@@ -41,7 +43,7 @@ const argv = yargs(args)
         console.log('Connecting to MindServer');
         await serverProxy.connect(argv.name, argv.port);
         console.log('Starting agent');
-        const agent = new Agent();
+        const agent = settings.body === 'client' ? new ClientAgent() : new Agent();
         serverProxy.setAgent(agent);
         await agent.start(argv.load_memory, argv.init_message, argv.note);
     } catch (error) {

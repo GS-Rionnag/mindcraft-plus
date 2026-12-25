@@ -45,6 +45,15 @@ export function blacklistCommands(commands) {
     }
 }
 
+/** Puts other commands in the place of all there are, for a body that cannot do the usual ones. */
+export function replaceCommands(queries, actions) {
+    queryList.splice(0, Infinity, ...queries);
+    actionsList.splice(0, Infinity, ...actions);
+    commandList.splice(0, Infinity, ...queries, ...actions);
+    for (const name of Object.keys(commandMap)) delete commandMap[name];
+    for (const command of commandList) commandMap[command.name] = command;
+}
+
 export function commandExists(commandName) {
     return getCommand(commandName) !== undefined;
 }
@@ -297,7 +306,7 @@ export function parseCommandBlock(message) {
             json = JSON.parse(body);
         } catch (err) {
             if (labeled)
-                found = { ...position, error: `The command block is not valid JSON (${err.message}). Write it like this:\n` + commandBlock('collectBlocks', { type: 'oak_log', num: 10 }) };
+                found = { ...position, error: `The command block is not valid JSON (${err.message}). Write it like this:\n` + exampleBlock() };
             continue;
         }
         if (json === null || typeof json !== 'object' || Array.isArray(json)) {
@@ -330,6 +339,11 @@ function oneLineJson(value) {
 export function commandBlock(name, params = {}) {
     const json = Object.keys(params).length > 0 ? { name, params } : { name };
     return '```' + COMMAND_LABEL + '\n' + oneLineJson(json) + '\n```';
+}
+
+/** How a command is written, shown with one the model has. */
+function exampleBlock() {
+    return commandExists('collectBlocks') ? commandBlock('collectBlocks', { type: 'oak_log', num: 10 }) : commandBlock('goTo', { target: { block_type: 'oak_log' } });
 }
 
 const MAX_SHOWN_PARAM_LENGTH = 250;
@@ -460,7 +474,7 @@ export function getCommandSpec() {
 export function getCommandDocs(agent) {
     let docs = `\n*COMMAND DOCS\nYou can use the following commands to perform actions and get information about the world.\n` +
         `To use a command, end your response with a code block labeled "command" that holds a JSON object with the command's name and params, like this:\n` +
-        commandBlock('collectBlocks', { type: 'oak_log', num: 10 }) + '\n' +
+        exampleBlock() + '\n' +
         `Leave out "params" for a command without any, and leave out an optional param to get its default. Use one command per response, at the very end of it: anything after it is ignored. ` +
         `Only these blocks run commands. Writing a command's name in your message does nothing, so you can mention commands freely, ` +
         `but don't say you are doing something without the block. Never write the old form with an exclamation mark.\n` +

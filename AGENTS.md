@@ -29,13 +29,15 @@ Running bots needs a Minecraft server and, for real models, API keys in `keys.js
 | `npx eslint .` | nothing. There is no `lint` script |
 | `npm test` | nothing |
 | `npm run test:agent` | a live world with cheats on |
+| `gradlew build` in `client-mod/` | nothing: it downloads Minecraft and Java 25 the first time |
+| `npm run test:client` | a desktop. Opens a game window in the background for two to three minutes; clicking it can fail the test |
 | `npm run challenge` | a Paper server with RCON |
 
 There is no CI, so run lint and unit tests yourself and put the results in the PR.
 
 Baseline on 2026-12-24 (Node 22.24.0, Windows 11), so you can tell new failures from old ones:
 
-- `npm test`: 89 of 89 pass.
+- `npm test`: 89 of 89 pass, and 14 more since for `src/body/`.
 - `npx eslint .`: fails with 232 errors in 122 files checked. 32 are parse errors, because `eslint.config.js` sets
   ES2021 while the code uses static class fields and top-level `await`; files with one are not linted any further. 76
   are `no-undef`, nearly all Node globals such as `process`, because the config only declares browser globals. The rest
@@ -45,12 +47,14 @@ Baseline on 2026-12-24 (Node 22.24.0, Windows 11), so you can tell new failures 
 
 - `main.js`, `settings.js`: entry point and user settings
 - `src/agent/`: the agent; `commands/` is what the model can call, `library/` the skills behind it
+- `src/body/`: playing through the owner's own client (`body: "client"`): connection, skills, task runner, agent
+- `client-mod/`: the Fabric mod in that client. `README.md` there has the owner's instructions
 - `src/models/`: LLM providers and the prompter
 - `src/mindcraft/`, `src/process/`: MindServer, web page, agent processes
 - `src/utils/`: game data, bot creation, tick loop
 - `profiles/`: bot profiles; `profiles/defaults/` holds the base prompts and modes
 - `patches/`: changes to npm packages
-- `tests/`: `unit/`, `agent/` (in-world), `challenges/` (benchmarks, with their own `AGENTS.md`, which agents must not edit)
+- `tests/`: `unit/`, `agent/` (in-world), `client/` (the mod in a real client), `challenges/` (benchmarks, with their own `AGENTS.md`, which agents must not edit)
 - `bots/`, `sessions/`: runtime data, ignored by git except the two templates in `bots/`
 
 ## Conventions
@@ -67,6 +71,10 @@ Baseline on 2026-12-24 (Node 22.24.0, Windows 11), so you can tell new failures 
   cheap. Slower automatic behaviour belongs in a mode.
 - Do not store the agent or other outside objects on the mode controller: model-written code can reach it.
 - A new setting goes in `settings.js`, and in `src/mindcraft/public/settings_spec.json` to be settable from the web page.
+- The mod acts on the game only through `InputOut`. Its build fails when it uses any part of the game that is not in
+  `client-mod/input-only-allowed.txt`; read the top of that file before adding to it. Never weaken the check.
+- Code in `src/body/` uses the body, never a mineflayer `bot`. Skills run through `TaskRunner`, which must not know the
+  agent. What the mod did not see is unknown: never treat it as air.
 - A new LLM provider is a file in `src/models/` whose class has a static `prefix`. It is found automatically.
 - Change an npm package by editing it in `node_modules` and running `npx patch-package <name>`, which writes the patch
   to commit. Without a name it applies the existing patches.

@@ -1,11 +1,12 @@
 # Tests
 
-Three kinds, from quick to thorough. None needs a language model or an API key.
+Four kinds, from quick to thorough. None needs a language model or an API key.
 
 | what | where | needs | run with |
 | --- | --- | --- | --- |
 | Unit tests | `unit/` | nothing | `npm test` |
 | In-world tests | `agent/` | a Minecraft world with cheats | `npm run test:agent` |
+| Client test | `client/` | a desktop, see below | `npm run test:client` |
 | Challenges | `challenges/` | a Paper server with RCON | `npm run challenge` |
 
 ## Unit tests
@@ -20,6 +21,14 @@ Each test checks one small ability and should pass or fail the same way every ti
 mock model runs the agent tests. See the top of `agent/run.js` for options. About five minutes.
 
 Keep these minimal. A test that asks "can the bot get through this situation" is a challenge course, not a test.
+
+## Client test
+
+Plays through a real Minecraft client with the mod from `client-mod/`: a development client with its own folder
+(`client-mod/run/dev`), offline, in a new flat world, with the real agent and the mock model. A second mod plays the
+owner by calling the window's own input callbacks, so nothing is sent to the operating system. The window opens in the
+background. It takes two to three minutes, and leaves screenshots and `agent.log` in that folder. `-- --focus` runs only
+the check that needs the computer's real focus, and takes it for a few seconds.
 
 ## Challenges
 
