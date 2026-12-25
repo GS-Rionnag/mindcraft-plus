@@ -365,6 +365,7 @@ export class Source {
     /** Everything is told again at the next scan, to whoever begins to listen. */
     forget() {
         this.told.clear();
+        this.asked.clear(); // while nobody looked, a process may have ended and its number gone to another one
     }
 
     _get(run, where) {

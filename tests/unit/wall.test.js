@@ -337,6 +337,20 @@ test('words to a test that is gone from the page are kept, and more words to a s
     await assert.rejects(wall.say({ key: 'here/1', text: ' ' }), /not known/);
 });
 
+test('a letter about a test that is gone from the page says which one it was', async () => {
+    const { dir } = folders();
+    const wall = new Wall({ machines: [], feedback: new Feedback(path.join(dir, 'feedback'), { handle: 'a', send: () => Promise.resolve('msg_1') }), who: () => Promise.resolve([]) });
+    const mailed = ({ id }) => readFileSync(path.join(dir, 'feedback', id, 'message.md'), 'utf8');
+    const first = await wall.say({ key: 'here/7-a', at: 5, text: 'it looks away', about: 'The bot digs', whose: 'mining', session: 's-1', machine: 'this PC' });
+    assert.match(mailed(first), /Test: The bot digs\n[^]*Whose: workspace mining, agent orca_session_id:s-1\nWhere: this PC\nThe run: here\/7-a\n/);
+    assert.match(mailed(first), /There is no picture of the moment/);
+    // more words to it, from a page that has forgotten the rest
+    assert.match(mailed(await wall.say({ key: 'here/7-a', id: first.id, text: 'and then back' })), /Test: The bot digs\n[^]*workspace mining/);
+    const nameless = mailed(await wall.say({ key: 'here/8-b', text: 'what was that' }));
+    assert.match(nameless, /The run: here\/8-b/);
+    assert.doesNotMatch(nameless, /null|undefined/);
+});
+
 test('a run is over when its number belongs to a younger process', async () => {
     const { runs, slots } = folders();
     const child = start(['-e', 'setInterval(() => {}, 1000)'], process.env);
