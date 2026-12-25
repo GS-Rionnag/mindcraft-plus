@@ -215,6 +215,11 @@ OutsideAgents ─────┘                  src/body/skills/              
   what was seen can go on.
 - A long plan is spread over several states with `Planning`, while it walks on along the old one.
 - Travel does not wait for the answers to `hold` and `aim`: that would cost ticks. A refusal ends it at the next state.
+- Something beside a walk (a prototype: `watch` and `hit` of `goTo`, off unless given): a task can have `beside(params)`, a job
+  that runs with it on the same body. `limbs.js` gives each its share of the body: the walk has everything, and lends its eyes,
+  and nothing else, when its way is safe to walk without looking (`laneAhead` in `skills/steer.js`). Meanwhile `Steer` keeps to
+  the line with the keys alone. `skills/passing.js` has the look and the hit. For the hit the mod follows the creature by
+  itself and clicks once, only with the crosshair on it (`strike` in `Motor.java`).
 - `skills/ground.js` judges a straight walk by the blocks seen. Unseen is a problem of its own, never air.
 - `path/plan.js` plans a way over the blocks that were seen, with `Planning`, which the caller holds and gives a little
   time in every state until it has an answer. It knows no body: it gets the blocks through `get(x, y, z)` and gives moves,

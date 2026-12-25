@@ -121,6 +121,13 @@ What is behind something it has not seen, and it does not pretend to know. When 
 It remembers what it saw until mindcraft is closed, for each world and dimension by itself. On a server it forgets when you
 leave and come back, because it cannot tell whether that is the same world.
 
+## Looking and hitting on the way
+
+A first prototype. `/bot walk to the gold block and look at the cow on the way`: it runs past the cow, turns its head to it and
+back, and does not slow down. It leaves the look out where the ground beside its way is not level or not seen, and says so.
+It never looks at an enderman. An agent of your own can also name zombies, husks and drowned to `goTo` as `hit`: it hits
+each of them once when it comes past. It never hits anything it was not told to.
+
 ## What it cannot do yet
 
 Dig or build its way, open menus, or fight. If you die you have to press Respawn. It does not defend itself.
