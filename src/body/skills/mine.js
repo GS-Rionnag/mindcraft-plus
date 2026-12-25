@@ -1,5 +1,6 @@
 import { distance, flatDistance, settle, yawTo } from './look.js';
 import { lineOver } from './ground.js';
+import { travel } from './travel.js';
 import { travelTo } from './walk.js';
 import { HOTBAR, aim, itemCounts, middleOf, sameBlock, selectSlot, wholeOf } from './hands.js';
 import { isLeaves, isLog, meant } from './names.js';
@@ -509,6 +510,29 @@ class Collecting {
         return false;
     }
 
+    /**
+     * Goes for a drop, until more than so many arrived. It can come before one is there, and the place itself, such as a hole in
+     * a wall, may be one that cannot be stood in: then it would go on looking for a way.
+     * @returns {Promise<string | null>} why it did not get there, or null.
+     */
+    async goFor(point, radius, than) {
+        const { ctx } = this;
+        let came = false;
+        let ended = false;
+        const watch = async () => {
+            for (let i = 1; !ended && !came; i++) {
+                await ctx.nextState();
+                if (i % 3 === 0 && await this.count() > than) came = true;
+            }
+        };
+        watch().catch(() => { /* the walk ends with the same */ });
+        try {
+            return await travel(ctx, () => came ? { ...ctx.body.state, radius: 1 } : { ...point, radius: Math.max(radius, 0.5) }, SEARCH);
+        } finally {
+            ended = true;
+        }
+    }
+
     /** Picks up what the blocks broken lately dropped. */
     async gather() {
         const { ctx } = this;
@@ -543,7 +567,7 @@ class Collecting {
                 const point = below ? { x: x + 0.5, y: Math.floor(height + 0.01), z: z + 0.5 } :
                     beside ? { x: x + 0.5, y: level, z: z + 0.5 } : { x: item.x, y: height, z: item.z };
                 await this.clearWay(point);
-                const failed = await travelTo(ctx, { name: item.item, point }, below ? 0.5 : beside ? BESIDE : 0.9, SEARCH);
+                const failed = await this.goFor(point, below ? 0.5 : beside ? BESIDE : 0.9, before);
                 if (failed) missed.push(point);
                 problem = failed ?? problem;
                 await ctx.body.hold([]);
@@ -563,7 +587,7 @@ class Collecting {
             let there = true;
             if (flatDistance(place, state) > 1.3) {
                 await this.clearWay(place);
-                const failed = await travelTo(ctx, { name: 'where it was', point: place }, radius, SEARCH);
+                const failed = await this.goFor(place, radius, before);
                 if (failed) missed.push(place);
                 there = !failed;
                 problem = failed ?? problem;
