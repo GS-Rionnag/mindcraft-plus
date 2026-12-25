@@ -23,10 +23,11 @@ public final class Motor {
     public enum Key { FORWARD, BACK, LEFT, RIGHT, JUMP, SNEAK, SPRINT, ATTACK, USE }
 
     private sealed interface Aim {
-        record At(Vec3 point) implements Aim {}
+        record At(Vec3 point, double room) implements Aim {}
         record Along(double yaw, double pitch) implements Aim {}
     }
 
+    private static final double ALONG = 1; // degrees a direction may be off
     private static final Set<Key> CARRIED = EnumSet.complementOf(EnumSet.of(Key.ATTACK, Key.USE));
 
     private final Set<Key> wanted = EnumSet.noneOf(Key.class);
@@ -47,8 +48,9 @@ public final class Motor {
         wanted.addAll(keys);
     }
 
-    public void aimAt(Vec3 point) {
-        aim = new Aim.At(point);
+    /** @param room how far from the point, in blocks, is still on what is aimed at */
+    public void aimAt(Vec3 point, double room) {
+        aim = new Aim.At(point, room);
         aimed = false;
     }
 
@@ -160,10 +162,12 @@ public final class Motor {
 
         double yaw;
         double pitch;
+        double size;
         switch (aim) {
             case Aim.Along along -> {
                 yaw = along.yaw;
                 pitch = along.pitch;
+                size = ALONG;
             }
             case Aim.At at -> {
                 Vec3 eye = player.getEyePosition();
@@ -174,6 +178,7 @@ public final class Motor {
                 // straight above or below has no direction: keep the one there is
                 yaw = flat < 1e-3 ? player.getYRot() : Math.toDegrees(Math.atan2(-dx, dz));
                 pitch = Math.toDegrees(-Math.atan2(dy, flat));
+                size = Math.toDegrees(Math.atan2(at.room, Math.hypot(dy, flat)));
             }
         }
         pitch = Math.clamp(pitch, -90, 90);
@@ -181,11 +186,10 @@ public final class Motor {
         double sensitivity = options.sensitivity().get() * 0.6 + 0.2;
         // the game's own formula: pixels times this, times 0.15, are degrees
         double degreesPerPixel = sensitivity * sensitivity * sensitivity * 8 * 0.15;
-        int[] move = curve.frame(player.getYRot(), player.getXRot(), yaw, pitch, seconds, degreesPerPixel);
+        int[] move = curve.frame(player.getYRot(), player.getXRot(), yaw, pitch, seconds, degreesPerPixel, size);
         int dx = options.invertMouseX().get() ? -move[0] : move[0];
         int dy = options.invertMouseY().get() ? -move[1] : move[1];
-        double off = Math.hypot(AimCurve.wrap(yaw - player.getYRot()), pitch - player.getXRot());
-        aimed = off < Math.max(AimCurve.AIMED, degreesPerPixel);
+        aimed = curve.still();
         if (dx != 0 || dy != 0) InputOut.moveMouse(dx, dy);
     }
 }

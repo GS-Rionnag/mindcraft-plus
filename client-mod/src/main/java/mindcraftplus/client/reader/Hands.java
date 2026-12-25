@@ -82,7 +82,7 @@ public final class Hands {
     }
 
     /**
-     * Where to aim to have the crosshair on a block, within reach: {x, y, z, side}, the good point that takes the least
+     * Where to aim to have the crosshair on a block, within reach: {x, y, z, side, room}, the good point that takes the least
      * turning. When something the crosshair cannot pass is
      * in front of every part that is seen, such as tall grass, {behind: [x, y, z], name} says what. Empty when no part is
      * seen, or none within reach.
@@ -137,6 +137,8 @@ public final class Hands {
                     answer.addProperty("y", point.y);
                     answer.addProperty("z", point.z);
                     answer.addProperty("side", name);
+                    // how far one may be off without leaving it, for the aim
+                    answer.addProperty("room", Math.clamp((1 - edge) * box.getSize() / 2 * 0.7, 0.01, 0.1));
                 }
             }
         }
