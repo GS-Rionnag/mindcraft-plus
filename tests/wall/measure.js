@@ -41,7 +41,7 @@ const answers = () => fetch(`http://127.0.0.1:${PORT}/`).then(({ ok }) => ok, ()
 const ABOUT = 'Whether looking at a test slows it: the same walks with the page closed and open';
 
 async function main() {
-    about(ABOUT);
+    about(ABOUT, { tool: true });
     startRelay();
     startAgent([]);
     await startGame();

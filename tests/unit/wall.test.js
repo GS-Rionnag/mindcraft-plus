@@ -71,12 +71,22 @@ test('the output of practice courses tells which one runs', () => {
 test('commands are told in plain words, from every way to start them', () => {
     const about = (command) => commandWords(command.split(' '), root).about;
     assert.match(about('npm run test:client -- walk'), /^The bot walks to a block/);
-    assert.equal(about('node tests/client/run.js travel head gaze'), 'The bot in the real game: travel, head and gaze');
+    assert.match(about('node tests/client/run.js owner head gaze'), /^The bot moves its head .*\. And 2 other subjects$/);
     assert.match(about('npm --prefix scratch/pr2 run test:client -- use'), /uses things/);
     assert.match(about('node tests/client/fights.js --times 3 zombie:night:sword'), /a zombie at night with a sword/);
     assert.match(about('node tests/client/courses/run.js --candidates a,b=x --courses one_gap'), /^2 versions .*one gap$/);
     assert.match(about('node lab/some_thing.js 3'), /some thing/);
     assert.ok(about(''));
+});
+
+test('a check of the tools is told from a test of how the bot plays', () => {
+    const tool = (command) => !!commandWords(command.split(' '), root).tool;
+    assert.deepEqual(['npm run test:client -- owner takeover', 'node tests/wall/measure.js 6', 'npm test', 'npm run test:client -- owner walk', 'node tests/client/fights.js pen', 'npm run test:client'].map(tool),
+        [true, true, true, false, false, false]);
+    const wall = new Wall({ machines: [], feedback: new Feedback(path.join(folders().dir, 'none'), {}), who: () => Promise.resolve([{ path: 'C:/x', name: 'test-client', agents: [] }]) });
+    wall.places = [{ path: 'C:/x', name: 'test-client', agents: [] }, { path: 'C:/y', name: 'mining', agents: [] }];
+    const said = (run) => wall._view({ key: 'here/1', machine: { name: 'here' }, run: { id: '1', state: 'waits', command: ['node', 'tests/client/run.js', 'walk'], ...run }, now: null }).tool;
+    assert.deepEqual([said({ for: 'mining' }), said({ for: 'test-client' }), said({ for: 'mining', test: { about: 'x', tool: true } })], [false, true, true]);
 });
 
 test('what goes on is said from the task, the keys and the test, in that order', () => {

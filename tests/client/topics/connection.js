@@ -4,6 +4,7 @@ import { status, walking } from '../lib/game.js';
 import { relay } from '../lib/relay.js';
 
 export const about = 'When the connection to the bot breaks, it lets go of every key, and comes back by itself';
+export const tool = true;
 
 export async function run() {
     section('losing the connection');

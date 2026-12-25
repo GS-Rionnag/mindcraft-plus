@@ -26,7 +26,7 @@ const SCRIPTS = {
     'film_passing.js': 'A film of the bot looking and hitting while it runs past',
     'film_tunnel.js': 'A film of the bot running through a low tunnel',
     'ten_trips.js': 'The bot goes the same way ten times, to see how much it differs',
-    'ground_race.js': 'Ways of running are timed against each other in the real game',
+    'ground_race.js': 'The bot runs the same way in different styles, to find the fastest',
 };
 
 const FIGHTS = {
@@ -50,11 +50,14 @@ export function fightWords(name) {
     return FIGHTS[name] ?? spaced(name);
 }
 
-const topic_files = new Map(); // file: {at, about}
+// what checks the tools the tests are made with, and says nothing about how the bot plays
+const TOOLS = new Set(['measure.js', 'pretend.js', 'crowd.js']);
 
-/** The sentence a topic has about itself, in the branch that runs it or in ours. */
+const topic_files = new Map(); // file: {at, about, tool}
+
+/** What a topic says of itself, {about, tool}, in the branch that runs it or in ours. */
 function topicWords(name, root) {
-    if (!/^\w+$/.test(name)) return null;
+    if (!/^\w+$/.test(name)) return {};
     for (const folder of [root, own_root]) {
         if (!folder) continue;
         const file = path.join(folder, 'tests/client/topics', `${name}.js`);
@@ -62,18 +65,19 @@ function topicWords(name, root) {
             if (!existsSync(file)) continue;
             const at = statSync(file).mtimeMs;
             if (topic_files.get(file)?.at !== at) {
-                const found = readFileSync(file, 'utf8').match(/^export const about = (['"`])(.*)\1;/m);
-                topic_files.set(file, { at, about: found ? found[2].replaceAll(/\\(.)/g, '$1') : null });
+                const text = readFileSync(file, 'utf8');
+                const found = text.match(/^export const about = (['"`])(.*)\1;/m);
+                topic_files.set(file, { at, about: found ? found[2].replaceAll(/\\(.)/g, '$1') : null, tool: /^export const tool = true/m.test(text) });
             }
-            const { about } = topic_files.get(file);
-            if (about) return about;
+            if (topic_files.get(file).about) return topic_files.get(file);
         } catch { /* another computer's folder */ }
     }
-    return TOPICS[name] ?? null;
+    return { about: TOPICS[name] };
 }
 
 /** What a command tests: {about, parts, each}, parts being the names of what it goes through, if that can be
- * told, and each what puts such a name in words when there is one check for each. vague is set when the command says nothing. */
+ * told, and each what puts such a name in words when there is one check for each. vague is set when the command says nothing,
+ * and tool when it checks the tools and not the bot. */
 export function commandWords(command = [], root = null) {
     const words = command.join(' ').split(/\s+/).filter(word => word);
     const at = words.findIndex(word => /\.m?js$/.test(word) && !/node_modules/.test(word));
@@ -84,8 +88,12 @@ export function commandWords(command = [], root = null) {
     const names = rest.filter((word, i) => !word.startsWith('-') && !(rest[i - 1]?.startsWith('--') && rest[i - 1] !== '--'));
     if (is_client) {
         if (!names.length) return { about: 'The bot plays in the real game, on every subject one after the other', parts: [] };
-        if (names.length === 1) return { about: topicWords(names[0], root) ?? `The bot in the real game: ${spaced(names[0])}`, parts: names };
-        return { about: `The bot in the real game: ${list(names.map(spaced))}`, parts: names };
+        const all = names.map(name => ({ name, ...topicWords(name, root) }));
+        const tool = all.every(topic => topic.tool);
+        // of several, the first that is about the bot
+        const first = all.find(topic => topic.about && !topic.tool) ?? all[0];
+        const more = names.length - 1;
+        return { about: `${first.about ?? `The bot in the real game: ${spaced(first.name)}`}${more ? `. And ${more} other subject${more > 1 ? 's' : ''}` : ''}`, parts: names, tool };
     }
     if (/courses\/run\.js$/.test(script ?? '')) {
         const courses = (rest[rest.indexOf('--courses') + 1] ?? '').split(',');
@@ -93,8 +101,9 @@ export function commandWords(command = [], root = null) {
         const which = rest.includes('--courses') ? `: ${list(courses.map(spaced))}` : '';
         return { about: against > 1 ? `${against} versions of the bot play the same practice courses, to see which is better${which}` : `The bot plays practice courses, and gets a score for each${which}`, parts: rest.includes('--courses') ? courses : [] };
     }
-    if (withoutGame(command)) return { about: 'Many small checks of how the bot thinks, without a game', parts: [] };
+    if (withoutGame(command)) return { about: 'Many small checks of how the bot thinks, without a game', parts: [], tool: true };
     const base = script?.split('/').at(-1);
+    if (TOOLS.has(base)) return { about: 'The tools for the tests are checked', parts: [], tool: true };
     if (base === 'fights.js') return { about: names.length && names.length < 4 ? `The bot fights: ${list(names.map(fightWords))}` : SCRIPTS[base], parts: names, each: fightWords };
     if (base === 'screens.js') return { about: SCRIPTS[base], parts: names, each: spaced };
     if (SCRIPTS[base]) return { about: SCRIPTS[base], parts: names };

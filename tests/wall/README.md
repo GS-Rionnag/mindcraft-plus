@@ -31,8 +31,9 @@ Nothing: the library in `tests/client/lib` tells sections, checks, tasks and rep
 
 | | |
 | --- | --- |
-| `about('The bot digs a stair down')` | The whole test in one plain sentence. In a topic: `export const about` |
-| `part({ n: 3, of: 8, name, about })` | The part that begins. `run.js`, courses, terrain and screens do it |
+| `about('The bot digs a stair down')` | What the bot tries to do in the whole test, in one plain sentence. In a topic: `export const about` |
+| `about('...', { tool: true })` | It checks a tool, or the owner taking over, and not how the bot plays. In a topic: `export const tool = true`. The page leaves these out until "also show checks of the tools" is on, and with them unit tests and the runs of the workspaces in `TEST_WALL_TOOLS` |
+| `part({ n: 3, of: 8, name, about })` | The part that begins. Its `about` is what a tile says while it runs. `run.js`, courses, terrain and screens do it |
 | `part({ ..., attempt: { name, by, score, best } })` | One of several ways to do the same thing, and how it stands against the best |
 | `doing('The owner presses a key')` | What happens at this moment, when a section says too little |
 | `watchRunner(runner)` | For a test with a `TaskRunner` of its own: tells its tasks and reports |

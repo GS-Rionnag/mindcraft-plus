@@ -64,9 +64,12 @@ function changed() {
 
 const short = (text, most = 400) => String(text ?? '').slice(0, most);
 
-/** What the whole test is about, in one plain sentence for someone who does not read code. */
-export function about(text) {
-    test.about = short(text);
+/**
+ * What the bot tries to do in the whole test, in one plain sentence for someone who does not read code.
+ * @param {{tool: boolean}} options - tool: it checks a tool, and not how the bot plays. The page leaves it out until asked.
+ */
+export function about(text, { tool = null } = {}) {
+    Object.assign(test, { about: short(text), tool });
     changed();
 }
 

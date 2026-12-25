@@ -10,7 +10,8 @@
 // account and no LLM, and gives no input to the operating system.
 //
 // To add a test, add a file to topics/. It exports run(), and if it needs them:
-//   about    what it is about in one plain sentence, for the page that shows running tests (tests/wall/README.md)
+//   about    what the bot tries to do in one plain sentence, for the page that shows running tests (tests/wall/README.md)
+//   tool     true if it checks a tool or the owner taking over, and not how the bot plays. The page leaves it out until asked
 //   rules    what the mock model answers, see src/models/mock.js. Every topic's rules are in one list, so match words no
 //            other topic uses
 //   scene    commands that build what it needs, after the world was put back to lib/scene.js

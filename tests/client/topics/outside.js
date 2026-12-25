@@ -5,6 +5,7 @@ import { connectApp, first } from '../lib/outside.js';
 import { relay } from '../lib/relay.js';
 
 export const about = 'Another agent, such as Claude or Codex, plays through the bot, and the owner can take over';
+export const tool = true;
 
 export async function run() {
     section('an outside agent plays');

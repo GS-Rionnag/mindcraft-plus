@@ -86,13 +86,15 @@ function noPicture(run) {
 function drawTile(key) {
     const run = runs.get(key), tile = tiles.get(key);
     const picture = pictures.get(key);
-    put(tile.about, run.about);
+    // what the bot tries now says more than what the whole test is about
+    put(tile.about, run.part?.about ?? run.about);
+    tile.box.title = run.part?.about ? run.about : '';
     put(tile.doing, capital((nows.get(key)?.doing ?? run.doing ?? '').replace(/^The bot (is )?/, ''))); // there is little room
     put(tile.none, picture ? '' : noPicture(run));
     put(tile.machine, run.machine);
     tile.machine.hidden = !several();
     const attempt = attemptText(run.part);
-    const text = attempt || partText(run.part);
+    const text = attempt || partText(run.part && { ...run.part, about: run.part.about ? '' : null });
     const wrong = run.failed ? `${run.failed} wrong` : '';
     const say = `${wrong}|${text}`;
     if (tile.said !== say) {
@@ -117,7 +119,7 @@ const SORTS = {
     failed: (a, b) => b.failed - a.failed || b.started - a.started,
     whose: (a, b) => (a.whose ?? '').localeCompare(b.whose ?? '') || b.started - a.started,
 };
-const sifted = (run) => (!$('whose').value || run.whose === $('whose').value) && (!$('where').value || run.machine === $('where').value);
+const sifted = (run) => ($('tools').checked || !run.tool) && (!$('whose').value || run.whose === $('whose').value) && (!$('where').value || run.machine === $('where').value);
 
 /** Fits all tiles on the screen, as large as they can be. */
 function layOut(count) {
@@ -205,7 +207,9 @@ function drawBelow() {
     $('ended').replaceChildren(...ended.map(run => row(run, make('span', 'how', WORDS[run.how]), ' ', make('b', '', run.about), make('p', '', run.reason),
         make('p', '', facts(whoText(run), run.started && `took ${length(run.ended - run.started)}`, `${span(now - run.ended)} ago`, several() && run.machine)))));
     if (!ended.length) $('ended').append(make('li', 'empty', 'No test has ended yet.'));
-    const count = (state) => [...runs.values()].filter(run => run.state === state).length;
+    const count = (state) => [...runs.values()].filter(run => run.state === state && ($('tools').checked || !run.tool)).length;
+    const tools = [...runs.values()].filter(({ tool, state }) => tool && state === 'runs').length;
+    put($('tools_count'), tools ? ` (${tools} now)` : '');
     const [run_now, wait] = [count('runs'), count('waits')];
     put($('summary'), `${run_now === 1 ? '1 test runs' : `${run_now || 'No'} tests run`}${wait ? `, ${wait} ${wait === 1 ? 'waits' : 'wait'}` : ''}`);
     fillSelect($('whose'), 'all agents', [...new Set([...runs.values()].map(({ whose }) => whose).filter(name => name))].sort());
@@ -541,7 +545,9 @@ const fromHash = () => openBig(decodeURIComponent(location.hash.slice(1)) || nul
 addEventListener('hashchange', fromHash);
 addEventListener('resize', () => { layOut(tiles.size); look(); });
 document.addEventListener('visibilitychange', look);
-for (const id of ['whose', 'where', 'sort']) {
+try { $('tools').checked = localStorage.getItem('tools') === '1'; } catch { /* asked for anew each time */ }
+$('tools').addEventListener('change', () => { try { localStorage.setItem('tools', $('tools').checked ? '1' : '0'); } catch { /* as above */ } });
+for (const id of ['whose', 'where', 'sort', 'tools']) {
     $(id).addEventListener('change', () => { drawBelow(); drawWall(); });
 }
 setInterval(tick, 1000);

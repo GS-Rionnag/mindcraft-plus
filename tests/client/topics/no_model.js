@@ -5,6 +5,7 @@ import { connectApp, first } from '../lib/outside.js';
 import { relay } from '../lib/relay.js';
 
 export const about = 'Without a language model the bot says so, and other agents can still play through it';
+export const tool = true;
 
 export const order = 100; // mindcraft has no model after this
 

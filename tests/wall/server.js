@@ -29,6 +29,8 @@ const BIG = { fps: 12, now_ms: 250 };
 const SLOW_LINK = 512 * 1024; // bytes on the way to a page, above which it gets no more pictures
 const FILES = { '/': ['index.html', 'text/html'], '/page.js': ['page.js', 'text/javascript'], '/page.css': ['page.css', 'text/css'],
     '/film': ['film.html', 'text/html'], '/film.js': ['film.js', 'text/javascript'], '/film.css': ['film.css', 'text/css'], '/make.js': ['make.js', 'text/javascript'] };
+// workspaces that build tools: what they run is a check of those, whatever the bot does in it
+const TOOL_MAKERS = (process.env.TEST_WALL_TOOLS ?? 'test-wall,test-client').split(',');
 const MOST_BODY = 100000;
 const MOST_NOTE = 24 * 1024 * 1024; // with the pictures that were drawn on
 const HEADERS = { 'content-security-policy': "default-src 'self'; img-src 'self' blob: data:; frame-ancestors 'none'", 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' };
@@ -140,7 +142,7 @@ export class Wall {
     }
 
     _view({ key, machine, run, now }) {
-        const { about, parts, each, vague } = commandWords(run.command ?? [], run.root);
+        const { about, parts, each, vague, tool } = commandWords(run.command ?? [], run.root);
         const known = { ...run, parts, each };
         const ended = run.state === 'ended' ? { ended: run.ended, ...outcome(known) } : {};
         const told = run.test?.passed || run.test?.failed ? run.test : run.log;
@@ -150,6 +152,7 @@ export class Wall {
         return {
             key, machine: run.where && run.where !== 'here' ? run.where : machine.label, far: machine.name !== 'here', state: run.state, place: run.place, alone: run.alone, about: run.test?.about ?? instead ?? about, part: partWords(known),
             doing: run.state === 'runs' ? momentWords(known, now) : null, ...whose, why: instead ? null : why,
+            tool: run.test?.tool ?? (!!tool || TOOL_MAKERS.some(name => whose.whose === name.replaceAll(/[_-]+/g, ' '))),
             queued: run.queued, started: run.started, first: run.kind === 0, last: run.kind === 3, passed: told?.passed ?? 0, failed: told?.failed ?? 0,
             game: run.game ?? !withoutGame(run.command), sees: run.live || machine.windows ? 'live' : run.shot_at ? 'shot' : null, told: !!(run.test || run.log?.lines.length), ...ended,
         };

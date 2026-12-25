@@ -30,6 +30,7 @@ nav a:hover { color: var(--ink); }
 nav a[aria-current] { background: var(--card); color: var(--ink); font-weight: 600; }
 #trouble { color: var(--warm); font-size: .85rem; flex: 1; min-width: 0; }
 #sieve { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--quiet); font-size: .9rem; }
+#sieve input { accent-color: var(--good); vertical-align: -1px; }
 select { background: var(--card); color: var(--ink); border: 1px solid var(--edge); border-radius: 6px; padding: 3px 6px; max-width: 14em; }
 
 #wall { display: grid; gap: 10px; padding: 0 16px; justify-content: center; }

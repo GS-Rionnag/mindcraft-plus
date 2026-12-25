@@ -5,6 +5,7 @@ import { bot, driver, home, status, type } from '../lib/game.js';
 import { command } from '../lib/agent.js';
 
 export const about = 'Nothing the bot held goes on in the owner\'s hands after they take over';
+export const tool = true;
 
 export const scene = ['setblock 0 -60 3 oak_log'];
 export const rules = [

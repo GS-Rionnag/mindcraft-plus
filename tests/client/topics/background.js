@@ -3,6 +3,7 @@ import { ask } from '../lib/agent.js';
 import { bot, driver, home, status, walking, windowless } from '../lib/game.js';
 
 export const about = 'The bot goes on with its work while the game is in the background or minimised';
+export const tool = true;
 
 export const order = 80; // it leaves the window minimized, and bringing it back could take the focus of this computer
 
