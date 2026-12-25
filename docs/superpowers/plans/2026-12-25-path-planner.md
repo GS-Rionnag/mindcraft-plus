@@ -21,9 +21,13 @@ follow with real keys and a mouse. Plain JavaScript in `src/body/path/`, with no
   the way. Rating them by distance alone made it swing between two ends of a wall.
 - **A known way wins** unless it costs more than about twice what the way through the unknown might.
 - **Drops that cannot be climbed again** count extra on the way to a place to look, not on a known way.
-- **Jumps** are offered only when a tick's worth of takeoff spots lands them. A level gap of four fails that, so it is left out.
-- **Bounded work:** `planPath` looks at 2,000 places at most, and a way that takes more is partial. `Planning` finishes such ways
-  over several states.
+- **Jumps** are offered only when they land wherever in the run the ticks fall. A level gap of four fails that, so it is left out.
+- **Bounded work:** a call of `planPath` looks at 2,000 places or takes 25 ms, whichever comes first. If nothing was seen at
+  the goal by then, it goes to look at the most promising place, which always teaches something. Else it says `unfinished`,
+  and the next call goes on with the same search. It used to go as near to the goal as it had got, which made it swing or
+  give up in front of a wide wall. `Planning` is the same search in the caller's hands.
+- **What holds a door or a ladder** counts as a full block when it was not seen, since they hide it and would fall off
+  without it. This is the only thing taken for granted about an unseen block.
 
 ## Not in it
 

@@ -3,35 +3,40 @@ import assert from 'node:assert/strict';
 import { JUMPS } from '../../src/body/path/plan.js';
 import { BODY_HALF, jumpAlong } from './helpers/path_physics.js';
 
-const LAST = 0.7; // where a person still dares to jump: the feet are off the block from 0.8
-const ON = 0.5 + BODY_HALF - 0.1; // landing this far from the middle of a block still holds, with a little to spare
-const TICK = 0.29; // about what a sprinting player moves in a tick, so a spot this wide is hit at any timing
+const EDGE = 0.5 + BODY_HALF; // the feet are off a block this far from its middle
+const ON = EDGE - 0.05; // landing this far from the middle of a block holds, with a little to spare
+const TICK = 0.29; // about what a sprinting player moves in a tick
 
-/** How wide the part of the takeoff block is from which a jump lands. */
-function window(distance, rise, start, slack = 1) {
-    let from = null, to = null;
-    for (let takeoff = 0; takeoff <= LAST; takeoff += 0.01) {
+/** Whether a jump lands wherever in its run the ticks fall, when made in the first one past `takeoff`. */
+function lands({ distance, rise, run, slack = 1 }, takeoff) {
+    const start = run ? -1 : -0.35;
+    for (let phase = 0; phase <= TICK; phase += 0.01) {
         const landed = [true, false].some(sprint => {
-            const jump = jumpAlong({ start: Math.min(start, takeoff), takeoff, rise, sprint });
-            // too far is no trouble: one holds back in the air
-            return jump && jump.from <= 0.5 + BODY_HALF && jump.at >= distance - ON * slack;
+            const jump = jumpAlong({ start: Math.min(start + phase, takeoff), takeoff, rise, sprint });
+            // The game moves down before it moves sideways, so the feet must be over the block before the tick they land in.
+            // Too far is no trouble: one holds back in the air
+            return jump && jump.from <= EDGE && jump.touch >= distance - ON * slack;
         });
-        if (!landed) continue;
-        from ??= takeoff;
-        to = takeoff;
+        if (!landed) return false;
     }
-    return from === null ? 0 : to - from;
+    return true;
 }
 
-test('every jump the planner offers can be made with room to spare', () => {
-    for (const { distance, rise, run } of JUMPS.STRAIGHT_JUMPS)
-        assert.ok(window(distance, rise, run ? -1 : -0.35) >= TICK, `${distance} on, ${rise} up: ${window(distance, rise, run ? -1 : -0.35)}`);
+/** How many of the places to jump from, a hundredth of a block apart, are sure to land. */
+function sure(jump) {
+    let count = 0;
+    for (let takeoff = 0; takeoff <= EDGE; takeoff += 0.01) if (lands(jump, takeoff)) count++;
+    return count;
+}
+
+test('every jump the planner offers can be made, wherever the ticks fall', () => {
+    for (const jump of JUMPS.STRAIGHT_JUMPS) assert.ok(sure(jump) > 0, `${jump.distance} on, ${jump.rise} up`);
     for (const { at, rise } of JUMPS.SLANTED) {
-        const length = Math.hypot(...at);
-        assert.ok(window(length, rise, -0.35, length / Math.max(...at)) >= TICK, `${at}, ${rise} up`);
+        const distance = Math.hypot(...at);
+        assert.ok(sure({ distance, rise, slack: distance / Math.max(...at) }) > 0, `${at}, ${rise} up`);
     }
 });
 
 test('a gap of four on the level is left out because it is too close to call', () => {
-    assert.ok(window(5, 0, -1) < TICK);
+    assert.equal(sure({ distance: 5, rise: 0, run: true }), 0);
 });

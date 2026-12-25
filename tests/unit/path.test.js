@@ -6,10 +6,11 @@ import { checkMoves } from './helpers/path_check.js';
 import { largeWorld, wallAcross } from './helpers/path_large.js';
 import { DrawnWorld, draw } from './helpers/path_world.js';
 import { explore } from './helpers/path_explore.js';
+import { planAll } from './helpers/path_plan.js';
 
 /** Plans, checks every move, and gives the plan with the types of its moves in a row. */
 function plan({ world, from, goal }, options) {
-    const result = planPath(world, from, goal, options);
+    const result = planAll(world, from, goal, options);
     checkMoves(world, from, result.moves);
     return { ...result, types: result.moves.map(move => move.type).join(' '), end: result.moves.at(-1)?.to };
 }
@@ -293,6 +294,56 @@ test('a drop that cannot be undone is no trouble on a way that is known', () => 
 test('exploring ends when there is no way', () => {
     const drawn = draw(['#######|#######|#######', '#######|#S  #G#|#######', '#######|#   # #|#######', '#######|#######|#######']);
     assert.equal(explore(drawn).status, 'none');
+});
+
+// ---- found in review ----
+
+test('does not go from something low into a doorway where the head hits the lintel', () => {
+    const doors = { D: 'oak_door[half=lower,facing=east,open=false]', d: 'oak_door[half=upper,facing=east,open=false]',
+        O: 'oak_door[half=lower,facing=east,open=true]', o: 'oak_door[half=upper,facing=east,open=true]',
+        F: 'oak_fence_gate[facing=east,open=false]', s: 'stone_slab' };
+    for (const [low, high] of ['Dd', 'Oo', 'F ']) {
+        const through = (step, over) => plan({ ...draw(['#####', `#${low} G`, ` ${high}   `, ` ${over}   `].map((l, y) => y === 1 ? step + l.slice(1) : l), doors),
+            from: { x: 0.5, y: step === 's' ? 1.5 : 1, z: 0.5 } }).status;
+        assert.equal(through('s', '#'), 'none', `${low} under a lintel`);
+        assert.equal(through('s', ' '), 'found', `${low} with nothing over it`);
+        assert.equal(through(' ', '#'), 'found', `${low} from the floor`);
+    }
+});
+
+test('does not jump where the head just touches lava, three over the floor', () => {
+    for (const over of ['x  ', ' x ']) {
+        const step = (x) => draw(['###', 'S##', '  G', '   ', over], { x });
+        none(step('lava'));
+        found(step('stone'));
+    }
+    const gap = (x) => draw(['~~~', '# #', 'S G', '   ', '   ', ' x '], { x, '~': 'magma_block' });
+    none(gap('lava'));
+    found(gap('stone'));
+});
+
+test('does not stand in a hopper', () => {
+    none(draw(['#####', 'ShhhG', '     ', '#####'], { h: 'hopper' }));
+    const { moves } = found(draw(['###|###', '#h#|###', 'S G|   '], { h: 'hopper' }));
+    assert.ok(moves.every(({ to }) => to.join() !== '1,2,0' && to.join() !== '1,1,0'), JSON.stringify(moves));
+});
+
+// ---- what holds a door or a ladder ----
+
+test('goes through a door whose floor it did not see, which a shut door hides', () => {
+    const legend = { D: 'oak_door[half=lower,facing=east,open=false]', d: 'oak_door[half=upper,facing=east,open=false]', x: 'magma_block', '~': 'lava' };
+    const through = (floor, low = 'D', high = 'd') => draw(['~~~~~', `##${floor}##`, `S ${low} G`, `  ${high}  `, '  #  '], legend);
+    found(through('?'), 'walk door walk walk');
+    assert.notEqual(plan(through('?', ' ', ' ')).status, 'found', 'without a door');
+    assert.notEqual(plan(through('?', '#', 'd')).status, 'found', 'over it, only the lower half stands on it');
+    none(through('x')); // what was seen counts
+});
+
+test('climbs a ladder and gets off on the block it hangs on, which it hides', () => {
+    const up = (what, wall = '?') => draw(['#####', `S L${wall}#`, `  L${wall}#`, `  L${wall}#`, `  L${wall}#`, '    G'], { L: `${what}[facing=west]`, x: 'magma_block' });
+    found(up('ladder'));
+    assert.notEqual(plan(up('vine')).status, 'found', 'a vine may hang from another');
+    none(up('ladder', 'x')); // what was seen counts
 });
 
 // ---- where it starts ----
