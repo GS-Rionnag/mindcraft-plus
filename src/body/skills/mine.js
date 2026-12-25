@@ -1,6 +1,7 @@
 import { distance, flatDistance, settle, yawTo } from './look.js';
 import { lineOver } from './ground.js';
 import { apart, bestView, leanTo } from './line.js';
+import { HURTS } from '../path/blocks.js';
 import { travel } from './travel.js';
 import { travelTo } from './walk.js';
 import { HOTBAR, aim, itemCounts, middleOf, sameBlock, selectSlot, wholeOf } from './hands.js';
@@ -20,6 +21,9 @@ const WAY_CLEARED = 12; // leaves taken out of one way
 const MAX_CLEARED = 5; // things taken away to get at one block, one behind the other
 const FALL_STATES = 14; // until a drop has come down two blocks
 const AT_ONCE = 10; // blocks dug before their drops are fetched
+const GOOD_REACH = 3.4; // from the eye to the middle of a block, to walk up to
+const MOST_WALKED = 8; // blocks to the next one with the button down
+const WALKS_ON = 4; // times it walks on or looks at the ground there, before it lets go
 const LEANS_BEFORE = 8; // ticks before a block breaks, in which the view begins to go to the next
 const SETTLED_MS = 150; // an answer about a block can have been on its way when it broke
 export const FALLS = /^(sand|red_sand|suspicious_sand|gravel|suspicious_gravel|dragon_egg|.*_concrete_powder|(chipped_|damaged_)?anvil)$/;
@@ -242,6 +246,15 @@ export async function dig(ctx, at, name, cleared = 0, any_tool = false) {
 
 // ---- finding and collecting ----
 
+/** The keys that go towards a point, whatever way the player looks. */
+export function keysTo(state, point) {
+    const off = (yawTo(state, point) - state.yaw) * Math.PI / 180;
+    const keys = [];
+    if (Math.abs(Math.cos(off)) > 0.38) keys.push(Math.cos(off) > 0 ? 'forward' : 'back');
+    if (Math.abs(Math.sin(off)) > 0.38) keys.push(Math.sin(off) > 0 ? 'right' : 'left');
+    return keys;
+}
+
 /** The turn from where the player looks to a point, in degrees. */
 export function turnTo(state, point) {
     const [dx, dy, dz] = [point.x - state.x, point.y - state.eye, point.z - state.z];
@@ -265,11 +278,13 @@ class Collecting {
         this.skipped = new Map(); // key: why
         this.hidden = new Map(); // of those, what may show once other blocks are gone: key: how many were broken then
         this.peeked = new Set(); // places looked at for more, by key
+        this.rounded = new Set(); // blocks dug that it went up to for that, by key
         this.broken = 0;
         this.open = []; // blocks broken whose drops were not fetched yet: {at, name, when}
         this.lost = []; // the same, when nothing of them came, with problem and seen: whether there was a drop
         this.drops = new Set(); // the items seen to come out of the blocks
         this.tried = new Set(); // ids of drops that were gone to
+        this.passed = new Map(); // when it walked over drops, by id. They came, unless they are seen again
         this.gains = {}; // items that arrived, by name
     }
 
@@ -338,23 +353,118 @@ class Collecting {
     }
 
     /**
-     * The next one, when it is a few steps on and all drops lie on the way there: they come while one walks, so nobody stops
-     * for them.
+     * The next one, when it is a few steps on over ground that was seen, and all drops lie on the way there: they come while
+     * one walks, so nobody stops for them.
+     * @returns {{next, way: Array<{x, z}>} | {look: {x, y, z}} | null} way: where to walk, corner by corner. look: what has to be seen for that.
      */
     beyond() {
         const { state } = this.ctx.body;
         this.recallNear(state);
-        const next = this.best(state);
-        if (!next) return null;
-        const to = middleOf(next.at);
-        const [dx, dz] = [to.x - state.x, to.z - state.z];
-        const way = Math.hypot(dx, dz);
-        if (way < 1 || way > REACH + 2.5 || Math.abs(next.at[1] - state.y) > 2) return null;
-        const onWay = ({ x, z }) => {
-            const along = ((x - state.x) * dx + (z - state.z) * dz) / way;
-            return along > -0.8 && along < way + 0.6 && Math.abs((x - state.x) * dz - (z - state.z) * dx) / way < 1.1;
-        };
-        return this.open.every(({ at }) => at[1] > state.y - 0.5 && onWay(middleOf(at))) && this.lying(state).every(onWay) ? next : null;
+        let next = this.best(state);
+        // none shows: a vein can go on round the corner of the last one, where its drops are as well
+        const round = !next && !!this.last && !isLog(this.last.name) && this.open.length > 0 && !this.rounded.has(key(this.last.at)) && !this.lavaBy(this.last.at);
+        if (round) next = this.last;
+        if (!next || !state.on_ground || state.in_water || Math.abs(next.at[1] - state.y) > 2) return null;
+        const way = this.wayTo(next.at, state, round);
+        if (!way) return this.unseen && { look: this.unseen };
+        const legs = way.map((to, i) => [i ? way[i - 1] : state, to]);
+        // the last leg goes on to the block, for one digs on there
+        legs.push([way.at(-1), middleOf(next.at)]);
+        const onWay = ({ x, z }) => legs.some(([a, b]) => {
+            const [dx, dz] = [b.x - a.x, b.z - a.z];
+            const part = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1)));
+            return Math.hypot(x - a.x - dx * part, z - a.z - dz * part) < 1.1;
+        });
+        return this.open.every(({ at }) => at[1] > state.y - 0.5 && onWay(middleOf(at))) && this.lying(state).every(onWay) ? { next, way, round } : null;
+    }
+
+    /** The same for who begins anew, when it is a block to dig. */
+    ahead() {
+        const found = this.beyond();
+        return found?.next && !found.round ? found.next : null;
+    }
+
+    /** The shortest way on the level to where a block is in good reach, or right there, as the corners of it, or null. */
+    wayTo(at, state, right_there = false) {
+        this.unseen = null;
+        const start = { x: Math.floor(state.x), z: Math.floor(state.z), from: null, steps: 0 };
+        const queue = [start];
+        const been = new Set([`${start.x},${start.z}`]);
+        const point = middleOf(at);
+        const placeOf = ({ x, z }) => ({ x: x + 0.5, z: z + 0.5 });
+        for (const cell of queue) {
+            const place = placeOf(cell);
+            const near = right_there ? flatDistance(point, place) < 1.1
+                : distance(point, { ...place, y: state.eye }) < GOOD_REACH && !(cell.x === at[0] && cell.z === at[2]) && this.showsFrom(point, { ...place, y: state.eye }, at);
+            if (cell !== start && near) {
+                const places = [];
+                for (let it = cell; it.from; it = it.from) places.unshift(placeOf(it));
+                const corners = [];
+                let here = state;
+                places.forEach((to, i) => {
+                    if (i + 1 < places.length && this.openTo(places[i + 1], { ...here, y: state.y })) return;
+                    corners.push(to);
+                    here = to;
+                });
+                return corners.every((to, i) => this.openTo(to, { ...(i ? corners[i - 1] : state), y: state.y })) ? corners : null;
+            }
+            if (cell.steps >= MOST_WALKED) continue;
+            for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+                const to = { x: cell.x + dx, z: cell.z + dz, from: cell, steps: cell.steps + 1 };
+                if (been.has(`${to.x},${to.z}`) || !this.openTo(placeOf(to), { ...place, y: state.y })) continue;
+                been.add(`${to.x},${to.z}`);
+                queue.push(to);
+            }
+        }
+        return null;
+    }
+
+    /** Whether nothing that was seen is between an eye and a block. */
+    showsFrom(point, eye, at) {
+        const { memory } = this.ctx.body;
+        const way = distance(point, eye);
+        for (let along = 0; along < way; along += 0.1) {
+            const cell = ['x', 'y', 'z'].map(axis => Math.floor(eye[axis] + (point[axis] - eye[axis]) * along / way));
+            if (sameBlock(cell, at)) return true;
+            if (memory.get(...cell)?.top !== undefined) return false;
+        }
+        return true;
+    }
+
+    /** Walks on to the next one with the button down, and turns to it on the way. The mod lets go before anything else breaks. */
+    async walkOn({ next, way }) {
+        const { ctx } = this;
+        const { body } = ctx;
+        const on = [...this.known.values()].map(({ at }) => at).filter(at => distance(middleOf(at), body.state) < 10);
+        const end = way.at(-1);
+        const point = middleOf(next.at);
+        let state = body.state;
+        const eye = state.eye - state.y;
+        const view = { yaw: yawTo(end, point), pitch: -Math.atan2(point.y - state.y - eye, flatDistance(point, end)) * 180 / Math.PI };
+        await body.aimAlong(view.yaw, view.pitch);
+        let before = state;
+        let held = null;
+        for (let i = 0, leg = 0; i < 25 * MOST_WALKED / 4; i++) {
+            const to = way[leg];
+            const left = flatDistance(to, state);
+            const speed = flatDistance(state, before);
+            const last = leg === way.length - 1;
+            // it goes on for a little after the key is let go
+            if (left < (last ? Math.max(0.12, speed * 1.5) : 0.2)) {
+                if (last) return;
+                leg++;
+                continue;
+            }
+            if (!state.on_ground || !this.openTo(to, state)) return; // not what it seemed
+            const keys = [...keysTo(state, to), 'attack'];
+            if (keys.join() !== held) {
+                held = keys.join();
+                await body.hold(keys, on);
+            }
+            before = state;
+            state = await ctx.nextState();
+            for (const drop of this.lying(state)) if (flatDistance(drop, state) < 1 && Math.abs(drop.y - state.y) < 1.5) this.passed.set(drop.id, Date.now());
+        }
     }
 
     /** The next one that can be dug from here. */
@@ -541,9 +651,38 @@ class Collecting {
             if (first) return [first, ...this.within(state_now).filter(other => !sameBlock(other.at, at)).slice(0, this.room - 1)];
             // what it uncovered is seen a tick later
             this.recallNear(await ctx.nextState());
+            this.mindLava();
             if (!this.room) await this.settleOpen();
+            for (let i = 0; i < WALKS_ON && this.room; i++) {
+                const blocks = this.within(ctx.body.state).slice(0, this.room);
+                if (blocks.length) return blocks;
+                const ahead = this.beyond();
+                if (!ahead) break;
+                if (ahead.look) {
+                    await aim(ctx, ahead.look);
+                    for (let n = 0; n < 2; n++) await ctx.nextState();
+                } else {
+                    if (ahead.round) this.rounded.add(key(ahead.next.at));
+                    await this.walkOn(ahead);
+                }
+                this.recallNear(await ctx.nextState());
+                await this.settleOpen();
+            }
             return this.within(ctx.body.state).slice(0, this.room);
         }, { broke });
+    }
+
+    lavaBy([x, y, z]) {
+        return around([x, y, z]).map(at => this.ctx.body.memory.get(...at)).find(block => block?.name === 'lava');
+    }
+
+    /** Lava that shows where the last one was runs out in a moment: what is near it is left alone. */
+    mindLava() {
+        const lava = this.last && this.lavaBy(this.last.at);
+        if (!lava) return;
+        for (const { at } of this.known.values()) {
+            if (distance(middleOf(at), middleOf([lava.x, lava.y, lava.z])) < 3) this.skipped.set(key(at), 'lava is near it');
+        }
     }
 
     /** How many more to break before their drops are fetched. */
@@ -563,7 +702,7 @@ class Collecting {
         const items = memory.entities.filter(e => e.type === 'item' && e.item && e.seen_at > began &&
             this.open.some(({ at }) => flatDistance(e, middleOf(at)) < 3.5 && e.y < at[1] + 1.5));
         items.forEach(({ item }) => this.drops.add(item));
-        return items.filter(({ id }) => !this.tried.has(id)).sort((a, b) => flatDistance(a, state) - flatDistance(b, state));
+        return items.filter(({ id, seen_at }) => !this.tried.has(id) && !(seen_at <= this.passed.get(id) + SETTLED_MS)).sort((a, b) => flatDistance(a, state) - flatDistance(b, state));
     }
 
     /**
@@ -589,9 +728,21 @@ class Collecting {
         const { memory } = this.ctx.body;
         const way = flatDistance({ x, z }, state);
         const feet = Math.floor(state.y + 0.01);
-        for (let along = 0; along < way; along += 0.3) {
-            const [px, pz] = [state.x + (x - state.x) * along / way, state.z + (z - state.z) * along / way].map(Math.floor);
-            if ([0, 1].some(up => memory.get(px, feet + up, pz)?.top !== undefined) || memory.get(px, feet - 1, pz)?.top === undefined) return false;
+        const [ux, uz] = way < 0.01 ? [0, 0] : [(x - state.x) / way, (z - state.z) / way];
+        for (let along = 0; along < way; along += 0.3) for (const side of [0, HALF_WIDTH, -HALF_WIDTH]) {
+            const [px, pz] = [state.x + ux * along - uz * side, state.z + uz * along + ux * side].map(Math.floor);
+            // where it stands there is room and ground
+            if (px === Math.floor(state.x) && pz === Math.floor(state.z)) continue;
+            const cells = [0, 1].map(up => memory.get(px, feet + up, pz));
+            if (cells.some(it => it && (it.top !== undefined || it.liquid || HURTS.has(it.name)))) return false;
+            const ground = memory.get(px, feet - 1, pz);
+            // beside the way nothing has to carry one
+            const carried = side !== 0 || !ground || ground.top !== undefined && !HURTS.has(ground.name);
+            if (!carried) return false;
+            if (cells.includes(undefined) || side === 0 && !ground) {
+                this.unseen ??= { x: px + 0.5, y: feet, z: pz + 0.5 };
+                return false;
+            }
         }
         return true;
     }
@@ -837,7 +988,7 @@ export async function collectBlocks(ctx, { type, num = 1 }) {
         // first all that is at hand, then their drops together, as one would
         if (run.open.length) await run.settleOpen();
         const enough = run.arrived + run.open.length >= num || run.open.length >= AT_ONCE;
-        let next = enough ? null : await run.atHand() ?? run.beyond();
+        let next = enough ? null : await run.atHand() ?? run.ahead();
         if (!next && run.open.length) {
             const { came, spots } = await run.gather();
             without = came ? 0 : without + spots.length;
