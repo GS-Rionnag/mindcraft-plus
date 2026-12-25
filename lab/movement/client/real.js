@@ -46,16 +46,30 @@ export class Client {
      */
     async open(seed, with_link) {
         this.low = { x: 0, y: FLOOR_Y - FLOOR, z: 0 }; // where the course's own 0, 0, 0 is in the world
-        this.link = new ClientLink({ port: RELAY_PORT, token });
-        this.link.on('event', event => { if (event.event === 'state') this.on_state?.(event); });
-        with_link?.(this.link);
-        await this.link.listen();
+        this.with_link = with_link;
+        await this.connect();
         await startGame();
         await newWorld(seed ?? undefined);
         await until('the mod', () => this.link.connected, 30);
         await focus();
         for (const line of ['gamerule send_command_feedback false', 'gamerule advance_time false', 'time set noon', 'gamerule spawn_mobs false', 'kill @e[type=!player]', 'forceload add -32 -32 111 143']) await server(line);
         await sleep(1500);
+        await this.link.ask('take', { driver: 'movement lab' });
+    }
+
+    async connect() {
+        this.link = new ClientLink({ port: RELAY_PORT, token });
+        this.link.on('event', event => { if (event.event === 'state') this.on_state?.(event); });
+        this.with_link?.(this.link);
+        await this.link.listen();
+    }
+
+    /** A new connection, after which the mod tells anew what it sees. */
+    async again() {
+        await this.link.close();
+        await this.connect();
+        await until('the mod', () => this.link.connected, 30);
+        await sleep(300);
         await this.link.ask('take', { driver: 'movement lab' });
     }
 
