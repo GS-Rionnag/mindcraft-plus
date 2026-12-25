@@ -13,7 +13,7 @@
 //                               game if not given, and --cores says nothing
 //   --first                     go before all others: only for what others wait on
 //   --last                      let all others go first: for long series nobody waits for
-//   --memory <GB>               it needs at most, 4 if not given
+//   --memory <GB>               it needs at most, 4 if not given. A command that takes more than twice as much is ended, with code 76
 //   --minutes <n>               it is ended after so long, 120 if not given
 //   --with <file or folder>     something git ignores that the command needs. Can be given more than once
 //   --env <NAME>                an environment variable to take along, or NAME=value. Can be given more than once
@@ -29,7 +29,7 @@
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
@@ -92,11 +92,22 @@ function code(from) {
 
 /**
  * Names in the command that mean other code: --candidates old=main,idea=../folder and --against <commit>. A branch there is as old as the
- * copy of the repository, HEAD is what was sent just now, and a folder of this PC does not exist. So they become commits, which go along.
+ * copy of the repository, HEAD is what was sent just now, and another workspace of this PC does not exist. So they become commits, which go
+ * along. A folder inside the workspace that is sent stays a folder: it holds code of its own.
  */
 function otherCode(words) {
     const commits = [];
+    const start = options.from && existsSync(options.from) ? path.resolve(options.from) : process.cwd();
+    const top = (folder) => path.resolve(git(['rev-parse', '--show-toplevel'], { cwd: folder }));
     const resolved = (where) => {
+        if (/[$`*?]|^~/.test(where)) usage(`Only the shell there would know what ${where} is. Name the commit or the folder itself after --candidates or --against.`);
+        if (existsSync(where) && statSync(where).isDirectory() && top(where) !== realpathSync.native(path.resolve(where))) {
+            const folder = path.resolve(where);
+            const root = top(start);
+            if (top(folder) !== root) usage(`${where} is a folder inside another workspace. Name that workspace, or put the folder into this one.`);
+            if (spawnSync('git', ['check-ignore', '--quiet', folder], { cwd: root }).status === 0) options.with.push(folder);
+            return path.relative(start, folder).replaceAll('\\', '/');
+        }
         const { commit } = code(where);
         commits.push(commit);
         return commit;
@@ -107,12 +118,15 @@ function otherCode(words) {
         if (where === 'base') return entry; // the code that is sent
         return `${at < 0 ? path.basename(name).replace(/[^\w.-]/g, '_') : name}=${resolved(where)}`;
     }).join(',');
+    const both = (option, value) => option === '--candidates' ? named(value) : value === 'base' ? value : resolved(value);
     const changed = words.map((word, i) => {
+        // a line for a shell. What stands in quotes can hold no spaces here, as names of commits have none
+        if (/\s/.test(word)) return word.replace(/(--candidates|--against)(=|\s+)(["']?)([^\s"';|&()<>]+)/g, (_, option, between, quote, value) => `${option}${between}${quote}${both(option, value)}`);
         const given = word.match(/^(--candidates|--against)=(.*)$/);
         const option = given?.[1] ?? words[i - 1];
         const value = given?.[2] ?? word;
         if (option !== '--candidates' && option !== '--against') return word;
-        const now = option === '--candidates' ? named(value) : resolved(value);
+        const now = both(option, value);
         return given ? `${option}=${now}` : now;
     });
     return { command: changed, commits: [...new Set(commits)] };
@@ -132,10 +146,13 @@ function extra(root) {
         files[name] = readFileSync(file).toString('base64');
     };
     for (const name of options.with) add(path.resolve(name));
-    // a course run looks into the folder of its results: it adds to them, or refuses when there are some
+    // a course run looks into the folder of its results: it adds to them, or refuses when there are some. What it writes anew each time
+    // goes along as well, so that the new one replaces it here
     const name = command.join(' ').match(/courses[\\/]run\.js.*--name[ =]([\w.-]+)/)?.[1];
     const results = name && path.join(root, 'tests/client/courses/results', path.basename(name));
-    if (results && existsSync(path.join(results, 'results.json'))) add(path.join(results, 'results.json'));
+    if (results && existsSync(path.join(results, 'results.json'))) {
+        for (const file of readdirSync(results, { recursive: true })) if (/(^results\.json|\.md|\.log)$/.test(file) && !file.includes('.from-')) add(path.join(results, file));
+    }
     return files;
 }
 
@@ -163,6 +180,8 @@ function unreachable(why) {
     process.exit(69);
 }
 
+const staying = (id) => `What the run made stays on ${options.host} for six hours, in ~/${HOME}/runs/${id}/code`;
+
 /** Makes sure that there.mjs and the repository are there. */
 async function prepare() {
     const ssh = (command, more) => patiently(() => {
@@ -178,7 +197,9 @@ async function prepare() {
     if (made.status) throw new Error(`the repository could not be copied there: ${made.stderr}`);
 }
 
-/** Brings the results and unpacks them into a folder of their own. */
+const SOME_STAYED = 3; // the exit code of take when not all could come
+
+/** Brings the results and unpacks them into a folder of their own. Returns 'all', 'some' when the rest stays there, or null when that went wrong. */
 async function fetchTo(folder, id) {
     // the tar of Windows, since the one of Git takes C: for the name of a computer
     const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot, 'System32', 'tar.exe') : 'tar';
@@ -196,16 +217,19 @@ async function fetchTo(folder, id) {
         to.stdin.write(data);
     });
     from.stdout.on('end', () => to?.stdin.end());
-    return !await fetched && !await unpacked;
+    const code = await fetched;
+    if (await unpacked) return null;
+    return code === 0 ? 'all' : code === SOME_STAYED ? 'some' : null;
 }
 
-/** Puts the results into the workspace. A file that is there already stays, unless it is the one that was sent. Returns whether all came. */
+/** Puts the results into the workspace. A file that is there already stays, unless it is the one that was sent. Returns what fetchTo does. */
 async function takeBack(id, root, sent) {
     const temp = mkdtempSync(path.join(os.tmpdir(), 'mindcraft-remote-'));
     try {
-        if (!await fetchTo(temp, id)) {
-            console.error(`remote: the results did not all arrive. They stay on ${options.host} for six hours, in ${HOME}/runs/${id}/code`);
-            return false;
+        const came = await fetchTo(temp, id);
+        if (!came) {
+            console.error(`remote: the results did not all arrive. ${staying(id)}`);
+            return null;
         }
         const beside = [];
         let bytes = 0;
@@ -228,10 +252,11 @@ async function takeBack(id, root, sent) {
         }
         if (bytes) console.error(`remote: brought back ${(bytes / 2 ** 20).toFixed(1)} MB`);
         if (beside.length) console.error(`remote: these were here already and stay. What came is beside them, with .from-${id} after the name: ${beside.slice(0, 10).join(', ')}`);
-        return true;
+        if (came === 'some') console.error(`remote: not all of it came. ${staying(id)}`);
+        return came;
     } catch (error) {
-        console.error(`remote: the results could not be written: ${error.message}. They stay on ${options.host} for six hours, in ${HOME}/runs/${id}/code`);
-        return false;
+        console.error(`remote: the results could not be written: ${error.message}. ${staying(id)}`);
+        return null;
     } finally {
         rmSync(temp, { recursive: true, force: true });
     }
@@ -300,10 +325,11 @@ async function main() {
     if (pushed.status) throw new Error(`the code could not be sent: ${pushed.stderr}`);
     const { code, complaint, lost } = await patiently(run);
     if (lost) console.error(`remote: the connection was lost. What still ran there ends by itself. ${complaint}`);
-    const known = !lost && (!options.back || await takeBack(id, root, files));
-    // only now: until here they were nowhere else
-    if (known) spawnSync(...over(`node ${script} forget`), { input: JSON.stringify({ id }) + '\n', stdio: ['pipe', 'ignore', 'ignore'] });
-    process.exitCode = (code ?? 1) || (known ? 0 : 70); // whoever reads the results next must not take missing ones for good ones
+    const came = lost ? null : options.back ? await takeBack(id, root, files) : 'some';
+    if (!options.back && !lost) console.error(`remote: ${staying(id)}`);
+    // only when they are all here: until then they are nowhere else
+    if (came === 'all') spawnSync(...over(`node ${script} forget`), { input: JSON.stringify({ id }) + '\n', stdio: ['pipe', 'ignore', 'ignore'] });
+    process.exitCode = (code ?? 1) || (came ? 0 : 70); // whoever reads the results next must not take missing ones for good ones
 }
 
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => stop());
