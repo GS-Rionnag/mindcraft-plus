@@ -1315,10 +1315,12 @@ class Traveller {
         if (!climbs) { // off it, to the side
             if (state.on_ground && left < 0.45 && Math.abs(state.y - move.to[1]) < 0.7) return this._done(move);
             this.aim(yawTo(middle(from), to), this.keep([-30, 45]));
-            const high = state.y >= move.to[1] - 0.02;
+            // under a low roof a jump lifts the feet too far to fit in, and pressing on against that climbs the ladder again
+            const roofed = this.world.get(move.to[0], move.to[1] + 2, move.to[2])?.bottom === 0;
+            const high = state.y >= move.to[1] - 0.02 && !(roofed && state.y > move.to[1] + 0.15);
             // up to the height of the way off first, held against the ladder
             const keys = high || from[1] >= move.to[1] - 1 && this._behind(from, move.to) ? keysTowards(state, { x: to.x - from[0] - 0.5, z: to.z - from[2] - 0.5 }) : []; // it may face the other way still
-            if (state.climbing && state.y < move.to[1] + 0.25) keys.push('jump');
+            if (state.climbing && state.y < move.to[1] + (roofed ? -0.02 : 0.25)) keys.push('jump');
             return this.hold(keys);
         }
         const wall = this._wall(on, move.to);

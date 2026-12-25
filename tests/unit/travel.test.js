@@ -781,6 +781,20 @@ test('out of a pool by the ladder at its side, without sneaking down beside it',
     }
 });
 
+test('down a ladder shaft into a tunnel two blocks high, known or never seen', async () => {
+    for (const [deep, end, x, z, yaw] of [[5, [6, 5], -2.5, 1.2, 30], [11, [0, 18], -2.3, 5.9, -90], [9, [-8, 5], 1.9, 2.9, 170], [4, [0, 10], 2.6, 7.5, -20]]) for (const known of [true, false]) {
+        const world = new SimWorld();
+        const y = 64 - deep;
+        world.fill(0, y, 5, 0, 63, 5, 'ladder facing=south');
+        world.fill(Math.min(Math.sign(end[0]), end[0]), y, Math.min(end[1], end[0] ? 5 : 6), Math.max(Math.sign(end[0]), end[0]), y + 1, end[1], 'air');
+        const before = ({ memory }) => { if (known) learnAll(memory, world, [-10, y - 1, -1], [10, 66, 20]); };
+        const { reason, trace } = await go(world, [end[0], y, end[1]], { start: { x, z, yaw }, radius: 1, before });
+        // it climbed up again at the bottom, and never went to see where a ladder it did not know leads to
+        assert.equal(reason, null, `${deep} deep, known: ${known}`);
+        assert.ok(trace.length < 400 && trace.at(-1).health === 20, `${trace.length} states`);
+    }
+});
+
 test('down a ladder from any place on the roof', async () => {
     const world = new SimWorld();
     world.fill(-3, 64, 8, 3, 69, 13, 'stone');

@@ -347,8 +347,10 @@ class Search {
             this.guess = { heap: [], done: new Set(), count: 0 };
             for (const edge of this.edges.values()) {
                 const [x, y, z] = edge.at;
-                const at = this.cell(x, y + 1, z)?.free ? [x, y + 1, z] : edge.at; // unseen ground is most likely ground
-                this.push(edge.cost + this.left(...at) * UNSEEN, { at, g: edge.cost, edge }, this.guess.heap);
+                const above = this.cell(x, y + 1, z);
+                const ladder = !!above?.climb; // which most likely goes on down
+                const at = above?.free && !ladder ? [x, y + 1, z] : edge.at; // unseen ground is most likely ground
+                this.push(edge.cost + this.left(...at) * UNSEEN, { at, g: edge.cost, edge, ladder }, this.guess.heap);
             }
             return false;
         }
@@ -399,11 +401,11 @@ class Search {
         if (left <= 1) return over(node.edge, node.g);
         if (++this.guess.count > MAX_GUESSES) return over(node.edge, node.g + left); // the most promising of those still open
 
-        const go = (nx, ny, nz, cost) => {
+        const go = (nx, ny, nz, cost, ladder = false) => {
             if (Math.abs(nx - this.origin[0]) > REACH - 10 || Math.abs(nz - this.origin[2]) > REACH - 10 || Math.abs(ny - this.origin[1]) > REACH_Y - 10) return;
             if (done.has(this.key(nx, ny, nz))) return;
             const g = node.g + cost * (this.cell(nx, ny, nz) === null ? UNSEEN : 1);
-            this.push(g + this.left(nx, ny, nz) * UNSEEN, { at: [nx, ny, nz], g, edge: node.edge }, heap);
+            this.push(g + this.left(nx, ny, nz) * UNSEEN, { at: [nx, ny, nz], g, edge: node.edge, ladder }, heap);
         };
         const cell = this.cell(x, y, z);
         if (cell === null && this.ignored.has(key)) return false;
@@ -412,7 +414,8 @@ class Search {
         if (this.index.get(key)?.g <= node.g + SHORTCUT) return false;
         if (cell === null || cell.climb || cell.water || !place || place.unknown) {
             const below = this.cell(x, y - 1, z);
-            if (below === null || below.free) go(x, y - 1, z, below ? 1 : HOLE);
+            const ladder = cell ? cell.climb : node.ladder;
+            if (below === null || below.free) go(x, y - 1, z, below || ladder ? 1 : HOLE, ladder);
         }
         const flying = cell && !place ? OVER_A_GAP : 0;
         const above = this.cell(x, y + 1, z);
