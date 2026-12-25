@@ -158,6 +158,15 @@ test('a tree whose leaves hang at head height gives its wood', async () => {
     }
 });
 
+test('a leaf that the crosshair keeps landing on, beside the block, is taken away', async () => {
+    await withBody({ blocks: { '0,64,3': 'oak_log', '0,65,2': 'oak_leaves' } }, async (body, runner) => {
+        Object.defineProperty(body, 'blocker', { get: () => body.point?.[2] > 3 && body.at([0, 65, 2]) === 'oak_leaves' ? { block: [0, 65, 2], name: 'oak_leaves' } : null });
+        const { status, message } = await collect(runner, 'wood', 1);
+        assert.equal(status, 'done', message);
+        assert.ok(body.broken.includes('0,65,2,oak_leaves'));
+    });
+});
+
 test('drops that came by themselves are not looked for again', async () => {
     const { message, body } = await collectIn(sim => oak(sim, 4, 6, 5), 'wood', 10);
     assert.match(message, /see no more wood.*5 oak_log arrived/);

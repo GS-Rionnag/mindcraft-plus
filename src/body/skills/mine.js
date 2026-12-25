@@ -12,6 +12,7 @@ const NOTHING_CAME = 8; // blocks broken in a row with nothing to show for it
 const MAX_SKIPPED = 12;
 const SEARCH = 12; // blocks walked to find a way to one block or drop. There are others, and a longer search looks lost
 const WAY_CLEARED = 12; // leaves taken out of one way
+const MAX_CLEARED = 5; // things taken away to get at one block, one behind the other
 const AT_ONCE = 6; // blocks dug before their drops are fetched
 const SETTLED_MS = 150; // an answer about a block can have been on its way when it broke
 const FALLS = /^(sand|red_sand|suspicious_sand|gravel|suspicious_gravel|dragon_egg|.*_concrete_powder|(chipped_|damaged_)?anvil)$/;
@@ -93,8 +94,8 @@ async function dig(ctx, at, name, cleared = 0) {
     }
     if (part.x === undefined) {
         const [way, way_name] = part.behind ? [part.behind, part.name] : [state.target?.block, state.target?.name];
-        if (cleared < 4 && way && !sameBlock(way, at) && SOFT.test(way_name)) {
-            await dig(ctx, way, way_name, 4);
+        if (cleared < MAX_CLEARED && way && !sameBlock(way, at) && SOFT.test(way_name)) {
+            await dig(ctx, way, way_name, cleared + 1);
             return dig(ctx, at, name, cleared + 1);
         }
         throw new CannotDig(way && !sameBlock(way, at) ? `${way_name} is in the way` : 'no part of it is in view and within reach');
@@ -119,6 +120,7 @@ async function dig(ctx, at, name, cleared = 0) {
     await body.hold(['attack'], at);
     let off = 0;
     let aims = 0;
+    let beside = null; // what the crosshair is on instead
     try {
         for (let left = digging.ticks * 1.5 + 40; left > 0; left--) {
             state = await ctx.nextState();
@@ -134,12 +136,21 @@ async function dig(ctx, at, name, cleared = 0) {
             ctx.check();
             // where a block was can be hidden, as in the leaves of a tree. No part of it is left where one was just now
             if (!now && part.x === undefined && state.target?.entity === undefined) return;
-            // something walked in between, or the view is a little off
+            // something walked in between, or the view is a little off. A leaf that is still there after another try goes
+            const { block, name: other } = state.target ?? {};
+            if (aims && block && SOFT.test(other) && cleared < MAX_CLEARED) {
+                beside = { block, name: other };
+                break;
+            }
             if (++aims > 5) throw new CannotDig('something keeps getting in between');
             if (part.x !== undefined) await aim(ctx, part);
         }
     } finally {
         if (body.has_control) await body.hold([]);
+    }
+    if (beside) {
+        await dig(ctx, beside.block, beside.name, cleared + 1);
+        return dig(ctx, at, name, cleared + 1);
     }
     throw new CannotDig('it does not break');
 }
