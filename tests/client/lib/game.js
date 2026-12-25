@@ -5,8 +5,11 @@ import { createServer } from 'node:net';
 import path from 'node:path';
 import process from 'node:process';
 import { createInterface } from 'node:readline';
+import { buildClient } from './build.js';
 import { kill, sleep, start, until } from './checks.js';
-import { DRIVER_PORT, RELAY_PORT, game, mod, tempFile, token } from './places.js';
+import { DRIVER_PORT, RELAY_PORT, game, no_display, tempFile, token, windowless } from './places.js';
+
+export { buildClient, windowless };
 
 export const KEY = { W: 87, T: 84, TAB: 258, ENTER: 257, ESCAPE: 256, SLASH: 47, LEFT_ALT: 342, LEFT_WINDOWS: 343 };
 export const ALT = 4;
@@ -16,6 +19,7 @@ let client = null;
 let world = null;
 let server_socket = null;
 let listening = false;
+const JVM = ['-Xmx2G'];
 const ANSWER_S = 60; // the longest the game is given for one answer. It takes a second or so, and more only while a world loads
 
 function listen() {
@@ -63,26 +67,46 @@ export function driver(op, params = {}) {
     return send ? send(op, params) : Promise.reject(new Error(`${op}: the game is not running`));
 }
 
+/** What the game is told by its surroundings when it has no window. */
+function surroundings() {
+    if (!windowless) return {};
+    // sound goes nowhere, by the sound library's own way for that
+    const env = { MINDCRAFT_DEV_WINDOWLESS: '1', ALSOFT_DRIVERS: 'null' };
+    if (!no_display) return env;
+    // the processor does what is left to draw, even if the machine has a graphics card: that may be busy with something else
+    return { ...env, MINDCRAFT_DEV_NO_DISPLAY: '1', LIBGL_ALWAYS_SOFTWARE: '1', GALLIUM_DRIVER: 'llvmpipe', LP_NUM_THREADS: '2', EGL_PLATFORM: 'surfaceless',
+        __EGL_VENDOR_LIBRARY_FILENAMES: '/usr/share/glvnd/egl_vendor.d/50_mesa.json' };
+}
+
+/** How long the start took, in seconds: the build, java until the game has connected, and the game until its title screen. */
+export const took = {};
+
 /**
  * Opens the client and waits for the title screen.
  * @param {string[]} options - lines for options.txt, over the usual ones.
  * @param {string[]} args - for gradlew, before the task.
+ * @param {Object} built - what buildClient gave, if it is built already.
  */
-export async function startGame({ options = [], args = [] } = {}) {
+export async function startGame({ options = [], args = [], built } = {}) {
     listen();
     mkdirSync(game, { recursive: true });
     // quiet, no welcome screens, and pausing when unfocused as in a normal game
     writeFileSync(path.join(game, 'options.txt'), ['onboardAccessibility:false', 'pauseOnLostFocus:true', 'soundCategory_master:0.0',
         'tutorialStep:none', 'renderDistance:6', 'narrator:0', 'skipMultiplayerWarning:true', 'maxFps:60', ...options].join('\n') + '\n');
-    const wrapper = path.join(mod, process.platform === 'win32' ? 'gradlew.bat' : 'gradlew');
-    client = start(`"${wrapper}"`, ['--console=plain', ...args, 'runDevClient'], { cwd: mod, shell: true,
-        env: { ...process.env, MINDCRAFT_CLIENT_FILE: tempFile('mod.json', { port: RELAY_PORT, token }), MINDCRAFT_DEV_PORT: DRIVER_PORT } });
+    built ??= await buildClient({ args });
+    took.build = built.seconds;
+    let began = Date.now();
+    client = start(built.java, [`@${built.file}`, ...JVM, built.main, ...built.args, '--username', 'TestOwner', '--width', '960', '--height', '540'], { cwd: game,
+        env: { ...process.env, ...surroundings(), MINDCRAFT_CLIENT_FILE: tempFile('mod.json', { port: RELAY_PORT, token }), MINDCRAFT_DEV_PORT: DRIVER_PORT } });
     client.on('exit', code => {
         client.gone = true;
         if (!client.ending) console.log(client.text.slice(-3000), '\nThe client exited with', code);
     });
     await until('the game window', () => { if (client.gone) throw new Error('The client did not start.'); return send; }, 150);
+    took.java = (Date.now() - began) / 1000;
+    began = Date.now();
     await until('the title screen', async () => { const now = await status(); return now.screen === 'TitleScreen' && !now.overlay; }, 60);
+    took.title = (Date.now() - began) / 1000;
 }
 
 export const gameRuns = () => !!client && !client.gone && !!send && !server_socket.destroyed;
@@ -109,8 +133,10 @@ export function removeWorld() {
 /** Makes a world and joins it: flat, or with a seed one of hills and rivers. */
 export async function newWorld(seed) {
     world = `test-${Date.now()}`;
+    const began = Date.now();
     await driver('world', { name: world, seed });
     await until('the world', async () => (await status()).x !== undefined, 60);
+    took.world = (Date.now() - began) / 1000;
 }
 
 export const status = () => driver('status');

@@ -1,0 +1,167 @@
+// Runs a command of this repository on another machine, as if it ran here: its output comes as it is written, its exit code is the exit code,
+// and the files it made are put in this workspace. It is for tests and simulations, which else take the processor of the PC people work on.
+//
+//   node tests/remote/remote.mjs [options] -- <command>
+//
+//   node tests/remote/remote.mjs -- npm test
+//   node tests/remote/remote.mjs --cores 6 -- node tests/unit/path_timing.js
+//
+//   --from <folder or commit>   what to run: the workspace this is started in, with its changes, unless given
+//   --cores <n>                 processor cores it gets, 4 if not given. Take what the script really uses. It sees twice as many threads
+//   --games <n>                 it plays in so many test games at once: they have cores of their own there and do not wait behind simulations. The
+//                               command gets the number of the first in CLIENT_TEST_SLOT and may use the n - 1 after it too. --cores is 2 a game
+//                               and --memory 3 a game if not given
+//   --memory <GB>               it needs at most, 4 if not given
+//   --minutes <n>               it is ended after so long, 120 if not given
+//   --with <file or folder>     something git ignores that the command needs. Can be given more than once
+//   --env <NAME>                an environment variable to take along, or NAME=value. Can be given more than once
+//   --no-back                   leave the files it made there
+//   --host <name>               the ssh name of the machine, nzxt if not given (or MINDCRAFT_TEST_HOST)
+//
+// The workspace goes there as a git commit nobody sees: new files too, unless git ignores them, and only what the other side does not have.
+// Your index, branch and files are not touched. When this is stopped, in whatever way, the run there is stopped as well.
+// Where to look when something is wrong there: there.mjs.
+
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import process from 'node:process';
+import { fileURLToPath } from 'node:url';
+
+const SSH = ['-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=6', '-o', 'ConnectTimeout=20'];
+const HOME = 'mindcraft-tests'; // in the home folder there
+const SECRETS = /(^|\/)(keys\.json|\.env(\..*)?|.*\.pem|id_[a-z0-9]+|credentials.*|client\.json)$/i;
+const MAX_WITH_MB = 100;
+
+const usage = (problem) => {
+    console.error(problem);
+    console.error('Usage: remote.mjs [--from <folder or commit>] [--cores n] [--games n] [--memory GB] [--minutes n] [--with path] [--env NAME] [--no-back] [--host name] -- <command>');
+    process.exit(2);
+};
+
+const split = process.argv.indexOf('--');
+const command = split < 0 ? [] : process.argv.slice(split + 1);
+if (!command.length) usage('There is no command after --.');
+const options = { from: null, cores: 0, memory: 0, minutes: 120, with: [], env: [], back: true, games: 0, host: process.env.MINDCRAFT_TEST_HOST ?? 'nzxt' };
+for (let args = process.argv.slice(2, split); args.length;) {
+    const name = args.shift().replace(/^--/, '');
+    if (name === 'no-back') options.back = false;
+    else if (!(name in options) || !args.length) usage(`Unknown option or no value: --${name}`);
+    else if (Array.isArray(options[name])) options[name].push(args.shift());
+    else if (typeof options[name] === 'number') options[name] = Number(args.shift());
+    else options[name] = args.shift();
+}
+options.cores ||= options.games ? 2 * options.games : 4;
+options.memory ||= options.games ? 3 * options.games : 4;
+if (![options.cores, options.memory, options.minutes].every(n => n > 0)) usage('--cores, --memory and --minutes have to be numbers above 0.');
+
+const git = (args, more = {}) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 2 ** 28, ...more }).trim();
+
+/** The commit to run, and the folder in the repository to run in. */
+function code() {
+    const start = options.from && existsSync(options.from) ? path.resolve(options.from) : process.cwd();
+    const root = git(['rev-parse', '--show-toplevel'], { cwd: start });
+    if (options.from && !existsSync(options.from)) return { root, folder: '', commit: git(['rev-parse', '--verify', `${options.from}^{commit}`], { cwd: root }) };
+    // what the workspace holds now, written down by an index of our own
+    const temp = mkdtempSync(path.join(os.tmpdir(), 'mindcraft-remote-'));
+    try {
+        const index = path.join(temp, 'index');
+        const own = git(['rev-parse', '--path-format=absolute', '--git-path', 'index'], { cwd: root });
+        if (existsSync(own)) copyFileSync(own, index); // which saves reading every file again
+        const env = { ...process.env, GIT_INDEX_FILE: index };
+        git(['add', '--all'], { cwd: root, env });
+        const secret = git(['diff', '--cached', '--name-only', 'HEAD'], { cwd: root, env }).split('\n').filter(name => SECRETS.test(name));
+        if (secret.length) usage(`These may hold secrets and git does not ignore them, so nothing was sent: ${secret.join(', ')}`);
+        const who = { GIT_AUTHOR_NAME: 'remote test', GIT_AUTHOR_EMAIL: 'test@localhost', GIT_COMMITTER_NAME: 'remote test', GIT_COMMITTER_EMAIL: 'test@localhost' };
+        const commit = git(['commit-tree', git(['write-tree'], { cwd: root, env }), '-p', 'HEAD', '-m', 'workspace'], { cwd: root, env: { ...env, ...who } });
+        return { root, folder: path.relative(root, start).replaceAll('\\', '/'), commit };
+    } finally {
+        rmSync(temp, { recursive: true, force: true });
+    }
+}
+
+/** Files git ignores, by name, for the run. */
+function extra(root) {
+    const files = {};
+    let size = 0;
+    const add = (file) => {
+        if (statSync(file).isDirectory()) return readdirSync(file).forEach(name => add(path.join(file, name)));
+        const name = path.relative(root, file).replaceAll('\\', '/');
+        if (name.startsWith('..')) usage(`--with ${file} is not in the workspace.`);
+        if (SECRETS.test(name)) usage(`${name} may hold secrets, so nothing was sent.`);
+        size += statSync(file).size;
+        if (size > MAX_WITH_MB * 2 ** 20) usage(`--with is more than ${MAX_WITH_MB} MB.`);
+        files[name] = readFileSync(file).toString('base64');
+    };
+    for (const name of options.with) add(path.resolve(name));
+    return files;
+}
+
+const there = fileURLToPath(new URL('there.mjs', import.meta.url));
+const script = `${HOME}/bin/there-${createHash('sha256').update(readFileSync(there)).digest('hex').slice(0, 12)}.mjs`;
+
+/** Makes sure that there.mjs and the repository are there. */
+function prepare() {
+    const command = `test -d ${HOME}/repo.git && touch ${script} 2>/dev/null && test -s ${script}`;
+    if (!spawnSync('ssh', [...SSH, options.host, command], { stdio: 'ignore' }).status) return;
+    const put = spawnSync('ssh', [...SSH, options.host, `mkdir -p ${HOME}/bin && cat > ${script}.$$ && mv ${script}.$$ ${script}`], { input: readFileSync(there), stdio: ['pipe', 'ignore', 'inherit'] });
+    if (put.status) throw new Error(`${options.host} cannot be reached with ssh`);
+    if (spawnSync('ssh', [...SSH, options.host, `node ${script} prepare`], { input: '{}\n', stdio: ['pipe', 'inherit', 'inherit'] }).status) throw new Error('the repository could not be copied there');
+}
+
+function takeBack(id, root) {
+    // the tar of Windows, since the one of Git takes C: for the name of a computer
+    const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot, 'System32', 'tar.exe') : 'tar';
+    return new Promise(resolve => {
+        const from = spawn('ssh', [...SSH, options.host, `node ${script} take`], { stdio: ['pipe', 'pipe', 'inherit'] });
+        from.stdin.on('error', () => {});
+        from.stdin.end(JSON.stringify({ id }) + '\n');
+        let to = null, all = 0;
+        from.stdout.on('data', data => { // nothing comes when there is nothing to bring
+            if (!to) {
+                to = spawn(tar, ['-xzf', '-'], { cwd: root, stdio: ['pipe', 'ignore', 'inherit'] });
+                to.stdin.on('error', () => {});
+                to.on('close', () => resolve(all));
+            }
+            all += data.length;
+            to.stdin.write(data);
+        });
+        from.stdout.on('end', () => to ? to.stdin.end() : resolve(0));
+    });
+}
+
+const { root, folder, commit } = code();
+const files = extra(root);
+const env = {};
+for (const entry of [...options.env, 'TEST_RUN_BY', 'TEST_RUN_FOR', 'TEST_RUN_WHY']) {
+    const [name, ...value] = entry.split('=');
+    const given = value.length ? value.join('=') : process.env[name];
+    if (given !== undefined) env[name] = given;
+}
+// so that whoever looks at the runs there knows whose this is
+env.TEST_RUN_BY ??= process.env.ORCA_AGENT_SESSION_ID ?? '';
+env.TEST_RUN_FOR ??= path.basename(root);
+
+const id = `${Date.now()}-${randomBytes(3).toString('hex')}`;
+prepare();
+const pushed = spawnSync('git', ['push', '--quiet', '--no-verify', `${options.host}:${HOME}/repo.git`, `${commit}:refs/runs/${id}`],
+    { cwd: root, encoding: 'utf8', env: { ...process.env, GIT_SSH_COMMAND: `ssh ${SSH.join(' ')}` } });
+if (pushed.status) {
+    console.error(`remote: the code could not be sent: ${pushed.stderr}`);
+    process.exit(70);
+}
+const child = spawn('ssh', [...SSH, options.host, `node ${script} run`], { stdio: ['pipe', 'inherit', 'inherit'] });
+child.stdin.on('error', () => {});
+const { cores, memory, minutes } = options;
+child.stdin.write(JSON.stringify({ id, commit, folder, command, games: options.games, cores, memory, minutes, env, files, who: env.TEST_RUN_FOR }) + '\n');
+const alive = setInterval(() => child.stdin.write('\n'), 5000);
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => child.stdin.end()); // it ends the run there, and then ends itself
+child.on('exit', async code => {
+    clearInterval(alive);
+    if (code === 255) console.error('remote: the connection was lost. What still ran there ends by itself.');
+    const bytes = options.back && code !== 255 ? await takeBack(id, root) : 0;
+    if (bytes) console.error(`remote: brought back ${(bytes / 2 ** 20).toFixed(1)} MB`);
+    process.exit(code ?? 1);
+});
