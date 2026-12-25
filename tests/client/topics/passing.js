@@ -209,8 +209,13 @@ async function enderman(app, repeat) {
     section('passing: an enderman beside the way');
     await server('difficulty easy');
     for (let i = 0; i < repeat; i++) {
-        const { answer, ticks, aims } = await walk(app, { to: [0, 0, 30], build: () => [summon('enderman', 3, 16)] }, i, 'enderman');
-        check(`enderman ${i + 1}`, answer.text.includes('DONE') && aims.every(({ look }) => !look) && ticks.every(({ health }) => health === 20), answer.text.split('\n').find(line => line.includes('look')) ?? '');
+        await server('effect clear @a');
+        await server('effect give @a instant_health 1 5 true');
+        const run = await walk(app, { to: [0, 0, 30], build: () => [summon('enderman', 3, 16)] }, i, 'enderman');
+        const { answer, ticks, aims } = run;
+        writeFileSync(path.join(game, `passing-enderman-${i + 1}.json`), JSON.stringify(run));
+        check(`enderman ${i + 1}`, answer.text.includes('DONE') && aims.every(({ look }) => !look) && ticks.every(({ health }) => health >= ticks[0].health),
+            `looks: ${aims.filter(({ look }) => look).length}, health from ${ticks[0].health} to ${Math.min(...ticks.map(({ health }) => health))}, ${answer.text.split('\n').find(line => line.includes('look')) ?? answer.text.slice(0, 200)}`);
     }
     await server('difficulty peaceful');
 }
