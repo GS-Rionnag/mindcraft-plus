@@ -7,6 +7,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.food.FoodProperties;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.CrossbowItem;
 import net.minecraft.world.item.ItemStack;
@@ -42,7 +43,7 @@ public final class Reader {
         return state;
     }
 
-    /** [{slot, name, count, block, food, loaded, uses, uses_left}]. block, food and loaded when it can be placed, eaten or drunk, and is a loaded crossbow. uses for what wears out. 0-8 hotbar, 9-35 inventory, 36-39 boots to helmet, 40 off hand. */
+    /** [{slot, name, count, block, food, nutrition, loaded, uses, uses_left}]. block, food, nutrition and loaded when it can be placed, eaten or drunk, fills the hunger bar, and is a loaded crossbow. uses for what wears out. 0-8 hotbar, 9-35 inventory, 36-39 boots to helmet, 40 off hand. */
     public static JsonObject inventory(Minecraft minecraft) {
         Inventory inventory = minecraft.player.getInventory();
         JsonArray items = new JsonArray();
@@ -55,6 +56,8 @@ public final class Reader {
             item.addProperty("count", stack.getCount());
             if (stack.getItem() instanceof BlockItem) item.addProperty("block", true);
             if (stack.has(DataComponents.CONSUMABLE)) item.addProperty("food", true);
+            FoodProperties fills = stack.get(DataComponents.FOOD);
+            if (fills != null) item.addProperty("nutrition", fills.nutrition());
             if (stack.getItem() instanceof CrossbowItem && CrossbowItem.isCharged(stack)) item.addProperty("loaded", true);
             if (stack.isDamageableItem()) {
                 item.addProperty("uses", stack.getMaxDamage());
