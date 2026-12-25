@@ -54,16 +54,16 @@ public final class Hands {
     }
 
     /**
-     * How a seen block breaks: {ticks, needs_tool, tools: [{slot, speed, correct, wears}]}. ticks is with what is held now,
+     * How a block that is seen, or with see-all any that is loaded, breaks: {ticks, needs_tool, tools: [{slot, speed, correct, wears}]}. ticks is with what is held now,
      * and missing when that never breaks it. needs_tool: it drops nothing without a correct one. Empty when it is not seen.
      */
-    public static JsonObject dig(Minecraft minecraft, BlockPos pos) {
+    public static JsonObject dig(Minecraft minecraft, BlockPos pos, boolean seesAll) {
         JsonObject answer = new JsonObject();
         ClientLevel level = minecraft.level;
         Sight sight = Sight.now();
         if (!sight.loaded(pos)) return answer;
         BlockState state = level.getBlockState(pos);
-        if (!sight.sees(pos, state)) return answer;
+        if (!seesAll && !sight.sees(pos, state)) return answer;
         float progress = state.getDestroyProgress(minecraft.player, level, pos);
         if (progress > 0 && state.getDestroySpeed(level, pos) >= 0) answer.addProperty("ticks", (int) Math.ceil(1 / progress));
         answer.addProperty("needs_tool", state.requiresCorrectToolForDrops());
