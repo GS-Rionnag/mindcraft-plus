@@ -37,7 +37,7 @@ function planned(name, one) {
 
 /** The same tapes in both, on a place that was just copied. */
 async function prove(client, name, rows, raced = false) {
-    const terrain = surveyed(name), one = raced ? groundCourses(true).concat(groundCourses(false)).find(course => course.ground === name).one : walksOver(terrain, 900, 1)[0];
+    const terrain = surveyed(name), one = raced ? groundCourses(Number(name.split('-')[0])).find(course => course.ground === name).one : walksOver(terrain, 900, 1)[0];
     if (!one) return console.log(`${name}: no walk without water, so no tapes`);
     const course = { name, blocks: terrain.blocks, start: one.start }, tapes = [];
     for (let seed = 31; !tapes.length && seed < 90; seed++) {

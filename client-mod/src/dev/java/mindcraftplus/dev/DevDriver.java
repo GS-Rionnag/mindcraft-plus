@@ -117,6 +117,7 @@ public final class DevDriver implements ClientModInitializer {
             KeyMapping[] all = {options.keyUp, options.keyDown, options.keyLeft, options.keyRight, options.keyJump, options.keySprint, options.keyShift};
             for (int i = 0; i < all.length; i++) if (all[i].isDown()) keys |= 1 << i;
             row.add(keys);
+            row.add(minecraft.player.getXRot());
             record.add(row);
         }
         if (film != null) Screenshot.grab(minecraft.gameDirectory, film + String.format("%05d.png", pictures++), minecraft.getMainRenderTarget(), 1, done -> { });

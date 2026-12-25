@@ -123,7 +123,7 @@ function draw(){
  k2.strokeStyle=css('--ink');k2.setLineDash([3,3]);k2.strokeRect(X(now.goal.z1),Y(now.goal.x1),(now.goal.z2-now.goal.z1)*u,(now.goal.x2-now.goal.x1)*u);k2.setLineDash([]);k2.fillStyle=css('--soft');k2.fillText('goal',X(now.goal.z1)+3,Y(now.goal.x1)+13);
  for(const [k] of runs()){const run=now[k],p=at(run,t);k2.strokeStyle=k2.fillStyle=css(color[k]);k2.lineWidth=2;k2.beginPath();run.path.slice(0,Math.floor(t)+1).forEach((q,i)=>k2[i?'lineTo':'moveTo'](X(q[2]),Y(q[0])));k2.stroke();k2.beginPath();k2.arc(X(p[2]),Y(p[0]),Math.max(4,.3*u),0,7);k2.fill();k2.strokeStyle=css('--card');k2.stroke()}
  $('clock').textContent=(t/20).toFixed(2)+' s';$('scrub').value=t/end()*1000}
-function loop(ms){if(playing){t+=(ms-last)/50*$('speed').value;if(t>=end())t=0;draw()}last=ms;requestAnimationFrame(loop)}
+function loop(ms){if(playing){t+=Math.max(0,ms-last)/50*$('speed').value;if(t>=end())t=0;draw()}last=ms;requestAnimationFrame(loop)}
 $('playpause').onclick=()=>{playing=!playing;$('playpause').textContent=playing?'Pause':'Play'};$('again').onclick=()=>{t=0;draw()};$('scrub').oninput=e=>{playing=false;$('playpause').textContent='Play';t=e.target.value/1000*end();draw()};addEventListener('resize',draw);
 choose(low);last=performance.now();requestAnimationFrame(loop);
 

@@ -108,7 +108,7 @@ export class Client {
     /** What was written down, in the course's own heights. */
     async stopRecord() {
         const { ticks } = await driver('record', { on: false });
-        return ticks.map(([x, y, z, yaw, on_ground, sprinting, health, hit_ceiling, keys]) => ({ x: x - this.low.x, y: y - this.low.y, z: z - this.low.z, yaw, on_ground, sprinting, health, hit_ceiling, keys }));
+        return ticks.map(([x, y, z, yaw, on_ground, sprinting, health, hit_ceiling, keys, pitch]) => ({ x: x - this.low.x, y: y - this.low.y, z: z - this.low.z, yaw, on_ground, sprinting, health, hit_ceiling, keys, pitch }));
     }
 
     /** Plays a tape tick for tick. Gives the ticks from its first one on. */

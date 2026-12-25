@@ -4,6 +4,7 @@
 //
 // node lab/movement/natural.js                 practice: needs results/movement-lab/ground/11-*.json.gz (client/survey.js)
 // node lab/movement/natural.js --held-out      the ground kept apart, of another world, and other tunnels
+// node lab/movement/natural.js --second        ground of a third world, copied after the calm planner was done
 //     --styles walker,easy   only these of STYLES     --runs 10   of each walk     --only '11-1|tunnel'   walks whose name fits this
 //     --out name             keeps the rows           --exact     with fingers that are never late
 //     --variants '{"new": {"of": "easy", "settings": {"keep": 1}}}'   others to compare, made from these
@@ -26,7 +27,7 @@ import { AIR, FULL, KEYS, Player, UNKNOWN, touched } from './physics.js';
 import { handsOf, spread } from './person.js';
 import { arrival } from './play.js';
 import { Wrist } from './tape.js';
-import { HELD_OUT, PRACTICE, kindOf, surveyed, tunnel, walksOver } from './terrain.js';
+import { HELD_OUT, PRACTICE, RIDGES, SECOND, kindOf, surveyed, tunnel, walksOver } from './terrain.js';
 import { RESULTS } from './train.js';
 
 export const SIGHT = {
@@ -46,10 +47,11 @@ export const SIGHT = {
 export const EASY = {
     ...SIGHT,
     effort: {
-        turn: 0.01, // for a degree
-        start: 0, // for setting the view in motion
-        back: 0.5, // for turning it the other way right after
-        press: 0.2, // for a key that goes down
+        turn: 0.03, // for a degree
+        start: 0.1, // for setting the view in motion
+        back: 1.5, // for turning it the other way right after
+        press: 0.3, // for a key that goes down
+        jump: 1, // for a jump. It hopped on the spot, since in the air it needs no ground it has not seen
         side: 0.1, // for a tick with a key to the side
         backwards: 0.3, // and for one with the key back
     },
@@ -66,6 +68,8 @@ const IN_VIEW = 24; // degrees up or down from the middle of the view that it su
 const WALKING = [5, 35]; // degrees down that show the ground ahead. Any of them will do, so the one it has is kept
 const HURT = 40, BAD = 200, LONGEST = 1200;
 const ASIDE = KEYS.left | KEYS.right;
+const FEET = 60; // degrees down that show what one stands on
+const NO_SNEAK = 127 & ~KEYS.sneak; // ducked, it got into gaps too low to stand in, where the way knows no floor, and stayed there
 
 /** A body for all of them. The walker moves it as it moves any body; the planner sets its keys and view each tick. */
 export class LabBody extends SimBody {
@@ -114,9 +118,9 @@ export class LabBody extends SimBody {
 /** The planner over natural ground. It knows what is in `blocks`, and that is filled from what it saw. */
 export class GroundPlanner extends Planner {
     /** @param {Blocks} blocks - what is known, which is kept up to date with learn() */
-    constructor(blocks, { start, goal }, { settings = SIGHT, ...options } = {}) {
+    constructor(blocks, { start, goal }, { settings = SIGHT, allowed = settings.effort ? NO_SNEAK : 127, ...options } = {}) {
         const box = { x1: goal.x - 0.5, x2: goal.x + 0.5, z1: goal.z - 0.5, z2: goal.z + 0.5 };
-        super({ blocks, start, goal: box }, new GroundWay(blocks, goal, settings), { settings, ...options });
+        super({ blocks, start, goal: box }, new GroundWay(blocks, goal, settings), { settings, allowed, ...options });
         this.blocks = blocks;
         this.up = goal.y;
         this.before = {};
@@ -141,7 +145,9 @@ export class GroundPlanner extends Planner {
     }
 
     act(t, state) {
-        this._feel(this.seen[t - this.delay] ?? this.course.start);
+        const felt = this.seen[t - this.delay] ?? this.course.start;
+        this._feel(felt);
+        if (this.easy) this._guess(felt);
         if (this.way.job || t % this.settings.again === 0) this.way.plan(state, this.settings.most);
         if (t % 40 === 0 && !this.way.floorUnder(state)) this.way.askAgain();
         if (this.first !== undefined && t > this.first + this.settings.first) this.waits = false;
@@ -165,6 +171,9 @@ export class GroundPlanner extends Planner {
             this.asked = this.asked?.key === key ? this.asked : { key, near: 0 };
             if (far < 3 && ++this.asked.near > this.settings.stare) this.way.ignore(question);
         }
+        const { unsure } = this;
+        if (unsure && Math.hypot(unsure.x + 0.5 - state.x, unsure.z + 0.5 - state.z) < 1.5 && unsure.others.some(([ax, az]) => this.blocks.get(ax, unsure.y, az) === UNKNOWN)) pitch = FEET;
+        else this.unsure = null;
         if (this.easy) {
             // a little further than it must, so that the next question need not move it again
             if (this.down === undefined || Math.abs(pitch - this.down) > 3) this.down = pitch + Math.sign(pitch - here) * (question ? 6 : 0);
@@ -182,8 +191,19 @@ export class GroundPlanner extends Planner {
             const put = (at, kind) => { if (blocks.get(cx, at, cz) === UNKNOWN) { blocks.set(cx, at, cz, kind); way.changed(cx, cz); } };
             put(feet, AIR);
             put(feet + 1, AIR);
-            if (this.known.on_ground && Math.abs(y - feet) < 0.01) put(feet - 1, FULL);
+            if (!this.easy && this.known.on_ground && Math.abs(y - feet) < 0.01) put(feet - 1, FULL);
         }
+    }
+
+    /** Ground under the middle, if none that it knows can hold it. Guessed at the corners too, it jumped off edges from there */
+    _guess({ x, y, z }) {
+        const { blocks, way } = this, feet = Math.floor(y + 0.01), cx = Math.floor(x), cz = Math.floor(z);
+        if (!this.known.on_ground || Math.abs(y - feet) > 0.01 || blocks.get(cx, feet - 1, cz) !== UNKNOWN || this._held({ x, y: feet, z })) return;
+        // the middle can be past the side of the block that holds it, so it has to look down
+        this.unsure = { x: cx, y: feet - 1, z: cz };
+        this.unsure.others = [-0.3, 0.3].flatMap(dx => [-0.3, 0.3].map(dz => [Math.floor(x + dx), Math.floor(z + dz)])).filter(([ax, az]) => (ax !== cx || az !== cz) && blocks.get(ax, feet - 1, az) === UNKNOWN);
+        blocks.set(cx, feet - 1, cz, FULL);
+        way.changed(cx, cz);
     }
 
     /** It is not where it reckoned: something was in the way, or was not. Then its speed is what it was seen to do. */
@@ -268,6 +288,7 @@ export class GroundPlanner extends Planner {
             }
             touched.unknown = touched.bad = false;
             trial.tick(unsteady ? unsteady.tick(keys) : t < later ? did[n + t - later]?.keys ?? 0 : told[t - later], turn);
+            if (effort && trial.jumped) toil += effort.jump;
             if (touched.bad) return toil + BAD + settings.ahead - t + way.left(trial) / settings.pace;
             // beside it, what was not seen is a wall. But nobody knows whether it holds a foot, or stops a head: a plan that
             // needs that ends before it
@@ -335,14 +356,15 @@ export function planIt(terrain, one, { told = false, ...options } = {}) {
     return { ...result(body, one), tape, known: planner.blocks, ms: slow[slow.length >> 1], worst_ms: slow.at(-1) };
 }
 
-export function groundCourses(held_out) {
-    const list = [], seed = held_out ? HELD_OUT : PRACTICE;
+/** @param {number} seed - PRACTICE, HELD_OUT or SECOND */
+export function groundCourses(seed) {
+    const list = [];
     const files = readdirSync(path.join(RESULTS, 'ground')).filter(file => file.startsWith(`${seed}-`)).map(file => file.replace('.json.gz', ''));
     for (const name of files) {
         const terrain = surveyed(name);
         walksOver(terrain, 100 + Number(name.split('-')[1]), 3, one => new GroundWay(terrain.blocks, one.goal).left(one.start) < 200).forEach((one, i) => list.push({ name: `${name}/${i + 1}`, ground: name, one }));
     }
-    for (const at of held_out ? [21, 22, 23, 24, 25, 26, 27, 28] : [1, 2, 3, 4, 5, 6, 7, 8]) {
+    for (const at of RIDGES[seed]) {
         const { walks } = tunnel({ seed: at });
         for (const one of walks) list.push({ name: `tunnel ${at}`, tunnel: at, one });
     }
@@ -398,9 +420,9 @@ export function report(rows, styles, say = console.log) {
 async function main() {
     os.setPriority(os.constants.priority.PRIORITY_BELOW_NORMAL);
     const option = (name, other) => { const at = process.argv.indexOf(name); return at < 0 ? other : process.argv[at + 1]; };
-    const held_out = process.argv.includes('--held-out'), variants = JSON.parse(option('--variants', '{}')), styles = [...option('--styles', Object.keys(STYLES).join()).split(',').filter(style => style), ...Object.keys(variants)], times = Number(option('--runs', RUNS));
+    const ground = process.argv.includes('--second') ? SECOND : process.argv.includes('--held-out') ? HELD_OUT : PRACTICE, variants = JSON.parse(option('--variants', '{}')), styles = [...option('--styles', Object.keys(STYLES).join()).split(',').filter(style => style), ...Object.keys(variants)], times = Number(option('--runs', RUNS));
     const where = option('--only', ''), out = option('--out', null);
-    const jobs = groundCourses(held_out).filter(({ name }) => new RegExp(where).test(name)).flatMap(course => styles.flatMap(style => Array.from({ length: times }, (_, i) => ({ course, style, variant: variants[style], exact: process.argv.includes('--exact'), seed: i + 1 }))));
+    const jobs = groundCourses(ground).filter(({ name }) => new RegExp(where).test(name)).flatMap(course => styles.flatMap(style => Array.from({ length: times }, (_, i) => ({ course, style, variant: variants[style], exact: process.argv.includes('--exact'), seed: i + 1 }))));
     const rows = await spread(jobs, fileURLToPath(import.meta.url), 'natural');
     if (out) writeFileSync(path.join(RESULTS, `${out}.json`), JSON.stringify(rows));
     report(rows, styles);

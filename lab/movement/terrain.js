@@ -53,7 +53,9 @@ export class Terrain {
 }
 
 /** The seeds of the worlds the pieces come from. */
-export const PRACTICE = 11, HELD_OUT = 7;
+export const PRACTICE = 11, HELD_OUT = 7, SECOND = 29;
+/** The made ridges that go with each. The first two sets were looked at before the calm planner was made, the last was not. */
+export const RIDGES = { [PRACTICE]: [1, 2, 3, 4, 5, 6, 7, 8], [HELD_OUT]: [21, 22, 23, 24, 25, 26, 27, 28], [SECOND]: [41, 42, 43, 44, 45, 46, 47, 48] };
 
 export function surveyed(name) {
     const file = path.join(RESULTS, 'ground', `${name}.json.gz`);

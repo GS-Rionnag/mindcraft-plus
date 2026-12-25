@@ -20,13 +20,14 @@ const F5 = 294;
 const best = (set) => JSON.parse(readFileSync(path.join(RESULTS, `${set}.json`), 'utf8')).filter(run => run.course === 'low').sort((a, b) => a.best.score - b.best.score)[0].best;
 const remove = (name) => { for (const file of readdirSync(pictures)) if (file.startsWith(name)) rmSync(path.join(pictures, file)); };
 
-/** Puts the pictures of [name, {ticks}, title] and of another side by side in one film, and removes them. */
+/** Puts the pictures of two or three [name, {ticks}, title] side by side in one film, and removes them. */
 export function sideBySide(takes, out) {
     const label = (text, ticks) => `drawtext=fontfile='C\\:/Windows/Fonts/arial.ttf':text='${text}  ${(ticks / 20).toFixed(1)} s':x=20:y=h-46:fontsize=26:fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=8`;
     const inputs = takes.flatMap(([name]) => ['-framerate', '20', '-i', path.join(pictures, `${name}%05d.png`)]);
     // the shorter one stands still on its last picture until the other is there too
     const stay = 'tpad=stop_mode=clone:stop_duration=60', long = Math.max(...takes.map(([, { ticks }]) => ticks)) / 20 + 1.5;
-    const filter = `[0]${label(takes[0][2], takes[0][1].ticks)},${stay}[a];[1]${label(takes[1][2], takes[1][1].ticks)},${stay}[b];[a][b]hstack=shortest=1,scale=1600:-2`;
+    const each = takes.map(([, { ticks }, title], i) => `[${i}]${label(title, ticks)},${stay}[v${i}]`).join(';');
+    const filter = `${each};${takes.map((_, i) => `[v${i}]`).join('')}hstack=inputs=${takes.length}:shortest=1,scale=${takes.length * 800}:-2`;
     const made = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', ...inputs, '-filter_complex', filter, '-t', long.toFixed(2), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '26', out], { encoding: 'utf8' });
     if (made.status !== 0) throw new Error(made.stderr || String(made.error));
     for (const [name] of takes) remove(name);
