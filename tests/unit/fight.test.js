@@ -215,6 +215,24 @@ test('those with a name, a master or a lead are not attacked by their kind', asy
     assert.match(log, /left alone: entity 100 has a name/);
 });
 
+test('one that is spared does not hide another of its kind that shows a moment later', async () => {
+    const bob = at('zombie', 1.5, 5, { name_tag: 'Bob', speed: 0, damage: 0 });
+    const { body, log, failed } = await among([bob, at('zombie', 0, -30, { speed: 0 })], attack('zombie'), {
+        on_tick: (own) => { if (own.ticks === 9) Object.assign(own.mobs[1], { x: -1, z: 8, speed: 0.1165 }); },
+    });
+    assert.equal(failed, false, log);
+    assert.deepEqual([...new Set(body.hits.map(({ id }) => id))], [101]);
+});
+
+test('with a creeper that follows it does not walk backwards for ever', async () => {
+    let furthest = 0;
+    const { log, failed } = await among([at('zombie', 4, 11), at('creeper', 5, 8)], attack('zombie'), {
+        on_tick: ({ player: { pos } }) => { furthest = Math.max(furthest, Math.hypot(pos.x - 0.5, pos.z - 0.5)); },
+    });
+    assert.equal(failed, false, log);
+    assert.ok(furthest < 16, `${furthest} blocks`);
+});
+
 test('attack does not take a player, by kind or by id', async () => {
     const mobs = [at('player', 0.5, 5)];
     assert.match((await among(mobs, attack('player'))).log, /only when the owner asks/);

@@ -13,11 +13,14 @@ import { travelTo } from './walk.js';
 // when the weapon is ready, out while it is not. The mod keeps the view on the creature and clicks when that hits.
 
 const FRESH_MS = 450; // creatures in view are told of five times a second
+const TOLD_STATES = 10; // in which all that is in view has been told of
+const KNOWN_MS = 120_000;
 const LOST_MS = 4000; // out of view for longer than this, one that was fought is gone
 const NOTICE = 16; // blocks at which another enemy matters
 const HURT_AGAIN = 10; // states in which a second hit does nothing
 const CREEPER_OUT = 7.3; // blocks from which it goes out again
 const CREEPER_LIGHTS = 3; // blocks at which it lights
+const CREEPER_LURKS = 5; // blocks at which it is backed away from while another is fought
 const CREEPER_MS = 6000; // one that went out of view is still coming for so long
 const CREEPER_PACE = 2.6; // blocks a second
 const SHOOT_FROM = 6; // blocks. Nearer than this a bow is too slow
@@ -285,8 +288,8 @@ export class Fight {
             return { wish: straight ? off : { x: off.x - off.z * this.side, z: off.z + off.x * this.side } };
         }
         const hits = hitsAt(foe);
-        // with a creeper about the others are let come, away from it
-        const lurks = foe.type !== 'creeper' && this.all.find(entity => entity.type === 'creeper' && entity.away < 9);
+        // with a creeper near the others are let come, away from it. From further off it would go on for ever, since all walk at one pace
+        const lurks = foe.type !== 'creeper' && this.all.find(entity => entity.type === 'creeper' && entity.away < CREEPER_LURKS);
         if (lurks && foe.away > reach) return { wish: { x: (state.x - lurks.x) / lurks.away, z: (state.z - lurks.z) / lurks.away } };
         if (foe.type === 'creeper') {
             // it lights at 3 blocks and a blow reaches a little further: in only for the blow, and out again
@@ -431,13 +434,21 @@ const listed = (names) => Object.entries(Object.groupBy(names, name => name)).ma
 
 /** One to fight that is in view, looking for it when there is none. Null when there is none, with the reason told. */
 async function findOne(ctx, target, wanted, range) {
-    const state = await ctx.nextState();
-    const seen = ctx.body.memory.entities.filter(entity => !entity.dying && Date.now() - entity.seen_at < FRESH_MS && wanted(entity) && distance(entity, state) <= range)
+    const { memory } = ctx.body;
+    const nearest = (state, ms) => memory.entities.filter(entity => !entity.dying && Date.now() - entity.seen_at < ms && wanted(entity) && distance(entity, state) <= range)
         .sort((a, b) => distance(a, state) - distance(b, state))[0];
+    const seen = nearest(await ctx.nextState(), FRESH_MS);
     if (seen) return seen;
     const found = await find(ctx, target, range);
     if (!found) return null;
     if (wanted(found.entity)) return found.entity;
+    // find takes the nearest of its kind, also one that is spared. Another may stand beside it, told of a moment later, or elsewhere
+    for (let i = 0; i < TOLD_STATES; i++) {
+        const other = nearest(await ctx.nextState(), FRESH_MS);
+        if (other) return other;
+    }
+    const known = nearest(await ctx.nextState(), KNOWN_MS);
+    if (known) return (await find(ctx, { entity_id: known.id }, range))?.entity ?? null;
     ctx.fail(`The only ${nameOf(found.entity)} you see is left alone: entity ${found.entity.id} ${spared(found.entity) ?? 'is dying'}.`);
     return null;
 }
