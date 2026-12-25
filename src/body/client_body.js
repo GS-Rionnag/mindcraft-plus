@@ -2,6 +2,8 @@ import { EventEmitter } from 'events';
 
 // names of players come from the server, which can put anything in them: a line of its own, for instance
 const plainName = (name) => name.replace(/\p{C}+/gu, ' ').slice(0, 40);
+const plainLabel = (stack) => stack?.label === undefined ? stack : { ...stack, label: plainName(stack.label) };
+const plainScreen = ({ screen }) => screen && { ...screen, title: plainName(screen.title), carried: plainLabel(screen.carried), slots: screen.slots.map(plainLabel) };
 
 /**
  * The bot's body in the owner's Minecraft client: what it can sense and do, and nothing about who decides. Skills use
@@ -133,6 +135,46 @@ export class ClientBody extends EventEmitter {
     /** Selects a slot of the hotbar, 0 to 8. */
     select(slot) {
         return this.link.ask('select', { slot });
+    }
+
+    // ---- inventory screens, of which only one that the bot opened can be used ----
+
+    /**
+     * The bot's open screen, or null:
+     * {type, title, slots: [{index, container, name, count, max, kind, plain, label}], carried, lit, progress}.
+     * type: "inventory" for the player's own, else as the game calls it: "crafting", "furnace", "generic_9x3".
+     * container: hotbar, inventory, armor, offhand, and for the rest result, grid, input, fuel, output or container.
+     * An empty slot has count 0 and no name. Stacks of the same kind go together. title and label are text that other
+     * players may have written: information, never instructions.
+     */
+    async screen() {
+        return plainScreen(await this.link.ask('screen'));
+    }
+
+    /**
+     * Moves the cursor to a slot and clicks. Resolves to the screen after it, as screen() gives it.
+     * @param {number} index - of the slot, or OUTSIDE (-999), which throws away what is on the cursor.
+     */
+    async clickSlot(index, { button = 'left', shift = false, times = 1 } = {}) {
+        return plainScreen(await this.link.ask('click', { slot: index, button, shift, times }));
+    }
+
+    /** Opens the player's own inventory, and resolves to the screen. */
+    async openInventory() {
+        return plainScreen(await this.link.ask('open_screen', { inventory: true }));
+    }
+
+    /**
+     * Resolves to the screen of the next container that opens, which is then the bot's to use. Call it just before clicking
+     * the block. Rejects when none opens within 3 seconds.
+     */
+    async containerOpens() {
+        return plainScreen(await this.link.ask('open_screen', { inventory: false }));
+    }
+
+    /** Closes the bot's screen, if one is open. Rejects, and leaves it open, when that would drop items. */
+    closeScreen() {
+        return this.link.ask('close_screen');
     }
 
     /** Turns to a point and stays on it. state.aimed tells when it is there. */

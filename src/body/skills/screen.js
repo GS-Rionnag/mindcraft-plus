@@ -1,0 +1,227 @@
+// Working in an inventory screen: every click is checked against what the game's rules make of it, and nothing stays on
+// the cursor. The numbers of slots are those of the open screen.
+
+export const OUTSIDE = -999; // beside the window: a click there throws away what is on the cursor
+export const PLAYER = ['hotbar', 'inventory'];
+
+const SETTLE_STATES = 10; // how long the server may take to set right what a click did
+const TRIES = 4;
+
+const none = (stack) => !stack || !stack.count;
+export const alike = (a, b) => !none(a) && !none(b) && a.kind === b.kind;
+const same = (a, b) => none(a) ? none(b) : alike(a, b) && a.count === b.count;
+
+/** How many more of a stack a slot takes. */
+export const roomIn = (slot, stack) => none(slot) ? stack.max : alike(slot, stack) ? Math.max(0, stack.max - slot.count) : 0;
+
+/**
+ * What a click makes of a slot and the cursor, by the game's rules for slots that take anything.
+ * @returns {{slot, carried}}
+ */
+export function afterClick(slot, carried, button, times = 1) {
+    for (let i = 0; i < times; i++) {
+        if (none(carried)) {
+            if (none(slot)) break;
+            const taken = button === 'left' ? slot.count : Math.ceil(slot.count / 2);
+            [carried, slot] = [{ ...slot, count: taken }, { ...slot, count: slot.count - taken }];
+        } else if (none(slot) || alike(slot, carried)) {
+            const put = Math.min(button === 'left' ? carried.count : 1, roomIn(slot, carried));
+            slot = { ...carried, count: (slot?.count ?? 0) + put };
+            carried = { ...carried, count: carried.count - put };
+        } else {
+            [slot, carried] = [carried, slot];
+        }
+    }
+    return { slot, carried };
+}
+
+/** A click did not do what it should have, again and again. */
+export class Misclick extends Error {}
+
+/** The bot's open screen, and its hands in it. */
+export class Work {
+    constructor(ctx, screen) {
+        this.ctx = ctx;
+        this.screen = screen;
+    }
+
+    get carried() {
+        return none(this.screen.carried) ? null : this.screen.carried;
+    }
+
+    slot(index) {
+        return this.screen.slots[index];
+    }
+
+    /** The slots of some parts of the screen that hold something. */
+    stacks(parts, name) {
+        return this.screen.slots.filter(slot => parts.includes(slot.container) && slot.count && (name === undefined || slot.name === name));
+    }
+
+    count(parts, name) {
+        return this.stacks(parts, name).reduce((sum, slot) => sum + slot.count, 0);
+    }
+
+    /** How many more of a stack fit in some parts of the screen. */
+    room(parts, stack) {
+        return this.screen.slots.filter(slot => parts.includes(slot.container)).reduce((sum, slot) => sum + roomIn(slot, stack), 0);
+    }
+
+    /** A slot that takes some of a stack: one with the same in it, else an empty one. */
+    place(parts, stack) {
+        const slots = this.screen.slots.filter(slot => parts.includes(slot.container) && roomIn(slot, stack));
+        return slots.find(slot => slot.count) ?? slots[0] ?? null;
+    }
+
+    async read() {
+        await this.ctx.nextState();
+        this._take(await this.ctx.body.screen());
+        this.ctx.check();
+        return this.screen;
+    }
+
+    _take(screen) {
+        this.ctx.check();
+        if (!screen) throw new Error('The screen closed while you were using it.');
+        this.screen = screen;
+    }
+
+    /** Reads until something is so, for a while. @returns {Promise<boolean>} */
+    async until(so, states = 40) {
+        for (let i = 0; !so(); i++) {
+            if (i >= states) return false;
+            await this.read();
+        }
+        return true;
+    }
+
+    /** Clicks a slot of which it is not known what comes of it, or the place outside. */
+    async press(index, options) {
+        this._take(await this.ctx.body.clickSlot(index, options));
+    }
+
+    /** Clicks a slot that takes anything, and sees that it holds what it then should. Throws Misclick. */
+    async click(index, button = 'left', times = 1) {
+        const expected = afterClick(this.slot(index), this.carried, button, times);
+        await this.press(index, { button, times });
+        const right = () => same(this.slot(index), expected.slot) && same(this.carried, expected.carried);
+        if (!await this.until(right, SETTLE_STATES)) throw new Misclick(`slot ${index} does not hold what was put there`);
+    }
+
+    /** Moves some of what is in a slot to another that is empty or has the same in it. Nothing is on the cursor before and after. */
+    async move(from, to, count) {
+        const { count: has } = this.slot(from);
+        if (count === Math.ceil(has / 2) && count < has) {
+            await this.click(from, 'right');
+            return this.click(to);
+        }
+        await this.click(from);
+        if (count === has) return this.click(to);
+        if (count <= has - count) {
+            await this.click(to, 'right', count);
+            return this.click(from);
+        }
+        await this.click(from, 'right', has - count);
+        return this.click(to);
+    }
+
+    /** Does some work that reads the screen anew each time, again after a misclick. */
+    async retry(work) {
+        for (let i = 1; ; i++) {
+            try {
+                return await work();
+            } catch (error) {
+                if (!(error instanceof Misclick)) throw error;
+                await this.read();
+                await this.putDown();
+                if (i >= TRIES) throw error;
+            }
+        }
+    }
+
+    /** Puts what is on the cursor into the inventory, or where there is room. */
+    async putDown(parts = [...PLAYER, 'container']) {
+        for (let i = 0; this.carried && i < 8; i++) {
+            const slot = this.place(parts, this.carried);
+            if (!slot) return false;
+            await this.press(slot.index);
+        }
+        return !this.carried;
+    }
+
+    /**
+     * Moves a number of an item from some parts of the screen to others.
+     * @param {boolean} [quick] - whether a shift-click goes to the right place. It does between a container and the player.
+     * @returns {Promise<number>} how many got there. Fewer when there are no more, or no more room.
+     */
+    async transfer(name, count, from, to, quick = false) {
+        const before = this.count(to, name);
+        const moved = () => this.count(to, name) - before;
+        let stuck = 0;
+        while (moved() < count && stuck < TRIES) {
+            const left = count - moved();
+            const last = moved();
+            const stacks = this.stacks(from, name);
+            // things that are named, enchanted or worn go last
+            const source = stacks.sort((a, b) => b.plain - a.plain || (b.count <= left) - (a.count <= left) || b.count - a.count)[0];
+            if (!source) break;
+            const fits = Math.min(left, source.count, this.room(to, source));
+            if (!fits) break;
+            await this.retry(async () => {
+                const now = this.slot(source.index);
+                if (moved() !== last || !alike(now, source)) return; // the try before did more than it seemed
+                if (quick && fits === now.count) {
+                    await this.press(source.index, { shift: true });
+                    await this.until(() => moved() > last, SETTLE_STATES);
+                } else {
+                    const target = this.place(to, now);
+                    await this.move(source.index, target.index, Math.min(fits, now.count, roomIn(target, now)));
+                }
+            });
+            stuck = moved() > last ? 0 : stuck + 1;
+        }
+        // the server has the last word
+        for (let i = 0; i < 3; i++) await this.read();
+        return moved();
+    }
+}
+
+/**
+ * Works in a screen, and closes it whatever happens.
+ * @param {function(): Promise<Object>} open - opens it, and resolves to the screen.
+ * @param {function(Work): Promise} fn
+ */
+export async function inScreen(ctx, open, fn) {
+    const { body } = ctx;
+    const work = new Work(ctx, await open());
+    let done = false;
+    try {
+        ctx.check();
+        const result = await fn(work);
+        await work.putDown();
+        done = true;
+        return result;
+    } finally {
+        // the mod has closed it already when the owner took over. When another driver did, or something went wrong, the mod
+        // still sees to it that nothing drops
+        if (body.has_control) {
+            const closing = body.closeScreen();
+            if (done) await closing;
+            else await closing.catch(() => {});
+        }
+        if (done) for (let i = 0; i < 40 && (await ctx.nextState()).screen; i++);
+    }
+}
+
+/** Closes a screen that is still open from before, which is so when closing it would have dropped something. */
+export async function closeLeft(ctx) {
+    if ((await ctx.nextState()).screen) await ctx.body.closeScreen();
+}
+
+/** Opens the player's own inventory for some work. */
+export async function inInventory(ctx, fn) {
+    await closeLeft(ctx);
+    const { gamemode } = await ctx.nextState();
+    if (gamemode === 'creative' || gamemode === 'spectator') throw new Error(`You are in ${gamemode} mode, and can use the inventory only in survival.`);
+    return inScreen(ctx, () => ctx.body.openInventory(), fn);
+}

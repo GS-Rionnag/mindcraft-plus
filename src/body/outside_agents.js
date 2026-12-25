@@ -1,3 +1,4 @@
+import { craftingPlan } from './skills/craft.js';
 import { entitiesText, inventoryText, viewText } from './skills/look.js';
 import { TASKS } from './skills/index.js';
 import { TOOLS, WAIT_MS } from './tools.js';
@@ -180,6 +181,11 @@ export class OutsideAgents {
     async _inventory() {
         if (!this.body.state) return error(NO_WORLD);
         return ok(gameData(inventoryText(await this.body.inventory())));
+    }
+
+    async _getCraftingPlan(driver, { item_name, num }) {
+        if (!this.body.state) return error(NO_WORLD);
+        return ok(gameData(craftingPlan(await this.body.inventory(), item_name, num)));
     }
 
     async _view() {

@@ -20,6 +20,7 @@ import mindcraftplus.client.motor.Motor;
 import mindcraftplus.client.reader.Hands;
 import mindcraftplus.client.reader.Reader;
 import mindcraftplus.client.reader.Sight;
+import mindcraftplus.client.screen.Screens;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
@@ -40,7 +41,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** Puts the parts together: who has control, what Node asks for, and what the owner sees. Runs on the game's thread. */
 public final class MindcraftClient implements ClientModInitializer {
-    private static final int PROTOCOL = 2;
+    private static final int PROTOCOL = 3;
     private static final int MAX_POSITIONS = 512;
     private static final int MAX_NAME = 24;
     // ticks in which Escape may be pressed to get from a menu back into the game when the bot takes over
@@ -49,6 +50,7 @@ public final class MindcraftClient implements ClientModInitializer {
     private static final Link link = new Link();
     private static final Guard guard = new Guard();
     private static final Motor motor = new Motor();
+    private static final Screens screens = new Screens(MindcraftClient::reply);
     private static final Map<Integer, Sight.Sweep> sweeps = new LinkedHashMap<>();
     private static KeyMapping stopKey;
     private static boolean botHasControl;
@@ -107,13 +109,20 @@ public final class MindcraftClient implements ClientModInitializer {
         return null;
     }
 
-    private static void dropControl(String reason) {
-        if (!botHasControl) return;
+    /** @return whether a screen of the bot was open. It is closed now, unless that would have dropped something */
+    private static boolean dropControl(String reason) {
+        if (!botHasControl) return false;
+        Minecraft minecraft = Minecraft.getInstance();
+        boolean had_screen = screens.owns(minecraft);
+        // while the bot still counts as in control, or a game in the background would not take the cursor back
+        if (!screens.leave(minecraft)) say("[bot] Your inventory is full, so this screen is still open: closing it drops what is on the cursor or in the grid.");
         motor.stop();
         InputOut.forgetCursor();
         botHasControl = false;
         waitingFor = null;
         sendControl(reason);
+        screens.forget("The owner has control.");
+        return had_screen;
     }
 
     private static void sendControl(String reason) {
@@ -130,7 +139,8 @@ public final class MindcraftClient implements ClientModInitializer {
     }
 
     private static boolean allow(Guard.Verdict verdict) {
-        if (verdict == Guard.Verdict.STOP) dropControl("input");
+        // a key or click meant for the bot's screen must not reach the world, now that the screen is closed
+        if (verdict == Guard.Verdict.STOP) return !dropControl("input");
         return verdict != Guard.Verdict.SWALLOW;
     }
 
@@ -170,10 +180,16 @@ public final class MindcraftClient implements ClientModInitializer {
         while (stopKey.consumeClick()) stopBot("key");
         receive(minecraft);
         if (!botHasControl) return;
+        // what opened it is still held down, and would open it again
+        if (screens.opened(minecraft)) motor.hold(Set.of(), null);
         if (minecraft.player == null) {
             dropControl("left");
         } else if (minecraft.player.isDeadOrDying()) {
             dropControl("died");
+        } else if (screens.owns(minecraft)) {
+            waitingFor = null;
+            motor.rest();
+            screens.tick();
         } else if (minecraft.screen instanceof ChatScreen) {
             waitingFor = "chat";
             motor.rest();
@@ -193,7 +209,9 @@ public final class MindcraftClient implements ClientModInitializer {
     public static void frame() {
         Minecraft minecraft = Minecraft.getInstance();
         receive(minecraft);
-        if (botHasControl && waitingFor == null && minecraft.screen == null) motor.frame();
+        if (!botHasControl) return;
+        if (screens.owns(minecraft)) screens.frame(minecraft);
+        else if (waitingFor == null && minecraft.screen == null) motor.frame();
     }
 
     private static void endTick(Minecraft minecraft) {
@@ -214,6 +232,7 @@ public final class MindcraftClient implements ClientModInitializer {
         state.addProperty("aimed", motor.aimed());
         state.add("target", Hands.target(minecraft));
         if (waitingFor != null) state.addProperty("waiting_for", waitingFor);
+        if (botHasControl && screens.owns(minecraft)) state.addProperty("screen", true);
         link.sendLatest(state);
     }
 
@@ -316,6 +335,19 @@ public final class MindcraftClient implements ClientModInitializer {
                     keys.add(Motor.Key.valueOf(key.getAsString().toUpperCase(Locale.ROOT)));
                 }
                 motor.hold(keys, request.has("on") ? position(request.get("on")) : null);
+            }
+            case "screen" -> {
+                return screens.read();
+            }
+            case "open_screen" -> {
+                return screens.open(minecraft, id, request.get("inventory").getAsBoolean());
+            }
+            case "click" -> {
+                return screens.click(minecraft, id, request.get("slot").getAsInt(), request.get("button").getAsString(),
+                    request.get("shift").getAsBoolean(), request.get("times").getAsInt());
+            }
+            case "close_screen" -> {
+                return screens.close(minecraft);
             }
             case "select" -> {
                 int slot = request.get("slot").getAsInt();

@@ -1,6 +1,7 @@
 import { actionsList } from '../agent/commands/actions.js';
 import { queryList } from '../agent/commands/queries.js';
 import { TASKS } from './skills/index.js';
+import { craftingPlan } from './skills/craft.js';
 import { entitiesText, inventoryText, viewText } from './skills/look.js';
 
 // The commands an agent has when it plays through the owner's client: those whose skills are rebuilt on the body, and
@@ -45,6 +46,9 @@ export function clientQueries() {
             description: 'Get the players and entities in view, with the id of each.',
             perform: needsWorld(async (agent, range) => `ENTITIES_IN_VIEW${entitiesText(await agent.recentView(), agent.body.state, range)}`),
         }),
+        rebuilt(queryList, '!getCraftingPlan', {
+            perform: needsWorld(async (agent, item_name, num) => craftingPlan(await agent.body.inventory(), item_name, num)),
+        }),
     ];
 }
 
@@ -88,6 +92,39 @@ export function clientActions() {
         rebuilt(actionsList, '!placeHere', {
             description: TASKS.placeHere.description,
             perform: (agent, type) => agent.runTask('placeHere', { type }),
+        }),
+        rebuilt(actionsList, '!equip', {
+            description: TASKS.equip.description,
+            params: { item_name: { type: 'string', description: TASKS.equip.params.item_name.description } }, // "hand" is no item
+            perform: (agent, item_name) => agent.runTask('equip', { item_name }),
+        }),
+        rebuilt(actionsList, '!discard', {
+            description: TASKS.discard.description,
+            perform: (agent, items) => agent.runTask('discard', { items }),
+        }),
+        rebuilt(actionsList, '!craftRecipe', {
+            description: TASKS.craftRecipe.description,
+            perform: (agent, recipe_name, num) => agent.runTask('craftRecipe', { recipe_name, num }),
+        }),
+        rebuilt(actionsList, '!viewChest', {
+            description: TASKS.viewChest.description,
+            perform: (agent, chest) => agent.runTask('viewChest', { chest }),
+        }),
+        rebuilt(actionsList, '!takeFromChest', {
+            description: TASKS.takeFromChest.description,
+            perform: (agent, items, chest) => agent.runTask('takeFromChest', { items, chest }),
+        }),
+        rebuilt(actionsList, '!putInChest', {
+            description: TASKS.putInChest.description,
+            perform: (agent, items, chest) => agent.runTask('putInChest', { items, chest }),
+        }),
+        rebuilt(actionsList, '!smeltItem', {
+            description: TASKS.smeltItem.description,
+            perform: (agent, item_name, num, furnace) => agent.runTask('smeltItem', { item_name, num, furnace }),
+        }),
+        rebuilt(actionsList, '!clearFurnace', {
+            description: TASKS.clearFurnace.description,
+            perform: (agent, furnace) => agent.runTask('clearFurnace', { furnace }),
         }),
     ];
 }

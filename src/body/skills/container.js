@@ -1,0 +1,95 @@
+import { distance, settle } from './look.js';
+import { travelTo } from './walk.js';
+import { aim, middleOf, placeText, sameBlock } from './hands.js';
+import { closeLeft, inScreen } from './screen.js';
+
+// Getting to a chest, crafting table or furnace and opening it.
+
+const LOOKS_AROUND = 5; // views that make a full circle
+const NEAR = 4; // blocks from the eye, within reach of any part of it that is seen
+
+/**
+ * The blocks of some types that can be seen, the nearest first, after looking around for them: [{name, block, point}].
+ * @param {boolean} [all] - look all around even when there is one in view already.
+ */
+export async function search(ctx, names, range = 32, all = false) {
+    const { yaw } = await ctx.nextState();
+    const found = new Map();
+    for (let i = 0; i < LOOKS_AROUND; i++) {
+        if (i) {
+            await ctx.body.aimAlong(yaw + i * 360 / LOOKS_AROUND, 20);
+            await settle(ctx);
+        }
+        const { blocks } = await ctx.body.view(range);
+        ctx.check();
+        for (const name of names) for (const at of blocks[name]?.nearest ?? []) found.set(at.join(), { name, block: at, point: middleOf(at) });
+        if (found.size && !all) break;
+    }
+    const state = await ctx.nextState();
+    const away = ({ point }) => distance(point, { ...state, y: state.eye });
+    return [...found.values()].filter(place => away(place) <= range).sort((a, b) => away(a) - away(b));
+}
+
+/** The block a param points at, or the reason why not: {place} or {problem}. */
+export async function given(ctx, target, names, what) {
+    if (target.block_type) {
+        if (!names.includes(target.block_type)) return { problem: `${target.block_type} is not ${what}.` };
+        const [place] = await search(ctx, [target.block_type]);
+        return place ? { place } : { problem: `You looked around and see no ${target.block_type}.` };
+    }
+    const at = target.block_loc;
+    if (!at) return { problem: `That is not ${what}. Give block_loc, as [x, y, z].` };
+    await aim(ctx, middleOf(at));
+    const [block] = await ctx.body.blocksAt([at]);
+    ctx.check();
+    if (block && !names.includes(block.name)) return { problem: `The block at ${placeText(at)} is ${block.name}, not ${what}.` };
+    return { place: { name: block?.name ?? what, block: at, point: middleOf(at) } };
+}
+
+/** Goes to a block and gets the crosshair on it. @returns {Promise<string | null>} why that did not work. */
+async function reach(ctx, place) {
+    const { body } = ctx;
+    const where = `the ${place.name} at ${placeText(place.block)}`;
+    let state = await ctx.nextState();
+    const away = () => distance(place.point, { ...state, y: state.eye });
+    let problem = null;
+    if (away() > NEAR) {
+        problem = await travelTo(ctx, place, 2.5);
+        await body.hold([]);
+        state = await ctx.nextState();
+    }
+    await aim(ctx, place.point);
+    const part = await body.partOf(place.block);
+    ctx.check();
+    if (part.x === undefined) {
+        if (problem) return `You could not get to ${where}: ${problem}.`;
+        return `You cannot click on ${where}: ${part.behind ? `${part.name} is in the way` : 'no side of it is in view and within reach'}.`;
+    }
+    const { target } = await aim(ctx, part);
+    return sameBlock(target?.block, place.block) ? null : `You cannot click on ${where}: something is in the way.`;
+}
+
+/**
+ * Goes to a block that has a screen, opens it, works in it and closes it.
+ * @param {string[]} types - the screens it may have. Any other is closed again.
+ * @returns {Promise<{problem: string} | {result}>}
+ */
+export async function atBlock(ctx, place, types, fn) {
+    const { body } = ctx;
+    await closeLeft(ctx);
+    const problem = await reach(ctx, place);
+    if (problem) return { problem };
+    const opened = body.containerOpens();
+    opened.catch(() => {}); // waited for below, after the click
+    await body.hold(['use'], place.block);
+    let screen = null;
+    try {
+        screen = await opened;
+    } catch { /* told below */ }
+    if (!screen) await body.hold([]); // the mod lets go of the button itself when a screen opens
+    if (!screen) return { problem: `The ${place.name} at ${placeText(place.block)} did not open. A block on top of a chest keeps it shut, and some places are protected.` };
+    return inScreen(ctx, () => Promise.resolve(screen), async work => {
+        if (!types.some(type => screen.type === type || type.test?.(screen.type))) return { problem: `Clicking the ${place.name} opened something else, which you closed again.` };
+        return { result: await fn(work) };
+    });
+}

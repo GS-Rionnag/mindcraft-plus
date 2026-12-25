@@ -150,7 +150,7 @@ class TaskContext {
             if (!state.waiting_for) return state;
             // chat closes when the owner is done with it, but nobody may be there to close a menu the server opened
             if (state.waiting_for !== 'chat' && Date.now() - began > MENU_MS)
-                throw new Error('A menu is open in the game, and you cannot use menus yet. The owner has to close it.');
+                throw new Error('A menu that you did not open is open in the game. The owner has to close it.');
         }
     }
 }
