@@ -4,7 +4,6 @@ import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -44,9 +43,13 @@ public final class Motor {
     private static final double ALONG = 1; // degrees a direction may be off
     private static final int LOST = 10; // ticks a creature that is out of sight is still aimed at where it was
     private static final double CHARGED = 0.95; // of the weapon. A hit before that does little
-    private static final double INSIDE = 0.1; // blocks within the edge of a creature and of the reach, for a click to count
     private static final double SWEEP = 1.4; // blocks around it that a sword reaches too, with some room
-    private static final double[] BODY = {0.3, 0.85}; // of its height, between which it is aimed at
+    private static final double LANDS = 0.55; // blocks over the ground under which a blow falls out of a jump
+    private static final double LOOKS = 0.2; // blocks over the ground from where it looks in a jump
+    private static final double SOON_CHARGED = 0.75; // of the weapon, from where the view gets ready
+    private static final int RED = 7; // ticks after a blow. For 10 another does nothing
+    private static final double HOP = 1.4; // blocks a jump goes up at most
+    private static final int PATIENCE = 4; // ticks
     private static final double STARE = 12; // degrees kept from the eyes of an enderman
     private static final int DRAWN = 21; // ticks
     private static final double ARROW_ROOM = 1; // blocks between an arrow and what is to be spared
@@ -57,6 +60,10 @@ public final class Motor {
     private Human human;
     private AimCurve curve; // both from when the bot first takes control
     private final Leftovers<Key> leftovers = new Leftovers<>();
+    private final Spared spared = new Spared();
+    private final BowInHand bow = new BowInHand();
+    private boolean screenOpens;
+    private boolean selected; // a slot was asked for since the last tick
     private BlockPos on; // the only block the mouse buttons are for, or null
     private Aim aim;
     private boolean aimed;
@@ -66,10 +73,16 @@ public final class Motor {
     private Vec3 creatureMoves = Vec3.ZERO; // a tick, as seen from the eye
     private Vec3 creatureWalks = Vec3.ZERO; // a tick, over the ground
     private AABB creatureWas;
+    private final Random random = new Random();
+    private MiddlePart part = new MiddlePart(0, 0, 0); // of the creature to aim at, until the next blow
     private Vec3 eyeWas;
     private List<Vec3> stares = List.of();
     private int unseen;
     private int seen; // for how many ticks on end
+    private final Jump jump = new Jump();
+    private double toPitch; // what the view is on its way to
+    private boolean over; // that is not the middle part, since something is in the way
+    private int waited; // ticks a blow that would have hit waited for the view to be on the middle part
     private int sinceClick = 1000;
     private int strikes;
     private int shots;
@@ -101,6 +114,9 @@ public final class Motor {
             creature = creatureWas = null;
             creatureMoves = creatureWalks = Vec3.ZERO;
             unseen = seen = 0;
+            part = MiddlePart.any(random);
+            waited = 0;
+            over = false;
         }
         aim = new Aim.Creature(orders);
         aimed = false;
@@ -130,20 +146,33 @@ public final class Motor {
     /** The bot begins to play. */
     public void start(Human human) {
         this.human = human;
-        curve = new AimCurve(new Random(), human);
+        curve = new AimCurve(random, human);
         stop(); // also lets go of what the owner was holding
         leftovers.clear();
     }
 
     /** Lets go of everything and forgets what was asked. */
     public void stop() {
-        putBowAway();
+        stop(OwnSlot.NONE);
+    }
+
+    /** @param own what the owner did to the hotbar with what stopped it */
+    public void stop(OwnSlot own) {
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (bow.stop(player != null && Hands.drawsBow(player), own, slot(player))) putBowAway(player);
+        screenOpens = false;
+        spared.forget();
         leftovers.add(EnumSet.allOf(Key.class)); // whatever it held of these at some time. The owner's own are taken out
         wanted.clear();
         on = null;
         aim = null;
         aimed = false;
         rest();
+    }
+
+    /** The owner presses a key that opens chat. The game then lets go of every key, in the tick that comes now. */
+    public void screenOpens() {
+        screenOpens = true;
     }
 
     /** Lets go of everything, but remembers what was asked, for when the owner closes chat. */
@@ -163,6 +192,8 @@ public final class Motor {
             if (mapping.isDown()) down.add(key);
         });
         boolean listening = minecraft.screen == null && minecraft.getOverlay() == null;
+        LocalPlayer player = minecraft.player;
+        if (bow.idle(player != null && Hands.drawsBow(player), !listening, slot(player))) putBowAway(player);
         for (Key key : leftovers.tick(down, listening)) match(keys.get(key), false, toggles(minecraft.options, key));
     }
 
@@ -175,18 +206,29 @@ public final class Motor {
 
     public void tick() {
         Set<Key> now = wanted;
+        jump.tick(Minecraft.getInstance().player.getY(), Minecraft.getInstance().player.onGround());
         // after a screen the game ignores attack until it has seen the button up for a tick
-        boolean buttons_up = rested;
-        rested = false;
+        LocalPlayer player = Minecraft.getInstance().player;
+        boolean pause = rested || screenOpens;
+        boolean buttons_up = pause || bow.isAway();
+        rested = screenOpens = false;
         if (buttons_up || on != null && !on.equals(Hands.targetBlock(Minecraft.getInstance()))) {
             now = EnumSet.copyOf(CARRIED);
             now.retainAll(wanted);
         }
+        // a click shoots a loaded crossbow, and only the one below looks who is there. On a block the button does something else
+        if (on == null && now.contains(Key.USE) && Hands.holdsLoadedCrossbow(player)) {
+            now = EnumSet.copyOf(now);
+            now.remove(Key.USE);
+        }
         boolean strike = false;
         boolean shoot = false;
+        boolean let_go = false;
         sinceClick++;
         if (aim instanceof Aim.Creature at) {
             follow(at.orders);
+            Sight sight = Sight.now();
+            spared.tick(at.orders.spare, sight::creature);
             strike = !buttons_up && at.orders.strike && canStrike(at.orders);
             if (!buttons_up && at.orders.loaded && canShoot(at.orders)) {
                 Orders one = at.orders;
@@ -196,12 +238,22 @@ public final class Motor {
                 wanted.remove(Key.USE); // until asked for again
                 now = EnumSet.copyOf(wanted);
                 shots++;
+                let_go = true;
             }
         }
+        // before the keys: the button must not come up with the bow in hand unless the arrow was let go on purpose
+        switch (bow.tick(Hands.drawsBow(player), pause, now.contains(Key.USE) || let_go, selected, player.getInventory().getSelectedSlot())) {
+            case PUT_AWAY -> putBowAway(player);
+            case TAKE_BACK -> select(bow.takeBack());
+            default -> { }
+        }
+        selected = false;
         matchKeys(now);
         Options options = Minecraft.getInstance().options;
         if (strike && click(options.keyAttack)) {
             strikes++;
+            part = MiddlePart.any(random);
+            waited = 0;
             sinceClick = 0;
         }
         if (shoot && click(options.keyUse)) {
@@ -265,17 +317,17 @@ public final class Motor {
         Sight sight = Sight.now();
         if (sight.stillHurt(orders.id)) return false;
         Vec3 eye = player.getEyePosition();
-        boolean on_it = creature.inflate(-INSIDE).clip(eye, eye.add(view(player).scale(player.entityInteractionRange() - INSIDE)))
-            .map(point -> sight.first(orders.id, point)).orElse(false);
-        return on_it && spares(sight, orders, creature.inflate(SWEEP, 0.5, SWEEP));
-    }
-
-    private static boolean spares(Sight sight, Orders orders, AABB space) {
-        for (int id : orders.spare) {
-            AABB other = sight.creature(id);
-            if (other != null && other.intersects(space)) return false;
-        }
-        return true;
+        Vec3 on = Heights.hit(creature, eye, view(player), player.entityInteractionRange()).filter(point -> sight.first(orders.id, point)).orElse(null);
+        if (on == null) return false;
+        AABB space = creature.inflate(SWEEP, 0.5, SWEEP);
+        boolean beside = Hands.sweeps(player) && spared.boxes(orders.spare).stream().anyMatch(space::intersects);
+        // Out of a jump the blow comes late on the way down: that does half as much again, and the view need not go up and down with the jump. With one to spare beside it
+        // the blow must fall in the air, where a sword has no sweep
+        if (!player.onGround() && !player.isInWater() && !player.onClimbable() && (!jump.falls() || !beside && player.getY() > jump.ground() + LANDS)) return false;
+        if (beside) return !player.onGround() && jump.falls() && !jump.lands();
+        if (!player.onGround() && jump.falls() && !jump.lands()) return true; // one tick later it is no longer a critical
+        // one that runs in is under the crosshair before the view is where it goes. Nobody hits that early, but nobody waits for long either
+        return MiddlePart.isOn(creature, on) || Math.abs(player.getXRot() - toPitch) <= ALONG || ++waited > PATIENCE;
     }
 
     /** Whether an arrow let go of now flies free and hits the creature where it will be then, with nothing to spare near its way. */
@@ -283,7 +335,7 @@ public final class Motor {
         LocalPlayer player = Minecraft.getInstance().player;
         if (seen < human.reactionTicks() || unseen > 0 || creature == null || !orders.loaded && (!player.isUsingItem() || player.getTicksUsingItem() < DRAWN)) return false;
         Sight sight = Sight.now();
-        List<AABB> spared = orders.spare.stream().map(sight::creature).filter(Objects::nonNull).map(box -> box.inflate(ARROW_ROOM)).toList();
+        List<AABB> avoid = spared.boxes(orders.spare).stream().map(box -> box.inflate(ARROW_ROOM)).toList();
         Vec3 from = player.getEyePosition().subtract(0, 0.1, 0);
         double flat = Math.hypot(creature.getCenter().x - from.x, creature.getCenter().z - from.z);
         Vec3 moves = view(player).scale(orders.speed);
@@ -292,7 +344,7 @@ public final class Motor {
             Vec3 to = from.add(moves);
             Vec3 start = from;
             if (!hits) hits = creature.move(creatureWalks.x * (tick + 1), 0, creatureWalks.z * (tick + 1)).clip(start, to).isPresent();
-            for (AABB box : spared) if (box.contains(start) || box.clip(start, to).isPresent()) return false;
+            for (AABB box : avoid) if (box.contains(start) || box.clip(start, to).isPresent()) return false;
             if (!sight.flies(start, to)) return hits;
             from = to;
             moves = moves.scale(0.99).subtract(0, 0.05, 0);
@@ -300,17 +352,33 @@ public final class Motor {
         return hits;
     }
 
-    /** Letting go of a bow that is drawn shoots, at whatever is there. With another thing in hand it does not. */
-    private void putBowAway() {
-        Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.player == null || !minecraft.player.isUsingItem() || !wanted.contains(Key.USE)) return;
-        if (!Hands.drawsBow(minecraft.player)) return;
-        int slot = minecraft.player.getInventory().getSelectedSlot();
+    private static int slot(LocalPlayer player) {
+        return player == null ? 0 : player.getInventory().getSelectedSlot();
+    }
+
+    /** Whether a physical event is the key of a slot that is not in hand. */
+    public static boolean takesSlot(Predicate<KeyMapping> isEventKey) {
+        KeyMapping[] slots = Minecraft.getInstance().options.keyHotbarSlots;
+        LocalPlayer player = Minecraft.getInstance().player;
+        for (int i = 0; i < slots.length; i++) if (player != null && i != slot(player) && isEventKey.test(slots[i])) return true;
+        return false;
+    }
+
+    /** With another thing in hand the arrow goes back. */
+    private static void putBowAway(LocalPlayer player) {
+        int slot = player.getInventory().getSelectedSlot();
         select(slot == 8 ? 7 : slot + 1);
     }
 
-    /** Selects a slot of the hotbar with its key. @return whether there is a key for it */
-    public static boolean select(int slot) {
+    /** Node asks for a slot of the hotbar. @return whether there is a key for it */
+    public boolean choose(int slot) {
+        boolean done = select(slot);
+        selected |= done; // or the bow would be taken to be away
+        return done;
+    }
+
+    /** Selects a slot of the hotbar with its key. */
+    private static boolean select(int slot) {
         KeyMapping key = Minecraft.getInstance().options.keyHotbarSlots[slot];
         return click(key);
     }
@@ -416,26 +484,46 @@ public final class Motor {
         if (dx != 0 || dy != 0) InputOut.moveMouse(dx, dy);
     }
 
-    /** Where to look to have the view on its body: {yaw, pitch, size}. The pitch stays as it is while that is on it, so that the head does not nod. */
+    /** Where to look to have the view on the middle part of its body: {yaw, pitch, size}. It stays as it is while it is on that. */
     private double[] onBody(LocalPlayer player) {
-        Vec3 eye = player.getEyePosition();
-        // as far ahead as this turn is behind
-        Vec3 middle = creature.getCenter().add(creatureMoves.scale(curve.lag() * 20));
-        double flat = Math.hypot(middle.x - eye.x, middle.z - eye.z);
-        double yaw = flat < 1e-3 ? player.getYRot() : Math.toDegrees(Math.atan2(eye.x - middle.x, middle.z - eye.z));
-        // up and down by where it is now: one that is knocked back and charges again would have the head nod
+        Vec3 eyes = player.getEyePosition();
+        // in a jump it looks from about where the blow will fall, or the head would nod with every jump
+        double above = player.getY() - jump.ground();
+        boolean jumps = !player.onGround() && above > 0 && above < HOP;
+        Vec3 eye = jumps ? eyes.subtract(0, Math.max(0, above - LOOKS), 0) : eyes;
+        double reach = player.entityInteractionRange();
+        boolean near = Heights.near(creature, eye, reach);
+        // sideways as far ahead as this turn is behind
         Vec3 now = creature.getCenter();
-        double near = Math.max(Math.hypot(now.x - eye.x, now.z - eye.z), 0.3);
-        double low = Math.toDegrees(-Math.atan2(creature.minY + creature.getYsize() * BODY[0] - eye.y, near));
-        double high = Math.toDegrees(-Math.atan2(creature.minY + creature.getYsize() * BODY[1] - eye.y, near));
-        double pitch = Math.clamp(player.getXRot(), Math.min(high, low), Math.max(high, low));
-        for (Vec3 stare : stares) {
-            Vec3 to = stare.subtract(eye).normalize();
-            double down = Math.toRadians(pitch);
-            Vec3 look = new Vec3(-Math.sin(Math.toRadians(yaw)) * Math.cos(down), -Math.sin(down), Math.cos(Math.toRadians(yaw)) * Math.cos(down));
-            if (to.dot(look) > Math.cos(Math.toRadians(STARE))) pitch = Math.max(high, low);
+        double from = Heights.yaw(eye, now, player.getYRot());
+        double ahead = Heights.yaw(eye, now.add(creatureMoves.scale(curve.lag() * 20)), from);
+        double yaw = part.yaw(creature, eye, ahead, player.getYRot());
+        double aside = from + AimCurve.wrap(yaw - ahead); // as if it stood still
+        // a blow throws it back and up, and it comes again. The view follows that only when the next blow is due
+        boolean due = player.getAttackStrengthScale(0) >= SOON_CHARGED && sinceClick >= RED && (!jumps || jump.falls() && above < LANDS);
+        boolean waits = !near || !due;
+        // up and down by where it is now: one that is knocked back and charges again would have the head nod
+        double[] body = Heights.of(creature, eye, aside, 0.3, 0.85);
+        double pitch = part.pitch(creature, eye, aside, jumps ? jump.ground() : player.getY(), player.getXRot(), waits);
+        Predicate<Vec3> away = way -> stares.stream().noneMatch(stare -> stare.subtract(eye).normalize().dot(way) > Math.cos(Math.toRadians(STARE)));
+        if (!away.test(Heights.way(aside, pitch))) pitch = body[1];
+        // over the fence it stands behind, and not into it
+        if (near && waits && over) pitch = player.getXRot();
+        if (!waits) {
+            Sight sight = Sight.now();
+            double top = Math.min(body[0], pitch);
+            double bottom = Math.max(body[1], pitch);
+            double there = Heights.onto(creature, eye, aside, pitch, top, bottom, reach, sight::open, away);
+            if (!Heights.hits(creature, eye, aside, there, reach, sight::open, away)) {
+                // a post before the one side of it
+                there = Heights.onto(creature, eye, from, pitch, top, bottom, reach, sight::open, away);
+                if (Heights.hits(creature, eye, from, there, reach, sight::open, away)) yaw = ahead;
+            }
+            over = Math.abs(there - pitch) > ALONG;
+            pitch = there;
         }
-        return new double[] {yaw, pitch, Math.toDegrees(Math.atan2(creature.getXsize() / 4, near))};
+        toPitch = pitch;
+        return new double[] {yaw, pitch, MiddlePart.size(creature, eye, near)};
     }
 
     /** Where to look for an arrow to meet it: {yaw, pitch, size}. */

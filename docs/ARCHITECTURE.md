@@ -199,7 +199,13 @@ OutsideAgents ─────┘                  src/body/skills/              
   `_turn` and act through commands. A goal that is stopped or ended gives up its `SelfPrompter`, and the next one gets a new
   one, so that it does not wait for the model to answer for the old. `/bot resume` brings a stopped goal back, unless
   `!endGoal` or a new goal came since. `tests/unit/owner_stops.test.js` plays stops and everything else in random orders.
-- Control goes back to the owner when a turn ends with no goal set.
+- Control goes back to the owner when a turn ends with no goal set. The one exception is a player in deep water, who would
+  drown with the owner away: `TaskRunner.release` then keeps the controls for no driver, holds jump and does nothing else,
+  and the label says "Keeping you afloat". Under a roof that does not help, so the label and the outside agents' `status`
+  and `stop` then say how many seconds of air are left. Let go in the air, such as off a bank, it waits until the player
+  has come down before it decides. Where it never saw the ground below, it
+  lets go once for up to 2.5 seconds to feel whether the player can stand there. It ends when the player stands on something or the
+  water is known to be low, another task begins, or the owner touches a key or the mouse or stops the bot in any other way, which gives the controls back at once as always.
 - When no model can be made from the profile (`"model": "none"`, no API key), `ClientAgent` puts the mock model in its place,
   never asks it anything, and answers `/bot` with the reason. When a model fails while in use, a provider may leave a text
   for the owner in `problem`; `ClientAgent` shows that in place of "My brain disconnected".
@@ -217,10 +223,15 @@ OutsideAgents ─────┘                  src/body/skills/              
 - `skills/fight.js` is `attack`, `hitOnce`, `shoot` and `attackPlayer`. `Fight` decides in every state whom to face and where to step: in when
   the weapon is ready, out while it is not, away from a creeper that is lit. The mod does what a tick late would miss: it follows the
   creature with the view, clicks when that hits, and lets an arrow go. `skills/evade.js` has `flee`, `keepAway` and `raiseShield`.
-  `blowAt` in `foes.js` gives the orders for one blow, and can be used beside a walk.
+  Who hit from out of view is only guessed, from who stands there after a look. The guess is told as one and used to get away, never to hit.
+  `blowAt` in `foes.js` gives the orders for one blow, and can be used beside a walk. The mod keeps an order to hit until it gets another, so
+  whoever gives one ends with `Stance.rest`. Letting go of `use` with a drawn bow shoots, so take another slot first (`Fight.putBowAway`).
+  `foes.js` tells `isThreat`, who may be hit back, from `attacks`, who is told of and got away from: also a player, a wolf or a golem.
   `skills/foes.js` says who is a threat, who is spared and what the best weapon is; `skills/footwork.js` which keys lead somewhere while the
   eyes are on something else, over ground that was seen. A player is attacked only through `attackPlayer`, and the brain gets to that only
   with a name the owner wrote (`ClientAgent.ownerNamed`), since what other players write reaches the brain too.
+- Where there is room, and time for it, a blow falls out of a jump (`_jumpsToHit`), which does half as much again. The mod holds a click back in the air until late on the
+  way down. `node tests/unit/criticals.js 40` compares simulated fights with and without. What blows do, for the choice of the weapon and for what the model is told, is in `skills/foes.js`.
 - `reflexes.js` is what the bot does without being asked, and `ClientModes` the modes that switch it, with the interface of the ones in
   `modes.js`. `react(state, above, fights)` says what to do about a state, and `TaskRunner` asks it whenever a skill waits for the next
   one (`TaskContext.nextState`), and between two tasks of a driver. It is done while the skill waits; then the keys, view and slot are as
@@ -243,6 +254,19 @@ OutsideAgents ─────┘                  src/body/skills/              
   what was seen can go on.
 - A long plan is spread over several states with `Planning`, while it walks on along the old one.
 - Travel does not wait for the answers to `hold` and `aim`: that would cost ticks. A refusal ends it at the next state.
+- `travel` watches the air in every state under water. It keeps the way it swam in by, and when the air left is only just
+  enough for the way to air, it drops everything and swims there. Only when the way it came by gets long does it search for a
+  shorter one (`AirSearch` in `skills/air.js`), a few milliseconds in a state and no further than the air reaches. A search
+  that was cut short is not the same as one that found nothing. When it knows no air, it goes where it has not seen, upwards
+  first. When it ends by itself in deep water it gets to air, then to land within 32 blocks, or stays afloat. `travelTo` may
+  end in water when it got there, since the skill goes on from there: that skill has to mind the air.
+- The way it swam is sure, and what it remembers may be gone. Air it saw only before it set off does not replace that way,
+  and air beside or under water is taken as unseen, for the water would have flowed there.
+- After a task `TaskRunner` lets go of all keys, except in deep water, where it holds jump. After a stop it never does.
+- On an edge with a drop that hurts, `travel` turns while it sneaks, and does not jump while it still slides to the side. In
+  the air it works out where it comes down with the keys it holds, and steers back to the way when that is beside it.
+- Onto a ladder from above it sneaks to the edge, taps forward once from a standstill, brakes, and goes on once it hangs
+  there still.
 - `skills/ground.js` judges a straight walk by the blocks seen. Unseen is a problem of its own, never air.
 - `path/plan.js` plans a way over the blocks that were seen, with `Planning`, which the caller holds and gives a little
   time in every state until it has an answer. It knows no body: it gets the blocks through `get(x, y, z)` and gives moves,
@@ -286,8 +310,8 @@ that is all that holds it back.
 | `MindcraftClient` | Who has control, requests from Node, `/bot`, the label |
 | `input/InputOut` | The only code that acts: hands key, button and mouse-move events to the game's own handlers |
 | `control/Guard` | For each physical event: let it pass, swallow it, or stop the bot. An event is physical unless `InputOut` is sending |
-| `motor/` | Per tick makes the held keys match what was asked; per frame moves the mouse along `AimCurve`. Follows a creature, clicks when it is under the crosshair and the weapon is charged, and lets go of a bow when the arrow would hit (`Flight`). Neither goes off when something to spare is in the way |
-| `reader/` | `Reader`: the player's own state. `Sight`: what a ray from the eye reaches inside the field of view. `Seen`: looks along each tick, for 2 ms, and sends the blocks that are new, changed or not sent for 8 s. `Looks`: what one sees of a creature, such as whether it is tame, angry or draws a bow. `Hurt`: from where the player was hurt, and by whom if that is in view. `Hands`: what the crosshair is on, where to aim at a block, how fast each tool breaks it |
+| `motor/` | Per tick makes the held keys match what was asked; per frame moves the mouse along `AimCurve`. Follows a creature by the middle part of its body (`MiddlePart`, over what is in the way by `Heights`), clicks when it is under the crosshair and the weapon is charged, and lets go of a bow when the arrow would hit (`Flight`). Neither goes off when something to spare is in the way, or was a moment ago (`Spared`). `BowInHand`: when to change the slot, so that a drawn bow does not go off because a button came up |
+| `reader/` | `Reader`: the player's own state. `Sight`: what a ray from the eye reaches inside the field of view. `Seen`: looks along each tick, for 2 ms, and sends the blocks that are new, changed or not sent for 8 s. `Looks`: what one sees of a creature, such as whether it is tame, angry or draws a bow. A name goes along only when the game shows it. Of others comes just `named`, for sparing them: do not tell the model. `Hurt`: from where the player was hurt, and by whom if that is in view. `Hands`: what the crosshair is on, where to aim at a block, how fast each tool breaks it |
 | `screen/` | `Screens`: which open screen is the bot's own, clicks in it, and closing it without a loss. `ScreenReader`: what it shows. `CursorPath`: the way of the cursor |
 | `link/Link` | Connects, retries every 2 s, and drops a connection that is silent for 5 s |
 | `buildSrc/` | `checkInputOnly`: reads the compiled mod and allows only members listed in `input-only-allowed.txt`. `checkInputOnlyCatches` runs it on `src/violations/`, which must all be caught |
@@ -305,6 +329,10 @@ that is all that holds it back.
 - Where a slot is on the screen is found by asking the screen which slot is under a point, so GUI scale, window size and an
   open recipe book need no arithmetic of ours. Every click is made only while the cursor is over its slot.
 - `Motor` lets go of the mouse buttons in the tick the crosshair leaves the block they were asked for. Node would be late.
+- `Leftovers` keeps letting go after the bot lost control, until the game shows every key up: it drops a release while it loads
+  resource packs, and turns toggled keys on again when chat closes. What the owner presses is left alone.
+- `AimCurve` rests once the view is on the target, and starts again only when it is nearly off it. How far that is comes from
+  the `room` of `aim`: how far from the point still is on the thing.
 
 ## Tests
 

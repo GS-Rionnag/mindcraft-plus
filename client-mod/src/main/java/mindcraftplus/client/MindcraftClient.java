@@ -19,6 +19,7 @@ import mindcraftplus.client.input.InputOut;
 import mindcraftplus.client.link.Link;
 import mindcraftplus.client.motor.Human;
 import mindcraftplus.client.motor.Motor;
+import mindcraftplus.client.motor.OwnSlot;
 import mindcraftplus.client.reader.Hands;
 import mindcraftplus.client.reader.Hurt;
 import mindcraftplus.client.reader.Reader;
@@ -46,10 +47,11 @@ import net.minecraft.world.phys.Vec3;
 
 /** Puts the parts together: who has control, what Node asks for, and what the owner sees. Runs on the game's thread. */
 public final class MindcraftClient implements ClientModInitializer {
-    private static final int PROTOCOL = 5;
+    private static final int PROTOCOL = 7;
     private static final double AIM_ROOM = 0.1; // blocks
     private static final int MAX_POSITIONS = 512;
     private static final int MAX_NAME = 24;
+    private static final int MAX_WHY = 40;
     // ticks in which Escape may be pressed to get from a menu back into the game when the bot takes over
     private static final int SETTLE_TICKS = 8;
 
@@ -63,6 +65,7 @@ public final class MindcraftClient implements ClientModInitializer {
     private static KeyMapping stopKey;
     private static boolean botHasControl;
     private static String driver = ""; // who plays when the bot has control, for the label
+    private static String why = ""; // why the bot has control, when that is not for a driver
     private static boolean wasConnected;
     private static int settle;
     private static String waitingFor;
@@ -110,6 +113,7 @@ public final class MindcraftClient implements ClientModInitializer {
         if (minecraft.player.isDeadOrDying()) return "The player is dead. The owner has to respawn first.";
         String name = plain(by).trim();
         driver = name.length() > MAX_NAME ? name.substring(0, MAX_NAME) : name;
+        why = "";
         if (!botHasControl) {
             botHasControl = true;
             settle = SETTLE_TICKS;
@@ -132,12 +136,16 @@ public final class MindcraftClient implements ClientModInitializer {
 
     /** @return whether a screen of the bot was open. It is closed now, unless that would have dropped something */
     private static boolean dropControl(String reason) {
+        return dropControl(reason, OwnSlot.NONE);
+    }
+
+    private static boolean dropControl(String reason, OwnSlot own) {
         if (!botHasControl) return false;
         Minecraft minecraft = Minecraft.getInstance();
         boolean had_screen = screens.owns(minecraft);
         // while the bot still counts as in control, or a game in the background would not take the cursor back
         if (!screens.leave(minecraft)) say("[bot] Your inventory is full, so this screen is still open: closing it drops what is on the cursor or in the grid.");
-        motor.stop();
+        motor.stop(own);
         InputOut.forgetCursor();
         botHasControl = false;
         waitingFor = null;
@@ -160,9 +168,17 @@ public final class MindcraftClient implements ClientModInitializer {
     }
 
     private static boolean allow(Guard.Verdict verdict) {
+        return allow(verdict, OwnSlot.NONE);
+    }
+
+    private static boolean allow(Guard.Verdict verdict, OwnSlot own) {
         // a key or click meant for the bot's screen must not reach the world, now that the screen is closed
-        if (verdict == Guard.Verdict.STOP) return !dropControl("input");
+        if (verdict == Guard.Verdict.STOP) return !dropControl("input", own);
         return verdict != Guard.Verdict.SWALLOW;
+    }
+
+    private static OwnSlot ownSlot(Predicate<KeyMapping> isEventKey) {
+        return Motor.takesSlot(isEventKey) ? OwnSlot.KEY : OwnSlot.NONE;
     }
 
     private static boolean opensChat(Predicate<KeyMapping> isEventKey) {
@@ -173,7 +189,9 @@ public final class MindcraftClient implements ClientModInitializer {
     public static boolean allowKey(int action, KeyEvent event) {
         if (InputOut.emitting()) return true;
         Predicate<KeyMapping> isEventKey = mapping -> mapping.matches(event);
-        boolean allowed = allow(guard.key(now(), action, event.key(), event.modifiers(), motor.holds(isEventKey), opensChat(isEventKey)));
+        boolean opens_chat = opensChat(isEventKey);
+        boolean allowed = allow(guard.key(now(), action, event.key(), event.modifiers(), motor.holds(isEventKey), opens_chat), ownSlot(isEventKey));
+        if (allowed && opens_chat && action == Guard.PRESS && botHasControl) motor.screenOpens();
         if (action != Guard.RELEASE && !botHasControl) motor.owned(isEventKey);
         return allowed;
     }
@@ -182,13 +200,15 @@ public final class MindcraftClient implements ClientModInitializer {
         if (InputOut.emitting()) return true;
         InputConstants.Key key = InputConstants.Type.MOUSE.getOrCreate(button.button());
         Predicate<KeyMapping> isEventKey = mapping -> KeyMappingHelper.getBoundKeyOf(mapping).equals(key);
-        boolean allowed = allow(guard.button(now(), action, motor.holds(isEventKey), opensChat(isEventKey)));
+        boolean opens_chat = opensChat(isEventKey);
+        boolean allowed = allow(guard.button(now(), action, motor.holds(isEventKey), opens_chat), ownSlot(isEventKey));
+        if (allowed && opens_chat && action == Guard.PRESS && botHasControl) motor.screenOpens();
         if (action != Guard.RELEASE && !botHasControl) motor.owned(isEventKey);
         return allowed;
     }
 
     public static boolean allowScroll() {
-        return InputOut.emitting() || allow(guard.scroll(now()));
+        return InputOut.emitting() || allow(guard.scroll(now()), OwnSlot.SCROLL);
     }
 
     public static boolean allowMove() {
@@ -374,6 +394,8 @@ public final class MindcraftClient implements ClientModInitializer {
                     keys.add(Motor.Key.valueOf(key.getAsString().toUpperCase(Locale.ROOT)));
                 }
                 motor.hold(keys, request.has("on") ? position(request.get("on")) : null);
+                String reason = request.has("why") ? plain(request.get("why").getAsString()).trim() : "";
+                why = reason.length() > MAX_WHY ? reason.substring(0, MAX_WHY) : reason;
             }
             case "screen" -> {
                 return screens.read();
@@ -392,7 +414,7 @@ public final class MindcraftClient implements ClientModInitializer {
                 int slot = request.get("slot").getAsInt();
                 if (slot < 0 || slot > 8) return error("There is no hotbar slot " + slot + ".");
                 if (waitingFor != null) return error("A screen is open.");
-                if (!Motor.select(slot)) return error("The game has no key set for hotbar slot " + (slot + 1) + ".");
+                if (!motor.choose(slot)) return error("The game has no key set for hotbar slot " + (slot + 1) + ".");
             }
             default -> {
                 return error("Unknown request: " + op);
@@ -465,6 +487,7 @@ public final class MindcraftClient implements ClientModInitializer {
     public static String labelText() {
         if (!link.connected()) return "";
         if (!botHasControl) return "You have control | sight";
+        if (!why.isEmpty() && waitingFor == null) return why + " | sight";
         return driver + (waitingFor != null ? " waits: " + waitingFor + " open" : " has control") + " | sight";
     }
 

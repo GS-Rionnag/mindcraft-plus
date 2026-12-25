@@ -134,6 +134,7 @@ net/minecraft/client/player/LocalPlayer.getFoodData
 net/minecraft/client/player/LocalPlayer.getHealth
 net/minecraft/client/player/LocalPlayer.getHurtDir
 net/minecraft/client/player/LocalPlayer.getInventory
+net/minecraft/client/player/LocalPlayer.getMainHandItem
 net/minecraft/client/player/LocalPlayer.getLastDamageSource
 net/minecraft/client/player/LocalPlayer.getTicksUsingItem
 net/minecraft/client/player/LocalPlayer.getUseItem
@@ -157,12 +158,15 @@ net/minecraft/client/player/LocalPlayer.onGround
 net/minecraft/client/renderer/GameRenderer.getMainCamera
 net/minecraft/client/server/IntegratedServer.getWorldPath
 net/minecraft/core/DefaultedRegistry.getKey
+net/minecraft/core/Holder.unwrapKey
 net/minecraft/core/NonNullList.get
 net/minecraft/core/NonNullList.iterator
 net/minecraft/core/NonNullList.size
 net/minecraft/core/Registry.getKey
 net/minecraft/core/component/DataComponentPatch.isEmpty
 net/minecraft/core/component/DataComponents.CONSUMABLE
+net/minecraft/core/component/DataComponents.ENCHANTMENTS
+net/minecraft/core/component/DataComponents.FOOD
 net/minecraft/core/registries/BuiltInRegistries.BLOCK
 net/minecraft/core/registries/BuiltInRegistries.ENTITY_TYPE
 net/minecraft/core/registries/BuiltInRegistries.ITEM
@@ -177,6 +181,7 @@ net/minecraft/resources/Identifier.toString
 net/minecraft/resources/ResourceKey.identifier
 net/minecraft/tags/BlockTags.CLIMBABLE
 net/minecraft/tags/FluidTags.LAVA
+net/minecraft/tags/ItemTags.SWORDS
 net/minecraft/world/damagesource/DamageSource.getEntity
 net/minecraft/world/damagesource/DamageSource.getMsgId
 net/minecraft/world/damagesource/DamageSource.getSourcePosition
@@ -195,6 +200,7 @@ net/minecraft/world/entity/Entity.getX
 net/minecraft/world/entity/Entity.getY
 net/minecraft/world/entity/Entity.getZ
 net/minecraft/world/entity/Entity.hasCustomName
+net/minecraft/world/entity/Entity.isCustomNameVisible
 net/minecraft/world/entity/Entity.isInvisibleTo
 net/minecraft/world/entity/EquipmentSlot.CHEST
 net/minecraft/world/entity/EquipmentSlot.FEET
@@ -222,6 +228,7 @@ net/minecraft/world/entity/player/Inventory.getContainerSize
 net/minecraft/world/entity/player/Inventory.getItem
 net/minecraft/world/entity/player/Inventory.getSelectedSlot
 net/minecraft/world/food/FoodData.getFoodLevel
+net/minecraft/world/food/FoodProperties.nutrition
 net/minecraft/world/inventory/AbstractContainerMenu.getCarried
 net/minecraft/world/inventory/AbstractContainerMenu.getType
 net/minecraft/world/inventory/AbstractContainerMenu.slots
@@ -238,6 +245,7 @@ net/minecraft/world/inventory/Slot.mayPlace
 net/minecraft/world/inventory/Slot.x
 net/minecraft/world/inventory/Slot.y
 net/minecraft/world/item/CrossbowItem.isCharged
+net/minecraft/world/item/ItemStack.get
 net/minecraft/world/item/ItemStack.getComponentsPatch
 net/minecraft/world/item/ItemStack.getCount
 net/minecraft/world/item/ItemStack.getCustomName
@@ -248,10 +256,14 @@ net/minecraft/world/item/ItemStack.getMaxDamage
 net/minecraft/world/item/ItemStack.getMaxStackSize
 net/minecraft/world/item/ItemStack.has
 net/minecraft/world/item/ItemStack.hashItemAndComponents
+net/minecraft/world/item/ItemStack.is
 net/minecraft/world/item/ItemStack.isCorrectToolForDrops
 net/minecraft/world/item/ItemStack.isDamageableItem
 net/minecraft/world/item/ItemStack.isEmpty
 net/minecraft/world/item/ItemStack.isSameItemSameComponents
+net/minecraft/world/item/enchantment/ItemEnchantments.getLevel
+net/minecraft/world/item/enchantment/ItemEnchantments.isEmpty
+net/minecraft/world/item/enchantment/ItemEnchantments.keySet
 net/minecraft/world/level/BlockGetter.traverseBlocks
 net/minecraft/world/level/GameType.getName
 net/minecraft/world/level/block/Blocks.END_GATEWAY

@@ -106,7 +106,7 @@ Any other app that can start a local (stdio) MCP server works the same way: comm
 | | |
 | --- | --- |
 | `/bot collect 10 wood` | Digs what it sees with the best tool in the hotbar, and picks up the drops. "wood", "stone", "dirt", "grass" and "coal" work as well as exact names. It counts what arrived in the inventory |
-| `/bot eat something` | Eats or drinks one thing from the hotbar |
+| `/bot eat something` | Eats one food from the hotbar that does no harm: no rotten flesh, raw chicken or pufferfish unless you name it |
 | `/bot put down a torch` | Places one block on the ground in front of it |
 
 It uses only what is in the hotbar; it can move things there, see below. It does not dig what it stands on, blocks with lava or water against them, or what would
@@ -141,7 +141,8 @@ need the option Use Item/Place Block set to Hold, as it is by default.
 | `/bot attack Steve` | Attacks a player. It does so only when you write the name yourself |
 
 It leaves alone what has a name, an owner or a lead, and villagers and golems, unless you ask for exactly that one, and does not hit or
-shoot when one of them is in the way. It backs off from a creeper that hisses and does not look endermen in the eyes. With a shield in
+shoot when one of them is in the way. An enemy with a name that hits it during a fight is hit back. From a player who hits it, it gets away and tells
+who it was, but it does not hit back. It backs off from a creeper that hisses and does not look endermen in the eyes. With a shield in
 the off hand it blocks arrows. At the health the model chose for this fight it stops, backs off and tells the model.
 
 ## Staying alive
@@ -152,13 +153,19 @@ self_preservation`, the web page, or `modes` in the profile switches that off. W
 
 It does not fight, run or eat unasked. If a player hits it, it does nothing about it and tells you who it was, if it saw them.
 
-When you take over while it draws a bow, it changes to another hotbar slot first, so that no arrow flies off.
+When you take over or open chat while it draws a bow, it changes to another hotbar slot first, so that no arrow flies off. When chat closes it takes
+the bow again.
 
 ## Getting around
 
 It goes to things in view and to things it saw earlier, and finds a way over what it has seen: around walls, up and down
 blocks, over gaps, through water, up ladders and through wooden doors. Where it has not been it looks for a way as it goes.
 What is behind something it has not seen, and it does not pretend to know. When it cannot get somewhere it says why.
+
+It turns back for air while it still has enough, and does not stay in deep water: it swims to land when some is near, and
+stays afloat otherwise. With nothing left to do there it keeps the controls so that you do not drown, and the label says
+"Keeping you afloat". Any key or mouse movement gives them to you as always, and **you sink then**, since it lets go of every key.
+Under water with no way up it says so and goes on trying to rise. It does not dig itself out.
 
 It remembers what it saw until mindcraft is closed, for each world and dimension by itself. On a server it forgets when you
 leave and come back, because it cannot tell whether that is the same world.

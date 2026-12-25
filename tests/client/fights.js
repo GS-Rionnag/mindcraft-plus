@@ -1,6 +1,6 @@
 // Fights in a real client in survival on normal difficulty, with the skills but no agent, and tells for each case how often it won and died.
 //
-// Usage: node tests/client/fights.js [--times 5] [--trace] [case ...]
+// Usage: node tests/client/fights.js [--times 5] [--trace] [--plain] [case ...]   --plain: without jumps for critical hits
 //        node tests/client/fights.js --list
 //
 // A case is a scene, or a creature with when and with what, such as zombie:night:sword. Whether the player died and the creature fell is
@@ -12,6 +12,7 @@ import process from 'node:process';
 import { ClientBody } from '../../src/body/client_body.js';
 import { ClientLink } from '../../src/body/client_link.js';
 import { ClientModes, Reflexes } from '../../src/body/reflexes.js';
+import { HABITS } from '../../src/body/skills/fight.js';
 import { TASKS } from '../../src/body/skills/index.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
 import { killAll, seconds, sleep, until } from './lib/checks.js';
@@ -21,6 +22,7 @@ import { RELAY_PORT, game, removeTemp, token } from './lib/places.js';
 
 const args = process.argv.slice(2);
 const tracing = args.includes('--trace') && args.splice(args.indexOf('--trace'), 1).length > 0;
+if (args.includes('--plain')) HABITS.criticals = args.splice(args.indexOf('--plain'), 1).length === 0;
 const times = args.includes('--times') ? Number(args.splice(args.indexOf('--times'), 2)[1]) : 1;
 
 const link = new ClientLink({ port: RELAY_PORT, token });
@@ -51,13 +53,16 @@ const NBT = { zombie: 'IsBaby:0b,CanBreakDoors:0b,' };
 
 /** Puts a creature somewhere, on the ground, and gives its place. */
 function summon(kind, x, z, extra = '') {
-    return server(`summon ${kind} ${x.toFixed(2)} ${G} ${z.toFixed(2)} {${NBT[kind] ?? ''}${extra}PersistenceRequired:1b,Tags:["${extra ? 'other' : 'foe'}"],equipment:{${EQUIPMENT[kind]?.() ?? ''}}}`);
+    return server(`summon ${kind} ${x.toFixed(2)} ${G} ${z.toFixed(2)} {${NBT[kind] ?? ''}${extra}PersistenceRequired:1b,${/Tags:/.test(extra) ? '' : `Tags:["${extra ? 'other' : 'foe'}"],`}equipment:{${EQUIPMENT[kind]?.() ?? ''}}}`);
 }
 const left = async (kind) => Number(/\d+/.exec(await ask(`execute if entity @e[type=${kind},tag=foe]`))?.[0] ?? 0);
+/** How many arrows the server says the player shot. */
+const arrowsShot = async () => Number(/has (\d+)/.exec(await ask('scoreboard players get @p arrows'))?.[1] ?? 0);
 const deaths = async () => Number(/has (\d+)/.exec(await ask('scoreboard players get @p deaths'))?.[1] ?? 0);
 
 const KIT = {
     sword: ['item replace entity @p hotbar.0 with iron_sword'],
+    axe: ['item replace entity @p hotbar.0 with iron_axe'],
     shield: ['item replace entity @p hotbar.0 with iron_sword', 'item replace entity @p weapon.offhand with shield'],
     bow: ['item replace entity @p hotbar.0 with iron_sword', 'item replace entity @p hotbar.1 with bow', 'item replace entity @p inventory.0 with arrow 64'],
     crossbow: ['item replace entity @p hotbar.0 with iron_sword', 'item replace entity @p hotbar.1 with crossbow', 'item replace entity @p inventory.0 with arrow 64'],
@@ -79,8 +84,12 @@ async function reset({ when = 'night', kit = 'sword', health = 20 }) {
     await calm();
     for (const { name } of modes.getList()) modes.setOn(name, true);
     told.length = 0;
-    for (const command of ['kill @e[type=!player]', 'clear @p', 'effect clear @p', `tp @p 0.5 ${G} 0.5 0 0`, `fill -30 ${G} -30 30 ${G + 8} 30 air`, `fill -30 ${G - 1} -30 30 ${G - 1} 30 grass_block`,
-        `time set ${when === 'day' ? 'noon' : 'midnight'}`, 'effect give @p instant_health 1 20', 'effect give @p saturation 1 20', ...KIT[kit]]) await server(command);
+    for (const command of ['kill @e[type=!player]', 'clear @p', 'effect clear @p', `tp @p 0.5 ${G} 0.5 0 0`, `fill -30 ${G} -30 30 ${G + 7} 30 air`, `fill -30 ${G - 1} -30 30 ${G - 1} 30 grass_block`,
+        `time set ${when === 'day' ? 'noon' : 'midnight'}`, 'effect give @p instant_health 1 20', 'effect give @p saturation 1 20', ...KIT[kit]]) {
+        // a fill that is too large does nothing, and says so only here
+        const said = await ask(command);
+        if (/too many|unknown|incorrect|invalid/i.test(said)) throw new Error(`${command}: ${said}`);
+    }
     await sleep(500);
     await server('kill @e[type=!player]'); // what fell to the ground
     await server('effect clear @p');
@@ -108,10 +117,16 @@ async function fight(kind, num, { may_flee = false, task = 'attack', ...params }
     const alive = await left(kind);
     if (end !== 'done' && !may_flee) throw new Error(`${end}: ${message}`);
     if (end === 'done' && alive) throw new Error(`it says it is done, and ${alive} are alive: ${message}`);
+    if (end === 'interrupted') return `not won, the owner or somebody at this PC stopped it: ${message}`;
     if (!alive !== (end === 'done')) return `not won: ${message}`;
     return end === 'done' ? '' : `not won: ${message}`;
 }
 
+const river = async () => {
+    await server(`fill -30 ${G - 2} -4 30 ${G - 2} 5 stone`);
+    await server(`fill -30 ${G - 1} -4 30 ${G - 1} 5 water`);
+    await sleep(500);
+};
 const around = () => [near(-5, 5), near(8, 11)];
 
 const SCENES = {
@@ -152,7 +167,7 @@ const SCENES = {
         const { strikes } = body.state;
         const { status: end, message } = await run('hitOnce', { target: { entity_type: 'zombie' } });
         if (end !== 'done') throw new Error(`${end}: ${message}`);
-        await sleep(300);
+        await sleep(3000); // the mod must not go on hitting while nobody asks for anything
         if (body.state.strikes !== strikes + 1 || !await left('zombie')) throw new Error(`${body.state.strikes - strikes} blows, ${await left('zombie')} left: ${message}`);
         return '';
     },
@@ -163,7 +178,8 @@ const SCENES = {
         await server(`summon zombie 0.5 ${G} 6 {NoAI:1b,PersistenceRequired:1b,Tags:["foe"],Fire:400s,equipment:{head:{id:"minecraft:golden_helmet",count:1},feet:{id:"minecraft:iron_boots",count:1}}}`);
         await server(`summon husk 0.5 ${G} -5 {NoAI:1b,PersistenceRequired:1b,equipment:{chest:{id:"minecraft:iron_chestplate",count:1}}}`);
         await sleep(700);
-        const zombie = body.memory.entities.find(({ type: kind }) => kind === 'zombie');
+        // the newest: one of the round before may still be remembered
+        const zombie = body.memory.entities.findLast(({ type: kind }) => kind === 'zombie');
         const { uses, uses_left } = (await body.inventory()).items.find(({ name }) => name === 'iron_sword');
         const got = JSON.stringify([zombie?.burning, zombie?.wears, uses, uses_left, body.memory.entities.some(({ type: kind }) => kind === 'husk')]);
         if (got !== '[true,["golden_helmet","iron_boots"],250,150,false]') throw new Error(got);
@@ -187,6 +203,170 @@ const SCENES = {
         const { status: end, message } = await run('keepAway', { target: { entity_type: 'zombie' }, distance: 5, seconds: 10 });
         if (end !== 'done' || body.state.strikes !== strikes) throw new Error(`${end}: ${message}`);
         return body.state.health < 20 ? `hurt: ${message}` : '';
+    },
+    /** A villager stands right before the bow, so every arrow would hit it. None leaves when a screen opens and closes, the owner stops it, or the zombie comes near. */
+    async bow_held(round) {
+        await reset({ kit: 'bow' });
+        await summon('villager', 0.5, 5, 'NoAI:1b,'); // out of reach, or the button would open a trade
+        await summon('zombie', 0.5, 16, round % 4 === 3 ? '' : 'NoAI:1b,Tags:["foe"],');
+        const before = await arrowsShot();
+        const way = ['chat', 'escape', 'stop', 'near'][round % 4];
+        const task = run('shoot', { target: { entity_type: 'zombie' } });
+        if (way !== 'near') {
+            await until('the bow', () => body.state.using > 22, 15);
+            await driver('focus_event', { focused: true });
+            if (way === 'stop') {
+                await type('/bot stop');
+            } else {
+                await press(way === 'chat' ? KEY.T : KEY.ESCAPE);
+                await release(way === 'chat' ? KEY.T : KEY.ESCAPE);
+                await sleep(500);
+                await press(KEY.ESCAPE);
+                await release(KEY.ESCAPE);
+            }
+            await sleep(700);
+            if (way === 'chat') {
+                await until('the bow again', () => body.state.using > 5, 5);
+                runner.interrupt(null);
+            }
+        }
+        const { status: end, message } = await task;
+        await sleep(500);
+        const shot = await arrowsShot() - before;
+        if (shot) throw new Error(`${shot} arrows left (${way}): ${end} ${message}`);
+        return `${way}: no arrow`;
+    },
+    /** With a bow in water three deep, and a skeleton on the bank. */
+    async lake_bow() {
+        await reset({ kit: 'bow' });
+        await server(`fill -30 ${G - 3} -4 30 ${G - 1} 5 water`);
+        await summon('skeleton', near(-3, 3), 14);
+        await sleep(1500); // it sinks
+        const from = trace.length;
+        const result = await fight('skeleton', 1, { may_flee: true, task: 'shoot' });
+        const under = trace.slice(from).filter(({ air }) => air < 200).length;
+        if (under) throw new Error(`${under} states with little air: ${result}`);
+        return result;
+    },
+    /** One with a name is no enemy by its kind. It hits from behind, and the bot gets away from it and tells of it. */
+    async from_behind() {
+        await reset({});
+        await summon('zombie', 0.5, -2.5, 'CustomName:"Bob",');
+        const { count = 0 } = body.state.hurt ?? {};
+        await until('the blow', () => (body.state.hurt?.count ?? 0) > count, 15);
+        const { message } = await run('flee', {});
+        // far off and out of view there is nothing to tell of it
+        const near_by = /passed/i.test(await ask('execute at @p if entity @e[type=zombie,distance=..12]'));
+        if (near_by && !/zombie \(entity/.test(message)) throw new Error(`it is near: ${message}`);
+        return message;
+    },
+    /** The owner takes over with the key of a slot while a bow is drawn: that slot it is, and no arrow leaves. */
+    async own_slot() {
+        await reset({ kit: 'bow' });
+        await summon('villager', 0.5, 5, 'NoAI:1b,');
+        await summon('zombie', 0.5, 16, 'NoAI:1b,Tags:["foe"],');
+        const before = await arrowsShot();
+        const task = run('shoot', { target: { entity_type: 'zombie' } }).catch(() => {});
+        await until('the bow', () => body.state.using > 22, 15);
+        await driver('focus_event', { focused: true });
+        await press(KEY.ONE);
+        await release(KEY.ONE);
+        await sleep(700);
+        await task;
+        const { selected } = await body.inventory();
+        const shot = await arrowsShot() - before;
+        if (selected !== 0 || shot || body.has_control) throw new Error(`slot ${selected}, ${shot} arrows, control ${body.has_control}`);
+        return '';
+    },
+    /** A villager at the shoulder and a zombie that comes close: the sweep must not reach it. */
+    async beside() {
+        await reset({});
+        await summon('villager', 1.6, 1.4, 'NoAI:1b,');
+        await sleep(600);
+        await summon('zombie', near(0, 1.5), 8);
+        await summon('zombie', near(-3, -1), 9);
+        const result = await fight('zombie', 2, { may_flee: true });
+        const health = Number(/data: ([\d.]+)f/.exec(await ask('data get entity @e[type=villager,limit=1] Health'))?.[1] ?? 0);
+        if (health < 20) throw new Error(`the villager has ${health} of 20 health`);
+        return result;
+    },
+    /** In a river one block deep, with a creeper. */
+    async river_creeper() {
+        await reset({});
+        await river();
+        await summon('creeper', near(-3, 3), 8);
+        return fight('creeper', 1, { may_flee: true });
+    },
+    /** Out of a river, away from two. */
+    async river_flee() {
+        await reset({});
+        await river();
+        for (const x of [-2, 2]) await summon('zombie', x, 6);
+        await sleep(600);
+        const { status: end, message } = await run('flee', {});
+        if (end !== 'done') throw new Error(`${end}: ${message}`);
+        return body.state.health < 20 ? `hurt: ${message}` : '';
+    },
+    /** One in front and one that comes from behind. */
+    async behind() {
+        await reset({});
+        await summon('zombie', near(-2, 2), 7);
+        await summon('spider', near(-1, 2), -5);
+        const one = await fight('zombie', 1, { may_flee: true });
+        return one || await left('spider') && fight('spider', 1, { may_flee: true });
+    },
+    /** In a closed room there is no way to keep away. It has to say so while there is health left. */
+    async room() {
+        await reset({});
+        await server(`fill -4 ${G} -4 5 ${G + 3} 8 stone outline`);
+        await summon('zombie', 0.5, 6);
+        await sleep(600);
+        const { message } = await run('keepAway', { seconds: 10 });
+        if (body.state.health < 14) throw new Error(`${body.state.health} health left: ${message}`);
+        return message;
+    },
+    /** Cows that stand in the middle of a block of fence. One can be hit over the fence, or it says before long that none can. */
+    async fenced() {
+        await reset({ when: 'day' });
+        await server(`fill -2 ${G} 4 4 ${G} 10 oak_fence`);
+        for (let i = 0; i < 8; i++) await summon('cow', -0.5 + i % 4, 6 + 2 * Math.floor(i / 4));
+        const began = Date.now();
+        const { status: end, message } = await run('attack', { target: { entity_type: 'cow' } });
+        const took = Math.round((Date.now() - began) / 1000);
+        if (end !== 'done' && !/You cannot (hit|get to)/.test(message) || took > 80) throw new Error(`${end} after ${took} s: ${message}`);
+        return end === 'done' ? `${took} s` : `not won after ${took} s: ${message}`;
+    },
+    /** One cow of eight in a pen. */
+    async pen() {
+        await reset({ when: 'day' });
+        await server(`fill -2 ${G} 4 4 ${G} 10 oak_fence`);
+        await server(`fill -1 ${G} 5 3 ${G} 9 air`);
+        await server(`fill 0 ${G} 4 1 ${G} 4 air`);
+        for (let i = 0; i < 8; i++) await summon('cow', -0.5 + i % 4, 6 + 2 * Math.floor(i / 4));
+        const began = Date.now();
+        const { status: end, message } = await run('attack', { target: { entity_type: 'cow' } });
+        if (end !== 'done' || await left('cow') !== 7) throw new Error(`${end}, ${await left('cow')} left: ${message}`);
+        return `${Math.round((Date.now() - began) / 1000)} s`;
+    },
+    /** Asked for three where there is one: it makes up no death. */
+    async too_many() {
+        await reset({});
+        await summon('zombie', ...around());
+        const { message } = await run('attack', { target: { entity_type: 'zombie' }, num: 3 });
+        if (!/You killed 1 zombie/.test(message) || /by your hand|got away/.test(message)) throw new Error(message);
+        return '';
+    },
+    /** A name is told only when the game shows it: with the crosshair on it. */
+    async named() {
+        await reset({ when: 'day' });
+        await summon('pig', 0.5, 9, 'NoAI:1b,CustomName:"Bob",');
+        await sleep(700);
+        const pig = () => body.memory.entities.findLast(({ type: kind }) => kind === 'pig');
+        const far = pig();
+        await server('tp @p 0.5 ~ 7.2 0 38');
+        await until('the name', () => pig()?.name_tag === 'Bob', 5);
+        if (!far?.named || far.name_tag !== undefined) throw new Error(JSON.stringify(far));
+        return '';
     },
     /** Behind the shield, with a skeleton shooting. */
     async behind_shield() {
@@ -242,8 +422,7 @@ const SCENES = {
         await until('the fight', () => kit === 'fists' ? body.state.strikes > (trace[0]?.strikes ?? 0) : body.state.using > 4, 15);
         await sleep(Math.random() * 300);
         await driver('focus_event', { focused: true });
-        const arrows = async () => Number(/has (\d+) entity/.exec(await ask('execute if entity @e[type=arrow]'))?.[1] ?? 0);
-        const flying = await arrows();
+        const flying = await arrowsShot() - body.state.shots;
         const asked = Date.now();
         await hands[hand]();
         await until('the owner to have control', async () => !(await status()).bot, 2);
@@ -256,7 +435,7 @@ const SCENES = {
         const { status: end } = await task;
         if (down.size) throw new Error(`after ${hand} with ${kit}: held ${[...down]}`);
         if (end !== 'interrupted') throw new Error(`after ${hand} the task was ${end}`);
-        if (kit === 'bow' && await arrows() > flying) throw new Error(`an arrow left the bow after ${hand}`);
+        if (kit === 'bow' && await arrowsShot() - body.state.shots > flying) throw new Error(`an arrow left the bow after ${hand}`);
         return `stopped by ${hand} with ${kit}, ${took} ms`;
     },
     // ---- reflexes, on the way to a place 24 blocks off ----
@@ -373,7 +552,7 @@ for (const kind of ['zombie', 'skeleton', 'spider', 'creeper']) for (const when 
         return fight(kind, 1, { may_flee: true, .../bow$/.test(kit) && { task: 'shoot', when_near: 'fight' } });
     };
 
-const MAIN = Object.keys(SCENES).filter(name => !/:(shield|bow|crossbow|bucket)$/.test(name));
+const MAIN = Object.keys(SCENES).filter(name => !/:(axe|shield|bow|crossbow|bucket)$/.test(name));
 
 async function main() {
     const chosen = args.length ? args : MAIN;
@@ -386,7 +565,7 @@ async function main() {
     await newWorld();
     await until('the body', () => body.state, 30);
     for (const command of ['difficulty normal', 'gamemode survival @p', 'gamerule spawn_mobs false', 'gamerule advance_time false', 'gamerule random_tick_speed 0', 'gamerule mob_griefing false',
-        'gamerule immediate_respawn true', 'gamerule keep_inventory true', 'weather clear', 'scoreboard objectives add deaths deathCount']) await server(command);
+        'gamerule immediate_respawn true', 'gamerule keep_inventory true', 'weather clear', 'scoreboard objectives add deaths deathCount', 'scoreboard objectives add arrows minecraft.used:minecraft.bow']) await server(command);
     console.log(`the world is ready after ${seconds()} s`);
     let bad = 0;
     for (const name of chosen) {
@@ -415,7 +594,7 @@ async function main() {
             if (died) count.died++;
             else if (wrong !== null) count.failed++;
             else if (!note.startsWith('not won')) count.won++;
-            lines.push(`${died ? 'DIED' : wrong ? 'FAIL' : note.startsWith('not won') ? 'lost' : 'ok'} ${(trace.length / 20).toFixed(0)}s hp${Math.round(health)} nod${nodded.toFixed(0)} turns${turns.toFixed(1)}`);
+            lines.push(`${died ? 'DIED' : wrong ? 'FAIL' : note.startsWith('not won') ? 'lost' : 'ok'} ${(trace.length / 20).toFixed(1)}s ${(trace.at(-1)?.strikes ?? 0) - (trace[0]?.strikes ?? 0)} blows hp${Math.round(health)} nod${nodded.toFixed(0)} turns${turns.toFixed(1)}`);
             if (wrong !== null || note) console.log(`      ${name} ${round + 1}: ${wrong ?? note}`);
             if (tracing) writeFileSync(path.join(game, `fight-${name.replaceAll(':', '-')}-${round + 1}.json`), JSON.stringify(trace));
             if (wrong !== null) await driver('screenshot', { name: `fight-${name.replaceAll(':', '-')}-${round + 1}.png` });

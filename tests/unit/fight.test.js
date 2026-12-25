@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, mock, test } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { TASKS } from '../../src/body/skills/index.js';
@@ -9,46 +9,9 @@ import { KEY_TICKS } from '../../src/body/human.js';
 import { step, wayOut } from '../../src/body/skills/footwork.js';
 import { ClientAgent } from '../../src/body/client_agent.js';
 import { SimWorld } from './helpers/sim_body.js';
-import { SimFight } from './helpers/sim_fight.js';
+import { BOW, SWORD, among, at, attack, mockTime, task } from './helpers/among.js';
 
-const SWORD = [{ slot: 0, name: 'iron_sword', count: 1 }];
-const at = (type, x, z, more) => ({ type, x, z, ...more });
-
-// the same numbers every time
-function seeded(seed = 7) {
-    return () => (seed = seed * 16807 % 2147483647) / 2147483647;
-}
-
-beforeEach(() => {
-    mock.timers.enable({ apis: ['Date'], now: 1.7e12 });
-    mock.method(Math, 'random', seeded());
-});
-afterEach(() => { mock.timers.reset(); mock.restoreAll(); });
-
-/** Does something among creatures, and gives {body, log, failed}. */
-async function among(mobs, act, { items = SWORD, health, world = new SimWorld(), on_tick, states = 2400 } = {}) {
-    const body = new SimFight(world, {}, { items, mobs, health, random: seeded(3), clock: () => mock.timers.tick(50) });
-    body.on_tick = on_tick;
-    await body.takeControl();
-    const log = [];
-    let failed = false, left = states;
-    const ctx = {
-        body,
-        check() {},
-        log: text => { log.push(text); },
-        fail: text => { log.push(text); failed = true; },
-        nextState: () => left-- < 0 ? Promise.reject(new Error(`still at it after ${states} states`)) : body.nextState(),
-    };
-    for (let i = 0; i < 5; i++) await ctx.nextState(); // what is in view was seen before anything is asked for
-    try {
-        const result = await act(ctx);
-        return { body, result, log: log.join(' '), failed };
-    } finally {
-        body.stop();
-    }
-}
-const attack = (entity_type, num = 1, more) => (ctx) => TASKS.attack.run(ctx, { target: { entity_type }, num, min_health: 6, ...more });
-const task = (name, params) => (ctx) => TASKS[name].run(ctx, { min_health: 6, ...params });
+mockTime();
 const zombie = { target: { entity_type: 'zombie' } };
 
 for (const [name, kind, mobs, items, least] of [
@@ -108,7 +71,6 @@ test('hit once and be done', async () => {
     assert.deepEqual(body.keys, []);
 });
 
-const BOW = [{ slot: 0, name: 'iron_sword', count: 1 }, { slot: 1, name: 'bow', count: 1 }, { slot: 9, name: 'arrow', count: 20 }];
 test('it shoots when told to, and only then', async () => {
     const shot = await among([at('zombie', 1, 24)], task('shoot', zombie), { items: BOW });
     assert.equal(shot.failed, false, shot.log);
@@ -166,7 +128,7 @@ test('the facts have what one sees: fire, armour, and how worn the sword is', ()
     const body = new EventEmitter();
     body.memory = { entity: () => undefined, entities: [{ id: 1, type: 'zombie', living: true, enemy: true, seen_at: Date.now(), x: 0, y: 64, z: 5, burning: true, holds: 'iron_shovel', wears: ['iron_helmet', 'iron_boots'] }] };
     const text = facts(body, { x: 0, y: 64, z: 0, health: 14, food: 20 }, { items: [{ slot: 0, name: 'stone_sword', count: 1, uses: 131, uses_left: 90 }], selected: 0 });
-    assert.equal(text, 'Enemies in view: zombie (entity 1) 5 blocks away, burning, holds iron_shovel, wears iron_helmet and iron_boots. You have 14 of 20 health, 20 of 20 hunger, stone_sword (90 of 131 uses left).');
+    assert.equal(text, 'Enemies in view: zombie (entity 1) 5 blocks away, burning, holds iron_shovel, wears iron_helmet and iron_boots, takes 5 blows when unhurt, 3 if all are critical. You have 14 of 20 health, 20 of 20 hunger, stone_sword (90 of 131 uses left).');
 });
 
 test('who comes nearer by itself is told from who is walked up to', () => {
@@ -212,7 +174,25 @@ test('those with a name, a master or a lead are not attacked by their kind', asy
     const { body, log, failed } = await among([at('zombie', 0.5, 9, { name_tag: 'Bob', speed: 0, damage: 0 })], attack('zombie'));
     assert.equal(failed, true);
     assert.equal(body.strikes, 0);
-    assert.match(log, /left alone: entity 100 has a name/);
+    assert.match(log, /left alone: entity 100 is one to leave alone/);
+});
+
+test('one that is spared does not hide another of its kind that shows a moment later', async () => {
+    const bob = at('zombie', 1.5, 5, { name_tag: 'Bob', speed: 0, damage: 0 });
+    const { body, log, failed } = await among([bob, at('zombie', 0, -30, { speed: 0 })], attack('zombie'), {
+        on_tick: (own) => { if (own.ticks === 9) Object.assign(own.mobs[1], { x: -1, z: 8, speed: 0.1165 }); },
+    });
+    assert.equal(failed, false, log);
+    assert.deepEqual([...new Set(body.hits.map(({ id }) => id))], [101]);
+});
+
+test('with a creeper that follows it does not walk backwards for ever', async () => {
+    let furthest = 0;
+    const { log, failed } = await among([at('zombie', 4, 11), at('creeper', 5, 8)], attack('zombie'), {
+        on_tick: ({ player: { pos } }) => { furthest = Math.max(furthest, Math.hypot(pos.x - 0.5, pos.z - 0.5)); },
+    });
+    assert.equal(failed, false, log);
+    assert.ok(furthest < 16, `${furthest} blocks`);
 });
 
 test('attack does not take a player, by kind or by id', async () => {
@@ -292,5 +272,9 @@ test('only what the owner wrote names a player to attack', () => {
     assert.equal(named(['please hit Steve_1 for me'], 'steve_1'), true);
     assert.equal(named(['please hit Steve_12'], 'steve_1'), false);
     assert.equal(named([], 'Steve'), false);
+    assert.equal(named(['attack Steve.'], 'Steve'), true);
+    assert.equal(named(['attack Steve'], '.Steve'), false);
+    assert.equal(named(['attack Ste-ve'], 'Ste-ve'), true);
+    assert.equal(named(['attack \u0412\u0430\u0441\u044f'], '\u0412\u0430\u0441\u044f'), true);
     assert.equal(named(['hello'], '§§'), false);
 });

@@ -4,12 +4,16 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.Holder;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.food.FoodProperties;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.CrossbowItem;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.enchantment.Enchantment;
+import net.minecraft.world.item.enchantment.ItemEnchantments;
 
 /** The player's own state, which a player always knows: position, health, inventory. */
 public final class Reader {
@@ -44,7 +48,7 @@ public final class Reader {
         return state;
     }
 
-    /** [{slot, name, count, block, food, loaded, uses, uses_left}]. block, food and loaded when it can be placed, eaten or drunk, and is a loaded crossbow. uses for what wears out. 0-8 hotbar, 9-35 inventory, 36-39 boots to helmet, 40 off hand. */
+    /** [{slot, name, count, block, food, nutrition, loaded, uses, uses_left, enchants}]. block, food, nutrition and loaded when it can be placed, eaten or drunk, fills the hunger bar, and is a loaded crossbow. uses for what wears out. enchants: {name: level}, as its label shows. 0-8 hotbar, 9-35 inventory, 36-39 boots to helmet, 40 off hand. */
     public static JsonObject inventory(Minecraft minecraft) {
         Inventory inventory = minecraft.player.getInventory();
         JsonArray items = new JsonArray();
@@ -57,10 +61,18 @@ public final class Reader {
             item.addProperty("count", stack.getCount());
             if (stack.getItem() instanceof BlockItem) item.addProperty("block", true);
             if (stack.has(DataComponents.CONSUMABLE)) item.addProperty("food", true);
+            FoodProperties fills = stack.get(DataComponents.FOOD);
+            if (fills != null) item.addProperty("nutrition", fills.nutrition());
             if (stack.getItem() instanceof CrossbowItem && CrossbowItem.isCharged(stack)) item.addProperty("loaded", true);
             if (stack.isDamageableItem()) {
                 item.addProperty("uses", stack.getMaxDamage());
                 item.addProperty("uses_left", stack.getMaxDamage() - stack.getDamageValue());
+            }
+            ItemEnchantments enchantments = stack.get(DataComponents.ENCHANTMENTS);
+            if (enchantments != null && !enchantments.isEmpty()) {
+                JsonObject levels = new JsonObject();
+                for (Holder<Enchantment> one : enchantments.keySet()) one.unwrapKey().ifPresent(key -> levels.addProperty(Sight.name(key.identifier()), enchantments.getLevel(one)));
+                item.add("enchants", levels);
             }
             items.add(item);
         }

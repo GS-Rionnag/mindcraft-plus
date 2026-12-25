@@ -51,6 +51,20 @@ export class Stance {
         this._ask(this.body.aimAlong(yaw, pitch));
     }
 
+    /**
+     * The end of a fight: the eyes stay where they are, and no key is held. The mod goes on with an order to hit or shoot until it gets
+     * another, so without this it would go on hitting while whoever drives thinks of what is next.
+     */
+    async rest() {
+        // after a journey that was cut short before it looked anywhere, only the mod knows whom it is still to hit
+        const id = typeof this.aimed === 'string' ? JSON.parse(this.aimed)[0] : this.aimed ? undefined : this.body.state?.creature?.id;
+        if (id !== undefined) {
+            this.aimed = null;
+            await this.body.aimAtCreature(id).catch(() => {});
+        }
+        await this.body.hold([]).catch(() => {});
+    }
+
     /** Something else had the body meanwhile. */
     forget() {
         this.held = this.aimed = null;

@@ -10,9 +10,11 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.tags.ItemTags;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.BowItem;
+import net.minecraft.world.item.CrossbowItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.state.BlockState;
@@ -37,6 +39,16 @@ public final class Hands {
     /** Whether the player holds a bow drawn, which shoots when let go. */
     public static boolean drawsBow(LocalPlayer player) {
         return player.isUsingItem() && player.getUseItem().getItem() instanceof BowItem;
+    }
+
+    /** Whether the player holds a crossbow with a bolt in it, which the next click shoots. */
+    public static boolean holdsLoadedCrossbow(LocalPlayer player) {
+        return CrossbowItem.isCharged(player.getMainHandItem());
+    }
+
+    /** Whether a blow with what is in hand also reaches those beside the one that is hit. */
+    public static boolean sweeps(LocalPlayer player) {
+        return player.getMainHandItem().is(ItemTags.SWORDS);
     }
 
     /** What the crosshair is on, within reach: {block, name}, {entity} or null, which is also said of what sight hides. */
