@@ -20,20 +20,25 @@ const LENGTH = 100;
 /** On the ground at x, z or close by, looking at the sky, so that nothing there is seen before the walk. */
 async function drop(x, z) {
     await server('execute as @a at @s run tp @s ~ ~ ~ 0 -90');
-    await server(`forceload add ${x} ${z}`);
-    await sleep(700);
-    await server(`spreadplayers ${x} ${z} 0 6 false @a`);
-    await sleep(300);
-    await server('execute as @a at @s run tp @s ~ ~ ~ 0 -90');
-    let last = await status();
-    await until('the player to stand', async () => {
-        await sleep(200);
-        const now = await status();
-        const still = Math.abs(now.y - last.y) < 0.001 && Math.hypot(now.x - x, now.z - z) < 12;
-        last = now;
-        return still;
-    });
-    return last;
+    // the game refuses a place that is all water or trees
+    for (const [dx, dz] of [[0, 0], [16, 0], [0, 16], [-16, 0], [0, -16], [32, 0], [0, 32], [-32, 0], [0, -32]]) {
+        const near = (now) => Math.hypot(now.x - x - dx, now.z - z - dz) < 12;
+        await server(`forceload add ${x + dx} ${z + dz}`);
+        await sleep(700);
+        await server(`spreadplayers ${x + dx} ${z + dz} 0 6 false @a`);
+        const came = await until('the player to come there', async () => near(await status()), 2).catch(() => false);
+        if (!came) continue;
+        await server('execute as @a at @s run tp @s ~ ~ ~ 0 -90');
+        let last = await status();
+        return until('the player to stand', async () => {
+            await sleep(200);
+            const now = await status();
+            const still = Math.abs(now.y - last.y) < 0.001;
+            last = now;
+            return still && now;
+        });
+    }
+    throw new Error(`No ground to stand on around ${x}, ${z}`);
 }
 
 async function main() {
