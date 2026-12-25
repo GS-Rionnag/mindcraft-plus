@@ -69,7 +69,7 @@ export function bestTool({ needs_tool, tools }, selected) {
     const usable = needs_tool ? tools.filter(tool => tool.correct) : tools;
     const hotbar = usable.filter(tool => tool.slot < HOTBAR);
     if (!hotbar.length) {
-        return { problem: usable.length ? 'the tool for it is in your inventory and not in your hotbar'
+        return { problem: usable.length ? 'the tool for it is in your inventory and not in your hotbar, so take it in hand with equip first'
             : 'it gives nothing without a better tool than you have' };
     }
     const fastest = Math.max(...hotbar.map(tool => tool.speed));

@@ -20,7 +20,7 @@ async function inHotbar(ctx, wanted, fits, what) {
     const usable = named.filter(fits);
     if (!usable.length) return { problem: `${named[0].name} is nothing you can ${what}.` };
     const item = usable.find(({ slot }) => slot < HOTBAR);
-    if (!item) return { problem: `The ${usable[0].name} is in your inventory and not in your hotbar, so you cannot take it in hand yet.` };
+    if (!item) return { problem: `The ${usable[0].name} is in your inventory and not in your hotbar. Take it in hand with equip first.` };
     return { item };
 }
 
@@ -51,7 +51,7 @@ export function pickFood(items, hunger) {
         const rank = (a, b) => PRECIOUS.has(a.name) - PRECIOUS.has(b.name) || wasted(a) - wasted(b) || b.nutrition - a.nutrition || a.slot - b.slot;
         return { name: at_hand.toSorted(rank)[0].name };
     }
-    if (elsewhere) return { problem: `The ${elsewhere.name} is in your inventory and not in your hotbar, so you cannot take it in hand yet.` };
+    if (elsewhere) return { problem: `The ${elsewhere.name} is in your inventory and not in your hotbar. Take it in hand with equip first.` };
     if (foods.length) return { problem: `All you have to eat is ${[...new Set(foods.map(({ name }) => name))].join(' and ')}, which can harm you. Name it if you want to eat it all the same.` };
     return { problem: 'You have no food.' };
 }
