@@ -8,7 +8,7 @@
 //   nothing             a whole circle for what is not there
 //   notice              how many of twelve blocks around it are noticed while the head goes round
 //   owner               the owner takes over at 20 random moments of a sweep, and lets it go on
-//   film                pictures for a film of block, chest and cow, with --film. Only when named
+//   film                pictures for a film of block, chest and cow, with --film. Only when named, and only with a window
 //
 // The numbers go to client-mod/run/dev/look_around/, a file for each scene.
 
@@ -22,7 +22,7 @@ import { ClientLink } from '../../src/body/client_link.js';
 import { WorldMemory } from '../../src/body/memory.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
 import { check, count, killAll, seconds, section, sleep, until } from './lib/checks.js';
-import { KEY, driver, endGame, focus, newWorld, press, release, removeWorld, server, startGame, status } from './lib/game.js';
+import { KEY, driver, endGame, focus, newWorld, pace, press, release, removeWorld, server, startGame, status } from './lib/game.js';
 import { RELAY_PORT, game, mod, removeTemp, root, token } from './lib/places.js';
 
 const args = process.argv.slice(2);
@@ -350,6 +350,7 @@ async function main() {
     await home();
     await sleep(1500);
     await driver('focus_event', { focused: false });
+    await driver('pace'); // forgets the start
     for (const name of chosen) {
         section(name);
         try {
@@ -359,6 +360,7 @@ async function main() {
             check(name, false, error.stack);
         }
     }
+    console.log(`\n      ${await pace()}`);
     const { outside_focus } = await status();
     if (outside_focus.length) console.log(`      someone else changed the focus of the window: ${outside_focus.join(', ')}`);
 }
