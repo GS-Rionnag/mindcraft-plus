@@ -106,7 +106,14 @@ class Search {
                 cell = { ...AIR, climb: true, facing: cell.facing, panel: opposite(cell.facing) };
         }
         this.cells.set(key, cell);
+        if (cell?.door && !cell.gate && !cell.upper) this.holds(x, y - 1, z);
+        else if (cell?.panel >= 0 && block.name === 'ladder') this.holds(x + DIRECTIONS[cell.panel][0], y, z + DIRECTIONS[cell.panel][1]);
         return cell;
+    }
+
+    /** A shut door hides the floor it stands on, and a ladder the wall it hangs on. Without those they would fall off. */
+    holds(x, y, z) {
+        if (this.cell(x, y, z) === null) this.cells.set(this.key(x, y, z), floorOf(1));
     }
 
     /** Whether a body fits in a column between two heights: true, false, or {unknown} with the block that decides it. */

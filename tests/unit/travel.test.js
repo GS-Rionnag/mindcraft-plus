@@ -100,7 +100,9 @@ test('up a ladder and down again', async () => {
     const world = new SimWorld();
     world.fill(-1, 64, 6, 1, 69, 9, 'stone');
     world.fill(0, 64, 5, 0, 69, 5, 'ladder facing=north');
-    near(await go(world, [0, 70, 8]), [0, 70, 8]);
+    const up = await go(world, [0, 70, 8]);
+    near(up, [0, 70, 8]);
+    assert.ok(longestHalt(up.trace) <= 10, `halted for ${longestHalt(up.trace)}`);
     near(await go(world, [0, 64, 0], { start: { y: 70, z: 8.5, yaw: 180 } }), [0, 64, 0]);
 });
 
@@ -112,6 +114,8 @@ test('through a door', async () => {
     const result = await go(world, [0, 64, 10]);
     near(result, [0, 64, 10]);
     assert.equal(world.kind(0, 64, 6).seen.open, true);
+    assert.ok(result.trace.every(({ x }) => Math.abs(x - 0.5) < 3), 'straight through');
+    assert.ok(longestHalt(result.trace) <= 10, `halted for ${longestHalt(result.trace)}`);
 });
 
 test('a way that is shut while walking is given up for another', async () => {
@@ -134,4 +138,10 @@ test('standing on a block put under it out of view, where it remembers air', asy
     world.fill(-1, 64, -1, 1, 68, 3, 'stone');
     const before = (body) => body.memory.learn({ world: 'sim', dimension: 'overworld', types: [{ name: 'air' }], cells: [-1, 0, 1].flatMap(x => [-1, 0, 1].flatMap(z => [68, 67, 66].flatMap(y => [0, x, y, z]))) });
     near(await go(world, [0, 69, 3], { start: { y: 69 }, before }), [0, 69, 3]);
+});
+
+test('round the end of a long wall, which takes more thought than fits in a state', async () => {
+    const world = new SimWorld();
+    world.fill(-30, 64, 7, 30, 67, 7, 'stone');
+    near(await go(world, [0, 64, 12], { start: { yaw: 180 } }), [0, 64, 12]);
 });

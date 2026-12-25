@@ -1,4 +1,4 @@
-import { planPath } from '../path/plan.js';
+import { Planning } from '../path/plan.js';
 import { distance, flatDistance, yawTo } from './look.js';
 import { lineOver, swimOver } from './ground.js';
 
@@ -6,6 +6,7 @@ import { lineOver, swimOver } from './ground.js';
 // middle: this heads for the furthest block of the way it can go to in a straight line, which rounds off the corners, and
 // only takes the moves that need care one at a time.
 
+const THINK_MS = 15; // of a state, which is 50 ms. Nearly all plans take less
 const PITCH_WALKING = 15; // the ground from one step ahead is in view, and what is over the head further on
 const LOOK_FAR = 16; // blocks of a straight line judged ahead
 const SPARE = 0.08; // room kept from corners
@@ -172,9 +173,16 @@ class Traveller {
         if (this.walked > MAX_SEARCH + 2 * this.whole && this._settled())
             return `you searched for a way for ${Math.round(this.walked)} blocks and found none. The nearest you got was ${this.nearest.toFixed(0)} blocks from it`;
         this.states_since_plan++;
-        if (this.replan && this._settled()) {
-            const end = this._plan(goal);
-            if (end !== undefined) return end;
+        if (this.replan && !this.thinking && this._settled()) this._think(goal);
+        if (this.thinking && this._settled()) {
+            const plan = this.thinking.planning.advance({ ms: THINK_MS });
+            if (plan) {
+                const end = this._follow(plan);
+                if (end !== undefined) return end;
+            } else if (!this.thinking.walk_on || this.index >= this.moves.length) {
+                this.rest();
+                return undefined;
+            }
         }
         if (!this.plan) return undefined; // in the air still
         if (this._stuck()) {
@@ -244,15 +252,23 @@ class Traveller {
         this.hold(state.in_water ? ['jump'] : state.climbing && !state.on_ground ? ['sneak'] : []);
     }
 
-    _plan(goal) {
+    /** Begins to plan. A long way takes several states, in which it goes on as it was if it can. */
+    _think(goal) {
         this._feel();
-        this.replan = false;
-        this.states_since_plan = 0;
-        this.learned = this.memory.learned;
-        this.planned_goal = goal;
         const { state } = this;
         const from = this._foothold();
-        const plan = planPath(this.world, from, goal, { previous: this.plan?.look, ignore: this.ignore, breath: clamp(Math.floor(state.air / 15), 3, 20) });
+        const planning = new Planning(this.world, from, goal, { previous: this.plan?.look, ignore: this.ignore, breath: clamp(Math.floor(state.air / 15), 3, 20) });
+        this.thinking = { planning, goal, learned: this.memory.learned, walk_on: this.plan?.status === 'partial' && this._careless() };
+        this.replan = false;
+    }
+
+    _follow(plan) {
+        const { goal, learned } = this.thinking;
+        const { state } = this;
+        this.thinking = null;
+        this.states_since_plan = 0;
+        this.learned = learned;
+        this.planned_goal = goal;
         this.plan = plan;
         this.moves = plan.moves;
         this.index = 0;
@@ -264,7 +280,7 @@ class Traveller {
             return plan.reason;
         }
         // from the edge of a block the first move may not be free, though it is from the middle
-        const own = blockOf(from);
+        const own = blockOf(this._foothold());
         this.start = own; // not where the last move of the old plan ended
         if (state.on_ground && this.moves.length && !this._clearTo(this.moves[0]) && flatDistance(middle(own), state) > 0.2 && !same(this.moves[0].to, own))
             this.moves = [{ type: 'walk', to: own }, ...this.moves];
@@ -358,6 +374,7 @@ class Traveller {
         }
         this.failures++;
         this.phase = null;
+        this.thinking = null;
         this.replan = true;
     }
 

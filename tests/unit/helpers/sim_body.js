@@ -253,9 +253,9 @@ export class SimBody extends EventEmitter {
                 if (depth <= 0 || Math.abs(dot(to, right)) > depth * 1.24 || Math.abs(dot(to, up)) > depth * 0.7) continue;
                 const length = Math.hypot(...to);
                 let seen = false;
-                this._ray(to.map(v => v / length), length + 0.05, (at, other) => {
+                this._ray(to.map(v => v / length), length + 0.05, (at, other, hit) => {
                     seen = at[0] === cell[0] && at[1] === cell[1] && at[2] === cell[2];
-                    return seen || other.opaque;
+                    return seen || hit && other.seen.name !== 'glass'; // a door or a ladder hides what is behind it
                 });
                 if (!seen) continue;
                 types.push(kind.seen);
@@ -279,7 +279,7 @@ export class SimBody extends EventEmitter {
                     types.push(kind.seen);
                     cells.push(types.length - 1, ...cell);
                 }
-                return hit && kind.opaque;
+                return hit && kind.seen.name !== 'glass';
             });
         }
         if (cells.length) this.memory.learn({ world: 'sim', dimension: 'overworld', types, cells });
