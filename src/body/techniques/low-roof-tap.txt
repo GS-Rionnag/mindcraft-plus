@@ -15,6 +15,6 @@ down: 2
 every: 3
 
 stop: when any of this no longer holds, so about 3.5 blocks before a corner, a step or the end of the roof
-cost: about 4 food points in 100 blocks, where running takes 2.5
+cost: about 5.5 food points in 100 blocks, where running takes 2.5
 made for: 26.1.2
 made under: 7 presses a second, press 100 ms, pause 50 ms, 25 ms uneven, 5% late
