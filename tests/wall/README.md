@@ -93,6 +93,8 @@ agent works on.
 - **Pictures** come from the window of the game, if it has one: `window.ps1` has Windows draw it into a picture (`PrintWindow`), read only,
   without focus and also when it is covered. It takes a window only if its game was started by the build of the mod, is connected to a process
   of the run, and that run's process is not a younger one with the same number. So every branch shows, and the owner's own game never does. A game without a window gives them by the op `view` of the test mod, or, where that is missing, as screenshots.
+- **Whose a run is** comes from Orca, also from that of paired computers: by the name of the workspace, else by the agent that started it. A
+  copy of the code that Orca does not know is called by its folder.
 - **Branches without `lib/wall.js`** have a picture on this PC, and none on the other. Part, checks and reason are read from their
   output, if they ran through a queue that writes it down. Otherwise the page knows who runs, the command and for how long.
 - **The other machine**, `ssh nzxt`: the page copies `source.mjs` to `~/mindcraft-tests/wall` and talks to it through the input and
@@ -107,6 +109,17 @@ agent works on.
 | closed | 12 of 12 | 11.67 | 59.8 | 16.7, 23, 54 ms | 0 |
 | a tile | 12 of 12 | 11.55 | 59.8 | 16.7, 23, 32 ms | 383 |
 | big | 12 of 12 | 11.53 | 59.6 | 16.8, 23, 494 ms | 749 |
+
+The same on nzxt, where the processor draws the pictures of a game without a window, with 20 other runs beside it:
+
+| page | walks that arrived | seconds a walk | frames a second | time of a frame: mean, 1 of 100, longest | pictures |
+| --- | --- | --- | --- | --- | --- |
+| closed | 12 of 12 | 11.57 | 58.2 | 17.2, 36, 129 ms | 0 |
+| a tile | 12 of 12 | 11.61 | 52.1 | 19.2, 100, 213 ms | 132 |
+| big | 12 of 12 | 11.70 | 44.8 | 22.3, 130, 286 ms | 363 |
+
+A walk takes as long, but a frame with a picture takes about a tenth of a second there. The game gives pictures at most a fifth of its
+time, so the big view gets about two a second. What is judged by single frames, such as how evenly the view turns, is better run with the page closed.
 
 `node tests/wall/pretend.js 24` shows a page full of made-up tests on port 8601. `node tests/wall/measure.js`, through the queue, tells
 whether looking slows a test.

@@ -48,9 +48,9 @@
     "scripts": {
         "postinstall": "patch-package --error-on-fail --error-on-warn",
         "start": "node main.js",
-        "test": "node --test \"tests/unit/*.test.js\"",
+        "test": "node --test --test-timeout=2700000 \"tests/unit/*.test.js\"",
         "test:agent": "node tests/agent/run.js",
-        "test:all": "node --test \"tests/unit/*.test.js\" && node tests/agent/run.js",
+        "test:all": "node --test --test-timeout=2700000 \"tests/unit/*.test.js\" && node tests/agent/run.js",
         "test:client": "node tests/client/run.js",
         "wall": "node tests/wall/server.js",
         "challenge": "node tests/challenges/courses/run.js",

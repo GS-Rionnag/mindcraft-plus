@@ -77,10 +77,16 @@ function newTile(key) {
     return tile;
 }
 
+const waits_since = new Map(); // since when a running test is on the page without a picture
+
+/** Why there is no picture, in words: a tile that is only black tells the owner nothing. */
 function noPicture(run) {
     if (run.state === 'ended') return 'No picture of it was kept';
-    if (run.sees === 'live' && run.doing) return '';
-    return run.sees ? 'The game is not open yet' : 'This one cannot show a picture yet';
+    if (!run.sees) return 'This one cannot show a picture yet';
+    if (!waits_since.has(run.key)) waits_since.set(run.key, Date.now());
+    const waited = Date.now() - waits_since.get(run.key);
+    if (waited > (run.doing ? 20000 : 180000)) return 'No picture comes from this game. The test goes on all the same';
+    return run.doing ? 'The picture comes in a moment' : 'The game is not open yet';
 }
 
 function drawTile(key) {
@@ -272,6 +278,7 @@ function tick() {
         put(tile.time, length(now - runs.get(key).started));
         put(tile.age, picture?.old ? `Picture of ${ago(now - picture.at)} ago` : '');
         tile.age.hidden = !picture?.old;
+        if (!picture) put(tile.none, noPicture(runs.get(key)));
     }
     drawBig();
 }
@@ -360,7 +367,7 @@ function drawBig() {
     const image = $('big_picture');
     image.hidden = !url;
     if (url && image.getAttribute('src') !== url) image.src = url;
-    put($('big_no_picture'), url ? '' : noPicture(run) || 'The picture comes in a moment');
+    put($('big_no_picture'), url ? '' : noPicture(run));
     put($('big_doing'), (shown?.doing ?? run.doing ?? (run.state === 'ended' ? newest?.doing : '')) || '');
 
     $('past').hidden = !big.moments.length;
@@ -585,7 +592,11 @@ function got(message) {
         for (const run of message.runs) runs.set(run.key, run);
         keys = message.keys;
         const there = new Set(keys);
-        for (const key of [...runs.keys()]) if (!there.has(key)) runs.delete(key);
+        for (const key of [...runs.keys()]) {
+            if (there.has(key)) continue;
+            runs.delete(key);
+            waits_since.delete(key);
+        }
         for (const [key, { url }] of pictures) {
             if (there.has(key) && (runs.get(key).state === 'runs' || key === big.key)) continue;
             URL.revokeObjectURL(url);
