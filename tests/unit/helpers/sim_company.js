@@ -143,7 +143,8 @@ export class SimCompany extends SimBody {
     }
 
     _fly() {
-        const solid = (x, y, z) => this.world.kind(...[x, y, z].map(Math.floor)).boxes.some(box => [x, y, z].every((v, i) => v - Math.floor(v) >= box[i] && v - Math.floor(v) < box[i + 3]));
+        const solid = (x, y, z) => this.world.kind(...[x, y, z].map(Math.floor)).boxes.some(box => [x, y, z].every((v, i) => v - Math.floor(v) >= box[i] && v - Math.floor(v) < box[i + 3]))
+            || this.world.kind(...[x, y - 1, z].map(Math.floor)).boxes.some(box => box[4] > 1 + y - Math.floor(y) && [0, 2].every(i => [x, y, z][i] - Math.floor([x, y, z][i]) >= box[i] && [x, y, z][i] - Math.floor([x, y, z][i]) < box[i + 3])); // a fence
         for (const item of [...this.lying]) {
             item.age++;
             item.speed[1] -= 0.04;
@@ -244,6 +245,7 @@ export async function runOn(body, task, params) {
         check() { if (ctx.interrupted) throw new Error('interrupted'); },
         log(text) { log.push(text); },
         fail(text) { log.push(text); failed = true; },
+        left(params) { ctx.run.params = params; },
         async nextState() {
             if (body.ticks > (body.most ?? 4000)) throw new Error(`still going after ${body.ticks} states: ${log.join(' ')}`);
             const state = await body.nextState();

@@ -5,6 +5,7 @@ import { givePlayer } from '../../src/body/skills/give.js';
 import { landing, planToss } from '../../src/body/skills/toss.js';
 import { Track } from '../../src/body/skills/track.js';
 import { moveAway, stay } from '../../src/body/skills/place.js';
+import { TaskRunner } from '../../src/body/task_runner.js';
 import { SimWorld } from './helpers/sim_body.js';
 import { SimCompany, runOn } from './helpers/sim_company.js';
 
@@ -291,4 +292,102 @@ test('givePlayer throws nothing at a pane of glass', async () => {
     assert.ok(failed, message);
     assert.equal(body.has('bread'), 10);
     assert.match(message, /You gave Friend nothing, and still have it all/);
+});
+
+test('givePlayer gives what was asked, also when it picks up the same on the way', async () => {
+    for (const more of [1, 4, 10]) {
+        const body = new SimCompany(new SimWorld(), { friend: { x: 0.5, z: 12.5 }, items: BREAD });
+        body.lying.push({ id: 5, item: 'bread', count: more, x: 0.5, y: 64, z: 4.5, age: 100, speed: [0, 0, 0] });
+        const { failed, message } = await runOn(body, givePlayer, { player_name: 'Friend', items: { bread: 5 } });
+        assert.ok(!failed, message);
+        assert.deepEqual([body.friend.got.bread, body.has('bread')], [5, 5 + more], message);
+        assert.match(message, new RegExp(`You threw 5 bread to Friend.* You have ${5 + more} bread left`));
+    }
+});
+
+test('givePlayer tells what it gave when the owner takes over, and does not give it again after that', async () => {
+    const given = (body) => (body.friend.got.bread ?? 0) + body.lying.reduce((sum, { count }) => sum + count, 0);
+    for (const states of [1, 5, 20, 45, 70]) {
+        const body = new SimCompany(new SimWorld(), { friend: { x: 0.5, z: 5.5 }, items: BREAD });
+        const seen = new Proxy(body, { get: (of, name) => name === 'player' ? 'Me' : typeof of[name] === 'function' ? of[name].bind(of) : of[name] });
+        const runner = new TaskRunner(seen, { givePlayer: { run: givePlayer } });
+        let since = 0, stopped = 0;
+        body.on_tick = () => {
+            if (runner.stopped && ++stopped === 3) body.closeScreen(); // the server puts back what was on the cursor a little later
+            if (body.has_control && !runner.stopped && given(body) && ++since === states) {
+                body.has_control = false;
+                body.emit('control', { bot: false, reason: 'input' });
+            }
+        };
+        const cut = await runner.run('givePlayer', { player_name: 'Friend', items: { bread: 5 } });
+        assert.equal(cut.status, 'interrupted');
+        assert.match(cut.message, /You threw 5 bread to Friend before it ended\. That was all of it/, `${states} states after`);
+        body.on_tick = null;
+        const again = await runner.resume();
+        assert.equal(again.status, 'done');
+        assert.match(again.message, /already/);
+        assert.deepEqual([given(body), body.has('bread')], [5, 5]);
+        body.stop();
+    }
+});
+
+test('givePlayer soon gives up on somebody it cannot get to, and says why', async () => {
+    const pen = (world) => { for (const [x1, z1, x2, z2] of [[-4, 8, 4, 8], [-4, 16, 4, 16], [-4, 8, -4, 16], [4, 8, 4, 16]]) world.fill(x1, 64, z1, x2, 64, z2, 'oak_fence'); };
+    for (const [build, y] of [[pen, 64], [world => world.fill(0, 64, 12, 0, 68, 12, 'stone'), 69]]) {
+        const world = new SimWorld();
+        build(world);
+        const body = new SimCompany(world, { friend: { x: 0.5, y, z: 12.5 }, items: BREAD });
+        let far = 0;
+        body.on_tick = () => { if (body.ctx) far = Math.max(far, flat(body.player.pos, body.friend.pos)); };
+        const { failed, message } = await runOn(body, givePlayer, { player_name: 'Friend', items: { bread: 5 } });
+        assert.ok(failed);
+        assert.match(message, /You gave Friend nothing, and still have it all: there is no place from which you can throw/);
+        assert.ok(body.ticks < 700 && far < 25, `${body.ticks} states, ${far.toFixed(0)} blocks away`);
+    }
+});
+
+test('givePlayer sees where the items lie when they walk on without them', async () => {
+    for (const after of [1, 20]) for (const x of [0, 6]) {
+        let thrown = 0;
+        const go = route([[x, 24]]);
+        const drive = (friend, tick, body) => { if (body.lying.length && ++thrown > after || thrown > after) go(friend); };
+        const body = new SimCompany(new SimWorld(), { friend: { x: 0.5, z: 5.5, drive }, items: BREAD });
+        const { message } = await runOn(body, givePlayer, { player_name: 'Friend', items: { bread: 5 } });
+        assert.match(message, body.friend.got.bread ? /most likely picked up/ : /You threw 5 bread to Friend\. They lie at .* not picked up yet/, `${after} ${x}`);
+    }
+});
+
+test('givePlayer says that what it wears cannot be given', async () => {
+    const asked = (items) => {
+        const body = new SimCompany(new SimWorld(), { friend: { x: 0.5, z: 5.5 }, items: BREAD });
+        const own = body.inventory.bind(body);
+        const worn = [{ slot: 39, name: 'diamond_helmet', count: 1 }, { slot: 40, name: 'bread', count: 20 }];
+        body.inventory = async () => { const { items: has, selected } = await own(); return { items: [...has, ...worn], selected }; };
+        return runOn(body, givePlayer, { player_name: 'Friend', items });
+    };
+    const helmet = await asked({ diamond_helmet: 1 });
+    assert.ok(helmet.failed);
+    assert.match(helmet.message, /You wear the diamond_helmet or have it in your off hand/);
+    const more = await asked({ bread: 15 });
+    assert.ok(more.failed);
+    assert.equal(more.body.friend.got.bread, 10);
+    assert.match(more.message, /That was all the bread you had in your inventory, of the 15 asked for/);
+});
+
+test('a throw goes over a fence and not against it, and none where it could fall into lava', async () => {
+    const plan = (world, to) => planToss({ get: (x, y, z) => world.kind(x, y, z).seen }, { x: 0.5, y: 64, z: 0.5, eye: 65.62 }, { x: 0.5, y: 64, height: 1.8, ...to });
+    const world = new SimWorld();
+    world.fill(-9, 64, 1, 9, 64, 1, 'oak_fence');
+    for (const z of [2.9, 3.5, 4.5]) assert.ok(plan(world, { z }).pitch < -25, `${z}: ${plan(world, { z }).pitch}`);
+    const body = new SimCompany(world, { friend: { x: 0.5, z: 3.5 }, items: BREAD });
+    await runOn(body, givePlayer, { player_name: 'Friend', items: { bread: 5 } });
+    assert.equal(body.friend.got.bread, 5);
+
+    const rim = new SimWorld();
+    rim.fill(-9, 63, 1, 9, 63, 2, 'lava');
+    rim.fill(-9, 64, 3, 9, 64, 9, 'stone');
+    const { pitch } = plan(rim, { y: 65, z: 3.4 }) ?? {};
+    for (const chance of [-0.1, 0, 0.1]) {
+        if (pitch !== undefined) assert.ok(!landing({ get: (x, y, z) => rim.kind(x, y, z).seen }, { x: 0.5, y: 64, z: 0.5, eye: 65.62 }, 0, pitch, chance).burns);
+    }
 });

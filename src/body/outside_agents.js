@@ -120,7 +120,7 @@ export class OutsideAgents {
         const { runner } = this;
         // told here and not by the runner, so that the task that is going on stays the latest
         if (runner.driver && runner.driver !== driver) return error(this._busyText());
-        const task = { id: this.next_id++, name, driver, began: Date.now(), result: null };
+        const task = { id: this.next_id++, name, params, driver, began: Date.now(), result: null };
         this.task = task;
         console.log(`${driver.name} started ${name}:`, JSON.stringify(params));
         task.ended = runner.run(name, params, driver).then(result => {
@@ -146,7 +146,10 @@ export class OutsideAgents {
             const seconds = Math.round((Date.now() - task.began) / 1000);
             const waits = state?.waiting_for ? ` It is paused while the owner has ${state.waiting_for === 'chat' ? 'chat' : 'a menu'} open.` : '';
             const progress = [state && `Now at ${place(state)}.`, ...(this.runner.current?.log ?? [])].filter(line => line).join('\n');
-            return ok(`${what} is STILL RUNNING, for ${seconds} seconds so far.${waits} Call wait for its result. Do not start it again.\n${gameData(progress)}`);
+            // it has no result to wait for, and an agent that did would never come back to its user
+            const endless = TASKS[task.name]?.lasts && (task.params.seconds ?? -1) < 0;
+            const next = endless ? 'It goes on by itself until you start something else or call stop, so do not wait for it. status tells how it goes.' : 'Call wait for its result.';
+            return ok(`${what} is STILL RUNNING, for ${seconds} seconds so far.${waits} ${next} Do not start it again.\n${gameData(progress)}`);
         }
         const { status, message, by } = task.result;
         const report = message ? '\n' + gameData(message) : '';
