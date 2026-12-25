@@ -21,6 +21,11 @@ export class Fingers {
         this.now = 0;
     }
 
+    copy() {
+        const other = Object.create(Fingers.prototype);
+        return Object.assign(other, this, { since: this.since.slice(), presses: this.presses.map(list => list.slice()), all: this.all.slice() });
+    }
+
     tick(wish) {
         const { limits, since, presses, all } = this;
         const now = this.now++;

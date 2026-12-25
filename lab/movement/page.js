@@ -26,6 +26,12 @@ function walk(course, way, start) {
     return { path, arrived: result.arrived, ticks: round(result.ticks) };
 }
 
+// blocks a second over the middle of the way, without the start and the end
+function pace(path) {
+    const from = path.findIndex(at => at[3] >= 10), to = path.findIndex(at => at[3] >= 35);
+    return round((path[to][3] - path[from][3]) / (to - from) * 20);
+}
+
 function courseData(name, free, plain) {
     const course = build(name), way = new Way(course), { blocks } = course;
     const mine = free.filter(run => run.course === name), best = mine.reduce((a, b) => a.best.score <= b.best.score ? a : b).best;
@@ -62,6 +68,11 @@ function main() {
     const data = {
         courses: ['low', 'high', 'open', 'zigzag', 'gaps'].map(name => courseData(name, free, plain)),
         advice: { without: needed(false), told: needed(true) },
+        pace: (() => {
+            const course = build('low'), way = new Way(course), { beats, settings } = readRule();
+            const tape = (runs) => pace(walk(course, way, each => playTape(course, way, runs.filter(run => run.course === 'low').sort((a, b) => a.best.score - b.best.score)[0].best, each)).path);
+            return { limit: tape(free), slow: tape(slow), plain: pace(walk(course, way, each => tryRule(course, way, settings.plain, beats, 'plain', each)).path) };
+        })(),
         slow: round(middle(slow.map(run => run.best.ticks)) / 20),
         held_out: [...new Set(held_out.map(row => row.course))].map(course => ({
             course, styles: Object.fromEntries(held_out.filter(row => row.course === course).map(row => [row.style, { ...spread(row.runs.filter(run => run.arrived).map(run => round(run.ticks / 20))), tried: row.runs.length }])),
