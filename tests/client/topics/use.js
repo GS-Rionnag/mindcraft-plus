@@ -31,10 +31,14 @@ const own = async (...names) => {
 };
 const isBlock = async (at, block) => (await driver('console', { command: `execute if block ${at} ${block}` })).text.includes('passed');
 
-/** The id of the only creature of a type in view. */
+/** The id of the only creature of a type in view. On a busy computer it takes a while until one that was just made is there. */
 async function idOf(type) {
-    const { text } = await app.call('view');
-    return Number(text.match(new RegExp(`${type}, id (\\d+)`))?.[1] ?? -1);
+    let id = null;
+    await until(`a ${type} in view`, async () => {
+        id = (await app.call('view')).text.match(new RegExp(`${type}, id (\\d+)`))?.[1];
+        return id !== undefined;
+    }, 10);
+    return Number(id);
 }
 
 const recipe = (buy, count, sell, gets, more = '', uses = 0) => `{buy:{id:"${buy}",count:${count}},sell:{id:"${sell}",count:${gets}},maxUses:12,uses:${uses},rewardExp:0b,xp:0,priceMultiplier:0f${more}}`;
