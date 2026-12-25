@@ -69,3 +69,9 @@ whoever resolves the next sync knows what to keep.
 
 - Project docs: `docs/ARCHITECTURE.md`, `docs/FORK.md`, `AGENTS.md`, `CLAUDE.md`, and the fork note at the top of
   `README.md`.
+- Install: packages with a patch are pinned to the patch's exact version, and `postinstall` fails on a patch error or
+  version mismatch (`package.json`; the `minecraft-data` patch is renamed to 3.120.0, same content). When a sync changes
+  a patch or one of these versions, change both together.
+- Node 24: `node-canvas-webgl` (and so `gl`) is an optional dependency that `src/agent/vision/camera.js` loads when a
+  camera starts, so without it only the camera is missing. `vision_interpreter.js` tells the model so. The Node version
+  in `README.md` follows from this.

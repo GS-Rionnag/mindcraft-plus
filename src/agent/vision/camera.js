@@ -4,16 +4,27 @@ import { getBufferFromStream } from 'prismarine-viewer/viewer/lib/simpleUtils.js
 import { getVersion, supportedVersions } from 'prismarine-viewer/viewer/lib/version.js';
 
 import THREE from 'three';
-import { createCanvas } from 'node-canvas-webgl/lib/index.js';
 import fs from 'fs/promises';
 import { Vec3 } from 'vec3';
 import { EventEmitter } from 'events';
+import { createRequire } from 'module';
 
 import worker_threads from 'worker_threads';
 global.Worker = worker_threads.Worker;
 // the viewer's entity models use THREE as a global, the way its browser bundle provides it
 global.THREE = THREE;
 
+const require = createRequire(import.meta.url);
+
+/** Loaded on first use: its gl package is optional and missing where it has no prebuilt binary, such as Node 24. */
+function loadCreateCanvas() {
+    try {
+        return require('node-canvas-webgl/lib/index.js').createCanvas;
+    } catch (err) {
+        throw new Error('the camera needs the optional packages node-canvas-webgl and gl, which are missing or do not ' +
+            'load on this version of Node. Use Node 22 and run npm install again.', { cause: err });
+    }
+}
 
 export class Camera extends EventEmitter {
     constructor (bot, fp, viewDistance = 12) {
@@ -23,7 +34,7 @@ export class Camera extends EventEmitter {
         this.viewDistance = viewDistance; // in chunks. memory grows with its square
         this.width = 800;
         this.height = 512;
-        this.canvas = createCanvas(this.width, this.height);
+        this.canvas = loadCreateCanvas()(this.width, this.height);
         this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas });
         // each meshing worker keeps its own copy of the world and block data, about 350 MB, so use one
         this.viewer = new Viewer(this.renderer, 1);

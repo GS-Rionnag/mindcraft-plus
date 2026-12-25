@@ -7,22 +7,17 @@ Minecraft bots driven by LLMs, built on mineflayer. An independent fork of mindc
 
 ## Setup
 
-Use Node 22 (the Dockerfile's version) or 20. On Node 24, `npm install` has to compile `gl`, which has no prebuilt
-binary for it, and fails without a C++ toolchain.
+Use Node 22, the Dockerfile's version. Node 24 also works, but without the camera (vision and the bot view in the web
+page): `gl` has no prebuilt binary for it, so npm skips it as an optional dependency unless it can compile it.
 
 ```bash
 npm install     # also applies patches/ through patch-package
 ```
 
-`package-lock.json` is git-ignored, so installs are not pinned and dependencies move within the ranges in
-`package.json`. **`npm install` exits 0 even when a patch fails**, so look for `**ERROR** Failed to apply patch` in its
-output. As of 2026-12-24 this happens on every fresh install: it brings mineflayer 4.39.1, and the patch is for 4.39.0.
-Until that is fixed, follow it with:
-
-```bash
-npm install --no-save mineflayer@4.39.0
-npx patch-package     # every package should show a check mark
-```
+`npm install` fails if a patch does not apply, or if a patched package is not the version in its patch's file name.
+Patched packages are therefore pinned to exact versions in `package.json`, under `overrides` if we do not depend on them
+directly. To update one, change the pin and remake its patch in the same commit. There is no lockfile, so the other
+packages still move within their ranges.
 
 Running bots needs a Minecraft server and, for real models, API keys in `keys.json` (copy `keys.example.json`):
 `node main.js`. Do not start bots or call LLM APIs unless the task asks for it.
