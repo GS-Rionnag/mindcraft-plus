@@ -1,0 +1,71 @@
+# Fork workflow
+
+`GS-Rionnag/mindcraft-plus` is an independent fork of
+[mindcraft-bots/mindcraft](https://github.com/mindcraft-bots/mindcraft). It takes changes from upstream; sending
+changes back is not a goal for now. Upstream's credit and [LICENSE](../LICENSE) (MIT) stay in place.
+
+## Branches and remotes
+
+| Name | What it is |
+| --- | --- |
+| `main` | Our default branch. All our work lands here by PR. |
+| `develop` | Untouched mirror of upstream's `develop`. Never commit to it. |
+| feature branches | Cut from `main`, merged to `main` by PR. |
+| remote `origin` | Our fork. |
+| remote `upstream` | `mindcraft-bots/mindcraft`, fetch only. |
+
+A new clone needs the upstream remote added, with push disabled:
+
+```bash
+git remote add upstream https://github.com/mindcraft-bots/mindcraft.git
+git remote set-url --push upstream DISABLED
+```
+
+GitHub tooling can default to the parent repository of a fork. Always name ours:
+
+```bash
+gh pr create -R GS-Rionnag/mindcraft-plus --base main
+```
+
+Never push, or open a PR, issue or comment, on `mindcraft-bots/mindcraft`.
+
+## Syncing from upstream
+
+1. Fast-forward `develop`. This needs no checkout, and git refuses it if it is not a fast-forward. Never force it:
+   a refusal means `develop` has a commit it should not have, or upstream rewrote its history.
+
+   ```bash
+   git fetch upstream
+   git push origin upstream/develop:develop
+   ```
+
+2. Open a PR that merges `develop` into `main`:
+
+   ```bash
+   gh pr create -R GS-Rionnag/mindcraft-plus --base main --head develop --title "Sync upstream develop"
+   ```
+
+3. If it conflicts, do not resolve on `develop` (GitHub's conflict editor would commit there). Close it, and merge
+   on a branch of our own, then open the PR from that branch:
+
+   ```bash
+   git fetch origin
+   git switch -c sync/upstream-YYYY-MM-DD origin/main
+   git merge origin/develop
+   ```
+
+4. Run the checks in [AGENTS.md](../AGENTS.md), after a fresh `npm install` if `package.json` or `patches/` changed.
+5. Merge the PR with a **merge commit**, never squash or rebase. Git needs upstream's commits in our history, or the
+   next sync brings the same changes and conflicts again. Do not let GitHub delete `develop` afterwards.
+
+   ```bash
+   gh pr merge <number> -R GS-Rionnag/mindcraft-plus --merge
+   ```
+
+## Differences from upstream
+
+Every PR that makes this fork differ from upstream updates this list. Say what differs and which files, so that
+whoever resolves the next sync knows what to keep.
+
+- Project docs: `docs/ARCHITECTURE.md`, `docs/FORK.md`, `AGENTS.md`, `CLAUDE.md`, and the fork note at the top of
+  `README.md`.
