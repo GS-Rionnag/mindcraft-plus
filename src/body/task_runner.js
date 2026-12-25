@@ -27,8 +27,9 @@ class Ended extends Error {} // by a reflex, with the reason in the log
 export class TaskRunner extends EventEmitter {
     /**
      * @param {ClientBody} body
-     * @param {Object<string, {run: function(TaskContext, Object): Promise, fights}>} tasks - by name. fights: true when it sees to
+     * @param {Object<string, {run: function(TaskContext, Object): Promise, fights, in_bed}>} tasks - by name. fights: true when it sees to
      *   enemies itself, and 'players' when it was asked to fight one of those.
+     *   in_bed: it need not get up first.
      * @param {{react: function(Object, number, boolean)}} [reflexes] - see reflexes.js.
      */
     constructor(body, tasks, reflexes = null) {
@@ -82,6 +83,7 @@ export class TaskRunner extends EventEmitter {
             const context = new TaskContext(this.body, run, this.reflexes && { ...REFLEX, react: (...args) => this.reflexes.react(...args), fights: task.fights });
             context.check();
             await this._closeLeft();
+            if (this.body.state?.sleeping && !task.in_bed) await this.body.leaveBed();
             context.check();
             await task.run(context, params);
             if (run.failed) status = 'failed';

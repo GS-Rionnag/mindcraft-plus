@@ -158,6 +158,7 @@ export const TASKS = {
     },
     goToBed: {
         run: goToBed,
+        in_bed: true,
         description: 'Go to a bed and sleep until the morning: the nearest, or the one given. When you see none and carry one, you put it down, and take it with you again afterwards. ' +
             'It only works at night, in the Overworld, and with no enemies near. Without a bed use takeShelter.',
         params: { bed: BED },
