@@ -37,6 +37,12 @@ export function isIn(commit, other) {
     });
 }
 
+/** Whether any of some commits is in another: the same thing may be on two branches as different commits. null if that cannot be told. */
+async function anyIn(commits, other) {
+    const told = await Promise.all(commits.map(commit => isIn(commit, other)));
+    return told.includes(true) ? true : told.length && !told.includes(null) ? false : null;
+}
+
 /** The commit a folder was at, at a time, from the log git keeps of each folder. null if that cannot be told. */
 export function commitAt(folder, at) {
     if (!folder || !at) return Promise.resolve(null);
@@ -61,7 +67,7 @@ export class Wishes {
         this.known = [];
     }
 
-    /** All of them, the newest first: [{id, say, about, state, commit, since}]. */
+    /** All of them, the newest first: [{id, say, about, state, commit, since}]. commit may also be a list, of which any one counts. */
     list() {
         try {
             const at = statSync(this.file).mtimeMs;
@@ -91,11 +97,14 @@ export class Wishes {
     async of(commit, text = null) {
         const words = text === null ? null : stems(text);
         const all = this.list().filter(({ about }) => !words || (about ?? ['all']).some(word => word === 'all' || words.has(stem(word.toLowerCase()))));
-        const told = await Promise.all(all.map(async wish => ({ ...wish, there: await isIn(wish.commit, commit) })));
+        const told = await Promise.all(all.map(async wish => {
+            const brings = [wish.commit ?? []].flat();
+            return { ...wish, brings, there: await anyIn(brings, commit) };
+        }));
         const missing = told.filter(({ there }) => there === false);
         const say = (wishes) => wishes.map(wish => wish.say);
         return { known: isCommit(commit) && (await isIn(commit, commit)) === true, missing: say(missing), there: say(told.filter(({ there }) => there)),
-            building: say(told.filter(({ commit: brings, state }) => !brings && state !== IN_MAIN)), older: missing.some(({ state }) => state === IN_MAIN) };
+            building: say(told.filter(({ brings, state }) => !brings.length && state !== IN_MAIN)), older: missing.some(({ state }) => state === IN_MAIN) };
     }
 
     /** Whether a text names anything the wishes are about. */

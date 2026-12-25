@@ -723,6 +723,14 @@ test('a version says which wishes of the owner it has, of those that concern the
     assert.deepEqual(await wishes.of(head, 'The bot digs while it walks'), { known: true, missing: [], there: ['Holds the button', 'Holds still'], building: ['Eyes up'], older: false });
     assert.deepEqual(await wishes.of(head, 'Minecraft'), { known: true, missing: [], there: ['Holds still'], building: [], older: false });
     assert.deepEqual(await wishes.of(null, null), { known: false, missing: [], there: [], building: ['Eyes up'], older: false });
+    // the same thing on two branches: any one of the commits counts, and one that is not known here leaves it open
+    const list = path.join(dir, 'list.json');
+    const say = async (commit) => {
+        writeFileSync(list, JSON.stringify([{ id: 'a', say: 'x', about: ['all'], state: 'being checked', commit }]));
+        const { missing, there, building } = await new Wishes(list).of(before);
+        return [missing.length, there.length, building.length];
+    };
+    assert.deepEqual([await say([head, before]), await say([head]), await say([head, 'f'.repeat(40)]), await say([])], [[0, 1, 0], [1, 0, 0], [0, 0, 0], [0, 0, 1]]);
     assert.deepEqual([wishes.names('mining'), wishes.names('calm')], [true, false]);
     assert.deepEqual(Object.values(wishes.groups()).map(group => group.map(({ say }) => say)), [['Holds the button', 'Holds still'], ['Turns once'], ['Eyes up']]);
     assert.deepEqual(new Wishes(path.join(dir, 'none.json')).groups(), { there: [], checked: [], built: [] });

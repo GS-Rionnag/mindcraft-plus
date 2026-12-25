@@ -42,7 +42,8 @@ The list is `~/.orca/bots/mindcraft/memory/training/wishes.json` (`TEST_WALL_WIS
 - Above a film and a big test stands what is not in that version yet, what is still being worked on, and, folded in, what is in it. A tile says
   "Older version" when the test lacks something with the state `in main`.
 - "Not in this version" and "in it" come from `git merge-base --is-ancestor` with the wish's `commit`. A wish without one is "still being worked on",
-  because the test may be the very branch that tries it. Give it its commit as soon as a branch has it.
+  because the test may be the very branch that tries it. Give it its commit as soon as a branch has it. `commit` can be a list, when
+  branches have the same thing as different commits: any one of them counts.
 - The version of a test is the commit its folder was at when it started, from the log git keeps of each folder. Changes that were not committed are
   not seen. A run on another computer has a folder of its own for its commit. When versions are compared, `part({ commit })` says which one plays.
 - A wish concerns a test when a word of its `about` is in the test's sentences or topics, whatever its ending ("dig" and "digging"). `all` concerns every test.
