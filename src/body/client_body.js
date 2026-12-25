@@ -134,9 +134,10 @@ export class ClientBody extends EventEmitter {
      * and use. state.target is what the buttons would act on: {block: [x, y, z], name}, {entity: id} or null.
      * @param {number[]} [on] - a block. The mouse buttons are then down only while the crosshair is on it. Give it whenever
      *   there is one: it stops by itself when the block is gone, which is sooner than a message can.
+     * @param {string} [why] - what the owner reads on screen in place of who has control, until the next hold.
      */
-    hold(keys, on) {
-        return this.link.ask('hold', { keys, on });
+    hold(keys, on, why) {
+        return this.link.ask('hold', { keys, on, why });
     }
 
     /** Selects a slot of the hotbar, 0 to 8. */
