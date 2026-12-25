@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
+import { fileURLToPath } from 'node:url';
 import { sleep } from '../../../tests/client/lib/checks.js';
 import { server, tap } from '../../../tests/client/lib/game.js';
 import { build } from '../courses.js';
@@ -19,13 +20,14 @@ const F5 = 294;
 const best = (set) => JSON.parse(readFileSync(path.join(RESULTS, `${set}.json`), 'utf8')).filter(run => run.course === 'low').sort((a, b) => a.best.score - b.best.score)[0].best;
 const remove = (name) => { for (const file of readdirSync(pictures)) if (file.startsWith(name)) rmSync(path.join(pictures, file)); };
 
-/** Puts the pictures side by side in one film, and removes them. */
-function put(takes, out) {
+/** Puts the pictures of [name, {ticks}, title] and of another side by side in one film, and removes them. */
+export function sideBySide(takes, out) {
     const label = (text, ticks) => `drawtext=fontfile='C\\:/Windows/Fonts/arial.ttf':text='${text}  ${(ticks / 20).toFixed(1)} s':x=20:y=h-46:fontsize=26:fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=8`;
     const inputs = takes.flatMap(([name]) => ['-framerate', '20', '-i', path.join(pictures, `${name}%05d.png`)]);
     // the shorter one stands still on its last picture until the other is there too
-    const filter = `[0]${label(takes[0][2], takes[0][1].ticks)}[a];[1]${label(takes[1][2], takes[1][1].ticks)},tpad=stop_mode=clone:stop_duration=10[b];[a][b]hstack=shortest=1,scale=1600:-2`;
-    const made = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', ...inputs, '-filter_complex', filter, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '26', out], { encoding: 'utf8' });
+    const stay = 'tpad=stop_mode=clone:stop_duration=60', long = Math.max(...takes.map(([, { ticks }]) => ticks)) / 20 + 1.5;
+    const filter = `[0]${label(takes[0][2], takes[0][1].ticks)},${stay}[a];[1]${label(takes[1][2], takes[1][1].ticks)},${stay}[b];[a][b]hstack=shortest=1,scale=1600:-2`;
+    const made = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', ...inputs, '-filter_complex', filter, '-t', long.toFixed(2), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '26', out], { encoding: 'utf8' });
     if (made.status !== 0) throw new Error(made.stderr || String(made.error));
     for (const [name] of takes) remove(name);
     console.log('Made', out);
@@ -35,7 +37,7 @@ async function main() {
     const out = path.resolve(process.argv[2]);
     const takes = [['lab-before-', best('plain'), 'BEFORE - best plain sprint'], ['lab-after-', best('free'), 'AFTER - best run it found']];
     if (process.argv.includes('--again')) {
-        put(takes, out);
+        sideBySide(takes, out);
         return;
     }
     const client = new Client();
@@ -59,7 +61,7 @@ async function main() {
     } finally {
         await client.close();
     }
-    put(takes, out);
+    sideBySide(takes, out);
 }
 
-main().then(() => process.exit(0), error => { console.error(error); process.exit(1); });
+if (process.argv[1] === fileURLToPath(import.meta.url)) main().then(() => process.exit(0), error => { console.error(error); process.exit(1); });

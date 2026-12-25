@@ -1,7 +1,7 @@
 // Races over ground with a roof that is not in sight at the start, in the real client. The walker of the movement branch
 // plays as the bot does, and the planner knows only what the mod reports as seen. Both look with their own eyes.
 //
-// node C:/Users/giris/.orca/bots/mindcraft/skills/client-slot/client-slot.mjs -- node lab/movement/client/ground_race.js [--times 2] 1 2
+// node C:/Users/giris/.orca/bots/mindcraft/skills/client-slot/client-slot.mjs -- node lab/movement/client/ground_race.js [--times 2] [--film out.mp4] 1 2
 //     the tunnels, by their seed: 1 to 8 practice, 21 to 28 kept apart
 
 import { writeFileSync } from 'node:fs';
@@ -15,6 +15,7 @@ import { GroundPlanner } from '../natural.js';
 import { LIMITS } from '../limits.js';
 import { tunnel } from '../terrain.js';
 import { RESULTS } from '../train.js';
+import { sideBySide } from './film.js';
 import { Client, step } from './real.js';
 
 const LONGEST = 1200, LOW = { x: 0, y: -60, z: 0 };
@@ -84,7 +85,7 @@ async function planner(client, news, terrain, one, seed) {
     return `${sent} ticks, planning ${slow[slow.length >> 1].toFixed(1)} ms, worst ${slow.at(-1).toFixed(0)}`;
 }
 
-async function race(client, body, news, seed, first, times, rows) {
+async function race(client, body, news, seed, first, times, rows, film) {
     const { terrain, walks: [one] } = tunnel({ seed });
     await put(terrain, first, times * 2);
     client.course = { start: one.start };
@@ -95,8 +96,10 @@ async function race(client, body, news, seed, first, times, rows) {
         await client.toStart();
         await sleep(600);
         await driver('record', { on: true });
+        if (film) await client.film(`lab-${style}-`);
         const reason = style === 'walker' ? await walker(client, body, one) : await planner(client, news, terrain, one, time + 1);
         const ticks = await client.stopRecord();
+        if (film) await client.film(null);
         const from = Math.max(0, ticks.findIndex(tick => tick.keys)), end = ticks.findIndex(tick => near(one.goal, tick));
         const run = ticks.slice(from, end < 0 ? ticks.length : end + 1);
         const row = {
@@ -109,18 +112,22 @@ async function race(client, body, news, seed, first, times, rows) {
 }
 
 async function main() {
-    const args = process.argv.slice(2), at = args.indexOf('--times'), times = at < 0 ? 2 : Number(args.splice(at, 2)[1]);
+    const args = process.argv.slice(2);
+    const option = (name, other) => { const at = args.indexOf(name); return at < 0 ? other : args.splice(at, 2)[1]; };
+    const film = option('--film', null), times = film ? 1 : Number(option('--times', 2));
     const client = new Client(), rows = [], news = [];
     try {
         await client.open(null, link => {
             client.body = new ClientBody(link);
             link.on('event', event => { if (event.event === 'seen') news.push(event); });
         });
-        for (const [i, seed] of args.map(Number).entries()) await race(client, client.body, news, seed, i * times * 2 * APART, times, rows);
+        for (const [i, seed] of args.map(Number).entries()) await race(client, client.body, news, seed, i * times * 2 * APART, times, rows, film);
+        await sleep(film ? 3000 : 0); // the last pictures are still being written
     } finally {
         await client.close();
-        writeFileSync(path.join(RESULTS, `race_ground-${args.join('-')}.json`), JSON.stringify(rows));
+        writeFileSync(path.join(RESULTS, `race_ground-${args.join('-')}${film ? '-film' : ''}.json`), JSON.stringify(rows));
     }
+    if (film) sideBySide([['lab-walker-', rows[0], 'BEFORE - the walker of today'], ['lab-sight-', rows[1], 'AFTER - planning by what it sees']], path.resolve(film));
 }
 
 main().then(() => process.exit(0), error => { console.error(error); process.exit(1); });
