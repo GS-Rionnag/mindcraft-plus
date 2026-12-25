@@ -28,10 +28,6 @@ const SCENES = {
         const down = await run('digDown', { distance: 16 });
         return down.done && /You placed [1-4] torch/.test(down.text) ? null : tell(down);
     }],
-    'lava below': [['fill -20 -42 -20 20 -40 20 lava'], start.grass, async (run) => {
-        const down = await run('digDown', { distance: 16 });
-        return !down.done && down.text.includes('because of lava') && (await status()).y > -39 ? null : tell(down);
-    }],
     'a cave below': [['fill -20 -44 -20 20 -40 20 air'], start.grass, async (run) => {
         const down = await run('digDown', { distance: 16 });
         return !down.done && down.text.includes('because of a drop') && (await status()).y > -39 ? null : tell(down);
@@ -58,6 +54,11 @@ const SCENES = {
         const now = await status();
         const { text } = await running;
         return !now.bot && !now.down.length && text.includes('owner took the controls') ? null : `bot ${now.bot}, held ${now.down}: ${text.slice(0, 200)}`;
+    }],
+    // last, for it remembers the lava and would not dig there in the other scenes
+    'lava below': [['fill -20 -42 -20 20 -40 20 lava'], start.grass, async (run) => {
+        const down = await run('digDown', { distance: 16 });
+        return !down.done && down.text.includes('because of lava') && (await status()).y > -39 ? null : tell(down);
     }],
 };
 
