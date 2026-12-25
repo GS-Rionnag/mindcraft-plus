@@ -6,9 +6,9 @@ import test from 'node:test';
 import { readLimits } from '../../src/body/practice/limits.js';
 import { TASKS } from '../../src/body/skills/index.js';
 import { faceOpenSpace } from '../../src/body/skills/items.js';
-import { search } from '../../src/body/skills/container.js';
+import { given, search } from '../../src/body/skills/container.js';
 import { find, glanceAt, settle } from '../../src/body/skills/look.js';
-import { lookAround, restingPlace, wayRound } from '../../src/body/skills/look_around.js';
+import { lookAround, maySee, restingPlace, wayRound } from '../../src/body/skills/look_around.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
 import { SimBody, SimWorld } from './helpers/sim_body.js';
 
@@ -127,6 +127,72 @@ test('what is remembered is gone to at once, without looking around', async t =>
     assert.deepEqual(result.block, [-9, 64, -5]);
     assert.ok(turned < 125, `turned ${turned}`);
     assert.ok(body.aimed);
+});
+
+/** A chest behind a wall that is too long to see around, so many blocks to the south. The player has seen both and faces east. */
+const behindWall = (far, chest = 'chest') => {
+    const world = new SimWorld();
+    world.fill(-6, 64, 4, 6, 67, 4, 'stone');
+    world.set(0, 64, far, chest);
+    const cells = [0, 0, 64, far];
+    for (let x = -6; x <= 6; x++) for (let y = 64; y <= 67; y++) cells.push(1, x, y, 4);
+    return { world, start: { yaw: -90 }, prepare: body => {
+        body.memory.learn({ world: 'sim', dimension: 'overworld', types: [{ name: 'chest', bottom: 0, top: 1 }, { name: 'stone', bottom: 0, top: 1 }], cells });
+        body.lookRound = () => assert.fail('it looked around');
+        // as the mod, which tells only what is in view. The simulated body gives what it remembers
+        body.blocksAt = positions => Promise.resolve(positions.filter(at => inView(body, at)).map(at => body.memory.get(...at)).filter(block => block));
+    } };
+};
+
+function inView(body, at) {
+    const { x, z, eye, yaw, pitch } = body.state;
+    const way = [at[0] + 0.5 - x, at[1] + 0.5 - eye, at[2] + 0.5 - z], away = Math.hypot(...way);
+    if (Math.abs(wrap(Math.atan2(-way[0], way[2]) * 180 / Math.PI - yaw)) > 51 || Math.abs(-Math.asin(way[1] / away) * 180 / Math.PI - pitch) > 35) return false;
+    let seen = false;
+    body._ray(way.map(v => v / away), away, (cell, kind, hit) => {
+        seen = cell.every((n, i) => n === at[i]);
+        return seen || hit;
+    });
+    return seen;
+}
+
+test('to a chest behind a wall it sets off at once, and does not turn to it first', async t => {
+    for (const far of [10, 20, 30]) {
+        for (const skill of [async ctx => (await search(ctx, ['chest']))[0], async ctx => (await given(ctx, { block_loc: [0, 64, far] }, ['chest'], 'a chest')).place]) {
+            const { result, end, trace } = await look(t, skill, behindWall(far));
+            assert.equal(end.status, 'done');
+            assert.deepEqual(result.block, [0, 64, far]);
+            const sets_off = trace.findIndex(({ moved }) => moved > 0.05);
+            assert.ok(sets_off < 25, `it stood for ${sets_off} ticks`);
+            const before = trace.slice(0, sets_off + 1);
+            assert.ok(before.every((state, i) => !i || state.yaw >= -91 && Math.abs(wrap(state.yaw)) > 15), 'it looked at the wall');
+            assert.ok(Math.hypot(trace.at(-1).x - 0.5, trace.at(-1).z - far - 0.5) < 3.2);
+        }
+    }
+});
+
+test('a chest that is gone is seen to be gone on the way, said once, and not gone to again', async t => {
+    const how = behindWall(20, 'air');
+    how.world.set(6, 64, 12, 'chest');
+    const { result, end, trace } = await look(t, async ctx => (await search(ctx, ['chest']))[0], how);
+    assert.deepEqual(result.block, [6, 64, 12]);
+    assert.equal(end.message.match(/is gone/g).length, 1);
+    assert.match(end.message, /The chest at \(0, 64, 20\) is gone/);
+    assert.ok(trace.at(-1).z < 17, 'it went all the way');
+    const named = await look(t, ctx => given(ctx, { block_loc: [0, 64, 20] }, ['chest'], 'a chest'), behindWall(20, 'dirt'));
+    assert.match(named.result.problem, /is dirt, not a chest/);
+});
+
+test('it turns to what it remembers only when that can be seen from here', () => {
+    const memory = new Map();
+    const world = { get: (...at) => memory.get(at.join()) };
+    const state = { x: 0.5, y: 64, z: 0.5, eye: 65.62 };
+    assert.ok(maySee(world, state, { x: 0.5, y: 64.5, z: 9.5 }));
+    assert.ok(!maySee(world, state, { x: 0.5, y: 64.5, z: 39.5 }));
+    memory.set('0,64,5', { top: 0.5 }).set('0,65,5', { name: 'air' });
+    assert.ok(maySee(world, state, { x: 0.5, y: 64.5, z: 9.5 }));
+    memory.set('0,65,5', { top: 1 });
+    assert.ok(!maySee(world, state, { x: 0.5, y: 64.5, z: 9.5 }));
 });
 
 test('all chests but those known are found on the way round, and it ends with the nearest', async t => {
