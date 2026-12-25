@@ -265,7 +265,7 @@ export class SimFight extends SimBody {
             } else if (mob.type === 'creeper') {
                 mob.lit = away < 3 || !!mob.lit && away < 7; // once it goes out, it lights again only from near by
                 mob.swell = Math.max(0, mob.swell + (mob.lit ? 1 : -1));
-                if (mob.swell > 0) speed = 0;
+                if (mob.lit) speed = 0;
                 if (mob.swell >= 30) {
                     mob.gone = true;
                     if (away < 6) this._hurt(Math.max(1, Math.round((1 - away / 6) * mob.damage)), mob);

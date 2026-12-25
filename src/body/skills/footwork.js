@@ -85,7 +85,7 @@ export function step(memory, now, wish, { last = [], least = 0.3, look = LOOK, w
 /**
  * Which way to run: the heading of sixteen that leads away from all of these the furthest over safe ground.
  * @param {{x, z}[]} from
- * @returns {{yaw, room} | null} room is how many blocks of it are known to be free.
+ * @returns {{yaw, room, ends} | null} room is how many blocks of it are known to be free, and ends says that something was seen there to stop it.
  */
 export function wayOut(memory, now, from, heading, far = 6) {
     const { world, state } = inWater(memory, now);
@@ -101,7 +101,7 @@ export function wayOut(memory, now, from, heading, far = 6) {
         const nearest = Math.min(...from.map(at => Math.min(Math.hypot(end.x - at.x, end.z - at.z), Math.hypot(state.x + way.x * 1.5 - at.x, state.z + way.z * 1.5 - at.z) * 1.6)));
         const turn = heading === undefined ? 0 : Math.abs(((yaw - heading + 540) % 360 + 360) % 360 - 180);
         const worth = nearest + room * 0.3 - turn * 0.012;
-        if (!best || worth > best.worth) best = { yaw, room, worth };
+        if (!best || worth > best.worth) best = { yaw, room, worth, ends: !!line.problem && !line.unseen };
     }
     return best;
 }

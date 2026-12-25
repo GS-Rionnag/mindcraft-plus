@@ -19,6 +19,7 @@ const LOST_MS = 4000; // out of view for longer than this, one that was fought i
 const NOTICE = 16; // blocks at which another enemy matters
 const HURT_AGAIN = 10; // states in which a second hit does nothing
 const CREEPER_OUT = 7.3; // blocks from which it goes out again
+const BLAST = 6; // blocks a creeper's blast reaches. One that hisses stands still, so further off one only runs to where it goes out
 const CREEPER_LIGHTS = 3; // blocks at which it lights
 const CREEPER_LURKS = 5; // blocks at which it is backed away from while another is fought
 const CREEPER_MS = 6000; // one that went out of view is still coming for so long
@@ -429,8 +430,10 @@ export class Fight {
         }
         const off = { x: state.x - lit.x, z: state.z - lit.z };
         if (!this.running && step(this.memory, state, off, { least: 0.6 })) return false;
-        this.running = true;
         const out = wayOut(this.memory, state, this.threats.filter(({ away }) => away < 10), this.running_to);
+        const end = out?.ends && { x: state.x + along(out.yaw).x * out.room, z: state.z + along(out.yaw).z * out.room };
+        if (!this.running && end && lit.away > BLAST && flatDistance(end, lit) < CREEPER_OUT + 0.7) return false; // a corner that is hardly far enough is not worth turning round
+        this.running = true;
         // where nothing is known yet, a look there tells
         const yaw = out?.yaw ?? Math.atan2(-off.x, off.z) * 180 / Math.PI;
         this.running_to = yaw;
