@@ -58,6 +58,7 @@ const give = async (...items) => {
     for (const item of items) await server(`give @a ${item}`);
     const names = items.map(item => item.split(' ')[0]);
     await until(`the ${names}`, async () => { const { items: held } = await body.inventory(); return names.every(name => held.some(item => item.name === name)); }, 5);
+    await sleep(200); // the game shows a given item on the ground for a moment, where it would be counted twice
 };
 const all = async () => {
     const { own, screen, ground, boxes } = await driver('items');
@@ -75,7 +76,6 @@ const OWNER = {
     async click() { await driver('button', { button: 0, action: 1 }); await driver('button', { button: 0, action: 0 }); },
     async scroll() { await driver('scroll'); },
     async mouse() {
-        await driver('focus_event', { focused: true });
         for (const x of [500, 503, 509]) await driver('move', { x, y: 300 });
     },
 };
@@ -86,6 +86,7 @@ async function stopAt(click, hand, params, before) {
     const task = run('craftRecipe', params);
     await until(`click ${click}`, () => clicks - start >= click || !runner.current, 25);
     await sleep(Math.random() * 120);
+    await driver('focus_event', { focused: true }); // the owner comes back to the window
     await OWNER[hand]();
     const { status: end } = await task;
     const now = await status();
@@ -210,19 +211,52 @@ const SCENES = {
         await stopAt(3, 'key', { recipe_name: 'wooden_pickaxe', num: 1 }, { oak_planks: 5, stick: 9 });
         if ((await all()).own.dirt !== 2176) throw new Error('dirt was lost');
     },
-    /** A chest the owner opened is not the bot's to use. */
-    async not_own() {
-        await server('setblock 0 -60 2 chest[facing=north]');
-        await give('oak_log 2');
-        await press(69);
-        await release(69);
-        await until('the inventory', async () => (await status()).screen === 'InventoryScreen', 5);
-        const task = run('craftRecipe', { recipe_name: 'oak_planks', num: 1 });
-        await sleep(1500);
-        expect('with the player', (await all()).own, { oak_log: 2 });
-        await press(KEY.ESCAPE);
-        await release(KEY.ESCAPE);
+    /** The owner stops it when nothing has room: the screen stays open, and the next take-over does not close it either. */
+    async no_room() {
+        await server(TABLE);
+        await give('oak_planks 5', 'stick 9', 'dirt 2176');
+        const start = clicks;
+        const task = run('craftRecipe', { recipe_name: 'wooden_pickaxe', num: 1 });
+        await until('the sticks on the cursor', () => clicks > start, 25);
+        await server('give @a dirt 64'); // into the slot the sticks were in
+        await until('the dirt', async () => (await all()).own.dirt === 2240, 3);
+        await driver('focus_event', { focused: true });
+        await OWNER.key();
         await task;
+        const kept = async (when) => {
+            const { sum, ground } = await all();
+            expect(`on the ground ${when}`, ground, {});
+            expect(`in all ${when}`, sum, { dirt: 2240, oak_planks: 5, stick: 9 });
+            const { screen } = await status();
+            if (screen !== 'CraftingScreen') throw new Error(`${screen} is open ${when}`);
+        };
+        await sleep(300);
+        await kept('after the owner stopped it');
+        const { status: end } = await run('craftRecipe', { recipe_name: 'stick', num: 1 });
+        if (end !== 'failed') throw new Error(`the next task: ${end}`);
+        await kept('after the next task');
+        await server('clear @a dirt');
+    },
+    /** A menu the server opens in the middle of a craft is not the bot's to use. */
+    async not_own() {
+        await server(TABLE);
+        await give('oak_planks 5', 'stick 9');
+        const start = clicks;
+        const task = run('craftRecipe', { recipe_name: 'wooden_pickaxe', num: 1 });
+        await until('two clicks', () => clicks - start >= 2, 25);
+        await driver('foreign_menu');
+        await until('the menu', async () => (await status()).screen === 'ContainerScreen', 5);
+        await sleep(300);
+        const used = clicks;
+        if (await body.screen()) throw new Error('the bot has the menu as its own');
+        if (!await real_click(0).then(() => false, () => true)) throw new Error('the bot can click in the menu');
+        await sleep(700);
+        if (clicks !== used) throw new Error('the bot went on clicking');
+        const { status: end, message } = await task;
+        if (end !== 'failed') throw new Error(`${end}: ${message}`);
+        const { own, ground } = await all();
+        expect('with the player', own, { oak_planks: 5, stick: 9 });
+        expect('on the ground', ground, {});
     },
 };
 
@@ -253,6 +287,7 @@ async function main() {
     const chosen = args.length ? args : Object.keys(SCENES);
     await link.listen();
     await startGame();
+    await driver('pause_unfocused', { on: false }); // the server stands still in a paused game
     await driver('focus_event', { focused: false });
     await newWorld();
     await until('the body', () => body.state, 30);
@@ -262,7 +297,9 @@ async function main() {
     for (const name of chosen) {
         let went_well = 0;
         const took = [];
+        let disturbed = 0;
         for (let round = 0; round < times; round++) {
+            const focus_changes = (await status()).outside_focus.length;
             const window = WINDOWS[round % WINDOWS.length];
             let began = Date.now();
             let wrong = null;
@@ -273,6 +310,13 @@ async function main() {
             } catch (error) {
                 wrong = error.message;
             }
+            // the real mouse and keyboard are the owner's when the window gets the real focus, and that is no fault of the bot
+            if (wrong !== null && disturbed < 5 && (await status()).outside_focus.length > focus_changes) {
+                disturbed++;
+                console.log(`      ${name} ${round + 1} is done again, someone else changed the focus of the window: ${wrong}`);
+                round--;
+                continue;
+            }
             took.push(((Date.now() - began) / 1000).toFixed(1));
             if (wrong === null) {
                 went_well++;
@@ -282,7 +326,7 @@ async function main() {
             await driver('screenshot', { name: `screens-${name}-${round + 1}.png` });
         }
         failures += times - went_well;
-        console.log(`${went_well === times ? 'PASS' : 'FAIL'}  ${name}: ${went_well} of ${times}  [${took.join(', ')} s]`);
+        console.log(`${went_well === times ? 'PASS' : 'FAIL'}  ${name}: ${went_well} of ${times}  [${took.join(', ')} s]${disturbed ? `, ${disturbed} disturbed and done again` : ''}`);
     }
     const { outside_focus } = await status();
     if (outside_focus.length) console.log(`      someone else changed the focus of the window: ${outside_focus.join(', ')}`);

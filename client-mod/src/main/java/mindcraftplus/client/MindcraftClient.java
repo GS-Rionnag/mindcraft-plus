@@ -198,7 +198,7 @@ public final class MindcraftClient implements ClientModInitializer {
             motor.rest();
             // Escape closes a menu. With no menu but a free cursor it opens the game menu, and closing that takes the
             // cursor: what is left when the game came up in the background
-            if (settle > 0) InputOut.tapEscape();
+            if (settle > 0 && Screens.closesSafely(minecraft)) InputOut.tapEscape();
         } else {
             waitingFor = null;
             motor.tick();

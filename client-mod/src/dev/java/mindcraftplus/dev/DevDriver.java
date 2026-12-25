@@ -19,6 +19,7 @@ import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ServerboundChatCommandPacket;
 import net.minecraft.network.protocol.game.ServerboundChatCommandSignedPacket;
@@ -28,9 +29,11 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
 import net.minecraft.world.Difficulty;
+import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.inventory.AbstractCraftingMenu;
+import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.RecipeBookType;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
@@ -148,6 +151,13 @@ public final class DevDriver implements ClientModInitializer {
                 minecraft.options.guiScale().set(number(request, "scale"));
                 minecraft.resizeGui();
             }
+            // a menu nobody asked for, as a server can open one
+            case "foreign_menu" -> {
+                MinecraftServer server = minecraft.getSingleplayerServer();
+                server.execute(() -> server.getPlayerList().getPlayers().getFirst().openMenu(new SimpleMenuProvider(
+                    (id, inventory, player) -> ChestMenu.threeRows(id, inventory), Component.literal("Put all your items in here"))));
+            }
+            case "pause_unfocused" -> minecraft.options.pauseOnLostFocus = request.get("on").getAsBoolean();
             case "recipe_book" -> minecraft.player.getRecipeBook().setOpen(RecipeBookType.CRAFTING, request.get("open").getAsBoolean());
             // what there is of every item, as the server has it: with the player, in screens, on the ground and in boxes near spawn
             case "items" -> {

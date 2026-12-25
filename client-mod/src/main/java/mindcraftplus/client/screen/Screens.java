@@ -342,6 +342,11 @@ public final class Screens {
 
     // ---- closing without a loss ----
 
+    /** Whether nothing would drop if the open screen, whoever's it is, were closed. */
+    public static boolean closesSafely(Minecraft minecraft) {
+        return !(minecraft.screen instanceof AbstractContainerScreen<?> screen) || returns(minecraft, screen.getMenu());
+    }
+
     /**
      * When a screen closes, the server puts what is on the cursor and in the crafting grid into the inventory, and drops
      * what finds no room. That is seen to first, all within one tick. False when nothing has room: then it stays open.
