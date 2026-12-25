@@ -1,6 +1,6 @@
 import { distance, find, flatDistance, seenAgo, yawTo } from './look.js';
 import { lineOver } from './ground.js';
-import { Track } from './track.js';
+import { Track, groundAt } from './track.js';
 import { travel } from './travel.js';
 
 // Staying near somebody, as a friend would. travel() does the walking, and is given a point on the way they took.
@@ -13,6 +13,7 @@ const LEAVES_VIEW = 35; // degrees to the side. One sees about 50
 const ASIDE = 1.2; // blocks off the line of somebody who comes by. Two bodies are 0.6 wide
 const AHEAD = 10; // blocks it goes on in front of them before it looks back
 const SEARCH = 60; // blocks walked for a way to somebody who stands still
+const WALKS_ON = 4; // blocks beyond where somebody was last, to look round a corner
 const WAIT = 100; // states before it tries again to get to somebody it found no way to
 const GIVES_UP = 600; // states of that
 const CIRCLE = 300; // degrees. The view is some 100 wide
@@ -130,12 +131,16 @@ export class Companion {
             state = await this.ctx.nextState();
             turned += Math.abs(wrap(state.yaw - yaw));
         }
-        if (this.track.in_view) await this.body.aimAlong(yawTo(state, this.track.at), pitch);
-        return this._seenAfterTurn();
+        if (!this.track.in_view) return this._seenAfterTurn();
+        await this.body.aimAlong(yawTo(state, this.track.at), pitch);
+        // the ground over there too, or travel() goes back the way it knows
+        for (let i = 0, after = 0; i < 45 && after < LOOK_STATES; i++) if ((await this.ctx.nextState()).aimed) after++;
+        return this.track.in_view;
     }
 
     /**
-     * They are out of view: looks where they must have gone, goes to where they were last, and looks around there.
+     * They are out of view: looks where they must have gone, goes to where they were last, and looks around there. If they were
+     * walking it goes on a little the way they went before that, since a corner can hide them from where they were.
      * @returns {Promise<boolean>} whether they are in view again.
      */
     async regain(over = () => null) {
@@ -148,7 +153,7 @@ export class Companion {
             await this.body.aimAlong(yawTo(state, went), clamp(state.pitch, -10, 25));
             if (await this._seenAfterTurn()) return true;
         }
-        const { left, reason } = await this.walk(() => ({ ...ground, radius: 1 }), now => track.in_view ? 'seen' : over(now), SEARCH);
+        const { left, reason } = await this.walk(() => ({ ...ground, radius: 0.5 }), now => track.in_view ? 'seen' : over(now), SEARCH);
         if (left) return track.in_view;
         this.no_way = reason;
         state = await this.ctx.nextState();
@@ -159,6 +164,12 @@ export class Companion {
             await this.body.aimAlong(yaw, clamp(state.pitch, -10, 25));
             if (await this._seenAfterTurn()) return true;
         }
+        const { memory } = this.body;
+        const { x, z } = velocity;
+        const on = moving && [WALKS_ON, WALKS_ON / 2].map(far => ({ x: ground.x + x / Math.hypot(x, z) * far, z: ground.z + z / Math.hypot(x, z) * far }))
+            .map(to => ({ ...to, y: groundAt({ get: (...at) => memory.get(...at) }, to.x, ground.y, to.z) })).find(to => to.y !== null);
+        const further = on && await this.walk(() => ({ ...on, radius: 0.7 }), now => track.in_view ? 'seen' : over(now), WALKS_ON * 2);
+        if (further?.left) return track.in_view;
         return this.lookAround(way);
     }
 
