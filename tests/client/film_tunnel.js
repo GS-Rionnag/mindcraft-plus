@@ -1,7 +1,9 @@
 // Films the test client's own picture while the bot runs a tunnel without and with the trick, from its own eyes and from
 // behind, and puts the runs together with captions.
 //
-// node tests/client/film_tunnel.js out.mp4 [--again]     --again only cuts it anew from the pictures and film.json
+// node tests/client/film_tunnel.js out.mp4 [--again | --race]     --again only cuts it anew from the pictures and film.json,
+// --race takes the last scene anew and keeps the others. The game has to draw 20 pictures a second: with fewer its ticks
+// run in pairs, and no key can change between the two
 
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -9,7 +11,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { connected, openPage, startAgent } from './lib/agent.js';
 import { killAll, sleep } from './lib/checks.js';
-import { bot, driver, endGame, focus, newWorld, removeWorld, server, startGame, tap } from './lib/game.js';
+import { bot, driver, endGame, focus, newWorld, removeWorld, server, startGame, status, tap } from './lib/game.js';
 import { connectApp } from './lib/outside.js';
 import { game, temp } from './lib/places.js';
 import { startRelay } from './lib/relay.js';
@@ -32,7 +34,7 @@ async function glassRoof([ox, oz], rooms) {
     }
 }
 
-async function shoot() {
+async function shoot(scenes, takes) {
     startRelay();
     startAgent([]);
     await startGame();
@@ -42,9 +44,8 @@ async function shoot() {
     await focus();
     for (const line of ['gamerule send_command_feedback false', 'gamerule advance_time false', 'time set noon']) await server(line);
     const app = await connectApp();
-    const takes = [];
     let view = 'eyes';
-    for (const [name, from, title, modes = ['off', 'on']] of SCENES) {
+    for (const [name, from, title, modes = ['off', 'on']] of scenes) {
         if (from !== view) for (let i = 0; i < (from === 'behind' ? 1 : 2); i++) await tap(F5);
         view = from;
         const [x, y, z] = TUNNELS[name].to;
@@ -54,14 +55,14 @@ async function shoot() {
             await putAt(place, name === 'bends' ? 1 : 0.5, 0.5);
             await tricks(mode === 'off' ? 'off' : 'on');
             if (modes.includes('race')) await race(mode === 'race');
-            await sleep(11500); // until the chat has faded
+            await sleep(15000); // until the chat has faded
             const file = `tunnel-${takes.length}-`;
             await driver('film', { name: file });
             const { rows } = await record(() => goThere(app, { block_loc: [place[0] + x, G + y, place[1] + z] }, 40, 0.6));
             await driver('film', {});
             const begin = rows.findIndex(row => row.keys.includes('forward')), end = rows.findLastIndex(row => row.keys.includes('forward'));
             takes.push({ file, title, mode, skip: Math.max(0, begin - 10), ticks: end - begin, rows });
-            console.log(name, from, mode, ((end - begin) / 20).toFixed(2), 's');
+            console.log(name, from, mode, ((end - begin) / 20).toFixed(2), 's,', (await status()).fps, 'pictures a second');
             await app.call('stop'); // the owner's hands are needed for F5
             await bot(false);
         }
@@ -98,9 +99,13 @@ async function main() {
     const out = path.resolve(process.argv[2]);
     if (!process.argv.includes('--again')) {
         mkdirSync(pictures, { recursive: true });
-        for (const file of readdirSync(pictures, { withFileTypes: true })) if (/^tunnel-\d-\d+\.png$/.test(file.name)) rmSync(path.join(pictures, file.name)); // of the film before
+        const race = process.argv.includes('--race');
+        const kept = race ? JSON.parse(readFileSync(LIST, 'utf8')).slice(0, -2) : [];
+        for (const { name } of readdirSync(pictures, { withFileTypes: true })) { // of the film before
+            if (/^tunnel-\d-\d+\.png$/.test(name) && !kept.some(({ file }) => name.startsWith(file))) rmSync(path.join(pictures, name));
+        }
         try {
-            await shoot();
+            await shoot(race ? SCENES.slice(-1) : SCENES, kept);
         } finally {
             endGame();
             killAll();
