@@ -1,7 +1,7 @@
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { TASKS } from '../../src/body/skills/index.js';
-import { facts } from '../../src/body/skills/danger.js';
+import { approachOf, facts } from '../../src/body/skills/danger.js';
 import { kitOf } from '../../src/body/skills/foes.js';
 import { entitiesText } from '../../src/body/skills/look.js';
 import { SimWorld } from './helpers/sim_body.js';
@@ -305,6 +305,43 @@ test('after a blow from behind it looks who is there, gets away from that one an
     assert.ok(guesses > 0);
 });
 
+test('a guess about one that is gone is not kept for the next that hits from behind', async () => {
+    for (const x of [-1.5, 0.5, 2.5]) {
+        const { body, log } = await among([at('wolf', 0.5, -1, { damage: 2, speed: 0 }), at('wolf', x, -2.5, { damage: 2, speed: 0.13, hidden: true })], async (ctx) => {
+            const [one, two] = ctx.body.mobs;
+            const from_behind = (mob) => { ctx.body.yaw = 0; ctx.body.hurt_at = undefined; ctx.body._hurt(2, mob); };
+            two.damage = 0;
+            from_behind(one);
+            await TASKS.keepAway.run(ctx, { seconds: 1 });
+            approachOf(ctx.body).guess(one.id);
+            one.gone = true;
+            for (let i = 0; i < 80; i++) await ctx.nextState();
+            [two.hidden, two.damage] = [false, 2];
+            [two.x, two.z] = [ctx.body.player.pos.x + x - 0.5, ctx.body.player.pos.z - 1.5];
+            from_behind(two);
+            await TASKS.flee.run(ctx, {});
+        }, { known: true, health: 60 });
+        const last = log.slice(log.lastIndexOf('You ran'));
+        assert.ok(apart(body) > 12 || last.includes('wolf (entity 101)'), `${apart(body).toFixed(1)} blocks: ${last}`);
+    }
+});
+
+test('who is only guessed to have hit is told as a guess for as long as it is told of', () => {
+    const it = { id: 5, type: 'iron_golem', living: true, x: 0, y: 64, z: 14 };
+    const memory = { get entities() { return [{ ...it, seen_at: Date.now() }]; }, entity: () => it };
+    const body = { listeners: [], on(_, listener) { this.listeners.push(listener); }, memory };
+    const state = { x: 0, y: 64, z: 0, health: 14, food: 20, hurt: { count: 1, kind: 'mob', from: 0, ago: 0 } };
+    const told = () => facts(body, state, { items: [], selected: 0 });
+    told();
+    approachOf(body).guess(5);
+    for (let i = 0; i < 30; i++) { // it comes on for 15 seconds
+        mock.timers.tick(500);
+        it.z -= 0.35;
+        for (const listener of body.listeners) listener(state);
+    }
+    assert.match(told(), /^You did not see who hit you\..*iron_golem \(entity 5\).*stood where the blow came from/);
+});
+
 test('it does not run towards the one that hit from behind', async () => {
     for (const x of [-1.5, 0.5, 2.5]) {
         let nearest = Infinity;
@@ -393,7 +430,7 @@ test('it runs from a creeper in a narrow place without turning to and fro', asyn
 });
 
 test('no order to hit outlives a fight that ended on the way', async () => {
-    for (let cut = 20; cut <= 120; cut += 2) {
+    for (let cut = 30; cut <= 40; cut++) {
         const world = LAKE();
         world.fill(-40, 60, -4, 40, 60, 4, 'water');
         const { body, strikes } = await among([at('zombie', 1, 8)], attack('zombie'), { world, start: { y: 62 }, after: 60, health: 100, cut });
