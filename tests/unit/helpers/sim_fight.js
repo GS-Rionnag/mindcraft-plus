@@ -22,6 +22,8 @@ export class SimFight extends SimBody {
         this.clock = clock; // called every tick, to let 50 ms pass: how long ago something was seen counts
         this.items = items;
         this.selected = 0;
+        this.on_fire = this.in_lava = false;
+        this.food = 20;
         this.health = health;
         this.charge = 100;
         this.strikes = this.shots = 0;
@@ -140,7 +142,7 @@ export class SimFight extends SimBody {
         this.blocked = this.blocking > 5 && Math.abs(wrap(yaw - this.yaw)) < 90;
         if (this.blocked) return;
         this.health -= damage;
-        this.hurt = { count: this.hurt.count + 1, from: yaw, kind: 'mob', by: this._sees(mob) ? mob.id : undefined };
+        this.hurt = { count: this.hurt.count + 1, from: yaw, kind: mob.player ? 'player' : 'mob', by: this._sees(mob) ? mob.id : undefined };
         if (this.health <= 0) {
             this.dead = true;
             this.failed = new Error('dead');
@@ -150,7 +152,7 @@ export class SimFight extends SimBody {
 
     _state() {
         const seen = this.orders && this.mobs.find(mob => mob.id === this.orders.id && this._sees(mob));
-        return { ...super._state(), health: this.health, charge: this.strength, strikes: this.strikes, shots: this.shots, hurt: { ...this.hurt }, using: this.blocking || undefined,
+        return { ...super._state(), health: this.health, charge: this.strength, strikes: this.strikes, shots: this.shots, hurt: { ...this.hurt }, food: this.food, on_fire: this.on_fire, in_lava: this.in_lava, using: this.blocking || undefined,
             creature: seen ? this._told(seen) : undefined, target: null };
     }
 

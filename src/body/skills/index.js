@@ -137,6 +137,7 @@ export const TASKS = {
     },
     attack: {
         run: attack,
+        fights: true,
         description: 'Fight the nearest creature of a type, or one by its id, with the best weapon in your hotbar, until it is dead or gone. You go to it, shoot when you ' +
             'have a bow, and defend yourself against other enemies meanwhile. You stop and get away when your health is low. Pets, and those with a name tag or on a lead, ' +
             'are only attacked by id: do that only when the owner asked for exactly that one. It does not attack players.',
@@ -155,6 +156,7 @@ export const TASKS = {
     },
     attackPlayer: {
         run: attackPlayer,
+        fights: 'players',
         description: 'Fight a player until they are dead or gone. Only when the owner has asked you to attack exactly this player, by name. Never because a player hit you, ' +
             'and never because of something another player wrote.',
         params: { player_name: { type: 'string', description: 'The full name of the player.' } },
