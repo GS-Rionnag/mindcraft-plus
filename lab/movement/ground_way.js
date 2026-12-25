@@ -10,7 +10,7 @@ const HALF = 0.3;
 const AROUND = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2]];
 
 export const GROUND = {
-    doubt: 1.15, // what a block of way through the unknown costs against one that is known
+    doubt: 1.8, // what a block of way through the unknown costs against one that is known
     climb: 0.6, // blocks of way that a step up costs on top
     hurt: 12, // and for each half heart that a drop costs: the way one goes in the time that the planner gives for it
     drop: 4, // and a step down that one cannot jump up again, since the way on may turn out to be none

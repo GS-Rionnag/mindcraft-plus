@@ -113,6 +113,14 @@ function natural(rows) {
     });
 }
 
+/** The races by sight in the real client, over ground kept apart: [{course, styles: {walker: [seconds or null], sight: [...]}}]. */
+function groundRaces() {
+    const list = readdirSync(RESULTS).filter(file => /^race_ground-(7-|2\d).*json$/.test(file)).flatMap(file => JSON.parse(readFileSync(path.join(RESULTS, file), 'utf8')));
+    return [...new Set(list.map(run => run.course))].map(course => ({
+        course, styles: Object.fromEntries(['walker', 'sight'].map(style => [style, list.filter(run => run.course === course && run.style === style).map(run => ({ seconds: run.arrived ? round(run.ticks / 20) : null, hurt: Math.round(run.hurt), hits: run.hits }))])),
+    }));
+}
+
 const middle = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
 const spread = (list) => list.length ? { middle: middle(list), low: Math.min(...list), high: Math.max(...list), count: list.length } : null;
 
@@ -140,6 +148,8 @@ function main() {
         races: realRaces(),
         hands: hands(read('person')),
         natural: natural(read('natural_held_out')),
+        ground_tapes: read('compare_ground_11')?.map(({ place, what, ticks, own, climbed }) => ({ place, what, ticks, own, climbed })) ?? [],
+        ground_races: groundRaces(),
         compare: compare?.map(row => ({ course: row.course, tape: row.tape, ticks: row.ticks, worst: row.worst, own: row.own, turned: row.turned })) ?? [],
         claims: claims.filter(row => row.seed === 1),
     };
