@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { PLAN, tryPlanner } from '../../lab/movement/corners.js';
 import { FLOOR, build } from '../../lab/movement/courses.js';
 import { learn, random } from '../../lab/movement/learn.js';
 import { LIMITS } from '../../lab/movement/limits.js';
@@ -72,4 +73,15 @@ test('the learner is the same for the same seed and gets better with more tries'
     const [a, b, more] = [500, 500, 4000].map(tries => learn(course, { seed: 3, tries }).best.result.score);
     assert.equal(a, b);
     assert.ok(more < a);
+});
+
+test('the learner that plans on the way finds a low ceiling useful by itself', () => {
+    const course = build('low_short'), way = new Way(course);
+    let hits = 0;
+    const settings = { ...PLAN, tries: 60 };
+    const free = tryPlanner(course, way, { seed: 1, settings }, player => { hits += player.hit_ceiling; });
+    const no_jump = tryPlanner(course, way, { seed: 1, settings, allowed: 127 & ~KEYS.jump });
+    assert.ok(free.arrived && no_jump.arrived);
+    assert.ok(hits >= 5, `${hits} bumps`);
+    assert.ok(free.ticks < 0.8 * no_jump.ticks);
 });

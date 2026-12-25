@@ -7,6 +7,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { FLOOR, build } from './courses.js';
+import { tryPlanner } from './corners.js';
 import { readRule, tryRule } from './distil.js';
 import { playTape } from './play.js';
 import { RESULTS } from './train.js';
@@ -40,17 +41,12 @@ function courseData(name, free, plain) {
     const others = plain.filter(run => run.course === name).sort((a, b) => a.best.score - b.best.score);
     // on the gaps one has to jump, so plain sprinting there is the rule that jumps only over holes
     const sprint = others.length ? tape(others[0].best) : walk(course, way, each => tryRule(course, way, settings.plain, beats, 'plain', each));
-    const cells = [];
-    for (let x = 0; x < blocks.width; x++) for (let z = 0; z < blocks.length; z++) {
-        const kind = blocks.get(x, FLOOR, z) ? 1 : blocks.get(x, FLOOR - 1, z) ? 0 : 2;
-        if (kind) cells.push([x, z, kind]);
-    }
     let ceiling = null;
     for (let up = 1; up < 6; up++) if (blocks.get(Math.floor(course.start.x), FLOOR + up, Math.floor(course.start.z))) { ceiling = up; break; }
     const holes = [];
     if (course.kind === 'gaps') for (let z = 0; z < blocks.length; z++) if (!blocks.get(2, FLOOR - 1, z)) holes.push(z - course.start.z);
     return {
-        name, title: TITLES[name][0], about: TITLES[name][1], width: blocks.width, length: blocks.length, cells: course.kind === 'open' ? [] : cells, goal: course.goal, ceiling, holes,
+        name, title: TITLES[name][0], about: TITLES[name][1], width: blocks.width, length: blocks.length, cells: course.kind === 'open' ? [] : walls(blocks), goal: course.goal, ceiling, holes,
         far: round(way.left(course.start)),
         first: walk(course, way, each => playTape(course, way, { keys: mine[0].first.keys.slice(0, 260), mouse: mine[0].first.mouse.slice(0, 260) }, each)),
         sprint, best: tape(best),
@@ -59,12 +55,38 @@ function courseData(name, free, plain) {
     };
 }
 
+// the zigzag and a held-out way with corners, as plain sprinting and the learner that plans on the way run them
+function cornerData(name) {
+    const course = build(name), way = new Way(course), { beats, settings } = readRule();
+    return {
+        name, width: course.blocks.width, length: course.blocks.length, cells: walls(course.blocks), goal: course.goal, far: round(way.left(course.start)),
+        sprint: walk(course, way, each => tryRule(course, way, settings.plain, beats, 'plain', each)), best: walk(course, way, each => tryPlanner(course, way, { seed: 1 }, each)),
+    };
+}
+
+function walls(blocks) {
+    const cells = [];
+    for (let x = 0; x < blocks.width; x++) for (let z = 0; z < blocks.length; z++) {
+        const kind = blocks.get(x, FLOOR, z) ? 1 : blocks.get(x, FLOOR - 1, z) ? 0 : 2;
+        if (kind) cells.push([x, z, kind]);
+    }
+    return cells;
+}
+
+const middle = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
+const spread = (list) => list.length ? { middle: middle(list), low: Math.min(...list), high: Math.max(...list), count: list.length } : null;
+
+/** One line for each course, with the spread of every way to play it. */
+function table(rows) {
+    return [...new Set(rows.map(row => row.course))].map(course => ({
+        course, styles: Object.fromEntries(rows.filter(row => row.course === course).map(row => [row.style, { ...spread(row.runs.filter(run => run.arrived).map(run => round(run.ticks / 20))), tried: row.runs.length }])),
+    }));
+}
+
 function main() {
     const [free, plain, advice, slow, held_out, compare, claims] = ['free', 'plain', 'advice', 'slow_fingers', 'held_out', 'compare', 'claims'].map(read);
-    const races = ['low', 'high', 'open', 'zigzag', 'gaps', 'low_narrow'].flatMap(name => read(`race-${name}`) ?? []);
+    const races = ['low', 'high', 'open', 'zigzag', 'gaps', 'low_narrow', 'bends_1', 'bends_2'].flatMap(name => read(`race-${name}`) ?? []);
     const needed = (told) => advice.filter(run => run.told === told).map(run => run.curve.find(([, ticks, arrived]) => arrived && ticks <= 95)?.[0] ?? null);
-    const middle = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
-    const spread = (list) => list.length ? { middle: middle(list), low: Math.min(...list), high: Math.max(...list), count: list.length } : null;
     const data = {
         courses: ['low', 'high', 'open', 'zigzag', 'gaps'].map(name => courseData(name, free, plain)),
         advice: { without: needed(false), told: needed(true) },
@@ -74,12 +96,11 @@ function main() {
             return { limit: tape(free), slow: tape(slow), plain: pace(walk(course, way, each => tryRule(course, way, settings.plain, beats, 'plain', each)).path) };
         })(),
         slow: round(middle(slow.map(run => run.best.ticks)) / 20),
-        held_out: [...new Set(held_out.map(row => row.course))].map(course => ({
-            course, styles: Object.fromEntries(held_out.filter(row => row.course === course).map(row => [row.style, { ...spread(row.runs.filter(run => run.arrived).map(run => round(run.ticks / 20))), tried: row.runs.length }])),
-        })),
+        held_out: table(held_out),
+        corners: { held_out: table(read('corners_held_out')), others: table(read('corners_others')), replay: cornerData('bends_1') },
         races: [...new Set(races.map(run => run.course))].map(course => ({
-            course, title: TITLES[course]?.[0] ?? 'Narrow low corridor (never practised)',
-            styles: Object.fromEntries(['plain', 'learned'].map(style => {
+            course, title: TITLES[course]?.[0] ?? { low_narrow: 'Narrow low corridor (never practised)', bends_1: 'Corners 1 (never practised)', bends_2: 'Corners 2 (never practised)' }[course],
+            styles: Object.fromEntries(['plain', 'learned', 'plans'].filter(style => races.some(run => run.course === course && run.style === style)).map(style => {
                 const runs = races.filter(run => run.course === course && run.style === style), good = runs.filter(run => run.arrived);
                 return [style, { ...spread(good.map(run => round(run.ticks / 20))), tried: runs.length, promised: middle(runs.map(run => round(run.promised / 20))), hits: middle(runs.map(run => run.hits)), hurt: runs.reduce((sum, run) => sum + run.hurt, 0) }];
             })),

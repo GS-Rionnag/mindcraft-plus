@@ -9,7 +9,7 @@ import { RELAY_PORT, game, token } from '../../../tests/client/lib/places.js';
 import { FLOOR } from '../courses.js';
 import { AIR, KEYS, SLAB } from '../physics.js';
 
-const FLOOR_Y = -56; // the game's height of FLOOR, a little above the grass of a flat world: a fall is a failure and not a death
+export const FLOOR_Y = -56; // the game's height of FLOOR, a little above the grass of a flat world: a fall is a failure and not a death
 const LEAD = 4; // ticks of doing nothing before a tape, so that its first mouse steps have the frames they need
 const NAMES = Object.keys(KEYS);
 
@@ -48,7 +48,7 @@ export class Client {
         await newWorld();
         await until('the mod', () => this.link.connected, 30);
         await focus();
-        for (const line of ['gamerule advance_time false', 'time set noon', 'forceload add -32 -32 111 143']) await server(line);
+        for (const line of ['gamerule send_command_feedback false', 'gamerule advance_time false', 'time set noon', 'forceload add -32 -32 111 143']) await server(line);
         await sleep(1500);
         await this.link.ask('take', { driver: 'movement lab' });
     }
@@ -72,12 +72,16 @@ export class Client {
         await this.link.ask('play', { instead: true, steps: [step(0, 1), step(0, 1), step(0)] });
         await sleep(200);
         await this.link.ask('hold', { keys: [] });
-        await server(`tp @a ${x.toFixed(4)} ${FLOOR_Y} ${z.toFixed(4)} ${yaw} 0`); // a whole number would mean the middle of the block
         await server('effect give @a instant_health 1 5');
         const near = async () => { const now = await status(); return Math.abs(now.x - x) + Math.abs(now.z - z) + Math.abs(now.y - FLOOR_Y) < 0.001; };
-        await until('the player to stand at the start', near);
-        await sleep(350);
-        await until('the player to stand still', near);
+        // more than once: after a long way the ground may not be there yet in the client, and the player falls through
+        await until('the player to stand still at the start', async () => {
+            await server(`tp @a ${x.toFixed(4)} ${FLOOR_Y} ${z.toFixed(4)} ${yaw} 0`); // a whole number would mean the middle of the block
+            await sleep(400);
+            if (!await near()) return false;
+            await sleep(350);
+            return near();
+        });
         if (!(await status()).bot) throw new Error('Someone took the controls.');
     }
 
