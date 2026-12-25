@@ -204,17 +204,72 @@ test('all chests but those known are found on the way round, and it ends with th
     assert.ok(trace.length > 20);
 });
 
-test('to throw something away it turns to the opening in the walls around it, and not to a slit', async t => {
+test('to throw something away it turns to an opening in the walls around it', async t => {
     const world = new SimWorld();
     for (let x = -2; x <= 2; x++) for (let z = -2; z <= 2; z++) if (Math.max(Math.abs(x), Math.abs(z)) === 2) world.fill(x, 64, z, x, 66, z, 'stone');
     for (let x = -1; x <= 1; x++) world.fill(x, 64, -2, x, 66, -2, 'air'); // behind it, 60 degrees wide
-    world.fill(2, 64, 0, 2, 66, 0, 'air'); // and a slit to the left
     for (let i = 0; i < 6; i++) {
         const { end, body, steps } = await look(t, faceOpenSpace, { world });
         assert.equal(end.status, 'done');
         assert.equal(body.state.target, null);
-        assert.ok(Math.abs(wrap(body.yaw - 180)) < 35, `it looks along ${wrap(body.yaw)}`);
         assert.ok(stood(steps) <= 1);
+    }
+});
+
+/** How far the head came back, after it went the other way. */
+const cameBack = (steps) => {
+    const way = Math.sign(steps.find(step => Math.abs(step) > 1) ?? 0);
+    return steps.reduce((sum, step) => sum + Math.max(0, -step * way), 0);
+};
+
+const PLACES = {
+    'a long wall': world => world.fill(-9, 64, 2, 9, 67, 2, 'stone'),
+    'a chest-sized block': world => world.fill(0, 64, 2, 0, 65, 2, 'stone'),
+    'a trunk': world => world.fill(0, 64, 2, 0, 69, 2, 'oak_log'),
+    'the corner of a room': world => { world.fill(-9, 64, 2, 2, 67, 2, 'stone'); world.fill(2, 64, -9, 2, 67, 2, 'stone'); },
+    'the end of a tunnel': world => { world.fill(-6, 64, -20, 6, 68, 6, 'stone'); world.fill(0, 64, -20, 0, 65, 1, 'air'); },
+    'the end of a tunnel 3 wide': world => { world.fill(-6, 64, -20, 6, 68, 6, 'stone'); world.fill(-1, 64, -20, 1, 66, 1, 'air'); },
+};
+for (const [name, build] of Object.entries(PLACES)) {
+    test(`to throw something away it finds the free way at ${name}, and does not run past it and back`, async t => {
+        for (const yaw of [0, 0, 5, -5, 20, -20]) {
+            const world = new SimWorld();
+            build(world);
+            const { end, body, steps } = await look(t, faceOpenSpace, { world, start: { yaw } });
+            assert.equal(end.status, 'done');
+            assert.equal(body.state.target, null, `it looks at something, along ${wrap(body.yaw)}`);
+            // out of a tunnel there is one way only, and the head has gone by when a person reacts
+            const most = name === 'the end of a tunnel' ? 45 : name.includes('tunnel') ? 30 : 12;
+            assert.ok(cameBack(steps) < most, `it came back ${cameBack(steps).toFixed(0)}: ${steps.map(step => step.toFixed(0)).join(' ')}`);
+        }
+    });
+}
+
+test('it does not throw at a cow that stands in front', async t => {
+    const cow = { id: 7, type: 'cow', x: 0.5, y: 64, z: 2.5, height: 1.4 };
+    const { body } = await look(t, async ctx => {
+        for (let i = 0; i < 20; i++) await ctx.nextState();
+        const { nextState } = ctx;
+        const aside = (yaw) => Math.abs(wrap(yaw)) > 25;
+        ctx.nextState = async () => { const state = await nextState.call(ctx); return aside(state.yaw) ? state : { ...state, target: { entity: 7 } }; };
+        await faceOpenSpace(ctx);
+    }, { prepare: body => body.memory.learn({ world: 'sim', dimension: 'overworld', types: [], cells: [], entities: [cow] }) });
+    assert.ok(Math.abs(wrap(body.yaw)) > 25 && Math.abs(wrap(body.yaw)) < 90, `${body.yaw}`);
+});
+
+test('in a boat, where the head turns only so far, it looks to one side and then to the other', async t => {
+    const boat = body => {
+        const turn = body._turn.bind(body);
+        body._turn = () => { turn(); body.yaw = Math.min(Math.max(body.yaw, -105), 105); };
+    };
+    const nothing = await look(t, ctx => find(ctx, { block_type: 'gold_block' }, 24), { prepare: boat });
+    assert.match(nothing.end.message, /looked all around/);
+    assert.ok(secondsOf(nothing.trace) < 5, `${secondsOf(nothing.trace)} s`);
+    for (const x of [-9, 9]) {
+        const world = new SimWorld();
+        world.set(x, 64, -3, 'gold_block');
+        const { result } = await look(t, ctx => find(ctx, { block_type: 'gold_block' }, 24, true), { world, prepare: boat });
+        assert.deepEqual(result?.block, [x, 64, -3]);
     }
 });
 

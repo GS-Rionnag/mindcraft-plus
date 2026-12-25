@@ -265,7 +265,7 @@ const SCENES = {
     },
 
     async owner() {
-        const late = [], speeds = [];
+        const late = [], speeds = [], after = [];
         let went_on = 0;
         const times = 20;
         await home();
@@ -283,11 +283,14 @@ const SCENES = {
             const since = before.findLast(({ ms }) => ms < before.at(-1).ms - 60) ?? before[0];
             speeds.push(Math.round(Math.abs(before.at(-1).yaw - since.yaw) / Math.max(1, before.at(-1).ms - since.ms) * 1000));
             await press(KEY.W);
+            const { at: until_then } = movement(await driver('motion')); // the frames until the game had the key
             await release(KEY.W);
             const { status: end } = await run;
             await sleep(400);
-            const { at } = movement(await driver('motion'));
-            // the frames until the key came, and none after it
+            const { at: after_it } = movement(await driver('motion'));
+            const moved = Math.max(...after_it.map(({ yaw, pitch }) => Math.hypot(yaw - after_it[0].yaw, pitch - after_it[0].pitch)));
+            after.push(moved);
+            const at = until_then;
             const last = at.findLastIndex((now, k) => k > 0 && (now.yaw !== at[k - 1].yaw || now.pitch !== at[k - 1].pitch));
             const now = await status();
             if (now.bot || now.down.length || end !== 'interrupted' && end !== 'done') throw new Error(`stop ${i + 1}: ${end}, bot ${now.bot}, held ${now.down}`);
@@ -297,15 +300,15 @@ const SCENES = {
             const again = runner.resume();
             await sleep(80);
             await driver('focus_event', { focused: false });
-            const { status: after } = await again;
-            if (after === (thing ? 'done' : 'failed')) went_on++;
-            else console.log(`      after stop ${i + 1} it went on and was ${after}`);
+            const { status: then } = await again;
+            if (then === (thing ? 'done' : 'failed')) went_on++;
+            else console.log(`      after stop ${i + 1} it went on and was ${then}`);
             if (thing) await server('setblock 0 -60 -9 air');
         }
         await server('setblock 0 -60 -9 air');
         console.log(`      ms from asking for the key until the last movement: ${late.join(' ')}`);
         console.log(`      degrees a second just before: ${speeds.join(' ')}`);
-        check('the view stops at once when the owner takes over', late.every(ms => ms <= 60), `at most ${Math.max(...late)} ms, with the way of the key to the game in it`);
+        check('the view stops at once when the owner takes over', after.every(degrees => degrees === 0), `at most ${Math.max(...after)} degrees after the game had the key, which took up to ${Math.max(...late)} ms`);
         check('and it can go on each time', went_on >= times * 0.5, `${went_on}`);
     },
 
