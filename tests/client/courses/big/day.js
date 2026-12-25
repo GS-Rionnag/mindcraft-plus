@@ -22,7 +22,7 @@ const HUNGER = 6; // half drumsticks that it starts without
 const LOOK_S = 1;
 const NAME = `day${process.env.CLIENT_TEST_SLOT ?? ''}`; // of the bot, whose folder is its own in each game
 
-const FILM = { width: 960, height: 540, per_tick: 3 };
+const FILM = { width: 960, height: 540, per_tick: 2 }; // with 3 a sixth of them came too late on nzxt, beside other games
 const { world, recordings, film, ...about } = JSON.parse(process.env.BIG_DAY);
 
 let bot = null;
@@ -103,7 +103,7 @@ async function main() {
     const orders = tempFile('orders.jsonl', '');
     writeFileSync(orders, '');
     startRelay();
-    await startGame({ options: GAME_OPTIONS });
+    await startGame({ options: GAME_OPTIONS, film: !!film });
     const describes = await open(world);
     const brain = await serve(listen(events, state));
     startBot(brain.url, orders);

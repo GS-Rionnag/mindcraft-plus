@@ -1,6 +1,7 @@
 // The test client: starting it, the owner's hands in it, and the state of the game.
 
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import process from 'node:process';
@@ -70,18 +71,20 @@ export function driver(op, params = {}) {
 }
 
 /** What the game is told by its surroundings when it has no window. */
-function surroundings() {
+const CARD = '/usr/share/glvnd/egl_vendor.d/10_nvidia.json';
+
+function surroundings(film) {
     const pace = process.env.MINDCRAFT_TESTS_PACE; // a folder, where a machine that runs many games wants to know how they run
-    return { ...drawing(), ...(pace ? { MINDCRAFT_DEV_PACE_FILE: path.join(pace, `${process.pid}.json`) } : {}) };
+    return { ...drawing(film), ...(pace ? { MINDCRAFT_DEV_PACE_FILE: path.join(pace, `${process.pid}.json`) } : {}) };
 }
 
-function drawing() {
+function drawing(film) {
     if (!windowless) return {};
     // sound goes nowhere, by the sound library's own way for that
     const env = { MINDCRAFT_DEV_WINDOWLESS: '1', ALSOFT_DRIVERS: 'null' };
     if (!no_display) return env;
-    // for films, where the owner of the machine allows it
-    if (process.env.CLIENT_TEST_GPU === '1') return { ...env, MINDCRAFT_DEV_NO_DISPLAY: '1', __EGL_VENDOR_LIBRARY_FILENAMES: '/usr/share/glvnd/egl_vendor.d/10_nvidia.json' };
+    // only for films, for which the processor is too slow. The game takes about 200 MB of the card
+    if (film) return { ...env, MINDCRAFT_DEV_NO_DISPLAY: '1', __EGL_VENDOR_LIBRARY_FILENAMES: CARD };
     // the processor does what is left to draw, even if the machine has a graphics card: that may be busy with something else
     return { ...env, MINDCRAFT_DEV_NO_DISPLAY: '1', LIBGL_ALWAYS_SOFTWARE: '1', GALLIUM_DRIVER: 'llvmpipe', LP_NUM_THREADS: '2', EGL_PLATFORM: 'surfaceless',
         __EGL_VENDOR_LIBRARY_FILENAMES: '/usr/share/glvnd/egl_vendor.d/50_mesa.json' };
@@ -96,7 +99,10 @@ export const took = {};
  * @param {string[]} args - for gradlew, before the task.
  * @param {Object} built - what buildClient gave, if it is built already.
  */
-export async function startGame({ options = [], args = [], built } = {}) {
+/** @param {boolean} film - whether the op "tape" will be asked for a film. Without it a machine that has no screen draws too slowly for one */
+export async function startGame({ options = [], args = [], built, film = false } = {}) {
+    if (film && no_display && !existsSync(CARD)) throw new Error('No film can be made here: there is neither a screen nor an NVIDIA graphics card.');
+    if (film && spawnSync('ffmpeg', ['-version']).status !== 0) throw new Error('No film can be made here: ffmpeg is not installed.');
     listen();
     mkdirSync(game, { recursive: true });
     // quiet, no welcome screens, and pausing when unfocused as in a normal game
@@ -106,7 +112,7 @@ export async function startGame({ options = [], args = [], built } = {}) {
     took.build = built.seconds;
     let began = Date.now();
     client = start(built.java, [`@${built.file}`, ...JVM, built.main, ...built.args, '--username', 'TestOwner', '--width', '960', '--height', '540'], { cwd: game,
-        env: { ...process.env, ...surroundings(), MINDCRAFT_CLIENT_FILE: tempFile('mod.json', { port: RELAY_PORT, token }), MINDCRAFT_DEV_PORT: DRIVER_PORT } });
+        env: { ...process.env, ...surroundings(film), MINDCRAFT_CLIENT_FILE: tempFile('mod.json', { port: RELAY_PORT, token }), MINDCRAFT_DEV_PORT: DRIVER_PORT } });
     client.on('exit', code => {
         client.gone = true;
         if (!client.ending) console.log(client.text.slice(-3000), '\nThe client exited with', code);
