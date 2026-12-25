@@ -824,7 +824,8 @@ class Traveller {
             this._failed();
             return this.rest();
         }
-        return this[`_${move.type}`](move, from);
+        this[`_${move.type}`](move, from);
+        if (move.type !== 'jump') this.pitch_before = undefined; // the view is on its way back to that
     }
 
     /**
