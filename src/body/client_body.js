@@ -138,9 +138,10 @@ export class ClientBody extends EventEmitter {
      * @param {number[] | number[][]} [on] - a block, or several. The mouse buttons are then only for these. Give it whenever
      *   there is one: use is down only while the crosshair is on them. Attack stays down also while the view goes on to the
      *   next, over blocks that are to stay, but never so long that one of those breaks, and goes down only on one of these.
+     * @param {string} [why] - what the owner reads on screen in place of who has control, until the next hold.
      */
-    hold(keys, on) {
-        return this.link.ask('hold', { keys, on: on && (on.length && !Array.isArray(on[0]) ? [on] : on) });
+    hold(keys, on, why) {
+        return this.link.ask('hold', { keys, on: on && (on.length && !Array.isArray(on[0]) ? [on] : on), why });
     }
 
     /** Selects a slot of the hotbar, 0 to 8. */
