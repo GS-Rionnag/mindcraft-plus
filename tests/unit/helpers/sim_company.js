@@ -7,6 +7,7 @@ const EMPTY = { count: 0 };
 const SIGHT_EVERY = 4;
 const REACH = 1.425; // from the middle of a body to that of an item
 const PICKUP_DELAY = 40;
+const VIEW_TAKES = 18; // states, for a look over the whole view
 
 /** The other player. drive(friend, tick) is called before each tick and may set yaw, keys, or its place. */
 class Friend extends SimBody {
@@ -102,8 +103,9 @@ export class SimCompany extends SimBody {
         if (entities.length) this.memory.learn({ world: 'sim', dimension: 'overworld', types: [], cells: [], entities });
     }
 
-    view() {
-        return Promise.resolve({ blocks: {}, entities: this._entities() });
+    async view() {
+        for (let i = 0; i < VIEW_TAKES; i++) await this.nextState();
+        return { blocks: {}, entities: this._entities() };
     }
 
     // ---- items ----

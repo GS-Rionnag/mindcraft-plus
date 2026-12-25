@@ -1,4 +1,4 @@
-import { distance, find, flatDistance, seenAgo, yawTo } from './look.js';
+import { distance, findSomebody, flatDistance, seenAgo, yawTo } from './look.js';
 import { lineOver } from './ground.js';
 import { Track, groundAt } from './track.js';
 import { travel } from './travel.js';
@@ -391,6 +391,6 @@ class Follower extends Companion {
 /** Task: stay near somebody. Params: target, seconds, follow_dist. */
 export async function follow(ctx, { target, seconds = -1, follow_dist = 4 }) {
     if (target.block_type || target.block_loc) return ctx.fail('You can only follow a player or a creature.');
-    const found = await find(ctx, target, 64, true);
+    const found = await findSomebody(ctx, target, 64);
     if (found) await new Follower(ctx, found, { follow_dist, seconds }).run();
 }
