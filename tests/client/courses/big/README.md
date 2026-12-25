@@ -1,0 +1,41 @@
+# The big run
+
+One long day in one piece of natural land. The bot is told one thing, `/bot !goal("Get ready for your first night.")`, and nearly everything that the
+small courses check comes up by itself: a chest, a jump, felling, crafting, rough ground, a mine, digging down, a furnace, and the way home.
+
+```
+node tests/client/courses/run.js --suite big --courses day --repeats 4 --games 2
+```
+
+Each day gives a recording in `results/<name>/recordings/` ([recording](../../recording/README.md)) and a line that says how it ended, how long it thought,
+which chapters came and what was odd. A day takes 10 to 12 minutes and is ended after 15, when the bot dies twice, or when it gained nothing for 90 seconds.
+
+| File | Does |
+| --- | --- |
+| `index.js` | the goal, and the chapters: found afterwards in what was written down. Another order, or one that never comes, is a result and no fault |
+| `brain.js` | decides in place of a model |
+| `day.js`, `days.js` | play one day in one game, and several at once |
+| `survey.js` | makes maps of natural lands: `--seeds 11,12` |
+| `search.js` | finds on them a house site, a stream, trees and a hill in a row, each in sight of the one before |
+| `land.js` | what people left there: the house, a footbridge with two planks missing, a rock with coal, the old mine |
+| `world.js` | makes the world, packs it, and opens a copy for each day |
+| `legs.js` | makes the world twice to see that it comes out the same, takes a picture of each place, and walks every leg |
+
+## Who decides
+
+`brain.js` stands in for the model, behind the interface of LM Studio on 127.0.0.1. No model is asked. It gets what a model would get, keeps nothing between two
+requests, and writes its notes when the bot shortens the conversation. **It knows how the game is played and nothing about this land.** Every place it
+names is in the request, or 20 to 40 blocks away towards something that is; a unit test checks each answer. Do not teach it a place, a seed or a chapter to make
+a day go better. How long it thinks is made up, by a fixed list.
+
+## The land
+
+The maps, the packed worlds and the pictures are in `results/land/`, which is not in git. A world is made from a seed and the script, so it can be made again:
+
+```
+node tests/client/courses/big/survey.js --seeds 11,12,13
+node tests/client/courses/big/search.js
+node tests/client/courses/big/legs.js --site 0 --name a --times 20 --games 3
+```
+
+Each leg has to be walked by at least 19 of 20 bots that have never been there, a second try included.
