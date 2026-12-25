@@ -40,6 +40,24 @@ function placed(command, [ox, oz]) {
     return command.replace(/(?<= )-?\d+(?= |$)/g, value => Number(value) + [ox, G, oz][n++ % 3]);
 }
 
+let places = 0;
+
+/** Builds a course on new ground and puts the player at its start, looking away. @returns the origin, where to go, and the height of the start. */
+export async function build(course) {
+    const origin = [300 + 150 * places++, 0];
+    const start = G + (course.start ?? 0);
+    await server('gamerule max_block_modifications 200000');
+    await server(`tp @a ${origin[0] + 0.5} ${G + 12} ${origin[1] - 25.5} 180 0`); // looking away while it is built
+    await server('effect give @a slow_falling 4 0 true');
+    await sleep(1500);
+    for (const command of course.build) await server(placed(command, origin));
+    await sleep(300);
+    await server(`tp @a ${origin[0] + 0.5} ${start} ${origin[1] + 0.5} 180 0`);
+    await until('the player to stand', async () => Math.abs((await status()).y - start) < 0.01);
+    await sleep(400);
+    return { origin, start, to: [course.to[0] + origin[0], course.to[1] + G, course.to[2] + origin[1]] };
+}
+
 /** How it moved: seconds stood still between setting off and arriving, and how it turned. */
 export function movement(states) {
     const at = states.map(({ message }) => message);
@@ -76,24 +94,12 @@ export async function run() {
     const repeat = Number(process.env.TRAVEL_REPEAT ?? 1);
     const app = await connectApp();
     const totals = [];
-    let place = 0;
-    await server('gamerule max_block_modifications 200000');
     for (const name of names) {
         section(`travel: ${name}`);
         const course = COURSES[name];
         let worked = 0;
         for (let i = 0; i < repeat; i++) {
-            const origin = [300 + 150 * place++, 0];
-            const start = G + (course.start ?? 0);
-            const [x, y, z] = [course.to[0] + origin[0], course.to[1] + G, course.to[2] + origin[1]];
-            await server(`tp @a ${origin[0] + 0.5} ${G + 12} ${origin[1] - 25.5} 180 0`); // looking away while it is built
-            await server('effect give @a slow_falling 4 0 true');
-            await sleep(1500);
-            for (const command of course.build) await server(placed(command, origin));
-            await sleep(300);
-            await server(`tp @a ${origin[0] + 0.5} ${start} ${origin[1] + 0.5} 180 0`);
-            await until('the player to stand', async () => Math.abs((await status()).y - start) < 0.01);
-            await sleep(400);
+            const { start, to: [x, y, z] } = await build(course);
             const { answer, states, from } = await goThere(app, { block_loc: [x, y, z] }, course.limit);
             const now = await status();
             const how = movement(states);
