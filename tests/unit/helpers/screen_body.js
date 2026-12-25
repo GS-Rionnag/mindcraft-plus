@@ -1,3 +1,5 @@
+import { setImmediate } from 'node:timers';
+import { isDeepStrictEqual } from 'node:util';
 import { MiningBody } from './mining_body.js';
 import { FUEL, SMELTING, recipesFor } from '../../../src/body/recipes.js';
 
@@ -12,12 +14,14 @@ const OPENING = 60; // states the mod waits for a screen
  * A MiningBody with inventory screens that follow the game's rules, written apart from what the skills expect of them.
  * Options: chests and furnaces as {'x,y,z': [{slot, name, count}]}, slips: how likely a move of the cursor ends on the slot
  * next to it (seed: which of them do), stop_at: the click at which the owner takes over, speed: states for one smelted item,
- * lag: states until a screen that was asked for opens, undo: states after which the server takes clicks in a chest back.
+ * lag: states until a screen that was asked for opens, pace: states a click takes, undo: the server does not allow clicks in
+ * a chest or furnace, and sets each of them right so many states later, only_box: it does allow those on the player's own
+ * slots, refusal: what the mod says instead of waiting for a screen.
  */
 export class ScreenBody extends MiningBody {
-    constructor({ chests = {}, furnaces = {}, slips = 0, seed = 1, stop_at = 0, speed = 3, lag = 0, undo = 0, ...options } = {}) {
+    constructor({ chests = {}, furnaces = {}, slips = 0, seed = 1, stop_at = 0, speed = 3, lag = 0, pace = 0, undo = 0, only_box = false, refusal = null, ...options } = {}) {
         super(options);
-        Object.assign(this, { slips, seed, stop_at, speed, lag, undo, uses: 0, use_delay: 0, coming: [], clicks: 0, thrown: {}, open: null, cursor: { ...EMPTY }, boxes: {} });
+        Object.assign(this, { slips, seed, stop_at, speed, lag, pace, undo, only_box, refusal, answers: [], uses: 0, use_delay: 0, coming: [], clicks: 0, thrown: {}, open: null, cursor: { ...EMPTY }, boxes: {} });
         for (const [at, items] of Object.entries(chests)) this.boxes[at] = this._box(27, items);
         for (const [at, items] of Object.entries(furnaces)) this.boxes[at] = Object.assign(this._box(3, items), { fire: 0, done: 0 });
     }
@@ -109,7 +113,11 @@ export class ScreenBody extends MiningBody {
 
     /** What the bot is shown: only the screen that opened for it. */
     _own_screen() { return this.open?.foreign ? null : this._show(); }
-    screen() { return Promise.resolve(this._own_screen()); }
+    /** Not before the answers to earlier requests. */
+    async screen() {
+        await new Promise(resolve => { setImmediate(resolve); });
+        return this._own_screen();
+    }
 
     openInventory() {
         return this._open({ type: 'inventory', grid: this._box(4, []) });
@@ -122,6 +130,7 @@ export class ScreenBody extends MiningBody {
     }
 
     containerOpens() {
+        if (this.refusal) return Promise.reject(new Error(this.refusal));
         return new Promise((resolve, reject) => {
             this.opening = { resolve, reject, left: OPENING };
         });
@@ -141,6 +150,10 @@ export class ScreenBody extends MiningBody {
             if (left.count) this._drop(left);
         }
         this.cursor = { ...EMPTY };
+        // the game takes no corrections for a chest it has closed, and goes on showing what the clicks should have done
+        this.truth?.box.forEach((stack, i) => { this.open.box[i] = stack; });
+        this.truth = null;
+        this.answers = [];
         this.open = null;
         this.closed = (this.closed ?? 0) + 1;
     }
@@ -173,24 +186,65 @@ export class ScreenBody extends MiningBody {
         return stack.count ? stack : { ...EMPTY };
     }
 
-    clickSlot(index, { button = 'left', shift = false, times = 1 } = {}) {
-        if (!this.has_control || !this.open || this.open.foreign) return Promise.reject(new Error('You have no screen open.'));
+    async clickSlot(index, { button = 'left', shift = false, times = 1 } = {}) {
+        for (let i = 0; i < this.pace; i++) await this.nextState();
+        if (!this.has_control || !this.open || this.open.foreign) throw new Error('You have no screen open.');
         // the cursor goes to the slot once, however often it clicks there
         const slipped = this._random() < this.slips && index >= 0;
         for (let i = 0; i < times; i++) {
             this.clicks++;
             if (this.clicks === this.stop_at) {
                 this.owner('key');
-                return Promise.reject(new Error('The owner has control.'));
+                throw new Error('The owner has control.');
             }
             const slots = this._slots();
-            if (this.undo && this.open.box) {
-                this.truth ??= { items: this.items, box: this.open.box, was: this.open.box.map(stack => ({ ...stack })) };
-                this.truth.left = this.undo;
-            }
-            this._click(slots, slipped ? (index + 1) % slots.length : index, button, shift);
+            const click = () => this._click(this._slots(), slipped ? (index + 1) % slots.length : index, button, shift);
+            if (this.undo && this.open.box) this._ask(click, this.only_box && !shift && ['hotbar', 'inventory'].includes(slots[index]?.container));
+            else click();
         }
-        return Promise.resolve(this._show());
+        return this._show();
+    }
+
+    // ---- a server that does not allow clicks: truth is what it knows, and the rest what the game shows ----
+
+    _shown() {
+        return structuredClone({ items: this.items, cursor: this.cursor, box: [...this.open.box] });
+    }
+
+    _setShown({ items, cursor, box }) {
+        Object.assign(this, { items, cursor });
+        box.forEach((stack, i) => { this.open.box[i] = stack; });
+    }
+
+    /** The game does the click at once. The server answers when it then knows something else than the game shows. */
+    _ask(click, allowed) {
+        this.truth ??= this._shown();
+        if (allowed) {
+            const shown = this._shown();
+            this._setShown(this.truth);
+            click();
+            this.truth = this._shown();
+            this._setShown(shown);
+        }
+        click();
+        if (!isDeepStrictEqual(this._shown(), this.truth)) this.answers.push(this.undo);
+    }
+
+    _answer() {
+        this.answers = this.answers.map(left => left - 1);
+        if (!(this.answers[0] <= 0)) return;
+        this.answers.shift();
+        this._setShown(structuredClone(this.truth));
+    }
+
+    give(name, count = 1) {
+        super.give(name, count);
+        if (!this.truth) return;
+        const shown = this.items;
+        this.items = this.truth.items;
+        super.give(name, count);
+        this.truth.items = this.items;
+        this.items = shown;
     }
 
     _click(slots, index, button, shift) {
@@ -268,7 +322,7 @@ export class ScreenBody extends MiningBody {
 
     tick() {
         for (const box of Object.values(this.boxes)) if ('fire' in box) this._smelt(box);
-        this._undo();
+        this._answer();
         this._useBlock();
         if (this.opening && --this.opening.left <= 0) {
             this.opening.reject(new Error('No screen opened.'));
@@ -303,18 +357,6 @@ export class ScreenBody extends MiningBody {
             this.opening?.resolve(this._show());
             this.opening = null;
         }
-    }
-
-    _undo() {
-        if (!this.truth || --this.truth.left > 0) return;
-        const { items, box, was } = this.truth;
-        // the game takes no corrections for a chest it has closed, and goes on showing what the clicks should have done
-        if (this.open?.box === box) {
-            this.items = items;
-            this.cursor = { ...EMPTY };
-        }
-        was.forEach((stack, i) => { box[i] = stack; });
-        this.truth = null;
     }
 
     _smelt(box) {

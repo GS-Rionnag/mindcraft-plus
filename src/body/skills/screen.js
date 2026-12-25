@@ -92,19 +92,20 @@ export class Work {
     }
 
     _take(screen) {
+        if (screen) this.screen = screen; // also when it ends here: what was moved is told by it
         this.ctx.check();
         if (!screen) throw new Error('The screen closed while you were using it.');
-        this.screen = screen;
     }
 
     /**
      * Waits until the server has had time to take back clicks it did not allow, as in a protected place. It says nothing
      * when it allows them, and once the screen is closed the game takes no corrections for it and goes on showing what the
-     * clicks should have done.
+     * clicks should have done. What came back onto the cursor is put down, so that it counts as the player's.
      */
     async settle() {
         for (let i = 0; i < SERVER_STATES; i++) await this.ctx.nextState();
         await this.read();
+        await this.putDown();
     }
 
     /** Reads until something is so, for a while. @returns {Promise<boolean>} */
@@ -168,14 +169,15 @@ export class Work {
                 await this.press(this.inOffHand().index);
                 continue;
             }
-            const slot = this.place(parts, this.carried);
+            const slot = this.place(parts.filter(part => PLAYER.includes(part)), this.carried) ?? this.place(parts, this.carried);
             if (!slot) return false;
             await this.press(slot.index);
         }
         return !this.carried;
     }
 
-    _owned() {
+    /** What the player has, as {name: count}. */
+    owned() {
         const counts = {};
         for (const { name, count } of this.stacks(PLAYER)) counts[name] = (counts[name] ?? 0) + count;
         return counts;
@@ -184,9 +186,9 @@ export class Work {
     /** Shift-clicks a stack over to the other side. If the click hit another one, that is brought back. Throws Misclick. */
     async _quick(index) {
         const { name } = this.slot(index);
-        const before = this._owned();
+        const before = this.owned();
         const changed = () => {
-            const now = this._owned();
+            const now = this.owned();
             return Object.keys({ ...before, ...now }).map(item => [item, (now[item] ?? 0) - (before[item] ?? 0)]).filter(([, more]) => more);
         };
         await this.press(index, { shift: true });
@@ -209,7 +211,8 @@ export class Work {
         const own = () => gains ? this.count(to, name) : -this.count(from, name);
         const before = own();
         const moved = () => own() - before;
-        let stuck = 0;
+        let best = 0;
+        let stuck = 0; // tries without getting further than before. The server may take back each click while the next is made
         while (moved() < count && stuck < TRIES) {
             const left = count - moved();
             const last = moved();
@@ -229,10 +232,29 @@ export class Work {
                     await this.move(source.index, target.index, Math.min(fits, now.count, roomIn(target, now)));
                 }
             });
-            stuck = moved() > last ? 0 : stuck + 1;
+            stuck = moved() > best ? 0 : stuck + 1;
+            best = Math.max(best, moved());
         }
         if (quick && moved() > count) await this.transfer(name, moved() - count, to, from); // a slip took more
         return moved();
+    }
+}
+
+export const REFUSED = 'The server did not allow it, perhaps because the place is protected.';
+
+/**
+ * Waits for the server's word on moved items, {name: count}, with the screen still open, and corrects the numbers.
+ * @param {Set<string>} refused - gets the items of which the server took some back.
+ * @param {function(string): number} really - how many moved, by what the screen shows then.
+ */
+export async function settleMoved(work, moved, refused, really) {
+    if (!Object.values(moved).some(count => count)) return;
+    await work.settle();
+    for (const [name, count] of Object.entries(moved)) {
+        const kept = Math.max(0, really(name));
+        if (kept >= count) continue; // more is what was picked up meanwhile
+        moved[name] = kept;
+        refused.add(name);
     }
 }
 

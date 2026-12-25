@@ -128,7 +128,8 @@ the inventory has no room for those items, the screen stays open so that nothing
 
 It uses only screens it opened itself. While you have one open it waits, but when it takes the controls it closes what is
 open first, unless that would drop something. Screens do not work while the game is minimized
-(behind other windows is fine), in creative mode, or with the touchscreen option on.
+(behind other windows is fine), in creative mode, or with the touchscreen option on. Chests, crafting tables and furnaces also
+need the option Use Item/Place Block set to Hold, as it is by default.
 
 ## Getting around
 

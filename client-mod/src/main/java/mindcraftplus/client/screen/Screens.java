@@ -131,6 +131,10 @@ public final class Screens {
         if (minecraft.screen != null) return error("A screen is open already.");
         if (opening >= 0) return error("A screen is being opened already.");
         if (minecraft.options.touchscreen().get()) return error("Touchscreen mode is on in the game's options. Screens cannot be used with it.");
+        // letting go of the button would click a second time, and the server would open the screen anew
+        if (!inventory && minecraft.options.toggleUse().get()) {
+            return error("Use Item/Place Block is set to Toggle in the game's options. Chests, crafting tables and furnaces cannot be opened with it. The owner has to set it to Hold.");
+        }
         if (inventory && !InputOut.isBound(minecraft.options.keyInventory)) return error("The game has no key set for the inventory.");
         opening = id;
         opening_inventory = inventory;

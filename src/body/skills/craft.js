@@ -1,6 +1,6 @@
 import { itemCounts, placeText, plain } from './hands.js';
 import { atBlock, given, search } from './container.js';
-import { PLAYER, inInventory } from './screen.js';
+import { PLAYER, REFUSED, inInventory, settleMoved } from './screen.js';
 import { FUEL, SMELTING, groups, missing, needs, planText, recipesFor } from '../recipes.js';
 
 // Crafting and smelting, by putting the items into the slots.
@@ -321,14 +321,19 @@ export async function clearFurnace(ctx, { furnace }) {
     if (none || !place) return ctx.fail(none ?? 'You looked around and see no furnace.');
     const { problem, result } = await atBlock(ctx, place, FURNACES, async work => {
         const taken = {};
-        for (const part of ['output', 'input', 'fuel']) {
+        const refused = new Set();
+        const before = work.owned();
+        // the output again after the input, when nothing more can get done
+        for (const part of ['output', 'input', 'output', 'fuel']) {
             for (const [name, count] of Object.entries(await takeOut(work, part))) taken[name] = (taken[name] ?? 0) + count;
         }
-        return { taken, left: work.stacks(['output', 'input', 'fuel']).map(({ name, count }) => `${count} ${name}`) };
+        await settleMoved(work, taken, refused, name => work.count(PLAYER, name) - (before[name] ?? 0));
+        return { taken, refused: refused.size > 0, left: work.stacks(['output', 'input', 'fuel']).map(({ name, count }) => `${count} ${name}`) };
     });
     if (problem) return ctx.fail(problem);
     const where = `the ${place.name} at ${placeText(place.block)}`;
-    const what = Object.entries(result.taken).map(([name, count]) => `${count} ${name}`).join(', ');
+    const what = Object.entries(result.taken).filter(([, count]) => count).map(([name, count]) => `${count} ${name}`).join(', ');
     ctx.log(what ? `You took ${what} out of ${where}.` : `There was nothing ${result.left.length ? 'taken out of' : 'in'} ${where}.`);
-    if (result.left.length) ctx.fail(`Your inventory is full: ${result.left.join(', ')} stayed in the furnace.`);
+    if (result.refused) ctx.fail(`${REFUSED} ${result.left.join(', ') || 'Something'} stayed in the furnace.`);
+    else if (result.left.length) ctx.fail(`Your inventory is full: ${result.left.join(', ')} stayed in the furnace.`);
 }

@@ -229,6 +229,7 @@ test('what the server takes back is not told as done', async () => {
             for (const [name, items] of [['takeFromChest', { diamond: 5 }], ['putInChest', { coal: 5 }]]) {
                 const result = await run(name, { items });
                 assert.equal(result.success, false, `${name}, undone after ${undo}: ${result.message}`);
+                assert.doesNotMatch(result.message, /You (took|put)/);
                 assert.match(result.message, /server/, `${name}, undone after ${undo}`);
                 assert.doesNotMatch(result.message, /full/);
             }
@@ -330,6 +331,129 @@ test('a screen left open from before is closed before any task, or the task says
         body.closeScreen = real;
         await body.closeScreen();
     });
+});
+
+test('a server that takes back each click while the next is made does not keep it clicking', async () => {
+    const cases = [[64, 23], [64, 64], [64, 64, 64]].flatMap(stacks => [4, 6].flatMap(pace => [1, 2, 4, 7, 10].map(undo => ({ stacks, pace, undo }))));
+    await Promise.all(cases.flatMap(({ stacks, pace, undo }) => ['takeFromChest', 'putInChest'].map(async (name) => {
+        const coal = stacks.map((count, slot) => ({ slot, name: 'coal', count }));
+        const there = name === 'takeFromChest';
+        const all = stacks.reduce((sum, count) => sum + count, 0);
+        await withBody({ pace, undo, stop_at: 300, chests: { [NEAR]: there ? coal : [] }, blocks: { [NEAR]: 'chest' }, items: there ? [] : coal }, async (body, run) => {
+            const what = `${name} ${stacks}, clicks of ${pace}, undone after ${undo}`;
+            const result = await run(name, { items: { coal: all } });
+            assert.equal(result.status, 'failed', `${what}: ${result.message}`);
+            assert.doesNotMatch(result.message, /You (took|put)|full/, what);
+            assert.ok(body.clicks < 100, `${what}: ${body.clicks} clicks`);
+            assert.equal(count(body, 'coal'), there ? 0 : all, what);
+        });
+    })));
+});
+
+test('what comes back onto the cursor was not put in the chest', async () => {
+    for (const undo of [2, 8, 15]) {
+        await withBody({ undo, only_box: true, chests: { [NEAR]: [] }, blocks: { [NEAR]: 'chest' }, items: [{ slot: 0, name: 'coal', count: 64 }] }, async (body, run) => {
+            const result = await run('putInChest', { items: { coal: 40 } });
+            assert.equal(result.success, false, `undone after ${undo}: ${result.message}`);
+            assert.match(result.message, /^The server did not allow it.*still have 64 coal/);
+        });
+    }
+});
+
+test('a furnace that is protected is not told as emptied', async () => {
+    for (const undo of [2, 8, 15]) {
+        await withBody({ undo, furnaces: { [NEAR]: [{ slot: 2, name: 'iron_ingot', count: 8 }] }, blocks: { [NEAR]: 'furnace' } }, async (body, run) => {
+            const result = await run('clearFurnace', {});
+            assert.equal(result.success, false, `undone after ${undo}: ${result.message}`);
+            assert.match(result.message, /server did not allow it.* 8 iron_ingot stayed/);
+            assert.doesNotMatch(result.message, /You took/);
+            assert.equal(count(body, 'iron_ingot'), 0);
+        });
+    }
+});
+
+test('a hopper or another player that empties the chest does not make the inventory full', async () => {
+    const withChest = (fn) => withBody({ pace: 4, chests: { [NEAR]: [{ slot: 0, name: 'coal', count: 64 }] }, blocks: { [NEAR]: 'chest' } }, async (body, run) => {
+        const task = run('takeFromChest', { items: { coal: 64 } });
+        while (!body.open) await body.nextState();
+        fn(body.boxes[NEAR]);
+        const result = await task;
+        assert.equal(result.success, false);
+        assert.doesNotMatch(result.message, /full|server/);
+        return result.message;
+    });
+    await withChest(box => { box[0] = { count: 0 }; });
+    await withChest(box => { box[0] = { name: 'coal', count: 63 }; });
+    // and it goes on to the next chest
+    const chests = { [NEAR]: [{ slot: 0, name: 'coal', count: 9 }], '2,64,0': [{ slot: 0, name: 'coal', count: 9 }] };
+    await withBody({ pace: 4, chests, blocks: { [NEAR]: 'chest', '2,64,0': 'chest' } }, async (body, run) => {
+        const task = run('takeFromChest', { items: { coal: 9 } });
+        while (!body.open) await body.nextState();
+        body.open.box[0] = { count: 0 };
+        const result = await task;
+        assert.ok(result.success, result.message);
+    });
+});
+
+test('when the chest closes or the owner stops, it is still told what was moved', async () => {
+    const chests = { [NEAR]: [{ slot: 0, name: 'bread', count: 5 }], '2,64,0': [{ slot: 0, name: 'bread', count: 4 }] };
+    const blocks = { [NEAR]: 'chest', '2,64,0': 'chest' };
+    const endings = { closed: [body => body._leave(), 'failed'], stopped: [body => body.owner('key'), 'interrupted'] };
+    for (const [end, status] of Object.values(endings)) {
+        await withBody({ chests, blocks }, async (body, run) => {
+            const task = run('takeFromChest', { items: { bread: 9 } });
+            while (count(body, 'bread') < 9) await body.nextState();
+            for (let i = 0; i < 5; i++) await body.nextState();
+            end(body);
+            const result = await task;
+            assert.equal(result.status, status);
+            assert.match(result.message, /You took 9 bread, as far as you saw/);
+        });
+        await withBody({ chests: { [NEAR]: [] }, blocks: { [NEAR]: 'chest' }, items: [{ slot: 0, name: 'coal', count: 12 }] }, async (body, run) => {
+            const task = run('putInChest', { items: { coal: 12 } });
+            while (count(body, 'coal')) await body.nextState();
+            for (let i = 0; i < 5; i++) await body.nextState();
+            end(body);
+            const result = await task;
+            assert.equal(result.status, status);
+            assert.match(result.message, /You put 12 coal in the chest, as far as you saw/);
+        });
+        // on the way to the second chest
+        await withBody({ chests, blocks }, async (body, run) => {
+            const task = run('takeFromChest', { items: { bread: 9 } });
+            while (!body.closed) await body.nextState();
+            if (status === 'failed') body.refusal = 'No screens now.';
+            else end(body);
+            const result = await task;
+            assert.equal(result.status, status);
+            assert.match(result.message, /You took [54] bread\./);
+        });
+    }
+});
+
+test('when the mod says that it cannot open a chest, that is told and nothing is clicked', async () => {
+    await withBody({ refusal: 'Use Item/Place Block is set to Toggle.', chests: { [NEAR]: [] }, blocks: { [NEAR]: 'chest' } }, async (body, run) => {
+        for (const [name, params] of [['viewChest', {}], ['takeFromChest', { items: { bread: 1 } }]]) {
+            const result = await run(name, params);
+            assert.equal(result.message, 'Use Item/Place Block is set to Toggle.');
+            assert.equal(result.status, 'failed');
+        }
+        assert.equal(body.uses, 0);
+    });
+});
+
+test('what is picked up while the chest is open does not count as taken back either', async () => {
+    for (let after = 0; after < 30; after += 3) {
+        await withBody({ chests: { [NEAR]: [] }, blocks: { [NEAR]: 'chest' }, items: [{ slot: 0, name: 'coal', count: 12 }] }, async (body, run) => {
+            const task = run('putInChest', { items: { coal: 12 } });
+            while (!body.boxes[NEAR].some(stack => stack.count)) await body.nextState();
+            for (let i = 0; i < after; i++) await body.nextState();
+            body.give('coal', 10);
+            const result = await task;
+            assert.ok(result.success, `${after}: ${result.message}`);
+            assert.match(result.message, /put 12 coal/);
+        });
+    }
 });
 
 test('what is picked up meanwhile does not count as taken back', async () => {

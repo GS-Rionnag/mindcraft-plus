@@ -106,11 +106,18 @@ async function reach(ctx, place) {
  * clicks again every 4 ticks, and a second screen would take the place of the first on a server that is slower than that.
  * So the mod lets go of it after the first click, and this does too, in case the click never came.
  *
- * It does not look whether the task was interrupted: the screen may open all the same, and someone has to close it.
+ * It does not look whether the task was interrupted: the screen may open all the same, and someone has to close it. Throws
+ * when the mod says at once that it cannot use screens now, and then does not click.
  */
 async function clickOpen(ctx, block) {
     const { body } = ctx;
-    const opened = body.containerOpens().catch(() => null);
+    let refusal = null;
+    const opened = body.containerOpens().catch(error => {
+        refusal = error;
+        return null;
+    });
+    await body.screen(); // the mod answers in turn, so if it refused that is known now
+    if (refusal) throw refusal;
     await body.hold(['use'], block);
     for (let i = 0; i < CLICK; i++) await body.nextState();
     await body.hold([]);
@@ -126,9 +133,10 @@ export async function atBlock(ctx, place, types, fn) {
     const problem = await reach(ctx, place);
     if (problem) return { problem };
     // the second click comes when the mod has waited 3 seconds, longer than any server one can play on takes
+    await ctx.nextState(); // waits while the owner has chat open
     let screen = await clickOpen(ctx, place.block);
     if (!screen) {
-        ctx.check();
+        await ctx.nextState();
         screen = await clickOpen(ctx, place.block);
     }
     if (!screen) return { problem: `The ${place.name} at ${placeText(place.block)} did not open, though you clicked it twice and waited. A block on top of a chest keeps it shut, and some places are protected.` };
