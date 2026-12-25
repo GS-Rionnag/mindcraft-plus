@@ -7,6 +7,7 @@ import { lineOver, swimOver } from './ground.js';
 // only takes the moves that need care one at a time.
 
 const THINK_MS = 15; // of a state, which is 50 ms. Nearly all plans take less
+const REST_MS = 35; // and while it stands and waits for the plan, where nothing is late but the plan
 // The head moves only for a reason. Any pitch in here shows the ground ahead, so one in here is kept
 const WALKING = [5, 35];
 const UPHILL = [-15, 12]; // what is over the head further on has to be seen too
@@ -16,6 +17,7 @@ const SPARE = 0.08; // room kept from corners
 const SPRINT_FROM = 5; // blocks of straight line
 const STUCK_STATES = 25;
 const MAX_FAILURES = 12;
+const MAX_FEET_LOOKS = 5;
 const MAX_HOVER = 40; // states in the air at one height
 const MAX_FALL = 600; // states in the air at all, which slow falling can make long
 const MAX_SEARCH = 150; // blocks walked, on top of twice the way there, without getting nearer than before
@@ -50,6 +52,7 @@ class Traveller {
         this.ignore = []; // points where looking taught nothing
         this.blocked = new Map(); // blocks a move to failed, and how often
         this.failures = 0;
+        this.feet_looks = 0;
         this.held = '';
         this.aimed = null;
         this.moves = [];
@@ -193,9 +196,13 @@ class Traveller {
         if (this.walked > MAX_SEARCH + 2 * this.whole && this._settled())
             return `you searched for a way for ${Math.round(this.walked)} blocks and found none. The nearest you got was ${this.nearest.toFixed(0)} blocks from it`;
         this.states_since_plan++;
-        if (this.replan && !this.thinking && this._settled()) this._think(goal);
+        if (this.replan && !this.thinking && this._settled()) {
+            this._feel();
+            if (this.unsure && this.feet_looks < MAX_FEET_LOOKS) return this._lookAtFeet();
+            this._think(goal);
+        }
         if (this.thinking && this._settled()) {
-            const plan = this.thinking.planning.advance({ ms: THINK_MS });
+            const plan = this.thinking.planning.advance({ ms: this.speed < 0.02 && !this.thinking.walk_on ? REST_MS : THINK_MS });
             if (plan) {
                 const end = this._follow(plan);
                 if (end !== undefined) return end;
@@ -236,10 +243,21 @@ class Traveller {
         return this.phase === null && this.standing && (!move || ON_FOOT.has(move.type));
     }
 
-    /** Where the way begins. On the narrow top of a ladder that is on the ladder. */
+    /** Where the way begins. On the narrow top of a ladder that is on the ladder, and on the lower half of stairs on top of them. */
     _foothold() {
         const { state } = this;
         const [x, y, z] = blockOf(state);
+        const holds = (block) => block && Math.abs(y + block.top - state.y) < 0.06;
+        if (state.on_ground && state.y - y > 0.05 && !holds(this.world.get(x, y, z))) {
+            // the middle can be past the side of the stairs that hold it
+            const under = [[0, 0], [-0.3, -0.3], [-0.3, 0.3], [0.3, -0.3], [0.3, 0.3]].map(([dx, dz]) => [Math.floor(state.x + dx), Math.floor(state.z + dz)]);
+            const near = under.sort((p, q) => Math.hypot(p[0] + 0.5 - state.x, p[1] + 0.5 - state.z) - Math.hypot(q[0] + 0.5 - state.x, q[1] + 0.5 - state.z));
+            const others = near.some(([sx, sz]) => holds(this.world.get(sx, y, sz)));
+            for (const [sx, sz] of others ? near.slice(0, 1) : near) {
+                const stairs = this.world.get(sx, y, sz);
+                if (stairs?.name.endsWith('_stairs') && y + stairs.top > state.y + 0.05) return { x: clamp(state.x, sx + 0.01, sx + 0.99), y: y + stairs.top, z: clamp(state.z, sz + 0.01, sz + 0.99) };
+            }
+        }
         const onto = [-0.3, 0.3].some(dx => [-0.3, 0.3].some(dz => {
             const block = this.world.get(Math.floor(state.x + dx), y - 1, Math.floor(state.z + dz));
             return block?.top >= 0.9 && !block.climbable;
@@ -262,16 +280,43 @@ class Traveller {
         // something was there when it last looked, and the body is there now
         const [x, , z] = blockOf(state);
         const full = (block) => block?.bottom === 0 && block.top >= 1 && !block.climbable && block.open === undefined;
-        for (const y of [feet, feet + 1]) if (full(this.memory.get(x, y, z))) this.own.set(`${x},${y},${z}`, { x, y, z, name: 'air' });
-        if (!state.on_ground || state.y - feet > 0.05) return;
-        const under = columns.map(([cx, cz]) => this.memory.get(cx, feet - 1, cz));
-        if (under.some(block => block?.top >= 1)) return;
-        // none of the blocks it knows can be what it stands on: it is one it does not, or one that changed out of view
-        const wrong = under.every(block => block);
-        // under its middle only: beside that may be a hole it has not looked into
-        const ground = { name: 'ground', bottom: 0, top: 1 };
-        if (wrong) this.own.set(`${x},${feet - 1},${z}`, { x, y: feet - 1, z, ...ground });
-        else put(x, feet - 1, z, ground);
+        // but part of the way up in a block it is on the lower half of stairs, which are as high as a full one
+        for (const y of state.y - feet > 0.05 && this.memory.get(x, feet, z)?.name.endsWith('_stairs') ? [feet + 1] : [feet, feet + 1]) if (full(this.memory.get(x, y, z))) this.own.set(`${x},${y},${z}`, { x, y, z, name: 'air' });
+        const ground = this._ground(columns, feet);
+        this.unsure = ground === undefined;
+        if (ground) this.own.set(`${ground.x},${ground.y},${ground.z}`, { ...ground, name: 'ground', bottom: 0 });
+    }
+
+    /** What it must be standing on, {x, y, z, top}, when none of the blocks it knows can be that. Undefined when it cannot tell. */
+    _ground(columns, feet) {
+        const { state } = this;
+        if (!state.on_ground) return null;
+        const inside = state.y - feet > 0.05; // on a slab or a path, which is in the block of its feet
+        const y = inside ? feet : feet - 1;
+        const holds = (x, z) => [feet, feet - 1].some(at => {
+            const top = this.memory.get(x, at, z)?.top;
+            // of stairs it knows only the highest point, and may be on the lower half
+            return Math.abs(at + top - state.y) < 0.06 || (inside ? at === feet && at + top > state.y && this.memory.get(x, at, z).name.endsWith('_stairs') : at < feet && top >= 1);
+        });
+        if (columns.some(([x, z]) => holds(x, z))) return null;
+        const own = blockOf(state);
+        const ground = (x, z) => ({ x, y, z, top: inside ? state.y - feet : 1 });
+        const unseen = columns.filter(([x, z], i) => !this.memory.get(x, y, z) && columns.findIndex(c => c[0] === x && c[1] === z) === i);
+        // under its middle, for beside that may be a hole it has not looked into
+        if (unseen.some(([x, z]) => x === own[0] && z === own[2])) return ground(own[0], own[2]);
+        // the middle can be past the edge of the block that holds it. Of two it cannot tell which that is
+        if (unseen.length) return unseen.length === 1 ? ground(...unseen[0]) : undefined;
+        // it knows them all: one of them changed out of view
+        return inside ? undefined : ground(own[0], own[2]);
+    }
+
+    /** Looks down at what it stands on, for when it cannot tell and so could not begin to plan. */
+    async _lookAtFeet() {
+        this.feet_looks++;
+        this.hold([]);
+        this.aim(this.state.yaw, 80);
+        for (let after = 0, i = 0; after < 3 && i < 30; i++) if ((await this.next()).aimed) after++;
+        return undefined;
     }
 
     /** Stays where it is, which takes a key in water and on a ladder. */
@@ -333,8 +378,10 @@ class Traveller {
     async _end(goal) {
         const { plan } = this;
         if (plan.status === 'found') {
+            // no moves: the planner takes it for there, from the top of the stairs on whose lower half it stands
+            const there = !this.moves.length && distance(goal, this.planned_goal) <= 0.5;
             // in the block of the goal, or as near as the planner takes for being there
-            if (same(blockOf(goal), blockOf(this.state)) || distance(this.state, goal) <= goal.radius + 0.3) {
+            if (same(blockOf(goal), blockOf(this.state)) || there || distance(this.state, goal) <= goal.radius + 0.3) {
                 this.hold([]);
                 return null;
             }

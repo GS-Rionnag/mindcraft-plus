@@ -196,7 +196,9 @@ OutsideAgents ─────┘                  src/body/skills/              
 - A stop ends a period, and only the owner's next request or `/bot resume` begins another. A turn, command, goal or timer of
   the brain belongs to the period it was begun in (`AsyncLocalStorage` in `ClientAgent`) and can do nothing after it, however
   late the model answers. New ways for the brain to act need no code of their own for stops, as long as they begin in
-  `_turn` and act through commands. `tests/unit/owner_stops.test.js` plays stops and everything else in random orders.
+  `_turn` and act through commands. A goal that is stopped or ended gives up its `SelfPrompter`, and the next one gets a new
+  one, so that it does not wait for the model to answer for the old. `/bot resume` brings a stopped goal back, unless
+  `!endGoal` or a new goal came since. `tests/unit/owner_stops.test.js` plays stops and everything else in random orders.
 - Control goes back to the owner when a turn ends with no goal set.
 - When no model can be made from the profile (`"model": "none"`, no API key), `ClientAgent` puts the mock model in its place,
   never asks it anything, and answers `/bot` with the reason. When a model fails while in use, a provider may leave a text
