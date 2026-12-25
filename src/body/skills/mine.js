@@ -1,6 +1,6 @@
 import { distance, flatDistance, settle } from './look.js';
 import { travelTo } from './walk.js';
-import { HOTBAR, aim, itemCounts, middleOf, sameBlock, selectSlot } from './hands.js';
+import { HOTBAR, aim, itemCounts, middleOf, sameBlock, selectSlot, wholeOf } from './hands.js';
 import { isLeaves, isLog, meant } from './names.js';
 
 const REACH = 4.2; // the game allows 4.5 from the eye to the side of a block
@@ -83,7 +83,7 @@ async function dig(ctx, at, name, cleared = 0) {
     let part = await body.partOf(at);
     ctx.check();
     if (part.x === undefined && !part.behind) { // out of view, or hidden
-        state = await aim(ctx, middleOf(at));
+        state = await aim(ctx, wholeOf(at));
         part = await body.partOf(at);
         ctx.check();
     }
@@ -256,7 +256,7 @@ class Collecting {
         state = await ctx.nextState();
         this.recallNear(state);
         if (this.choices(state).some(({ cost }) => cost < 100)) return;
-        await aim(ctx, middleOf(up));
+        await aim(ctx, wholeOf(up));
         for (let i = 0; i < 4; i++) await ctx.nextState(); // what is seen arrives every tick or so
         this.recallNear(await ctx.nextState());
     }
