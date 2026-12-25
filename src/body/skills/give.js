@@ -102,6 +102,7 @@ class Giver extends Companion {
                 await this.stepAside(state);
                 continue;
             }
+            if (!track.in_view && this._isBlocked()) return false; // only their name tag shows, and there is no way to them
             if ((distance(state, track.ground) > NEAR + 1 || !track.in_view) && !this._isBlocked()) {
                 still = 0;
                 const { reason } = await this.walk(() => ({ ...track.ground, radius: track.in_view ? NEAR : Math.max(1, track.at.room ?? 0) }),

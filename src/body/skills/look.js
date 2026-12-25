@@ -197,7 +197,7 @@ export function tagText(tag, state) {
 }
 
 /** The name tags on the screen now or a moment ago, in words, but for those that only repeat the name of a player in view. Empty when there are none. */
-export function tagsText({ tags }, state, range = Infinity) {
+export function tagsText({ tags = [] }, state, range = Infinity) {
     const list = tags.filter(tag => Date.now() - tag.seen_at < STILL_KNOWN && tag.text && !(tag.seen && tag.text === tag.player) && distance(tag, state) <= range)
         .sort((a, b) => distance(a, state) - distance(b, state)).slice(0, 20);
     if (!list.length) return '';
