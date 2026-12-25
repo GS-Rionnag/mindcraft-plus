@@ -24,6 +24,7 @@ const ORIGIN = 'https://github.com/GS-Rionnag/mindcraft-plus.git';
 const OWN_CORES = 2;
 const GAME_CORES = 6; // only test games get these, or they would wait behind long simulations. They get others too when nothing waits for those
 const SHARED = 2; // commands to a core, where no game is
+const SHARED_WHEN_IDLE = 4; // while less than half of the machine is busy: most ask for more than they use
 const FIRST_SLOT = 1000; // of the test games
 const LEAVE_MEMORY_GB = 12;
 const STOP_MEMORY_GB = 9; // the youngest run ends when others have used up what was left
@@ -118,13 +119,14 @@ async function takePlace(spec) {
             const others = places().filter(place => place.id !== me.id);
             const before = others.filter(place => !place.cores && !!place.game === me.game && goesFirst(place, me));
             if (before.length) return `${before.length} before this one`;
+            const shared = os.loadavg()[0] < all.flat().length / 2 ? SHARED_WHEN_IDLE : SHARED;
             // the first cores are for games. They get others too while nothing else waits for those
             const wanted = others.some(place => !place.cores && !place.game);
             const mine = all.map((_, i) => i).filter(i => me.game ? i < Math.max(GAME_CORES, me.wants) || !wanted : i >= GAME_CORES);
             // a game has its cores for itself, or its ticks get longer. Other commands ask for more than they use most of the time,
-            // so each core, which has two threads, goes to two of them
-            const taken = (i) => others.reduce((sum, place) => sum + (place.cores?.includes(i) ? place.game ? SHARED : 1 : 0), 0);
-            const free = mine.map(i => ({ i, taken: taken(i) })).filter(core => core.taken < (me.game ? 1 : SHARED)).sort((a, b) => a.taken - b.taken || a.i - b.i);
+            // so several get the same core
+            const taken = (i) => others.reduce((sum, place) => sum + (place.cores?.includes(i) ? place.game ? Infinity : 1 : 0), 0);
+            const free = mine.map(i => ({ i, taken: taken(i) })).filter(core => core.taken < (me.game ? 1 : shared)).sort((a, b) => a.taken - b.taken || a.i - b.i);
             const wants = Math.min(me.wants, mine.length);
             if (free.length < wants) return `${free.length} of ${mine.length} cores are free, it wants ${wants}`;
             // those that have just begun do not use all of theirs yet

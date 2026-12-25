@@ -104,13 +104,29 @@ function extra(root) {
 const there = fileURLToPath(new URL('there.mjs', import.meta.url));
 const script = `${HOME}/bin/there-${createHash('sha256').update(readFileSync(there)).digest('hex').slice(0, 12)}.mjs`;
 
+const sleep = (ms) => new Promise(resolve => { setTimeout(resolve, ms); });
+
+/** The other side refuses connections when many come at the same moment. Tries again as long as that is all that went wrong. */
+async function patiently(connect) {
+    for (let tries = 1; ; tries++) {
+        const result = await connect();
+        if (!result.refused || tries === 6) return result;
+        await sleep(1000 * tries * (0.5 + Math.random()));
+    }
+}
+
 /** Makes sure that there.mjs and the repository are there. */
-function prepare() {
-    const command = `test -d ${HOME}/repo.git && touch ${script} 2>/dev/null && test -s ${script}`;
-    if (!spawnSync('ssh', [...SSH, options.host, command], { stdio: 'ignore' }).status) return;
-    const put = spawnSync('ssh', [...SSH, options.host, `mkdir -p ${HOME}/bin && cat > ${script}.$$ && mv ${script}.$$ ${script}`], { input: readFileSync(there), stdio: ['pipe', 'ignore', 'inherit'] });
-    if (put.status) throw new Error(`${options.host} cannot be reached with ssh`);
-    if (spawnSync('ssh', [...SSH, options.host, `node ${script} prepare`], { input: '{}\n', stdio: ['pipe', 'inherit', 'inherit'] }).status) throw new Error('the repository could not be copied there');
+async function prepare() {
+    const ssh = (command, more) => patiently(() => {
+        const { status, stderr } = spawnSync('ssh', [...SSH, options.host, command], { encoding: 'utf8', ...more });
+        return { status, stderr, refused: status === 255 };
+    });
+    const known = await ssh(`test -d ${HOME}/repo.git && touch ${script} 2>/dev/null && test -s ${script}`);
+    if (!known.status) return;
+    const put = await ssh(`mkdir -p ${HOME}/bin && cat > ${script}.$$ && mv ${script}.$$ ${script}`, { input: readFileSync(there) });
+    if (put.status) throw new Error(`${options.host} cannot be reached with ssh: ${put.stderr}`);
+    const made = await ssh(`node ${script} prepare`, { input: '{}\n' });
+    if (made.status) throw new Error(`the repository could not be copied there: ${made.stderr}`);
 }
 
 function takeBack(id, root) {
@@ -147,23 +163,52 @@ env.TEST_RUN_BY ??= process.env.ORCA_AGENT_SESSION_ID ?? '';
 env.TEST_RUN_FOR ??= path.basename(root);
 
 const id = `${Date.now()}-${randomBytes(3).toString('hex')}`;
-prepare();
-const pushed = spawnSync('git', ['push', '--quiet', '--no-verify', `${options.host}:${HOME}/repo.git`, `${commit}:refs/runs/${id}`],
-    { cwd: root, encoding: 'utf8', env: { ...process.env, GIT_SSH_COMMAND: `ssh ${SSH.join(' ')}` } });
-if (pushed.status) {
-    console.error(`remote: the code could not be sent: ${pushed.stderr}`);
-    process.exit(70);
+const speech = { cores: options.cores, memory: options.memory, minutes: options.minutes, games: options.games, last: options.last };
+let stop = () => process.exit(130);
+
+/** Runs it there. refused is whether there was no connection at all, so that nothing has begun. */
+function run() {
+    return new Promise(resolve => {
+        const child = spawn('ssh', [...SSH, options.host, `node ${script} run`], { stdio: ['pipe', 'pipe', 'pipe'] });
+        let heard = false;
+        let complaint = '';
+        for (const [from, to] of [[child.stdout, process.stdout], [child.stderr, process.stderr]]) {
+            from.on('data', data => {
+                if (!heard && from === child.stderr && /^(ssh|kex_|Connection|client_loop|banner)/i.test(String(data))) complaint += data;
+                else {
+                    heard = true;
+                    to.write(data);
+                }
+            });
+        }
+        child.stdin.on('error', () => {});
+        child.stdin.write(JSON.stringify({ id, commit, folder, command, env, files, who: env.TEST_RUN_FOR, ...speech }) + '\n');
+        const alive = setInterval(() => child.stdin.write('\n'), 5000);
+        stop = () => child.stdin.end(); // it ends the run there, and then ends itself
+        child.on('close', code => {
+            clearInterval(alive);
+            resolve({ code, complaint, refused: code === 255 && !heard });
+        });
+    });
 }
-const child = spawn('ssh', [...SSH, options.host, `node ${script} run`], { stdio: ['pipe', 'inherit', 'inherit'] });
-child.stdin.on('error', () => {});
-const { cores, memory, minutes } = options;
-child.stdin.write(JSON.stringify({ id, commit, folder, command, games: options.games, last: options.last, cores, memory, minutes, env, files, who: env.TEST_RUN_FOR }) + '\n');
-const alive = setInterval(() => child.stdin.write('\n'), 5000);
-for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => child.stdin.end()); // it ends the run there, and then ends itself
-child.on('exit', async code => {
-    clearInterval(alive);
-    if (code === 255) console.error('remote: the connection was lost. What still ran there ends by itself.');
+
+async function main() {
+    await prepare();
+    const pushed = await patiently(() => {
+        const { status, stderr } = spawnSync('git', ['push', '--quiet', '--no-verify', `${options.host}:${HOME}/repo.git`, `${commit}:refs/runs/${id}`],
+            { cwd: root, encoding: 'utf8', env: { ...process.env, GIT_SSH_COMMAND: `ssh ${SSH.join(' ')}` } });
+        return { status, stderr, refused: status !== 0 };
+    });
+    if (pushed.status) throw new Error(`the code could not be sent: ${pushed.stderr}`);
+    const { code, complaint } = await patiently(run);
+    if (code === 255) console.error(`remote: the connection was lost. What still ran there ends by itself. ${complaint}`);
     const bytes = options.back && code !== 255 ? await takeBack(id, root) : 0;
     if (bytes) console.error(`remote: brought back ${(bytes / 2 ** 20).toFixed(1)} MB`);
-    process.exit(code ?? 1);
+    process.exitCode = code ?? 1;
+}
+
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => stop());
+main().then(() => process.stdout.write('', () => process.exit()), error => {
+    console.error(`remote: ${error.message}`);
+    process.exit(70);
 });
