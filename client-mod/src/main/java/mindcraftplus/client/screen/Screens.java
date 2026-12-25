@@ -15,6 +15,7 @@ import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.AbstractCraftingMenu;
+import net.minecraft.world.inventory.MerchantMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 
@@ -36,7 +37,19 @@ public final class Screens {
     private static final int MAX_MOVES = 5;
     private static final int PLAYER_SLOTS = 36;
 
-    private enum Phase { MOVE, SETTLE, DOWN, BETWEEN, DONE }
+    // the list of a trader: its rows, and the bar beside it that moves it when there are more
+    private static final int ROWS = 7;
+    private static final int ROW_LEFT = 5;
+    private static final int ROW_WIDTH = 88;
+    private static final int ROW_HEIGHT = 20;
+    private static final int LIST_TOP = 18;
+    private static final int BAR_LEFT = 94;
+    private static final int BAR_WIDTH = 6;
+    private static final double KNOB = 27;
+    private static final double BAR_WAY = 139 - KNOB; // that the knob can go
+    private static final int NO_SLOT = -2000; // and below it, for what is clicked last
+
+    private enum Phase { MOVE, SETTLE, DOWN, BETWEEN, DRAG, DONE }
 
     private record Point(double x, double y) {}
 
@@ -45,6 +58,7 @@ public final class Screens {
         final int index;
         final int button;
         final boolean shift;
+        final int offer; // the row of a trader's list to click, or -1 for a slot
         int left; // clicks to make
         Phase phase = Phase.MOVE;
         boolean uncovered; // the recipe book was in front of the slots, and is closed
@@ -55,8 +69,9 @@ public final class Screens {
         long until;
         int moves;
 
-        Click(int id, int index, int button, boolean shift, int times) {
+        Click(int id, int index, int button, boolean shift, int times, int offer) {
             this.id = id;
+            this.offer = offer;
             this.index = index;
             this.button = button;
             this.shift = shift;
@@ -73,6 +88,7 @@ public final class Screens {
     private int ticks_left;
     private Click click;
     private boolean down;
+    private int scrolled; // rows of a trader's list above the first that shows
     private int last_index;
     private int last_button;
     private long last_press;
@@ -99,6 +115,7 @@ public final class Screens {
             if (now != before && now instanceof AbstractContainerScreen<?> screen && now instanceof InventoryScreen == opening_inventory) {
                 own = screen;
                 last_press = 0;
+                scrolled = 0;
                 answerOpening(read());
                 opened = true;
             } else if (--ticks_left <= 0) {
@@ -157,7 +174,16 @@ public final class Screens {
             case "right" -> RIGHT;
             default -> throw new IllegalArgumentException("no button " + button);
         };
-        click = new Click(id, index, which, shift, times);
+        click = new Click(id, index, which, shift, times, -1);
+        return null;
+    }
+
+    /** Clicks a row of a trader's list, which has the game put the price into its slots. Moves the bar first if need be. */
+    public JsonObject clickOffer(Minecraft minecraft, int id, int offer) {
+        if (!owns(minecraft)) return error("No screen of yours is open.");
+        if (click != null) return error("The last click is not finished.");
+        if (!(own.getMenu() instanceof MerchantMenu trader) || offer < 0 || offer >= trader.getOffers().size()) return error("There is no offer " + offer + ".");
+        click = new Click(id, NO_SLOT - offer, LEFT, false, 1, offer);
         return null;
     }
 
@@ -227,7 +253,11 @@ public final class Screens {
                     // the window changed size, or something else moved the cursor
                     click.path = null;
                     click.phase = Phase.MOVE;
-                    if (++click.moves > MAX_MOVES) endClick("The cursor does not get to slot " + click.index + ".");
+                    if (++click.moves > MAX_MOVES) endClick("The cursor does not get to " + (click.offer >= 0 ? "offer " + click.offer : "slot " + click.index) + ".");
+                } else if (toScroll()) {
+                    button(LEFT, true, false);
+                    click.path = null;
+                    click.phase = Phase.DRAG;
                 } else if (click.button != last_button || click.index != last_index || click.button == RIGHT || now - last_press > DOUBLE_CLICK) {
                     if (click.shift) InputOut.leftShift(true);
                     button(click.button, true, click.shift);
@@ -249,6 +279,7 @@ public final class Screens {
                     click.phase = Phase.DONE;
                 }
             }
+            case DRAG -> drag(minecraft, now);
             case BETWEEN -> {
                 if (now >= click.until) click.phase = Phase.SETTLE;
             }
@@ -284,6 +315,7 @@ public final class Screens {
         if (click.path == null) {
             click.offX = Math.clamp(random.nextGaussian() * 2.2, -5, 5);
             click.offY = Math.clamp(random.nextGaussian() * 2.2, -5, 5);
+            if (toScroll()) click.offX /= 4; // the bar is narrow
             double x = minecraft.mouseHandler.xpos();
             double y = minecraft.mouseHandler.ypos();
             click.path = new CursorPath(x, y, Math.hypot(x / perX - target.x, y / perY - target.y), random);
@@ -295,6 +327,61 @@ public final class Screens {
         if (time >= click.path.seconds()) click.phase = Phase.SETTLE; // from the next frame, when the screen has seen the cursor
     }
 
+    // ---- the list of a trader ----
+
+    private int offers() {
+        return own.getMenu() instanceof MerchantMenu trader ? trader.getOffers().size() : 0;
+    }
+
+    /** Whether the row to click is out of sight, so that the bar has to be moved first. */
+    private boolean toScroll() {
+        return click.offer >= 0 && offers() > ROWS && (click.offer < scrolled || click.offer >= scrolled + ROWS);
+    }
+
+    /** How far down the middle of the bar's knob is when so many rows are above the list, from the corner of the window. */
+    private double knob(int rows) {
+        return LIST_TOP + KNOB / 2 + BAR_WAY * rows / (offers() - ROWS);
+    }
+
+    /** Pulls the bar, with the button down, to where the row shows. */
+    private void drag(Minecraft minecraft, long now) {
+        Window window = minecraft.getWindow();
+        Point corner = corner(minecraft);
+        if (corner == null || window.getScreenWidth() == 0) {
+            button(LEFT, false, false);
+            endClick("The slots are covered by something.");
+            return;
+        }
+        int rows = Math.clamp(click.offer - ROWS / 2, 0, offers() - ROWS);
+        double perX = (double) window.getScreenWidth() / window.getGuiScaledWidth();
+        double perY = (double) window.getScreenHeight() / window.getGuiScaledHeight();
+        double x = (corner.x + BAR_LEFT + BAR_WIDTH / 2.0) * perX;
+        double y = (corner.y + knob(rows)) * perY;
+        if (click.path == null) {
+            click.path = new CursorPath(minecraft.mouseHandler.xpos(), minecraft.mouseHandler.ypos(), Math.abs(minecraft.mouseHandler.ypos() - y) / perY, random);
+            click.began = now;
+        }
+        double time = (now - click.began) / 1e9;
+        double[] at = click.path.at(time, x, y);
+        InputOut.cursorTo(at[0], at[1]);
+        if (time < click.path.seconds() + 0.05) return; // the screen takes the last move in with the next frame
+        button(LEFT, false, false);
+        scrolled = rows;
+        click.path = null;
+        click.phase = Phase.MOVE;
+    }
+
+    /** Whether the cursor is on the row, or on the knob of the bar while the row is out of sight. */
+    private boolean onOffer(Minecraft minecraft) {
+        Point corner = corner(minecraft);
+        if (corner == null) return false;
+        double x = minecraft.mouseHandler.getScaledXPos(minecraft.getWindow()) - corner.x;
+        double y = minecraft.mouseHandler.getScaledYPos(minecraft.getWindow()) - corner.y;
+        if (toScroll()) return x >= BAR_LEFT && x < BAR_LEFT + BAR_WIDTH && Math.abs(y - knob(scrolled)) < KNOB / 2;
+        double top = LIST_TOP + ROW_HEIGHT * (click.offer - scrolled);
+        return x >= ROW_LEFT && x < ROW_LEFT + ROW_WIDTH && y >= top && y < top + ROW_HEIGHT;
+    }
+
     private void button(int button, boolean press, boolean shift) {
         down = press;
         InputOut.button(button, press, shift);
@@ -302,6 +389,7 @@ public final class Screens {
 
     /** Whether the cursor is over what is to be clicked. */
     private boolean onTarget(Minecraft minecraft) {
+        if (click.offer >= 0) return onOffer(minecraft);
         Slot slot = under(minecraft);
         return click.index == OUTSIDE ? slot == null && corner(minecraft) != null : slot != null && slot.index == click.index;
     }
@@ -315,6 +403,10 @@ public final class Screens {
     private Point target(Minecraft minecraft) {
         Point corner = corner(minecraft);
         if (corner == null) return null;
+        if (click.offer >= 0) {
+            return toScroll() ? new Point(corner.x + BAR_LEFT + BAR_WIDTH / 2.0, corner.y + knob(scrolled))
+                : new Point(corner.x + ROW_LEFT + ROW_WIDTH / 2.0, corner.y + LIST_TOP + ROW_HEIGHT * (click.offer - scrolled + 0.5));
+        }
         if (click.index != OUTSIDE) {
             Slot slot = own.getMenu().slots.get(click.index);
             return new Point(corner.x + slot.x + 8, corner.y + slot.y + 8);
@@ -352,7 +444,7 @@ public final class Screens {
     }
 
     /**
-     * When a screen closes, the server puts what is on the cursor and in the crafting grid into the inventory, and drops
+     * When a screen closes, the server puts what is on the cursor, in the crafting grid and in the slots for the price of a trade into the inventory, and drops
      * what finds no room. That is seen to first, all within one tick. False when nothing has room: then it stays open.
      */
     private boolean shut(Minecraft minecraft) {
@@ -370,9 +462,10 @@ public final class Screens {
     private static boolean returns(Minecraft minecraft, AbstractContainerMenu menu) {
         List<ItemStack> back = new ArrayList<>();
         if (!menu.getCarried().isEmpty()) back.add(menu.getCarried());
-        if (menu instanceof AbstractCraftingMenu) {
+        if (givesBack(menu)) {
+            int result = menu instanceof MerchantMenu ? 2 : 0;
             for (Slot slot : menu.slots) {
-                if (slot.index != 0 && !(slot.container instanceof Inventory) && slot.hasItem()) back.add(slot.getItem());
+                if (slot.index != result && !(slot.container instanceof Inventory) && slot.hasItem()) back.add(slot.getItem());
             }
         }
         Inventory inventory = minecraft.player.getInventory();
@@ -402,6 +495,10 @@ public final class Screens {
         return true;
     }
 
+    private static boolean givesBack(AbstractContainerMenu menu) {
+        return menu instanceof AbstractCraftingMenu || menu instanceof MerchantMenu;
+    }
+
     /** Clicks what is on the cursor into a slot that takes some of it. False when it is empty or there is no such slot. */
     private boolean putDown(Minecraft minecraft, AbstractContainerMenu menu) {
         ItemStack carried = menu.getCarried();
@@ -410,7 +507,7 @@ public final class Screens {
         if (carried.isEmpty() || corner == null || window.getScreenWidth() == 0) return false;
         Slot best = null;
         for (Slot slot : menu.slots) {
-            if (!slot.isActive() || !slot.mayPlace(carried) || menu instanceof AbstractCraftingMenu && !(slot.container instanceof Inventory)) continue;
+            if (!slot.isActive() || !slot.mayPlace(carried) || givesBack(menu) && !(slot.container instanceof Inventory)) continue;
             int room = slot.getMaxStackSize(carried) - slot.getItem().getCount();
             if (room <= 0 || slot.hasItem() && !ItemStack.isSameItemSameComponents(slot.getItem(), carried)) continue;
             // one that takes all of it, and not the one clicked last, which could count as a double click

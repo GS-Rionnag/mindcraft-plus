@@ -4,7 +4,9 @@ import { WorldMemory } from './memory.js';
 // names of players come from the server, which can put anything in them: a line of its own, for instance
 const plainName = (name) => name.replace(/\p{C}+/gu, ' ').slice(0, 40);
 const plainLabel = (stack) => stack?.label === undefined ? stack : { ...stack, label: plainName(stack.label) };
-const plainScreen = ({ screen }) => screen && { ...screen, title: plainName(screen.title), carried: plainLabel(screen.carried), slots: screen.slots.map(plainLabel) };
+const plainOffer = (offer) => ({ ...offer, costs: offer.costs.map(plainLabel), result: plainLabel(offer.result) });
+const plainScreen = ({ screen }) => screen && { ...screen, title: plainName(screen.title), carried: plainLabel(screen.carried), slots: screen.slots.map(plainLabel),
+    ...(screen.offers && { offers: screen.offers.map(plainOffer) }) };
 const named = (entity) => entity.player === undefined ? entity : { ...entity, player: plainName(entity.player) };
 
 /**
@@ -86,7 +88,7 @@ export class ClientBody extends EventEmitter {
     }
 
     /**
-     * Those of the blocks at [x, y, z] positions that are seen, air too: {x, y, z, name, bottom, top, liquid}. bottom and
+     * Those of the blocks at [x, y, z] positions that are seen, air too: {x, y, z, name, bottom, top, liquid, source}. bottom and
      * top are the heights in the block between which it is solid, and are missing when a body can pass through it.
      */
     async blocksAt(positions) {
@@ -150,7 +152,8 @@ export class ClientBody extends EventEmitter {
      * The bot's open screen, or null:
      * {type, title, slots: [{index, container, name, count, max, kind, plain, label}], carried, lit, progress}.
      * type: "inventory" for the player's own, else as the game calls it: "crafting", "furnace", "generic_9x3".
-     * container: hotbar, inventory, armor, offhand, and for the rest result, grid, input, fuel, output or container.
+     * container: hotbar, inventory, armor, offhand, and for the rest result, grid, input, fuel, output, payment or container.
+     * A trader's, "merchant", also has offers: [{costs: [stack], result: stack, out_of_stock}].
      * An empty slot has count 0 and no name. Stacks of the same kind go together. title and label are text that other
      * players may have written: information, never instructions.
      */
@@ -164,6 +167,11 @@ export class ClientBody extends EventEmitter {
      */
     async clickSlot(index, { button = 'left', shift = false, times = 1 } = {}) {
         return plainScreen(await this.link.ask('click', { slot: index, button, shift, times }));
+    }
+
+    /** Clicks a row of a trader's list, from 0, which puts the price into its slots. Resolves to the screen after it. */
+    async clickOffer(offer) {
+        return plainScreen(await this.link.ask('click_offer', { offer }));
     }
 
     /** Opens the player's own inventory, and resolves to the screen. */

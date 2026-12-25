@@ -5,7 +5,9 @@ import { discard, equip, putInChest, takeFromChest, viewChest } from './items.js
 import { lookAt } from './look.js';
 import { collectBlocks } from './mine.js';
 import { moveAway, stay } from './place.js';
+import { showVillagerTrades, tradeWithVillager } from './trade.js';
 import { consume, placeHere } from './use.js';
+import { useOn } from './use_on.js';
 import { goTo } from './walk.js';
 
 const TARGET = {
@@ -25,6 +27,8 @@ const TARGET = {
 
 const { player, entity_type, entity_id } = TARGET.properties;
 const FOLLOWED = { ...TARGET, description: 'Whom to follow. Give exactly one of the fields.', properties: { player, entity_type, entity_id } };
+
+const VILLAGER = { ...TARGET, description: 'The villager or wandering trader, by its id.', properties: { entity_id } };
 
 const block = (description) => ({
     type: 'object',
@@ -175,5 +179,32 @@ export const TASKS = {
             items: itemCounts('The items to give and how many of each, like {"bread": 5, "stick": 2}.'),
         },
         optional: [],
+    },
+    useOn: {
+        run: useOn,
+        description: 'Click once with the right mouse button on something, with a tool or item in hand: shears on a sheep, a bucket on water or a cow, bone meal on a crop, a hoe on dirt, ' +
+            'the bare hand on a lever or door. You go there, take the tool in hand and are told what you saw come of it. Without a target you use it on nothing. ' +
+            'To eat, use consume. It opens no screens.',
+        params: {
+            tool_name: { type: 'string', description: 'The item to use, or "hand" for none.' },
+            target: { ...TARGET, description: 'What to use it on. Leave out to use it on nothing. Give at most one of the fields.' },
+        },
+        optional: ['target'],
+    },
+    showVillagerTrades: {
+        run: showVillagerTrades,
+        description: 'Go to a villager and see what it offers, with the price of each trade and its number.',
+        params: { villager: VILLAGER },
+        optional: [],
+    },
+    tradeWithVillager: {
+        run: tradeWithVillager,
+        description: 'Trade with a villager, as often as asked if you have enough. See the trades first with showVillagerTrades.',
+        params: {
+            villager: VILLAGER,
+            index: { type: 'integer', minimum: 1, description: 'The number of the trade, from 1, as showVillagerTrades gives it.' },
+            num: { type: 'integer', minimum: 1, maximum: 64, description: 'How many times. Once if not given.' },
+        },
+        optional: ['num'],
     },
 };

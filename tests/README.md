@@ -41,6 +41,7 @@ server has must add up. `client/hands.js` does the same kind of thing for diggin
 
 `client/topics/players.js` has a second player in the world, played by mineflayer (`client/lib/friend.js`). The world is opened for it
 on loopback alone. `PLAYERS_TIMES=5 PLAYERS_SCENES=walk,give npm run test:client -- players` does two of its scenes five times each.
+`client/topics/use.js` does the same for tools and trading, with `USE_TIMES` and `USE_SCENES`.
 
 To run test clients from two worktrees at once, give each another `CLIENT_TEST_SLOT` (0, 1, ...), which moves its ports.
 

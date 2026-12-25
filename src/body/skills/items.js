@@ -47,11 +47,11 @@ export async function takeInHand(ctx, name) {
     return null;
 }
 
-async function emptyHand(ctx) {
+/** Has nothing in hand. @returns {Promise<string | null>} why not. */
+export async function freeHand(ctx) {
     const { items, selected } = await ctx.body.inventory();
     ctx.check();
-    const held = items.find(item => item.slot === selected);
-    if (!held) return ctx.log('Your hand is empty already.');
+    if (!items.some(item => item.slot === selected)) return null;
     const free = Array.from({ length: HOTBAR }, (_, slot) => slot).find(slot => !items.some(item => item.slot === slot));
     if (free !== undefined) {
         await selectSlot(ctx, free);
@@ -61,15 +61,18 @@ async function emptyHand(ctx) {
             const to = from.count && work.place(['inventory'], from);
             if (to) await work.move(from.index, to.index, Math.min(from.count, roomIn(to, from)));
         }));
-        if ((await ctx.body.inventory()).items.some(item => item.slot === selected)) return ctx.fail('Your hand cannot be emptied: the inventory is full.');
+        if ((await ctx.body.inventory()).items.some(item => item.slot === selected)) return 'Your hand cannot be emptied: the inventory is full.';
     }
-    ctx.log('You hold nothing now.');
+    return null;
 }
 
 /** Task: wear armour, or take something in hand. Params: item_name. */
 export async function equip(ctx, { item_name }) {
     const name = plain(item_name);
-    if (name === 'hand') return emptyHand(ctx);
+    if (name === 'hand') {
+        const problem = await freeHand(ctx);
+        return problem ? ctx.fail(problem) : ctx.log('You hold nothing now.');
+    }
     const { items } = await ctx.body.inventory();
     ctx.check();
     if (!items.some(item => item.name === name)) return ctx.fail(`You have no ${name} to equip.`);

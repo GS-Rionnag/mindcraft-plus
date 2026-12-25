@@ -142,6 +142,16 @@ need the option Use Item/Place Block set to Hold, as it is by default.
 
 It knows where somebody is only while it sees them, and it says nothing in the server's chat.
 
+## Tools on creatures and blocks, and villagers
+
+| | |
+| --- | --- |
+| `/bot shear the sheep` | Clicks once with something in hand: shears, a bucket on water or a cow, bone meal on a crop, a hoe on dirt, the bare hand on a lever. It tells what it saw come of it |
+| `/bot what does that villager sell?` | Opens its screen and reads the list, with the prices |
+| `/bot buy 12 bread from the villager` | Trades, one trade at a time, and stops when the villager is sold out or it has not enough |
+
+It does not use on a player what can hurt them. What a screen or your inventory holds is safe when you stop it in the middle.
+
 ## Getting around
 
 It goes to things in view and to things it saw earlier, and finds a way over what it has seen: around walls, up and down
@@ -153,7 +163,7 @@ leave and come back, because it cannot tell whether that is the same world.
 
 ## What it cannot do yet
 
-Dig or build its way, use an anvil, enchanting table or villager, or fight. If you die you have to press Respawn. It does not defend itself.
+Dig or build its way, use an anvil or enchanting table, or fight. If you die you have to press Respawn. It does not defend itself.
 
 ## For developers
 

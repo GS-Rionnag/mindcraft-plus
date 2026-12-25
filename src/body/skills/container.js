@@ -103,14 +103,14 @@ async function reach(ctx, place) {
 }
 
 /**
- * Clicks the block under the crosshair once and gives the screen that opens, or null. While the button is down the game
+ * Clicks the block under the crosshair, or without one whatever is there, once and gives the screen that opens, or null. While the button is down the game
  * clicks again every 4 ticks, and a second screen would take the place of the first on a server that is slower than that.
  * So the mod lets go of it after the first click, and this does too, in case the click never came.
  *
  * It does not look whether the task was interrupted: the screen may open all the same, and someone has to close it. Throws
  * when the mod says at once that it cannot use screens now, and then does not click.
  */
-async function clickOpen(ctx, block) {
+export async function clickOpen(ctx, block) {
     const { body } = ctx;
     let refusal = null;
     const opened = body.containerOpens().catch(error => {
