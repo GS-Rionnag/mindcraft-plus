@@ -1,10 +1,14 @@
 # The page with every running test
 
 ```
-npm run wall          then open http://127.0.0.1:8600, or http://127.0.0.1:8600/film for the films
+npm run wall          then open http://127.0.0.1:8600
+
+/          films of the bot, the big run first
+/live      every running test
+/asked     what the owner asked for, and how far it is
 ```
 
-For whoever watches the client tests rather than reads their output. It shows each test that runs, who waits, what ended and why,
+For whoever watches the client tests rather than reads their output. `/live` shows each test that runs, who waits, what ended and why,
 and one test big, with the keys the bot holds, its messages, the checks so far and the last minutes to go back to. It follows the
 system's dark or light theme. It is for testing only: nothing of it is in the mod or the bot, and it cannot act in a game.
 
@@ -14,15 +18,43 @@ of the bot mindcraft+, which passes it on. The answer shows under "What you said
 They stay until someone deletes them. Orca takes mail only from one of its own terminals, so the page uses the terminal it was started
 in, or makes one named "Test wall (mail)". Close that one only if you no longer wait for an answer.
 
+## The big run
+
+The page opens on the newest run that was filmed, or on a film with notes that are not sent. Above it stands how far the run came, its time without
+thinking, and how that compares with the last run of the same scenario; below it are its chapters. Play jumps over thinking and being stuck, and
+says so on the picture. `N` stops the film, marks the last 3 seconds and goes to the text.
+
+- A run is a folder in `%LOCALAPPDATA%\mindcraft-plus-tests\recordings` (`TEST_WALL_RECORDINGS`). [client/recording](../client/recording/README.md)
+  writes it and says what is in it. `shown.json` beside the runs names the latest and the best one.
+- A note is a folder `notes/<number>` in its run. "Send" also puts there what the bot did in the marked stretch, tick by tick, and a clip.
+- What became of a note is said with `node tests/wall/note.mjs <number> <state> "<text>" [--picture <file>] [--run <id>]`. The states are
+  `understood`, `changing`, `look` (with the newer run to look at) and `kept`. Only the owner says "Good", "Not yet" and "Not what I meant", on the page.
+- "Show me what changed" plays before and now side by side, from the nearest place in the same chapter and task (`client/recording/moment.js`).
+
+These folders hold the owner's words and pictures. They never go to another computer or into the repository; there a note is only its number.
+
+## What the owner asked for
+
+The list is `~/.orca/bots/mindcraft/memory/training/wishes.json` (`TEST_WALL_WISHES`):
+`[{"id", "say": "<a plain sentence>", "about": ["dig", "walk"], "state": "being built" | "being checked" | "in main", "commit", "since": "2026-12-25"}]`.
+
+- Above a film and a big test stands what is not in that version yet, what is still being worked on, and, folded in, what is in it. A tile says
+  "Older version" when the test lacks something with the state `in main`.
+- "Not in this version" and "in it" come from `git merge-base --is-ancestor` with the wish's `commit`. A wish without one is "still being worked on",
+  because the test may be the very branch that tries it. Give it its commit as soon as a branch has it.
+- The version of a test is the commit its folder was at when it started, from the log git keeps of each folder. Changes that were not committed are
+  not seen. A run on another computer has a folder of its own for its commit. When versions are compared, `part({ commit })` says which one plays.
+- A wish concerns a test when a word of its `about` is in the test's sentences or topics, whatever its ending ("dig" and "digging"). `all` concerns every test.
+
 ## Films
 
-`/film` plays films of the bot frame by frame. Drag over the frames to mark a stretch, draw on the picture, write what a person would
+Films that are no such run are in the same list and play in the same way. Drag over the frames to mark a stretch, draw on the picture, write what a person would
 do, and keep as many notes as you like; "Send" mails the new ones together to the same Home chat. The keys are listed on the page.
 
 - `TEST_WALL_FILMS` names films and folders of them, separated by `;` (`:` on Linux). If it is not set, that is
   `%TEMP%\mindcraft-plus-tests\films`. Only MP4: its index tells when each frame shows, which a browser does not.
-- A film that shows an older version has a small file beside it, `film.json` for `film.mp4`: `{"older": true, "newer": "calm.mp4"}`. It then
-  stands at the end of the list, and says so above the picture with a link to the newer one.
+- A small file beside a film, `film.json` for `film.mp4`, says what the page cannot know: `{"commit": "7caa8e10", "about": "walk", "older": true, "newer": "calm.mp4"}`,
+  all of it optional. Without `commit` the page says "Version not known". `about` is needed when the film's name does not say what it shows. An `older` one at the end of the list, and says so above the picture with a link to the newer one.
 - Notes are in `%LOCALAPPDATA%\mindcraft-plus-tests\film-notes` (`TEST_WALL_NOTES`), by what is in the film, so that a copy or a new
   name keeps them. A note has frames counted from 0 and seconds, lines from 0 to 1 across the picture, and the pictures drawn on.
 - A key frame every second or two (`-g 20` in ffmpeg for a film with a frame a tick) keeps going backwards quick in a long film.
@@ -37,6 +69,7 @@ Nothing: the library in `tests/client/lib` tells sections, checks, tasks and rep
 | `about('...', { tool: true })` | It checks a tool, or the owner taking over, and not how the bot plays. In a topic: `export const tool = true`. The page leaves these out until "also show checks of the tools" is on, and with them unit tests and the runs of the workspaces in `TEST_WALL_TOOLS` |
 | `part({ n: 3, of: 8, name, about })` | The part that begins. Its `about` is what a tile says while it runs. `run.js`, courses, terrain and screens do it |
 | `part({ ..., attempt: { name, by, score, best } })` | One of several ways to do the same thing, and how it stands against the best |
+| `part({ ..., commit })` | The version of the bot that plays, when it is not the one the test runs in |
 | `doing('The owner presses a key')` | What happens at this moment, when a section says too little |
 | `watchRunner(runner)` | For a test with a `TaskRunner` of its own: tells its tasks and reports |
 

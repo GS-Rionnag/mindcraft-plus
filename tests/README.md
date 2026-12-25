@@ -43,8 +43,8 @@ To run test clients from two worktrees at once, give each another `CLIENT_TEST_S
 
 ## Watching the tests
 
-`npm run wall` serves a page on http://127.0.0.1:8600 with every client test that runs on this PC and on the second test machine:
-a live picture, what it is about, what the bot does, and a way to say what looks wrong. It also plays films of the bot frame by frame, for notes to stretches of them. See [wall/README.md](wall/README.md).
+`npm run wall` serves http://127.0.0.1:8600/live with every client test that runs on this PC and on the second test machine:
+a live picture, what it is about, what the bot does, and a way to say what looks wrong. http://127.0.0.1:8600 plays films of the bot frame by frame, for notes to stretches of them, and `/asked` lists what the owner asked for. See [wall/README.md](wall/README.md).
 
 ## Practice courses
 

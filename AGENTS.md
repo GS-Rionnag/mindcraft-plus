@@ -36,7 +36,7 @@ Running bots needs a Minecraft server and, for real models, API keys in `keys.js
 | `node tests/client/courses/run.js` | the same. Scores the bot on practice courses: `tests/client/courses/README.md` |
 | `npm run test:client -- real_focus` | `CLIENT_TEST_WINDOW=1` and a desktop nobody uses: it takes the computer's focus |
 | `node tests/remote/remote.mjs -- npm test` | the ssh alias `nzxt`. Runs any of these on a second machine: [tests/remote/README.md](tests/remote/README.md) |
-| `npm run wall` | nothing. Opens no window: the page with every running test, live, is http://127.0.0.1:8600, and `/film` there plays films. `tests/wall/README.md` |
+| `npm run wall` | nothing. Opens no window: http://127.0.0.1:8600 plays films of the bot, `/live` there shows every running test, and `/asked` what the owner asked for. `tests/wall/README.md` |
 | `npm run challenge` | a Paper server with RCON |
 
 There is no CI, so run lint and unit tests yourself and put the results in the PR.
@@ -61,7 +61,7 @@ Baseline on 2026-12-24 (Node 22.24.0, Windows 11), so you can tell new failures 
 - `src/utils/`: game data, bot creation, tick loop
 - `profiles/`: bot profiles; `profiles/defaults/` holds the base prompts and modes
 - `patches/`: changes to npm packages
-- `tests/`: `unit/`, `agent/` (in-world), `client/` (the mod in a real client; a topic to a file), `remote/` (runs a command on another machine), `wall/` (the page that shows running tests and films), `challenges/` (benchmarks, with their own `AGENTS.md`, which agents must not edit)
+- `tests/`: `unit/`, `agent/` (in-world), `client/` (the mod in a real client; a topic to a file), `remote/` (runs a command on another machine), `wall/` (the pages with films, running tests and what the owner asked for), `challenges/` (benchmarks, with their own `AGENTS.md`, which agents must not edit)
 - `bots/`, `sessions/`: runtime data, ignored by git except the two templates in `bots/`
 
 ## Conventions
