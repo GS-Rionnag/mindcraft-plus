@@ -1,6 +1,6 @@
 import { Planning } from '../path/plan.js';
 import { distance, flatDistance, yawTo } from './look.js';
-import { lineOver, swimOver } from './ground.js';
+import { HURTS, lineOver, swimOver } from './ground.js';
 import { AirSearch, SWIM_STATES, isDeep, swimLength, wayToLand, wayUp } from './air.js';
 
 // Gets the body along a planned way. The planner gives moves from block to block. A person does not walk from middle to
@@ -22,6 +22,7 @@ const MAX_FEET_LOOKS = 5;
 const MAX_HOVER = 40; // states in the air at one height
 const MAX_FALL = 600; // states in the air at all, which slow falling can make long
 const MAX_SEARCH = 150; // blocks walked, on top of twice the way there, without getting nearer than before
+const JUMP_SPEED = 0.42; // up, in the first state of a jump
 const JUMP_SLIDE = 6.5; // how much further a speed carries in a jump up a block than in one state
 const GROUND_SLIDE = 2.2; // how much further a speed carries on the ground, with a state to spare
 const RISE_TICKS = 3.2; // a jump needs these to get a block up
@@ -97,6 +98,8 @@ class Traveller {
     hold(keys, on) {
         // it cannot tell which block holds it. Sneaking it does not go over the edge of that
         if (this.guess && keys.some(key => WALK_KEYS.has(key))) keys = [...keys.filter(key => WALK_KEYS.has(key)), 'sneak'];
+        // let go of on an edge while it still slides, it would go over
+        if (!keys.length && this.held.includes('sneak') && this.state?.on_ground && this.speed > 0.01) keys = ['sneak'];
         const text = keys.join() + (on ?? '');
         if (text === this.held) return;
         this.held = text;
@@ -142,7 +145,9 @@ class Traveller {
         this.over_nothing = state.on_ground && this._overNothing() ? (this.over_nothing ?? 0) + 1 : 0;
         // for longer than that, it is the memory that is wrong: a block was put there out of view
         this.standing = state.on_ground && (this.over_nothing === 0 || this.over_nothing > 2);
-        this._ground(this._under(), Math.floor(state.y + 0.01)); // whether it can tell what it stands on
+        const { guess } = this;
+        this._ground(this._under(), Math.floor(state.y + 0.01));
+        if (guess && !this.guess) this.replan = true; // now it knows what it stands on
         this.airborne = !state.on_ground && !state.in_water && !state.climbing;
         this._breathe(before);
         if (this.short_of_air && !this.rescuing) throw new OutOfAir();
@@ -478,7 +483,8 @@ class Traveller {
     }
 
     _follow(plan) {
-        const { goal, learned } = this.thinking;
+        const { goal, learned, planning } = this.thinking;
+        this.planned_from = planning.start;
         const { state } = this;
         this.thinking = null;
         this.states_since_plan = 0;
@@ -488,6 +494,7 @@ class Traveller {
         this.moves = plan.moves;
         this.index = 0;
         this.homing = null;
+        this.homed = false;
         this.sure = 0; // moves before this one are behind it. Those between it and index were left out for a straight line
         this.phase = null;
         this.leg = null;
@@ -839,6 +846,7 @@ class Traveller {
     _move() {
         const move = this.moves[this.index];
         this.waiting = false;
+        if (this._homeFirst(move)) return;
         if (ON_FOOT.has(move.type)) return this._onFoot();
         const from = this.index > 0 ? this.moves[this.index - 1].to : this.start ?? blockOf(this.state);
         // missed what it was to land on or get off to. From here it is another way. A run-up goes back a little over a block
@@ -878,7 +886,7 @@ class Traveller {
         }
         const move = moves[this.index];
         const to = middle(move.to);
-        if (state.on_ground && (line ? this.homing = null : this._keepsOff(move, to))) return;
+        if (state.on_ground && !line && this._keepsOff(to)) return;
         const left = flatDistance(to, state);
         const following = moves[this.index + 1];
         const level = Math.abs(state.y - move.to[1]) < 1;
@@ -921,6 +929,8 @@ class Traveller {
         const jump = rise !== undefined && off < 30 && rise <= RISE_TICKS * (sprint ? 0.34 : Math.max(0.17, Math.min(this.speed, 0.22)));
         // still sliding to the side from a turn, it would come down beside a narrow step
         if (jump && !state.in_water && this._slidesOff(to, rise)) return this.hold(this._brake(to));
+        // passing close to a higher block is no reason to jump when that ends beside everything
+        const needless = jump && line && !state.in_water && this._comesDown(['forward', ...sprint ? ['sprint'] : []], JUMP_SPEED) && !lineOver(this.world, state, to, -0.1).rises.length;
         const slow = falling && left < 1.3 || care && left < (following.type === 'jump' ? 0.5 : 0.8);
         if (slow && this.speed > 0.13) return this.hold([]);
         // turning, it slides on as it went, and may slide over an edge
@@ -928,38 +938,63 @@ class Traveller {
         const keys = off > 45 ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : ['forward'];
         if (sprint) keys.push('sprint');
         this.held_running = [...keys];
-        if (jump || state.in_water) keys.push('jump');
+        if (jump && !needless || state.in_water) keys.push('jump');
         this.hold(keys);
     }
 
     /**
-     * Without a clear line to the next place: whether it may not simply head there, as that leads over a fall that hurts. The
-     * way was planned from the middle of a block, and maybe from one it has left while it thought. So it goes to the middle
-     * of the block it is on, sneaking, and when the way does not go on beside that it thinks again.
+     * The way was planned from the middle of a block, and it may hang half over the edge of that, or have left it while it
+     * thought. Then it first sneaks to the middle of the block that holds it. @returns {boolean} whether it is at that.
      */
-    _keepsOff(move, to) {
+    _homeFirst(move) {
         const { state } = this;
-        if (!this.homing) {
-            if (this._safeTo(to)) return false;
-            const [x, , z] = blockOf(state);
-            const [hx, hz] = this._home() ?? [x, z];
-            this.homing = { x: hx + 0.5, z: hz + 0.5 };
-        }
+        if (!state.on_ground) return false;
+        if (!this.homing && !this.homed && this.phase === null && this.speed < 0.1 && move.type !== 'climb' && this._overDrop()) this._goHome();
         const { homing } = this;
-        if (flatDistance(homing, state) > 0.2) {
-            this.hold([...keysTowards(state, { x: homing.x - state.x, z: homing.z - state.z }), 'sneak']);
+        if (!homing) return false;
+        const left = flatDistance(homing, state);
+        if (left < 0.2 && this.speed < 0.05) {
+            this.homing = null;
+            const start = this.planned_from;
+            if (!start || same([start.x, start.y, start.z], blockOf(state))) return false;
+            this._forgetPlan(); // the way began on a block that is not there
             return true;
         }
-        if (this.speed > 0.05) {
-            this.hold(['sneak']);
-            return true;
+        this.hold([...left < 0.2 ? [] : keysTowards(state, { x: homing.x - state.x, z: homing.z - state.z }), 'sneak']);
+        return true;
+    }
+
+    /** Whether it saw that there is a fall that hurts under its middle, or lava. What it did not see there may well hold it. */
+    _overDrop() {
+        const [x, y, z] = blockOf(this.state);
+        for (let at = y; at >= y - 4; at--) {
+            const block = this.world.get(x, at, z);
+            if (!block || HURTS.has(block.name)) return !!block;
+            if (block.top !== undefined || block.liquid) return false;
         }
-        if (flatDistance(homing, to) < 1.5) return false;
-        this.homing = null;
+        return true;
+    }
+
+    _goHome() {
+        const [x, , z] = blockOf(this.state);
+        const [hx, hz] = this._home() ?? [x, z];
+        this.homing = { x: hx + 0.5, z: hz + 0.5 };
+        this.homed = true;
+    }
+
+    /**
+     * Without a clear line to the next place: whether it may not simply head there, as that leads over a fall that hurts.
+     * From the middle of its block it can go on to the ones beside that. To one further off it thinks again.
+     */
+    _keepsOff(to) {
+        if (this._safeTo(to)) return false;
+        if (!this.homed) {
+            this._goHome();
+            return this._homeFirst(this.moves[this.index]);
+        }
+        if (flatDistance(to, this.state) < 1.7) return false;
         this.hold([]);
-        this.plan = null;
-        this.moves = [];
-        this.replan = true;
+        this._forgetPlan();
         return true;
     }
 
@@ -1041,10 +1076,12 @@ class Traveller {
     }
 
     /** Whether what it knows of can hold it up at a point, or up to so much below that. */
-    _holdsUp({ x, y, z }, below) {
-        return [-0.2, 0.2].some(dx => [-0.2, 0.2].some(dz => {
+    _holdsUp({ x, y, z }, below, half = 0.2) {
+        return [-half, half].some(dx => [-half, half].some(dz => {
             for (let at = Math.floor(y + 0.01); at >= y - below - 1; at--) {
-                const top = this.world.get(Math.floor(x + dx), at, Math.floor(z + dz))?.top;
+                const block = this.world.get(Math.floor(x + dx), at, Math.floor(z + dz));
+                if (HURTS.has(block?.name)) return false;
+                const top = block?.top;
                 if (top !== undefined && at + top <= y + 0.1 && at + top >= y - below) return true;
             }
             return false;
@@ -1055,9 +1092,18 @@ class Traveller {
     _missing(keys) {
         const { state, velocity, moves } = this;
         if (velocity.y > 0.2) return null; // it can still be stopped by the step
+        const at = this._comesDown(keys, velocity.y);
+        if (!at) return null;
+        const near = moves.slice(this.sure, this.index + 1).map(({ to }) => middle(to)).filter(to => to.y <= state.y + 0.3);
+        return near.sort((a, b) => flatDistance(a, at) - flatDistance(b, at))[0] ?? null;
+    }
+
+    /** Where it comes down in the air with these keys, going up at a speed now, when nothing there can hold it. Null when something does. */
+    _comesDown(keys, vy) {
+        const { state, velocity } = this;
         const force = !keys.includes('forward') ? 0 : keys.includes('sprint') ? 0.026 : 0.02;
         const yaw = state.yaw * Math.PI / 180;
-        let { x, y, z } = state, { x: vx, y: vy, z: vz } = velocity;
+        let { x, y, z } = state, { x: vx, z: vz } = velocity;
         const lowest = (this.stood ?? y) - 1.1; // not of where the way began: steps up, that is the ground far below
         for (let i = 0; i < 30 && y > lowest; i++) {
             vy = (vy - 0.08) * 0.98;
@@ -1066,10 +1112,13 @@ class Traveller {
             y += vy;
             x += vx;
             z += vz;
-            if (vy < 0 && this._holdsUp({ x, y: y - vy, z }, -vy)) return null;
+            if (vy >= 0 || !this._holdsUp({ x, y: y - vy, z }, -vy)) continue;
+            // an edge it only just reaches it may miss, and from the last bit of a block it slides on
+            const slid = { x: x + vx * GROUND_SLIDE, y: y - vy, z: z + vz * GROUND_SLIDE };
+            if (this._holdsUp({ x, y: y - vy, z }, -vy, 0.05) && this._holdsUp(slid, 3.1)) return null;
+            break;
         }
-        const near = moves.slice(this.sure, this.index + 1).map(({ to }) => middle(to)).filter(to => to.y <= state.y + 0.3);
-        return near.sort((a, b) => flatDistance(a, { x, z }) - flatDistance(b, { x, z }))[0] ?? null;
+        return { x, z };
     }
 
     /** How far the middle of the body is from the near side of a block. */
@@ -1228,7 +1277,9 @@ class Traveller {
         const wall = this._wall(on, move.to);
         if (!vertical) {
             // over it, but standing on its top still, it would walk on over the far side
-            const on_top = move.to[1] <= from[1] && (state.on_ground || !state.climbing && state.y > from[1] - 0.02);
+            const floor = this.world.get(move.to[0], move.to[1] - 1, move.to[2]);
+            const from_ground = move.to[1] === from[1] && floor?.top >= 0.9 && !floor.climbable;
+            const on_top = move.to[1] <= from[1] && !from_ground && (state.on_ground || !state.climbing && state.y > from[1] - 0.02);
             // and it still drifts off the edge it came over
             const drifts = this.phase === 'onto' && Math.hypot(this.velocity.x, this.velocity.z) > 0.03;
             if (left < 0.3 && !on_top && !drifts && Math.abs(state.y - move.to[1]) < 1.1) {
