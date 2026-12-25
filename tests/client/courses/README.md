@@ -75,7 +75,7 @@ How the head moved, measured by the test client itself from the first command un
 **An error is not a failure.** A crash, a lost connection, a bot that does not start, someone at the keys of the window, or a PC too
 slow for the game says nothing about how well the bot plays. Such a run is tried once more, is in no mean, and is listed by
 itself. Whose fault it was cannot be told, though: a changed mod can bring the game down, slow the PC, or take its own input for the
-owner's. So a candidate with more errors of any kind than the first, or with no valid run of a course the first has one of, is never
+owner's. So a candidate with more errors of any kind than the first on any course, or with no valid run of a course the first has one of, is never
 called better. When the PC was to blame, run it again. A game that hangs is ended after a minute, and a candidate that lost the game
 3 times plays no more.
 
