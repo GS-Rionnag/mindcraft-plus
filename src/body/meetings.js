@@ -195,7 +195,13 @@ export class Meetings {
         this.hurts = state.hurt?.count ?? 0;
         this.health = state.health;
         const { driver } = runner;
-        if (!driver || runner.stopped || !this.body.has_control) return;
+        if (!driver || runner.stopped || !this.body.has_control) {
+            this.plays = false;
+            return;
+        }
+        // what was going on when it gave the controls back is over, or the same choice would look as if it had been made already
+        if (!this.plays) this._reset();
+        this.plays = true;
         if (this.driver !== driver) {
             this._over(this.driver ? 'another took over' : '');
             this._reset();
