@@ -58,6 +58,8 @@ export class FakeBody extends EventEmitter {
     blocksAt(positions) { return Promise.resolve(positions.map(at => this.world(...at)).filter(block => block)); }
     aimAt({ x, z }) { return this._act('aimAt', () => { this.aim = s => ({ yaw: Math.atan2(-(x - s.x), z - s.z) * 180 / Math.PI }); }); }
     aimAlong(yaw) { return this._act('aimAlong', () => { this.aim = () => ({ yaw }); }); }
+    /** It is at the end at once. */
+    lookRound({ turn }) { const yaw = this.state.yaw + turn; return this._act('lookRound', () => { this.aim = () => ({ yaw }); }); }
     hold(keys) { return this._act('hold', () => { this.keys = keys; }); }
     takeControl(driver) { this.has_control = true; this.log.push('take'); this.driver = driver; return Promise.resolve(); }
     releaseControl() { this.owner('released'); return Promise.resolve(); }

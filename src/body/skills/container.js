@@ -1,11 +1,12 @@
-import { distance, settle } from './look.js';
+import { distance } from './look.js';
+import { lookFor } from './look_around.js';
 import { travelTo } from './walk.js';
 import { aim, middleOf, placeText, sameBlock } from './hands.js';
 import { inScreen } from './screen.js';
 
 // Getting to a chest, crafting table or furnace and opening it.
 
-const LOOKS_AROUND = 5; // views that make a full circle
+const HEIGHT = [0, 30]; // of the view when it looks around. What one opens stands on the ground, mostly
 const CLICK = 3; // states in which the button goes down and is seen by the game, but fewer than the 4 ticks of a second click
 const FILL_STATES = 5; // what is in a chest comes from the server after its screen, mostly in the same tick
 const NEAR = 4; // blocks from the eye, within reach of any part of it that is seen
@@ -16,27 +17,21 @@ const NEAR = 4; // blocks from the eye, within reach of any part of it that is s
  * @param {Object[]} [known] - what an earlier search found, which was not enough: look all around for others.
  */
 export async function search(ctx, names, range = 32, known = []) {
-    const { yaw, pitch } = await ctx.nextState();
-    const height = Math.min(35, Math.max(-20, pitch)); // as it is, unless nothing could be seen that way
-    const found = new Map();
     const old = new Set(known.map(({ block }) => block.join()));
-    for (let i = known.length ? 1 : 0; i < LOOKS_AROUND; i++) {
-        if (i) {
-            await ctx.body.aimAlong(yaw + i * 360 / LOOKS_AROUND, height);
-            await settle(ctx);
-        }
+    const placeOf = (name, at) => names.includes(name) && !old.has(at.join()) ? { name, block: at, point: middleOf(at) } : null;
+    if (!known.length) {
         const { blocks } = await ctx.body.view(range);
         ctx.check();
-        for (const name of names) for (const at of blocks[name]?.nearest ?? []) if (!old.has(at.join())) found.set(at.join(), { name, block: at, point: middleOf(at) });
-        if (found.size && !known.length) break;
-        if (i === 0) {
-            const place = await recall(ctx, names, range);
-            if (place) return [place];
-        }
+        const state = await ctx.nextState();
+        const away = ({ point }) => distance(point, { ...state, y: state.eye });
+        const found = names.flatMap(name => (blocks[name]?.nearest ?? []).map(at => placeOf(name, at))).filter(place => away(place) <= range);
+        if (found.length) return found.sort((a, b) => away(a) - away(b));
+        const place = await recall(ctx, names, range);
+        if (place) return [place];
     }
     const state = await ctx.nextState();
-    const away = ({ point }) => distance(point, { ...state, y: state.eye });
-    return [...found.values()].filter(place => away(place) <= range).sort((a, b) => away(a) - away(b));
+    const [last] = names.map(name => ctx.body.memory.nearest(name, state)).filter(block => block && !old.has([block.x, block.y, block.z].join()));
+    return lookFor(ctx, { block: placeOf }, { range, height: HEIGHT, last, all: known.length > 0 });
 }
 
 /** The nearest that was seen before, unless a look there shows that it is gone. */

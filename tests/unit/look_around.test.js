@@ -1,0 +1,142 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { readLimits } from '../../src/body/practice/limits.js';
+import { TASKS } from '../../src/body/skills/index.js';
+import { search } from '../../src/body/skills/container.js';
+import { find } from '../../src/body/skills/look.js';
+import { lookAround, wayRound } from '../../src/body/skills/look_around.js';
+import { TaskRunner } from '../../src/body/task_runner.js';
+import { SimBody, SimWorld } from './helpers/sim_body.js';
+
+const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
+/** Seconds of the game, which the simulation runs through in a moment. */
+const secondsOf = (trace) => trace.length / 20;
+
+/** Runs a skill in a simulated world, and gives what it returned and how the head went. */
+async function look(t, skill, { world = new SimWorld(), start, prepare } = {}) {
+    const body = new SimBody(world, start);
+    t.after(() => body.stop());
+    prepare?.(body);
+    let result;
+    const runner = new TaskRunner(body, { ...TASKS, look: { run: async ctx => { result = await skill(ctx); } } });
+    const from = body.trace.length;
+    const end = await runner.run('look');
+    const trace = body.trace.slice(from);
+    const steps = trace.slice(1).map((state, i) => state.yaw - trace[i].yaw);
+    return { result, end, body, trace, steps, turned: steps.reduce((sum, step) => sum + Math.abs(step), 0) };
+}
+
+/** Ticks in which the head stood, between its first and its last movement. */
+const stood = (steps) => steps.slice(steps.findIndex(step => Math.abs(step) > 1), steps.findLastIndex(step => Math.abs(step) > 1)).filter(step => Math.abs(step) < 0.2).length;
+
+test('a thing behind is found in one movement that ends on it', async t => {
+    for (const [x, z] of [[-9, -5], [8, -8], [0, -12], [-12, 1], [13, -2]]) {
+        const world = new SimWorld();
+        world.set(x, 64, z, 'gold_block');
+        const { result, end, trace, steps, turned } = await look(t, ctx => find(ctx, { block_type: 'gold_block' }), { world });
+        assert.equal(end.status, 'done');
+        assert.deepEqual(result.block, [x, 64, z]);
+        const off = wrap(Math.atan2(0.5 - x - 0.5, z + 0.5 - 0.5) * 180 / Math.PI - trace.at(-1).yaw);
+        assert.ok(Math.abs(off) < 2, `${off} degrees off`);
+        assert.equal(stood(steps), 0, 'it stood on the way');
+        assert.ok(turned < 400, `turned ${turned}`);
+    }
+});
+
+test('with nothing to find it goes round once, does not stop, and rests where it is', async t => {
+    const { end, trace, steps, turned } = await look(t, ctx => find(ctx, { block_type: 'gold_block' }));
+    assert.equal(end.status, 'failed');
+    assert.match(end.message, /looked all around/);
+    assert.equal(stood(steps), 0);
+    assert.ok(Math.abs(turned - 300) < 5, `turned ${turned}`);
+    assert.ok(steps.every(step => step * Math.sign(steps[5]) >= -0.01), 'it turned back');
+    assert.ok(secondsOf(trace) < 2.2, `${secondsOf(trace)} s`);
+});
+
+test('what is remembered is gone to at once, without looking around', async t => {
+    const world = new SimWorld();
+    world.set(-9, 64, -5, 'gold_block');
+    const { result, body, turned } = await look(t, ctx => find(ctx, { block_type: 'gold_block' }), { world,
+        prepare: body => {
+            body.memory.learn({ world: 'sim', dimension: 'overworld', types: [{ name: 'gold_block', bottom: 0, top: 1 }], cells: [0, -9, 64, -5] });
+            body.lookRound = () => assert.fail('it looked around');
+        } });
+    assert.deepEqual(result.block, [-9, 64, -5]);
+    assert.ok(turned < 125, `turned ${turned}`);
+    assert.ok(body.aimed);
+});
+
+test('all chests but those known are found on the way round, and it ends with the nearest', async t => {
+    const world = new SimWorld();
+    for (const [x, z] of [[-10, -4], [7, -6], [2, -5], [0, 4]]) world.set(x, 64, z, 'chest');
+    const { result, trace, steps } = await look(t, ctx => search(ctx, ['chest'], 32, [{ block: [0, 64, 4] }]), { world });
+    assert.deepEqual(result.map(({ block }) => block.join()), ['2,64,-5', '7,64,-6', '-10,64,-4']);
+    assert.equal(stood(steps), 0);
+    assert.ok(trace.length > 20);
+});
+
+test('the owner stops it in the middle, at any moment', async t => {
+    for (let ticks = 1; ticks < 30; ticks += 3) {
+        const body = new SimBody(new SimWorld());
+        t.after(() => body.stop());
+        const runner = new TaskRunner(body, TASKS);
+        let sent = 0;
+        const round = body.lookRound.bind(body);
+        body.lookRound = how => { sent = body.trace.length; return round(how); };
+        const run = runner.run('lookAt', { target: { block_type: 'gold_block' } });
+        body.on_tick = () => {
+            if (!sent || body.trace.length < sent + ticks || !body.has_control) return;
+            body.releaseControl();
+            body.emit('control', { bot: false, reason: 'input' });
+        };
+        const { status } = await run;
+        assert.equal(status, 'interrupted');
+        const { yaw } = body;
+        const act = (name) => { body[name] = () => assert.fail(`${name} after the stop`); };
+        ['aimAt', 'aimAlong', 'lookRound'].forEach(act);
+        await new Promise(resolve => { setTimeout(resolve, 300); });
+        assert.equal(body.yaw, yaw);
+    }
+});
+
+test('it begins with the side where such a thing was, then with the side not seen, else with either', () => {
+    const state = { x: 0.5, y: 64, z: 0.5, eye: 65.62, yaw: 0 };
+    const nothing = { get: () => undefined };
+    assert.equal(wayRound(nothing, state, { x: -20, z: -3 }, () => 0.9), 1);
+    assert.equal(wayRound(nothing, state, { x: 20, z: -3 }, () => 0.1), -1);
+    assert.equal(wayRound(nothing, state, undefined, () => 0.1), 1);
+    assert.equal(wayRound(nothing, state, undefined, () => 0.9), -1);
+    // facing south, west is to the right
+    assert.equal(wayRound({ get: x => x < 0 ? { name: 'air' } : undefined }, state, undefined, () => 0.1), -1);
+    assert.equal(wayRound({ get: x => x > 0 ? { name: 'air' } : undefined }, state, undefined, () => 0.9), 1);
+});
+
+test('looking ends with an error, and no more views, when the skill that looks fails', async t => {
+    let views = 0;
+    const { end } = await look(t, ctx => {
+        const { view } = ctx.body;
+        ctx.body.view = (range) => { views++; return view.call(ctx.body, range); };
+        return lookAround(ctx, { height: [0, 0], notice: () => { throw new Error('no good'); } });
+    });
+    assert.equal(end.message, 'no good');
+    const now = views;
+    await new Promise(resolve => { setTimeout(resolve, 50); });
+    assert.ok(views <= now + 1);
+});
+
+test('the numbers of the person are read anew, and what is wrong with them is said', t => {
+    const folder = mkdtempSync(path.join(tmpdir(), 'limits-'));
+    t.after(() => rmSync(folder, { recursive: true }));
+    const file = path.join(folder, 'limits.json');
+    const { person } = readLimits();
+    const write = (change) => writeFileSync(file, JSON.stringify({ person: { ...person, ...change } }));
+    write({ look_speed: 100 });
+    assert.equal(readLimits(file).person.look_speed, 100);
+    write({ look_speed: 'fast' });
+    assert.throws(() => readLimits(file), /"look_speed" of "person" has to be a number from 30 to 1000/);
+    write({ look_sped: 100 });
+    assert.throws(() => readLimits(file), /"look_sped", which means nothing/);
+});

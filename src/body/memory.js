@@ -36,7 +36,7 @@ class Place {
  * lets go of the parts not looked at for longest when it is full.
  *
  * Emits 'changed' with a list of [x, y, z] whose block is another one than was remembered. A block seen for the first time
- * is not in it.
+ * is not in it. Emits 'seen' with all that is told of the place the player is in, as learn() gets it, at the moment it is seen.
  */
 export class WorldMemory extends EventEmitter {
     constructor({ max_sections = MAX_SECTIONS } = {}) {
@@ -104,6 +104,7 @@ export class WorldMemory extends EventEmitter {
             place.entities.delete(id);
         }
         if (this.count > this.max_sections) this._shrink();
+        if (place === this.place) this.emit('seen', { types, cells, entities });
         if (changed.length && place === this.place) this.emit('changed', changed);
     }
 

@@ -1,4 +1,5 @@
 import { settle } from './look.js';
+import { lookAround } from './look_around.js';
 import { HOTBAR, itemCounts, placeText, plain, selectSlot } from './hands.js';
 import { atBlock, given, search } from './container.js';
 import { Misclick, OUTSIDE, PLAYER, REFUSED, inInventory, roomIn, settleMoved } from './screen.js';
@@ -9,6 +10,7 @@ export const CHESTS = ['chest', 'trapped_chest', 'barrel'];
 const CHEST_SCREENS = [/^generic_9x\d$/];
 const MAX_CHESTS = 6; // looked into for one request
 const PICKED_UP_AFTER = 50; // states. What was thrown can be picked up again after 40 ticks
+const OPENING = 30; // degrees. What is thrown through a slit may not get through
 const WORN = { helmet: 5, chestplate: 6, elytra: 6, leggings: 7, boots: 8, shield: 45 }; // slots of the inventory screen
 const HELD = 36; // the first slot of the hotbar in the inventory screen
 
@@ -109,11 +111,18 @@ export async function equip(ctx, { item_name }) {
 /** Turns if something within reach is in front, the ground too: what is thrown would bounce back or land at the feet. */
 async function faceOpenSpace(ctx) {
     const { yaw, target } = await ctx.nextState();
-    for (let turn = 0, blocked = target; blocked && turn < 4; turn++) {
-        await ctx.body.aimAlong(yaw + turn * 90, 0);
-        await settle(ctx);
-        blocked = (await ctx.nextState()).target;
-    }
+    if (!target) return;
+    await ctx.body.aimAlong(yaw, 0); // mostly it was only the ground
+    await settle(ctx);
+    if (!(await ctx.nextState()).target) return;
+    let from = null; // where the opening that goes by now began
+    const notice = (state) => {
+        if (state.target) from = null;
+        else from ??= state.yaw;
+        const wide = from === null ? 0 : (state.yaw - from + 540) % 360 - 180;
+        return Math.abs(wide) >= OPENING ? { yaw: from + wide / 2, pitch: 0 } : null;
+    };
+    if (await lookAround(ctx, { notice, height: [0, 0] })) await settle(ctx);
 }
 
 /** Task: throw items away. Params: items, as {name: count}. */

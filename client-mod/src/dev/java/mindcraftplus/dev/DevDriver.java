@@ -138,11 +138,20 @@ public final class DevDriver implements ClientModInitializer {
         frames.add(Math.round(player.getXRot() * 1000) / 1000.0);
     }
 
+    private static String film; // the beginning of the names of the pictures, or null
+    private static int pictures;
+
+    private static void takePicture(Minecraft minecraft) {
+        if (film == null || minecraft.player == null || minecraft.isPaused()) return;
+        Screenshot.grab(minecraft.gameDirectory, film + String.format("%05d.png", pictures++), minecraft.getMainRenderTarget(), 1, done -> { });
+    }
+
     @Override
     public void onInitializeClient() {
         String port = System.getenv("MINDCRAFT_DEV_PORT");
         if (port == null) return;
         ClientTickEvents.END_CLIENT_TICK.register(DevDriver::watchHead);
+        ClientTickEvents.END_CLIENT_TICK.register(DevDriver::takePicture);
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("mindcraft-client-dev", "frames"), (graphics, delta) -> watchFrame());
         Thread thread = new Thread(() -> serve(Integer.parseInt(port)), "mindcraft-dev");
         thread.setDaemon(true);
@@ -270,6 +279,11 @@ public final class DevDriver implements ClientModInitializer {
             }
             case "minimize" -> GLFW.glfwIconifyWindow(window);
             case "restore" -> GLFW.glfwRestoreWindow(window);
+            // a picture every tick, until it is asked again without a name
+            case "film" -> {
+                film = request.has("name") ? request.get("name").getAsString() : null;
+                pictures = 0;
+            }
             case "take_focus" -> GLFW.glfwFocusWindow(window);
             case "screenshot" -> Screenshot.grab(minecraft.gameDirectory, request.get("name").getAsString(), minecraft.getMainRenderTarget(), 1, done -> { });
             default -> throw new IllegalArgumentException("unknown op");

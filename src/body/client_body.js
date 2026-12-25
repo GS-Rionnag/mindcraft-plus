@@ -196,6 +196,17 @@ export class ClientBody extends EventEmitter {
         return this.link.ask('aim', { yaw, pitch });
     }
 
+    /**
+     * Turns the head round in one movement, until something else is aimed at, which it then turns to out of that movement.
+     * With nothing found it comes to rest at the end, and state.aimed tells when.
+     * @param {Object} round - turn: degrees, to the right when above 0. pitch: the height of the view on the way. speed:
+     *   degrees a second. varies: how far it wanders from that speed, as a part of it. drift: how far it wanders up and
+     *   down, in degrees. speed_up and slow_down: seconds.
+     */
+    lookRound({ turn, pitch, speed, varies, drift, speed_up, slow_down }) {
+        return this.link.ask('aim', { turn, pitch, speed, varies, drift, speed_up, slow_down });
+    }
+
     /** Shows a line to the owner only. */
     say(text) {
         return this.link.ask('say', { text });

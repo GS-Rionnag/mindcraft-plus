@@ -1,4 +1,6 @@
-const LOOKS_AROUND = 5; // views that make a full circle at normal settings
+import { lookFor } from './look_around.js';
+
+const HEIGHT = [-10, 25]; // the head stays as high as it is when it looks around, unless that is at the sky or its feet
 const EYE = 1.62;
 
 const round = (value) => Math.round(value);
@@ -81,7 +83,6 @@ export async function find(ctx, target, range = 64, to_go = false) {
         const block = seen.find(b => b.y === y) ?? memory.get(x, y, z);
         return { name: block?.name ?? 'something you cannot see', point, block: target.block_loc, seen: seen.length > 0, known: !!block, remembered: !seen.length && !!block };
     }
-    let looked = 0;
     const missed = new Set(); // what was not where it was remembered
     for (;;) {
         const view = await body.view(range);
@@ -107,10 +108,13 @@ export async function find(ctx, target, range = 64, to_go = false) {
             if (known.block ? hidden?.name === known.name : false) return { ...known, seen: true, known: true };
             continue;
         }
-        if (++looked === LOOKS_AROUND) break;
-        // the head stays as it is, unless that is at the sky or its feet
-        await body.aimAlong(state.yaw + 360 / LOOKS_AROUND, Math.min(Math.max(state.pitch, -10), 25));
-        await settle(ctx);
+        const wanted = target.block_type
+            ? { block: (name, at) => name === target.block_type ? foundBlock(name, at) : null }
+            : { entity: entity => matches(entity, target) ? foundEntity(entity) : null };
+        const [around] = await lookFor(ctx, wanted, { range, height: HEIGHT, last: known ? undefined : recall(memory, target, state, Infinity)?.point });
+        if (!around) break;
+        if (!to_go) await settle(ctx);
+        return { ...around, seen: true, known: true };
     }
     const before = recall(memory, target, await ctx.nextState(), range);
     if (before) {

@@ -16,6 +16,7 @@ import java.util.function.Predicate;
 import mindcraftplus.client.control.Guard;
 import mindcraftplus.client.input.InputOut;
 import mindcraftplus.client.link.Link;
+import mindcraftplus.client.motor.LookRound;
 import mindcraftplus.client.motor.Motor;
 import mindcraftplus.client.reader.Hands;
 import mindcraftplus.client.reader.Reader;
@@ -43,7 +44,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** Puts the parts together: who has control, what Node asks for, and what the owner sees. Runs on the game's thread. */
 public final class MindcraftClient implements ClientModInitializer {
-    private static final int PROTOCOL = 4;
+    private static final int PROTOCOL = 5;
     private static final double AIM_ROOM = 0.1; // blocks
     private static final int MAX_POSITIONS = 512;
     private static final int MAX_NAME = 24;
@@ -343,7 +344,8 @@ public final class MindcraftClient implements ClientModInitializer {
         if (!botHasControl) return error("The owner has control.");
         switch (op) {
             case "aim" -> {
-                if (request.has("yaw")) motor.aimAlong(number(request, "yaw"), number(request, "pitch"));
+                if (request.has("turn")) motor.lookRound(round(request));
+                else if (request.has("yaw")) motor.aimAlong(number(request, "yaw"), number(request, "pitch"));
                 else motor.aimAt(new Vec3(number(request, "x"), number(request, "y"), number(request, "z")),
                     request.has("room") ? Math.clamp(number(request, "room"), 0.005, 1) : AIM_ROOM);
             }
@@ -383,6 +385,12 @@ public final class MindcraftClient implements ClientModInitializer {
     private static BlockPos position(JsonElement element) {
         JsonArray at = element.getAsJsonArray();
         return new BlockPos(at.get(0).getAsInt(), at.get(1).getAsInt(), at.get(2).getAsInt());
+    }
+
+    private static LookRound.Round round(JsonObject request) {
+        return new LookRound.Round(Math.clamp(number(request, "turn"), -720, 720), Math.clamp(number(request, "pitch"), -90, 90),
+            Math.clamp(number(request, "speed"), 10, 1000), Math.clamp(number(request, "varies"), 0, 0.5), Math.clamp(number(request, "drift"), 0, 20),
+            Math.clamp(number(request, "speed_up"), 0.05, 2), Math.clamp(number(request, "slow_down"), 0.1, 2));
     }
 
     private static double number(JsonObject request, String name) {

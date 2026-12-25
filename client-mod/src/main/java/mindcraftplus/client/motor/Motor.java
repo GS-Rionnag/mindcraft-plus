@@ -25,6 +25,7 @@ public final class Motor {
     private sealed interface Aim {
         record At(Vec3 point, double room) implements Aim {}
         record Along(double yaw, double pitch) implements Aim {}
+        record Around() implements Aim {}
     }
 
     private static final double ALONG = 1; // degrees a direction may be off
@@ -32,6 +33,7 @@ public final class Motor {
 
     private final Set<Key> wanted = EnumSet.noneOf(Key.class);
     private final AimCurve curve = new AimCurve(new Random());
+    private final LookRound round = new LookRound(new Random());
     private final Leftovers<Key> leftovers = new Leftovers<>();
     private BlockPos on; // the only block the mouse buttons are for, or null
     private Aim aim;
@@ -60,7 +62,15 @@ public final class Motor {
         aimed = false;
     }
 
-    /** Whether the view is on what was last aimed at. */
+    /** Looks round in one movement. What is aimed at during it is turned to out of that movement. */
+    public void lookRound(LookRound.Round how) {
+        curve.stop();
+        round.begin(how);
+        aim = new Aim.Around();
+        aimed = false;
+    }
+
+    /** Whether the view is on what was last aimed at, or has come to rest after looking round. */
     public boolean aimed() {
         return aimed;
     }
@@ -78,12 +88,14 @@ public final class Motor {
         on = null;
         aim = null;
         aimed = false;
+        round.stop();
         rest();
     }
 
     /** Lets go of everything, but remembers what was asked, for when the owner closes chat. */
     public void rest() {
         curve.stop();
+        round.rest();
         lastFrame = 0;
         rested = true;
         matchKeys(Set.of());
@@ -190,10 +202,19 @@ public final class Motor {
         LocalPlayer player = minecraft.player;
         if (aim == null || player == null || seconds == 0) return;
 
+        Options options = minecraft.options;
+        double sensitivity = options.sensitivity().get() * 0.6 + 0.2;
+        // the game's own formula: pixels times this, times 0.15, are degrees
+        double degreesPerPixel = sensitivity * sensitivity * sensitivity * 8 * 0.15;
         double yaw;
         double pitch;
         double size;
         switch (aim) {
+            case Aim.Around around -> {
+                if (round.moves()) move(options, round.frame(player.getYRot(), player.getXRot(), seconds, degreesPerPixel));
+                aimed = !round.moves();
+                return;
+            }
             case Aim.Along along -> {
                 yaw = along.yaw;
                 pitch = along.pitch;
@@ -212,14 +233,18 @@ public final class Motor {
             }
         }
         pitch = Math.clamp(pitch, -90, 90);
-        Options options = minecraft.options;
-        double sensitivity = options.sensitivity().get() * 0.6 + 0.2;
-        // the game's own formula: pixels times this, times 0.15, are degrees
-        double degreesPerPixel = sensitivity * sensitivity * sensitivity * 8 * 0.15;
+        if (round.moves()) {
+            move(options, round.land(player.getYRot(), player.getXRot(), yaw, pitch, seconds, degreesPerPixel));
+            return;
+        }
         int[] move = curve.frame(player.getYRot(), player.getXRot(), yaw, pitch, seconds, degreesPerPixel, size);
+        aimed = curve.still();
+        move(options, move);
+    }
+
+    private static void move(Options options, int[] move) {
         int dx = options.invertMouseX().get() ? -move[0] : move[0];
         int dy = options.invertMouseY().get() ? -move[1] : move[1];
-        aimed = curve.still();
         if (dx != 0 || dy != 0) InputOut.moveMouse(dx, dy);
     }
 }

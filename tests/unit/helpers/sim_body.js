@@ -159,13 +159,8 @@ export class SimBody extends EventEmitter {
     _turn() {
         this.aimed = false;
         if (!this.aim || !this.has_control) return;
-        const eye = this.player.pos.offset(0, 1.62, 0);
-        let { yaw, pitch } = this.aim;
-        if (this.aim.point) {
-            const [dx, dy, dz] = ['x', 'y', 'z'].map(axis => this.aim.point[axis] - eye[axis]);
-            yaw = Math.atan2(-dx, dz) * 180 / Math.PI;
-            pitch = -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI;
-        }
+        if (this.round) return this._round();
+        const [yaw, pitch] = this.aim.point ? this._angles(this.aim.point) : [this.aim.yaw, this.aim.pitch];
         for (let i = 0; i < 12; i++) {
             const off = [wrap(yaw - this.yaw), pitch - this.pitch];
             for (const axis of [0, 1]) this.speed[axis] += (121 * off[axis] - 22 * this.speed[axis]) * 0.05 / 12;
@@ -175,6 +170,46 @@ export class SimBody extends EventEmitter {
             this.pitch += this.speed[1] * 0.05 / 12;
         }
         this.aimed = Math.hypot(wrap(yaw - this.yaw), pitch - this.pitch) < 0.6;
+    }
+
+    /** As LookRound.java. Without an aim it goes round, and with one it comes to rest there. */
+    _round() {
+        const { round, aim } = this;
+        const jerk = (way, axis, left) => 60 * way / left ** 3 - 36 * this.speed[axis] / left ** 2 - 9 * round.pull[axis] / left;
+        const way = Math.sign(round.turn);
+        const from = this.yaw;
+        for (let t = 0; t < 12; t++) {
+            const dt = 0.05 / 12;
+            const [yaw, pitch] = aim.point ? this._angles(aim.point) : [aim.yaw ?? round.from + round.turn, aim.pitch ?? round.pitch];
+            const to_go = aim.round ? way * (yaw - this.yaw) : 0;
+            if (!round.left && to_go > Math.abs(this.speed[0]) * round.slow_down / 2) {
+                const quick = 4 / round.speed_up;
+                round.pull = [round.pull[0] + (quick ** 2 * (way * round.speed - this.speed[0]) - 2 * quick * round.pull[0]) * dt, 0];
+                this.speed[1] = 6 * (pitch - this.pitch);
+            } else {
+                const ahead = (aim.round ? yaw - this.yaw : wrap(yaw - this.yaw)) * way;
+                round.left ||= ahead > 0 ? Math.max(round.slow_down, 2 * ahead / Math.max(Math.abs(this.speed[0]), round.speed)) : round.slow_down - ahead / 600;
+                round.pull = [round.pull[0] + jerk(ahead * way, 0, round.left) * dt, round.pull[1] + jerk(pitch - this.pitch, 1, round.left) * dt];
+                round.left -= dt;
+            }
+            for (const axis of [0, 1]) this.speed[axis] += round.pull[axis] * dt;
+            this.yaw += this.speed[0] * dt;
+            this.pitch += this.speed[1] * dt;
+            if (round.left && round.left < 0.03) {
+                this.aimed = true;
+                this.round = null;
+                this.speed = [0, 0];
+                if (aim.round) this.aim = { yaw: this.yaw, pitch: this.pitch };
+                break;
+            }
+        }
+        this.fastest = Math.max(this.fastest ?? 0, Math.abs(this.yaw - from) * 20);
+    }
+
+    _angles(point) {
+        const eye = this.player.pos.offset(0, 1.62, 0);
+        const [dx, dy, dz] = ['x', 'y', 'z'].map(axis => point[axis] - eye[axis]);
+        return [Math.atan2(-dx, dz) * 180 / Math.PI, -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI];
     }
 
     /** What a ray along the view meets, up to a distance: calls each(x, y, z, kind) and ends when that returns true. */
@@ -303,9 +338,15 @@ export class SimBody extends EventEmitter {
     }
     aimAt(point) { return this._act(() => { this.aim = { point }; }); }
     aimAlong(yaw, pitch) { return this._act(() => { this.aim = { yaw, pitch }; }); }
+    lookRound({ turn, pitch, speed, speed_up, slow_down }) {
+        return this._act(() => {
+            this.aim = { round: true };
+            this.round = { turn, pitch, speed, speed_up, slow_down, from: this.yaw, pull: [0, 0], left: 0 };
+        });
+    }
     hold(keys) { return this._act(() => { this.keys = keys; }); }
     takeControl() { this.has_control = true; return Promise.resolve(); }
-    releaseControl() { this.has_control = false; return Promise.resolve(); }
+    releaseControl() { this.has_control = false; this.aim = this.round = null; this.speed = [0, 0]; return Promise.resolve(); }
     _act(act) {
         if (!this.has_control) return Promise.reject(new Error('The owner has control.'));
         act();
