@@ -7,7 +7,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { agent, connected, startAgent } from './lib/agent.js';
 import { check, count, killAll, seconds, sleep, until } from './lib/checks.js';
-import { endGame, driver, focus, newWorld, removeWorld, server, startGame, status } from './lib/game.js';
+import { endGame, driver, focus, newWorld, pace, removeWorld, server, startGame, status } from './lib/game.js';
 import { connectApp } from './lib/outside.js';
 import { game, removeTemp } from './lib/places.js';
 import { relay, startRelay } from './lib/relay.js';
@@ -74,6 +74,7 @@ async function main() {
         writeFileSync(path.join(game, `terrain-${i}.json`), JSON.stringify({ to, answer, states: states.map(({ message }) => message), first: from }));
     }
     console.log(`\n      got there ${went}/${walks}`);
+    console.log(`      ${await pace()}`);
     await app.close();
 }
 

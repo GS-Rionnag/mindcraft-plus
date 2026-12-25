@@ -175,6 +175,22 @@ test('another that comes a moment after the first is a decision of its own, with
     assert.equal(t.lines.length, 2, t.lines.join());
 }));
 
+test('another kind that comes to it gets its line, though the same is done about it', () => among([at('zombie', 0.5, 12, { speed: 0 }), at('skeleton', 0.5, 45)], 'enemy: ignore, leave never', async (t) => {
+    await walks(t, 50);
+    assert.deepEqual(t.lines.slice(0, 2).map(line => line.split(' ')[0]), ['zombie', 'skeleton'], t.lines.join());
+}));
+
+test('after it gave the controls back, the next job begins afresh: a line and a meeting, though the order is the same', () => among([at('zombie', 0.5, 23, { speed: 0 })], 'enemy: ignore, leave never', async (t) => {
+    const { body, runner, meetings, lines } = t;
+    await runner.run('stay', { states: 20 }, me);
+    assert.equal(lines.length, 1);
+    await runner.release(me);
+    for (let i = 0; i < 120; i++) await body.nextState();
+    await runner.run('stay', { states: 20 }, me);
+    assert.equal(lines.length, 2, lines.join());
+    assert.ok(meetings.meeting);
+}));
+
 test('the number counts: one is fought, and two are run from', async () => {
     const orders = '2 or more zombies: away, leave at 6\none zombie: kill, leave at 6';
     await among([at('zombie', 0.5, 14)], orders, async (t) => { await walks(t); assert.match(t.lines[0], /: kill/); });

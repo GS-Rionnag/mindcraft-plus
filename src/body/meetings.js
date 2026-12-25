@@ -214,7 +214,11 @@ export class Meetings {
             this.plays = false;
             return;
         }
-        if (!this.plays) this.asker?.warmUp();
+        // what was going on when it gave the controls back is over, or the same choice would look as if it had been made already
+        if (!this.plays) {
+            this._reset();
+            this.asker?.warmUp();
+        }
         this.plays = true;
         if (this.driver !== driver) {
             this._over(this.driver ? 'another took over' : '');
@@ -490,7 +494,7 @@ export class Meetings {
         // the answer says to do what is being done by an order already: that goes on
         if (now && now.key !== key && due.row.asked && this.busy_since && now.choice.do === due.do && !due.low && !now.choice.low) {
             now.key = key;
-            now.choice.record = this._tell(due, state, true);
+            now.choice.record = this._tell(due, state);
         }
         if (now?.key === key) {
             now.choice.ids = due.creatures.flatMap(({ id }) => id ?? []);
@@ -499,7 +503,9 @@ export class Meetings {
             const unseen = due.creatures.find(entity => entity.unseen);
             now.choice.unseen = unseen && { from: unseen.from };
             if (due.do === 'kill') for (const { id } of due.creatures) this.held.set(id, due.row);
-            if (this.meeting) for (const entity of due.creatures) this.meeting.ids.add(entity.id);
+            if (!this.meeting) return;
+            for (const { id } of due.creatures) this.meeting.ids.add(id);
+            now.choice.record = this._tell(due, state);
             return;
         }
         if (this.next.states < REACTION_TICKS) return; // nobody is quicker than that
@@ -528,9 +534,8 @@ export class Meetings {
         this.held.clear();
         if (due.do === 'kill') for (const { id } of due.creatures) this.held.set(id, due.row);
         this.now = { key, choice };
-        const known = due.creatures.some(({ id }) => this.meeting?.ids.has(id));
         this._meet(due.creatures, state);
-        choice.record = this._tell(due, state, known);
+        choice.record = this._tell(due, state);
     }
 
     /** What was chosen has been carried out, or could not be. */
@@ -560,7 +565,7 @@ export class Meetings {
     _meet(creatures, state) {
         const { current } = this.runner;
         this.meeting ??= {
-            began: Date.now(), last: Date.now(), ids: new Set(), choices: [], hits: {}, lost: 0, busy: 0, by: this.driver.name, task: current && !current.reflex ? { name: current.name, params: current.params } : null,
+            began: Date.now(), last: Date.now(), ids: new Set(), shown: new Set(), kinds: new Set(), choices: [], hits: {}, lost: 0, busy: 0, by: this.driver.name, task: current && !current.reflex ? { name: current.name, params: current.params } : null,
             scene: this._scene(creatures, state),
         };
         for (const { id } of creatures) this.meeting.ids.add(id);
@@ -576,18 +581,29 @@ export class Meetings {
         };
     }
 
-    /** One line for the owner, with who chose. Not for each creature, and not again for the same. known: some of them were met before. */
-    _tell(due, state, known) {
+    /**
+     * One line for the owner, with who chose. Not for each creature, and not again for the same: there is a new one when something else is chosen, when
+     * another kind of creature comes to it, and when all of them are others than before.
+     */
+    _tell(due, state) {
         const { meeting } = this;
-        const what = due.low ? `away, health ${Math.round(state.health)}` : due.do;
         const last = meeting.choices.at(-1);
+        const same = last?.what === due.do && last.order === orderText(due.row) && last.low === due.low;
+        const others = due.creatures.every(({ id }) => !meeting.shown.has(id));
+        if (!same) meeting.kinds.clear();
+        const creatures = same && !others ? due.creatures.filter(entity => !meeting.kinds.has(kindOf(entity))) : due.creatures;
+        for (const entity of due.creatures) {
+            meeting.shown.add(entity.id);
+            meeting.kinds.add(kindOf(entity));
+        }
+        if (!creatures.length) return last;
         const { asked } = due.row;
-        if (known && last?.what === due.do && last.order === orderText(due.row) && last.low === due.low) return last;
+        const what = due.low ? `away, health ${Math.round(state.health)}` : due.do;
         meeting.choices.push({ what: due.do, low: due.low, who: asked ? 'asked' : 'order', order: orderText(due.row), ...asked && { answered_s: asked.seconds, expected: asked.costs[due.do] }, after_s: Math.round((Date.now() - meeting.began) / 100) / 10 });
         const way = this._heading(state) ?? state.yaw;
-        const nearest = due.creatures.toSorted((a, b) => a.away - b.away)[0];
-        this.show(`${listed(due.creatures)} ${whereabouts(nearest, state, way)}: ${what} (${asked ? `asked, ${asked.seconds.toFixed(1)} s` : 'order'})`);
-        if (asked && !due.low) this._report(`About ${listed(due.creatures)} a quick question was answered: ${due.row.do.join(', else ')}${due.row.why ? `, "${due.row.why}"` : ''}.${asked.note}`);
+        const nearest = creatures.toSorted((a, b) => a.away - b.away)[0];
+        this.show(`${listed(creatures)} ${whereabouts(nearest, state, way)}: ${what} (${asked ? `asked, ${asked.seconds.toFixed(1)} s` : 'order'})`);
+        if (asked && !due.low && !same) this._report(`About ${listed(due.creatures)} a quick question was answered: ${due.row.do.join(', else ')}${due.row.why ? `, "${due.row.why}"` : ''}.${asked.note}`);
         return meeting.choices.at(-1);
     }
 
