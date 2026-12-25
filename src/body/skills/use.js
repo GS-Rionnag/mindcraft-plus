@@ -7,7 +7,8 @@ import { meant } from './names.js';
 const REACTS = new RegExp('chest|barrel|shulker|furnace|smoker|crafting|table|anvil|grindstone|stonecutter|loom|beacon|brewing|enchant|' +
     'hopper|dispenser|dropper|crafter|door|gate|button|lever|bed$|sign|cake|bell|jukebox|note_block|repeater|comparator|daylight|lectern|' +
     'respawn_anchor|command_block|structure_block|jigsaw|pot$|campfire|composter|cauldron|berry_bush|cave_vines|beehive|bee_nest|bookshelf|shelf$|dragon_egg|candle|redstone_wire|frame|spawner|vault');
-const SOIL = /^(grass_block|dirt|coarse_dirt|rooted_dirt|podzol|mycelium|(pale_)?moss_block|mud|muddy_mangrove_roots|farmland)$/; // for sweet berries
+const SOIL = new RegExp('^(grass_block|dirt|coarse_dirt|rooted_dirt|podzol|mycelium|(pale_)?moss_block|mud|muddy_mangrove_roots|farmland|' +
+    '(short|tall)_(dry_)?grass|(large_)?fern|(dead_)?bush|leaf_litter)$'); // for sweet berries. The plants make way for them
 const EATING = 90; // states. The slowest food takes 32 ticks
 
 /** The slot of the hotbar with an item, or why there is none. fits tells which items can be meant. */
