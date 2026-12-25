@@ -182,6 +182,7 @@ async function play() {
 
     section('back to sight');
     await focus();
+    await home(); // from beside the hole it would see, by right, where the ore was
     const walk = call('goTo', { target: { block_loc: [0, -60, 30] }, closeness: 1 }).then(() => call('goTo', { target: { block_loc: [0, -60, 30] }, closeness: 1 }));
     await bot(true);
     await type('/bot sight');
