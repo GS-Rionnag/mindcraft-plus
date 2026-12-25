@@ -42,7 +42,10 @@ public final class Motor {
     private static final int LOST = 10; // ticks a creature that is out of sight is still aimed at where it was
     private static final double CHARGED = 0.95; // of the weapon. A hit before that does little
     private static final double INSIDE = 0.05; // blocks within the edge of a creature, for a click to count
-    private static final double NEAR = 0.05; // blocks beside the part of a creature that is aimed at, for a click to come
+    // blocks beside, and over or under, the part of a creature that is aimed at, for a click to come. At a run the view gets to it a
+    // little late, and with less beside it 2 of 12 blows never came
+    private static final double BESIDE = 0.1;
+    private static final double OVER = 0.05;
     private static final double SHORT = 0.1; // blocks within reach
     private static final double TICK_NANOS = 50e6;
     private static final Set<Key> CARRIED = EnumSet.complementOf(EnumSet.of(Key.ATTACK, Key.USE));
@@ -209,8 +212,9 @@ public final class Motor {
         Vec3 view = new Vec3(-Math.sin(yaw) * Math.cos(pitch), -Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
         // on the part it goes for: once over the edge of the hitbox the click would land too, but nobody hits that early
         double[] to = HitPoint.nearest(creature, HitPoint.part(creature, at.from, at.to, at.width), eye, player.getYRot(), player.getXRot());
-        double off = Math.toDegrees(Math.atan2(NEAR, Math.sqrt(creature.distanceToSqr(eye))));
-        if (Math.abs(to[0] - player.getYRot()) > off || Math.abs(to[1] - player.getXRot()) > off) return false;
+        double away = Math.sqrt(creature.distanceToSqr(eye));
+        if (Math.abs(to[0] - player.getYRot()) > Math.toDegrees(Math.atan2(BESIDE, away))) return false;
+        if (Math.abs(to[1] - player.getXRot()) > Math.toDegrees(Math.atan2(OVER, away))) return false;
         return creature.inflate(-INSIDE).clip(eye, eye.add(view.scale(player.entityInteractionRange() - SHORT)))
             .map(point -> Sight.now().first(at.id, point)).orElse(false);
     }
