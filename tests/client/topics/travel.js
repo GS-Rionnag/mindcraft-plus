@@ -1,0 +1,113 @@
+import process from 'node:process';
+import { check, section, sleep, until } from '../lib/checks.js';
+import { driver, server, status } from '../lib/game.js';
+import { connectApp, first } from '../lib/outside.js';
+import { relay } from '../lib/relay.js';
+
+// Getting around obstacles, each on ground the bot has never seen, so that it has to find its way.
+//   TRAVEL=wall,door   only these courses        TRAVEL_REPEAT=5   each this often
+
+export const order = 60;
+
+const G = -60; // where the feet are on the flat world
+const oak = (x, z, half) => `oak_door[facing=south,half=${half},open=false,hinge=left]`;
+
+/** Each builds at an origin, facing south: commands with ~ replaced, the start, and where to go. halt: seconds it may stand still. */
+export const COURSES = {
+    flat: { build: [], to: [20, 0, 98], halt: 0.3, limit: 40 },
+    wall: { build: ['fill -6 0 8 6 3 8 stone'], to: [0, 0, 14], halt: 1 },
+    dead_end: { build: ['fill -5 0 8 5 3 8 stone', 'fill -5 0 0 -5 3 8 stone', 'fill 5 0 0 5 3 8 stone'], to: [0, 0, 14], halt: 2 },
+    steps: {
+        build: [...[0, 1, 2, 3].map(i => `fill -1 0 ${5 + i} 1 ${i} ${5 + i} stone`), 'fill -1 0 9 1 3 12 stone', ...[0, 1, 2, 3].map(i => `fill -1 0 ${13 + i} 1 ${3 - i} ${13 + i} stone`),
+            'fill -30 0 9 -2 3 9 glass', 'fill 2 0 9 30 3 9 glass'],
+        to: [0, 0, 20], halt: 1,
+    },
+    gaps: {
+        // of one, two and three blocks, too high up to climb down and walk
+        build: ['fill -1 5 -2 1 5 5 stone', 'fill 0 5 7 0 5 9 stone', 'fill 0 5 12 0 5 14 stone', 'fill -1 5 18 1 5 22 stone'],
+        start: 6, to: [0, 6, 21], halt: 3, over: true,
+    },
+    water: { build: ['fill -14 -3 5 14 -1 15 water', 'fill -15 0 4 -15 2 16 stone', 'fill 15 0 4 15 2 16 stone', 'fill -15 0 4 -1 2 4 stone', 'fill 1 0 4 15 2 4 stone'], to: [0, 0, 20], halt: 2 },
+    ladder: { build: ['fill -2 0 6 2 5 10 stone', 'fill 0 0 5 0 5 5 ladder[facing=north]'], to: [0, 6, 8], halt: 2 },
+    door: { build: ['fill -20 0 7 20 3 7 stone', `setblock 0 0 7 ${oak(0, 7, 'lower')}`, `setblock 0 1 7 ${oak(0, 7, 'upper')}`], to: [0, 0, 12], halt: 2 },
+    ore: { build: ['fill -6 0 9 6 3 9 stone', 'setblock 0 0 11 diamond_ore', 'setblock 1 0 11 diamond_ore', 'fill -2 0 10 3 0 10 stone', 'fill -2 0 11 -1 0 11 stone', 'fill 2 0 11 3 0 11 stone', 'fill -2 0 12 3 0 12 stone',
+        'fill -2 1 10 3 1 12 stone'], to: [0, 0, 16], halt: 2, hidden: 'diamond_ore' },
+};
+
+/** Replaces the coordinates of a command, which count from the origin and the ground. */
+function placed(command, [ox, oz]) {
+    let n = 0;
+    return command.replace(/(?<= )-?\d+(?= |$)/g, value => Number(value) + [ox, G, oz][n++ % 3]);
+}
+
+/** How it moved: seconds stood still between setting off and arriving, and how it turned. */
+export function movement(states) {
+    const at = states.map(({ message }) => message);
+    const moved = at.slice(1).map((now, i) => Math.hypot(now.x - at[i].x, now.y - at[i].y, now.z - at[i].z) > 0.02);
+    const from = moved.indexOf(true), to = moved.lastIndexOf(true);
+    let halted = 0, longest = 0, now = 0;
+    for (let i = from; i <= to; i++) {
+        now = moved[i] ? 0 : now + 1;
+        halted += moved[i] ? 0 : 1;
+        longest = Math.max(longest, now);
+    }
+    const turns = at.slice(1).map((state, i) => state.yaw - at[i].yaw);
+    // over a fifth of a second, since a slow frame shows as one jump in a single state
+    const fastest = Math.max(0, ...at.slice(4).map((state, i) => Math.abs(state.yaw - at[i].yaw) * 5));
+    // shaking: from turning one way to the other and back within a few states
+    let shakes = 0;
+    const ways = turns.map((turn, i) => ({ turn, i })).filter(({ turn }) => Math.abs(turn) > 0.7);
+    for (let i = 2; i < ways.length; i++)
+        if (ways[i].i - ways[i - 2].i <= 6 && Math.sign(ways[i].turn) !== Math.sign(ways[i - 1].turn) && Math.sign(ways[i - 1].turn) !== Math.sign(ways[i - 2].turn)) shakes++;
+    return { seconds: at.length / 20, halted: halted / 20, longest: longest / 20, fastest, shakes, food: at.at(-1)?.food, health: at.at(-1)?.health };
+}
+
+/** Goes there with the tool of an outside agent, and waits for the end. */
+export async function goThere(app, target, limit = 60, closeness = 1) {
+    const from = relay.from_mod.length;
+    const began = Date.now();
+    let answer = await app.call('goTo', { target, closeness });
+    while (answer.text.includes('STILL RUNNING') && Date.now() - began < limit * 1000) answer = await app.call('wait');
+    return { answer, states: relay.from_mod.slice(from).filter(({ message }) => message.event === 'state' && message.bot), from };
+}
+
+export async function run() {
+    const names = process.env.TRAVEL?.split(',') ?? Object.keys(COURSES);
+    const repeat = Number(process.env.TRAVEL_REPEAT ?? 1);
+    const app = await connectApp();
+    const totals = [];
+    let place = 0;
+    await server('gamerule max_block_modifications 200000');
+    for (const name of names) {
+        section(`travel: ${name}`);
+        const course = COURSES[name];
+        let worked = 0;
+        for (let i = 0; i < repeat; i++) {
+            const origin = [300 + 150 * place++, 0];
+            const start = G + (course.start ?? 0);
+            const [x, y, z] = [course.to[0] + origin[0], course.to[1] + G, course.to[2] + origin[1]];
+            await server(`tp @a ${origin[0] + 0.5} ${G + 12} ${origin[1] - 25.5} 180 0`); // looking away while it is built
+            await server('effect give @a slow_falling 4 0 true');
+            await sleep(1500);
+            for (const command of course.build) await server(placed(command, origin));
+            await sleep(300);
+            await server(`tp @a ${origin[0] + 0.5} ${start} ${origin[1] + 0.5} 180 0`);
+            await until('the player to stand', async () => Math.abs((await status()).y - start) < 0.01);
+            await sleep(400);
+            const { answer, states, from } = await goThere(app, { block_loc: [x, y, z] }, course.limit);
+            const now = await status();
+            const how = movement(states);
+            const there = Math.hypot(now.x - x - 0.5, now.z - z - 0.5) < 1.7 && Math.abs(now.y - y) < 1.1;
+            const wet = !course.over || Math.min(...states.map(({ message }) => message.y)) > start - 1;
+            const leaked = course.hidden && relay.from_mod.slice(from).some(({ text }) => text.includes(course.hidden));
+            const ok = there && answer.text.includes('DONE') && wet && !leaked && how.longest <= course.halt && how.fastest < 450 && how.shakes < 4;
+            if (ok) worked++;
+            await driver('screenshot', { name: `travel-${name}.png` });
+            check(`${name} ${i + 1}`, ok, `${there ? 'got there' : `at ${now.x.toFixed(1)} ${now.y.toFixed(1)} ${now.z.toFixed(1)}`} in ${how.seconds.toFixed(1)} s, halted ${how.halted.toFixed(1)} s, at once ${how.longest.toFixed(1)}, ` +
+                `turned at most ${how.fastest.toFixed(0)}/s, ${how.shakes} shakes${wet ? '' : ', fell in'}${leaked ? ', LEAKED' : ''}, ${now.fps} fps${there ? '' : `: ${first(answer.text)} ${answer.text.split('\n').slice(1).join(' ').slice(0, 300)}`}`);
+        }
+        totals.push(`${name} ${worked}/${repeat}`);
+    }
+    console.log(`\n      ${totals.join(', ')}`);
+    await app.call('stop');
+}

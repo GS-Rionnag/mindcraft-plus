@@ -198,7 +198,15 @@ OutsideAgents ─────┘                  src/body/skills/              
   for the owner in `problem`; `ClientAgent` shows that in place of "My brain disconnected".
 - `ClientLink` listens; the mod connects. Port and token are in `~/.mindcraft-plus/client.json`
   (`MINDCRAFT_CLIENT_FILE` overrides the path). It refuses a wrong token, any browser (an Origin header, or a Host that is not this PC), and a second mod.
-- `skills/ground.js` judges a straight walk by the blocks seen. Unseen is a problem of its own, never air.
+- `memory.js` (`body.memory`) keeps what was seen: `get(x, y, z)` is the newest look at a block with `seen_at`, or
+  undefined for never seen, which is never treated as air. It is filled by the mod's `seen` messages alone. Each world and
+  dimension has its own; the sections looked at longest ago are dropped when it is full. It emits `changed`.
+- `skills/walk.js` has `goTo` and `travelTo(ctx, target, near)`, which other skills use to get somewhere. `skills/travel.js`
+  does the work: it asks the planner in `path/` for moves over the memory, heads for the furthest block of them that a
+  straight line leads to (`skills/ground.js`), and does jumps over gaps, swimming, ladders and doors one at a time. It plans
+  again when a block on the way is not what it was, when it is off the way or stuck, and when a way that ended at the edge of
+  what was seen can go on.
+- Travel does not wait for the answers to `hold` and `aim`: that would cost ticks. A refusal ends it at the next state.
 
 ### Outside agents
 
@@ -236,7 +244,7 @@ that is all that holds it back.
 | `input/InputOut` | The only code that acts: hands key, button and mouse-move events to the game's own handlers |
 | `control/Guard` | For each physical event: let it pass, swallow it, or stop the bot. An event is physical unless `InputOut` is sending |
 | `motor/` | Per tick makes the held keys match what was asked; per frame moves the mouse along `AimCurve` |
-| `reader/` | `Reader`: the player's own state. `Sight`: what a ray from the eye reaches inside the field of view |
+| `reader/` | `Reader`: the player's own state. `Sight`: what a ray from the eye reaches inside the field of view. `Seen`: looks along each tick, for 2 ms, and sends the blocks that are new, changed or not sent for 8 s |
 | `link/Link` | Connects, retries every 2 s, and drops a connection that is silent for 5 s |
 | `buildSrc/` | `checkInputOnly`: reads the compiled mod and allows only members listed in `input-only-allowed.txt`. `checkInputOnlyCatches` runs it on `src/violations/`, which must all be caught |
 | `src/dev/` | A second mod for `npm run test:client`. Not in the jar |

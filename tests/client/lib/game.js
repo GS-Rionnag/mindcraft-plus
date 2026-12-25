@@ -74,9 +74,10 @@ export function removeWorld() {
     if (world) rmSync(path.join(game, 'saves', world), { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
 }
 
-export async function newWorld() {
+/** Makes a world and joins it: flat, or with a seed one of hills and rivers. */
+export async function newWorld(seed) {
     world = `test-${Date.now()}`;
-    await driver('world', { name: world });
+    await driver('world', { name: world, seed });
     await until('the world', async () => (await status()).x !== undefined, 60);
 }
 

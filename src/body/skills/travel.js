@@ -12,6 +12,7 @@ const SPARE = 0.08; // room kept from corners
 const SPRINT_FROM = 5; // blocks of straight line
 const STUCK_STATES = 25;
 const MAX_FAILURES = 12;
+const MAX_SEARCH = 150; // blocks walked, on top of twice the way there, without getting nearer than before
 const RISE_TICKS = 3.2; // a jump needs these to get a block up
 const ON_FOOT = new Set(['walk', 'step', 'drop']);
 
@@ -158,6 +159,15 @@ class Traveller {
             const wait = this.memory.get(...blockOf(this.plan.look)) ? 2 : end && flatDistance(middle(end.to), state) < 4 ? 5 : 20;
             if (this.states_since_plan >= wait) this.replan = true;
         }
+        const left = distance(state, goal);
+        this.walked = (this.walked ?? 0) + this.speed;
+        if (left < (this.nearest ?? Infinity) - 1) {
+            this.nearest = left;
+            this.walked = 0;
+        }
+        this.whole ??= left;
+        if (this.walked > MAX_SEARCH + 2 * this.whole && this._settled())
+            return `you searched for a way for ${Math.round(this.walked)} blocks and found none. The nearest you got was ${this.nearest.toFixed(0)} blocks from it`;
         this.states_since_plan++;
         if (this.replan && this._settled()) {
             const end = this._plan(goal);
@@ -395,7 +405,7 @@ class Traveller {
         // a jump of its own is only in the moves when there is no straight line
         const rise = line ? line.rises[0] : move.type === 'step' ? Math.max(0, this._toFace(move.to) - 0.3) : undefined;
         const jump = rise !== undefined && off < 30 && rise <= RISE_TICKS * (sprint ? 0.34 : Math.max(0.17, Math.min(this.speed, 0.22)));
-        const slow = falling && left < 1.3 || care && left < 0.8;
+        const slow = falling && left < 1.3 || care && left < (following.type === 'jump' ? 0.5 : 0.8);
         if (slow && this.speed > 0.13) return this.hold([]);
         const keys = off > 45 ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : ['forward'];
         if (sprint) keys.push('sprint');
@@ -496,8 +506,10 @@ class Traveller {
         if (this.phase.name === 'line') {
             this.aim(yaw, 25, 0.5);
             const running = this.speed > 0.1 && (this.velocity.x * along.x + this.velocity.z * along.z) / this.speed > 0.98;
-            const aligned = Math.abs(wrap(yaw - state.yaw)) < 3 && side < 0.12;
-            if (aligned && (running && gone < 0.3 || this._stepOnto(this._runUp(takeoff, along, length)))) this.phase.name = 'run';
+            // the longest jumps need an exact start. For a short one it is enough to face the other side
+            const easy = length < 3.2;
+            const aligned = Math.abs(wrap(yaw - state.yaw)) < (easy ? 8 : 3) && side < (easy ? 0.25 : 0.12);
+            if (aligned && ((running || easy) && gone < 0.3 || this._stepOnto(this._runUp(takeoff, along, length)))) this.phase.name = 'run';
             else if (!aligned) this._stepOnto(this._runUp(takeoff, along, length));
             if (this.phase.states > 100) this._failed();
             if (this.phase?.name !== 'run') return;
