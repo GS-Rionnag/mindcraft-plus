@@ -14,6 +14,7 @@ import { build, goThere } from './travel.js';
 
 export const order = 61;
 
+const FROM = Number(process.env.PASSING_FROM ?? 0); // the number of the first, so that parts of a series can run beside each other
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
 const yawTo = (a, b) => Math.atan2(-(b.x - a.x), b.z - a.z) * 180 / Math.PI;
 export const median = (list) => list.toSorted((a, b) => a - b)[list.length >> 1];
@@ -74,7 +75,7 @@ function measure({ ticks, aims }) {
 async function compare(app, name, repeat) {
     section(`passing: ${name}, with and without a look`);
     const scene = SCENES[name], all = { without: [], with: [] };
-    for (let i = 0; i < repeat; i++) {
+    for (let i = FROM; i < FROM + repeat; i++) {
         for (const kind of i % 2 ? ['with', 'without'] : ['without', 'with']) {
             const run = await walk(app, scene, i, kind === 'with' && 'cow');
             const how = measure(run);
@@ -107,7 +108,7 @@ async function hits(app, name, repeat) {
     const all = [];
     for (let i = 0; i < repeat; i++) {
         await kill();
-        const n = i + Number(process.env.PASSING_FROM ?? 0);
+        const n = i + FROM;
         const [x, z] = COMES[n % COMES.length];
         const { origin, to } = await build({ to: [0, 0, 45], build: [] });
         await server('effect clear @a');
@@ -151,7 +152,7 @@ function fight({ ticks, ids }) {
 async function owner(app, repeat, hit = false) {
     section(`passing: the owner takes the mouse during the ${hit ? 'hit' : 'look'}`);
     if (hit) await server('difficulty easy');
-    for (let i = 0; i < repeat; i++) {
+    for (let i = FROM; i < FROM + repeat; i++) {
         await kill();
         const { origin, to: [x, y, z] } = await build({ to: [0, 0, 40], build: hit ? [] : [summon('cow', 3, 20)] });
         let more = { watch: { entity_type: 'cow' } };
@@ -168,21 +169,25 @@ async function owner(app, repeat, hit = false) {
         await until(hit ? 'the turn to the husk' : 'the look', () => aims(from).some(({ look, strike }) => look || strike), 15);
         const wait = Math.random() * (hit ? 600 : 1100);
         await sleep(wait);
+        // the first move after the cursor was grabbed may be the grab's own
         await driver('move', { x: 503 + i, y: 300 });
+        await driver('move', { x: 506 + i, y: 300 });
         const now = await status();
         const asked = relay.asked.length;
-        await app.call('resume').catch(() => {});
         await going;
+        const resumed = app.call('resume'); // which answers when the walk is over
         await until('the walk to go on', async () => (await status()).down.includes('key.forward'), 5).catch(() => {});
         await sleep(700);
         const { ticks } = await driver('record', { on: false });
+        writeFileSync(path.join(game, `passing-owner${hit ? '-hit' : ''}-${i + 1}.json`), JSON.stringify({ ticks }));
         const stop = ticks.findIndex(({ bot }, n) => !bot && ticks[n - 1]?.bot);
         const pressed = ticks.slice(stop).filter(({ bot, keys }) => !bot && keys);
         const old = relay.asked.slice(asked).filter(({ message }) => message.op === 'aim' && (message.x !== undefined || message.entity !== undefined));
         const late = ticks.slice(stop).filter(({ keys }) => keys.includes('L')).length;
-        check(`stop ${i + 1}, ${Math.round(wait)} ms into it`, !now.bot && now.down.length === 0 && pressed.length === 0 && old.length === 0 && late === 0 && ticks.at(-1).keys.includes('W'),
+        check(`stop ${i + 1}, ${Math.round(wait)} ms into it`, stop > 0 && !now.bot && now.down.length === 0 && pressed.length === 0 && old.length === 0 && late === 0 && ticks.at(-1).keys.includes('W'),
             `held then: ${now.down.join() || 'nothing'}, held while the owner had control: ${pressed.length} ticks, aims at it afterwards: ${old.length}, clicks: ${late}, after resume: ${ticks.at(-1).keys}`);
         await app.call('stop');
+        await resumed;
         await sleep(100);
     }
     if (hit) await server('difficulty peaceful');
