@@ -14,6 +14,7 @@ const TICKS = 80;
 /** Within this of their feet they pick it up without a step. The game adds a little chance to each throw. */
 export const AT_FEET = 1;
 const CHANCE = 0.07; // blocks a tick more or less upwards. The game goes to 0.1, and mostly stays well within this
+const MOST_CHANCE = 0.1;
 const PICKED_UP = 1.35; // blocks from them. They reach a little further
 /** Further than this from its own feet it does not pick it up again. */
 export const OUT_OF_REACH = 1.7;
@@ -23,10 +24,12 @@ function solid(world, x, y, z) {
     const block = world.get(Math.floor(x), Math.floor(y), Math.floor(z));
     if (!block) return undefined;
     const height = y - Math.floor(y);
+    // a fence, a wall or a closed gate reaches up into the block over it
+    if (world.get(Math.floor(x), Math.floor(y) - 1, Math.floor(z))?.top > height + 1) return true;
     return block.top !== undefined && height >= block.bottom && height < block.top;
 }
 
-/** @returns {{x, y, z} | null} where it comes to rest, or null when it meets something that was not seen, or is burnt. */
+/** @returns {{x, y, z, burns} | null} where it comes to rest or burns, or null when it meets something that was not seen. */
 export function landing(world, state, yaw, pitch, chance = 0) {
     const [a, b] = [yaw, pitch].map(degrees => degrees * Math.PI / 180);
     const item = { x: state.x, y: state.eye - HAND, z: state.z };
@@ -53,7 +56,7 @@ export function landing(world, state, yaw, pitch, chance = 0) {
             item.y += speed.y;
         }
         const own = world.get(Math.floor(item.x), Math.floor(item.y), Math.floor(item.z));
-        if (/lava|fire|cactus/.test(own?.name)) return null;
+        if (/lava|fire|cactus/.test(own?.name)) return { ...item, burns: true };
         speed.y *= DRAG;
         for (const axis of ['x', 'z']) speed[axis] *= lies ? SLIDE : DRAG;
         if (lies && Math.hypot(speed.x, speed.z) < 0.003) break;
@@ -72,12 +75,14 @@ export function planToss(world, state, to) {
     const face = -Math.atan2(to.y + to.height * 0.85 - state.eye, flatDistance(state, to)) * 180 / Math.PI;
     const lands = (pitch, near, chance) => {
         const item = landing(world, state, yaw, pitch, chance);
-        return !!item && flatDistance(item, to) <= near && Math.abs(item.y - to.y) < 0.6 && flatDistance(item, state) >= OUT_OF_REACH;
+        return !!item && !item.burns && flatDistance(item, to) <= near && Math.abs(item.y - to.y) < 0.6 && flatDistance(item, state) >= OUT_OF_REACH;
     };
     let unsure = null;
     for (let off = 0; off <= 60; off += 4) {
         for (const pitch of [face + off, face - off]) {
             if (Math.abs(pitch) >= 70 || !lands(pitch, AT_FEET, 0)) continue;
+            // it may fall short, but not into lava
+            if ([MOST_CHANCE, -MOST_CHANCE].some(chance => landing(world, state, yaw, pitch, chance)?.burns)) continue;
             if (lands(pitch, PICKED_UP, CHANCE) && lands(pitch, PICKED_UP, -CHANCE)) return { yaw, pitch, sure: true };
             unsure ??= { yaw, pitch, sure: false };
         }

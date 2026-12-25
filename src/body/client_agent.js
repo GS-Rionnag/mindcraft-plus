@@ -348,7 +348,9 @@ export class ClientAgent extends Agent {
             if (!this.mayAct()) return;
             this.cut.task = null; // it does something else now
             result = await this.runner.run(name, params, this.driver);
-        });
+            // following somebody is over when something else is wanted, and not after the usual 10 minutes
+        }, TASKS[name]?.lasts ? { timeout: -1 } : {});
+        if (result?.status === 'interrupted' && result.by === 'owner' && result.message) this.bot.modes.behavior_log += `What ${name} did until then: ${result.message}\n`;
         if (result?.status === 'done' || result?.status === 'failed') return `Action output:\n${result.message}`;
     }
 

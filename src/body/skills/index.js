@@ -41,7 +41,8 @@ const TIMES = { type: 'integer', minimum: 1, maximum: 2304 };
 /**
  * The tasks a driver can give a TaskRunner. Each one is also a tool for outside agents (tools.js) as it stands here:
  * description is written for a model, params is a JSON schema per param, and those not in optional must be given. A
- * param named target is checked for names the game does not have.
+ * param named target is checked for names the game does not have. One that lasts goes on for the seconds it is given, or
+ * without an end.
  */
 export const TASKS = {
     lookAt: {
@@ -144,6 +145,7 @@ export const TASKS = {
         run: follow,
         description: 'Follow a player, or the nearest creature of a type, or one by its id, and stay near them: you walk and run along behind them, stop when they stop, and step out of ' +
             'their way. It goes on until the time is over, you do something else, or you lose them. Then you are told where you saw them last. You know where they are only while you see them.',
+        lasts: true,
         params: {
             target: FOLLOWED,
             seconds: { type: 'integer', minimum: -1, description: 'For how long. -1, for until something else is to be done, if not given.' },
@@ -154,6 +156,7 @@ export const TASKS = {
     stay: {
         run: stay,
         description: 'Stay where you are and do nothing else, for some seconds or until something else is to be done. You do not defend yourself meanwhile.',
+        lasts: true,
         params: {
             seconds: { type: 'integer', minimum: -1, description: 'For how long. -1, for until something else is to be done, if not given.' },
             strict: { type: 'boolean', description: 'Makes no difference for now: nothing else moves you while you stay.' },
