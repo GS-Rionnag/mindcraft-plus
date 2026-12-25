@@ -1,7 +1,7 @@
 // films a walk over hills with 3, 2 and 1 pictures a tick, and none: what each costs the game. SECONDS, PER="3,2,1,0"
 import { execSync } from 'node:child_process'; import { readFileSync, rmSync, statSync } from 'node:fs'; import path from 'node:path';
-import { driver, endGame, newWorld, pace, removeWorld, startGame } from '../tests/client/lib/game.js';
-import { killAll, sleep } from '../tests/client/lib/checks.js'; import { startRelay } from '../tests/client/lib/relay.js';
+import { driver, endGame, newWorld, pace, removeWorld, startGame } from './lib/game.js';
+import { killAll, sleep } from './lib/checks.js'; import { startRelay } from './lib/relay.js';
 let x = 400; const seconds = +(process.env.SECONDS ?? 12); const out = path.resolve('client-mod/run/films');
 startRelay(); await startGame(); await newWorld('7');
 await driver('server', { command: 'time set 6000' }); await driver('server', { command: 'gamemode creative @a' });

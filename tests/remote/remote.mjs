@@ -13,7 +13,7 @@
 //                               game if not given, and --cores says nothing
 //   --first                     go before all others: only for what others wait on
 //   --last                      let all others go first: for long series nobody waits for
-//   --memory <GB>               it needs at most, 4 if not given
+//   --memory <GB>               it needs at most, 4 if not given. A command that takes more than twice as much is ended, with code 76
 //   --minutes <n>               it is ended after so long, 120 if not given
 //   --with <file or folder>     something git ignores that the command needs. Can be given more than once
 //   --env <NAME>                an environment variable to take along, or NAME=value. Can be given more than once

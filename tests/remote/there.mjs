@@ -5,8 +5,8 @@
 //   node there.mjs forget  the first line names a run whose results have arrived. It is deleted
 //   node there.mjs ready   the first line names a workspace on this machine. It gets its npm packages (agent.mjs)
 //
-// Everything stays in one folder, ~/mindcraft-tests. Nothing here listens on a port. Exit codes of its own: 75 no room, 124 took too
-// long, 130 remote.mjs is gone.
+// Everything stays in one folder, ~/mindcraft-tests. Nothing here listens on a port. Exit codes of its own: 75 no room, 76 it took more
+// than twice the memory it asked for, 124 took too long, 130 remote.mjs is gone.
 
 import { Buffer } from 'node:buffer';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
@@ -29,6 +29,8 @@ const SHARED_WHEN_IDLE = 4; // while less than half of the machine is busy: most
 const GAME_THREADS = 4; // the processors a game believes it has, or each would start a thread for all of them
 const FIRST_SLOT = 1000; // of the test games
 const LEAVE_MEMORY_GB = 8;
+const MOST_MEMORY = 2; // times what it asked for. A run that takes more ends
+const WALL_MEMORY = 3; // times, where the system itself stops one that grew faster than we look
 const STOP_MEMORY_GB = 5; // the youngest run ends when others have used up what was left
 const LEAVE_DISK_GB = 40;
 const SILENCE_S = 60; // without a word from remote.mjs, which speaks every 5 s
@@ -199,7 +201,7 @@ function gamesLag(others) {
 const SLICES = { 'mindcrafttests.slice': '50', 'mindcrafttests-games.slice': '1000', 'mindcrafttests-other.slice': '100' };
 
 /** What goes before a command so that it runs in its group. Nothing where that does not work. */
-function group(game, id) {
+function group(game, id, memory) {
     const env = { ...process.env, XDG_RUNTIME_DIR: `/run/user/${process.getuid()}` };
     const slice = `mindcrafttests-${game ? 'games' : 'other'}.slice`;
     const scope = ['systemd-run', '--user', '--scope', '--quiet', '--collect', `--slice=${slice}`];
@@ -208,7 +210,7 @@ function group(game, id) {
         return [];
     }
     for (const [name, weight] of Object.entries(SLICES)) spawnSync('systemctl', ['--user', 'set-property', '--runtime', name, `CPUWeight=${weight}`], { env });
-    return ['env', `XDG_RUNTIME_DIR=${env.XDG_RUNTIME_DIR}`, ...scope, `--unit=${unitOf(id)}`, 'env', '-u', 'XDG_RUNTIME_DIR'];
+    return ['env', `XDG_RUNTIME_DIR=${env.XDG_RUNTIME_DIR}`, ...scope, `--unit=${unitOf(id)}`, `--property=MemoryMax=${Math.round(memory * WALL_MEMORY * 1024)}M`, '--property=MemorySwapMax=0', 'env', '-u', 'XDG_RUNTIME_DIR'];
 }
 
 /** Waits until there is room, and returns the cores this run may use. */
@@ -455,6 +457,9 @@ async function run(spec, lines) {
         if (Date.now() - heard > SILENCE_S * 1000) end('nothing heard from the other side, so this run ends', 130);
         if (!child) return;
         if (Date.now() - began > spec.minutes * 60000) end(`it took longer than ${spec.minutes} minutes (--minutes)`, 124);
+        // others were let in, or kept waiting, by what each asked for: one that held 23 GB instead of 4 kept 65 waiting
+        const holds = memoryOf(spec.id);
+        if (holds > spec.memory * MOST_MEMORY) end(`it holds ${holds.toFixed(1)} GB of memory and asked for ${spec.memory}, so it ends. If it needs that much, say so with --memory`, 76);
         if (memoryFree() < STOP_MEMORY_GB) {
             // the one that took most beyond what it asked for, or else the youngest
             const running = places().filter(place => place.cores).map(place => ({ ...place, over: memoryOf(place.id) - place.memory }));
@@ -479,13 +484,14 @@ async function run(spec, lines) {
     note(`running on ${cpus.length} threads of ${os.hostname()}`);
     const pace = path.join(PACE, spec.id);
     if (spec.games) mkdirSync(pace, { recursive: true });
-    const before = [...group(!!spec.games, spec.id), 'nice', '-n', '10', 'taskset', '-c', cpus.join(',')];
+    const before = [...group(!!spec.games, spec.id, spec.memory), 'nice', '-n', '10', 'taskset', '-c', cpus.join(',')];
     child = spawn(before[0], [...before.slice(1), ...spec.command], { cwd: path.join(dir, spec.folder), detached: true, stdio: ['ignore', 'inherit', 'inherit'],
         env: surroundings(temp, { ...spec.env, ...(spec.games ? { CLIENT_TEST_SLOT: String(slot), MINDCRAFT_TESTS_PACE: pace, JAVA_TOOL_OPTIONS: `-XX:ActiveProcessorCount=${GAME_THREADS}` } : {}), MINDCRAFT_TESTS_RUN: spec.id }) });
     const code = await new Promise(resolve => {
         child.on('error', error => { note(error.message); resolve(127); });
         child.on('exit', (code, signal) => resolve(code ?? 128 + (os.constants.signals[signal] ?? 0)));
     });
+    if (code === 137 && !over) note(`something was killed. If it grew very fast, it may have gone over ${spec.memory * WALL_MEMORY} GB, ${WALL_MEMORY} times what it asked for with --memory`);
     killRun(spec.id, child.pid); // what it left running
     rmSync(pace, { recursive: true, force: true });
     clearInterval(watch);
