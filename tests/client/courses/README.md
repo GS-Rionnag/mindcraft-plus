@@ -50,6 +50,8 @@ before it if you like. The others are compared with the first, at most four of t
 
 ## Read the results
 
+[BASELINE.md](BASELINE.md) has the first scores, of 2026-12-25.
+
 `results/<name>/` (not in git, some 10 KB a course) has `summary.md`, `results.json` with a row for each run, a trace of
 every run that did not succeed (`[seconds, x, y, z]` in the course's coordinates, and what the bot reported), and the end of
 each candidate's log. `minutes` and `seconds` are the PC's time, the rest is the course's.
