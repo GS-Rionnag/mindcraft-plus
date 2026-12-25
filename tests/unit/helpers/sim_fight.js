@@ -16,8 +16,10 @@ const KINDS = { // speed in blocks per tick
 };
 const AIR = 300; // ticks under water
 const UNDER_WATER = 7; // blocks an arrow gets there
+const LEAD = 2 / 11 * 20; // ticks
 const SWEEP = 1.4, REMEMBERED = 60, LOST = 10; // as Motor.java and Spared.java have them
 const SWORDS = { iron_sword: [6, 12.5], stone_sword: [5, 12.5], wooden_sword: [4, 12.5] };
+const AXES = { iron_axe: [9, 22.2], stone_axe: [9, 25] };
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
 
 export class SimFight extends SimBody {
@@ -57,7 +59,15 @@ export class SimFight extends SimBody {
         this.clock();
         this.ticks++;
         const foe = this.orders && this.mobs.find(({ id }) => id === this.orders.id);
-        if (foe && this._sees(foe)) this.aim = { point: { x: foe.x, y: Math.min(Math.max(this.player.pos.y + 1.62, foe.y + foe.height * 0.3), foe.y + foe.height * 0.85), z: foe.z } };
+        if (foe && this._sees(foe)) {
+            // as Motor.java, as far ahead as the view is behind
+            const off = { id: foe.id, x: foe.x - this.player.pos.x, z: foe.z - this.player.pos.z };
+            const was = this.off?.id === foe.id ? this.off : off;
+            this.off = off;
+            this.goes = this.goes?.id === foe.id ? this.goes : { id: foe.id, x: 0, z: 0 };
+            for (const axis of ['x', 'z']) this.goes[axis] = (this.goes[axis] + off[axis] - was[axis]) / 2;
+            this.aim = { point: { x: foe.x + this.goes.x * LEAD, y: Math.min(Math.max(this.player.pos.y + 1.62, foe.y + foe.height * 0.4), foe.y + foe.height * 0.65), z: foe.z + this.goes.z * LEAD } };
+        }
         this._mobs();
         this._breathe();
         this._follow(foe);
@@ -77,10 +87,10 @@ export class SimFight extends SimBody {
         this._crossbow(foe);
         for (const answer of this.answers) if (--answer.ticks === 0) answer.give();
         for (const arrow of this.flying) if (--arrow.ticks === 0 && !arrow.foe.gone) this._reach(arrow.foe, 8);
-        const [damage, period] = SWORDS[this.holding] ?? [1, 5];
+        const [damage, period] = SWORDS[this.holding] ?? AXES[this.holding] ?? [1, 5];
         this.charge = Math.min(this.charge + 1, period);
         this.strength = this.charge / period;
-        if (this.has_control && foe && this.orders?.strike && !shield && this.strength >= 0.95 && !foe.red && this._onIt(foe) && this._free(foe)) this._strike(foe, damage);
+        if (this.has_control && foe && this.orders?.strike && !shield && this.strength >= 0.95 && !foe.red && !this._rises() && this._onIt(foe) && this._free(foe)) this._strike(foe, damage);
         super.tick();
     }
 
@@ -133,6 +143,11 @@ export class SimFight extends SimBody {
 
     _falls() {
         return !this.player.onGround && this.player.vel.y < -0.1;
+    }
+
+    /** The mod waits for the way down. */
+    _rises() {
+        return !this.player.onGround && !this._falls() && !this.player.isInWater;
     }
 
     _spared() {
@@ -193,6 +208,10 @@ export class SimFight extends SimBody {
     _strike(foe, damage) {
         this.strikes++;
         this.charge = 0;
+        if (this._falls() && !this.sprinting && !this.player.isInWater) {
+            damage *= 1.5;
+            this.criticals = (this.criticals ?? 0) + 1;
+        }
         const reached = [foe, ...SWORDS[this.holding] && !this.sprinting && !this._falls() ? this.mobs.filter(mob => mob !== foe && !mob.gone && Math.hypot(mob.x - foe.x, mob.z - foe.z) < 1.4) : []];
         for (const mob of reached) this._reach(mob, mob === foe ? damage : 1, mob === foe && this.sprinting ? 0.9 : 0.4);
     }
@@ -213,7 +232,8 @@ export class SimFight extends SimBody {
         const away = Math.hypot(foe.x - x, foe.z - z);
         const off = Math.abs(wrap(Math.atan2(x - foe.x, foe.z - z) * 180 / Math.PI - this.yaw));
         if (foe.fenced?.(this.player.pos)) return false; // something stands between, though it is seen over that
-        return away < 2.9 + foe.width / 2 && Math.sin(off * Math.PI / 180) * away < foe.width / 2 - 0.05 && off < 90
+        const eye = this.player.pos.y + 1.62, up = Math.max(0, eye - foe.y - foe.height, foe.y - eye);
+        return away < Math.sqrt(Math.max(0, 2.9 ** 2 - up ** 2)) + foe.width / 2 && Math.sin(off * Math.PI / 180) * away < foe.width / 2 - 0.05 && off < 90
             && !this.mobs.some(mob => mob !== foe && !mob.gone && Math.hypot(mob.x - x, mob.z - z) < away - 0.3 && Math.abs(wrap(Math.atan2(x - mob.x, mob.z - z) * 180 / Math.PI - this.yaw)) < 8);
     }
 

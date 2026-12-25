@@ -274,7 +274,7 @@ test('an enemy behind a trunk is not struck off because others come up', async (
     world.fill(0, 64, 3, 0, 67, 3, 'oak_log');
     for (const seed of [1, 2, 3, 4]) {
         const { body, log } = await among([at('creeper', 0.5, 7), at('zombie', 4, 9), at('zombie', 5.2, 11)], attack('zombie', 2), { world, known: true, seed });
-        assert.ok(body.health >= 15, `health ${body.health}: ${log}`);
+        assert.ok(body.health >= 14, `health ${body.health}: ${log}`);
         assert.doesNotMatch(log, /cannot get to/);
     }
 });

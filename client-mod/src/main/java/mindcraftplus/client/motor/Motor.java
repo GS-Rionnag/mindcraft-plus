@@ -305,6 +305,8 @@ public final class Motor {
         if (seen < human.reactionTicks() || sinceClick < human.clickTicks()) return false;
         // with a shield up, or a bow drawn, the game throws the click away
         if (unseen > 0 || creature == null || player.isUsingItem() || player.getAttackStrengthScale(0) < CHARGED) return false;
+        // off the ground, on the way down: that does half as much again
+        if (!player.onGround() && !falls && !player.isInWater() && !player.onClimbable()) return false;
         Sight sight = Sight.now();
         if (sight.stillHurt(orders.id)) return false;
         Vec3 eye = player.getEyePosition();

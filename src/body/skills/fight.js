@@ -32,6 +32,11 @@ const BESIDE = 3; // blocks from the enemy at which one to spare can be what hol
 const BEHIND = 40; // states for which one that hit and was not seen is taken to be there yet
 const TURN = 14; // states to turn round to it
 const JUMP = 14; // states
+const FALLS = 8; // states from the jump key to the first in which a blow falls
+const OFF_GROUND = 1; // blocks the eyes are higher then
+const EARLY = 2; // states before the jump in which it walks to where it is to be
+const OTHERS = 4; // blocks at which another enemy could hit it in the air. Within twice that there may be one: among more, a sweep and a push are worth more
+const TOO_QUICK = /spider$|^(wolf|hoglin|zoglin|piglin_brute|vindicator|ravager|silverfish|endermite|enderman)$/; // these are there before the blow falls. In simulated fights a jump cost more health there, and won no time
 const NO_NEARER = 20 * 8; // states of a journey that brings it no nearer
 const NO_WAY = 3; // journeys that led nowhere
 const NO_WAYS = 5; // of them, to whomever, after which the others are not tried either
@@ -44,6 +49,9 @@ const MOVED = 1; // blocks
 const DEAD = 'is dead', UNREACHED = 'cannot be got to', UNHIT = 'cannot be hit'; // why one is let be
 
 const nameOf = (entity) => entity.player ?? entity.type;
+
+/** For comparing fights with and without. */
+export const HABITS = { criticals: true };
 
 export class Fight {
     /**
@@ -286,12 +294,17 @@ export class Fight {
         // the mod lets go of one it did not see for half a second, and has to be asked again
         if (foe.fresh && state.creature?.id !== foe.id && this.states % 4 === 0) stance.aimed = null;
         stance.face(foe.id, blowAt(foe, state, this.toSpare(), this.fair(), !shield));
+        if (state.on_ground) this.ground = state.y;
+        if (!stance.keys.includes('forward')) this.runs = false;
+        const critical = !shield && this._jumpsToHit(foe, crowd, ready);
         const { wish, sprint } = this._where(foe, crowd, ready, reach, line);
-        const steps = wish && step(this.memory, state, wish, { last: stance.keys, wade: inShallows(this.memory, foe) && wish.x * (foe.x - state.x) + wish.z * (foe.z - state.z) > 0 });
+        // off the ground the steps are judged as from where it jumped
+        const steps = wish && step(this.memory, this.jumped ? { ...state, y: this.ground } : state, wish, { last: stance.keys, wade: inShallows(this.memory, foe) && wish.x * (foe.x - state.x) + wish.z * (foe.z - state.z) > 0 });
         this.cornered = !!wish && !steps;
         const keys = steps ? [...steps.keys] : [];
-        if (steps?.jump || this._jumpsForIt(foe)) keys.push('jump');
-        if (sprint && keys.includes('forward') && !keys.includes('left') && !keys.includes('right') && state.food > 6 && !shield) keys.push('sprint');
+        if (steps?.jump || critical || this._jumpsForIt(foe)) keys.push('jump');
+        if (sprint && !this.jumped && keys.includes('forward') && !keys.includes('left') && !keys.includes('right') && state.food > 6 && !shield) keys.push('sprint');
+        if (keys.includes('sprint')) this.runs = true;
         if (shield) keys.push('use');
         stance.hold(keys);
         return undefined;
@@ -350,6 +363,43 @@ export class Fight {
         if (this.held_back <= HELD_BACK) return false;
         const fair = new Set(this.fair().map(({ id }) => id));
         return this.toSpare().some(entity => entity.id !== foe.id && !fair.has(entity.id) && flatDistance(entity, foe) < BESIDE);
+    }
+
+    /**
+     * Whether to press jump now, for a blow that falls on the way down and does half as much again. Off the ground one cannot get out of the way,
+     * so only where there is room, and so that the weapon is ready and the enemy there when it falls.
+     */
+    _jumpsToHit(foe, crowd, ready) {
+        const { state } = this;
+        const closes = this.was?.id === foe.id && foe.fresh ? Math.max(-0.1, Math.min(0.3, this.was.away - foe.away)) : 0;
+        this.closes = this.was?.id === foe.id ? (this.closes ?? 0) * 0.7 + closes * 0.3 : 0;
+        this.was = { id: foe.id, away: foe.away };
+        if (this.jumped && (state.on_ground && this.states - this.jumped > 3 || this.states - this.jumped > JUMP)) this.jumped = 0;
+        const left = this.jumped ? Math.max(0, FALLS - this.states + this.jumped) : FALLS;
+        // how far off it is once the blow falls, and from how far that reaches
+        this.then = foe.away - this.closes * left;
+        if (this.jumped) return state.on_ground;
+        this.from = reachTo(foe, { ...state, eye: state.eye + OFF_GROUND });
+        this.critical = HABITS.criticals && state.on_ground && !state.in_water && !state.climbing && foe.fresh && foe.type !== 'creeper' && !foe.baby && !TOO_QUICK.test(foe.type) && !this.hissing.size
+            && crowd.every(({ away }) => away > OTHERS) && this.threats.filter(({ id, away }) => id !== foe.id && away < 2 * OTHERS).length <= 1 && foe.away < this.from + 2 && this._hasRoom();
+        if (!this.critical || this.runs || ready > FALLS || this.then > this.from - 0.1 || this.then < hitsAt(foe) + 0.2 || foe.away < reachTo(foe, state) && ready <= 0) return false;
+        this.jumped = this.states;
+        return true;
+    }
+
+    /** Whether one can jump here and come down a step beside: nothing over the head, and firm ground around. */
+    _hasRoom() {
+        const { state, memory } = this;
+        const [x, y, z] = [state.x, state.y + 0.01, state.z].map(Math.floor);
+        for (const up of [2, 3]) {
+            const over = memory.get(x, y + up, z);
+            if (!over || over.bottom !== undefined || over.liquid) return false;
+        }
+        for (let i = 0; i < 8; i++) {
+            const way = along(i * 45);
+            if (lineTo(memory, state, { x: state.x + way.x, z: state.z + way.z }, 0.05).problem) return false;
+        }
+        return true;
     }
 
     /** A creeper that was there a moment ago: looks where it is now, before anything else, and backs off meanwhile. */
@@ -435,6 +485,9 @@ export class Fight {
         if (foe.away > reach + 1.5) return { wish: pushed(to), sprint: line.length > 3 };
         // a post, or one to spare, stands in the way, and not from every side: a few steps round it, and a moment for the view to settle
         if (this.no_blow >= NO_BLOW && this.no_blow % NO_BLOW < ROUND) return { wish: pushed(mix(across, to, foe.away > reach - 0.4 ? 0.5 : 0)) };
+        // for a blow out of a jump it walks: one that runs hits no harder for falling
+        if (this.jumped || this.critical && ready <= FALLS + EARLY && ready > 0)
+            return { wish: this.then > this.from - 0.3 ? to : this.then < hits + 0.6 ? pushed(back) : crowd.length ? pushed({ x: 0, z: 0 }) : null };
         // in to be there when the weapon is, and out of its reach until then
         if (ready <= 3) return { wish: foe.away > reach - 0.2 ? to : foe.away < hits ? pushed(back) : crowd.length ? pushed({ x: 0, z: 0 }) : null, sprint: true };
         if (foe.away < reach + 0.2) return { wish: pushed(this.cornered ? across : back) };
