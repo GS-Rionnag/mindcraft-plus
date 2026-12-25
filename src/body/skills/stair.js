@@ -20,7 +20,6 @@ const FALLING = 12; // states until sand has come down a few blocks
 const MOST_AGAIN = 2; // times that a block which does not fall is dug in one place. A server can put it back
 const HANGS_WITHIN = 5; // blocks over the feet
 const LANDS = 20; // states until one who is just stepping down stands
-const GIVES_WAY = 5; // states until sand with nothing under it has begun to fall
 const PLUGS = 2;
 const MOST_TRIES = 2;
 const CLEAR_OF_LAVA = 5; // blocks from where it can come down
@@ -118,6 +117,8 @@ class Stair {
         places.sort((a, b) => Math.hypot(a[0] + 0.5 - x, a[2] + 0.5 - z) - Math.hypot(b[0] + 0.5 - x, b[2] + 0.5 - z));
         for (const at of places) {
             const under = [at[0], feet - 1, at[2]];
+            const inside = this.memory.get(...at);
+            if (inside && !isFree(inside) && inside.top >= 1) continue; // a wall it leans on
             if (carries(this.memory.get(...under) ?? await this.see(under))) return at;
         }
         throw new Blocked('nothing firm is under you');
@@ -435,7 +436,7 @@ class Stair {
             let ground = await this.see(under);
             if (FALLS.test(ground.name)) {
                 // what lay on it was dug, and with a hole below it goes down a moment later
-                for (let i = 0; i < GIVES_WAY; i++) await this.ctx.nextState();
+                for (let i = 0; i < FALLING; i++) await this.ctx.nextState();
                 ground = await this.see(under);
                 const below = this.memory.get(under[0], under[1] - 1, under[2]);
                 if (below && isFree(below)) throw new Blocked(`${ground.name} at ${placeText(under)}, which has nothing under it`, kind === 'down');
@@ -689,7 +690,8 @@ export async function digDown(ctx, { distance: blocks = 10 }) {
     if (!why) why = await stair.letIn();
     const down = top[1] - stair.at[1];
     const safe = stair.opened ? await stair.getSafe() : '';
-    const way = down ? ` The stair begins at ${placeText(top)}${safe ? '' : ', and you can walk back up'}.` : '';
+    const fell = ctx.body.state.y < stair.at[1] - 1;
+    const way = down ? ` The stair begins at ${placeText(top)}${safe || fell ? '' : ', and you can walk back up'}.` : '';
     if (why) ctx.fail(`You stopped ${blocksText(down)} down, because of ${why}.${safe} You are at ${await here(ctx)}.${way} ${stair.done()}`);
     else ctx.log(`You are ${blocksText(down)} further down, at ${await here(ctx)}.${way} ${stair.done()}`);
 }

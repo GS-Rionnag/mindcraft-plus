@@ -6,13 +6,13 @@ import { SimWorld } from './helpers/sim_body.js';
 import { SimMiner } from './helpers/sim_miner.js';
 
 /** Runs tasks one after another in a small world: [[name, params], ...]. */
-async function play(build, tasks, { start = {}, items = {}, gives_back = null, watch = () => {} } = {}) {
+async function play(build, tasks, { start = {}, items = {}, gives_back = null, flows = false, tool = 1, watch = () => {} } = {}) {
     const world = new SimWorld();
     build(world);
     let seed = 17;
     const body = new SimMiner(world, start, () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
     body.items = items;
-    body.gives_back = gives_back;
+    Object.assign(body, { gives_back, flows, tool });
     let fell = 0;
     let top = body.state?.y ?? 64;
     const runner = new TaskRunner(body, TASKS);
@@ -192,4 +192,50 @@ test('lava that shows while it walks stops it and it goes back', async () => {
         assert.match(result.message, /because of lava/);
         assert.ok(body.trace.every(({ z }) => z < 2.7), `went on to ${Math.max(...body.trace.map(({ z }) => z))}`);
     }
+});
+
+/** Stone all around, and lava in one place. */
+const lava = (...at) => w => {
+    w.fill(-14, 30, -14, 14, 63, 14, 'stone');
+    w.fill(0, 40, -6, 0, 42, 0, 'air');
+    w.set(...at, 'lava');
+};
+
+test('lava that a stair down opens does not reach it, and it climbs out', async () => {
+    for (const at of [[-1, 60, 6], [0, 60, 7], [0, 61, 6]]) for (const tool of [1.5, 3.6]) {
+        const { results: [result], body } = await play(lava(...at), [down(8)], { flows: true, tool });
+        assert.equal(result.status, 'failed', result.message);
+        assert.match(result.message, /because of lava.*You went back up from it.*You are at \(0, 64, 0\)/);
+        assert.doesNotMatch(result.message, /you can walk back up/);
+        assert.equal(body.in_lava, 0, `${at}`);
+    }
+});
+
+test('goToSurface closes the hole to lava that it opened, and says so', async () => {
+    for (const at of [[1, 46, 5], [0, 48, 7], [0, 44, 3]]) {
+        const { results: [result], body } = await play(lava(...at), [UP], { start: { y: 40 }, flows: true, tool: 1.5 });
+        assert.match(result.message, /because of lava.*You closed the hole to the lava with 1 cobblestone/);
+        assert.equal(body.in_lava, 0, `${at}`);
+    }
+});
+
+test('goToSurface does not dig under hanging gravel, gets out of a closed hole, and crosses a flat hall', async () => {
+    const stone = w => w.fill(-14, 30, -14, 14, 62, 14, 'stone');
+    const { results: [gravel], body } = await play(w => {
+        stone(w);
+        w.fill(-2, 40, -3, 2, 41, 3, 'air');
+        w.fill(-9, 42, -9, 9, 44, 9, 'gravel');
+    }, [UP], { start: { y: 40 } });
+    assert.match(gravel.message, /because of gravel at .*, which would come down on you/);
+    assert.equal(body.buried, 0);
+    const { results: [hole] } = await play(w => { stone(w); w.fill(0, 58, 0, 0, 59, 0, 'air'); }, [UP], { start: { y: 58 } });
+    assert.equal(hole.status, 'done', hole.message);
+    const { results: [hall] } = await play(w => { stone(w); w.fill(-13, 50, -13, 13, 55, 13, 'air'); }, [UP], { start: { y: 50 } });
+    assert.equal(hall.status, 'done', hall.message);
+});
+
+test('digDown does not step on sand that has nothing under it', async () => {
+    const { results: [result], fell } = await play(w => { w.fill(-9, 40, -9, 9, 59, 9, 'air'); w.fill(-9, 60, -9, 9, 60, 9, 'gravel'); }, [down(6)]);
+    assert.equal(result.status, 'failed');
+    assert.ok(fell < 1.1, `fell ${fell}`);
 });
