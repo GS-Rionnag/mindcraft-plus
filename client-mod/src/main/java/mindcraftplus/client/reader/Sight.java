@@ -17,6 +17,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.AbstractBannerBlock;
@@ -81,7 +82,7 @@ public final class Sight {
         return Double.MAX_VALUE;
     }
 
-    private boolean inView(Vec3 point) {
+    boolean inView(Vec3 point) {
         Vec3 to = point.subtract(eye);
         double depth = to.dot(forward);
         return depth > 0 && to.lengthSqr() <= range * range
@@ -89,7 +90,7 @@ public final class Sight {
     }
 
     /** Whether nothing opaque is between the eye and the point, leaving out the block at target itself. */
-    private boolean clear(Vec3 point, BlockPos target) {
+    boolean clear(Vec3 point, BlockPos target) {
         return BlockGetter.traverseBlocks(eye, point, level,
             (world, pos) -> pos.equals(target) ? Boolean.TRUE : stops(world.getBlockState(pos), pos, eye, point) ? Boolean.FALSE : null,
             world -> Boolean.TRUE);
@@ -106,11 +107,11 @@ public final class Sight {
         return state.getShape(level, pos).clip(from, to, pos) != null;
     }
 
-    private boolean loaded(BlockPos pos) {
+    boolean loaded(BlockPos pos) {
         return level.isInsideBuildHeight(pos.getY()) && level.getChunkSource().hasChunk(pos.getX() >> 4, pos.getZ() >> 4);
     }
 
-    private boolean sees(BlockPos pos, BlockState state) {
+    boolean sees(BlockPos pos, BlockState state) {
         VoxelShape shape = state.getShape(level, pos);
         if (shape.isEmpty()) { // air or a liquid: seen when the eye reaches into it
             Vec3 middle = Vec3.atCenterOf(pos);
@@ -193,6 +194,7 @@ public final class Sight {
             json.addProperty("id", entity.getId());
             json.addProperty("type", name(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType())));
             if (entity instanceof Player) json.addProperty("player", entity.getName().getString());
+            if (entity instanceof ItemEntity item) json.addProperty("item", name(BuiltInRegistries.ITEM.getKey(item.getItem().getItem())));
             json.addProperty("x", Reader.round(entity.getX()));
             json.addProperty("y", Reader.round(entity.getY()));
             json.addProperty("z", Reader.round(entity.getZ()));

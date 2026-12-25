@@ -4,8 +4,10 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 
 /** The player's own state, which a player always knows: position, health, inventory. */
@@ -35,7 +37,7 @@ public final class Reader {
         return state;
     }
 
-    /** [{slot, name, count}]: 0-8 hotbar, 9-35 inventory, 36-39 boots to helmet, 40 off hand. */
+    /** [{slot, name, count, block, food}], the last two when it can be placed, and eaten or drunk. 0-8 hotbar, 9-35 inventory, 36-39 boots to helmet, 40 off hand. */
     public static JsonObject inventory(Minecraft minecraft) {
         Inventory inventory = minecraft.player.getInventory();
         JsonArray items = new JsonArray();
@@ -46,6 +48,8 @@ public final class Reader {
             item.addProperty("slot", slot);
             item.addProperty("name", Sight.name(BuiltInRegistries.ITEM.getKey(stack.getItem())));
             item.addProperty("count", stack.getCount());
+            if (stack.getItem() instanceof BlockItem) item.addProperty("block", true);
+            if (stack.has(DataComponents.CONSUMABLE)) item.addProperty("food", true);
             items.add(item);
         }
         JsonObject result = new JsonObject();

@@ -85,9 +85,27 @@ export class ClientBody extends EventEmitter {
         return (await this.link.ask('blocks', { at: positions })).blocks;
     }
 
-    /** {items: [{slot, name, count}], selected} */
+    /** {items: [{slot, name, count, block, food}], selected}. block: it can be placed. food: it can be eaten or drunk. */
     inventory() {
         return this.link.ask('inventory');
+    }
+
+    /**
+     * How a block in view breaks: {ticks, needs_tool, tools: [{slot, speed, correct, wears}]}. ticks is with what is held now,
+     * and missing when that never breaks it. Without a correct tool a block that needs one drops nothing. No tools when it is
+     * not seen.
+     */
+    digging(at) {
+        return this.link.ask('dig', { at });
+    }
+
+    /**
+     * Where to aim to have the crosshair on a block: {x, y, z, side}, or {behind, name} with the block in the way, such as
+     * tall grass. Neither when no part of it is in view and within reach.
+     * @param {string} [side] - the side it has to be: up, down, north, south, east or west.
+     */
+    partOf(at, side) {
+        return this.link.ask('part', { at, side });
     }
 
     // ---- acting ----
@@ -102,9 +120,19 @@ export class ClientBody extends EventEmitter {
         return this.link.ask('release');
     }
 
-    /** Holds exactly these keys until told otherwise: forward, back, left, right, jump, sneak, sprint. */
-    hold(keys) {
-        return this.link.ask('hold', { keys });
+    /**
+     * Holds exactly these until told otherwise: forward, back, left, right, jump, sneak, sprint, and the mouse buttons attack
+     * and use. state.target is what the buttons would act on: {block: [x, y, z], name}, {entity: id} or null.
+     * @param {number[]} [on] - a block. The mouse buttons are then down only while the crosshair is on it. Give it whenever
+     *   there is one: it stops by itself when the block is gone, which is sooner than a message can.
+     */
+    hold(keys, on) {
+        return this.link.ask('hold', { keys, on });
+    }
+
+    /** Selects a slot of the hotbar, 0 to 8. */
+    select(slot) {
+        return this.link.ask('select', { slot });
     }
 
     /** Turns to a point and stays on it. state.aimed tells when it is there. */

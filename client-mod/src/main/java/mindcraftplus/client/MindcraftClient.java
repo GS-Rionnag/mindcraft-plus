@@ -17,6 +17,7 @@ import mindcraftplus.client.control.Guard;
 import mindcraftplus.client.input.InputOut;
 import mindcraftplus.client.link.Link;
 import mindcraftplus.client.motor.Motor;
+import mindcraftplus.client.reader.Hands;
 import mindcraftplus.client.reader.Reader;
 import mindcraftplus.client.reader.Sight;
 import net.fabricmc.api.ClientModInitializer;
@@ -211,6 +212,7 @@ public final class MindcraftClient implements ClientModInitializer {
         state.addProperty("event", "state");
         state.addProperty("bot", botHasControl);
         state.addProperty("aimed", motor.aimed());
+        state.add("target", Hands.target(minecraft));
         if (waitingFor != null) state.addProperty("waiting_for", waitingFor);
         link.sendLatest(state);
     }
@@ -287,13 +289,18 @@ public final class MindcraftClient implements ClientModInitializer {
             case "blocks" -> {
                 List<BlockPos> positions = new ArrayList<>();
                 for (JsonElement element : request.getAsJsonArray("at")) {
-                    JsonArray at = element.getAsJsonArray();
-                    positions.add(new BlockPos(at.get(0).getAsInt(), at.get(1).getAsInt(), at.get(2).getAsInt()));
+                    positions.add(position(element));
                     if (positions.size() > MAX_POSITIONS) return error("Too many positions.");
                 }
                 JsonObject answer = new JsonObject();
                 answer.add("blocks", Sight.now().blocksAt(positions));
                 return answer;
+            }
+            case "dig" -> {
+                return Hands.dig(minecraft, position(request.get("at")));
+            }
+            case "part" -> {
+                return Hands.part(minecraft, position(request.get("at")), request.has("side") ? request.get("side").getAsString() : null);
             }
             default -> { }
         }
@@ -308,13 +315,24 @@ public final class MindcraftClient implements ClientModInitializer {
                 for (JsonElement key : request.getAsJsonArray("keys")) {
                     keys.add(Motor.Key.valueOf(key.getAsString().toUpperCase(Locale.ROOT)));
                 }
-                motor.hold(keys);
+                motor.hold(keys, request.has("on") ? position(request.get("on")) : null);
+            }
+            case "select" -> {
+                int slot = request.get("slot").getAsInt();
+                if (slot < 0 || slot > 8) return error("There is no hotbar slot " + slot + ".");
+                if (waitingFor != null) return error("A screen is open.");
+                if (!Motor.select(slot)) return error("The game has no key set for hotbar slot " + (slot + 1) + ".");
             }
             default -> {
                 return error("Unknown request: " + op);
             }
         }
         return new JsonObject();
+    }
+
+    private static BlockPos position(JsonElement element) {
+        JsonArray at = element.getAsJsonArray();
+        return new BlockPos(at.get(0).getAsInt(), at.get(1).getAsInt(), at.get(2).getAsInt());
     }
 
     private static double number(JsonObject request, String name) {

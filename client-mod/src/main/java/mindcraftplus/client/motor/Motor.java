@@ -7,10 +7,12 @@ import java.util.Random;
 import java.util.Set;
 import java.util.function.Predicate;
 import mindcraftplus.client.input.InputOut;
+import mindcraftplus.client.reader.Hands;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -18,20 +20,28 @@ import net.minecraft.world.phys.Vec3;
  * at it every tick and frame until told otherwise, and only while it is run by MindcraftClient.
  */
 public final class Motor {
-    public enum Key { FORWARD, BACK, LEFT, RIGHT, JUMP, SNEAK, SPRINT }
+    public enum Key { FORWARD, BACK, LEFT, RIGHT, JUMP, SNEAK, SPRINT, ATTACK, USE }
 
     private sealed interface Aim {
         record At(Vec3 point) implements Aim {}
         record Along(double yaw, double pitch) implements Aim {}
     }
 
+    private static final Set<Key> CARRIED = EnumSet.complementOf(EnumSet.of(Key.ATTACK, Key.USE));
+
     private final Set<Key> wanted = EnumSet.noneOf(Key.class);
     private final AimCurve curve = new AimCurve(new Random());
+    private BlockPos on; // the only block the mouse buttons are for, or null
     private Aim aim;
     private boolean aimed;
     private long lastFrame;
 
-    public void hold(Set<Key> keys) {
+    /**
+     * @param on when not null, the mouse buttons are down only while the crosshair is on this block. A block breaks between
+     *     two messages from Node, and what is behind it, or an animal that walks into the way, must not be hit.
+     */
+    public void hold(Set<Key> keys, BlockPos on) {
+        this.on = on;
         wanted.clear();
         wanted.addAll(keys);
     }
@@ -54,6 +64,7 @@ public final class Motor {
     /** Lets go of everything and forgets what was asked. */
     public void stop() {
         wanted.clear();
+        on = null;
         aim = null;
         aimed = false;
         rest();
@@ -67,24 +78,38 @@ public final class Motor {
     }
 
     public void tick() {
-        matchKeys(wanted);
+        Set<Key> held = wanted;
+        if (on != null && !on.equals(Hands.targetBlock(Minecraft.getInstance()))) {
+            held = EnumSet.copyOf(CARRIED);
+            held.retainAll(wanted);
+        }
+        matchKeys(held);
+    }
+
+    /** Selects a slot of the hotbar with its key. @return whether there is a key for it */
+    public static boolean select(int slot) {
+        KeyMapping key = Minecraft.getInstance().options.keyHotbarSlots[slot];
+        if (!InputOut.isBound(key)) return false;
+        InputOut.press(key);
+        InputOut.release(key);
+        return true;
     }
 
     /** Presses and lets go of keys until the game sees exactly these held. */
     private void matchKeys(Set<Key> held) {
         Options options = Minecraft.getInstance().options;
-        Map<Key, KeyMapping> movement = mappings(options);
-        for (Map.Entry<Key, KeyMapping> entry : movement.entrySet()) {
+        // the mouse buttons too when nobody asked for them: one the owner was holding when the bot took over must not go on
+        // breaking or placing
+        for (Map.Entry<Key, KeyMapping> entry : mappings(options).entrySet()) {
             boolean toggles = switch (entry.getKey()) {
                 case SNEAK -> options.toggleCrouch().get();
                 case SPRINT -> options.toggleSprint().get();
+                case ATTACK -> options.toggleAttack().get();
+                case USE -> options.toggleUse().get();
                 default -> false;
             };
             match(entry.getValue(), held.contains(entry.getKey()), toggles);
         }
-        // a button the owner was holding when the bot took over must not go on breaking or placing
-        match(options.keyAttack, false, options.toggleAttack().get());
-        match(options.keyUse, false, options.toggleUse().get());
     }
 
     private static void match(KeyMapping mapping, boolean down, boolean toggles) {
@@ -108,13 +133,15 @@ public final class Motor {
         map.put(Key.JUMP, options.keyJump);
         map.put(Key.SNEAK, options.keyShift);
         map.put(Key.SPRINT, options.keySprint);
+        map.put(Key.ATTACK, options.keyAttack);
+        map.put(Key.USE, options.keyUse);
         return map;
     }
 
     /** Whether the bot holds the key that a physical event is about. */
     public boolean holds(Predicate<KeyMapping> isEventKey) {
-        Map<Key, KeyMapping> movement = mappings(Minecraft.getInstance().options);
-        return wanted.stream().map(movement::get).anyMatch(isEventKey);
+        Map<Key, KeyMapping> keys = mappings(Minecraft.getInstance().options);
+        return wanted.stream().map(keys::get).anyMatch(isEventKey);
     }
 
     /** Moves the mouse for one frame. */

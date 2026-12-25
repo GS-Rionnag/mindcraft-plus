@@ -61,6 +61,7 @@ net/minecraft/client/Minecraft.getInstance
 net/minecraft/client/Minecraft.getUser
 net/minecraft/client/Minecraft.getWindow
 net/minecraft/client/Minecraft.gui
+net/minecraft/client/Minecraft.hitResult
 net/minecraft/client/Minecraft.level
 net/minecraft/client/Minecraft.mouseHandler
 net/minecraft/client/Minecraft.options
@@ -77,6 +78,7 @@ net/minecraft/client/Options.keyAttack
 net/minecraft/client/Options.keyChat
 net/minecraft/client/Options.keyCommand
 net/minecraft/client/Options.keyDown
+net/minecraft/client/Options.keyHotbarSlots
 net/minecraft/client/Options.keyJump
 net/minecraft/client/Options.keyLeft
 net/minecraft/client/Options.keyRight
@@ -105,6 +107,7 @@ net/minecraft/client/multiplayer/ClientLevel.getBlockState
 net/minecraft/client/multiplayer/ClientLevel.getChunkSource
 net/minecraft/client/multiplayer/ClientLevel.isInsideBuildHeight
 net/minecraft/client/multiplayer/MultiPlayerGameMode.getPlayerMode
+net/minecraft/client/player/LocalPlayer.blockInteractionRange
 net/minecraft/client/player/LocalPlayer.getEyePosition
 net/minecraft/client/player/LocalPlayer.getEyeY
 net/minecraft/client/player/LocalPlayer.getFoodData
@@ -124,6 +127,7 @@ net/minecraft/client/player/LocalPlayer.isUnderWater
 net/minecraft/client/player/LocalPlayer.onGround
 net/minecraft/client/renderer/GameRenderer.getMainCamera
 net/minecraft/core/DefaultedRegistry.getKey
+net/minecraft/core/component/DataComponents.CONSUMABLE
 net/minecraft/core/registries/BuiltInRegistries.BLOCK
 net/minecraft/core/registries/BuiltInRegistries.ENTITY_TYPE
 net/minecraft/core/registries/BuiltInRegistries.ITEM
@@ -147,12 +151,17 @@ net/minecraft/world/entity/Entity.getX
 net/minecraft/world/entity/Entity.getY
 net/minecraft/world/entity/Entity.getZ
 net/minecraft/world/entity/Entity.isInvisibleTo
+net/minecraft/world/entity/item/ItemEntity.getItem
 net/minecraft/world/entity/player/Inventory.getContainerSize
 net/minecraft/world/entity/player/Inventory.getItem
 net/minecraft/world/entity/player/Inventory.getSelectedSlot
 net/minecraft/world/food/FoodData.getFoodLevel
 net/minecraft/world/item/ItemStack.getCount
+net/minecraft/world/item/ItemStack.getDestroySpeed
 net/minecraft/world/item/ItemStack.getItem
+net/minecraft/world/item/ItemStack.has
+net/minecraft/world/item/ItemStack.isCorrectToolForDrops
+net/minecraft/world/item/ItemStack.isDamageableItem
 net/minecraft/world/item/ItemStack.isEmpty
 net/minecraft/world/level/BlockGetter.traverseBlocks
 net/minecraft/world/level/GameType.getName
@@ -162,12 +171,23 @@ net/minecraft/world/level/block/Blocks.POWDER_SNOW
 net/minecraft/world/level/block/state/BlockState.canOcclude
 net/minecraft/world/level/block/state/BlockState.getBlock
 net/minecraft/world/level/block/state/BlockState.getCollisionShape
+net/minecraft/world/level/block/state/BlockState.getDestroyProgress
+net/minecraft/world/level/block/state/BlockState.getDestroySpeed
 net/minecraft/world/level/block/state/BlockState.getFluidState
 net/minecraft/world/level/block/state/BlockState.getShape
 net/minecraft/world/level/block/state/BlockState.is
 net/minecraft/world/level/block/state/BlockState.isAir
+net/minecraft/world/level/block/state/BlockState.requiresCorrectToolForDrops
 net/minecraft/world/level/material/FluidState.is
 net/minecraft/world/level/material/FluidState.isEmpty
+net/minecraft/world/phys/BlockHitResult.getBlockPos
+net/minecraft/world/phys/BlockHitResult.getDirection
+net/minecraft/world/phys/BlockHitResult.getType
+net/minecraft/world/phys/EntityHitResult.getEntity
+net/minecraft/world/phys/EntityHitResult.getLocation
+net/minecraft/world/phys/HitResult$Type.BLOCK
+net/minecraft/world/phys/HitResult.getLocation
+net/minecraft/world/phys/HitResult.getType
 org/spongepowered/asm/mixin/injection/callback/CallbackInfo.cancel
 org/spongepowered/asm/mixin/injection/callback/CallbackInfoReturnable.setReturnValue
 
