@@ -17,6 +17,7 @@ export class SimMiner extends SimBody {
         this.broken = [];
         this.next_id = 1;
         this.turned = 0;
+        this.full = false; // no room in the inventory
     }
 
     _state() {
@@ -70,7 +71,7 @@ export class SimMiner extends SimBody {
                 } else item[name] = to[name];
             }
             item.speed = item.speed.map((v, axis) => v * (axis === 1 || item.speed[1] !== 0 ? 0.98 : 0.6));
-            if (item.age > 10 && Math.abs(item.x - x) < 1.4 && Math.abs(item.z - z) < 1.4 && item.y < y + 2.3 && item.y + 0.25 > y - 0.5) {
+            if (!this.full && item.age > 10 && Math.abs(item.x - x) < 1.4 && Math.abs(item.z - z) < 1.4 && item.y < y + 2.3 && item.y + 0.25 > y - 0.5) {
                 this.lying.splice(this.lying.indexOf(item), 1);
                 this.items[item.item] = (this.items[item.item] ?? 0) + 1;
             }

@@ -1,4 +1,5 @@
 import { distance, flatDistance, settle, yawTo } from './look.js';
+import { lineOver } from './ground.js';
 import { travelTo } from './walk.js';
 import { HOTBAR, aim, itemCounts, middleOf, sameBlock, selectSlot, wholeOf } from './hands.js';
 import { isLeaves, isLog, meant } from './names.js';
@@ -441,21 +442,40 @@ class Collecting {
     }
 
     /**
-     * Whether a drop at a height is picked up from in front of its block, with the feet lower or level: on a ledge, or in a
-     * hole one block high, as an ore leaves in a wall. Nobody can stand there. A roof that was never seen counts as one.
+     * The height to stand at to pick up a drop from in front of its block, with the feet lower or level: one on a ledge, or in
+     * a hole one block high, as an ore leaves in a wall. Nobody can stand there. A roof that was never seen counts as one.
+     * null for a drop that is not like that.
      */
     fromBeside(x, height, z, state) {
-        const up = height - state.y;
-        if (up <= -0.45 || up > 2.2) return false;
-        const roof = this.ctx.body.memory.get(x, Math.floor(height + 0.01) + 1, z);
-        return up > 1.05 || !roof || roof.top !== undefined && !isLeaves(roof.name);
+        const { memory } = this.ctx.body;
+        const at = Math.floor(height + 0.01);
+        // the floor in front of it can be a step higher or lower than here
+        const levels = [[1, 0], [-1, 0], [0, 1], [0, -1]].flatMap(([dx, dz]) => {
+            const next = memory.get(x + dx, at, z + dz);
+            if (!next || next.top !== undefined || next.liquid) return [];
+            const ground = this.landing({ x: x + dx, y: height, z: z + dz });
+            return !ground.unseen && height - ground.height <= 2.2 && Math.abs(ground.height - state.y) < 1.1 ? [ground.height] : [];
+        });
+        const level = levels.sort((a, b) => Math.abs(a - state.y) - Math.abs(b - state.y))[0] ?? state.y;
+        const up = height - level;
+        if (up <= -0.45 || up > 2.2) return null;
+        const roof = memory.get(x, at + 1, z);
+        return up > 1.05 || !roof || roof.top !== undefined && !isLeaves(roof.name) ? level : null;
     }
 
-    /** Steps right up to the block that a drop lies in or on, for one at the far side of it. That block stops the body. */
+    /** Steps right up to the block that a drop lies in or on, for one at the far side of it, if there is ground to step on. */
     async stepUp(place, than) {
         const { ctx } = this;
+        const { memory } = ctx.body;
         const state = await ctx.nextState();
         if (flatDistance(place, state) > 1.6) return;
+        // the block stops the body only straight in front of it. From one side it slides along the wall, off a ledge or into lava
+        const [dx, dz] = [state.x - place.x, state.z - place.z];
+        const spot = Math.abs(dx) > Math.abs(dz) ? { x: place.x + Math.sign(dx) * 0.81, z: place.z } : { x: place.x, z: place.z + Math.sign(dz) * 0.81 };
+        if (lineOver(memory, state, spot).problem) return;
+        // that one takes it that there is ground under the player, seen or not
+        const feet = Math.floor(state.y + 0.01);
+        if (![feet, feet - 1, feet - 2].some(y => memory.get(Math.floor(spot.x), y, Math.floor(spot.z))?.top !== undefined)) return;
         await ctx.body.aimAlong(yawTo(state, place), Math.max(0, Math.min(35, state.pitch)));
         await settle(ctx);
         await ctx.body.hold(['forward']);
@@ -511,11 +531,12 @@ class Collecting {
                     await this.lookInto(x, Math.floor(height), z);
                     ({ height } = this.landing(item));
                 }
-                const below = state.y - height > 0.45;
-                const beside = this.fromBeside(x, height, z, state);
+                const level = this.fromBeside(x, height, z, state);
+                const beside = level !== null;
+                const below = !beside && state.y - height > 0.45;
                 // else at its own height: from in a hole a drop on the grass is above the feet, and at their height is only earth
                 const point = below ? { x: x + 0.5, y: Math.floor(height + 0.01), z: z + 0.5 } :
-                    beside ? { x: x + 0.5, y: state.y, z: z + 0.5 } : { x: item.x, y: height, z: item.z };
+                    beside ? { x: x + 0.5, y: level, z: z + 0.5 } : { x: item.x, y: height, z: item.z };
                 await this.clearWay(point);
                 const failed = await travelTo(ctx, { name: item.item, point }, below ? 0.5 : beside ? BESIDE : 0.9, SEARCH);
                 if (failed) missed.push(point);
@@ -527,8 +548,8 @@ class Collecting {
             // none is in view. It may lie where the block was, out of sight
             const place_of = ([x, y, z]) => {
                 const { height } = this.landing({ x, y, z });
-                const beside = this.fromBeside(x, height, z, state);
-                return { ...middleOf([x, y, z]), y: beside ? state.y : height, radius: beside ? BESIDE : 1.2 };
+                const level = this.fromBeside(x, height, z, state);
+                return { ...middleOf([x, y, z]), y: level ?? height, radius: level === null ? 1.2 : BESIDE };
             };
             const spot = this.open.find(({ at }) => !guessed.has(key(at)) && !near(place_of(at)));
             if (!spot || (!this.arrived && this.broken > this.open.length && !this.drops.size)) break; // they give nothing

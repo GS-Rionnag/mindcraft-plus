@@ -114,14 +114,17 @@ test('it looks up a trunk that leaves hide, also where it saw air long before th
 });
 
 /** Collects in a world where things fall, collide and are hidden. @returns the result, the body, and how far it went and for how many states. */
-async function collectIn(build, type, num, seed = 1, start = {}, late = null, ground = undefined) {
+async function collectIn(build, type, num, seed = 1, start = {}, late = null, ground = undefined, full = false) {
     const sim = new SimWorld(ground);
     build(sim);
     const random = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
     if (start === 'anywhere') start = { x: 0.5 + (random() - 0.5) * 0.8, z: 0.5 + (random() - 0.5) * 0.8 };
     const body = new SimMiner(sim, start, random);
+    body.full = full;
     let far = 0;
-    body.on('state', ({ x, z }) => {
+    let lowest = Infinity;
+    body.on('state', ({ x, y, z }) => {
+        lowest = Math.min(lowest, y);
         far = Math.max(far, Math.hypot(x - 0.5, z - 0.5));
         if (body.trace.length < 2400 || !body.has_control) return;
         body.has_control = false; // two minutes is too long for any of these
@@ -133,7 +136,7 @@ async function collectIn(build, type, num, seed = 1, start = {}, late = null, gr
     }
     try {
         const { status, message } = await collect(new TaskRunner(body, TASKS), type, num);
-        return { status, message, body, far, states: body.trace.length };
+        return { status, message, body, far, lowest, states: body.trace.length };
     } finally {
         body.stop();
     }
@@ -197,6 +200,45 @@ for (const [name, build] of Object.entries(ONE_ORE)) {
         const results = await Promise.all([1, 2, 3, 4, 5, 6].map(n => collectIn(build, 'iron_ore', 1, n * 7919 + 17, 'anywhere')));
         const wrong = results.filter(({ status, states, body }) => status !== 'done' || states > 200 || body.turned > 500);
         assert.deepEqual(wrong.map(({ message, states, body }) => `${states} states, turned ${body.turned.toFixed(0)}: ${message.slice(0, 90)}`), []);
+    });
+}
+
+// the row right in front of the wall is one lower or higher than where it starts
+const UNEVEN = {
+    'one lower, at y 63': [63, 63],
+    'one lower, at y 64': [63, 64],
+    'one lower, at y 65': [63, 65],
+    'one higher, at y 65': [65, 65],
+    'one higher, at y 66': [65, 66],
+};
+for (const [name, [floor, y]] of Object.entries(UNEVEN)) {
+    test(`one ore in a wall with the floor in front of it ${name}, is dug and picked up`, async () => {
+        const build = sim => {
+            rock(sim);
+            sim.fill(-4, 64, -4, 4, 68, 4, 'air');
+            sim.fill(-4, Math.min(floor, 64), 4, 4, 64, 4, floor < 64 ? 'air' : 'stone');
+            sim.set(1, y, 5, 'iron_ore');
+        };
+        const results = await Promise.all([1, 2, 3, 4, 5, 6].map(n => collectIn(build, 'iron_ore', 1, n * 7919 + 17, 'anywhere')));
+        const wrong = results.filter(({ status, body }) => body.broken.length && (status !== 'done' || body.turned > 700));
+        assert.deepEqual(wrong.map(({ message, states, body }) => `${states} states, turned ${body.turned.toFixed(0)}: ${message.slice(0, 90)}`), []);
+        assert.ok(results.some(({ status }) => status === 'done'));
+    });
+}
+
+for (const [name, below] of [['a gap in the floor', 'air'], ['lava', 'lava']]) {
+    test(`it does not step off the edge into ${name} in front of an ore`, async () => {
+        const build = sim => {
+            wall(sim);
+            sim.fill(1, 52, -3, 12, 63, 3, 'air');
+            if (below === 'lava') sim.fill(1, 62, -3, 12, 63, 3, 'lava');
+            sim.set(1, 65, 4, 'iron_ore');
+        };
+        // starts from which it slid off along the wall. From (1, 3.4) the walker itself can go over the edge, step or no step
+        const starts = [0.55, 1, 1.15].flatMap(x => [3.1, 3.65].map(z => ({ x, z })));
+        const results = await Promise.all(starts.map((start, n) => collectIn(build, 'iron_ore', 1, n * 7919 + 17, start, null, undefined, true)));
+        assert.ok(results.some(({ body }) => body.broken.length));
+        assert.deepEqual(results.map(({ lowest }, i) => ({ ...starts[i], lowest })).filter(({ lowest }) => lowest < 63.9), []);
     });
 }
 
@@ -366,10 +408,10 @@ test('berries are eaten and not planted', async () => {
     });
 });
 
-test('berries are not planted through short grass either', async () => {
+for (const name of ['short_grass', 'snow']) test(`berries are not planted through ${name} either`, async () => {
     const berries = { slot: 0, name: 'sweet_berries', count: 3, food: true, block: true, nutrition: 2 };
     await withBody({ items: [berries] }, async (body, runner) => {
-        body.blocker = { block: [0, 64, 2], name: 'short_grass' };
+        body.blocker = { block: [0, 64, 2], name };
         body.state.food = 10;
         assert.equal((await runner.run('consume', { item_name: 'food' })).status, 'failed');
         assert.equal(count(body, 'sweet_berries'), 3);

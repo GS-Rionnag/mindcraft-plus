@@ -14,7 +14,7 @@ const THIN = 3 / 16;
 
 /** The boxes of a block, as [x1, y1, z1, x2, y2, z2]. */
 function shapes({ name, facing, open, half }) {
-    if (/^(air|water|short_grass|vine)$/.test(name)) return [];
+    if (/^(air|water|lava|short_grass|vine)$/.test(name)) return [];
     if (name.endsWith('_slab')) return [half === 'top' ? [0, 0.5, 0, 1, 1, 1] : [0, 0, 0, 1, 0.5, 1]];
     if (name.endsWith('_fence')) return [[0.375, 0, 0.375, 0.625, 1.5, 0.625]];
     if (name.endsWith('_stairs')) {
@@ -66,7 +66,7 @@ export class SimWorld {
             const boxes = shapes({ name, ...properties });
             kind = { seen: { name, ...properties }, boxes, type: data.blocksByName[name].id, opaque: boxes.length === 1 && boxes[0].join() === '0,0,0,1,1,1' && name !== 'glass' };
             if (boxes.length) Object.assign(kind.seen, { bottom: boxes[0][1], top: Math.max(...boxes.map(box => box[4])) }); // as the mod, which tells the highest point
-            if (name === 'water') kind.seen.liquid = true;
+            if (name === 'water' || name === 'lava') kind.seen.liquid = true;
             if (name === 'ladder' || name === 'vine') kind.seen.climbable = true;
             this.kinds.set(text, kind);
         }
