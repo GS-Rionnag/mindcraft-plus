@@ -172,7 +172,7 @@ export class ClientAgent extends Agent {
         const stopped = this.kept.get('brain');
         this.period = stopped ? null : { turns: 0 }; // turns: the prompts, and commands the owner gave, being worked on. Null while stopped
         this.begun = new AsyncLocalStorage(); // the period in which the code that asks was begun
-        this.for_goal = new AsyncLocalStorage(); // {goal, ended_it}: the SelfPrompter a turn was begun by, null when it was not a goal
+        this.for_goal = new AsyncLocalStorage(); // {goal, next}: the SelfPrompter a turn was begun by, null when it was not a goal, and the one after it when the turn itself ended the goal
         this.cut = { task: null, goal: null, turn: false, ...stopped }; // what a stop cut off, for /bot resume
         this.runner.on('stopped', (reason, driver) => this._stopped(reason, driver));
 
@@ -196,9 +196,10 @@ export class ClientAgent extends Agent {
 
     /** Without this a turn of an old goal went on beside the new one, and the two cut off each other's tasks. */
     _goalGoesOn() {
-        const { goal, ended_it } = this.for_goal.getStore() ?? {};
+        const { goal, next } = this.for_goal.getStore() ?? {};
         if (!goal || goal === this.self_prompter) return true;
-        return ended_it && !this.self_prompter.isActive(); // a model that ends its own goal can still say so
+        // a model that ends its own goal can still say so, until there is another goal or the owner ends it too
+        return next === this.self_prompter && !next.isActive();
     }
 
     /** The owner asked the brain for something, so it may act again. @returns {Object} the period that is for. */
@@ -276,9 +277,9 @@ export class ClientAgent extends Agent {
     endGoal() {
         // what was cut off with it was done for it
         if (this.cut.goal) this.cut = { task: null, goal: null, turn: false };
-        const turn = this.for_goal.getStore();
-        if (turn?.goal === this.self_prompter) turn.ended_it = true;
         this._dropGoal(true);
+        const turn = this.for_goal.getStore();
+        if (turn?.goal) turn.next = this.self_prompter;
         this._saveWithoutGoal();
         return 'Self-prompting stopped.';
     }
@@ -369,7 +370,7 @@ export class ClientAgent extends Agent {
         // commands such as !stop need no model
         if (this.no_brain && (source === 'system' || !containsLegacyCommand(message))) return this._sayNoBrain();
         // only the goal's loop asks without a limit
-        return this.for_goal.run({ goal: max_responses === -1 ? this.self_prompter : null, ended_it: false }, () => this._turn(() => super.handleMessage(source, message, max_responses)));
+        return this.for_goal.run({ goal: max_responses === -1 ? this.self_prompter : null, next: null }, () => this._turn(() => super.handleMessage(source, message, max_responses)));
     }
 
     async _sayNoBrain() {

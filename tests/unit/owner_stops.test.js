@@ -17,7 +17,14 @@ const walk = async ({ body, runner }, start) => {
 };
 const claudeWalks = (t) => walk(t, () => t.outside.call(t.claude, 'goTo', FAR));
 const brainWalks = (t) => walk(t, () => t.agent.runTask('goTo', FAR));
-const thinking = async ({ agent }, nth) => { while (agent.asked.length < nth) await sleep(1); return agent.asked[nth - 1]; };
+const thinking = async ({ agent }, nth) => {
+    const began = Date.now();
+    while (agent.asked.length < nth) {
+        assert.ok(Date.now() - began < 5000, `the model is not asked a prompt number ${nth}`);
+        await sleep(1);
+    }
+    return agent.asked[nth - 1];
+};
 const ask = (t, message, nth) => { t.agent.hear('owner', message); return thinking(t, nth); };
 
 const STATES = {
@@ -274,6 +281,23 @@ test('a model that ends its own goal has a last word, but does not go on beside 
             assert.equal(t.runner.current, null);
             assert.equal(agent.said.includes('I have the gold.'), !new_goal);
             assert.equal(agent.asked.length, new_goal ? 3 : 2);
+        });
+    }
+});
+
+test('a model that ended its own goal does nothing more once the owner ends it too', async () => {
+    for (const commands of [['endGoal'], ['stfu'], ['goal', 'endGoal']]) {
+        await withOutside(async (t) => {
+            const agent = t.agent = brainAgent(t);
+            const command = (name) => agent.runUserCommand('ADMIN', buildCommand(name, name === 'goal' ? { prompt: 'iron' } : {}));
+            await agent.runUserCommand('ADMIN', buildCommand('goal', { prompt: 'gold' }));
+            (await thinking(t, 1)).answer(use('endGoal'));
+            const last = await thinking(t, 2);
+            for (const name of commands) await command(name);
+            agent.shut_up = false; // as the next message of the owner does
+            last.answer(use('goTo', FAR));
+            await sleep(20);
+            assert.equal(t.runner.current, null, commands.join());
         });
     }
 });
