@@ -90,7 +90,7 @@ under way, and "Do not show publicly" at each note. Notes that were sent togethe
 must never show, and `address`, where the link leads. If the file cannot be read, the page is off.
 
 **Many visitors** (`public_limits.js`): one picture a second of each game for all, 640 pixels wide, and none when nobody looks. One visitor gets 15
-answers a second after a first 90, all together 900; live and still pictures 3 MB a second, films 3 MB a second and 24 at once. The
+answers a second after a first 90, all together 900; live and still pictures 3 MB a second, films 3 MB a second and 48 at once. The
 visitor is the address in `CF-Connecting-IP`; without it all count as one. Who is over it reads "Many people are watching, try again in a minute".
 
 **Try it**

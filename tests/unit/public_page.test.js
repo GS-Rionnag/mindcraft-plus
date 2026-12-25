@@ -338,6 +338,9 @@ test('a letter and a film go from the owner\'s page to everyone, without anythin
     const secret = feedback.keep({ at: Date.now(), text: 'it says LEAK.js there', test: { about: 'The bot walks' } });
     await feedback.send(secret.id);
 
+    // a note that has been answered with a newer film. Both are the same one here
+    wall.recordings.changed = () => [{ note: { number: 7, letter: first.id, text: 'LEAK', id: 'LEAK' }, before: { id, from: 10, to: 30, from_s: 0.5, to_s: 1.5, film: true, clip: false, LEAK: 1 }, after: { id, from: 20, from_s: 1, to_s: 2.25, same: 'LEAK' } }];
+
     const page = new PublicPage({ state, owner_port });
     const server = await servePublic(page, 0);
     const { port } = server.address();
@@ -352,6 +355,9 @@ test('a letter and a film go from the owner\'s page to everyone, without anythin
         assert.deepEqual(about_film.quotes, [{ text: 'keep the head still here', from_s: 0.5, to_s: 1.5 }]);
         assert.deepEqual(got.films[0].notes, [{ from: 10, to: 30, text: 'keep the head still here', ask: about_film.id }]);
         assert.equal(got.films[0].step, 0.05);
+        const shown = got.films[0].id;
+        assert.deepEqual(about_film.pairs, [{ before: { film: shown, from_s: 0.5, to_s: 1.5 }, now: { film: shown, from_s: 1, to_s: 2.25 } }]);
+        assert.deepEqual(about_live.pairs, []);
         assert.deepEqual(got.wishes.there, [{ say: 'Digs with the button held', since: '2026-12-25' }]);
         assert.deepEqual(got.wishes.built, []);
 

@@ -48,7 +48,7 @@ export function visitorOf(headers) {
 const LIMITS = {
     visitor: { per_s: 15, most: 90 }, // a page that is opened asks for some dozens at once
     all: { per_s: 900, most: 1800 },
-    films: { visitor: 4, all: 24 }, // that are sent at the same time
+    films: { visitor: 8, all: 48 }, // that are sent at the same time. The first film, two side by side and an open one, each with a jump, are some
     picture_bytes: { per_s: 3e6, most: 6e6 },
     film_bytes: { per_s: 3e6, most: 3e6 },
     visitors: 20000, // that are remembered. All above share one measure
