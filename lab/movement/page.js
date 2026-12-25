@@ -131,7 +131,8 @@ function calm() {
     const looks = (list) => Object.fromEntries(CALM_STYLES.map(style => [style, list.filter(run => run.style === style).map(run => run.look)]).filter(([, all]) => all.length).map(([style, all]) => [style, rates(added(all))]));
     const table = (list) => [...new Set(list.map(run => run.course))].map(course => ({ course, styles: Object.fromEntries(CALM_STYLES.map(style => {
         const mine = list.filter(run => run.course === course && run.style === style);
-        return [style, { ...spread(mine.filter(run => run.arrived).map(run => round(run.ticks / 20))), tried: mine.length, hurt: mine.filter(run => (run.damage ?? run.hurt) > 0).length }];
+        const times = mine.filter(run => run.arrived).map(run => run.ticks / 20).sort((a, b) => a - b), n = times.length;
+        return [style, { ...spread(times), middle: n ? (times[(n - 1) >> 1] + times[n >> 1]) / 2 : undefined, tried: mine.length, hurt: mine.filter(run => (run.damage ?? run.hurt) > 0).length }];
     })) }));
     const natural = rows.filter(run => !run.course.startsWith('tunnel')), ridges = rows.filter(run => run.course.startsWith('tunnel'));
     return { natural: table(natural), ridges: table(ridges), looks: { natural: looks(natural), ridges: looks(ridges), real: looks(real) }, real: table(real) };
