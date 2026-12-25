@@ -1,6 +1,7 @@
 import { actionsList } from '../agent/commands/actions.js';
 import { queryList } from '../agent/commands/queries.js';
-import { entitiesText, viewText } from './skills/look.js';
+import { TASKS } from './skills/index.js';
+import { entitiesText, inventoryText, viewText } from './skills/look.js';
 
 // The commands an agent has when it plays through the owner's client: those whose skills are rebuilt on the body, and
 // those that need no body. Names and params are the same as with mineflayer, and are taken from there.
@@ -34,14 +35,7 @@ export function clientQueries() {
         }),
         rebuilt(queryList, '!inventory', {
             description: 'Get your inventory.',
-            perform: needsWorld(async (agent) => {
-                const { items, selected } = await agent.body.inventory();
-                const counts = {};
-                for (const { name, count } of items) counts[name] = (counts[name] ?? 0) + count;
-                const inSlots = (slots) => items.filter(item => slots.includes(item.slot)).map(item => item.name).join(', ') || 'Nothing';
-                return 'INVENTORY' + (Object.entries(counts).map(([name, count]) => `\n- ${name}: ${count}`).join('') || ': Nothing') +
-                    `\nWEARING: ${inSlots([36, 37, 38, 39])}\nHOLDING: ${inSlots([selected])}\nOFF HAND: ${inSlots([40])}`;
-            }),
+            perform: needsWorld(async (agent) => inventoryText(await agent.body.inventory())),
         }),
         rebuilt(queryList, '!nearbyBlocks', {
             description: 'Get the blocks in view, and where the nearest of each type is. You do not see behind you or behind other blocks: use lookAt to turn.',
@@ -55,8 +49,16 @@ export function clientQueries() {
 }
 
 export function clientActions() {
-    const same = ['!stop', '!stfu', '!restart', '!clearChat', '!goal', '!endGoal', '!setTimer'].map(name => from(actionsList, name));
+    const same = ['!stfu', '!restart', '!clearChat', '!goal', '!endGoal', '!setTimer'].map(name => from(actionsList, name));
     return [
+        rebuilt(actionsList, '!stop', {
+            perform: (agent) => {
+                if (!agent.outsideDriver()) return from(actionsList, '!stop').perform(agent);
+                const { name } = agent.outsideDriver();
+                agent.stopByOwner();
+                return `Stopped ${name}.`;
+            },
+        }),
         ...same,
         {
             name: '!resume',
@@ -65,12 +67,11 @@ export function clientActions() {
             perform: (agent) => agent.resume(),
         },
         rebuilt(actionsList, '!goTo', {
-            description: 'Walk to a target you can see: a player, the nearest entity or block of a type, one entity by its id, or the block at a position. ' +
-                'You walk in a straight line and stop at walls, steps up, drops, water and ground you cannot see.',
+            description: TASKS.goTo.description,
             perform: (agent, target, closeness, range) => agent.runTask('goTo', { target, closeness, range }),
         }),
         rebuilt(actionsList, '!lookAt', {
-            description: 'Look at a target, turning around to find it, and get a list of what is in view there.',
+            description: TASKS.lookAt.description,
             perform: (agent, target) => agent.runTask('lookAt', { target }),
         }),
     ];

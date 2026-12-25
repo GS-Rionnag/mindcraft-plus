@@ -8,6 +8,7 @@
         "@google/genai": "^1.15.0",
         "@huggingface/inference": "^2.8.1",
         "@mistralai/mistralai": "^1.1.0",
+        "@modelcontextprotocol/server": "^2.6.0",
         "canvas": "^3.1.0",
         "eslint": "^9.13.0",
         "eslint-plugin-no-floating-promise": "^2.0.0",
@@ -56,6 +57,7 @@
         "clean:modules": "node -e \"const fs=require('fs');const p=require('path');['node_modules','package-lock.json'].forEach(f=>{if(fs.existsSync(f)){if(fs.lstatSync(f).isDirectory()){fs.rmSync(f,{recursive:true,force:true});}else{fs.unlinkSync(f);}}});\""
     },
     "devDependencies": {
+        "@modelcontextprotocol/client": "^2.6.0",
         "patch-package": "^8.0.0"
     }
 }

@@ -32,6 +32,7 @@ export class ClaudeCode {
         this.model_name = model_name;
         this.params = params || {};
         this.cli = this.params.cli_path || 'claude';
+        this.problem = null; // why the last request failed, and what to do about it, when that is known
         mkdirSync(WORK_DIR, { recursive: true });
     }
 
@@ -40,14 +41,17 @@ export class ClaudeCode {
         try {
             const res = await this._run(flatten(strictFormat(turns)), systemMessage);
             console.log('Received.');
+            this.problem = null;
             return res;
         } catch (err) {
             console.log(err.message);
+            this.problem = null;
             if (err.code === 'ENOENT') {
-                console.log(`Claude Code was not found at "${this.cli}". Install it, or set params.cli_path in the profile.`);
-            } else if (/not logged in|\/login|authentication/i.test(err.message)) {
-                console.log('Claude Code is not signed in. Run `claude auth login` in a terminal once.');
+                this.problem = `Claude Code was not found at "${this.cli}". Install it, or set params.cli_path in the profile.`;
+            } else if (/not logged in|\/login|authenticat|oauth/i.test(err.message)) {
+                this.problem = 'Claude Code is not signed in, or its sign-in has expired. Run `claude auth login` in a terminal, then try again.';
             }
+            if (this.problem) console.log(this.problem);
             return 'My brain disconnected, try again.';
         }
     }

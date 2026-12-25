@@ -1,5 +1,8 @@
 import { EventEmitter } from 'events';
 
+// names of players come from the server, which can put anything in them: a line of its own, for instance
+const plainName = (name) => name.replace(/\p{C}+/gu, ' ').slice(0, 40);
+
 /**
  * The bot's body in the owner's Minecraft client: what it can sense and do, and nothing about who decides. Skills use
  * this and never a mineflayer bot.
@@ -71,7 +74,7 @@ export class ClientBody extends EventEmitter {
      */
     async view(range = 64) {
         const { blocks, entities } = await this.link.ask('view', { range });
-        return { blocks, entities };
+        return { blocks, entities: entities.map(e => e.player === undefined ? e : { ...e, player: plainName(e.player) }) };
     }
 
     /**
@@ -89,8 +92,9 @@ export class ClientBody extends EventEmitter {
 
     // ---- acting ----
 
-    takeControl() {
-        return this.link.ask('take');
+    /** @param {string} driver - who plays now, which the owner sees on screen. */
+    takeControl(driver = 'bot') {
+        return this.link.ask('take', { driver });
     }
 
     /** Gives the owner control, with every key let go. */

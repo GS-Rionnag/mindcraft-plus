@@ -15,7 +15,7 @@ export async function goTo(ctx, { target, closeness = 3, range = 64 }) {
     const found = await find(ctx, target, range);
     if (!found) return;
     if (!found.seen) {
-        ctx.log(`You cannot see (${found.block.join(', ')}) from here, so you cannot walk there. You can only walk to places in sight for now.`);
+        ctx.fail(`You cannot see (${found.block.join(', ')}) from here, so you cannot walk there. You can only walk to places in sight for now.`);
         return;
     }
     const problem = await walk(ctx, found, Math.max(closeness, 0.5));
@@ -29,7 +29,7 @@ export async function goTo(ctx, { target, closeness = 3, range = 64 }) {
     }
     const left = flatDistance(found.point, state).toFixed(1);
     const here = `(${[state.x, state.y, state.z].map(n => n.toFixed(1)).join(', ')})`;
-    if (problem) ctx.log(`You stopped at ${here}, ${left} blocks from ${found.name}: ${problem}. You can only walk straight over open, level ground for now.`);
+    if (problem) ctx.fail(`You stopped at ${here}, ${left} blocks from ${found.name}: ${problem}. You can only walk straight over open, level ground for now.`);
     else ctx.log(`You walked to ${found.name} and are at ${here}, ${left} blocks from it.`);
 }
 

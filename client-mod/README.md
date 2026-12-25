@@ -2,7 +2,9 @@
 
 Lets mindcraft play through your own Minecraft client, with your keyboard and mouse. For Minecraft 26.1.2 with Fabric.
 So far it can look around, walk to things in sight, and talk with you
-([milestone 1](../docs/superpowers/specs/2026-12-25-custom-client-design.md)).
+(milestones 1 and 2 of [the design](../docs/superpowers/specs/2026-12-25-custom-client-design.md)). You talk to it with `/bot`
+in the game, or to your own agent, such as Claude or Codex, which then plays: see
+[Playing with your own agent](#playing-with-your-own-agent).
 
 The bot plays as your account. Use it only where the server allows that.
 
@@ -15,7 +17,7 @@ In PowerShell, in this folder:
 ```
 
 This needs any Java 17 or newer. The first time it downloads Gradle, Minecraft and a Java 25 for itself into
-`%USERPROFILE%\.gradle`; nothing is installed on the system. The mod is `build\libs\mindcraft-client-0.1.0.jar`.
+`%USERPROFILE%\.gradle`; nothing is installed on the system. The mod is `build\libs\mindcraft-client-0.2.0.jar`.
 
 ## 2. Install it in Prism
 
@@ -23,7 +25,8 @@ This needs any Java 17 or newer. The first time it downloads Gradle, Minecraft a
 2. Edit the instance, Mods, Download mods: **Fabric API**.
 3. Same page, Add file: the jar from step 1.
 
-After a change to the mod, build again and replace the jar.
+After a change to the mod, build again and replace the jar. If you have version 0.1.0, replace it: mindcraft no longer talks
+to it, and says so in its window.
 
 ## 3. Start mindcraft
 
@@ -33,6 +36,52 @@ After a change to the mod, build again and replace the jar.
 
 The first start of mindcraft makes `%USERPROFILE%\.mindcraft-plus\client.json`, with the port and a secret token. The mod
 reads the same file, so there is nothing to copy. Do not share it.
+
+## Playing with your own agent
+
+Connect the app once, with the full path to `src\body\mcp.js` in your mindcraft folder. The examples use
+`C:\path\to\mindcraft-plus`. Then start mindcraft and the game as above, and ask your agent in its own app: "walk to that
+tree".
+
+**Claude Code**, in a terminal, then start a new session:
+
+```powershell
+claude mcp add --scope user minecraft -- node "C:\path\to\mindcraft-plus\src\body\mcp.js"
+```
+
+**Codex**, in a terminal, then start a new session:
+
+```powershell
+codex mcp add minecraft -- node "C:\path\to\mindcraft-plus\src\body\mcp.js"
+```
+
+**Claude Desktop**: Settings, Developer, Edit Config. Add this to the file, with doubled backslashes, then quit Claude
+completely and start it again:
+
+```json
+{
+  "mcpServers": {
+    "minecraft": {
+      "command": "node",
+      "args": ["C:\\path\\to\\mindcraft-plus\\src\\body\\mcp.js"]
+    }
+  }
+}
+```
+
+Any other app that can start a local (stdio) MCP server works the same way: command `node`, argument that path.
+
+- **Without a model of its own:** to use only your agent, set `"profiles": ["./profiles/outside_agents.json"]` in
+  `settings.js`. No API key or sign-in is needed, and `/bot <message>` answers that there is no model.
+- **Stopping it** works as with the bot: touch the keyboard or mouse, or type `/bot stop`. Your agent is told that you
+  stopped it and that it must not go on by itself. Tell it to carry on, or type `/bot resume`. A `/bot` message does not
+  let it go on.
+- **One plays at a time**, and the label says who. If you ask for something with `/bot` while your agent plays, the bot
+  takes over as soon as it acts, and your agent is told. If your agent wants to act while the bot is busy with your
+  request or a goal, it is refused until the bot is done or you type `/bot stop`.
+- Your agent keeps the controls for 30 seconds after its last action, because it thinks in between. They come back
+  sooner when it says it is done, or when you close its app.
+- Only programs on this PC that can read your `client.json` can connect.
 
 ## Playing
 
@@ -61,5 +110,5 @@ ground and stops, saying why, at anything else. If you die you have to press Res
 
 - `gradlew build` also runs the unit tests and the check that the mod acts only through input. The check's list is
   `input-only-allowed.txt`.
-- `npm run test:client` in the main folder plays through all of this in a separate test client. It never touches your
-  instances.
+- `npm run test:client`, and the same with `-- --outside` for outside agents, in the main folder play through all of this in
+  a separate test client. They never touch your instances.

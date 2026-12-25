@@ -39,8 +39,9 @@ import net.minecraft.world.phys.Vec3;
 
 /** Puts the parts together: who has control, what Node asks for, and what the owner sees. Runs on the game's thread. */
 public final class MindcraftClient implements ClientModInitializer {
-    private static final int PROTOCOL = 1;
+    private static final int PROTOCOL = 2;
     private static final int MAX_POSITIONS = 512;
+    private static final int MAX_NAME = 24;
     // ticks in which Escape may be pressed to get from a menu back into the game when the bot takes over
     private static final int SETTLE_TICKS = 8;
 
@@ -50,6 +51,7 @@ public final class MindcraftClient implements ClientModInitializer {
     private static final Map<Integer, Sight.Sweep> sweeps = new LinkedHashMap<>();
     private static KeyMapping stopKey;
     private static boolean botHasControl;
+    private static String driver = ""; // who plays when the bot has control, for the label
     private static boolean wasConnected;
     private static int settle;
     private static String waitingFor;
@@ -90,9 +92,11 @@ public final class MindcraftClient implements ClientModInitializer {
         return botHasControl;
     }
 
-    private static String takeControl(Minecraft minecraft) {
+    private static String takeControl(Minecraft minecraft, String by) {
         if (minecraft.player == null) return "The game is not in a world.";
         if (minecraft.player.isDeadOrDying()) return "The player is dead. The owner has to respawn first.";
+        String name = plain(by).trim();
+        driver = name.length() > MAX_NAME ? name.substring(0, MAX_NAME) : name;
         if (!botHasControl) {
             botHasControl = true;
             settle = SETTLE_TICKS;
@@ -259,7 +263,7 @@ public final class MindcraftClient implements ClientModInitializer {
                 return new JsonObject();
             }
             case "take" -> {
-                String refused = takeControl(minecraft);
+                String refused = takeControl(minecraft, request.get("driver").getAsString());
                 return refused == null ? new JsonObject() : error(refused);
             }
             case "release" -> {
@@ -323,8 +327,11 @@ public final class MindcraftClient implements ClientModInitializer {
 
     /** Shows a line in the owner's chat window. Nobody else gets it. */
     private static void say(String text) {
-        String plain = text.replace("\u00a7", "").replaceAll("\\p{Cntrl}+", " ");
-        Minecraft.getInstance().gui.getChat().addClientSystemMessage(Component.literal(plain));
+        Minecraft.getInstance().gui.getChat().addClientSystemMessage(Component.literal(plain(text)));
+    }
+
+    private static String plain(String text) {
+        return text.replace("\u00a7", "").replaceAll("\\p{Cntrl}+", " ");
     }
 
     /** What the owner wrote after /bot. */
@@ -357,21 +364,17 @@ public final class MindcraftClient implements ClientModInitializer {
         link.send(event);
     }
 
+    /** What the label says, or an empty text when there is none. */
+    public static String labelText() {
+        if (!link.connected()) return "";
+        if (!botHasControl) return "You have control | sight";
+        return driver + (waitingFor != null ? " waits: " + waitingFor + " open" : " has control") + " | sight";
+    }
+
     private static void label(GuiGraphicsExtractor graphics) {
-        if (!link.connected()) return;
-        String text;
-        int color;
-        if (!botHasControl) {
-            text = "You have control";
-            color = 0xFFC0C0C0;
-        } else if (waitingFor != null) {
-            text = "Bot waits: " + waitingFor + " open";
-            color = 0xFFFFD75F;
-        } else {
-            text = "Bot has control";
-            color = 0xFF7FE07F;
-        }
-        text += " | sight";
+        String text = labelText();
+        if (text.isEmpty()) return;
+        int color = !botHasControl ? 0xFFC0C0C0 : waitingFor != null ? 0xFFFFD75F : 0xFF7FE07F;
         Minecraft minecraft = Minecraft.getInstance();
         graphics.fill(2, 2, 8 + minecraft.font.width(text), 14, 0x90000000);
         graphics.text(minecraft.font, text, 5, 4, color);
