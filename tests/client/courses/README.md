@@ -73,6 +73,27 @@ A bot whose command ended 5 times in a row in the same words at the same place i
 failure. That saves minutes a run while the bot can do little. If your change makes the bot try something new each time without
 moving, use `--patience 0`, for all candidates alike.
 
+## How many runs an hour, and why not faster
+
+About 130 to 210 course runs an hour in one game: the start takes 40 seconds, a short walk 13 seconds in all, and a course at which
+the bot gives up some 25 to 40. A longer course the bot gets through takes as long as it takes. (Windows 11, 60 frames a second,
+2026-12-25.)
+
+**Leave the tick rate at 20.** A faster one saves no time and spoils the results. The game's client never does more than 20 ticks a
+second, whatever the server is set to (`Minecraft.getTickTargetMillis`), so the bot walks, turns and digs no faster. Only the
+world does: water, lava, mobs, falling blocks and the course's clock run ahead of it. The same code, 4 runs of each course:
+
+| tick rate | flat_walk | diagonal | steps_down | real seconds for a run of flat_walk, diagonal | runs an hour |
+| --- | --- | --- | --- | --- | --- |
+| 20 | 4/4, 5.6 s | 4/4, 9.8 s | 0/4 | 13, 17 | 172 |
+| 40 | 4/4, 10.9 s | 4/4, 19.8 s | 0/4 | 12, 17 | 176 |
+| 60 | 4/4, 16.7 s | 4/4, 29.6 s | 0/4 | 12, 16 | 199 |
+
+The few seconds a run at 60 saves are waits of the server between runs, not play. On these courses nothing but the clock is against the bot, so it still passes and fails the same ones. With a zombie or a lava flow
+at double speed it would be another course. `--tick-rate` is there to check this again after an update of the game.
+
+What does save time: fewer courses with the right `--tags`, `--patience`, and candidates with the same mod.
+
 ## Rules
 
 1. **No special case for a course**, its coordinates, its blocks or its name. The courses are examples of the world.
