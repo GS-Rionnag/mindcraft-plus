@@ -7,6 +7,7 @@ import { readLimits } from '../practice/limits.js';
 const CIRCLE = 300; // degrees to turn. The view is some 100 wide, so that is all there is and a little of the beginning again
 const ENDS = 25; // degrees before the end at which it has seen everything, and is slowing down already
 const TICK_MS = 50;
+const LAG_MS = 50; // from when something is in view until it is known here, and back until the head moves by it
 const SLOWEST = 200; // states. A window that is minimized draws few pictures, and the head moves with those
 
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
@@ -45,7 +46,7 @@ export async function lookAround(ctx, { notice, height, last, all = false, look_
         found = await notice(state) ?? found;
         ctx.check();
         if (found) seen_for = seen_for === null ? inViewFor(found, yaws, state) : seen_for + TICK_MS;
-        if (found && (all ? turned >= CIRCLE - ENDS : seen_for >= reaction - TICK_MS / 2)) break;
+        if (found && (all ? turned >= CIRCLE - ENDS : seen_for + LAG_MS >= reaction - TICK_MS / 2)) break;
         if (state.aimed) break;
     }
     if (!found) { // what came into view last may not have been told yet

@@ -70,6 +70,11 @@ public final class Motor {
         aimed = false;
     }
 
+    /** Whether the head goes round now. */
+    public boolean looksRound() {
+        return aim instanceof Aim.Around && round.moves();
+    }
+
     /** Whether the view is on what was last aimed at, or has come to rest after looking round. */
     public boolean aimed() {
         return aimed;

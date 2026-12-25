@@ -303,7 +303,9 @@ const SCENES = {
         for (const [name, at] of [['block', [-8, -60, -7]], ['chest', [6, -60, -9]], ['cow', [-4, -60, -11]]]) {
             for (const way of WAYS) {
                 const { put, away, task, params } = THINGS[name];
+                await sleep(8500); // the mod tells what it told before only after 8 seconds
                 await home();
+                forget();
                 await server(put(at));
                 await sleep(600);
                 await driver('film', { name: `look-${name}-${way}-` });

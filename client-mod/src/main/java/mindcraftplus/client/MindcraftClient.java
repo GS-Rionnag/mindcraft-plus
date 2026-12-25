@@ -240,7 +240,7 @@ public final class MindcraftClient implements ClientModInitializer {
             sweeps.remove(first.getKey());
             reply(first.getKey(), first.getValue().result());
         });
-        JsonObject news = seen.tick(minecraft);
+        JsonObject news = seen.tick(minecraft, motor.looksRound());
         if (news != null) link.send(news); // before the state, so that Node knows what is there when it gets that
         JsonObject state = Reader.self(minecraft);
         state.addProperty("event", "state");
