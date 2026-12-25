@@ -50,7 +50,7 @@ const several = () => new Set([...runs.values()].map(({ machine }) => machine)).
 function partText(part) {
     if (!part) return '';
     const about = part.about ?? (part.name && capital(part.name));
-    const which = part.of > 1 ? `Part ${part.n} of ${part.of}` : '';
+    const which = part.of > 1 ? `${part.n} of ${part.of}` : '';
     return [which, about].filter(text => text).join(': ');
 }
 
@@ -98,7 +98,7 @@ function drawTile(key) {
     const run = runs.get(key), tile = tiles.get(key);
     const picture = pictures.get(key);
     put(tile.about, run.about);
-    put(tile.doing, nows.get(key)?.doing ?? run.doing ?? '');
+    put(tile.doing, capital((nows.get(key)?.doing ?? run.doing ?? '').replace(/^The bot (is )?/, ''))); // there is little room
     put(tile.none, picture ? '' : noPicture(run));
     put(tile.machine, run.machine);
     tile.machine.hidden = !several();

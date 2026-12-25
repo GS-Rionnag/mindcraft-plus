@@ -78,14 +78,14 @@ whoever resolves the next sync knows what to keep.
 - Custom client, setting `body: "client"` (default `mineflayer`, unchanged). New and only ours: `client-mod/`, `src/body/`,
   `tests/client/`, `tests/unit/client_body.test.js`, `tests/unit/travel.test.js`, `tests/unit/mining.test.js`, `tests/unit/screen.test.js`,
   `tests/unit/recipes.test.js`, `tests/make_recipes.js`, `tests/unit/outside_agents.test.js`,
-  `tests/unit/client_courses.test.js`, `tests/unit/path*`, `tests/unit/helpers/`,
+  `tests/wall/`, `tests/unit/wall.test.js`, `tests/unit/client_courses.test.js`, `tests/unit/path*`, `tests/unit/helpers/`,
   `profiles/outside_agents.json`. Hooks to keep in shared files:
   - `src/agent/agent.js`: `start` ends by calling `startBody`, which holds everything that needs mineflayer.
   - `src/process/init_agent.js`: picks `ClientAgent` or `Agent`.
   - `src/agent/commands/index.js`: `replaceCommands`, and `exampleBlock` so that the docs never show a missing command.
   - `src/agent/mindserver_proxy.js`: uses the agent's own `getFullState` if it has one.
   - `src/mindcraft/mindcraft.js`: no server lookup with `client`.
-  - `settings.js` and `settings_spec.json`: the `body` setting. `package.json`: `ws`, `test:client`, and the
+  - `settings.js` and `settings_spec.json`: the `body` setting. `package.json`: `ws`, `test:client`, `wall`, and the
     MCP SDK (`@modelcontextprotocol/server`, and `client` for tests).
   - `src/models/claude_code.js`: keeps what is wrong, for the owner, in `problem`, and knows an expired sign-in.
   - `eslint.config.js`: leaves out `client-mod/`, and the copies of the code in `tests/client/courses/candidates/`.

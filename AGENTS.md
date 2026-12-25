@@ -34,6 +34,7 @@ Running bots needs a Minecraft server and, for real models, API keys in `keys.js
 | `npm run test:client -- walk owner` | the same for only these topics, each a file in `tests/client/topics/`. `-- --list` names them |
 | `node tests/client/terrain.js 5` | the same. Five walks of 100 blocks over natural terrain. `TRAVEL_REPEAT=5 npm run test:client -- travel` repeats the obstacle courses |
 | `node tests/client/courses/run.js` | a desktop, like the client test. Scores the bot on practice courses: `tests/client/courses/README.md` |
+| `npm run wall` | nothing. Opens no window: the page with every running test, live, is http://127.0.0.1:8600. `tests/wall/README.md` |
 | `npm run challenge` | a Paper server with RCON |
 
 There is no CI, so run lint and unit tests yourself and put the results in the PR.
@@ -58,7 +59,7 @@ Baseline on 2026-12-24 (Node 22.24.0, Windows 11), so you can tell new failures 
 - `src/utils/`: game data, bot creation, tick loop
 - `profiles/`: bot profiles; `profiles/defaults/` holds the base prompts and modes
 - `patches/`: changes to npm packages
-- `tests/`: `unit/`, `agent/` (in-world), `client/` (the mod in a real client; a topic to a file), `challenges/` (benchmarks, with their own `AGENTS.md`, which agents must not edit)
+- `tests/`: `unit/`, `agent/` (in-world), `client/` (the mod in a real client; a topic to a file), `wall/` (the page that shows running tests), `challenges/` (benchmarks, with their own `AGENTS.md`, which agents must not edit)
 - `bots/`, `sessions/`: runtime data, ignored by git except the two templates in `bots/`
 
 ## Conventions
@@ -69,6 +70,8 @@ Baseline on 2026-12-24 (Node 22.24.0, Windows 11), so you can tell new failures 
 - Comments explain why, often with the failure that led to the code. Keep them when editing.
 - Long-running skills check `bot.interrupt_code` and stop soon after it is set. An action that has not stopped after
   10 seconds gets the agent process killed.
+- A client test says what it is about in one plain sentence, for the owner who watches it: `about` in a topic or course, or
+  `about()`, `part()` and `doing()` of `tests/client/lib/wall.js`.
 - Skills report with `skills.log(bot, ...)`. The `/** ... **/` block inside an exported skill is shown to the model,
   so write it for the model.
 - Per-tick work registers with `onTick` in `src/utils/tick.js`, never with its own `physicsTick` listener, and must be

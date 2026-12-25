@@ -41,6 +41,11 @@ server has must add up. `client/hands.js` does the same kind of thing for diggin
 
 To run test clients from two worktrees at once, give each another `CLIENT_TEST_SLOT` (0, 1, ...), which moves its ports.
 
+## Watching the tests
+
+`npm run wall` serves a page on http://127.0.0.1:8600 with every client test that runs on this PC and on the second test machine:
+a live picture, what it is about, what the bot does, and a way to say what looks wrong. See [wall/README.md](wall/README.md).
+
 ## Practice courses
 
 The courses of `challenges/`, and some simple ones, played through the real client and scored the same way, for one version
