@@ -4,7 +4,8 @@
 //   TAGS_SCENES=all          every scene, or some of their names with commas between. "none" for only the rules
 //   TAGS_TIMES=10            each so many times
 //   TAGS_BEFORE=1            each also with the tags kept from the bot, as it was before it knew of them
-//   TAGS_FILM=folder         writes what the bot sees as pictures there, <scene>-<tags>-<time>/<tick>.jpg. It slows the game a little
+//   TAGS_FILM=folder         writes what the bot saw as pictures there, ten for each second, <scene>-<tags>-<time>/<number>.jpg. Drawing would slow the
+//                            game, so both are put where they were once more afterwards, one picture after the other
 
 import { Buffer } from 'node:buffer';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -84,15 +85,20 @@ const RULES = {
     'a sign as faint as glass': [false, [sign(6.5, ',text_opacity:10b')]],
 };
 
-/** Whether the picture shows letters in the colour of the tags. Only the bar at the bottom has it too, where other players are dots. */
-async function drawnTag() {
+/** A picture that was begun after this was called. */
+function newPicture(width) {
     let first = null;
-    const picture = await until('a new picture', async () => {
-        const now = await driver('view', { width: 1920, fps: 10 });
+    return until('a new picture', async () => {
+        const now = await driver('view', { width, fps: 30 });
         if (now.wait) return false;
         first ??= now.n;
         return now.n >= first + 2 && now;
     }, 20);
+}
+
+/** Whether the picture shows letters in the colour of the tags. Only the bar at the bottom has it too, where other players are dots. */
+async function drawnTag() {
+    const picture = await newPicture(1920);
     const image = await loadImage(Buffer.from(picture.jpeg, 'base64'));
     const canvas = createCanvas(image.width, image.height);
     const context = canvas.getContext('2d');
@@ -232,6 +238,19 @@ function walks(points) {
     return { over: () => like_there.arrived, stop: () => bot.off('physicsTick', step) };
 }
 
+async function drawAgain(folder, way) {
+    mkdirSync(folder, { recursive: true });
+    const place = ({ x, y, z }, yaw, pitch) => [x, y, z, yaw, pitch].map(n => n.toFixed(3)).join(' ');
+    for (let ms = 0, n = 0; ms <= way.at(-1).ms; ms += 100) {
+        const { me, them, yaw } = way.findLast(at => at.ms <= ms) ?? way[0];
+        await server(`tp ${FRIEND} ${place(them, yaw, 0)}`);
+        await server(`tp ${ME} ${place(me, me.yaw, me.pitch)}`);
+        await sleep(200); // the game moves others there in three ticks
+        const { jpeg } = await newPicture(854);
+        writeFileSync(path.join(folder, `${String(n++).padStart(4, '0')}.jpg`), Buffer.from(jpeg, 'base64'));
+    }
+}
+
 /** Follows the friend through a scene: {behind: seconds after they stood until it was with them and saw them, or null, stops, turned, ended}. */
 async function followed(name, tags, i) {
     const scene = SCENES[name];
@@ -245,18 +264,15 @@ async function followed(name, tags, i) {
     await until('the bot to follow', async () => ended !== null || (await status()).bot, 15);
     await driver('focus_event', { focused: false });
     await driver('motion'); // forgets what was before
-    const folder = film && path.join(film, `${name.replaceAll(' ', '-')}-${tags ? 'now' : 'before'}-${i + 1}`);
-    if (folder) mkdirSync(folder, { recursive: true });
     const walk = walks(scene.points(times < 2 ? 0 : i / (times - 1) - 0.5));
     const entity = Object.values(friend.bot.players).find(({ username }) => username === FRIEND).entity.id;
     let stops = 0, still = 0, stood = null, behind = null, was = null, seen_from = relay.from_mod.length, seen_at = 0;
-    const way = []; // ms, where the bot is and looks, and where the friend is
+    const way = [];
     const began = Date.now();
     while (ended === null) {
-        const [me, picture] = await Promise.all([status(), folder ? driver('view', { width: 640, fps: 20 }) : null]);
-        if (picture?.jpeg) writeFileSync(path.join(folder, `${picture.tick}.jpg`), Buffer.from(picture.jpeg, 'base64'));
+        const me = await status();
         const now = Date.now(), them = friend.position();
-        way.push([now - began, me.x - X, me.z - Z, me.yaw, me.pitch, them.x - X, them.z - Z].map(n => Math.round(n * 100) / 100));
+        way.push({ ms: now - began, me, them, yaw: 180 - friend.bot.entity.yaw * 180 / Math.PI });
         const gap = Math.hypot(me.x - them.x, me.y - them.y, me.z - them.z);
         if (told(seen_from).entities.has(entity)) seen_at = now;
         seen_from = relay.from_mod.length;
@@ -279,12 +295,11 @@ async function followed(name, tags, i) {
     const early = ended;
     const { samples: motion } = await driver('motion');
     let turned = 0;
-    const yaws = motion.filter((_, j) => j % 3 === 0);
     for (let j = 3; j < motion.length; j += 3) if (!(motion[j + 2] & 2)) turned += Math.abs(((motion[j] - motion[j - 3] + 180) % 360 + 360) % 360 - 180);
     await app.call('stop');
     relay.tags = true;
-    if (folder) writeFileSync(`${folder}.json`, JSON.stringify({ yaws, path: way }));
-    return { behind, stops, turned: Math.round(turned), ended: early, yaws };
+    if (film) await drawAgain(path.join(film, `${name.replaceAll(' ', '-')}-${tags ? 'now' : 'before'}-${i + 1}`), way);
+    return { behind, stops, turned: Math.round(turned), ended: early };
 }
 
 const mean = (list) => list.length ? (list.reduce((a, b) => a + b, 0) / list.length).toFixed(1) : '-';
