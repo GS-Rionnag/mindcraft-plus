@@ -87,7 +87,7 @@ class Giver extends Companion {
         for (let still = 0; still < STANDS;) {
             const state = await this.ctx.nextState();
             if (Date.now() > until) return false;
-            if (!track.in_view) {
+            if (!track.found) {
                 if (!await this.regain(() => Date.now() > until ? 'over' : null)) return false;
                 continue;
             }
@@ -95,16 +95,16 @@ class Giver extends Companion {
                 await this.stepAside(state);
                 continue;
             }
-            if (distance(state, track.ground) > NEAR + 1 && this.blocked_at !== track.ground) {
+            if ((distance(state, track.ground) > NEAR + 1 || !track.in_view) && this.blocked_at !== track.ground) {
                 still = 0;
-                const { reason } = await this.walk(() => ({ ...track.ground, radius: track.in_view ? NEAR : 1 }),
+                const { reason } = await this.walk(() => ({ ...track.ground, radius: track.in_view ? NEAR : Math.max(1, track.at.room ?? 0) }),
                     now => Date.now() > until || track.in_view && !!track.comesAt(now, 2.5), 60);
                 if (reason) this.blocked_at = track.ground; // it may still throw something there from here
                 continue;
             }
             await this.rest(state);
             await this.keepInView(state);
-            still = track.moving ? 0 : still + 1;
+            still = track.moving || !track.in_view ? 0 : still + 1; // a name tag is not enough to throw at
         }
         return true;
     }

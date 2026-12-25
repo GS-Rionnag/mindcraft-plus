@@ -5,7 +5,11 @@ import { WorldMemory } from './memory.js';
 const plainName = (name) => name.replace(/\p{C}+/gu, ' ').slice(0, 40);
 const plainLabel = (stack) => stack?.label === undefined ? stack : { ...stack, label: plainName(stack.label) };
 const plainScreen = ({ screen }) => screen && { ...screen, title: plainName(screen.title), carried: plainLabel(screen.carried), slots: screen.slots.map(plainLabel) };
+const TAG_CHARS = 60;
+/** What a name tag says, in one line. Others write it: it goes into quotes, which it cannot end. */
+export const plainTag = (text) => [...text.replace(/\u00a7.?/gu, '').replace(/[\p{C}\p{Z}]+/gu, ' ').replace(/["“-‟″]/gu, "'").trim()].slice(0, TAG_CHARS).join('');
 const named = (entity) => entity.player === undefined ? entity : { ...entity, player: plainName(entity.player) };
+const tagged = (tag) => ({ ...named(tag), text: plainTag(tag.text) });
 
 /**
  * The bot's body in the owner's Minecraft client: what it can sense and do, and nothing about who decides. Skills use
@@ -42,7 +46,7 @@ export class ClientBody extends EventEmitter {
                 this.state = event;
                 this.emit('state', event);
             } else if (event.event === 'seen') {
-                this.memory.learn({ ...event, entities: event.entities?.map(named) });
+                this.memory.learn({ ...event, entities: event.entities?.map(named), tags: event.tags?.map(tagged) });
             } else if (event.event === 'control') {
                 this._control(event.bot, event.reason);
             } else if (['message', 'stop', 'resume'].includes(event.event)) {

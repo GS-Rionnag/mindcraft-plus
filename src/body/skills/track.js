@@ -3,6 +3,7 @@ import { distance, flatDistance } from './look.js';
 // Keeps track of one creature or player by what was seen of them, and never guesses that they are anywhere else.
 
 const SAMPLES = 4; // sightings to tell the speed by. They come every 4 states
+const TAG_SAMPLES = 10; // of a name tag, whose distance is only about right
 const MOVING = 0.04; // blocks per state. Sneaking is 0.065
 const TRAIL_STEP = 0.5;
 const MAX_TRAIL = 200;
@@ -15,11 +16,11 @@ const DEEP = 24; // blocks to look for the ground under somebody who is in the a
 /** How many states without a sighting mean that they are out of view. */
 export const OUT_OF_VIEW = 9;
 
-/** The height of the ground that was seen in a column where a body can stand, nearest to y, or null. */
-export function groundAt({ get }, x, y, z) {
+/** The height of the ground that was seen in a column where a body can stand, nearest to y and not further than up_down from it, or null. */
+export function groundAt({ get }, x, y, z, up_down = UP_DOWN) {
     [x, y, z] = [x, y + 0.01, z].map(Math.floor);
     const open = (block) => block && block.top === undefined && !block.liquid;
-    for (let i = 0; i <= UP_DOWN * 2; i++) {
+    for (let i = 0; i <= up_down * 2; i++) {
         const feet = y + (i % 2 ? (i + 1) / 2 : -i / 2);
         const ground = get(x, feet - 1, z), own = get(x, feet, z);
         if (ground?.top === 1 && open(own) && open(get(x, feet + 1, z))) return feet;
@@ -37,6 +38,7 @@ export class Track {
         this.at = entity; // where they were seen last
         this.last = memory.entity(entity.id);
         this.unseen = seen ? 0 : OUT_OF_VIEW; // states since then
+        this.untagged = entity.room === undefined ? OUT_OF_VIEW : 0; // states since only their name tag was on the screen
         this.samples = [];
         this.trail = [];
         this.states = 0;
@@ -47,6 +49,17 @@ export class Track {
 
     get in_view() {
         return this.unseen < OUT_OF_VIEW;
+    }
+
+    /** Whether one knows where they are now: they are in view, or their name tag is, which shows through walls. */
+    get found() {
+        return this.in_view || this.untagged < OUT_OF_VIEW;
+    }
+
+    /** The point over their head where the name tag is, or would be. */
+    get tag_at() {
+        const { x, y, z, height = 1.8 } = this.at;
+        return { x, y: y + height + 0.5, z };
     }
 
     get speed() {
@@ -60,9 +73,11 @@ export class Track {
     /** To be called once in every state. */
     update() {
         this.states++;
+        this.untagged++;
         const seen = this._lookUp();
         if (!seen || seen === this.last) {
             this.unseen++;
+            if (!this.in_view) this._updateByTag();
             return;
         }
         // after a while out of view the way in between is not known
@@ -78,6 +93,29 @@ export class Track {
         const took = this.states - first.state;
         this.velocity = took ? { x: (seen.x - first.x) / took, z: (seen.z - first.z) / took } : { x: 0, z: 0 };
         this._keepTrail();
+    }
+
+    /** Out of view themselves: where their name tag is. That tells no way they took, only about where they are. */
+    _updateByTag() {
+        const { memory } = this;
+        const own = (tag) => !tag.seen && (this.player === undefined ? tag.id === this.id : tag.player === this.player);
+        const tag = memory.tags?.findLast(own);
+        if (!tag || tag === this.tag || !(tag.seen_at > (this.last?.seen_at ?? 0))) return;
+        if (!this.found) this.samples = [];
+        this.tag = this.at = tag;
+        this.id = tag.id;
+        this.untagged = 0;
+        this.trail = [];
+        this.samples = [...this.samples, { x: tag.x, z: tag.z, state: this.states }].slice(-TAG_SAMPLES);
+        const [first] = this.samples;
+        const took = this.states - first.state;
+        this.velocity = took ? { x: (tag.x - first.x) / took, z: (tag.z - first.z) / took } : this.velocity;
+        // the ground over a cave is not theirs, though it may be the only one that was seen there
+        const get = (...at) => memory.get(...at);
+        const y = groundAt({ get }, tag.x, tag.y, tag.z, Math.ceil(tag.room) + 1);
+        const air = (up) => { const block = get(Math.floor(tag.x), Math.floor(tag.y) + up, Math.floor(tag.z)); return block && block.top === undefined; };
+        const falls = y === null && air(0) && air(-1);
+        this.ground = falls && this._under(tag) || { x: tag.x, y: y ?? tag.y, z: tag.z };
     }
 
     _lookUp() {

@@ -1012,7 +1012,8 @@ class Traveller {
         const [low, high] = line?.rises[0] < 4 ? UPHILL : WALKING;
         // a way to something high up, such as a ladder, shows only with the head up
         const goal = this.planned_goal;
-        const up = goal.y - state.y > 2 && flatDistance(goal, state) < 20 ? Math.atan2(goal.y - state.eye, flatDistance(goal, state)) * 180 / Math.PI : -90;
+        const high_up = goal.y - state.y > 2 && flatDistance(goal, state) < 20 ? goal : this.goal().shows;
+        const up = high_up ? Math.atan2(high_up.y - state.eye, flatDistance(high_up, state)) * 180 / Math.PI : -90;
         const most = Math.max(IN_VIEW - up, -15);
         return this.keep([Math.min(low, most), Math.min(high, most)]);
     }
@@ -1263,7 +1264,7 @@ class Traveller {
 /**
  * Goes to a point by what was seen on the way, looking further where that is needed. It does not stay in deep water, where
  * it would sink: it ends on land, or afloat, with jump held, when no land is near.
- * @param {function(): {x, y, z, radius}} goal
+ * @param {function(): {x, y, z, radius, shows}} goal - shows: a point the head is not lowered out of view of, if there is one.
  * @param {Object} [options]
  * @param {boolean} [options.stay] - when it got there it may end in water, since the caller goes on from there.
  * @param {number} [options.search] - how many blocks to walk without getting nearer before it gives up. Far when not given.

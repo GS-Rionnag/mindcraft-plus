@@ -8,6 +8,7 @@ const SIGHT_EVERY = 4;
 const REACH = 1.425; // from the middle of a body to that of an item
 const PICKUP_DELAY = 40;
 const VIEW_TAKES = 18; // states, for a look over the whole view
+const TAG_OVER = 0.5; // blocks from the top of a body to its name tag
 
 /** The other player. drive(friend, tick) is called before each tick and may set yaw, keys, or its place. */
 class Friend extends SimBody {
@@ -31,6 +32,8 @@ export class SimCompany extends SimBody {
         this.player_state = null;
         this.friend = friend ? new Friend(world, friend, friend.name ?? 'Friend') : null;
         this.drive = friend?.drive;
+        this.tag = friend?.tag ?? null; // (friend, body) => the text on their name tag, or null while the game draws none
+        this.others = friend?.others ?? []; // more tags: {id, text, x, y, z of the tag, player}
         this.late = friend?.late ?? 0; // ticks until what they do is seen, as in the game over a connection
         this.was = []; // where they were in the last ticks
         this.random = random;
@@ -69,7 +72,7 @@ export class SimCompany extends SimBody {
 
     // ---- what is seen of others ----
 
-    _seen(x, y, z, height) {
+    _seen(x, y, z, height, through = false) {
         const forward = this._forward();
         const right = [-Math.cos(this.yaw * Math.PI / 180), 0, -Math.sin(this.yaw * Math.PI / 180)];
         const up = [right[1] * forward[2] - right[2] * forward[1], right[2] * forward[0] - right[0] * forward[2], right[0] * forward[1] - right[1] * forward[0]];
@@ -77,8 +80,26 @@ export class SimCompany extends SimBody {
         return [0.5, 0.95, 0.05].some(part => {
             const to = [x - this.player.pos.x, y + height * part - this.player.pos.y - 1.62, z - this.player.pos.z];
             const depth = dot(to, forward);
-            return depth > 0 && Math.abs(dot(to, right)) <= depth * 1.24 && Math.abs(dot(to, up)) <= depth * 0.7 && this._free(to);
+            return depth > 0 && Math.abs(dot(to, right)) <= depth * 1.24 && Math.abs(dot(to, up)) <= depth * 0.7 && (through || this._free(to));
         });
+    }
+
+    /** The name tags on the screen, as Tags.java tells them: through walls, but not of somebody who sneaks. */
+    _tags() {
+        const { x, y, z } = this.was[0] ?? this.friend?.pos ?? {};
+        const text = this.friend && this.tag?.(this.friend, this);
+        const sneaks = !!this.friend?.keys.includes('sneak');
+        const height = sneaks ? 1.5 : 1.8;
+        const eye = [this.player.pos.x, this.player.pos.y + 1.62, this.player.pos.z];
+        const own = text ? [{ id: this.friend.id, text, player: this.friend.name, x, y: y + height + TAG_OVER, z, seen: this._seen(x, y, z, height), sneaks }] : [];
+        return { eye, tags: [...own, ...this.others.map(tag => ({ seen: false, ...tag }))].flatMap(({ sneaks, ...tag }) => {
+            const to = [tag.x - eye[0], tag.y - eye[1], tag.z - eye[2]];
+            const away = Math.hypot(...to);
+            const free = this._free(to);
+            if (away >= (sneaks ? 32 : 64) || sneaks && !free || !this._seen(tag.x, tag.y, tag.z, 0, true)) return [];
+            const told = tag.seen ? 1 : 1.1 ** Math.round(Math.log(away) / Math.log(1.1)) / away;
+            return [{ ...tag, x: eye[0] + to[0] * told, y: eye[1] + to[1] * told, z: eye[2] + to[2] * told, ...free ? {} : { behind: true } }];
+        }) };
     }
 
     _free(to) {
@@ -100,7 +121,8 @@ export class SimCompany extends SimBody {
 
     _tellEntities() {
         const entities = this._entities();
-        if (entities.length) this.memory.learn({ world: 'sim', dimension: 'overworld', types: [], cells: [], entities });
+        const { eye, tags } = this._tags();
+        if (entities.length || tags.length) this.memory.learn({ world: 'sim', dimension: 'overworld', types: [], cells: [], entities, eye, tags });
     }
 
     async view() {
