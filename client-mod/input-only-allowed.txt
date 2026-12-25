@@ -109,11 +109,6 @@ net/minecraft/client/gui/Gui.getChat
 net/minecraft/client/gui/GuiGraphicsExtractor.fill
 net/minecraft/client/gui/GuiGraphicsExtractor.text
 net/minecraft/client/gui/components/ChatComponent.addClientSystemMessage
-net/minecraft/client/gui/components/ImageButton.getHeight
-net/minecraft/client/gui/components/ImageButton.getWidth
-net/minecraft/client/gui/components/ImageButton.getX
-net/minecraft/client/gui/components/ImageButton.getY
-net/minecraft/client/gui/screens/inventory/AbstractContainerScreen.children
 net/minecraft/client/gui/screens/inventory/AbstractContainerScreen.getMenu
 net/minecraft/client/gui/screens/inventory/AbstractContainerScreen.getTitle
 net/minecraft/client/input/KeyEvent.key

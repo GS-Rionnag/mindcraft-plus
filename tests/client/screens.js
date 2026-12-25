@@ -1,9 +1,8 @@
 // Works in inventory screens in a real client, with the skills but no agent, and counts every item on the server.
 //
-// Usage: node tests/client/screens.js [--times 5] [--trace] [scene ...]
+// Usage: node tests/client/screens.js [--times 5] [--window 4] [--trace] [scene ...]
 //
-// Each scene is repeated that many times, going round four windows: two sizes, each with two GUI scales, and the recipe
-// book open in some. After each one the items the server has, wherever they are, must add up to what they were before.
+// Each scene is repeated that many times, going round the WINDOWS below, or in one of them, counted from 1. After each one the items the server has, wherever they are, must add up to what they were before.
 
 import path from 'node:path';
 import process from 'node:process';
@@ -19,6 +18,7 @@ import { RELAY_PORT, game, temp, token } from './lib/places.js';
 const args = process.argv.slice(2);
 const tracing = args.includes('--trace') && args.splice(args.indexOf('--trace'), 1).length > 0;
 const times = args.includes('--times') ? Number(args.splice(args.indexOf('--times'), 2)[1]) : 1;
+const only_window = args.includes('--window') ? Number(args.splice(args.indexOf('--window'), 2)[1]) : 0;
 
 const WINDOWS = [
     { width: 854, height: 480, scale: 2, book: false },
@@ -300,7 +300,7 @@ async function main() {
         let disturbed = 0;
         for (let round = 0; round < times; round++) {
             const focus_changes = (await status()).outside_focus.length;
-            const window = WINDOWS[round % WINDOWS.length];
+            const window = WINDOWS[only_window ? only_window - 1 : round % WINDOWS.length];
             let began = Date.now();
             let wrong = null;
             try {

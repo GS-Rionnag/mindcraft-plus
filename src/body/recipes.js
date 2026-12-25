@@ -19,11 +19,19 @@ function options(ingredient) {
     return known.get(key);
 }
 
+/** A tag in words. Its name is the game's own and often says little, like wooden_tool_materials for planks. */
+function tagWords(tag) {
+    const names = data.tags[tag];
+    if (names.length <= 3) return names.join(' or ');
+    const ends = new Set(names.map(name => name.split('_').at(-1)));
+    return `${ends.size === 1 ? [...ends][0] : tag} of any kind`;
+}
+
 /** An ingredient in words. */
 function wording(ingredient) {
     const names = [ingredient].flat();
     if (names.length > 3) return `${names.slice(0, 2).join(' or ')} or the like`;
-    return names.map(name => name.startsWith('#') ? `${name.slice(1)} of any kind` : name).join(' or ');
+    return names.map(name => name.startsWith('#') ? tagWords(name.slice(1)) : name).join(' or ');
 }
 
 /**

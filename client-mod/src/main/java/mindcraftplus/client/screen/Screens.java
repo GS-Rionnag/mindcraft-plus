@@ -8,10 +8,9 @@ import java.util.Random;
 import java.util.function.BiConsumer;
 import mindcraftplus.client.input.InputOut;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.components.ImageButton;
-import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.gui.screens.inventory.AbstractRecipeBookScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.AbstractContainerMenu;
@@ -48,7 +47,7 @@ public final class Screens {
         final boolean shift;
         int left; // clicks to make
         Phase phase = Phase.MOVE;
-        boolean uncovering; // the recipe book is in front of the slots, and its button is clicked first
+        boolean uncovered; // the recipe book was in front of the slots, and is closed
         CursorPath path;
         double offX;
         double offY;
@@ -217,11 +216,11 @@ public final class Screens {
                     click.path = null;
                     click.phase = Phase.MOVE;
                     if (++click.moves > MAX_MOVES) endClick("The cursor does not get to slot " + click.index + ".");
-                } else if (click.uncovering || click.button != last_button || click.index != last_index || click.button == RIGHT || now - last_press > DOUBLE_CLICK) {
-                    if (click.shift && !click.uncovering) InputOut.leftShift(true);
-                    button(click.uncovering ? LEFT : click.button, true, click.shift && !click.uncovering);
-                    last_index = click.uncovering ? OUTSIDE - 1 : click.index;
-                    last_button = click.uncovering ? LEFT : click.button;
+                } else if (click.button != last_button || click.index != last_index || click.button == RIGHT || now - last_press > DOUBLE_CLICK) {
+                    if (click.shift) InputOut.leftShift(true);
+                    button(click.button, true, click.shift);
+                    last_index = click.index;
+                    last_button = click.button;
                     last_press = now;
                     click.until = now + (30 + random.nextInt(35)) * MILLISECOND;
                     click.phase = Phase.DOWN;
@@ -229,14 +228,9 @@ public final class Screens {
             }
             case DOWN -> {
                 if (now < click.until) return;
-                button(last_button, false, click.shift && !click.uncovering);
-                if (click.shift && !click.uncovering) InputOut.leftShift(false);
-                if (click.uncovering) {
-                    click.uncovering = false;
-                    click.path = null;
-                    click.phase = Phase.MOVE;
-                    if (++click.moves > MAX_MOVES) endClick("The slots are covered by something.");
-                } else if (--click.left > 0) {
+                button(last_button, false, click.shift);
+                if (click.shift) InputOut.leftShift(false);
+                if (--click.left > 0) {
                     click.until = now + (25 + random.nextInt(30)) * MILLISECOND;
                     click.phase = Phase.BETWEEN;
                 } else {
@@ -262,6 +256,13 @@ public final class Screens {
             return;
         }
         Point target = target(minecraft);
+        if (target == null && !click.uncovered && own instanceof AbstractRecipeBookScreen<?>) {
+            // in a narrow window an open recipe book is in front of every slot. Clicks do not reach its button then, and
+            // Escape closes only the book
+            click.uncovered = true;
+            InputOut.tapEscape();
+            return;
+        }
         if (target == null) {
             endClick("The slots are covered by something.");
             return;
@@ -289,7 +290,6 @@ public final class Screens {
 
     /** Whether the cursor is over what is to be clicked. */
     private boolean onTarget(Minecraft minecraft) {
-        if (click.uncovering) return true;
         Slot slot = under(minecraft);
         return click.index == OUTSIDE ? slot == null && corner(minecraft) != null : slot != null && slot.index == click.index;
     }
@@ -302,8 +302,7 @@ public final class Screens {
     /** The middle of what the cursor goes to, in the units of the screen, or null when there is no way to it. */
     private Point target(Minecraft minecraft) {
         Point corner = corner(minecraft);
-        click.uncovering = corner == null;
-        if (corner == null) return bookButton();
+        if (corner == null) return null;
         if (click.index != OUTSIDE) {
             Slot slot = own.getMenu().slots.get(click.index);
             return new Point(corner.x + slot.x + 8, corner.y + slot.y + 8);
@@ -329,13 +328,6 @@ public final class Screens {
                 while (InputOut.slotAt(own, x, top - 1) == slot) top--;
                 return new Point(left - slot.x + 1, top - slot.y + 1); // a slot begins one before what is drawn of it
             }
-        }
-        return null;
-    }
-
-    private Point bookButton() {
-        for (GuiEventListener child : own.children()) {
-            if (child instanceof ImageButton button) return new Point(button.getX() + button.getWidth() / 2.0, button.getY() + button.getHeight() / 2.0);
         }
         return null;
     }

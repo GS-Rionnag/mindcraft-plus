@@ -238,7 +238,8 @@ export class ScreenBody extends MiningBody {
                 this.cursor = { name: result.name, count: this.cursor.count + result.count };
                 return;
             }
-            const left = this._insert(result, slots.filter(({ container }) => ['hotbar', 'inventory'].includes(container)));
+            // the game fills from the last slot of the hotbar backwards
+            const left = this._insert(result, slots.filter(({ container }) => ['hotbar', 'inventory'].includes(container)).reverse());
             if (left.count) this._drop(left);
         }
     }

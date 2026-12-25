@@ -36,6 +36,20 @@ test('logs become planks, sticks, a table and a pickaxe', async () => {
     }));
 });
 
+test('what a slip put in the off hand comes back, and what the player has there is told', async () => {
+    // with these seeds a stack that is put back lands in the off hand, right after the hotbar
+    await Promise.all([7919, 174218, 340517].map(seed => withBody({ slips: 0.1, seed, items: [{ slot: 8, name: 'oak_log', count: 3 }] }, async (body, run) => {
+        assert.ok((await run('craftRecipe', { recipe_name: 'oak_planks', num: 3 })).success);
+        assert.ok((await run('craftRecipe', { recipe_name: 'stick' })).success);
+        const result = await run('craftRecipe', { recipe_name: 'crafting_table' });
+        assert.ok(result.success, result.message);
+        assert.equal(body.items.some(({ slot }) => slot === 40), false);
+    })));
+    await withBody({ items: [{ slot: 40, name: 'oak_planks', count: 4 }] }, async (body, run) => {
+        assert.match((await run('craftRecipe', { recipe_name: 'crafting_table' })).message, /in your off hand/);
+    });
+});
+
 test('crafting says what is missing', async () => {
     await withBody({ items: [{ slot: 0, name: 'oak_planks', count: 2 }] }, async (body, run) => {
         const table = await run('craftRecipe', { recipe_name: 'crafting_table' });

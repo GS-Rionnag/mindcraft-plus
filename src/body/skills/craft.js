@@ -90,8 +90,14 @@ async function craftIn(work, recipe, item, num) {
     let made = 0;
     let limit = STACK;
     let misses = 0;
+    // a slip can take a result out too, so what is there counts, unless crafting uses up the item itself
+    const start = work.count(PLAYER, item);
+    const uses_itself = recipe.cells.some(({ options }) => options.includes(item));
+    const recount = () => { if (!uses_itself) made = Math.max(made, Math.floor((work.count(PLAYER, item) - start) / recipe.count)); };
     while (made < num) {
         await clearGrid(work);
+        recount();
+        if (made >= num) break;
         const layout = layOut(recipe, work.stacks(PLAYER), Math.min(num - made, limit));
         if (!layout) return { made, problem: 'missing' };
         const { times } = layout;
@@ -118,6 +124,7 @@ async function craftIn(work, recipe, item, num) {
         const got = () => Math.floor((work.count(PLAYER, item) - before) / recipe.count);
         await work.until(() => got() >= times, RESULT_STATES);
         made += got();
+        recount();
         if (got() < times && ++misses >= 5) return { made, problem: 'The result does not come out' };
     }
     await clearGrid(work);
@@ -163,7 +170,9 @@ export async function craftRecipe(ctx, { recipe_name, num = 1 }) {
     const now = (await itemCounts(ctx))[item] ?? 0;
     const text = `You crafted ${done.made * recipe.count} ${item}, and have ${now} now.`;
     if (done.made >= num) return ctx.log(text);
-    const why = done.problem === 'missing' ? `for ${num} times you still need ${lacking(missing(recipe, await itemCounts(ctx), num - done.made))}` : done.problem;
+    const still = missing(recipe, await itemCounts(ctx), num - done.made);
+    const why = done.problem !== 'missing' ? done.problem : still.length ? `for ${num} times you still need ${lacking(still)}`
+        : 'some of what it takes is in your off hand. Take it in hand with equip first';
     ctx.fail(`${done.made ? text : `You could not craft ${item}.`} It stopped there: ${why}.`);
 }
 

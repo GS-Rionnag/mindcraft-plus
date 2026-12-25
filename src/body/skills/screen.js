@@ -5,7 +5,7 @@ export const OUTSIDE = -999; // beside the window: a click there throws away wha
 export const PLAYER = ['hotbar', 'inventory'];
 
 const SETTLE_STATES = 10; // how long the server may take to set right what a click did
-const TRIES = 4;
+const TRIES = 6;
 
 const none = (stack) => !stack || !stack.count;
 export const alike = (a, b) => !none(a) && !none(b) && a.kind === b.kind;
@@ -47,6 +47,12 @@ export class Work {
     constructor(ctx, screen) {
         this.ctx = ctx;
         this.screen = screen;
+        this.off_hand = this.inOffHand()?.name; // what belongs there
+    }
+
+    /** The slot of the off hand when it holds something. It is next to the hotbar, so a slip can put things there. */
+    inOffHand() {
+        return this.stacks(['offhand'])[0];
     }
 
     get carried() {
@@ -143,9 +149,14 @@ export class Work {
         }
     }
 
-    /** Puts what is on the cursor into the inventory, or where there is room. */
+    /** Puts what is on the cursor into the inventory, or where there is room, and what a slip put in the off hand too. */
     async putDown(parts = [...PLAYER, 'container']) {
-        for (let i = 0; this.carried && i < 8; i++) {
+        const strayed = () => this.inOffHand() && this.inOffHand().name !== this.off_hand;
+        for (let i = 0; (this.carried || strayed()) && i < 12; i++) {
+            if (!this.carried) {
+                await this.press(this.inOffHand().index);
+                continue;
+            }
             const slot = this.place(parts, this.carried);
             if (!slot) return false;
             await this.press(slot.index);

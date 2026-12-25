@@ -11,7 +11,7 @@ test('recipes are those of the game', () => {
     const [pickaxe] = recipesFor('wooden_pickaxe');
     assert.equal(pickaxe.size, 3);
     assert.deepEqual(cells(pickaxe), [[0, 0], [0, 1], [0, 2], [1, 1], [2, 1]]);
-    assert.equal(needs(pickaxe), '2 stick and 3 wooden_tool_materials of any kind');
+    assert.equal(needs(pickaxe), '2 stick and 3 planks of any kind');
     assert.deepEqual(recipesFor('dirt'), []);
     assert.deepEqual(recipesFor('constructor'), []);
 });

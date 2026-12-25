@@ -94,6 +94,7 @@ export async function equip(ctx, { item_name }) {
         }
         const on = await work.until(() => work.slot(slot).name === name, 10);
         if (!on) throw new Misclick();
+        if (slot === WORN.shield) work.off_hand = name;
         return { name, was: worn.name };
     }).catch(error => {
         if (error instanceof Misclick) return null;
