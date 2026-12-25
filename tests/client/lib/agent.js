@@ -4,6 +4,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { io } from 'socket.io-client';
 import { kill, start, until } from './checks.js';
+import { status } from './game.js';
 import { AGENT_PORT, MINDSERVER_PORT, root, tempFile, token } from './places.js';
 
 export const AGENT = 'client_tester';
@@ -38,6 +39,14 @@ export async function openPage() {
 
 /** Asks the bot something from the web page. */
 export const ask = (message) => agent.page.emit('send-message', AGENT, { from: 'ADMIN', message });
+
+/** Restarts the agent's process, as the web page can, and leaves mindcraft running. */
+export async function restartAgent() {
+    const before = connections();
+    agent.page.emit('restart-agent', AGENT);
+    await until('the mod to connect to the new process', () => connections() > before, 40);
+    await until('the state of the world', async () => (await status()).label !== '');
+}
 
 /** Starts mindcraft again with a profile that has no model. It stays so. */
 export async function restartWithoutModel() {

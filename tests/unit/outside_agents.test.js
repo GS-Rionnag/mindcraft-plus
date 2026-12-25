@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { WebSocket } from 'ws';
-import { modelProblem } from '../../src/body/client_agent.js';
+import { ClientAgent, modelProblem } from '../../src/body/client_agent.js';
 import { ClientBody } from '../../src/body/client_body.js';
 import { ClientLink } from '../../src/body/client_link.js';
 import { OutsideAgents, gameData } from '../../src/body/outside_agents.js';
@@ -115,6 +115,82 @@ test('/bot resume restarts the task of the outside agent', async () => {
         assert.match(outside.resumeByOwner(), /Claude carries on/);
         assert.match((await outside.call(claude, 'wait', {})).text, /DONE/);
     });
+});
+
+test('stop, and closing the app, also end a task that waits for the one before it', async () => {
+    await withOutside(async ({ body, runner, outside, claude }) => {
+        const first = outside.call(claude, 'goTo', FAR);
+        await until(body, state => state.z > 2);
+        const second = outside.call(claude, 'goTo', FAR);
+        await outside.call(claude, 'stop', {});
+        assert.equal(runner.current, null);
+        assert.equal(body.has_control, false);
+        assert.match((await first).text, /ended/);
+        assert.match((await second).text, /ended/);
+
+        const socket = new EventEmitter();
+        socket.send = () => {};
+        outside.connect(socket);
+        const ask = () => socket.emit('message', JSON.stringify({ id: 1, agent: 'Codex', tool: 'goTo', params: FAR }));
+        ask();
+        await until(body, () => runner.current);
+        ask();
+        socket.emit('close');
+        await sleep(50);
+        assert.equal(runner.current, null);
+        assert.equal(body.has_control, false);
+    });
+});
+
+test('/bot resume while the brain plays leaves the outside agent stopped and says so, and works afterwards', async () => {
+    await withOutside(async ({ body, runner, outside, claude }) => {
+        const agent = { outside, runner, driver: BRAIN, last_stopped: null };
+        runner.on('stopped', (reason, driver) => { agent.last_stopped = driver; });
+        const resume = () => ClientAgent.prototype.resume.call(agent);
+        const call = outside.call(claude, 'goTo', FAR);
+        await until(body, state => state.z > 3);
+        body.owner('input');
+        await call;
+        runner.allow();
+        await runner.run('lookAt', NEAR, BRAIN);
+        assert.match(await resume(), /andy is playing now, so Claude stays stopped/);
+        assert.equal(outside.stopped, 'input');
+        await runner.release(BRAIN);
+        assert.match(await resume(), /Claude carries on/);
+        assert.match((await outside.call(claude, 'wait', {})).text, /DONE/);
+    });
+});
+
+test('a task that was dropped does not come back after another stop', async () => {
+    await withOutside(async ({ body, runner, outside, claude }) => {
+        const call = outside.call(claude, 'goTo', FAR);
+        await until(body, state => state.z > 3);
+        body.owner('input');
+        await call;
+        await outside.call(claude, 'resume', { restart_task: false });
+        runner.stop('command');
+        assert.match((await outside.call(claude, 'resume', {})).text, /No task was started/);
+    });
+});
+
+test('a stop outlives a restart of the agent process, until resume or a new start of mindcraft', async () => {
+    const folder = mkdtempSync(path.join(tmpdir(), 'mindcraft-stop-'));
+    const options = { wait_ms: 5000, hold_ms: 5000, stop_file: path.join(folder, 'stop.json') };
+    try {
+        await withOutside(({ runner }) => runner.stop('command'), options);
+        await withOutside(async ({ outside, claude }) => {
+            assert.match((await outside.call(claude, 'goTo', NEAR)).text, /owner told you to stop/);
+            const agent = { outside, runner: outside.runner, driver: BRAIN, last_stopped: null };
+            assert.match(await ClientAgent.prototype.resume.call(agent), /may act again/);
+            assert.ok(!existsSync(options.stop_file));
+            assert.equal((await outside.call(claude, 'goTo', NEAR)).error, false);
+        }, options);
+        await withOutside(({ outside }) => assert.equal(outside.stopped, null), options);
+        writeFileSync(options.stop_file, JSON.stringify({ reason: 'command', mindcraft: process.ppid + 1 }));
+        await withOutside(({ outside }) => assert.equal(outside.stopped, null, 'mindcraft was started anew'), options);
+    } finally {
+        rmSync(folder, { recursive: true });
+    }
 });
 
 test('the built-in brain takes over, and the outside agent is refused until it is done', async () => {
