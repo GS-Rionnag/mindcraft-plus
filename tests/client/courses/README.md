@@ -26,9 +26,10 @@ node tests/client/courses/run.js --suite round --seeds 1,2                    st
   that run before you know why.
 - On a PC others test on too, go through its queue, and hold it for a few minutes at a time: with `--name` and `--add` the
   runs of several short turns come together in one folder. The code has to be the same each time.
-- Leave the game's window alone. A click or key in it takes the controls from the bot, and the run is counted as an error.
-- One run at a time in a worktree, and not together with `npm run test:client`: they share the game's folder. For more games at the
-  same time there is `--games`.
+- The game has no window, unless `CLIENT_TEST_WINDOW=1` gives it one. Leave that alone: a click or key in it takes the controls from the bot, and the run is counted as an error.
+- Several runs at a time in a worktree need a `CLIENT_TEST_SLOT` each, which is a game folder and ports of its own. The queue gives one.
+- One run at a time in a worktree without a slot, and not together with `npm run test:client`: they share the game's folder. For more
+  games at the same time there is `--games`.
 
 ## Compare
 
