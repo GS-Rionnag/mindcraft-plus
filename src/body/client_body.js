@@ -1,5 +1,6 @@
 import { EventEmitter } from 'events';
 import { WorldMemory } from './memory.js';
+import { WayOut } from './outside.js';
 
 // names of players come from the server, which can put anything in them: a line of its own, for instance
 const plainName = (name) => name.replace(/\p{C}+/gu, ' ').slice(0, 40);
@@ -26,6 +27,7 @@ export class ClientBody extends EventEmitter {
         this.state = null; // the player's own state, null when not in a world
         this.has_control = false;
         this.memory = new WorldMemory(); // what was seen, also what is out of view now
+        this.way_out = new WayOut();
         link.on('connected', hello => {
             this.player = hello.player;
             this.emit('connected');
@@ -40,6 +42,7 @@ export class ClientBody extends EventEmitter {
             if (event.event === 'state') {
                 this.memory.enter(event.world, event.dimension);
                 this.state = event;
+                this.way_out.note(event, this.memory);
                 this.emit('state', event);
             } else if (event.event === 'seen') {
                 this.memory.learn({ ...event, entities: event.entities?.map(named) });

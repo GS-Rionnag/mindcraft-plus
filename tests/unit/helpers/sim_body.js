@@ -4,6 +4,7 @@ import minecraftData from 'minecraft-data';
 import prismarine_physics from 'prismarine-physics';
 import { Vec3 } from 'vec3';
 import { WorldMemory } from '../../../src/body/memory.js';
+import { WayOut } from '../../../src/body/outside.js';
 
 // A player that moves as in the game, sees only what is in view, and turns as the mod turns it. No game needed, and a
 // hundred times quicker than one.
@@ -14,7 +15,7 @@ const THIN = 3 / 16;
 
 /** The boxes of a block, as [x1, y1, z1, x2, y2, z2]. */
 function shapes({ name, facing, open, half }) {
-    if (/^(air|water|lava|short_grass|vine)$/.test(name)) return [];
+    if (/^(air|water|lava|short_grass|vine|(wall_)?torch)$/.test(name)) return [];
     if (name.endsWith('_slab')) return [half === 'top' ? [0, 0.5, 0, 1, 1, 1] : [0, 0, 0, 1, 0.5, 1]];
     if (name.endsWith('_fence')) return [[0.375, 0, 0.375, 0.625, 1.5, 0.625]];
     if (name.endsWith('_stairs')) {
@@ -99,6 +100,7 @@ export class SimBody extends EventEmitter {
             jumpBoost: 0, speed: 0, slowness: 0, dolphinsGrace: 0, slowFalling: 0, levitation: 0, depthStrider: 0, elytraFlying: false, elytraEquipped: false,
         };
         this.memory = new WorldMemory();
+        this.way_out = new WayOut();
         this.memory.enter('sim', 'overworld');
         this.has_control = false;
         this.keys = [];
@@ -140,6 +142,7 @@ export class SimBody extends EventEmitter {
         else this.used = false;
         this._look();
         this.state = this._state();
+        this.way_out.note(this.state, this.memory);
         this.trace.push({ ...this.state, keys: this.keys.join(), moved: Math.hypot(player.pos.x - before.x, player.pos.y - before.y, player.pos.z - before.z) });
         this.on_tick?.(this);
         this.emit('state', this.state);
@@ -151,8 +154,26 @@ export class SimBody extends EventEmitter {
         return {
             x, y, z, eye: y + 1.62, yaw: this.yaw, pitch: this.pitch, on_ground: this.player.onGround, in_water: this.player.isInWater,
             climbing: /ladder|vine/.test(this.world.kind(...[x, y, z].map(Math.floor)).seen.name), air: 300, health: 20, food: 20,
-            world: 'sim', dimension: 'overworld', aimed: this.aimed, target,
+            world: 'sim', dimension: 'overworld', aimed: this.aimed, target, ...this._light(),
         };
+    }
+
+    /** Daylight that is full under the sky and lost by one a block beside it, and by day no other light but torches. */
+    _light() {
+        const [x, y, z] = [this.player.pos.x, this.player.pos.y + 1.62, this.player.pos.z].map(Math.floor);
+        const open = (cx, cz) => { for (let up = y; up < y + 40; up++) if (this.world.kind(cx, up, cz).opaque) return false; return true; };
+        let sky = 0;
+        for (let dx = -6; dx <= 6; dx++) for (let dz = -6; dz <= 6; dz++) {
+            const away = Math.abs(dx) + Math.abs(dz);
+            if (15 - away > sky && open(x + dx, z + dz)) sky = 15 - away;
+        }
+        let light = sky;
+        for (const [key, text] of this.world.blocks) {
+            if (!text.includes('torch')) continue;
+            const at = key.split(',').map(Number);
+            light = Math.max(light, 14 - Math.abs(at[0] - x) - Math.abs(at[1] - y) - Math.abs(at[2] - z));
+        }
+        return { sky, light };
     }
 
     /** As AimCurve.java. */
@@ -250,7 +271,7 @@ export class SimBody extends EventEmitter {
                 const point = cell.map((v, i) => v + (kind.boxes[0][i] + kind.boxes[0][i + 3]) / 2);
                 point[axis] = cell[axis] + (base[axis] > cell[axis] ? kind.boxes[0][axis + 3] : kind.boxes[0][axis]);
                 return [point];
-            }) : [cell.map(v => v + 0.5)];
+            }) : [0, 0.35, -0.35].map(off => [cell[0] + 0.5, cell[1] + 0.5 + off, cell[2] + 0.5]); // as Sight.java
             for (const point of points) {
                 const to = [point[0] - eye.x, point[1] - eye.y, point[2] - eye.z];
                 const depth = dot(to, forward);

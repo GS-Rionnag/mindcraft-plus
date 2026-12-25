@@ -4,12 +4,14 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.food.FoodProperties;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.LightLayer;
 
 /** The player's own state, which a player always knows: position, health, inventory. */
 public final class Reader {
@@ -36,6 +38,10 @@ public final class Reader {
         state.addProperty("food", player.getFoodData().getFoodLevel());
         state.addProperty("dead", player.isDeadOrDying());
         state.addProperty("dimension", Sight.name(minecraft.level.dimension().identifier()));
+        // how bright it is where the eyes are, as anyone there sees: with the night in it, and what daylight there is by day
+        BlockPos eyes = BlockPos.containing(player.getEyePosition());
+        state.addProperty("light", minecraft.level.getMaxLocalRawBrightness(eyes));
+        state.addProperty("sky", minecraft.level.getBrightness(LightLayer.SKY, eyes));
         state.addProperty("gamemode", minecraft.gameMode.getPlayerMode().getName());
         return state;
     }
