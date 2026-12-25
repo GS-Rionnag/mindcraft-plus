@@ -18,6 +18,10 @@ export class SimMiner extends SimBody {
         this.placed = []; // 'x,y,z,name'
         this.lying = [];
         this.broken = [];
+        this.hold_state = { down: false, under: null, crack: 0, pause: 0 };
+        this.delay = 0;
+        this.presses = 0; // of attack
+        this.pauses = []; // ticks from a block that broke to the first crack in the next
         this.next_id = 1;
         this.falling = []; // places whose block may come down
         this.buried = 0; // ticks with sand or gravel in the head
@@ -53,17 +57,60 @@ export class SimMiner extends SimBody {
         if (/^(sand|gravel)$/.test(this.world.kind(Math.floor(x), Math.floor(y + 1.62), Math.floor(z)).seen.name)) this.buried++;
     }
 
+    /** Whether attack may be down, as AttackHold.java. */
+    _holds(block, speed) {
+        const { hold_state: hold } = this;
+        const may = block && (!this.only || this.only.some(at => at.join() === block.join()));
+        if (hold.under && !this.world.kind(...hold.under.split(',').map(Number)).boxes.length) {
+            if (hold.crack >= 0.75) hold.pause = 5;
+            hold.under = null;
+        }
+        if (!hold.down && !may) return false;
+        if (!block || hold.pause > 0) {
+            if (block) hold.pause--;
+            hold.under = null;
+            return true;
+        }
+        const after = hold.under === block.join() ? hold.crack + speed : speed >= 1 ? 1 : 0;
+        if (!may && (speed >= 0.5 || after >= 0.5)) {
+            hold.under = null;
+            return false;
+        }
+        Object.assign(hold, { under: block.join(), crack: after });
+        return true;
+    }
+
+    /** Digs what the crosshair is on, as the game: it waits 5 ticks after each block, but only while the button is held on one. */
     _dig() {
-        const block = this.state.target?.block;
-        const on = this.only ?? block;
-        if (!this.has_control || !this.keys.includes('attack') || !block || block.join() !== on.join()) {
-            this.progress = 0;
+        const block = this.has_control && this.keys.includes('attack') ? this.state.target?.block : undefined;
+        if (!this.has_control || !this.keys.includes('attack')) Object.assign(this.hold_state, { down: false, under: null, pause: 0 });
+        const name = this.state.target?.name;
+        const speed = block ? 1 / this._ticks(name) : 0;
+        const down = this.has_control && this.keys.includes('attack') && this._holds(block, speed);
+        if (down && !this.hold_state.down) this.presses++;
+        this.hold_state.down = down;
+        if (!down || !block) {
+            this.cracked = null;
             return;
         }
-        const { name } = this.state.target;
-        this.progress = (this.progress ?? 0) + 1;
-        if (this.progress < this._ticks(name)) return;
-        this.progress = 0;
+        if (this.delay > 0) {
+            this.delay--;
+            return;
+        }
+        if (this.cracked !== block.join()) {
+            this.cracked = block.join();
+            this.progress = 0;
+            if (speed < 1) return;
+        }
+        this.progress += speed;
+        if (this.progress > 0 && this.broke_at) {
+            this.pauses.push(this.trace.length - this.broke_at);
+            this.broke_at = null;
+        }
+        if (this.progress < 0.9999) return;
+        this.cracked = null;
+        this.delay = speed < 1 ? 5 : 0;
+        this.broke_at = this.trace.length;
         this.broken.push([...block, name].join());
         this.world.set(...block, 'air');
         this.falling.push([block[0], block[1] + 1, block[2]]);
@@ -77,7 +124,7 @@ export class SimMiner extends SimBody {
     /** Places what is in hand against the side the crosshair is on, again every 4 ticks. */
     _use() {
         const target = this._aimedSide();
-        if (this.only && target?.block.join() !== this.only.join()) return;
+        if (this.only && !this.only.some(at => at.join() === target?.block.join())) return;
         if (this.wait_to_use > this.trace.length) return;
         this.wait_to_use = this.trace.length + 4;
         const name = Object.keys(this.items)[this.selected];
@@ -225,7 +272,7 @@ export class SimMiner extends SimBody {
     hold(keys, on) {
         return this._act(() => {
             this.keys = keys;
-            this.only = on;
+            this.only = on && (on.length && !Array.isArray(on[0]) ? [on] : on);
         });
     }
 }

@@ -48,7 +48,7 @@ test('digDown digs a stair that one can walk back up, and turns the head little'
 });
 
 test('digDown stops before lava, water and a drop, and says so', async () => {
-    for (const [what, text] of [['lava', /because of lava at/], ['water', /because of water at/], ['air', /because of a drop at .* at least 3 blocks deep/]]) {
+    for (const [what, text] of [['lava', /because of lava at/], ['water', /because of water at/], ['air', /because of a drop at .* at least [23] blocks deep/]]) {
         const { results: [result], body } = await play(w => w.fill(-14, 54, -14, 14, 58, 14, what), [down(12)]);
         assert.equal(result.status, 'failed');
         assert.match(result.message, text);

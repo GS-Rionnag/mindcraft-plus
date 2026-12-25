@@ -7,6 +7,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -43,7 +44,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** Puts the parts together: who has control, what Node asks for, and what the owner sees. Runs on the game's thread. */
 public final class MindcraftClient implements ClientModInitializer {
-    private static final int PROTOCOL = 4;
+    private static final int PROTOCOL = 5;
     private static final double AIM_ROOM = 0.1; // blocks
     private static final int MAX_POSITIONS = 512;
     private static final int MAX_NAME = 24;
@@ -352,7 +353,12 @@ public final class MindcraftClient implements ClientModInitializer {
                 for (JsonElement key : request.getAsJsonArray("keys")) {
                     keys.add(Motor.Key.valueOf(key.getAsString().toUpperCase(Locale.ROOT)));
                 }
-                motor.hold(keys, request.has("on") ? position(request.get("on")) : null);
+                Set<BlockPos> on = null;
+                if (request.has("on")) {
+                    on = new HashSet<>();
+                    for (JsonElement at : request.getAsJsonArray("on")) on.add(position(at));
+                }
+                motor.hold(keys, on);
             }
             case "screen" -> {
                 return screens.read();

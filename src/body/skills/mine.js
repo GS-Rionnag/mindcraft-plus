@@ -1,5 +1,6 @@
 import { distance, flatDistance, settle, yawTo } from './look.js';
 import { lineOver } from './ground.js';
+import { apart, bestView, leanTo } from './line.js';
 import { travel } from './travel.js';
 import { travelTo } from './walk.js';
 import { HOTBAR, aim, itemCounts, middleOf, sameBlock, selectSlot, wholeOf } from './hands.js';
@@ -18,6 +19,7 @@ const BESIDE = 1.05; // from the middle of a block to that of the one in front o
 const WAY_CLEARED = 12; // leaves taken out of one way
 const MAX_CLEARED = 5; // things taken away to get at one block, one behind the other
 const AT_ONCE = 6; // blocks dug before their drops are fetched
+const LEANS_BEFORE = 8; // ticks before a block breaks, in which the view begins to go to the next
 const SETTLED_MS = 150; // an answer about a block can have been on its way when it broke
 export const FALLS = /^(sand|red_sand|suspicious_sand|gravel|suspicious_gravel|dragon_egg|.*_concrete_powder|(chipped_|damaged_)?anvil)$/;
 // what one may clear away to get at something. Not torches, crops and other things a person put there
@@ -91,81 +93,150 @@ async function blockAt(ctx, at) {
     return block;
 }
 
-/**
- * Breaks a block within reach: the crosshair goes to a part of it that is seen, and stays until it has broken.
- * Throws CannotDig with the reason when that cannot be or does not work.
- */
-export async function dig(ctx, at, name, cleared = 0, any_tool = false) {
+/** Puts a tool for a block in hand, and gives how many ticks it takes. Throws CannotDig. */
+async function tooledUp(ctx, at, any_tool) {
     const { body } = ctx;
-    let state = await ctx.nextState();
-    let part = await body.partOf(at);
+    const [digging, { selected }] = await Promise.all([body.digging(at), body.inventory()]);
     ctx.check();
-    if (part.x === undefined && !part.behind) { // out of view, or hidden
-        state = await aim(ctx, wholeOf(at));
-        part = await body.partOf(at);
+    if (!digging.tools) throw new CannotDig('it is out of view', true);
+    const tool = bestTool(digging, selected, any_tool);
+    if (tool.problem) throw new CannotDig(tool.problem);
+    let { ticks } = digging;
+    if (tool.slot !== selected) {
+        await selectSlot(ctx, tool.slot);
+        ({ ticks } = await body.digging(at));
         ctx.check();
     }
-    if (part.x === undefined) {
-        const [way, way_name] = part.behind ? [part.behind, part.name] : [state.target?.block, state.target?.name];
-        if (cleared < MAX_CLEARED && way && !sameBlock(way, at) && SOFT.test(way_name)) {
-            await dig(ctx, way, way_name, cleared + 1);
-            return dig(ctx, at, name, cleared + 1, any_tool);
+    if (ticks === undefined) throw new CannotDig('it cannot be broken');
+    if (ticks > LONGEST) throw new CannotDig(`breaking it would take ${Math.round(ticks / 20)} seconds`);
+    return ticks;
+}
+
+/**
+ * Breaks one block within reach, and leaves the button down. Throws CannotDig when that cannot be or does not work.
+ * @param {{yaw, pitch}} [options.view] - that has the crosshair on it. Without one it goes to a part of it that is seen.
+ * @param {function(Object): Object | null} [options.next] - the view for the block after it. The crosshair goes there as far as
+ *   it can stay on this one.
+ */
+async function digOne(ctx, { at, name }, { cleared = 0, any_tool = false, view = null, next = null } = {}) {
+    const { body } = ctx;
+    let state = body.state ?? await ctx.nextState();
+    let part = null;
+    if (view) {
+        // the view goes there while the game waits after the last one
+        if (apart(state, view) > 0.7) await body.aimAlong(view.yaw, view.pitch);
+        for (let i = 0; i < 12 && !await blockAt(ctx, at); i++) state = await ctx.nextState();
+    } else {
+        part = await body.partOf(at);
+        ctx.check();
+        if (part.x === undefined && !part.behind) { // out of view, or hidden
+            state = await aim(ctx, wholeOf(at));
+            part = await body.partOf(at);
+            ctx.check();
         }
-        throw new CannotDig(way && !sameBlock(way, at) ? `${way_name} is in the way` : 'no part of it is in view and within reach', true);
+        if (part.x === undefined) {
+            const [way, way_name] = part.behind ? [part.behind, part.name] : [state.target?.block, state.target?.name];
+            if (cleared < MAX_CLEARED && way && !sameBlock(way, at) && SOFT.test(way_name)) {
+                await digOne(ctx, { at: way, name: way_name }, { cleared: cleared + 1 });
+                return digOne(ctx, { at, name }, { cleared: cleared + 1, any_tool });
+            }
+            throw new CannotDig(way && !sameBlock(way, at) ? `${way_name} is in the way` : 'no part of it is in view and within reach', true);
+        }
     }
     const seen = new Map((await body.blocksAt(around(at))).map(block => [key([block.x, block.y, block.z]), block]));
     ctx.check();
     const problem = digProblem(state, name, at, (...where) => seen.get(key(where)));
     if (problem) throw new CannotDig(problem);
+    const ticks = await tooledUp(ctx, at, any_tool);
 
-    let digging = await body.digging(at);
-    ctx.check();
-    if (!digging.tools) throw new CannotDig('it is out of view', true);
-    const tool = bestTool(digging, (await body.inventory()).selected, any_tool);
-    if (tool.problem) throw new CannotDig(tool.problem);
-    await selectSlot(ctx, tool.slot);
-    digging = await body.digging(at);
-    ctx.check();
-    if (digging.ticks === undefined) throw new CannotDig('it cannot be broken');
-    if (digging.ticks > LONGEST) throw new CannotDig(`breaking it would take ${Math.round(digging.ticks / 20)} seconds`);
-
-    await aim(ctx, part);
+    if (part) await body.aimAt(part);
+    // on this one only: the next is looked at when it shows. The game waits a little after each, which is time enough
     await body.hold(['attack'], at);
+    let turning = 0;
+    let on = 0;
     let off = 0;
     let aims = 0;
-    let beside = null; // what the crosshair is on instead
-    try {
-        for (let left = digging.ticks * 1.5 + 40; left > 0; left--) {
-            state = await ctx.nextState();
-            if (sameBlock(state.target?.block, at)) {
-                off = 0;
-                continue;
-            }
-            if (++off < 2) continue; // sand from above fills the place within a few ticks, so not many more
+    for (let left = ticks * 1.5 + 60; left > 0; left--) {
+        state = await ctx.nextState();
+        if (sameBlock(state.target?.block, at)) {
             off = 0;
-            const now = await blockAt(ctx, at);
-            if (now && now.name !== name) return;
-            part = await body.partOf(at);
-            ctx.check();
-            // where a block was can be hidden, as in the leaves of a tree. No part of it is left where one was just now
-            if (!now && part.x === undefined && state.target?.entity === undefined) return;
-            // something walked in between, or the view is a little off. A leaf that is still there after another try goes
-            const { block, name: other } = state.target ?? {};
-            if (aims && block && SOFT.test(other) && cleared < MAX_CLEARED) {
-                beside = { block, name: other };
-                break;
+            if (++on === Math.max(2, ticks - LEANS_BEFORE)) {
+                const then = next?.(state);
+                const lean = then && apart(state, then) > 3 && leanTo(state, at, then, body.memory, new Set());
+                if (lean) await body.aimAlong(lean.yaw, lean.pitch);
             }
-            if (++aims > 5) throw new CannotDig('something keeps getting in between', true);
-            if (part.x !== undefined) await aim(ctx, part);
+            continue;
         }
-    } finally {
-        if (body.has_control) await body.hold([]);
-    }
-    if (beside) {
-        await dig(ctx, beside.block, beside.name, cleared + 1);
-        return dig(ctx, at, name, cleared + 1, any_tool);
+        if (!on && !state.aimed && ++turning < 40) continue;
+        const now = await blockAt(ctx, at);
+        if (now && now.name !== name) return;
+        if (++off < 2) continue;
+        off = 0;
+        part = await body.partOf(at);
+        ctx.check();
+        // where a block was can be hidden, as in the leaves of a tree. No part of it is left where one was just now
+        if (!now && part.x === undefined && state.target?.entity === undefined) return;
+        // something walked in between, or the view is a little off. A leaf that is still there after another try goes
+        const { block, name: other } = state.target ?? {};
+        if (aims && block && SOFT.test(other) && cleared < MAX_CLEARED) {
+            await digOne(ctx, { at: block, name: other }, { cleared: cleared + 1 });
+            return digOne(ctx, { at, name }, { cleared: cleared + 1, any_tool });
+        }
+        if (++aims > 5) throw new CannotDig('something keeps getting in between', true);
+        if (part.x !== undefined) await aim(ctx, part);
     }
     throw new CannotDig('it does not break');
+}
+
+/**
+ * Breaks blocks within reach one after another, with the button down from the first to the last. The crosshair goes where it
+ * has as many of them behind each other as possible, and on to the others while the game waits after each. Throws CannotDig,
+ * with the block in its field block.
+ * @param {function(Object): Promise<Array<{at, name}>>} ask - which are still to go, by what is seen now. It gets the player's
+ *   state, and is asked again after each block, for one that was hidden may not be safe to dig.
+ * @param {function({at, name}): void} [options.broke] - told of each.
+ * @param {boolean} [options.any_tool] - the blocks only have to go, and may give nothing.
+ * @param {boolean} [options.hold_on] - leaves the button down at the end, for who digs on in a moment. That one lets go.
+ */
+export async function digAll(ctx, ask, { broke = () => {}, any_tool = false, hold_on = false } = {}) {
+    const { body } = ctx;
+    const gone = new Set();
+    let done = false;
+    try {
+        for (;;) {
+            const state = body.state ?? await ctx.nextState();
+            const blocks = await ask(state);
+            if (!blocks.length) {
+                done = true;
+                return;
+            }
+            for (const { at } of blocks) gone.delete(key(at));
+            const view = bestView(state, blocks, body.memory, gone);
+            const block = view ? blocks.find(({ at }) => sameBlock(at, view.at)) : blocks[0];
+            const others = blocks.filter(other => other !== block);
+            const empty = new Set([...gone, key(block.at)]);
+            const next = (now) => others.length ? bestView(now, others, body.memory, empty) : null;
+            try {
+                await digOne(ctx, block, { any_tool, view, next });
+            } catch (error) {
+                if (error instanceof CannotDig) error.block = block;
+                throw error;
+            }
+            gone.add(key(block.at));
+            broke(block);
+        }
+    } finally {
+        if (!(done && hold_on) && body.has_control) await body.hold([]);
+    }
+}
+
+/** Breaks one block within reach, and lets go. Throws CannotDig with the reason when that cannot be or does not work. */
+export async function dig(ctx, at, name, cleared = 0, any_tool = false) {
+    try {
+        await digOne(ctx, { at, name }, { cleared, any_tool });
+    } finally {
+        if (ctx.body.has_control) await ctx.body.hold([]);
+    }
 }
 
 // ---- finding and collecting ----
@@ -184,8 +255,9 @@ export function turnTo(state, point) {
  * the way to somewhere, and to look where something wanted can really be: what is in view is remembered without that.
  */
 class Collecting {
-    constructor(ctx, type) {
+    constructor(ctx, type, num) {
         this.ctx = ctx;
+        this.num = num;
         this.wanted = meant(type);
         this.known = new Map(); // where wanted blocks were seen: {at, name} by key
         this.gone = new Map(); // when one that was remembered turned out to be gone, by key
@@ -260,7 +332,7 @@ class Collecting {
     async atHand() {
         const state = await this.ctx.nextState();
         this.recallNear(state);
-        return this.choices(state).find(({ at, cost }) => cost < 100 && distance(middleOf(at), { ...state, y: state.eye }) <= REACH);
+        return this.within(state)[0];
     }
 
     /**
@@ -348,6 +420,22 @@ class Collecting {
         this.recallNear(await ctx.nextState());
     }
 
+    /** A vein can go on round the corner of the last block dug, out of view from here: goes up to it and looks. */
+    async lookRound() {
+        const { ctx, last } = this;
+        if (!last || isLog(last.name) || this.peeked.has(key(last.at))) return;
+        this.peeked.add(key(last.at));
+        const [x, y, z] = last.at;
+        const hidden = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]].map(([dx, dy, dz]) => [x + dx, y + dy, z + dz]).find(at => !ctx.body.memory.get(...at));
+        const { height, unseen } = this.landing({ x, y, z });
+        if (!hidden || unseen) return;
+        await this.goFor({ x: x + 0.5, y: height, z: z + 0.5 }, 1, Infinity);
+        this.recallNear(await ctx.nextState());
+        if (ctx.body.memory.get(...hidden)) return;
+        await aim(ctx, wholeOf(hidden));
+        this.recallNear(await ctx.nextState());
+    }
+
     async view() {
         const { blocks } = await this.ctx.body.view(RANGE);
         this.ctx.check();
@@ -368,6 +456,7 @@ class Collecting {
         this.recallNear(state);
         if (this.best(state)) return this.best(state);
         await this.lookUpTrunk();
+        await this.lookRound();
         state = await ctx.nextState();
         if (this.best(state)) return this.best(state);
         for (const name of memory.names.filter(this.wanted)) this.remember(memory.nearest(name, state, RANGE));
@@ -410,11 +499,31 @@ class Collecting {
         if (distance(point, { ...there, y: there.eye }) > REACH + 0.4) throw new CannotDig(problem ? `you could not get to it: ${problem}` : 'you cannot get within reach of it');
         const now = await blockAt(ctx, at);
         if (now && !this.wanted(now.name)) return this.forget(at); // it is gone, or something else by now
-        await dig(ctx, at, now?.name ?? name);
-        this.forget(at);
-        this.last = { at, name: now?.name ?? name };
-        this.open.push({ ...this.last, when: Date.now() });
-        this.broken++;
+        // with it all that is within reach, as one would, and then their drops together
+        let first = { at, name: now?.name ?? name };
+        const broke = (block) => {
+            this.forget(block.at);
+            this.last = { at: block.at, name: block.name };
+            this.open.push({ ...this.last, when: Date.now() });
+            this.broken++;
+            first = null;
+        };
+        await digAll(ctx, async (state_now) => {
+            if (first) return [first, ...this.within(state_now).filter(other => !sameBlock(other.at, at)).slice(0, this.room - 1)];
+            // what it uncovered is seen a tick later
+            this.recallNear(await ctx.nextState());
+            return this.within(ctx.body.state).slice(0, this.room);
+        }, { broke });
+    }
+
+    /** How many more to break before their drops are fetched. */
+    get room() {
+        return Math.max(0, Math.min(this.num - this.arrived - this.open.length, AT_ONCE - this.open.length));
+    }
+
+    /** What can be dug from here, the best first. */
+    within(state) {
+        return this.choices(state).filter(({ at, cost }) => cost < 100 && distance(middleOf(at), { ...state, y: state.eye }) <= REACH);
     }
 
     /** The drops seen near the blocks broken lately, the nearest first. One that was gone to is not in it. */
@@ -447,7 +556,7 @@ class Collecting {
 
     /**
      * The height to stand at to pick up a drop from in front of its block, with the feet lower or level: one on a ledge, or in
-     * a hole one block high, as an ore leaves in a wall. Nobody can stand there. A roof that was never seen counts as one.
+     * a hole one block high, as an ore leaves in a wall, or one that a low roof keeps one from jumping up to. Nobody can stand there. A roof that was never seen counts as one.
      * null for a drop that is not like that.
      */
     fromBeside(x, height, z, state) {
@@ -460,13 +569,19 @@ class Collecting {
             const ground = this.landing({ x: x + dx, y: height, z: z + dz });
             // the hole of the ore beside it is no place to stand
             if (memory.get(x + dx, Math.floor(ground.height + 0.01) + 1, z + dz)?.top !== undefined) return [];
-            return !ground.unseen && height - ground.height <= 2.2 && Math.abs(ground.height - state.y) < 1.1 ? [ground.height] : [];
+            if (ground.unseen || height - ground.height > 2.2 || Math.abs(ground.height - state.y) >= 1.1) return [];
+            // nor can one jump up from under a low roof
+            const low = memory.get(x + dx, Math.floor(ground.height + 0.01) + 2, z + dz)?.top !== undefined;
+            return [{ level: ground.height, low }];
         });
-        const level = levels.sort((a, b) => Math.abs(a - state.y) - Math.abs(b - state.y))[0] ?? state.y;
+        // the floor of the same hole is one, but to stand there one would have to get up to it first
+        const step = ({ level }) => Math.abs(level - state.y) > 0.6;
+        levels.sort((a, b) => step(a) - step(b) || a.low - b.low || Math.abs(a.level - state.y) - Math.abs(b.level - state.y));
+        const { level, low } = levels[0] ?? { level: state.y, low: false };
         const up = height - level;
         if (up <= -0.45 || up > 2.2) return null;
         const roof = memory.get(x, at + 1, z);
-        return up > 1.05 || !roof || roof.top !== undefined && !isLeaves(roof.name) ? level : null;
+        return up > 1.05 || up > 0.6 && low || !roof || roof.top !== undefined && !isLeaves(roof.name) ? level : null;
     }
 
     /** Steps right up to the block that a drop lies in or on, for one at the far side of it, if there is ground to step on. */
@@ -540,19 +655,24 @@ class Collecting {
         const wanted = had + this.open.length;
         let problem = null;
         const guessed = new Set();
+        const flying = new Set(); // drops it set out for before they lay still
         const missed = []; // places it could not get to. What lies beside them is out of reach too
         const near = (point) => missed.some(place => distance(place, point) < NEAR_MISSED);
         // a drop cannot be picked up for half a second, and those that are near come by themselves
         const { y } = await ctx.nextState();
         const ready = Math.max(...this.open.map(({ at, when }) => when + Math.max(600, fallMs(at[1] - y) + 300)));
         const wait = ready - Date.now();
-        if (wait > 0) await this.more(wanted - 1, Math.ceil(wait / 50));
+        // one is on the way to those further off by then
+        const near_all = this.lying(ctx.body.state).every(drop => flatDistance(drop, ctx.body.state) < 1.6);
+        if (wait > 0 && near_all) await this.more(wanted - 1, Math.ceil(wait / 50));
         for (let i = 0; i < 2 * this.open.length + 2 && await this.count() < wanted; i++) {
             const state = await ctx.nextState();
             const before = this.arrived;
             const item = this.lying(state).find(drop => !near({ ...drop, y: this.landing(drop).height }));
             if (item) {
-                this.tried.add(item.id);
+                // one still in the air may come down elsewhere, such as behind the wall it was dug from
+                if (item.y - this.landing(item).height < 0.4 || flying.has(item.id)) this.tried.add(item.id);
+                flying.add(item.id);
                 // on the edge of a hole one stands right over a drop and does not reach it: step into the hole
                 const [x, z] = [Math.floor(item.x), Math.floor(item.z)];
                 let { height, unseen } = this.landing(item);
@@ -639,11 +759,11 @@ class Collecting {
 export async function collectBlocks(ctx, { type, num = 1 }) {
     const { gamemode } = await ctx.nextState();
     if (gamemode !== 'survival') return ctx.fail(`You are in ${gamemode} mode, where broken blocks give nothing to collect.`);
-    const run = new Collecting(ctx, type);
+    const run = new Collecting(ctx, type, num);
     await run.start();
     let without = 0; // broken since something last arrived
     let returned = 0;
-    let tried_again = false;
+    let tried_again = -1; // how many were broken when it did. Each one more can open the way to a drop
     let why = null;
     while (!why && (run.arrived < num || run.open.length)) {
         // first all that is at hand, then their drops together, as one would
@@ -660,8 +780,8 @@ export async function collectBlocks(ctx, { type, num = 1 }) {
             continue;
         }
         next ??= await run.find();
-        if (!next && run.lost.length && !tried_again) {
-            tried_again = true;
+        if (!next && run.lost.length && tried_again !== run.broken) {
+            tried_again = run.broken;
             await run.gatherLost();
             continue;
         }
@@ -673,8 +793,9 @@ export async function collectBlocks(ctx, { type, num = 1 }) {
             await run.take(next);
         } catch (error) {
             if (!(error instanceof CannotDig)) throw error;
-            run.skipped.set(key(next.at), error.message);
-            if (error.passing) run.hidden.set(key(next.at), run.broken);
+            const { at } = error.block ?? next;
+            run.skipped.set(key(at), error.message);
+            if (error.passing) run.hidden.set(key(at), run.broken);
             if (run.skipped.size >= MAX_SKIPPED) why = 'You gave up after trying many.';
         }
     }

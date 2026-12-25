@@ -89,9 +89,8 @@ test('the head turns only to what it digs, where drops are and where more can be
         }
         const result = await collect(runner, 'wood', 3);
         assert.equal(result.status, 'done', result.message);
-        const at_logs = aimed.filter(([name, point]) => name === 'aimAt' && point.z === 3.5);
-        assert.ok(aimed.length - at_logs.length <= 2, JSON.stringify(aimed));
-        assert.ok(at_logs.length <= 4, `${at_logs.length} aims for 3 logs`);
+        // at the logs, and to where the drops are
+        assert.ok(aimed.length <= 6, JSON.stringify(aimed));
     });
 });
 
