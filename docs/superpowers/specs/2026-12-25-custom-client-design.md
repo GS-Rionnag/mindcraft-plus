@@ -3,7 +3,7 @@
 Date: 2026-12-25. Status: approved by the owner on 2026-12-25.
 Items marked **(my call)** were chosen by the bot, not the owner.
 Changed by the owner the same day: the bot takes control by itself when it acts, the in-game command is `/bot`, and
-outside agents get their own milestone.
+outside agents get their own milestone. See-all is switched on only by typing in the game, see "Vision".
 
 ## Intent
 
@@ -120,7 +120,11 @@ The mod filters what leaves the reader, so nothing on the Node side can see past
   subtitles would: a name and rough direction, never a position **(my call)**.
 - **See-all:** every block and entity in the chunks the client has loaded. It cannot see further than that, and some
   servers send fake ores.
-- Only the owner can switch, by hotkey or web page. The LLM has no command for it. Actions are input-only in both.
+- Only the owner can switch. The LLM has no command for it. Actions are input-only in both.
+  Changed on 2026-12-25 from "by hotkey or web page": see-all is switched **on** only by typing `/bot see-all` in the game.
+  Whatever the web page does goes through Node, so a click there proves nothing: any program on this PC that reaches the page or
+  has the token could do the same. The page shows the mode, says what to type, and can switch back to sight, which
+  needs no proof. Node has no message that switches see-all on.
   See-all has its own conversation, goal and world memory, started when it is switched on. Switching back restores the
   sight ones as they were, with a note of what the bot did but no locations, so nothing leaks **(my call)**.
 - Screenshots of the actual game view are available to vision models.
