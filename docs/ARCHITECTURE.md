@@ -219,8 +219,10 @@ OutsideAgents ─────┘                  src/body/skills/              
   dimension has its own; the sections looked at longest ago are dropped when it is full. It emits `changed`, and `seen` for
   all that is told as it is told.
 - `skills/look_around.js` is the one way to look around for something. `lookAround` has the mod turn the head round in one
-  movement (`LookRound` there), asks a function in every state whether there is something, and a reaction time later aims
-  at it, which the mod does out of the speed the head has. `Lookout` is that function for things: it collects what the mod
+  movement (`LookRound` there), asks a function in every state whether there is something, and a reaction time later has
+  the head come to rest, which the mod does out of the speed it has, where the thing is well on the screen (`restingPlace`).
+  Only `lookAt` puts the crosshair on it (`exact`); what digs or clicks aims for itself when it gets there. `glanceAt` in
+  `look.js` looks in the same way to a place that is known. `Lookout` is that function for things: it collects what the mod
   tells while it is in view, and keeps asking for views, so that small things are noticed too while the head turns. It
   begins with the side where such a thing was seen last, else with the side less seen. Within 24 blocks nothing went by
   unnoticed in the game (`node tests/client/look_around.js notice` counts it); further off it looks a second time, slower,

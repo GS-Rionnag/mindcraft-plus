@@ -9,15 +9,17 @@ const ENDS = 25; // degrees before the end at which it has seen everything, and 
 const SURE = 24; // blocks. In the game nothing nearer went by unnoticed at full speed, and one in nine of what was further off
 const TICK_MS = 50;
 const LAG_MS = 50; // from when something is in view until it is known here, and back until the head moves by it
+const RUN_ON = 0.42; // of its speed times the time to slow down: how far the head goes until it rests when it just slows down
+const SCREEN = 9 / 16; // how high the screen is for its width
 const SLOWEST = 200; // states. A window that is minimized draws few pictures, and the head moves with those
 
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
 const clamp = (value, [least, most]) => Math.min(Math.max(value, least), most);
 
 /**
- * Turns the head round until notice gives something, and then onto that, all in one movement: what is found a reaction
- * time after it was seen is turned to from the speed there is. When nothing is found it goes on to the end and rests there.
- * It does not wait until the view is on what was found.
+ * Turns the head round until notice gives something, and comes to rest with that well on the screen, all in one movement
+ * that begins to slow down a reaction time after the thing was seen. When nothing is found it goes on to the end and rests
+ * there. It does not wait until the head rests.
  * @param {Object} how
  * @param {function(Object): (Object|null|Promise)} how.notice - gets each state, and gives what is to be looked at, as
  *   {point} or {yaw, pitch}, or null. It may change its mind until the head turns there.
@@ -25,11 +27,13 @@ const clamp = (value, [least, most]) => Math.min(Math.max(value, least), most);
  * @param {{x, z}} [how.last] - where such a thing was seen before, to begin with that side.
  * @param {number} [how.way] - 1 to go round to the right and -1 to the left, when that is decided already.
  * @param {boolean} [how.again] - it is the second look, which is slower.
+ * @param {boolean} [how.exact] - the crosshair goes onto a point that was found. Without it the head turns only until the
+ *   point is well on the screen, as one looks for something. It always goes to {yaw, pitch} as given.
  * @param {boolean} [how.all] - see everything there is before turning to what notice gives then.
  * @param {function(): Promise} [how.look_well] - called at the end when nothing was found, before notice is asked once more.
  * @returns {Promise<Object|null>} what notice gave.
  */
-export async function lookAround(ctx, { notice, height, last, all = false, look_well, random = Math.random, way, again = false }) {
+export async function lookAround(ctx, { notice, height, last, all = false, look_well, random = Math.random, way, again = false, exact = false }) {
     const { body } = ctx;
     const person = limits();
     let state = await ctx.nextState();
@@ -57,10 +61,40 @@ export async function lookAround(ctx, { notice, height, last, all = false, look_
         found = await notice(await ctx.nextState());
         ctx.check();
     }
-    if (found?.point) await body.aimAt(found.point);
+    if (found?.point && !exact) {
+        const speed = state.aimed || yaws.length < 2 ? 0 : wrap(yaws.at(-1) - yaws.at(-2)) / TICK_MS;
+        const runs_on = { ...state, yaw: state.yaw + speed * (LAG_MS + RUN_ON * person.look_slow_down_ms) };
+        const rest = restingPlace(runs_on, found.point, random);
+        if (speed || rest !== runs_on) await body.aimAlong(rest.yaw, rest.pitch);
+    } else if (found?.point) await body.aimAt(found.point);
     else if (found) await body.aimAlong(found.yaw, found.pitch);
     ctx.check();
     return found;
+}
+
+/**
+ * Where to look to have a point well on the screen, as near as can be to where one looks already: a person who looks for
+ * something does not put the crosshair on it. How far from the middle it may stay is a little different each time.
+ * @param {Object} from - a state, with the yaw and pitch to go from.
+ * @returns {{yaw, pitch}} from itself when the point is well on the screen there.
+ */
+export function restingPlace(from, { x, y, z }, random = Math.random) {
+    const { look_off_middle_percent: off, look_off_middle_varies_percent: varies } = limits();
+    const across = (off + (random() * 2 - 1) * varies) / 100 * Math.tan(from.half_view * Math.PI / 180);
+    const [dx, dy, dz] = [x - from.x, y - from.eye, z - from.z];
+    const flat = Math.hypot(dx, dz);
+    const onto = [wrap(Math.atan2(-dx, dz) * 180 / Math.PI - from.yaw), -Math.atan2(dy, flat) * 180 / Math.PI - from.pitch];
+    const well = (part) => {
+        const side = onto[0] * (1 - part) * Math.PI / 180, pitch = (from.pitch + onto[1] * part) * Math.PI / 180;
+        const ahead = flat * Math.cos(side) * Math.cos(pitch) - dy * Math.sin(pitch);
+        const above = flat * Math.cos(side) * Math.sin(pitch) + dy * Math.cos(pitch);
+        return ahead > 0 && Math.abs(flat * Math.sin(side)) <= across * ahead && Math.abs(above) <= across * SCREEN * ahead;
+    };
+    if (well(0)) return from;
+    let part = 0.01;
+    while (part < 1 && !well(part)) part += 0.01;
+    part = Math.min(part, 1);
+    return { yaw: from.yaw + onto[0] * part, pitch: from.pitch + onto[1] * part };
 }
 
 /**

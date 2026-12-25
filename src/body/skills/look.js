@@ -1,4 +1,4 @@
-import { Lookout } from './look_around.js';
+import { Lookout, restingPlace } from './look_around.js';
 
 const HEIGHT = [-10, 25]; // the head stays as high as it is when it looks around, unless that is at the sky or its feet
 const EYE = 1.62;
@@ -19,6 +19,19 @@ export async function settle(ctx, states = 60) {
         if ((await ctx.nextState()).aimed) return true;
     }
     return false;
+}
+
+/**
+ * Looks to a point to see what is there, and gives the state then. The head turns until the point is well on the screen, and
+ * not at all when it is already.
+ */
+export async function glanceAt(ctx, point) {
+    const state = await ctx.nextState();
+    const rest = restingPlace(state, point);
+    if (rest === state) return state;
+    await ctx.body.aimAlong(rest.yaw, rest.pitch);
+    await settle(ctx);
+    return ctx.nextState();
 }
 
 /** How long ago, in words. */
@@ -50,10 +63,10 @@ function recall(memory, target, state, range) {
 const describe = (target) => target.player ? `player ${target.player}` : target.entity_id !== undefined ? `entity ${target.entity_id}` : target.entity_type ?? target.block_type;
 
 /**
- * Turns to a target. When it is not in view it goes by where it was seen before, and only then looks around.
+ * Finds a target and puts the crosshair on it. When it is not in view it goes by where it was seen before, and only then looks around.
  * @param {Object} target - one of block_loc, block_type, entity_type, entity_id, player, as commands take them.
  * @param {number} [range]
- * @param {boolean} [to_go] - it is only to go there, so there is no need to turn to it first.
+ * @param {boolean} [to_go] - it is only to go there, so it is enough to have seen it. The head turns only as far as it takes to see it.
  * @returns {Promise<{name, point, block, entity, seen, known, remembered} | null>} null when it was not found. The task has
  *   then failed, with the reason logged. seen is false for a position that is hidden, and known when it was never seen
  *   either. remembered is true when it is out of view and was seen before.
@@ -96,7 +109,7 @@ export async function find(ctx, target, range = 64, to_go = false) {
                     if (known.block ? hidden?.name === known.name : false) return { ...known, seen: true, known: true };
                     continue;
                 }
-                [found] = await eyes.around({ height: HEIGHT, last: known ? undefined : recall(memory, target, state, Infinity)?.point });
+                [found] = await eyes.around({ height: HEIGHT, exact: !to_go, last: known ? undefined : recall(memory, target, state, Infinity)?.point });
             }
             if (!found) break;
             if (!to_go) await settle(ctx);

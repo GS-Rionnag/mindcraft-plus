@@ -1,4 +1,4 @@
-import { distance } from './look.js';
+import { distance, glanceAt } from './look.js';
 import { Lookout } from './look_around.js';
 import { travelTo } from './walk.js';
 import { aim, middleOf, placeText, sameBlock } from './hands.js';
@@ -44,7 +44,7 @@ async function recall(ctx, names, range) {
     if (!block) return null;
     const at = [block.x, block.y, block.z];
     const point = middleOf(at);
-    await aim(ctx, point);
+    await glanceAt(ctx, point);
     const [now] = await ctx.body.blocksAt([at]);
     ctx.check();
     return now && now.name !== block.name ? null : { name: block.name, block: at, point };
@@ -62,7 +62,7 @@ export async function given(ctx, target, names, what) {
     let [block] = await ctx.body.blocksAt([at]);
     ctx.check();
     if (!block) { // not in view
-        await aim(ctx, middleOf(at));
+        await glanceAt(ctx, middleOf(at));
         [block] = await ctx.body.blocksAt([at]);
         ctx.check();
     }

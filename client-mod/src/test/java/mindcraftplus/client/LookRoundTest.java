@@ -101,6 +101,26 @@ class LookRoundTest {
     }
 
     @Test
+    void brakesHarderRatherThanRunPastWhatIsCloseAhead() {
+        for (int fps : new int[] {30, 60, 240}) {
+            for (double ahead = 23; ahead <= 60; ahead += 3) {
+                Head head = new Head(4, fps, 300);
+                for (double time = 0; time < 0.6; time += head.frame) head.round();
+                double target = head.yaw + ahead;
+                double past = 0;
+                double time = 0;
+                for (; head.look.moves() && time < 2; time += head.frame) {
+                    head.move(head.look.land(AimCurve.wrap(head.yaw), head.pitch, AimCurve.wrap(target), 10, head.frame, DEGREES_PER_PIXEL));
+                    past = Math.max(past, head.yaw - target);
+                }
+                assertEquals(target, head.yaw, 1);
+                assertTrue(past < 2, "past by " + past + " with " + ahead + " ahead at " + fps);
+                assertTrue(time > 0.15, "a jolt: " + time);
+            }
+        }
+    }
+
+    @Test
     void goesBackForWhatIsFarBehindNoFasterThanItLookedRound() {
         for (double behind = 30; behind < 175; behind += 10) {
             Head head = new Head(5, 60, 300);

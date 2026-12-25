@@ -188,7 +188,8 @@ export class SimBody extends EventEmitter {
                 this.speed[1] = 6 * (pitch - this.pitch);
             } else {
                 const ahead = (aim.round ? yaw - this.yaw : wrap(yaw - this.yaw)) * way;
-                round.left ||= ahead > 0 ? Math.max(round.slow_down, 2 * ahead / Math.max(Math.abs(this.speed[0]), round.speed)) : round.slow_down - ahead / 600;
+                const brakes = ahead / (0.42 * Math.abs(this.speed[0]));
+                round.left ||= brakes >= round.slow_down / 2 && brakes < round.slow_down ? brakes : ahead > 0 ? Math.max(round.slow_down, 2 * ahead / Math.max(Math.abs(this.speed[0]), round.speed)) : round.slow_down - ahead / 600;
                 round.pull = [round.pull[0] + jerk(ahead * way, 0, round.left) * dt, round.pull[1] + jerk(pitch - this.pitch, 1, round.left) * dt];
                 round.left -= dt;
             }

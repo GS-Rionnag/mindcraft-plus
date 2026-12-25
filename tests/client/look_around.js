@@ -4,6 +4,7 @@
 // Usage: node tests/client/look_around.js [--against main] [--rounds 1] [--film folder] [scene ...]
 //
 //   block, chest, cow   one at each of 12 directions
+//   exact               the same for a block that it is asked to look at, so that the crosshair goes onto it
 //   nothing             a whole circle for what is not there
 //   notice              how many of twelve blocks around it are noticed while the head goes round
 //   owner               the owner takes over at 20 random moments of a sweep, and lets it go on
@@ -29,7 +30,7 @@ const option = (name, value) => args.includes(name) ? args.splice(args.indexOf(n
 const against = option('--against', null);
 const rounds = Number(option('--rounds', 1));
 const film = option('--film', null);
-const chosen = args.length ? args : ['block', 'chest', 'cow', 'nothing', 'notice', 'owner'];
+const chosen = args.length ? args : ['block', 'chest', 'cow', 'exact', 'nothing', 'notice', 'owner'];
 const results = path.join(game, 'look_around');
 
 const HOME = [0.5, -60, 0.5];
@@ -38,15 +39,20 @@ const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
 
 // ---- the skills, of this worktree and of another commit ----
 
-async function skillsIn(folder) {
+async function skillsIn(folder, now = false) {
     const skill = async (name) => await import(pathToFileURL(path.join(folder, 'src/body/skills', name)).href);
-    const [{ find }, { search }, { aim }] = [await skill('look.js'), await skill('container.js'), await skill('hands.js')];
-    // find turns to the thing itself. After search the skills that use it turn there
+    const [{ find, settle }, { search }, { aim }] = [await skill('look.js'), await skill('container.js'), await skill('hands.js')];
+    // before, a search ended with the crosshair on the thing. Now it ends when the thing is well on the screen
     return {
-        async find(ctx, { target, range }) { ctx.run.found = await find(ctx, target, range); },
+        async find(ctx, { target, range }) {
+            ctx.run.found = await find(ctx, target, range, now);
+            if (now) await settle(ctx);
+        },
+        async exact(ctx, { target, range }) { ctx.run.found = await find(ctx, target, range); },
         async search(ctx, { name }) {
             const [place] = await search(ctx, [name]);
-            if (place) await aim(ctx, place.point);
+            if (place && now) await settle(ctx);
+            else if (place) await aim(ctx, place.point);
             else ctx.fail('There is none.');
             ctx.run.found = place;
         },
@@ -133,6 +139,8 @@ const THINGS = {
     cow: { put: ([x, y, z]) => `summon cow ${x + 0.5} ${y} ${z + 0.5} {NoAI:1b,Silent:1b}`, away: () => 'tp @e[type=cow] 0 -200 0', task: 'find', params: { target: { entity_type: 'cow' }, range: 64 } },
 };
 
+THINGS.exact = { ...THINGS.block, task: 'exact' };
+
 const middleOf = (list) => list.toSorted((a, b) => a - b)[Math.floor(list.length / 2)];
 const inWords = (list, digits = 0) => list.length ? `${middleOf(list).toFixed(digits)} (${Math.min(...list).toFixed(digits)} to ${Math.max(...list).toFixed(digits)})` : 'none';
 
@@ -142,8 +150,8 @@ function report(name, rows) {
         for (const [where, some] of [['in view at first', all.filter(row => row.in_view)], ['out of view', all.filter(row => !row.in_view)]]) {
             const hit = some.filter(row => row.found);
             if (!some.length) continue;
-            console.log(`      ${way.padEnd(6)} ${name}, ${where}: found ${hit.length} of ${some.length}; seconds until it is on it ${inWords(hit.map(row => row.ends / 1000), 2)}; ` +
-                `stops ${some.reduce((sum, row) => sum + row.stops, 0)}; top speed ${inWords(some.map(row => row.top))}; ran past ${inWords(hit.map(row => row.past))}; told ${inWords(some.filter(row => row.late !== null).map(row => row.late))} degrees after it came into view; turned ${inWords(some.map(row => row.turned))}`);
+            console.log(`      ${way.padEnd(6)} ${name}, ${where}: found ${hit.length} of ${some.length}; seconds until the head rests ${inWords(hit.map(row => row.ends / 1000), 2)}; ` +
+                `stops ${some.reduce((sum, row) => sum + row.stops, 0)}; top speed ${inWords(some.map(row => row.top))}; ran past ${inWords(hit.map(row => row.past))}; rests ${inWords(hit.map(row => row.off))} degrees beside it; told ${inWords(some.filter(row => row.late !== null).map(row => row.late))} degrees after it came into view; turned ${inWords(some.map(row => row.turned))}`);
         }
     }
     mkdirSync(results, { recursive: true });
@@ -183,7 +191,8 @@ async function around(name) {
     report(name, rows);
     const now = rows.filter(row => row.way === 'now');
     check(`${name}: found in every direction`, now.every(row => row.found), now.filter(row => !row.found).map(row => `${row.angle} degrees, ${row.far} away`).join('; '));
-    check(`${name}: the view is on it at the end`, now.every(row => !row.found || row.off < 3), Math.max(...now.map(row => row.off)).toFixed(1));
+    const most = name === 'exact' ? 3 : 37;
+    check(`${name}: ${name === 'exact' ? 'the crosshair is on it' : 'it is well on the screen'} at the end`, now.every(row => !row.found || row.off < most), Math.max(...now.map(row => row.off)).toFixed(1));
     check(`${name}: no stop on the way`, now.every(row => !row.stops));
 }
 
@@ -191,6 +200,7 @@ const SCENES = {
     block: () => around('block'),
     chest: () => around('chest'),
     cow: () => around('cow'),
+    exact: () => around('exact'),
 
     async nothing() {
         const rows = [];
@@ -329,7 +339,7 @@ const SCENES = {
 };
 
 async function main() {
-    for (const way of WAYS) for (const [name, run] of Object.entries(way === 'now' ? await skillsIn(root) : await otherSkills())) tasks[`${way} ${name}`] = { run };
+    for (const way of WAYS) for (const [name, run] of Object.entries(way === 'now' ? await skillsIn(root, true) : await otherSkills())) tasks[`${way} ${name}`] = { run };
     await link.listen();
     await startGame();
     await newWorld();

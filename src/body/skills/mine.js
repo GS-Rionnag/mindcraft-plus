@@ -1,4 +1,4 @@
-import { distance, flatDistance, settle, yawTo } from './look.js';
+import { distance, flatDistance, glanceAt, settle, yawTo } from './look.js';
 import { Lookout } from './look_around.js';
 import { lineOver } from './ground.js';
 import { travelTo } from './walk.js';
@@ -340,7 +340,7 @@ class Collecting {
         state = await ctx.nextState();
         this.recallNear(state);
         if (this.choices(state).some(({ cost }) => cost < 100)) return;
-        await aim(ctx, wholeOf(up));
+        await glanceAt(ctx, middleOf(up));
         for (let i = 0; i < 4; i++) await ctx.nextState(); // what is seen arrives every tick or so
         this.recallNear(await ctx.nextState());
     }
@@ -495,7 +495,7 @@ class Collecting {
         await travelTo(ctx, { name: 'the hole', point: { ...point, y: Math.floor(state.y + 0.01) } }, 1.3, SEARCH);
         await ctx.body.hold([]);
         if (ctx.body.memory.get(x, y - 1, z)) return;
-        await aim(ctx, point);
+        await glanceAt(ctx, point);
         for (let i = 0; i < 4 && !ctx.body.memory.get(x, y - 1, z); i++) await ctx.nextState(); // what is seen arrives every tick or so
     }
 
@@ -568,7 +568,7 @@ class Collecting {
                 problem = failed ?? problem;
                 await ctx.body.hold([]);
             } else if (radius !== BESIDE && this.arrived === before && !this.lying(state).length) {
-                await aim(ctx, place);
+                await glanceAt(ctx, place);
             }
             if (!await this.more(before, 6) && radius === BESIDE && there) await this.stepUp(place, before);
         }

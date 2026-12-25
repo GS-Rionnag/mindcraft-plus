@@ -7,8 +7,8 @@ import { readLimits } from '../../src/body/practice/limits.js';
 import { TASKS } from '../../src/body/skills/index.js';
 import { faceOpenSpace } from '../../src/body/skills/items.js';
 import { search } from '../../src/body/skills/container.js';
-import { find } from '../../src/body/skills/look.js';
-import { lookAround, wayRound } from '../../src/body/skills/look_around.js';
+import { find, glanceAt, settle } from '../../src/body/skills/look.js';
+import { lookAround, restingPlace, wayRound } from '../../src/body/skills/look_around.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
 import { SimBody, SimWorld } from './helpers/sim_body.js';
 
@@ -45,6 +45,55 @@ test('a thing behind is found in one movement that ends on it', async t => {
         assert.ok(stood(steps) <= 1, `it stood on the way: ${steps.map(step => step.toFixed(1)).join(' ')}`); // the tick in which it turns back to what it ran past
         assert.ok(turned < 400, `turned ${turned}`);
     }
+});
+
+test('a search ends with the thing well on the screen and not under the crosshair, without turning back much', async t => {
+    const ends = [];
+    for (const [x, z] of [[-9, -5], [8, -8], [0, -12], [-12, 1], [13, -2], [6, -3]]) {
+        for (const skill of [
+            async ctx => { const found = await find(ctx, { block_type: 'chest' }, 64, true); await settle(ctx); return found; },
+            async ctx => { const [found] = await search(ctx, ['chest']); await settle(ctx); return found; },
+        ]) {
+            const world = new SimWorld();
+            world.set(x, 64, z, 'chest');
+            const { result, trace, steps } = await look(t, skill, { world });
+            assert.deepEqual(result.block, [x, 64, z]);
+            const off = Math.abs(wrap(Math.atan2(-x, z) * 180 / Math.PI - trace.at(-1).yaw));
+            assert.ok(off < 36, `${off} degrees off`);
+            ends.push(off);
+            assert.ok(stood(steps) <= 1);
+            const way = Math.sign(steps.find(step => Math.abs(step) > 1));
+            const back = steps.reduce((sum, step) => sum + Math.max(0, -step * way), 0);
+            assert.ok(back < 8, `turned back ${back}`);
+        }
+    }
+    assert.ok(ends.filter(off => off > 5).length > ends.length / 2, `always in the middle: ${ends.map(off => off.toFixed(0)).join(' ')}`);
+    assert.ok(new Set(ends.map(Math.round)).size > 3, 'always the same');
+});
+
+test('what is on the screen already is not turned to, and what is not only until it is', async t => {
+    const seen = async (x, z, skill) => {
+        const world = new SimWorld();
+        world.set(x, 64, z, 'chest');
+        return await look(t, skill, { world });
+    };
+    assert.equal((await seen(2, 9, ctx => search(ctx, ['chest']))).turned, 0);
+    assert.equal((await seen(2, 9, ctx => glanceAt(ctx, { x: 2.5, y: 64.5, z: 9.5 }))).turned, 0);
+    const { turned } = await seen(9, 0, ctx => glanceAt(ctx, { x: 9.5, y: 64.5, z: 0.5 }));
+    assert.ok(turned > 54 && turned < 70, `turned ${turned}`); // it is 90 degrees off
+    // asked to look at it, the crosshair goes onto it
+    const exact = await seen(2, 9, ctx => find(ctx, { block_type: 'chest' }));
+    assert.ok(Math.abs(exact.body.yaw - Math.atan2(-2, 9) * 180 / Math.PI) < 1);
+});
+
+test('looking down or up at a point works out where it is on the screen', () => {
+    const from = { x: 0, eye: 0, z: 0, yaw: 0, pitch: 80, half_view: 51 };
+    // almost under the feet, where the yaw means little
+    assert.equal(restingPlace(from, { x: 0.3, y: -5, z: -0.2 }, () => 0.5), from);
+    const up = restingPlace({ ...from, pitch: 0 }, { x: 0, y: 5, z: 2 }, () => 0.5);
+    assert.ok(up.pitch < -45 && up.pitch > -60, `${up.pitch}`); // it is 68 up
+    const behind = restingPlace({ ...from, pitch: 0 }, { x: 0.1, y: 0, z: -9 }, () => 0.5);
+    assert.ok(Math.abs(behind.yaw) > 145 && Math.abs(behind.yaw) < 156, `${behind.yaw}`);
 });
 
 test('with nothing to find it goes round once, does not stop, and rests where it is', async t => {

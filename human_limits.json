@@ -2,12 +2,14 @@
     "about": [
         "What the bot can do of what a person's hands and eyes do. It goes as fast as it can within these.",
         "Change a number and save. It holds from the next time on, with nothing to restart.",
-        "look_ is for looking around for something: one turn of the head, which goes over onto the thing when it comes into view.",
-        "look_reaction_ms: from when the thing is in view until the head begins to turn to it. look_reaction_varies_ms: how much more or less, at most.",
+        "look_ is for looking around for something: one turn of the head, which comes to rest when the thing is well on the screen.",
+        "look_reaction_ms: from when the thing is in view until the head begins to slow down. look_reaction_varies_ms: how much more or less, at most.",
         "look_speed: degrees a second. look_speed_varies_percent: how far the hand wanders from that on the way.",
         "look_again_speed: the same when it looks a second time, for far things, after it saw nothing.",
-        "look_speed_up_ms: until it is at full speed. look_slow_down_ms: from full speed to rest on the thing. Shorter is snappier.",
-        "look_height_drift: how many degrees the view goes up and down by itself on the way."
+        "look_speed_up_ms: until it is at full speed. look_slow_down_ms: from full speed to rest. Shorter is snappier. It takes as little as half of that when it would run past the thing otherwise.",
+        "look_height_drift: how many degrees the view goes up and down by itself on the way.",
+        "look_off_middle_percent: how far from the middle of the screen the thing may stay: 0 is under the crosshair, 100 at the edge. look_off_middle_varies_percent: how much more or less, at most.",
+        "Only when it is asked to look at exactly that thing does the crosshair go onto it."
     ],
     "person": {
         "look_reaction_ms": 200,
@@ -17,6 +19,8 @@
         "look_speed_varies_percent": 12,
         "look_speed_up_ms": 250,
         "look_slow_down_ms": 380,
-        "look_height_drift": 3
+        "look_height_drift": 3,
+        "look_off_middle_percent": 45,
+        "look_off_middle_varies_percent": 10
     }
 }
