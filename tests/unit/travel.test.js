@@ -430,3 +430,15 @@ test('up steps a block wide with nothing beside them, from any side', async () =
         }
     }
 });
+
+test('sets off in deep water also from just under the edge of a block', async () => {
+    const world = new SimWorld();
+    world.fill(-5, 44, -5, 5, 63, 5, 'water');
+    const on_tick = ({ player, trace, state }) => {
+        if (trace.length > 5) return;
+        state.y = 54.995;
+        player.pos.y = 54.995;
+        player.vel.set(0, 0, 0);
+    };
+    near(await go(world, [0, 64, 8], { start: { y: 54.995, pitch: -60 }, on_tick }), [0, 64, 8]);
+});

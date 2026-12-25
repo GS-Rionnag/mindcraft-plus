@@ -317,7 +317,8 @@ class Traveller {
             return block?.top >= 0.9 && !block.climbable;
         }));
         if (state.on_ground && !onto && this.world.get(x, y - 1, z)?.climbable) return { x: state.x, y: y - 1, z: state.z };
-        return state;
+        // just under the edge of a block, sinking, the planner would take it to be in the one below, which it may not have seen
+        return { x: state.x, y: Math.max(state.y, y), z: state.z };
     }
 
     /** One cannot see one's own feet, but the body fits where it is, and stands or swims there. */

@@ -51,8 +51,8 @@ export const COURSES = {
     // in the next ones it has to come out alive, whether it gets there or not. A place high over a deep lake
     lake: { build: ['fill -9 0 -4 9 12 24 stone', 'fill -8 1 4 8 12 23 water', 'fill -9 13 -4 9 16 -4 glass', 'fill -9 13 24 9 16 24 glass', 'fill -9 13 -4 -9 16 24 glass', 'fill 9 13 -4 9 16 24 glass'],
         start: 13, to: [0, 25, 12], alive: true, limit: 150 },
-    // the ground of that lake
-    lake_floor: { build: ['fill -9 0 -4 9 12 24 stone', 'fill -8 1 4 8 12 23 water'], start: 13, to: [0, 0, 9], alive: true, limit: 60 },
+    // the water on the ground of that lake
+    lake_floor: { build: ['fill -9 0 -4 9 12 24 stone', 'fill -8 1 4 8 12 23 water'], start: 13, to: [0, 1, 9], alive: true, limit: 60 },
     // a shaft down into flooded tunnels in the dark, which fork and end
     cave: { build: ['fill -9 0 -4 9 12 40 stone', 'fill -1 6 3 1 12 5 water', 'fill 0 6 6 0 7 14 water', 'fill -6 6 14 6 7 14 water', 'fill -6 6 14 -6 7 22 water', 'fill 6 3 14 6 7 14 water', 'fill 6 3 15 6 4 24 water',
         'fill -4 13 -4 4 16 -4 glass', 'fill -4 13 8 4 16 8 glass', 'fill -4 13 -4 -4 16 8 glass', 'fill 4 13 -4 4 16 8 glass'], start: 13, to: [0, 6, 36], alive: true, limit: 150 },
