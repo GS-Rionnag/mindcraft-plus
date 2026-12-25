@@ -944,7 +944,7 @@ class Traveller {
             this.replan = true;
             return;
         }
-        const yaw = running ? running.yaw : left > 0.3 || !this.aimed ? yawTo(state, to) : this.aimed.yaw;
+        const yaw = running && !running.aside ? running.yaw : left > 0.3 || !this.aimed ? yawTo(state, to) : this.aimed.yaw;
         let off = Math.abs(wrap(yaw - state.yaw));
         // a small drop on the way is just walked off. Below a higher one it has to come down on the right block
         const falling = move.type === 'drop' && !line && !running && (this.leg.y - move.to[1] > 1.3 || !following || !ON_FOOT.has(following.type));
@@ -955,10 +955,10 @@ class Traveller {
         const passing = left < 1.5 && state.on_ground && following && !care && !falling && !line?.rises.length && move.to[1] === following.to[1] ? moves.slice(this.index + 1).find(({ type, to }) => ON_FOOT.has(type) && flatDistance(middle(to), state) > 1.5) : null;
         const ahead = passing ? yawTo(state, middle(passing.to)) : yaw;
         const calm = !running && line && !falling && !(care && left < 3) ? this._calmly(to) : null;
-        const side = calm && this._sideKeys(to);
-        if (calm) off = Math.abs(wrap(yaw - state.yaw - side.turn));
+        const side = calm || running?.aside ? this._sideKeys(to) : null;
+        if (side) off = Math.abs(wrap(yaw - state.yaw - side.turn));
         const beside = !running && !falling && left < NEAR && state.on_ground && this.aimed && Math.abs(wrap(yaw - this.aimed.yaw)) < 100;
-        const look = calm ? calm.yaw : beside ? this.aimed.yaw : passing && Math.abs(wrap(ahead - yaw)) < 100 ? ahead : yaw;
+        const look = running ? running.yaw : calm ? calm.yaw : beside ? this.aimed.yaw : passing && Math.abs(wrap(ahead - yaw)) < 100 ? ahead : yaw;
         if (!this.airborne || left > 1.5 || falling) this.aim(look, this._pitch(look, line), left < 1.5 ? 8 : 2.5);
 
         if (!state.on_ground && !state.in_water) {
@@ -970,7 +970,7 @@ class Traveller {
         }
         this.airborne_to = null;
         if (off > 100) return this.hold(this._brake(to)); // turning around on the spot
-        const run = running && left >= 2.5 ? Infinity : line ? line.length : left; // it goes on after what was judged of a heading
+        const run = running && (running.aside || left >= 2.5) ? Infinity : line ? line.length : left; // it goes on after what was judged of a heading
         const sprint = !falling && !care && state.food > 6 && off < 25 && run > (this.held.includes('sprint') ? 2.5 : SPRINT_FROM) && !this._overshoots(line, to);
         // a jump of its own is only in the moves when there is no straight line
         const rise = line ? line.rises[0] : move.type === 'step' ? Math.max(0, this._toFace(move.to) - 0.3) : undefined;
@@ -995,7 +995,7 @@ class Traveller {
         if (slow && this.speed > 0.13) return this.hold([]);
         // turning, it slides on as it went, and may slide over an edge
         if (off > 20 && this._brake(to).length) return this.hold(this._brake(to));
-        const keys = calm ? side.keys : off > (look === yaw ? 45 : 15) ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : ['forward'];
+        const keys = side ? side.keys : off > (look === yaw ? 45 : 15) ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : ['forward'];
         if (sprint) keys.push('sprint');
         this.held_running = [...keys];
         if (jump && !needless || state.in_water) keys.push('jump');

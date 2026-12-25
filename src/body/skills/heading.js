@@ -11,9 +11,12 @@ const KEEP = 3; // blocks one it has must go on for: about half a second at a sp
 const FAN = 60, EACH = 4; // degrees to both sides, and between two that are tried
 const SPARE = 0.15; // room kept from corners
 const SEEN = 2; // blocks of ground it has to know ahead where the known way ends
-const LOSS = 0.06; // of its length, that a heading may be longer than the way
-const SLACK = 0.3, SLACK_KEPT = 0.5; // and blocks on top of that, for a new one and for one it has
-const ASTRAY = 70; // degrees off the way, up to which it can run on for a while though that is a detour
+const LOSS = 0.04; // of its length, that a heading may be longer than the way
+const SLACK = 0.1, SLACK_KEPT = 0.1; // and blocks on top of that, for a new one and for one it has
+const ASTRAY = 25; // degrees off the way, up to which it can run on for a while though that is a detour
+const ASIDE = [0.3, 0.6, 0.9, 1.2, 1.5]; // blocks to the side of what is in the way, which the feet do without a turn
+const ASIDE_SLACK = 0.6;
+const PASSED = 4; // blocks it must go on for after that
 const PER_DEGREE = 0.02; // blocks of reach that a degree less to turn is worth
 
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
@@ -49,6 +52,20 @@ function runAlong(way, yaw, length) {
 
 const isGood = (run, slack) => run && run.loss <= slack + LOSS * run.length;
 
+/** A few steps to the side after which it can go on in the same direction: {to, line, loss}, or null. */
+function stepAside(way, yaw) {
+    const { world, from } = way;
+    for (const far of ASIDE) for (const side of [90, -90]) {
+        const to = along(along(from, yaw, far), yaw + side, far);
+        const line = lineOver(world, from, to, 0.08);
+        if (line.problem || !way.safe({ ...to, y: Math.max(from.y, line.floor) })) continue;
+        const walked = far * Math.SQRT2;
+        const run = runAlong({ ...way, from: { ...to, y: line.floor }, left: way.left - walked }, yaw, PASSED);
+        if (isGood(run, ASIDE_SLACK)) return { to, line, loss: run.loss };
+    }
+    return null;
+}
+
 /**
  * The direction it looks in, while that is good, or else the one that is good for longest.
  * @param {object} way
@@ -73,6 +90,10 @@ export function chooseHeading(way, now, towards, patient) {
     if (patient && between(towards, now) < ASTRAY) {
         const run = runAlong(way, now, least);
         if (run) return { yaw: now, ...run, doubt: true };
+    }
+    if (way.left > PASSED + 2) {
+        const run = stepAside(way, now);
+        if (run) return { yaw: now, ...run, aside: true };
     }
     let best = null;
     for (let off = -FAN; off <= FAN; off += EACH) {

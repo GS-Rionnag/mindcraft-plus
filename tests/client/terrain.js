@@ -9,6 +9,7 @@ import { agent, connected, startAgent } from './lib/agent.js';
 import { check, count, killAll, seconds, sleep, until } from './lib/checks.js';
 import { endGame, driver, focus, newWorld, removeWorld, server, startGame, status } from './lib/game.js';
 import { connectApp } from './lib/outside.js';
+import { added, heading, headingText } from './lib/heading.js';
 import { game, removeTemp } from './lib/places.js';
 import { relay, startRelay } from './lib/relay.js';
 import { goThere, movement } from './topics/travel.js';
@@ -57,6 +58,7 @@ async function main() {
     await server('gamerule advance_time false');
     const app = await connectApp();
     let went = 0;
+    const looks = [];
     const spawn = await status(); // which is on land
     for (let i = 0, place = 0; i < walks; place++) {
         if (place > walks * 6) throw new Error('This world is mostly water. Take another seed.');
@@ -70,15 +72,17 @@ async function main() {
         const { answer, states, from } = await goThere(app, { block_loc: to }, 90, 3);
         const now = await status();
         const how = movement(states);
+        looks.push(heading(states.map(({ message }) => message)));
         const there = Math.hypot(now.x - goal.x, now.z - goal.z) < 4.5;
         if (there) went++;
         await driver('screenshot', { name: `terrain-${i}.png` });
         check(`walk ${i}, ${Math.hypot(goal.x - start.x, goal.z - start.z).toFixed(0)} blocks`, there && how.longest <= 0.5 && how.shakes < 4,
             `${there ? 'got there' : 'did not get there'} in ${how.seconds.toFixed(1)} s, halted ${how.halted.toFixed(1)} s, at once ${how.longest.toFixed(1)}, turned at most ${how.fastest.toFixed(0)}/s, ` +
             `${how.shakes} shakes, health ${how.health}${there ? '' : `: ${answer.text.replaceAll('\n', ' ').slice(0, 400)}`}`);
+        console.log(`      ${headingText(looks.at(-1))}`);
         writeFileSync(path.join(game, `terrain-${i}.json`), JSON.stringify({ to, answer, states: states.map(({ message }) => message), first: from, seen: relay.from_mod.slice(from).filter(({ message }) => message?.event === 'seen').map(({ message }) => message) }));
     }
-    console.log(`\n      got there ${went}/${walks}`);
+    console.log(`\n      got there ${went}/${walks}. All walks: ${headingText(added(looks))}`);
     await app.close();
 }
 
