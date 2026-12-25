@@ -404,6 +404,7 @@ export class Wall {
             const entry = this.feedback.keep({ at: Date.now(), text: summary, test: { about: `Film: ${film.name}`, part: null }, files,
                 film: { id, name: film.name, file: film.file, frames: film.times.length, notes: told, ...film.run && { run: { id, commit: film.run.commit } } } });
             keeper.sent(id, notes.map(kept => kept.id), entry.id);
+            if (film.run) await this.recordings.pack(id, notes.map(kept => kept.number));
             letter = entry.id;
         }
         const sent = await this._mailOut(letter);

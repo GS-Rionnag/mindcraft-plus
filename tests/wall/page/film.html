@@ -25,6 +25,7 @@
 </div>
 <main id="film" hidden>
     <section id="watch">
+        <p id="older" hidden></p>
         <div id="stage"><video id="video" preload="auto" muted playsinline></video><canvas id="drawing"></canvas><p id="skipped" role="status" hidden></p></div>
         <div id="controls">
             <button id="back" type="button" title="One frame back (Left)" aria-label="One frame back">&#8249; Frame</button>
@@ -49,6 +50,7 @@
         <form id="note">
             <h2 id="note_title"></h2>
             <p id="stretch"></p>
+            <button id="here" type="button" hidden>Take the frame on the screen instead</button>
             <div class="note_row" id="stretch_tools">
                 <button id="again" type="button" aria-pressed="false" title="R">Repeat it</button>
                 <button id="clear" type="button" >Unmark</button>

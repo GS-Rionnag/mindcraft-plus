@@ -21,6 +21,8 @@ do, and keep as many notes as you like; "Send" mails the new ones together to th
 
 - `TEST_WALL_FILMS` names films and folders of them, separated by `;` (`:` on Linux). If it is not set, that is
   `%TEMP%\mindcraft-plus-tests\films`. Only MP4: its index tells when each frame shows, which a browser does not.
+- A film that shows an older version has a small file beside it, `film.json` for `film.mp4`: `{"older": true, "newer": "calm.mp4"}`. It then
+  stands at the end of the list, and says so above the picture with a link to the newer one.
 - Notes are in `%LOCALAPPDATA%\mindcraft-plus-tests\film-notes` (`TEST_WALL_NOTES`), by what is in the film, so that a copy or a new
   name keeps them. A note has frames counted from 0 and seconds, lines from 0 to 1 across the picture, and the pictures drawn on.
 - A key frame every second or two (`-g 20` in ffmpeg for a film with a frame a tick) keeps going backwards quick in a long film.

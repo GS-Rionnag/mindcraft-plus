@@ -362,6 +362,24 @@ test('notes stay with a film that is copied, and a note that makes no sense is n
     assert.equal(new Films({ from: [path.join(from, 'copy.mp4')], dir: path.join(dir, 'notes') }).list()[0].notes, 1);
 });
 
+test('films of an older version stand last and name the newer one', () => {
+    const { dir } = folders();
+    for (const [name, at] of [['new', 100], ['old', 300], ['alone', 200]]) {
+        writeFileSync(path.join(dir, `${name}.mp4`), madeFilm(name));
+        utimesSync(path.join(dir, `${name}.mp4`), at, at);
+    }
+    const films = new Films({ from: [dir], dir: path.join(dir, 'notes') });
+    const names = () => films.list().map(({ name, older }) => older ? `(${name})` : name);
+    assert.deepEqual(names(), ['old', 'alone', 'new']);
+    writeFileSync(path.join(dir, 'old.json'), '{"older": true, "newer": "new.mp4"}');
+    writeFileSync(path.join(dir, 'alone.json'), '{"older": true, "newer": "gone.mp4"}');
+    assert.deepEqual(names(), ['new', '(old)', '(alone)']);
+    const [, old, alone] = [...films.films.values()];
+    assert.deepEqual([old.older.newer.name, alone.older.newer], ['new', null]);
+    writeFileSync(path.join(dir, 'old.json'), 'no json');
+    assert.deepEqual(names(), ['old', 'new', '(alone)']);
+});
+
 test('a page gets a film in pieces, and its notes go out in one letter whose answer comes back', async () => {
     const { dir, runs, slots } = folders();
     const file = path.join(dir, 'run.mp4');
@@ -491,11 +509,11 @@ test('the same moment of another run is the nearest place in the same chapter an
     madeRun(dir, 'other', { began: 4, run: { chapters: [{ id: 'tree', title: 'The first tree', from: 0, to: 9 }] } });
     const recordings = new Recordings(dir);
     const same = (row, id) => recordings.sameMoment(recordings.get('old'), row, recordings.get(id));
-    assert.deepEqual(same(2, 'new'), { row: 3, same: true });
-    assert.deepEqual(same(4, 'new'), { row: 0, same: false }); // it is there only in the next chapter
-    assert.deepEqual(same(7, 'new'), { row: 8, same: true });
-    assert.deepEqual(same(5, 'new'), { row: 5, same: false }); // at that place it does something else
-    assert.deepEqual(same(2, 'far'), { row: 0, same: false });
+    assert.deepEqual(same(2, 'new'), { n: 3, same: true });
+    assert.deepEqual(same(4, 'new'), { n: 0, same: false }); // it is there only in the next chapter
+    assert.deepEqual(same(7, 'new'), { n: 8, same: true });
+    assert.deepEqual(same(5, 'new'), { n: 5, same: false }); // at that place it does something else
+    assert.deepEqual(same(2, 'far'), { n: 0, same: false });
     assert.equal(same(2, 'other'), null);
 });
 
@@ -507,6 +525,8 @@ test('a note to a run goes through its states, from the page and from the comman
     const sent = [];
     const mailbox = { send: (to, subject, body) => { sent.push(readFileSync(body, 'utf8')); return Promise.resolve(`msg_${sent.length}`); }, mail: () => Promise.resolve([]) };
     const wall = new Wall({ machines: [new Here({ runs, slots })], feedback: new Feedback(path.join(dir, 'feedback'), mailbox), who: () => Promise.resolve([]), films: new Films({ from: [], dir: path.join(dir, 'notes') }), recordings: new Recordings(at) });
+    const packed = [];
+    wall.recordings.pack = (id, numbers) => { packed.push(id, ...numbers); return Promise.resolve(); }; // its films cannot be cut
     const server = await serve(wall, 0);
     const host = `http://127.0.0.1:${server.address().port}`;
     const get = async (where) => (await fetch(`${host}${where}`)).json();
@@ -525,6 +545,7 @@ test('a note to a run goes through its states, from the page and from the comman
         assert.deepEqual(await now(), [[1, null]]);
         assert.equal((await say('answer', { number: 1, state: 'good' })).status, 400); // nothing came back yet
         assert.deepEqual(await (await say('send', {})).json(), { state: 'sent', problem: null });
+        assert.deepEqual(packed, ['old', 1]);
         assert.match(sent[0], /Note 1\. From frame 6 to 8[\s\S]*Chapter: mine\. Rows 6 to 8\.[\s\S]*note\.mjs" <number> understood/);
         assert.equal((await say('keep', { note: { id: '1', from: 6, to: 8, text: 'other words' } })).status, 400); // people work on it
 

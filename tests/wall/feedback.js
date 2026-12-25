@@ -26,7 +26,7 @@ function filmLetter({ film }, dir) {
         `The owner watched a film of the bot on the page with all tests and wrote ${film.notes.length === 1 ? 'a note' : `${film.notes.length} notes`} to it.`,
         '',
         `Film: ${film.file}`,
-        ...run ? [`Run: ${run.id}, commit ${run.commit ?? 'not known'}. Its rows, events and notes are in the folder of the film.`] : [],
+        ...run ? [`Run: ${run.id}, commit ${run.commit ?? 'not known'}. Each note has a folder there, notes/<number>/, with note.md (what the bot did, tick by tick), ticks.tsv, clip.mp4 and pictures.`] : [],
         `It has ${film.frames} frames, counted from 0. Times are from its start, in minutes and seconds.`,
         ...film.notes.flatMap(({ from, to, from_s, to_s, text, lines, pictures, number, chapter, rows }, i) => [
             '',

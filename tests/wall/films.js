@@ -55,6 +55,14 @@ function nameOf(file, size) {
     return hash.digest('hex').slice(0, 16);
 }
 
+/** What a small file beside a film says, "film.json" for "film.mp4": {"older": true, "newer": "calm.mp4"}. */
+function olderThan(film) {
+    try {
+        const { older, newer } = JSON.parse(readFileSync(film.replace(/\.\w+$/, '.json'), 'utf8'));
+        return older ? { file: newer ? path.join(path.dirname(film), String(newer)) : null } : null;
+    } catch { return null; }
+}
+
 export class Films {
     constructor({ from = places(), dir = notes_folder } = {}) {
         this.from = from;
@@ -85,12 +93,21 @@ export class Films {
                     known = { size, at, film: about && { id: nameOf(file, size), file, size, at, name: path.basename(file).replace(/\.\w+$/, '').replaceAll(/[_-]+/g, ' '), ...about } };
                     this.known.set(file, known);
                 }
-                // two copies are one film
-                if (known.film && !(found.get(known.film.id)?.at <= at)) found.set(known.film.id, known.film);
+                if (!known.film) continue;
+                // two copies are one film, as old as the first of them
+                const { film } = known, copy = found.get(film.id);
+                const older = olderThan(file) ?? copy?.older ?? null;
+                found.set(film.id, { ...copy?.at <= at ? copy : film, older });
             }
         }
-        this.films = new Map([...found].sort(([, a], [, b]) => b.at - a.at));
-        return [...this.films.values()].map(({ id, name, at, end, times }) => ({ id, name, at, seconds: end, frames: times.length, notes: this.notes(id).length }));
+        const all = [...found.values()].sort((a, b) => !!a.older - !!b.older || b.at - a.at);
+        for (const film of all) {
+            if (!film.older) continue;
+            const newer = all.find(({ file }) => file === film.older.file) ?? all.find(({ file }) => film.older.file && path.basename(file) === path.basename(film.older.file));
+            film.older = { newer: newer && newer !== film ? { id: newer.id, name: newer.name } : null };
+        }
+        this.films = new Map(all.map(film => [film.id, film]));
+        return all.map(({ id, name, at, end, times, older }) => ({ id, name, at, seconds: end, frames: times.length, notes: this.notes(id).length, older: !!older }));
     }
 
     get(id) {

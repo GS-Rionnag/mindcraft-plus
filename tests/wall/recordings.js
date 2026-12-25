@@ -4,8 +4,10 @@
 import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
+import { sameMoment } from '../client/recording/moment.js';
 import { checkedNote, drawnPictures } from './films.js';
 import { frames } from './mp4.js';
 import { findNote, newNumber, notesDir, notesOf, readJson, recordings_folder, setState, writeJson } from './note_file.mjs';
@@ -13,7 +15,7 @@ import { findNote, newNumber, notesDir, notesOf, readJson, recordings_folder, se
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const TICKS_S = 20;
 const LEAST_PAUSE = 20; // rows of thinking that are worth jumping over
-const CLOSE = 4; // blocks between the same moment in two runs
+const PACK_MS = 60000;
 const ROWS_KEPT = 4; // runs whose rows are in memory
 
 const modified = (file) => { try { return statSync(file).mtimeMs; } catch { return null; } };
@@ -175,30 +177,10 @@ export class Recordings {
 
     // ---- the same moment in another run ----
 
-    /**
-     * Where another run does what this one does at a row: the nearest place in the same chapter and task.
-     * @returns {{row, same}} same is false when there is none, and row is then the start of the chapter. null without the chapter.
-     */
+    /** Where another run does what this one does at a row: {n, same}, or null. See moment.js. */
     sameMoment(film, row, other) {
-        const chapterAt = ({ run }, n) => (run.chapters ?? []).findLast(({ from }) => from <= n);
-        const chapter = chapterAt(film, row);
-        const there = chapter && (other.run.chapters ?? []).find(({ id }) => id === chapter.id);
-        if (!there) return null;
-        const [one, two] = [this._rows(film.id), this._rows(other.id)];
-        const taskAt = (events, from, n) => events.findLast(event => event.kind === 'task' && event.n >= from && event.n <= n)?.text ?? null;
-        const task = taskAt(one.events, chapter.from, row);
-        const at = one.ticks[row]?.at;
-        const next = other.run.chapters[other.run.chapters.indexOf(there) + 1];
-        const last = Math.min(there.to ?? Infinity, next ? next.from - 1 : Infinity, two.ticks.length - 1);
-        const tasks = two.events.filter(({ kind }) => kind === 'task');
-        let best = null, now = null, i = 0;
-        for (let n = 0; n <= last; n++) {
-            while (tasks[i]?.n <= n) now = tasks[i++];
-            if (n < there.from || !at || !two.ticks[n].at || (now?.n >= there.from ? now.text : null) !== task) continue;
-            const away = Math.hypot(...at.map((value, k) => value - two.ticks[n].at[k]));
-            if (away <= CLOSE && away < (best?.away ?? Infinity)) best = { row: n, away };
-        }
-        return best ? { row: best.row, same: true } : { row: there.from, same: false };
+        const [one, two] = [film, other].map(({ id, run }) => { const { ticks, events } = this._rows(id); return { run: { chapters: [], ...run }, rows: ticks, events }; });
+        return one.rows[row] ? sameMoment(one, row, two) : null;
     }
 
     /** Notes that can be looked at again: [{note, before: {id, from, to, clip}, after: {id, from, to, same}}]. */
@@ -218,7 +200,7 @@ export class Recordings {
                 if (!found) continue;
                 // as long as the note, and a little more, since nobody does it in the very same time
                 const long = Math.max(note.to - note.from + 1, per * TICKS_S);
-                const from = found.row * other_per;
+                const from = found.n * other_per;
                 all.push({ note: this._seen(id, note), before: { id, from: note.from, to: note.to, from_s: note.from_s, to_s: note.to_s, clip: !film && existsSync(path.join(notesDir(id, this.dir), String(note.number), 'clip.mp4')), film: !!film },
                     after: { id: other.id, from, from_s: other.times[from], to_s: other.times[Math.min(other.times.length - 1, from + Math.round(long / per * other_per * 1.25))], same: found.same } });
             }
@@ -276,6 +258,22 @@ export class Recordings {
         for (const note of notesOf(id, this.dir)) {
             if (!numbers.includes(String(note.number))) continue;
             writeJson(path.join(this._folder(id, note.number), 'note.json'), { ...note, letter });
+        }
+    }
+
+    /** Puts everything the bot did in the stretch of a note beside it. In a process of its own, since it cuts films. */
+    async pack(id, numbers) {
+        const { best } = this.shown();
+        const script = `const [url, note, best] = process.argv.slice(1); (await import(url)).packNote(note, { best: best || null });`;
+        for (const number of numbers) {
+            // without it the note goes out all the same, with its place and its pictures
+            await new Promise(resolve => {
+                execFile(process.execPath, ['--input-type=module', '-e', script, new URL('../client/recording/package.js', import.meta.url).href, this._folder(id, number), best ? path.join(this.dir, best) : ''],
+                    { windowsHide: true, timeout: PACK_MS }, error => {
+                        if (error) console.error(`note ${number} was not packed: ${error.message.match(/^\w*Error: .*$/m)?.[0] ?? error.message}`);
+                        resolve();
+                    });
+            });
         }
     }
 
