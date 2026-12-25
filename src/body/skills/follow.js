@@ -154,24 +154,30 @@ export class Companion {
             await this.body.aimAlong(yawTo(state, went), clamp(state.pitch, -10, 25));
             if (await this._seenAfterTurn()) return true;
         }
-        const { left, reason } = await this.walk(() => ({ ...ground, radius: 0.5 }), now => track.in_view ? 'seen' : over(now), SEARCH);
+        // in one go: to where they were, and on without a stop
+        let on = null;
+        const watch = (now) => {
+            if (!on && moving && flatDistance(now, ground) < 1) on = this._beyond(ground, velocity);
+            return track.in_view ? 'seen' : over(now);
+        };
+        const { left, reason } = await this.walk(() => on ? { ...on, radius: 0.7 } : { ...ground, radius: 0.5 }, watch, SEARCH);
         if (left) return track.in_view;
-        this.no_way = reason;
+        if (!on) this.no_way = reason;
         state = await this.ctx.nextState();
-        // the way they were going
-        const yaw = moving ? yawTo({ x: 0, z: 0 }, velocity) : state.yaw;
-        const way = Math.sign(wrap(yaw - state.yaw)) || 1;
-        if (moving && Math.abs(wrap(yaw - state.yaw)) > 20) {
-            await this.body.aimAlong(yaw, clamp(state.pitch, -10, 25));
-            if (await this._seenAfterTurn()) return true;
-        }
-        const { memory } = this.body;
-        const { x, z } = velocity;
-        const on = moving && [WALKS_ON, WALKS_ON / 2].map(far => ({ x: ground.x + x / Math.hypot(x, z) * far, z: ground.z + z / Math.hypot(x, z) * far }))
-            .map(to => ({ ...to, y: groundAt({ get: (...at) => memory.get(...at) }, to.x, ground.y, to.z) })).find(to => to.y !== null);
-        const further = on && await this.walk(() => ({ ...on, radius: 0.7 }), now => track.in_view ? 'seen' : over(now), WALKS_ON * 2);
-        if (further?.left) return track.in_view;
+        const way = moving && Math.sign(wrap(yawTo({ x: 0, z: 0 }, velocity) - state.yaw)) || 1;
         return this.lookAround(way);
+    }
+
+    /** A place a little further the way they went, by the ground that was seen there, or null. */
+    _beyond(ground, { x, z }) {
+        const { memory } = this.body;
+        const speed = Math.hypot(x, z);
+        for (const far of [WALKS_ON, WALKS_ON / 2]) {
+            const to = { x: ground.x + x / speed * far, z: ground.z + z / speed * far };
+            const y = groundAt({ get: (...at) => memory.get(...at) }, to.x, ground.y, to.z);
+            if (y !== null) return { ...to, y };
+        }
+        return null;
     }
 
     /** Where to stand to be out of the way of somebody who comes along a line: a level step to the side, or null. */
