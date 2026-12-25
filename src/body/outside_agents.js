@@ -169,11 +169,18 @@ export class OutsideAgents {
         return `REFUSED: ${other} is playing now, and only one can at a time. Do not keep trying. Tell the owner: they can wait for it to finish, or type /bot stop in the game and then ask you again.`;
     }
 
+    /** What the bot does for a player in deep water when nobody plays. */
+    _afloatText() {
+        const seconds = this.runner.airUnderRoof();
+        if (seconds === null) return AFLOAT;
+        return `The player is UNDER WATER UNDER A ROOF with ${seconds} seconds of air left, and drowns there: the bot only holds jump, which does not get them out. Start goTo to a place on land now, or tell the owner to swim out with their own keys at once`;
+    }
+
     // ---- the other tools ----
 
     _status(driver) {
         const { state } = this.body;
-        const playing = this.runner.driver === driver ? 'you' : this.runner.driver?.name ?? 'the owner';
+        const playing = this.runner.driver === driver ? 'you' : this.runner.driver?.name ?? (this.runner.floating ? `nobody. ${this._afloatText()}` : 'the owner');
         const lines = [`Has the controls: ${playing}.`];
         if ((this.stopped || this.runner.stopped) && this.task?.result?.by !== 'owner') lines.push(`You are STOPPED. ${this._stopText()}`);
         lines.push(this.task ? this._taskText(this.task).text : 'No task has been started yet.');
@@ -207,7 +214,7 @@ export class OutsideAgents {
     async _stop(driver) {
         const had = this.runner.driver === driver;
         await this._quit(driver);
-        return ok(had ? 'You stopped, and the owner has the controls.' : 'You were not playing.');
+        return ok(had ? this.runner.floating ? `You stopped. ${this._afloatText()}.` : 'You stopped, and the owner has the controls.' : 'You were not playing.');
     }
 
     _resume(driver, { restart_task = true }) {
@@ -255,6 +262,7 @@ export class OutsideAgents {
     }
 }
 
+const AFLOAT = 'The player is in deep water, so the bot goes on keeping them afloat and does nothing else. Any key or mouse movement gives the owner the controls, and the player sinks then';
 export const MAY_ACT = 'The outside agent may act again. Tell it there what to do.';
 const NO_WORLD = 'The Minecraft client is not connected, or not in a world. The owner has to start it.';
 const place = ({ x, y, z }) => `(${[x, y, z].map(n => n.toFixed(1)).join(', ')})`;

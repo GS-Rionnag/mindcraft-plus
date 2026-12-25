@@ -191,8 +191,8 @@ async function around(name) {
     report(name, rows);
     const now = rows.filter(row => row.way === 'now');
     check(`${name}: found in every direction`, now.every(row => row.found), now.filter(row => !row.found).map(row => `${row.angle} degrees, ${row.far} away`).join('; '));
-    const most = name === 'exact' ? 3 : 37;
-    check(`${name}: ${name === 'exact' ? 'the crosshair is on it' : 'it is well on the screen'} at the end`, now.every(row => !row.found || row.off < most), Math.max(...now.map(row => row.off)).toFixed(1));
+    const most = name === 'exact' ? 3 : 37; // what was on the screen at first is not turned to
+    check(`${name}: ${name === 'exact' ? 'the crosshair is on it' : 'it is well on the screen'} at the end`, now.every(row => !row.found || row.off < (row.in_view && name !== 'exact' ? 51 : most)), Math.max(...now.map(row => row.off)).toFixed(1));
     check(`${name}: no stop on the way`, now.every(row => !row.stops));
 }
 
