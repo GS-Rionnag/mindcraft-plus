@@ -345,7 +345,7 @@ export class Wall {
     }
 
     /** Keeps a moment of a test for the owner, and sends it if asked to. */
-    async say({ key, at, text = null, send = true, id = null, about = null }) {
+    async say({ key, at, text = null, send = true, id = null, ...told_test }) {
         let entry = id ? this.feedback.entries.find(kept => kept.id === id) : null;
         // more words to one that is on its way already are a new one
         const anew = !entry || !this.feedback.isUnsent(id) && !!text?.trim() && text.trim() !== entry.text;
@@ -354,15 +354,18 @@ export class Wall {
         if (anew && !known) {
             // the test is gone from the list, and what was written to it is not
             if (!text?.trim()) throw new Error('This test is not known any more.');
-            entry = this.feedback.keep({ at: when, text: String(text), test: { about: String(about ?? 'A test that is gone from the page').slice(0, 400), part: null, whose: null, session: null, why: null, machine: null, command: '' } });
+            // which one it was the page still knows, or the moment that was marked before
+            const words = (name) => told_test[name] ? String(told_test[name]).slice(0, 400) : null;
+            const test = entry?.test ?? { about: words('about') ?? 'A test that is gone from the page', part: null, whose: words('whose'), session: words('session'), why: words('why'), machine: words('machine'), command: '' };
+            entry = this.feedback.keep({ at: when, text: String(text), test: { ...test, key: String(key ?? '').slice(0, 400) || test.key }, more: { key } });
         } else if (anew) {
             const { view, run, now } = known;
             const moment = this.history.at(key, when);
             const { port, token, ...told } = run;
             entry = this.feedback.keep({
                 at: when, text: String(text ?? ''), moment, before: this.history.before(key, moment?.at ?? when, 5),
-                test: { about: view.about, part: moment?.part ?? view.part, whose: view.whose, session: view.session, why: view.why, machine: view.machine, command: (run.command ?? []).join(' ') },
-                more: { run: told, now },
+                test: { key, about: view.about, part: moment?.part ?? view.part, whose: view.whose, session: view.session, why: view.why, machine: view.machine, command: (run.command ?? []).join(' ') },
+                more: { key, run: told, now },
             });
         }
         if (!entry) throw new Error('This moment is not known any more.');

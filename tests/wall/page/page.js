@@ -234,20 +234,13 @@ const plain = (text, does) => {
 
 /** What was begun to other tests than the one that is open, also when they are gone from the page. */
 function begunRows() {
-    return allBegun('live-').filter(([key, { text }]) => key !== `live-${big.key}` && text?.trim()).map(([key, { text, about, at, typed_at, note }]) => {
+    return allBegun('live-').filter(([key, { text }]) => key !== `live-${big.key}` && !on_way.has(key.slice(5)) && text?.trim()).map(([key, { text, at, typed_at, note }]) => {
         const test = key.slice(5);
-        const state = make('p', '', `${about ?? ''}. You began this and did not send it`);
-        const row = make('div', '', make('b', '', text), state, runs.has(test) ? plain('Go on writing', () => { location.hash = encodeURIComponent(test); }) : null, ' ', plain('Send', async ({ target }) => {
-            target.disabled = true;
-            try {
-                await say({ key: test, at: typed_at ?? at, text, about, id: note });
-                setBegun(key, null);
-                drawNotes();
-            } catch (error) {
-                put(state, wrongWords(error));
-                target.disabled = false;
-            }
-        }), ' ', plain('Delete', () => { setBegun(key, null); drawNotes(); }));
+        const { about } = testOf(test);
+        const row = make('div', '', make('b', '', text), make('p', '', `${about ? `${about}. ` : ''}You began this and did not send it`), not_sent.has(test) ? make('p', 'bad', `It could not be sent: ${not_sent.get(test)}`) : null,
+            runs.has(test) ? plain('Go on writing', () => { location.hash = encodeURIComponent(test); }) : null, ' ',
+            plain('Send', () => { deliver(test, text, typed_at ?? at, note).catch(() => { /* it stands in the list */ }); }), ' ',
+            plain('Delete', () => { setBegun(key, null); not_sent.delete(test); drawNotes(); }));
         return make('li', '', row);
     });
 }
@@ -303,9 +296,16 @@ function openBig(key) {
         return look();
     }
     const words = begun(`live-${key}`);
-    Object.assign(big, { key, moments: [], at: null, more: null, note: words?.note ?? null, typed_at: words?.typed_at ?? null, strip: '' });
+    Object.assign(big, { key, moments: [], at: null, more: null, note: words?.note ?? null, typed_at: words?.typed_at ?? null, strip: '', test: null });
     $('note_text').value = words?.text ?? '';
-    put($('note_state'), words?.text ? 'You began this and did not send it.' : '');
+    put($('note_state'), on_way.has(key) ? 'Being sent' : words?.text ? 'You began this and did not send it.' : '');
+    // a test that is gone from the list has nothing else to show, and what stood here was about another one
+    const { about, whose, machine } = testOf(key);
+    put($('big_about'), about ?? '');
+    put($('big_who'), facts(whose, machine && `on ${machine}`));
+    put($('big_doing'), '');
+    $('big_picture').hidden = true;
+    for (const id of ['past', 'big_part_box', 'body_box']) $(id).hidden = true;
     drawNotes();
     $('strip').replaceChildren();
     if (!$('big').open) $('big').showModal();
@@ -341,9 +341,12 @@ function drawBig() {
     const run = runs.get(big.key);
     if (!big.key) return;
     if (!run) {
+        $('send').disabled = on_way.has(big.key);
         if (connected && keys.length) put($('big_doing'), 'This test is gone from the list.');
         return;
     }
+    big.test = testOf(big.key);
+    $('send').disabled = on_way.has(big.key);
     const past = big.at !== null ? big.moments.find(({ at }) => at === big.at) : null;
     const shown = past ?? nows.get(big.key);
     const live = pictures.get(big.key);
@@ -442,16 +445,57 @@ $('big').addEventListener('close', () => { if (big.key) location.hash = ''; });
 
 const wrongWords = (error) => error instanceof TypeError ? LOST : error.message;
 
+// tests to which words are on their way now, and what went wrong with the others
+const on_way = new Set();
+const not_sent = new Map();
+
+/** Which test it is, also when it has left the list since: as it was when it was open, or when the words were begun. */
+function testOf(key) {
+    const { about, whose, session, machine, why } = runs.get(key) ?? (big.key === key ? big.test : null) ?? begun(`live-${key}`) ?? {};
+    return { about, whose, session, machine, why };
+}
+
 /** Every word goes to the browser's storage as it is written: Esc, Close and a reload must not cost one. */
 function remember() {
     const text = $('note_text').value;
-    setBegun(`live-${big.key}`, text.trim() ? { text, note: big.note, typed_at: big.typed_at, about: runs.get(big.key)?.about ?? null, at: Date.now() } : null);
+    setBegun(`live-${big.key}`, text.trim() ? { text, note: big.note, typed_at: big.typed_at, ...testOf(big.key), at: Date.now() } : null);
 }
 
 async function say(what) {
     const answer = await fetch('/feedback', { method: 'POST', body: JSON.stringify(what) });
     if (!answer.ok) throw new Error(await answer.text());
     return answer.json();
+}
+
+/** Sends what was written to a test, from the open test or from the list. Only what was sent goes: the owner may write on meanwhile. */
+async function deliver(key, written, at, id) {
+    if (on_way.has(key)) throw new Error('It is being sent already.');
+    const test = testOf(key);
+    on_way.add(key);
+    not_sent.delete(key);
+    drawNotes();
+    try {
+        const kept = await say({ key, at, text: written.trim(), id, ...test });
+        const words = begun(`live-${key}`);
+        if (words) setBegun(`live-${key}`, words.text === written ? null : { ...words, note: null });
+        if (big.key === key) {
+            big.note = null;
+            const more = $('note_text').value !== written && $('note_text').value.trim() ? ' What you wrote since then is not sent yet.' : '';
+            if (!more) {
+                $('note_text').value = '';
+                big.typed_at = null;
+            }
+            put($('note_state'), kept.state === 'sent' ? `Sent to mindcraft+. The answer comes under "What you said".${more}` : `It is kept, but was not sent: ${kept.problem}. You can send it again under "What you said".`);
+        }
+    } catch (error) {
+        not_sent.set(key, wrongWords(error));
+        if (big.key === key) put($('note_state'), `It could not be sent: ${wrongWords(error)}`);
+        throw error;
+    } finally {
+        on_way.delete(key);
+        if (big.key === key) $('send').disabled = false;
+        drawNotes();
+    }
 }
 
 /** The moment the owner sees now. */
@@ -467,7 +511,7 @@ $('wrong').addEventListener('click', async () => {
     hold(at);
     $('wrong').disabled = true;
     try {
-        const { id } = await say({ key, at, text: $('note_text').value, send: false });
+        const { id } = await say({ key, at, text: $('note_text').value, send: false, ...testOf(key) });
         const words = begun(`live-${key}`);
         if (words) setBegun(`live-${key}`, { ...words, note: id });
         if (big.key !== key) return;
@@ -488,30 +532,18 @@ $('note_text').addEventListener('input', () => {
     remember();
 });
 
-$('note').addEventListener('submit', async event => {
+$('note').addEventListener('submit', event => {
     event.preventDefault();
     const { key } = big;
     const written = $('note_text').value;
-    const text = written.trim();
-    if (!text && !big.note) return put($('note_state'), 'Write something first, or press "This looks wrong".');
+    if (on_way.has(key)) return;
+    if (!written.trim() && !big.note) {
+        put($('note_state'), 'Write something first, or press "This looks wrong".');
+        return;
+    }
     $('send').disabled = true;
     put($('note_state'), 'Being sent');
-    try {
-        const { state, problem } = await say({ key, at: big.typed_at ?? seenAt(), text, id: big.note, about: runs.get(key)?.about });
-        // meanwhile the owner may write on, or to another test. Only what was sent goes
-        const words = begun(`live-${key}`);
-        if (words) setBegun(`live-${key}`, words.text === written ? null : { ...words, note: null });
-        if (big.key !== key) return drawNotes();
-        put($('note_state'), state === 'sent' ? 'Sent to mindcraft+. The answer comes under "What you said".' : `It is kept, but was not sent: ${problem}. You can send it again under "What you said".`);
-        big.note = null;
-        if ($('note_text').value !== written) return;
-        $('note_text').value = '';
-        big.typed_at = null;
-    } catch (error) {
-        if (big.key === key) put($('note_state'), `It could not be sent: ${wrongWords(error)}`);
-    } finally {
-        $('send').disabled = false;
-    }
+    deliver(key, written, big.typed_at ?? seenAt(), big.note).catch(() => { /* it is said beside the button */ });
 });
 
 // ---- the server ----
