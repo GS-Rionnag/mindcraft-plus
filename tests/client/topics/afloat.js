@@ -8,7 +8,7 @@ import { relay } from '../lib/relay.js';
 
 export const order = 61;
 
-const AT = [0, -600]; // the middle of the water, three deep, with no land within 34 blocks
+const AT = [0, -600]; // the middle of the water, three deep, with no land near enough to swim to
 const LABEL = 'Keeping you afloat | sight';
 
 const states = (from) => relay.from_mod.slice(from).map(({ message }) => message).filter(({ event }) => event === 'state');
@@ -20,7 +20,7 @@ export async function run() {
     await server(`tp @a ${x + 0.5} -40 ${z + 0.5} 0 0`);
     await server('effect give @a slow_falling 6 0 true');
     await sleep(2000);
-    await server(`fill ${x - 36} -63 ${z - 36} ${x + 36} -61 ${z + 36} water`);
+    await server(`fill ${x - 48} -63 ${z - 48} ${x + 48} -61 ${z + 48} water`);
     await until('the player to be in the water', async () => (await status()).y < -60.5, 20);
 
     const stops = {
@@ -60,7 +60,7 @@ export async function run() {
     await call('stop');
     await sleep(500);
     const before = await status();
-    await server(`tp @a ${x + 0.5} -60 ${z + 45.5}`);
+    await server(`tp @a ${x + 0.5} -60 ${z + 55.5}`);
     const after = await bot(false, 3);
     check('the owner has the controls', before.label === LABEL && after.label === 'You have control | sight', `${before.label}, then ${after.label}`);
 }
