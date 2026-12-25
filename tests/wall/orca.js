@@ -29,11 +29,17 @@ export function orca(args) {
     });
 }
 
-/** Who works where: workspaces as {path, name, agents: [{id, does}]}. */
+/** Who works where: workspaces as {path, name, agents: [{id, does}]}. Also those of the computers this Orca is paired with. */
 export async function workspaces() {
-    const { worktrees } = await orca(['worktree', 'ps', '--limit', '300']);
+    const { environments } = await orca(['environment', 'list']).catch(() => ({ environments: [] }));
+    const far = await Promise.all((environments ?? []).map(({ id }) => workspacesOf(['--environment', id]).catch(() => [])));
+    return [...await workspacesOf([]), ...far.flat()];
+}
+
+async function workspacesOf(where) {
+    const { worktrees } = await orca(['worktree', 'ps', '--limit', '300', ...where]);
     // agents that work outside a workspace, as in the chat of a bot
-    const { agents: all } = await orca(['agent', 'list']).catch(() => ({ agents: [] }));
+    const { agents: all } = await orca(['agent', 'list', ...where]).catch(() => ({ agents: [] }));
     const listed = new Set(worktrees.flatMap(({ agents }) => agents ?? []).map(({ orcaSessionId }) => orcaSessionId));
     const others = all.filter(({ orcaSessionId }) => !listed.has(orcaSessionId)).map(({ orcaSessionId, title, state }) => ({
         path: '', name: null, agents: [{ id: orcaSessionId, does: title || null, works: state === 'working' }] }));

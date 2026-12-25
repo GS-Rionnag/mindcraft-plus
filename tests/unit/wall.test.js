@@ -326,6 +326,25 @@ test('what is not sent stays in the list however many come after it, and answers
     assert.deepEqual([...new Set(asked)], ['term_A']);
 });
 
+test('whose a run is: by its workspace, by its agent, and else the folder it was started from', () => {
+    const wall = new Wall({ machines: [], feedback: new Feedback(path.join(folders().dir, 'none'), {}), who: () => Promise.resolve([]) });
+    wall.places = [{ path: '/home/x/floor-glance', name: 'Looks at the floor again', agents: [{ id: 'a-1', does: 'Looking', works: true }] }];
+    const whose = (run) => wall._whose({ root: null, whose: null, by: null, why: null, ...run }).whose;
+    assert.equal(whose({ for: 'floor-glance' }), 'Looks at the floor again');
+    assert.equal(whose({ for: 'dev.tmp', by: 'a-1' }), 'Looks at the floor again');
+    assert.equal(whose({ for: 'dev.tmp' }), 'folder dev.tmp');
+    assert.equal(whose({ for: 'other' }), null);
+});
+
+test('a run that plays on another computer promises no picture from a window here', () => {
+    const wall = new Wall({ machines: [], feedback: new Feedback(path.join(folders().dir, 'none'), {}), who: () => Promise.resolve([]) });
+    const sees = (run) => wall._view({ key: 'here/1', machine: { name: 'here', label: 'this PC', windows: {} }, now: null,
+        run: { id: '1', state: 'runs', started: 1, command: ['node', 'tests/client/digging.js'], root: null, log: null, test: null, live: false, ...run } }).sees;
+    assert.equal(sees({ where: 'here' }), 'live');
+    assert.equal(sees({ where: 'nzxt' }), null);
+    assert.equal(sees({ where: 'nzxt', live: true }), 'live');
+});
+
 test('words to a test that is gone from the page are kept, and more words to a sent moment are a new one', async () => {
     const { dir } = folders();
     const wall = new Wall({ machines: [], feedback: new Feedback(path.join(dir, 'feedback'), { handle: 'a', send: () => Promise.resolve('msg_1') }), who: () => Promise.resolve([]) });
