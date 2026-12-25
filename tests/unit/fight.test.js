@@ -128,7 +128,7 @@ test('the facts have what one sees: fire, armour, and how worn the sword is', ()
     const body = new EventEmitter();
     body.memory = { entity: () => undefined, entities: [{ id: 1, type: 'zombie', living: true, enemy: true, seen_at: Date.now(), x: 0, y: 64, z: 5, burning: true, holds: 'iron_shovel', wears: ['iron_helmet', 'iron_boots'] }] };
     const text = facts(body, { x: 0, y: 64, z: 0, health: 14, food: 20 }, { items: [{ slot: 0, name: 'stone_sword', count: 1, uses: 131, uses_left: 90 }], selected: 0 });
-    assert.equal(text, 'Enemies in view: zombie (entity 1) 5 blocks away, burning, holds iron_shovel, wears iron_helmet and iron_boots. You have 14 of 20 health, 20 of 20 hunger, stone_sword (90 of 131 uses left).');
+    assert.equal(text, 'Enemies in view: zombie (entity 1) 5 blocks away, burning, holds iron_shovel, wears iron_helmet and iron_boots, takes 5 blows when unhurt, 3 if all are critical. You have 14 of 20 health, 20 of 20 hunger, stone_sword (90 of 131 uses left).');
 });
 
 test('who comes nearer by itself is told from who is walked up to', () => {

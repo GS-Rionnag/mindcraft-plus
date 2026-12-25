@@ -44,6 +44,8 @@ public final class Motor {
     private static final int LOST = 10; // ticks a creature that is out of sight is still aimed at where it was
     private static final double CHARGED = 0.95; // of the weapon. A hit before that does little
     private static final double SWEEP = 1.4; // blocks around it that a sword reaches too, with some room
+    private static final double LANDS = 0.55; // blocks over the ground under which a blow falls out of a jump
+    private static final double HOP = 1.4; // blocks a jump goes up at most
     private static final double STARE = 12; // degrees kept from the eyes of an enderman
     private static final int DRAWN = 21; // ticks
     private static final double ARROW_ROOM = 1; // blocks between an arrow and what is to be spared
@@ -75,6 +77,7 @@ public final class Motor {
     private int seen; // for how many ticks on end
     private boolean falls;
     private double heightWas;
+    private double ground; // the height it stood at last
     private int sinceClick = 1000;
     private int strikes;
     private int shots;
@@ -198,6 +201,7 @@ public final class Motor {
         Set<Key> now = wanted;
         double height = Minecraft.getInstance().player.getY();
         falls = height < heightWas;
+        if (Minecraft.getInstance().player.onGround()) ground = height;
         heightWas = height;
         // after a screen the game ignores attack until it has seen the button up for a tick
         LocalPlayer player = Minecraft.getInstance().player;
@@ -305,14 +309,14 @@ public final class Motor {
         if (seen < human.reactionTicks() || sinceClick < human.clickTicks()) return false;
         // with a shield up, or a bow drawn, the game throws the click away
         if (unseen > 0 || creature == null || player.isUsingItem() || player.getAttackStrengthScale(0) < CHARGED) return false;
-        // off the ground, on the way down: that does half as much again
-        if (!player.onGround() && !falls && !player.isInWater() && !player.onClimbable()) return false;
         Sight sight = Sight.now();
         if (sight.stillHurt(orders.id)) return false;
         Vec3 eye = player.getEyePosition();
         boolean on_it = Heights.hit(creature, eye, view(player), player.entityInteractionRange())
             .map(point -> sight.first(orders.id, point)).orElse(false);
         if (!on_it) return false;
+        // out of a jump the blow comes late on the way down: that does half as much again, and the view need not go up and down with the jump
+        if (!player.onGround() && !player.isInWater() && !player.onClimbable() && (!falls || player.getY() > ground + LANDS)) return false;
         // only a sword has a sweep, and not in a blow that falls out of a jump
         if (!Hands.sweeps(player) || !player.onGround() && falls) return true;
         AABB space = creature.inflate(SWEEP, 0.5, SWEEP);
@@ -475,7 +479,10 @@ public final class Motor {
 
     /** Where to look to have the view on the middle part of its body: {yaw, pitch, size}. It stays as it is while it is on that. */
     private double[] onBody(LocalPlayer player) {
-        Vec3 eye = player.getEyePosition();
+        Vec3 eyes = player.getEyePosition();
+        // in a jump it looks from where the blow will fall, or the head would nod with every jump
+        double above = player.getY() - ground;
+        Vec3 eye = !player.onGround() && above > LANDS && above < HOP ? eyes.subtract(0, above - LANDS, 0) : eyes;
         double reach = player.entityInteractionRange();
         boolean near = Heights.near(creature, eye, reach);
         // sideways as far ahead as this turn is behind
@@ -486,7 +493,7 @@ public final class Motor {
         double aside = from + AimCurve.wrap(yaw - ahead); // as if it stood still
         // up and down by where it is now: one that is knocked back and charges again would have the head nod
         double[] body = Heights.of(creature, eye, aside, 0.3, 0.85);
-        double pitch = part.pitch(creature, eye, aside, player.getY(), player.getXRot(), !near);
+        double pitch = part.pitch(creature, eye, aside, above > 0 && above < HOP ? ground : player.getY(), player.getXRot(), !near);
         Predicate<Vec3> away = way -> stares.stream().noneMatch(stare -> stare.subtract(eye).normalize().dot(way) > Math.cos(Math.toRadians(STARE)));
         if (!away.test(Heights.way(aside, pitch))) pitch = body[1];
         // over the fence it stands behind, and not into it

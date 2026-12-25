@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { HABITS } from '../../src/body/skills/fight.js';
+import { blowsFor, kitOf } from '../../src/body/skills/foes.js';
 import { SimWorld } from './helpers/sim_body.js';
 import { SWORD, among, at, attack, mockTime } from './helpers/among.js';
 
@@ -45,4 +46,22 @@ test('does not jump with another enemy at hand', async () => {
     const { criticals, body } = await fight('zombie', {}, [at('zombie', 1, 10), at('zombie', 1.8, 10.2)]);
     assert.ok(body.health > 14, `health ${body.health}`);
     assert.ok(criticals <= 2);
+});
+
+test('how many blows an enemy takes: with its armour, the enchantments, and critical ones', () => {
+    const sword = { name: 'iron_sword' };
+    assert.deepEqual(blowsFor(sword, { type: 'zombie' }), { plain: 4, critical: 3 });
+    assert.deepEqual(blowsFor(sword, { type: 'creeper' }), { plain: 4, critical: 3 });
+    assert.deepEqual(blowsFor(undefined, { type: 'spider' }), { plain: 16, critical: 11 });
+    assert.deepEqual(blowsFor(sword, { type: 'zombie', wears: ['iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots'] }), { plain: 8, critical: 5 });
+    assert.deepEqual(blowsFor({ ...sword, enchants: { smite: 5 } }, { type: 'zombie' }), { plain: 2, critical: 1 });
+    assert.deepEqual(blowsFor({ ...sword, enchants: { smite: 5 } }, { type: 'creeper' }), { plain: 4, critical: 3 });
+    assert.equal(blowsFor(sword, { type: 'something_new' }), null);
+});
+
+test('the best weapon is another with enchantments, for whom they are', () => {
+    const items = [{ slot: 0, name: 'diamond_sword' }, { slot: 1, name: 'iron_sword', enchants: { smite: 4 } }];
+    assert.equal(kitOf(items, 0).melee.slot, 0);
+    assert.equal(kitOf(items, 0, { type: 'zombie' }).melee.slot, 1);
+    assert.equal(kitOf(items, 0, { type: 'spider' }).melee.slot, 0);
 });

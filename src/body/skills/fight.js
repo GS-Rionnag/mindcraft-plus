@@ -32,8 +32,8 @@ const BESIDE = 3; // blocks from the enemy at which one to spare can be what hol
 const BEHIND = 40; // states for which one that hit and was not seen is taken to be there yet
 const TURN = 14; // states to turn round to it
 const JUMP = 14; // states
-const FALLS = 8; // states from the jump key to the first in which a blow falls
-const OFF_GROUND = 1; // blocks the eyes are higher then
+const FALLS = 10; // states from the jump key to the one in which the mod lets the blow fall, low on the way down
+const OFF_GROUND = 0.5; // blocks the eyes are higher then
 const EARLY = 2; // states before the jump in which it walks to where it is to be
 const OTHERS = 4; // blocks at which another enemy could hit it in the air. Within twice that there may be one: among more, a sweep and a push are worth more
 const TOO_QUICK = /spider$|^(wolf|hoglin|zoglin|piglin_brute|vindicator|ravager|silverfish|endermite|enderman)$/; // these are there before the blow falls. In simulated fights a jump cost more health there, and won no time
@@ -107,7 +107,8 @@ export class Fight {
     async look() {
         const { items, selected } = await this.body.inventory();
         this.ctx.check();
-        this.kit = kitOf(items, selected);
+        this.against ??= this.target; // not another with each enemy: a change of weapon costs its charge
+        this.kit = kitOf(items, selected, this.against);
         this.selected = selected;
     }
 

@@ -156,12 +156,14 @@ net/minecraft/client/player/LocalPlayer.onGround
 net/minecraft/client/renderer/GameRenderer.getMainCamera
 net/minecraft/client/server/IntegratedServer.getWorldPath
 net/minecraft/core/DefaultedRegistry.getKey
+net/minecraft/core/Holder.unwrapKey
 net/minecraft/core/NonNullList.get
 net/minecraft/core/NonNullList.iterator
 net/minecraft/core/NonNullList.size
 net/minecraft/core/Registry.getKey
 net/minecraft/core/component/DataComponentPatch.isEmpty
 net/minecraft/core/component/DataComponents.CONSUMABLE
+net/minecraft/core/component/DataComponents.ENCHANTMENTS
 net/minecraft/core/component/DataComponents.FOOD
 net/minecraft/core/registries/BuiltInRegistries.BLOCK
 net/minecraft/core/registries/BuiltInRegistries.ENTITY_TYPE
@@ -257,6 +259,9 @@ net/minecraft/world/item/ItemStack.isCorrectToolForDrops
 net/minecraft/world/item/ItemStack.isDamageableItem
 net/minecraft/world/item/ItemStack.isEmpty
 net/minecraft/world/item/ItemStack.isSameItemSameComponents
+net/minecraft/world/item/enchantment/ItemEnchantments.getLevel
+net/minecraft/world/item/enchantment/ItemEnchantments.isEmpty
+net/minecraft/world/item/enchantment/ItemEnchantments.keySet
 net/minecraft/world/level/BlockGetter.traverseBlocks
 net/minecraft/world/level/GameType.getName
 net/minecraft/world/level/block/Blocks.END_GATEWAY

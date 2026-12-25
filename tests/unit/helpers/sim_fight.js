@@ -90,7 +90,8 @@ export class SimFight extends SimBody {
         const [damage, period] = SWORDS[this.holding] ?? AXES[this.holding] ?? [1, 5];
         this.charge = Math.min(this.charge + 1, period);
         this.strength = this.charge / period;
-        if (this.has_control && foe && this.orders?.strike && !shield && this.strength >= 0.95 && !foe.red && !this._rises() && this._onIt(foe) && this._free(foe)) this._strike(foe, damage);
+        const rises = this._rises();
+        if (this.has_control && foe && this.orders?.strike && !shield && this.strength >= 0.95 && !foe.red && !rises && this._onIt(foe) && this._free(foe)) this._strike(foe, damage);
         super.tick();
     }
 
@@ -147,7 +148,8 @@ export class SimFight extends SimBody {
 
     /** The mod waits for the way down. */
     _rises() {
-        return !this.player.onGround && !this._falls() && !this.player.isInWater;
+        if (this.player.onGround) this.stood = this.player.pos.y;
+        return !this.player.onGround && !this.player.isInWater && !(this._falls() && this.player.pos.y < (this.stood ?? 64) + 0.55);
     }
 
     _spared() {
