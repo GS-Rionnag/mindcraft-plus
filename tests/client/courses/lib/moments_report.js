@@ -13,25 +13,33 @@ const MOST = 8; // moments of a candidate on a course
 const LEAST = 0.15; // weight, below which it is not worth the reading
 const MOST_LOST = 2; // stretches of a run
 
-const FIELDS = ['tick', 'ms', 'at', 'yaw', 'pitch', 'flags', 'keys', 'health', 'drop', 'ground', 'items'];
+const FIELDS = ['tick', 'ms', 'at', 'yaw', 'pitch', 'flags', 'keys', 'health', 'drop', 'ground', 'items',
+    'state', 'free', 'friction', 'slowness', 'food', 'charge', 'foe'];
 const nameOf = ({ candidate, course, repeat }) => `${candidate}__${course}__${repeat}`;
 const folders = (out) => ({ recordings: path.join(out, 'recordings'), pictures: path.join(out, 'pictures') });
 
-/** Keeps every tick of a run, packed, and its pictures. */
-export function saveRun(out, row, ticks, pictures) {
+/** Keeps every tick of a run, packed, with what happened and the goal, and its pictures. */
+export function saveRun(out, row, { ticks, happenings = [], goal = null, pictures }) {
     if (!ticks?.length) return;
     const { recordings, pictures: shots } = folders(out);
     for (const dir of [recordings, shots]) mkdirSync(dir, { recursive: true });
-    writeFileSync(path.join(recordings, `${nameOf(row)}.json.gz`), gzipSync(JSON.stringify({ fields: FIELDS, ticks: ticks.map(tick => FIELDS.map(field => tick[field])) })));
+    writeFileSync(path.join(recordings, `${nameOf(row)}.json.gz`), gzipSync(JSON.stringify({ fields: FIELDS, goal, happenings, ticks: ticks.map(tick => FIELDS.map(field => tick[field])) })));
     for (const { tick, jpeg } of pictures) writeFileSync(path.join(shots, `${nameOf(row)}__${tick}.jpg`), Buffer.from(jpeg, 'base64'));
 }
 
+/** @returns {{ticks, happenings, goal}} */
 export function readRun(out, row) {
-    const { fields, ticks } = JSON.parse(gunzipSync(readFileSync(path.join(folders(out).recordings, `${nameOf(row)}.json.gz`))));
-    return ticks.map(values => Object.fromEntries(fields.map((field, i) => [field, values[i]])));
+    const { fields, ticks, happenings = [], goal = null } = JSON.parse(gunzipSync(readFileSync(path.join(folders(out).recordings, `${nameOf(row)}.json.gz`))));
+    return { ticks: ticks.map(values => Object.fromEntries(fields.map((field, i) => [field, values[i] ?? undefined]))), happenings, goal };
 }
 
 const listed = (dir) => { try { return readdirSync(dir); } catch { return []; } };
+
+/** A test of whether a run was recorded. */
+export function recordedOf(out) {
+    const files = new Set(listed(folders(out).recordings));
+    return (row) => files.has(`${nameOf(row)}.json.gz`);
+}
 
 /** One moment as text. pictures are those there are of the run that is its example. */
 function momentText(number, { moment, run, runs, times, kind }, of, pictures) {
@@ -50,13 +58,13 @@ function momentText(number, { moment, run, runs, times, kind }, of, pictures) {
  * @param {Object} run - what results.json holds.
  */
 export function writeMoments(out, { candidates, courses, rows }) {
-    const { recordings, pictures: shots } = folders(out);
-    const recorded = new Set(listed(recordings));
+    const { pictures: shots } = folders(out);
+    const recorded = recordedOf(out);
     const files = listed(shots);
     const used = new Set();
     mkdirSync(path.join(out, 'moments'), { recursive: true });
     for (const course of courses) {
-        const mine = rows.filter(row => row.course === course && !row.error && recorded.has(`${nameOf(row)}.json.gz`)).map(row => ({ row, repeat: row.repeat, ticks: readRun(out, row) }));
+        const mine = rows.filter(row => row.course === course && !row.error && recorded(row)).map(row => ({ row, repeat: row.repeat, ticks: readRun(out, row).ticks }));
         const wins = mine.filter(({ row }) => row.success);
         const best = wins.length ? wins.reduce((a, b) => (arrival(b.row) - arrival(a.row) || a.row.time - b.row.time) > 0 ? b : a) : null;
         const text = [`# ${course}`, '', best ? `The best run is run ${best.repeat + 1} of ${best.row.candidate}, ${best.row.time} s. Time lost is against it.` : 'Nobody has got there yet.', '',

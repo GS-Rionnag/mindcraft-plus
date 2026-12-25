@@ -73,7 +73,8 @@ node tests/client/courses/run.js --suite round --courses stair_down.1,trunk.1 --
 
 1. Read `rounds/<thing>.md`: what is known, and what was tried in vain.
 2. Put each idea in a folder in `ideas/` (not in git), with an `IDEA.md`.
-3. Race them. Each agent reads `results/<name>/moments/<course>.md`, not the recordings.
+3. Race them. Each agent reads `results/<name>/numbers/<course>.md` for where the time went and `moments/<course>.md` for what was odd, not the
+   recordings.
 4. `--exam 2` then plays up to three winners on two new courses of each kind, made from random numbers after the code was copied. Only what
    is better there too is good at more than the courses it was made with. An exam that has been played is known: the next one needs new numbers, and gets them.
 5. `--round dig` adds the race to `rounds/dig.md`. Write under it what was learnt, and bring "What is known" up to date: the next
@@ -95,6 +96,8 @@ each candidate's log. Beside them:
 - `moments/<course>.md`: what was odd in the runs of each candidate, the worst first and at most eight: stops, turning back, keys let go
   without need, near falls, damage, jerks of the head, and where time was lost against the best run. Each has the state, the keys, and
   up to three small pictures. Pictures of a dark place are as dark as the bot had it.
+- `numbers/<course>.md`: where the time went, the largest loss first, for whoever looks for ideas, and a table of all numbers. The `.json` beside it is the
+  same for a program. See [below](#the-numbers-behind-a-run).
 - `recordings/`: every tick of every run, packed, a few KB each. Every tick has the world's tick, and so have the pictures in their names, so
   the two can be laid beside each other. `readRun` in [lib/moments_report.js](lib/moments_report.js) reads them.
 
@@ -122,6 +125,34 @@ A bot whose command ended 5 times in a row in the same words at the same place, 
 no mob hit, is taken to have given up, and the run ends as a
 failure. That saves minutes a run while the bot can do little. If your change makes the bot try something new each time without
 moving, use `--patience 0`, for all candidates alike.
+
+How steadily it holds the view on the way is counted from the ticks ([lib/view.js](lib/view.js)), and **a candidate that does clearly worse in one of these
+than the first is not better, however fast it is**:
+
+| | |
+| --- | --- |
+| `taken_back`, `taken_back_small` | For 100 blocks, turns to a side of which at least half was taken back within a second, with nothing done there, and those under 15° |
+| `turns` | Separate turns for 100 blocks |
+| `view_moves` | The part of the walking time in which the view turns at 10° a second or more. People: 0.47, most of them 0.37 to 0.55 |
+| `view_still`, `still_share` | The longest time in seconds that the view was held while walking, and as a part of the walking time |
+
+## The numbers behind a run
+
+[lib/numbers.js](lib/numbers.js) makes them from a recording: `numbersOf(ticks, happenings, { goal })` for one run, and `say` (sentences), `tableOf` (lines for a
+table) and `lossesOf` for one run or several. It needs nothing of node, so a page can use it. `node tests/client/courses/numbers.js results/<name>`
+writes them anew for a folder of results.
+
+- **Moving.** Each tick is compared with the best speed such ground allows: sprint-jumping in the open, tapped jumps under a low ceiling, ice, water,
+  ladders, soul sand. These speeds are computed from the game's rules, not measured. What is missing goes to one cause, so the causes of a run
+  add up. Digging, using, a screen and slowness beside a foe are called work, not lost time.
+- **Fighting.** Each blow with weapon, charge, damage, whether critical, distance and height on the body; the ticks in which a charged blow
+  had a foe in reach and did not come; harm taken and from what; blows to kill against the least that charged critical ones would need.
+- **Hands.** Ticks between blocks (the game asks for 5), presses, degrees turned, and time with nothing to do.
+
+**They explain the time and do not replace it.** Nothing here makes a candidate better, or it would learn to hop for the sake of speed. A cause is a
+guess from the keys and what the body did just before.
+
+What a tick and a blow hold is written down by the second mod (`DevDriver.java`, `Happenings.java`), never by the one the owner uses.
 
 ## How many runs an hour, and why not faster
 

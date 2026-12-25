@@ -11,6 +11,7 @@ import { mostDone } from './limits.js';
 import { arrival } from './judge.js';
 import { keepFor } from './pictures.js';
 import { KEY } from './ticks.js';
+import { steadiness } from './view.js';
 
 const FASTER = 100; // than a real run
 // one grey point
@@ -47,7 +48,7 @@ export class StandIn {
         const ticks = walk(20, time, is.stop, damage);
         const moments = findMoments(ticks);
         const row = { ...base, success, time, progress: success ? 1 : 0.5, deaths: 0, damage, still: 0, closest: success ? 1 : 10, start_distance: 20, note: '', turned: 40, nods: 0, jitter: 0,
-            ...countOdd(moments), ...mostDone(ticks), error: null, seconds: time / FASTER, fps: 60, mspt: 5, client_ticks: 20 };
+            ...countOdd(moments), ...mostDone(ticks), ...steadiness(ticks), error: null, seconds: time / FASTER, fps: 60, mspt: 5, client_ticks: 20 };
         row.score = arrival(row);
         const pictures = Array.from({ length: Math.ceil(time * 2) }, (_, i) => ({ tick: 1000 + i * 10, jpeg: JPEG }));
         return { row, trace: [], reports: [], ticks, pictures: keepFor(pictures, moments.flatMap(moment => picturesOf(ticks, moment)), ticks[0].tick, ticks.at(-1).tick) };

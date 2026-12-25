@@ -12,6 +12,15 @@ const MORE_ODD = 0.5; // a run
 // how a run looks from outside, besides nods, turning and jitter. See moments.js
 const ODD = { backs: 'turns back more', jerks: 'jerks its head more', let_go: 'lets go of keys more' };
 
+// how steadily it holds the view on the way, see view.js: from which difference it counts, and the sign that is worse
+const VIEW = {
+    taken_back: { by: 1, worse: 1, says: difference => `it takes more turns back, ${signed(difference)} for 100 blocks` },
+    taken_back_small: { by: 1, worse: 1, says: difference => `it takes more small turns back, ${signed(difference)} for 100 blocks` },
+    turns: { by: 2, worse: 1, says: difference => `it turns more often, ${signed(difference)} for 100 blocks` },
+    view_moves: { by: 0.05, worse: 1, says: difference => `its view moves more of the time, ${signed(100 * difference, 0)} of 100` },
+    still_share: { by: 0.05, worse: -1, says: difference => `it holds its view still for less of the way at a time, ${signed(100 * difference, 0)} of 100` },
+};
+
 export const signed = (value, digits = 1) => (value > 0 ? '+' : '') + Number(value).toFixed(digits);
 
 /** How well a run ended, from 0 to 100, whatever time it took: 50 and more for one that got there, and all of it for one unhurt. */
@@ -65,6 +74,11 @@ function looksBeside(rows, courses, first, name, limit) {
     if (known.every(row => row.jerks !== undefined)) for (const [key, words] of Object.entries(ODD)) {
         const odd = compare(key);
         if (odd?.verdict === 'better' && odd.difference >= MORE_ODD) return bad(`it ${words}, ${signed(odd.difference)} a run`);
+    }
+    // a run with hardly any way has none of these
+    for (const [key, { by, worse, says }] of Object.entries(VIEW)) {
+        const held = compareScores(pairs(known.filter(row => row.success && row[key] !== undefined), courses, first, name, key), limit);
+        if (held?.verdict === (worse > 0 ? 'better' : 'worse') && worse * held.difference >= by) return bad(says(held.difference));
     }
     if (!told(nods)) return { problem: null, says: 'not known', known: false };
     return { problem: null, says: told(turned) && told(shaking) ? 'no odder' : 'nods no more, the rest not known', known: true };

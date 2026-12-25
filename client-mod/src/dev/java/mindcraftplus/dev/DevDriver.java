@@ -27,6 +27,7 @@ import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
@@ -43,6 +44,7 @@ import net.minecraft.world.Difficulty;
 import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.inventory.AbstractCraftingMenu;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.RecipeBookType;
@@ -53,7 +55,10 @@ import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.VoxelShape;
 import org.lwjgl.glfw.GLFW;
 
 /**
@@ -130,7 +135,8 @@ public final class DevDriver implements ClientModInitializer {
     }
 
     // what the body did in the same ticks: milliseconds, x, y, z, keys, health, the drop under the middle of the feet, whether it
-    // stands, how many it carries of the item that was asked for, and the tick of the world, which pictures have too
+    // stands, how many it carries of the item that was asked for, and the tick of the world, which pictures have too. Then what tells how
+    // fast it could have been: see watchChances. lib/ticks.js reads them in this order
     private static final int DEEPEST = 9; // blocks. Lava counts as this deep
     private static JsonArray body = new JsonArray();
     private static String counted = "";
@@ -154,6 +160,39 @@ public final class DevDriver implements ClientModInitializer {
         body.add(player.onGround() ? 1 : 0);
         body.add(carried);
         body.add(player.level().getGameTime());
+        watchChances(minecraft, player);
+    }
+
+    private static final double FAR = 6; // blocks, beyond which no foe is looked for
+    private static final double HIGHEST = 4; // blocks above the feet, from which a ceiling no longer matters
+
+    /** State bits, the free height above the feet or -1, the slipperiness and the slowness of the ground, food, the charge of a blow, and how far off a foe is or -1. */
+    private static void watchChances(Minecraft minecraft, LocalPlayer player) {
+        boolean[] states = {player.isSprinting(), player.isInWater(), player.onClimbable(), player.horizontalCollision && !player.minorHorizontalCollision,
+            player.verticalCollision && !player.verticalCollisionBelow, player.isUsingItem(), minecraft.screen != null, minecraft.gameMode.isDestroying(),
+            player.isSwimming(), player.isCrouching(), minecraft.hitResult instanceof EntityHitResult hit && isFoe(hit.getEntity())};
+        int state = 0;
+        for (int i = 0; i < states.length; i++) if (states[i]) state |= 1 << i;
+        body.add(state);
+        AABB box = player.getBoundingBox();
+        double free = HIGHEST;
+        for (VoxelShape shape : player.level().getBlockCollisions(player, box.setMinY(box.maxY - 0.01).setMaxY(player.getY() + HIGHEST)))
+            free = Math.min(free, shape.min(Direction.Axis.Y) - player.getY());
+        body.add(free < HIGHEST ? Math.round(free * 100) / 100.0 : -1);
+        var ground = player.level().getBlockState(player.getBlockPosBelowThatAffectsMyMovement()).getBlock();
+        body.add(ground.getFriction());
+        body.add(ground.getSpeedFactor());
+        body.add(player.getFoodData().getFoodLevel());
+        body.add(Math.round(player.getAttackStrengthScale(0.5F) * 100) / 100.0);
+        double nearest = FAR;
+        Vec3 eye = player.getEyePosition();
+        for (Entity entity : player.level().getEntities(player, box.inflate(FAR), entity -> isFoe(entity) && entity.isAlive()))
+            if (player.hasLineOfSight(entity)) nearest = Math.min(nearest, Math.sqrt(entity.getBoundingBox().distanceToSqr(eye)));
+        body.add(nearest < FAR ? Math.round(nearest * 100) / 100.0 : -1);
+    }
+
+    private static boolean isFoe(Entity entity) {
+        return entity instanceof Enemy || entity.getId() == Happenings.struck_id;
     }
 
     private static int dropUnder(LocalPlayer player) {
@@ -190,6 +229,7 @@ public final class DevDriver implements ClientModInitializer {
         String port = System.getenv("MINDCRAFT_DEV_PORT");
         if (port == null) return;
         ClientTickEvents.END_CLIENT_TICK.register(DevDriver::watchHead);
+        Happenings.watch();
         ClientTickEvents.END_CLIENT_TICK.register(minecraft -> tick_pace.beat());
         ServerTickEvents.START_SERVER_TICK.register(server -> server_tick = System.nanoTime());
         ServerTickEvents.END_SERVER_TICK.register(server -> server_pace.add(System.nanoTime() - server_tick));
@@ -323,6 +363,7 @@ public final class DevDriver implements ClientModInitializer {
                 answer.add("samples", motion);
                 answer.add("frames", frames);
                 answer.add("body", body);
+                answer.add("happenings", Happenings.take());
                 motion = new JsonArray();
                 frames = new JsonArray();
                 body = new JsonArray();

@@ -156,7 +156,7 @@ export class Candidate {
 
     /** The run is over, and so is what the bot did after it got there. */
     stopped() {
-        if (this.started) this.motion ??= driver('motion').then(({ samples, frames, body }) => ({ ...headMotion(samples), jitter: jitter(frames), samples, body }), () => null);
+        if (this.started) this.motion ??= driver('motion').then(({ samples, frames, body, happenings }) => ({ ...headMotion(samples), jitter: jitter(frames), samples, body, happenings }), () => null);
     }
 
     /**

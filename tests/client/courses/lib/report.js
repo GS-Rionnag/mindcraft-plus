@@ -88,6 +88,13 @@ export function summarize(run, compared = compareAll(run)) {
             wins.length ? fmt(mean(wins.map(row => row.time))) : '-', average(mine, 'turned', 0), average(mine, 'nods'), average(mine, 'jitter')];
     })), '');
 
+    if (valid.some(row => row.turns !== undefined)) text.push('## How steadily it holds the view', '',
+        'On the way, in the runs that got there. People turn the view in about 47 of 100 parts of their walking time, most of them in 37 to 55. A candidate that does worse in one of these than the first is not better, however fast it is.', '',
+        table(['candidate', 'turns taken back within a second, for 100 blocks', 'of them under 15°', 'turns for 100 blocks', 'part of the time the view moves', 'longest still view while moving, s'], names.map(name => {
+            const mine = of(name).filter(row => row.success && row.turns !== undefined);
+            return [name, average(mine, 'taken_back'), average(mine, 'taken_back_small'), average(mine, 'turns'), average(mine, 'view_moves', 2), average(mine, 'view_still')];
+        })), '');
+
     if (names.length > 1 && !compared) text.push('It still goes on. The comparison comes when all runs are played.', '');
     if (names.length > 1 && compared) {
         const [first] = names;

@@ -8,7 +8,8 @@ import { countOdd, findMoments, picturesOf } from './moments.js';
 import { keepFor, takePictures } from './pictures.js';
 import { NORMAL_RATE, errorOf } from './report.js';
 import { mean } from './stats.js';
-import { TICK_S, arrivedAt, readTicks, tickRate } from './ticks.js';
+import { TICK_S, arrivedAt, readHappenings, readTicks, tickRate } from './ticks.js';
+import { steadiness } from './view.js';
 import { sleep } from '../../lib/checks.js';
 import { driver, status } from '../../lib/game.js';
 import { relay } from '../../lib/relay.js';
@@ -41,7 +42,7 @@ async function tickTime() {
 
 /**
  * @returns {Promise<{row, trace, reports, ticks, pictures}>} row is one line of results.json. With an error in it, the run is
- *   no result: the rest of the row may be missing. ticks are those until the goal, see ticks.js. pictures are {tick, jpeg}.
+ *   no result: the rest of the row may be missing. ticks and happenings are those until the goal, see ticks.js. pictures are {tick, jpeg}.
  */
 export async function play({ course, candidate, repeat, template, tick_rate = NORMAL_RATE }) {
     const began = Date.now();
@@ -95,11 +96,13 @@ export async function play({ course, candidate, repeat, template, tick_rate = NO
             touched: stopped?.message.reason });
         return {
             row: { ...base, ...result, turned: motion?.turned ?? null, nods: motion?.nods ?? null, jitter: motion?.jitter ?? null,
-                ...ticks.length ? { ...countOdd(moments), ...mostDone(ticks) } : {}, error, seconds: Math.round((Date.now() - began) / 1000), fps: Math.round(mean(frames)), mspt,
+                ...ticks.length ? { ...countOdd(moments), ...mostDone(ticks), ...steadiness(ticks) } : {}, error, seconds: Math.round((Date.now() - began) / 1000), fps: Math.round(mean(frames)), mspt,
                 client_ticks: client_ticks && Math.round(client_ticks * 10) / 10 },
             trace: trace.map(([t, x, y, z]) => [t, x - cell.origin[0], y - cell.origin[1], z - cell.origin[2]].map(n => Math.round(n * 10) / 10)),
             reports,
             ticks,
+            happenings: readHappenings(motion?.happenings, cell.origin).filter(({ tick }) => tick <= ticks.at(-1)?.tick),
+            goal: course.goal.reach ?? null,
             pictures: ticks.length ? keepFor(camera.pictures, moments.flatMap(moment => picturesOf(ticks, moment)), ticks[0].tick, ticks.at(-1).tick) : [],
         };
     } catch (error) {

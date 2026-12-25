@@ -21,6 +21,7 @@ import { Games, MAX_GAMES } from './lib/games.js';
 import { compareAll, winners } from './lib/judge.js';
 import { readLimits } from './lib/limits.js';
 import { dropPictures, saveRun, writeMoments } from './lib/moments_report.js';
+import { writeNumbers } from './lib/numbers_report.js';
 import { addRound } from './lib/record.js';
 import { summarize } from './lib/report.js';
 import { plan } from './lib/schedule.js';
@@ -107,21 +108,22 @@ async function race({ suite, courses, candidates, limits, repeats, out, seeds })
         writeFileSync(path.join(out, 'summary.md'), summarize(run, null));
     };
     let done = 0;
-    await games.play(jobs, { name: suite.name, seeds }, (job, { row, trace, reports, ticks, pictures }, last) => {
+    await games.play(jobs, { name: suite.name, seeds }, (job, { row, trace, reports, ...recorded }, last) => {
         if (last) done++;
         run.rows.push(row);
         console.log(`[${done}/${jobs.length}] ${row.candidate.padEnd(10)} ${row.course.padEnd(16)} ${describe(row)}${last ? '' : ', once more'}`);
         // only of what did not go well, since that is what gets looked at
         if (!row.success) writeFileSync(path.join(out, 'traces', `${row.candidate}.${row.course}.${row.repeat}${job.tries ? `.again${job.tries}` : ''}.json`), JSON.stringify({ ...row, reports: reports?.slice(0, 20), trace }));
-        if (!row.error) saveRun(out, row, ticks, pictures);
+        if (!row.error) saveRun(out, row, recorded);
         save();
     });
     save();
     dropPictures(out, writeMoments(out, run));
+    writeNumbers(out, run);
     const compared = compareAll(run);
     const summary = summarize(run, compared);
     writeFileSync(path.join(out, 'summary.md'), summary);
-    console.log(`\n${summary}\nWhat is worth looking at in the runs: ${path.join(out, 'moments')}`);
+    console.log(`\n${summary}\nWhat is worth looking at in the runs: ${path.join(out, 'moments')}. Where the time went: ${path.join(out, 'numbers')}`);
     return { ...run, compared };
 }
 
