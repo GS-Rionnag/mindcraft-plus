@@ -252,13 +252,13 @@ const SCENES = {
         await server('item replace block 0 -60 3 container.9 with coal 30');
         const task = run('takeFromChest', { items: { bread: 3, coal: 7 } });
         await until('something on the cursor', async () => (await all()).screen.bread, 25);
-        await server('setblock 0 -60 3 air');
+        await server('setblock 0 -60 3 air destroy'); // without destroy the command deletes what is in the chest
         const { status: end, message } = await task;
         if (end !== 'failed') throw new Error(`${end}: ${message}`);
         await sleep(300);
         const { sum, screen } = await all();
         expect('in the screen', screen, {});
-        expect('in all', sum, { bread: 10, coal: 30 });
+        expect('in all', sum, { bread: 10, coal: 30, chest: 1 });
         if ((await status()).screen) throw new Error(`${(await status()).screen} is open`);
     },
     /** The owner stops chest and furnace work at some click, and nothing is lost. */
