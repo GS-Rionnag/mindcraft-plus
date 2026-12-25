@@ -6,6 +6,7 @@ import { command } from '../lib/agent.js';
 import { check, section, sleep, until } from '../lib/checks.js';
 import { bot, driver, focus, home, server, status, type } from '../lib/game.js';
 import { connectApp, first } from '../lib/outside.js';
+import { relay } from '../lib/relay.js';
 
 const times = Number(process.env.HANDS_TIMES ?? 1);
 const only = process.env.HANDS_SCENES?.split(',');
@@ -83,6 +84,44 @@ const SCENES = {
     }],
 };
 
+/**
+ * How far the head turned, in degrees: all of it, towards blocks that were then dug or clicked, while walking, and the rest,
+ * which is looking about. A turn is towards a block when the last thing aimed at before the button went down was that block.
+ */
+function turning(states_from, asked_from) {
+    const asked = relay.asked.slice(asked_from).map(({ after, message }) => ({ after, ...message }));
+    const goals = asked.map((ask, i) => {
+        if (ask.op !== 'aim' || ask.x === undefined) return false;
+        const at = [ask.x, ask.y, ask.z];
+        const near = (block) => block && at.every((n, axis) => Math.abs(n - block[axis] - 0.5) <= 0.6);
+        // the aims after it, up to the button, are at the same block
+        const press = asked.slice(i).find(next => next.op === 'hold' && next.on);
+        return !!press && near(press.on) && asked.slice(i, asked.indexOf(press)).every(next => next.op !== 'aim' || next.x !== undefined &&
+            [next.x, next.y, next.z].every((n, axis) => Math.abs(n - press.on[axis] - 0.5) <= 0.6));
+    });
+    const sum = { all: 0, dug: 0, walking: 0, about: 0 };
+    let last = null;
+    let i = -1;
+    let walking = false;
+    let useful = false;
+    relay.from_mod.slice(states_from).forEach(({ message }, index) => {
+        while (i + 1 < asked.length && asked[i + 1].after <= states_from + index) {
+            i++;
+            if (asked[i].op === 'hold') walking = asked[i].keys.includes('forward');
+            else useful = goals[i];
+        }
+        if (message.event !== 'state' || !message.bot) return;
+        if (last) {
+            const yaw = ((message.yaw - last.yaw + 540) % 360 - 180) * Math.cos(message.pitch * Math.PI / 180);
+            const turned = Math.hypot(yaw, message.pitch - last.pitch);
+            sum.all += turned;
+            sum[useful ? 'dug' : walking ? 'walking' : 'about'] += turned;
+        }
+        last = message;
+    });
+    return sum;
+}
+
 async function build(commands) {
     await focus();
     await app.call('stop');
@@ -123,11 +162,14 @@ export async function run() {
         if (only && !only.includes(name)) continue;
         let good = 0;
         const took = [];
+        const heads = [];
         for (let i = 0; i < times; i++) {
             await build(commands);
             const from = Date.now();
+            const marks = [relay.from_mod.length, relay.asked.length];
             const wrong = await play().catch(error => error.message);
             took.push(Math.round((Date.now() - from) / 1000));
+            heads.push(turning(...marks));
             if (wrong === null) {
                 good++;
                 continue;
@@ -136,6 +178,8 @@ export async function run() {
             console.log(`      ${name}, time ${i + 1}, at ${[x, y, z].map(n => n.toFixed(1)).join(' ')}: ${wrong}`);
             await driver('screenshot', { name: `hands-${name.replaceAll(' ', '-')}-${i + 1}.png` });
         }
+        const mean = (part) => Math.round(heads.reduce((sum, head) => sum + head[part], 0) / heads.length);
+        console.log(`      the head turned ${mean('all')} degrees: ${mean('dug')} to what it then clicked on, ${mean('walking')} while walking, ${mean('about')} looking about`);
         check(`${name}, ${good} of ${times}`, good === times, `${took.join(', ')} s`);
     }
     await focus();

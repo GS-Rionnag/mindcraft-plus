@@ -10,6 +10,8 @@ const LOOKS_AROUND = 5; // views that make a full circle
 const LONGEST = 1200; // ticks. What takes longer is not worth standing there for
 const NOTHING_CAME = 8; // blocks broken in a row with nothing to show for it
 const MAX_SKIPPED = 12;
+const AT_ONCE = 6; // blocks dug before their drops are fetched
+const SETTLED_MS = 150; // an answer about a block can have been on its way when it broke
 const FALLS = /^(sand|red_sand|suspicious_sand|gravel|suspicious_gravel|dragon_egg|.*_concrete_powder|(chipped_|damaged_)?anvil)$/;
 // what one may clear away to get at something. Not torches, crops and other things a person put there
 const SOFT = /_leaves$|^(short_grass|tall_grass|fern|large_fern|dead_bush|bush|short_dry_grass|tall_dry_grass|leaf_litter|vine|snow|glow_lichen|hanging_roots|cobweb)$/;
@@ -77,9 +79,14 @@ async function blockAt(ctx, at) {
  */
 async function dig(ctx, at, name, cleared = 0) {
     const { body } = ctx;
-    let state = await aim(ctx, middleOf(at));
+    let state = await ctx.nextState();
     let part = await body.partOf(at);
     ctx.check();
+    if (part.x === undefined && !part.behind) { // out of view, or hidden
+        state = await aim(ctx, middleOf(at));
+        part = await body.partOf(at);
+        ctx.check();
+    }
     if (part.x === undefined) {
         const [way, way_name] = part.behind ? [part.behind, part.name] : [state.target?.block, state.target?.name];
         if (cleared < 4 && way && !sameBlock(way, at) && SOFT.test(way_name)) {
@@ -135,213 +142,260 @@ async function dig(ctx, at, name, cleared = 0) {
 
 // ---- finding and collecting ----
 
-/** One run of collectBlocks: what it knows of the blocks it wants, and what it got. */
+/** The turn from where the player looks to a point, in degrees. */
+export function turnTo(state, point) {
+    const [dx, dy, dz] = [point.x - state.x, point.y - state.eye, point.z - state.z];
+    const yaw = state.yaw * Math.PI / 180;
+    const pitch = state.pitch * Math.PI / 180;
+    const along = -Math.sin(yaw) * Math.cos(pitch) * dx - Math.sin(pitch) * dy + Math.cos(yaw) * Math.cos(pitch) * dz;
+    return Math.acos(Math.max(-1, Math.min(1, along / (Math.hypot(dx, dy, dz) || 1)))) * 180 / Math.PI;
+}
+
+/**
+ * One run of collectBlocks: what it knows of the blocks it wants, and what it got. The head turns only to what it digs, on
+ * the way to somewhere, and to look where something wanted can really be: what is in view is remembered without that.
+ */
 class Collecting {
     constructor(ctx, type) {
         this.ctx = ctx;
         this.wanted = meant(type);
-        this.known = new Map(); // where wanted blocks were seen: [x, y, z] by key
-        this.names = new Map();
-        this.gone = new Set(); // where one is remembered and is no more
+        this.known = new Map(); // where wanted blocks were seen: {at, name} by key
+        this.gone = new Map(); // when one that was remembered turned out to be gone, by key
         this.skipped = new Map(); // key: why
-        this.got = {}; // items that arrived, by name
+        this.peeked = new Set(); // places looked at for more, by key
         this.broken = 0;
-        this.missed = []; // where drops lie that could not be fetched, and why: {at, problem}
-        this.last = null; // the block broken last
+        this.open = []; // blocks broken whose drops were not fetched yet: {at, name, when}
+        this.lost = []; // the same, when nothing of them came, with problem and seen: whether there was a drop
+        this.drops = new Set(); // the items seen to come out of the blocks
+        this.tried = new Set(); // ids of drops that were gone to
+        this.gains = {}; // items that arrived, by name
+    }
+
+    async start() {
+        this.before = await itemCounts(this.ctx);
     }
 
     get arrived() {
-        return Object.values(this.got).reduce((sum, count) => sum + count, 0);
+        return Object.values(this.gains).reduce((sum, count) => sum + count, 0);
+    }
+
+    /** Counts what arrived since the start. */
+    async count() {
+        const now = Object.entries(await itemCounts(this.ctx)).map(([name, count]) => [name, count - (this.before[name] ?? 0)]).filter(([, more]) => more > 0);
+        const own = now.filter(([name]) => this.wanted(name));
+        // other things can lie about and be picked up on the way
+        const gains = own.length ? own : this.drops.size ? now.filter(([name]) => this.drops.has(name)) : now;
+        this.gains = Object.fromEntries(gains);
+        return this.arrived;
     }
 
     add(at, name) {
-        if (!this.wanted(name)) return;
-        this.known.set(key(at), at);
-        this.names.set(key(at), name);
-    }
-
-    /** The nearest block that is known and not given up on. */
-    next(state) {
-        const eye = { ...state, y: state.eye };
-        // one under the feet can be dug once the player has moved on
-        // and what stands on the ground is better than a hole in it
-        const low = (at) => at[1] >= state.y - 0.01 ? 0 : inOwnColumn(state, at) ? 100 : 2;
-        const cost = (at) => distance(middleOf(at), eye) + low(at);
-        return [...this.known.values()].filter(at => !this.skipped.has(key(at))).sort((a, b) => cost(a) - cost(b))[0];
+        if (this.wanted(name)) this.known.set(key(at), { at, name });
     }
 
     forget(at) {
         this.known.delete(key(at));
-        this.gone.add(key(at));
+        this.gone.set(key(at), Date.now());
     }
 
-    /** Takes in the blocks at these positions, those seen now and those seen before. */
-    async look(positions) {
-        const { memory } = this.ctx.body;
-        for (const at of positions) {
-            const block = memory.get(...at);
-            if (block && !this.gone.has(key(at))) this.add(at, block.name);
-        }
-        for (const { x, y, z, name } of await this.ctx.body.blocksAt(positions)) this.add([x, y, z], name);
-        this.ctx.check();
+    remember(block) {
+        if (!block || !this.wanted(block.name)) return;
+        const at = [block.x, block.y, block.z];
+        // an old look at one that was dug since says nothing
+        const gone = this.gone.get(key(at));
+        if (gone === undefined || block.seen_at > gone + SETTLED_MS) this.add(at, block.name);
     }
 
-    /** The nearest that was seen before, on the way or in another task. */
-    recall(state) {
-        const { memory } = this.ctx.body;
-        for (const name of memory.names.filter(this.wanted)) {
-            const block = memory.nearest(name, state, RANGE);
-            const at = block && [block.x, block.y, block.z];
-            if (at && !this.gone.has(key(at))) this.add(at, name);
-        }
-        return this.next(state);
+    /** Everything wanted that was seen around the player. */
+    recallNear(state) {
+        const [cx, cy, cz] = [state.x, state.y, state.z].map(Math.floor);
+        for (let dx = -5; dx <= 5; dx++) for (let dz = -5; dz <= 5; dz++) for (let dy = -4; dy <= 8; dy++)
+            this.remember(this.ctx.body.memory.get(cx + dx, cy + dy, cz + dz));
     }
 
-    /** Looks where the last one was and above it, for the rest of a tree or a vein. */
-    async lookNearLast() {
-        const { ctx, last: [x, y, z] } = this;
-        const near = [];
-        for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) for (let dy = -2; dy <= 6; dy++) near.push([x + dx, y + dy, z + dz]);
-        await aim(ctx, middleOf([x, y, z]));
-        await this.look(near);
-        let state = await aim(ctx, middleOf([x, y + 2, z]));
-        await this.look(near);
-        if (this.next(state) || !isLog(this.last_name)) return;
-        // leaves hide the upper part of a trunk from everywhere but below
-        state = await ctx.nextState();
+    /** What is known and not given up on, the one that takes the least going and turning first. */
+    choices(state) {
+        const cost = ({ at }) => {
+            const point = middleOf(at);
+            const away = distance(point, { ...state, y: state.eye });
+            // what stands on the ground is better than a hole in it. One under the feet can be dug once the player has moved on
+            const low = at[1] >= state.y - 0.01 ? 0 : inOwnColumn(state, at) ? 100 : 2;
+            return (away <= REACH ? away * 0.3 : away) + turnTo(state, point) / 30 + low;
+        };
+        return [...this.known.values()].filter(({ at }) => !this.skipped.has(key(at))).map(block => ({ ...block, cost: cost(block) })).sort((a, b) => a.cost - b.cost);
+    }
+
+    /** The next one that can be dug from here. */
+    async atHand() {
+        const state = await this.ctx.nextState();
+        this.recallNear(state);
+        return this.choices(state).find(({ at, cost }) => cost < 100 && distance(middleOf(at), { ...state, y: state.eye }) <= REACH);
+    }
+
+    /** Leaves hide the upper part of a trunk: looks up where it goes on, from below if need be. */
+    async lookUpTrunk() {
+        const { ctx, last } = this;
+        const { memory } = ctx.body;
+        if (!last || !isLog(last.name)) return;
+        const [x, , z] = last.at;
+        let y = last.at[1] + 1;
+        const cleared = (at) => this.gone.has(key(at)) || memory.get(...at)?.name === 'air';
+        while (y < last.at[1] + 8 && this.gone.has(key([x, y, z]))) y++;
+        const up = [x, y, z];
+        if (this.peeked.has(key(up)) || cleared(up)) return;
+        const block = memory.get(...up);
+        if (block && !isLeaves(block.name)) return;
+        this.peeked.add(key(up));
+        let state = await ctx.nextState();
         const foot = { name: 'the foot of the tree', point: { x: x + 0.5, y: state.y, z: z + 0.5 } };
-        if (y - state.y > 7 || flatDistance(foot.point, state) > 0.35 && await travelTo(ctx, foot, 0.35)) return;
-        await ctx.body.hold([]);
-        await aim(ctx, middleOf([x, Math.floor(state.y) + 6, z]));
-        await this.look(near);
+        if (y - state.y > 7) return;
+        if (flatDistance(foot.point, state) > 0.6) {
+            await travelTo(ctx, foot, 0.35);
+            await ctx.body.hold([]);
+        }
+        state = await ctx.nextState();
+        this.recallNear(state);
+        if (this.choices(state).some(({ cost }) => cost < 100)) return;
+        await aim(ctx, middleOf(up));
+        for (let i = 0; i < 4; i++) await ctx.nextState(); // what is seen arrives every tick or so
+        this.recallNear(await ctx.nextState());
     }
 
-    async search() {
+    async view() {
+        const { blocks } = await this.ctx.body.view(RANGE);
+        this.ctx.check();
+        for (const [name, { nearest }] of Object.entries(blocks)) for (const at of nearest) this.add(at, name);
+        return this.best(await this.ctx.nextState());
+    }
+
+    best(state) {
+        const [first] = this.choices(state);
+        return first && first.cost < 100 ? first : null;
+    }
+
+    /** The next one, wherever it is: near, up the tree, remembered, in view, and only then by looking around. */
+    async find() {
         const { ctx } = this;
-        const { yaw } = await ctx.nextState();
-        for (let i = 0; i < LOOKS_AROUND; i++) {
-            await ctx.body.aimAlong(yaw + i * 360 / LOOKS_AROUND, 15);
+        const { memory } = ctx.body;
+        let state = await ctx.nextState();
+        this.recallNear(state);
+        if (this.best(state)) return this.best(state);
+        await this.lookUpTrunk();
+        state = await ctx.nextState();
+        if (this.best(state)) return this.best(state);
+        for (const name of memory.names.filter(this.wanted)) this.remember(memory.nearest(name, state, RANGE));
+        const found = this.best(state) ?? await this.view();
+        if (found) return found;
+        const pitch = Math.max(0, Math.min(25, state.pitch));
+        for (let i = 1; i < LOOKS_AROUND; i++) {
+            await ctx.body.aimAlong(state.yaw + i * 360 / LOOKS_AROUND, pitch);
             await settle(ctx);
-            const { blocks } = await ctx.body.view(RANGE);
-            ctx.check();
-            for (const [name, { nearest }] of Object.entries(blocks)) for (const at of nearest) this.add(at, name);
-            const found = this.next(await ctx.nextState());
-            if (found) return found;
+            const seen = await this.view();
+            if (seen) return seen;
         }
         return null;
     }
 
-    async find() {
-        const state = await this.ctx.nextState();
-        const found = this.next(state);
-        if (found && !(inOwnColumn(state, found) && found[1] < state.y)) return found;
-        if (this.last) {
-            await this.lookNearLast();
-            const near = this.next(await this.ctx.nextState());
-            if (near) return near;
-        }
-        return this.recall(state) ?? this.search();
-    }
-
     /** Goes to a block and breaks it. Throws CannotDig. */
-    async take(at) {
+    async take({ at, name }) {
         const { ctx } = this;
-        let name = this.names.get(key(at));
-        let state = await ctx.nextState();
-        const up = Math.abs(at[1] + 0.5 - state.eye);
-        if (up > REACH + 0.4) throw new CannotDig(at[1] > state.y ? 'it is too high up' : 'it is too far down');
-        const near = Math.min(2.5, Math.max(0.6, Math.sqrt(Math.max(0, REACH ** 2 - up ** 2)) - 0.4));
+        const state = await ctx.nextState();
         const point = middleOf(at);
+        const up = Math.abs(point.y - state.eye);
+        const far = distance(point, { ...state, y: state.eye }) > REACH;
+        const near = Math.min(2.5, Math.max(0.6, Math.sqrt(Math.max(0, REACH ** 2 - up ** 2)) - 0.4));
         let problem = null;
-        if (distance(point, { ...state, y: state.eye }) > REACH) {
+        if (far) {
+            if (up > REACH + 0.4 && flatDistance(point, state) < 4) throw new CannotDig(at[1] > state.y ? 'it is too high up' : 'it is too far down');
             problem = await travelTo(ctx, { name, point, block: at }, Math.hypot(near, at[1] - state.y));
             await ctx.body.hold([]);
-        } else if (inOwnColumn(state, at) && at[1] < state.y) {
-            throw new CannotDig('you stand on it');
         }
-        state = await aim(ctx, point);
+        const there = await ctx.nextState();
+        if (distance(point, { ...there, y: there.eye }) > REACH + 0.4) throw new CannotDig(problem ? `you could not get to it: ${problem}` : 'you cannot get within reach of it');
         const now = await blockAt(ctx, at);
-        if (now && !this.wanted(now.name)) {
-            this.forget(at);
-            return false;
-        }
-        name = now?.name ?? name;
-        if (problem && distance(point, { ...state, y: state.eye }) > REACH + 0.4) throw new CannotDig(`you could not get to it: ${problem}`);
-        await dig(ctx, at, name);
+        if (now && !this.wanted(now.name)) return this.forget(at); // it is gone, or something else by now
+        await dig(ctx, at, now?.name ?? name);
         this.forget(at);
-        this.last = at;
-        this.last_name = name;
+        this.last = { at, name: now?.name ?? name };
+        this.open.push({ ...this.last, when: Date.now() });
         this.broken++;
-        return true;
     }
 
-    /** Picks up what a broken block dropped, and counts what arrived. */
-    async pickUp(at, before) {
-        const { ctx } = this;
-        const drops = new Set();
-        const gained = async () => {
-            const gains = Object.entries(await itemCounts(ctx)).map(([name, count]) => [name, count - (before[name] ?? 0)]).filter(([, more]) => more > 0);
-            const own = gains.filter(([name]) => name === this.last_name);
-            const known = gains.filter(([name]) => drops.has(name));
-            // other things can lie about and be picked up on the way
-            return own.length ? own : known.length ? known : drops.size ? [] : gains;
-        };
-        const waitForGain = async (states) => {
-            for (let i = 0; i < states; i++) {
-                await ctx.nextState();
-                if (i % 3 === 2 && (await gained()).length) return true;
-            }
-            return false;
-        };
-        const lying = async () => {
-            const state = await ctx.nextState();
-            const middle = middleOf(at);
-            await aim(ctx, { x: at[0] + 0.5, y: Math.min(at[1] + 0.2, state.y), z: at[2] + 0.5 });
-            const { entities } = await ctx.body.view(12);
-            ctx.check();
-            const items = entities.filter(e => e.type === 'item' && flatDistance(e, middle) < 3.5 && e.y < at[1] + 1.5);
-            items.forEach(({ item }) => drops.add(item));
-            return items.sort((a, b) => flatDistance(a, middle) - flatDistance(b, middle));
-        };
-        let done = await waitForGain(14); // a drop cannot be picked up for half a second
-        let problem = null;
-        // one reaches a little over a block to the side, but not down into a hole
-        for (const near of [1.25, 0.8, 0.3]) {
-            if (done) break;
-            const [item] = await lying();
-            const from = await ctx.nextState();
-            if (item) {
-                // on the edge of a hole one stands right over a drop and does not reach it: step into the hole
-                const below = from.y - item.y > 0.45;
-                const point = below ? { x: Math.floor(item.x) + 0.5, y: Math.floor(item.y + 0.01), z: Math.floor(item.z) + 0.5 } : { x: item.x, y: from.y, z: item.z };
-                problem = await travelTo(ctx, { name: item.item, point }, below ? 0.5 : near);
-            } else {
-                // it fell into a hole, or there was none
-                if (flatDistance(middleOf(at), from) < 1.3) break;
-                problem = await travelTo(ctx, { name: 'where it was', point: { ...middleOf(at), y: Math.min(at[1], from.y) } }, 1.2);
-            }
-            await ctx.body.hold([]);
-            done = await waitForGain(9);
-            if (problem && flatDistance(from, await ctx.nextState()) < 0.2) break; // the same again would fail again
+    /** The drops seen near the blocks broken lately, the nearest first. One that was gone to is not in it. */
+    lying(state) {
+        const { memory } = this.ctx.body;
+        const began = Math.min(...this.open.map(({ when }) => when));
+        const items = memory.entities.filter(e => e.type === 'item' && e.item && e.seen_at > began &&
+            this.open.some(({ at }) => flatDistance(e, middleOf(at)) < 3.5 && e.y < at[1] + 1.5));
+        items.forEach(({ item }) => this.drops.add(item));
+        return items.filter(({ id }) => !this.tried.has(id)).sort((a, b) => flatDistance(a, state) - flatDistance(b, state));
+    }
+
+    /** Waits until more has arrived than before. */
+    async more(than, states) {
+        for (let i = 0; i < states; i++) {
+            await this.ctx.nextState();
+            if (i % 3 === 2 && await this.count() > than) return true;
         }
-        const gains = await gained();
-        for (const [name, count] of gains) this.got[name] = (this.got[name] ?? 0) + count;
-        if (!gains.length) this.missed.push({ at, problem, seen: drops.size > 0 });
-        return gains.length > 0;
+        return false;
+    }
+
+    /** Picks up what the blocks broken lately dropped. */
+    async gather() {
+        const { ctx } = this;
+        const had = await this.count();
+        const wanted = had + this.open.length;
+        let problem = null;
+        const guessed = new Set();
+        // a drop cannot be picked up for half a second, and those that are near come by themselves
+        const wait = 600 - (Date.now() - this.open.at(-1).when);
+        if (wait > 0) await this.more(wanted - 1, Math.ceil(wait / 50));
+        for (let i = 0; i < 2 * this.open.length + 2 && await this.count() < wanted; i++) {
+            const state = await ctx.nextState();
+            const before = this.arrived;
+            const [item] = this.lying(state);
+            if (item) {
+                this.tried.add(item.id);
+                // on the edge of a hole one stands right over a drop and does not reach it: step into the hole
+                const below = state.y - item.y > 0.45;
+                const point = below ? { x: Math.floor(item.x) + 0.5, y: Math.floor(item.y + 0.01), z: Math.floor(item.z) + 0.5 } : { x: item.x, y: state.y, z: item.z };
+                problem = await travelTo(ctx, { name: item.item, point }, below ? 0.5 : 0.9) ?? problem;
+                await ctx.body.hold([]);
+                await this.more(before, 9);
+                continue;
+            }
+            // none is in view. It may lie where the block was, out of sight
+            const spot = this.open.find(({ at }) => !guessed.has(key(at)));
+            if (!spot || (this.arrived === had && this.broken > this.open.length && !this.drops.size)) break; // they give nothing
+            guessed.add(key(spot.at));
+            const place = { ...middleOf(spot.at), y: Math.min(spot.at[1], state.y) };
+            if (flatDistance(place, state) > 1.3) {
+                problem = await travelTo(ctx, { name: 'where it was', point: place }, 1.2) ?? problem;
+                await ctx.body.hold([]);
+            } else if (this.arrived === before && !this.lying(state).length) {
+                await aim(ctx, place);
+            }
+            await this.more(before, 6);
+        }
+        const came = await this.count() - had;
+        if (came < this.open.length) this.lost.push(...this.open.map(spot => ({ ...spot, problem })));
+        const spots = this.open;
+        this.open = [];
+        return { came, spots };
     }
 
     /** Tries again for the drops that were out of reach: a block that was in the way may be gone. */
-    async pickUpMissed() {
-        const missed = this.missed.splice(0);
-        for (const { at } of missed.slice(-6)) await this.pickUp(at, await itemCounts(this.ctx));
+    async gatherLost() {
+        this.open = this.lost.splice(0).slice(-6);
+        this.tried.clear();
+        await this.gather();
     }
 
     summary(num, type) {
-        const got = Object.entries(this.got).map(([name, count]) => `${count} ${name}`).join(', ');
-        const lying = this.missed.filter(({ seen }) => seen);
-        const why = lying.find(({ problem }) => problem)?.problem;
+        const got = Object.entries(this.gains).map(([name, count]) => `${count} ${name}`).join(', ');
+        const why = this.lost.find(({ problem }) => problem)?.problem;
         return `${got ? `${got} arrived in your inventory` : 'Nothing arrived in your inventory'} (asked for ${num} ${type}, broke ${this.broken} blocks).` +
-            (lying.length && this.arrived < num ? ` Drops lie where you could not pick them up${why ? ` (${why})` : ', or your inventory is full'}.` : '');
+            (this.lost.length && this.drops.size && this.arrived < num ? ` Drops lie where you could not pick them up${why ? ` (${why})` : ', or your inventory is full'}.` : '');
     }
 
     reasons() {
@@ -356,49 +410,45 @@ export async function collectBlocks(ctx, { type, num = 1 }) {
     const { gamemode } = await ctx.nextState();
     if (gamemode !== 'survival') return ctx.fail(`You are in ${gamemode} mode, where broken blocks give nothing to collect.`);
     const run = new Collecting(ctx, type);
+    await run.start();
     let without = 0; // broken since something last arrived
     let returned = 0;
     let tried_again = false;
     let why = null;
-    while (run.arrived < num) {
-        const at = await run.find();
-        if (!at && run.missed.length && !tried_again) {
-            tried_again = true;
-            await run.pickUpMissed();
+    while (!why && (run.arrived < num || run.open.length)) {
+        // first all that is at hand, then their drops together, as one would
+        const enough = run.arrived + run.open.length >= num || run.open.length >= AT_ONCE;
+        let next = enough ? null : await run.atHand();
+        if (!next && run.open.length) {
+            const { came, spots } = await run.gather();
+            without = came ? 0 : without + spots.length;
+            for (const { at, name } of came ? [] : spots) {
+                if (!FALLS.test(name) && (await blockAt(ctx, at))?.name === name) returned++;
+            }
+            if (returned >= 2) why = 'The blocks come back after you break them. This place may be protected.';
+            else if (without >= NOTHING_CAME) why = `You stopped, because the last ${without} blocks gave you nothing.`;
             continue;
         }
-        if (!at) {
+        next ??= await run.find();
+        if (!next && run.lost.length && !tried_again) {
+            tried_again = true;
+            await run.gatherLost();
+            continue;
+        }
+        if (!next) {
             why = `You looked around and see no ${run.broken || run.skipped.size ? 'more ' : ''}${type} that you can get.`;
             break;
         }
-        const before = await itemCounts(ctx);
         try {
-            if (!await run.take(at)) continue;
+            await run.take(next);
         } catch (error) {
             if (!(error instanceof CannotDig)) throw error;
-            run.skipped.set(key(at), error.message);
-            if (run.skipped.size >= MAX_SKIPPED) {
-                why = 'You gave up after trying many.';
-                break;
-            }
-            continue;
-        }
-        const came = await run.pickUp(at, before);
-        without = came ? 0 : without + 1;
-        if (!came) {
-            const now = await blockAt(ctx, at);
-            if (now?.name === run.last_name && !FALLS.test(now.name) && ++returned >= 2) {
-                why = 'The blocks come back after you break them. This place may be protected.';
-                break;
-            }
-        }
-        if (without >= NOTHING_CAME) {
-            why = `You stopped, because the last ${without} blocks gave you nothing.`;
-            break;
+            run.skipped.set(key(next.at), error.message);
+            if (run.skipped.size >= MAX_SKIPPED) why = 'You gave up after trying many.';
         }
     }
+    await run.count();
     const text = [why, run.summary(num, type), why && run.reasons()].filter(part => part).join(' ');
     if (why) ctx.fail(text);
     else ctx.log(text);
 }
-

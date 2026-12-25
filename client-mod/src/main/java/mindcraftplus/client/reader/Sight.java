@@ -85,6 +85,10 @@ public final class Sight {
         return Double.MAX_VALUE;
     }
 
+    Vec3 forward() {
+        return forward;
+    }
+
     boolean inView(Vec3 point) {
         Vec3 to = point.subtract(eye);
         double depth = to.dot(forward);

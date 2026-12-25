@@ -40,7 +40,7 @@ export async function openPage() {
 /** Asks the bot something from the web page. */
 export const ask = (message) => agent.page.emit('send-message', AGENT, { from: 'ADMIN', message });
 
-/** Restarts the agent's process, as the web page can, and leaves mindcraft running. */
+/** Starts the agent's process again, as the web page can. */
 export async function restartAgent() {
     const before = connections();
     agent.page.emit('restart-agent', AGENT);

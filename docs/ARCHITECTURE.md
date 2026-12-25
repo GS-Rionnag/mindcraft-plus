@@ -215,6 +215,7 @@ OutsideAgents ─────┘                  src/body/skills/              
   straight line leads to (`skills/ground.js`), and does jumps over gaps, swimming, ladders and doors one at a time. It plans
   again when a block on the way is not what it was, when it is off the way or stuck, and when a way that ended at the edge of
   what was seen can go on.
+- A long plan is spread over several states with `Planning`, while it walks on along the old one.
 - Travel does not wait for the answers to `hold` and `aim`: that would cost ticks. A refusal ends it at the next state.
 - `path/plan.js` plans a way over the blocks that were seen, with `planPath`, or `Planning` to spread a long one over several
   states. It knows no body: it gets the blocks through `get(x, y, z)` and gives moves, or the point to look at when the way

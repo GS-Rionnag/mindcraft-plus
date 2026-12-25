@@ -18,7 +18,10 @@ export class MiningBody extends FakeBody {
             if (name === null) return null;
             return PASSABLE.has(name) ? { x, y, z, name } : { x, y, z, name, bottom: 0, top: 1, ...(['lava', 'water'].includes(name) && { liquid: true, top: undefined }) };
         };
-        this.memory.world = this.world;
+        // it has seen all there is, just now
+        const now = (block) => block && { ...block, seen_at: Date.now() };
+        this.memory.get = (x, y, z) => now(this.world(x, y, z) ?? undefined);
+        Object.defineProperty(this.memory, 'entities', { get: () => this.drops.map(now) });
         Object.assign(this, { items, unbreakable, protect, selected: 0, drops: [], broken: [], hits: [], progress: 0 });
         this.state.gamemode = 'survival';
     }
@@ -85,6 +88,14 @@ export class MiningBody extends FakeBody {
             this.drops.splice(this.drops.indexOf(drop), 1);
             this.give(drop.item);
         }
+        // it stands on whatever is under its middle, also in a hole it dug
+        const [x, z] = [Math.floor(state.x), Math.floor(state.z)];
+        const solid = (y) => this.world(x, y, z)?.top !== undefined;
+        let y = Math.floor(state.y);
+        if (solid(y)) y++;
+        else while (y > 50 && !solid(y - 1)) y--;
+        state.eye += y - state.y;
+        state.y = y;
         super.tick();
     }
 

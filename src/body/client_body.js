@@ -108,7 +108,7 @@ export class ClientBody extends EventEmitter {
     }
 
     /**
-     * Where to aim to have the crosshair on a block: {x, y, z, side}, or {behind, name} with the block in the way, such as
+     * Where to aim to have the crosshair on a block: {x, y, z, side, room}, or {behind, name} with the block in the way, such as
      * tall grass. Neither when no part of it is in view and within reach.
      * @param {string} [side] - the side it has to be: up, down, north, south, east or west.
      */
@@ -183,9 +183,12 @@ export class ClientBody extends EventEmitter {
         return this.link.ask('close_screen');
     }
 
-    /** Turns to a point and stays on it. state.aimed tells when it is there. */
-    aimAt({ x, y, z }) {
-        return this.link.ask('aim', { x, y, z });
+    /**
+     * Turns to a point and stays on it. state.aimed tells when it is there, and the mouse is still then.
+     * @param {{x, y, z, room}} point - room is how far from it, in blocks, is good enough, 0.1 if not given. partOf gives it.
+     */
+    aimAt({ x, y, z, room }) {
+        return this.link.ask('aim', { x, y, z, room });
     }
 
     /** Turns to a direction, in degrees as the game shows them. */
