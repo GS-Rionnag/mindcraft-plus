@@ -182,6 +182,32 @@ for (const [name, [build, type, longest, ground]] of Object.entries(HARD)) {
     });
 }
 
+const wall = sim => sim.fill(-12, 64, 4, 12, 70, 12, 'stone');
+const rock = sim => sim.fill(-12, 60, -12, 12, 72, 12, 'stone');
+const ONE_ORE = {
+    'a wall, at the feet': sim => { wall(sim); sim.set(1, 64, 4, 'iron_ore'); },
+    'a wall, at the head': sim => { wall(sim); sim.set(1, 65, 4, 'iron_ore'); },
+    'a wall, over the head': sim => { wall(sim); sim.set(1, 66, 4, 'iron_ore'); },
+    'a cave': sim => { rock(sim); sim.fill(-4, 64, -4, 4, 67, 4, 'air'); sim.set(1, 65, 5, 'iron_ore'); },
+    'the end of a tunnel': sim => { rock(sim); sim.fill(0, 64, 0, 0, 65, 4, 'air'); sim.set(0, 65, 5, 'iron_ore'); },
+    'the side of a tunnel': sim => { rock(sim); sim.fill(0, 64, 0, 0, 65, 7, 'air'); sim.set(1, 65, 4, 'iron_ore'); },
+};
+for (const [name, build] of Object.entries(ONE_ORE)) {
+    test(`one ore in ${name} is dug and picked up`, async () => {
+        const results = await Promise.all([1, 2, 3, 4, 5, 6].map(n => collectIn(build, 'iron_ore', 1, n * 7919 + 17, 'anywhere')));
+        const wrong = results.filter(({ status, states, body }) => status !== 'done' || states > 200 || body.turned > 500);
+        assert.deepEqual(wrong.map(({ message, states, body }) => `${states} states, turned ${body.turned.toFixed(0)}: ${message.slice(0, 90)}`), []);
+    });
+}
+
+test('three ores apart from each other in a wall are all picked up', async () => {
+    const build = sim => { wall(sim); sim.set(-4, 65, 4, 'iron_ore'); sim.set(1, 64, 4, 'iron_ore'); sim.set(6, 66, 4, 'iron_ore'); };
+    for (const { status, message, far } of await Promise.all([1, 2, 3, 4, 5, 6].map(n => collectIn(build, 'iron_ore', 3, n * 7919 + 17, 'anywhere')))) {
+        assert.equal(status, 'done', message);
+        assert.ok(far < 12, `went ${far.toFixed(0)} blocks away`);
+    }
+});
+
 test('a log on a ledge two blocks up is picked up from under it', async () => {
     const build = sim => { sim.fill(-1, 64, 4, 1, 65, 4, 'stone'); sim.set(0, 66, 4, 'oak_log'); };
     for (const { status, message, states } of await Promise.all([1, 3].map(n => collectIn(build, 'wood', 1, n * 7919 + 17, 'anywhere')))) {
@@ -337,6 +363,16 @@ test('berries are eaten and not planted', async () => {
         const { message } = await runner.run('consume', { item_name: 'sweet_berries' });
         assert.match(message, /from 10 to 15/);
         assert.ok(!Object.values(body.changes).includes('sweet_berries'));
+    });
+});
+
+test('berries are not planted through short grass either', async () => {
+    const berries = { slot: 0, name: 'sweet_berries', count: 3, food: true, block: true, nutrition: 2 };
+    await withBody({ items: [berries] }, async (body, runner) => {
+        body.blocker = { block: [0, 64, 2], name: 'short_grass' };
+        body.state.food = 10;
+        assert.equal((await runner.run('consume', { item_name: 'food' })).status, 'failed');
+        assert.equal(count(body, 'sweet_berries'), 3);
     });
 });
 

@@ -1,4 +1,4 @@
-import { distance, flatDistance, settle } from './look.js';
+import { distance, flatDistance, settle, yawTo } from './look.js';
 import { travelTo } from './walk.js';
 import { HOTBAR, aim, itemCounts, middleOf, sameBlock, selectSlot, wholeOf } from './hands.js';
 import { isLeaves, isLog, meant } from './names.js';
@@ -11,7 +11,8 @@ const LONGEST = 1200; // ticks. What takes longer is not worth standing there fo
 const NOTHING_CAME = 8; // blocks broken in a row with nothing to show for it
 const MAX_SKIPPED = 12;
 const SEARCH = 12; // blocks walked to find a way to one block or drop. There are others, and a longer search looks lost
-const BESIDE = 2.5; // blocks
+const NEAR_MISSED = 2.5; // blocks
+const BESIDE = 1.05; // from the middle of a block to that of the one in front of it, and a little
 const WAY_CLEARED = 12; // leaves taken out of one way
 const MAX_CLEARED = 5; // things taken away to get at one block, one behind the other
 const AT_ONCE = 6; // blocks dug before their drops are fetched
@@ -439,6 +440,29 @@ class Collecting {
         return { height: item.y, unseen: false };
     }
 
+    /**
+     * Whether a drop at a height is picked up from in front of its block, with the feet lower or level: on a ledge, or in a
+     * hole one block high, as an ore leaves in a wall. Nobody can stand there. A roof that was never seen counts as one.
+     */
+    fromBeside(x, height, z, state) {
+        const up = height - state.y;
+        if (up <= -0.45 || up > 2.2) return false;
+        const roof = this.ctx.body.memory.get(x, Math.floor(height + 0.01) + 1, z);
+        return up > 1.05 || !roof || roof.top !== undefined && !isLeaves(roof.name);
+    }
+
+    /** Steps right up to the block that a drop lies in or on, for one at the far side of it. That block stops the body. */
+    async stepUp(place, than) {
+        const { ctx } = this;
+        const state = await ctx.nextState();
+        if (flatDistance(place, state) > 1.6) return;
+        await ctx.body.aimAlong(yawTo(state, place), Math.max(0, Math.min(35, state.pitch)));
+        await settle(ctx);
+        await ctx.body.hold(['forward']);
+        await this.more(than, 6);
+        await ctx.body.hold([]);
+    }
+
     /** Steps up to a hole and looks in. A drop shows over the rim before the floor does, and nobody steps into the unknown. */
     async lookInto(x, y, z) {
         const { ctx } = this;
@@ -468,7 +492,7 @@ class Collecting {
         let problem = null;
         const guessed = new Set();
         const missed = []; // places it could not get to. What lies beside them is out of reach too
-        const near = (point) => missed.some(place => distance(place, point) < BESIDE);
+        const near = (point) => missed.some(place => distance(place, point) < NEAR_MISSED);
         // a drop cannot be picked up for half a second, and those that are near come by themselves
         const { y } = await ctx.nextState();
         const ready = Math.max(...this.open.map(({ at, when }) => when + Math.max(600, fallMs(at[1] - y) + 300)));
@@ -488,34 +512,40 @@ class Collecting {
                     ({ height } = this.landing(item));
                 }
                 const below = state.y - height > 0.45;
-                // else at its own height: from in a hole a drop on the grass is above the feet, and at their height is only earth.
-                // One on a ledge is picked up from under it
-                const ledge = height - state.y > 1.05 && height - state.y <= 2.2;
-                const point = below ? { x: x + 0.5, y: Math.floor(height + 0.01), z: z + 0.5 } : { x: item.x, y: ledge ? state.y : height, z: item.z };
+                const beside = this.fromBeside(x, height, z, state);
+                // else at its own height: from in a hole a drop on the grass is above the feet, and at their height is only earth
+                const point = below ? { x: x + 0.5, y: Math.floor(height + 0.01), z: z + 0.5 } :
+                    beside ? { x: x + 0.5, y: state.y, z: z + 0.5 } : { x: item.x, y: height, z: item.z };
                 await this.clearWay(point);
-                const failed = await travelTo(ctx, { name: item.item, point }, below ? 0.5 : 0.9, SEARCH);
+                const failed = await travelTo(ctx, { name: item.item, point }, below ? 0.5 : beside ? BESIDE : 0.9, SEARCH);
                 if (failed) missed.push(point);
                 problem = failed ?? problem;
                 await ctx.body.hold([]);
-                await this.more(before, 9);
+                if (!await this.more(before, 9) && beside && !failed) await this.stepUp(point, before);
                 continue;
             }
             // none is in view. It may lie where the block was, out of sight
-            const place_of = ([x, y, z]) => ({ ...middleOf([x, y, z]), y: this.landing({ x, y, z }).height });
+            const place_of = ([x, y, z]) => {
+                const { height } = this.landing({ x, y, z });
+                const beside = this.fromBeside(x, height, z, state);
+                return { ...middleOf([x, y, z]), y: beside ? state.y : height, radius: beside ? BESIDE : 1.2 };
+            };
             const spot = this.open.find(({ at }) => !guessed.has(key(at)) && !near(place_of(at)));
-            if (!spot || (this.arrived === had && this.broken > this.open.length && !this.drops.size)) break; // they give nothing
+            if (!spot || (!this.arrived && this.broken > this.open.length && !this.drops.size)) break; // they give nothing
             guessed.add(key(spot.at));
-            const place = place_of(spot.at);
+            const { radius, ...place } = place_of(spot.at);
+            let there = true;
             if (flatDistance(place, state) > 1.3) {
                 await this.clearWay(place);
-                const failed = await travelTo(ctx, { name: 'where it was', point: place }, 1.2, SEARCH);
+                const failed = await travelTo(ctx, { name: 'where it was', point: place }, radius, SEARCH);
                 if (failed) missed.push(place);
+                there = !failed;
                 problem = failed ?? problem;
                 await ctx.body.hold([]);
-            } else if (this.arrived === before && !this.lying(state).length) {
+            } else if (radius !== BESIDE && this.arrived === before && !this.lying(state).length) {
                 await aim(ctx, place);
             }
-            await this.more(before, 6);
+            if (!await this.more(before, 6) && radius === BESIDE && there) await this.stepUp(place, before);
         }
         const came = await this.count() - had;
         if (came < this.open.length) this.lost.push(...this.open.map(spot => ({ ...spot, problem })));

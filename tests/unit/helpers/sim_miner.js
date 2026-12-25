@@ -156,12 +156,11 @@ export class SimMiner extends SimBody {
 
     /** What it remembers stands for what it sees: the mod sends both from the same look. */
     view() {
-        const { x, y, z } = this.state;
         const blocks = {};
         for (const [key] of this.world.blocks) {
             const at = key.split(',').map(Number);
             const { name } = this.memory.get(...at) ?? {};
-            if (name && name !== 'air' && this.world.kind(...at).seen.name === name && this._shows(at.map((v, i) => v + 0.5 + Math.sign([x, y + 1.62, z][i] - v - 0.5) * 0.51))) (blocks[name] ??= { count: 0, nearest: [] }).nearest.push(at);
+            if (name && name !== 'air' && this.world.kind(...at).seen.name === name && this._visible(at)) (blocks[name] ??= { count: 0, nearest: [] }).nearest.push(at);
         }
         return Promise.resolve({ blocks, entities: [] });
     }
