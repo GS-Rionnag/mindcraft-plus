@@ -4,12 +4,15 @@
 import { AIR, NOT_FOR_FEET, TOPS, UNKNOWN } from './physics.js';
 
 const UP = 1.05, DOWN = 3.05; // blocks one can jump up, and drop without being hurt
+const DEEPEST = 12; // a drop that hurts is a way too, if there is no other
+const BEYOND = 25; // blocks of way beyond the body that are worked out too
 const HALF = 0.3;
 const AROUND = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2]];
 
 export const GROUND = {
     doubt: 1.15, // what a block of way through the unknown costs against one that is known
     climb: 0.6, // blocks of way that a step up costs on top
+    hurt: 12, // and for each half heart that a drop costs: the way one goes in the time that the planner gives for it
     drop: 4, // and a step down that one cannot jump up again, since the way on may turn out to be none
 };
 
@@ -50,6 +53,7 @@ export class GroundWay {
         this.useless = new Set(); // blocks that looking did not show
         this.columns = new Array(blocks.width * blocks.length);
         this.stale = new Set(this.columns.keys());
+        this.job = null; // the working out that is not done yet
         this.plan();
     }
 
@@ -95,64 +99,96 @@ export class GroundWay {
         return best;
     }
 
-    /** Works out the way from everywhere, after more became known. */
-    plan() {
-        const { columns, blocks: { width } } = this;
-        for (const i of this.stale) columns[i] = this._column(i % width, Math.floor(i / width));
-        this.stale.clear();
-        this._spread();
+    /**
+     * Works out the way anew after more became known, a part of it at each call, so that no tick takes long. Until it is
+     * done the way from before holds.
+     * @param {Object} [from] - where the body is. Far beyond it nothing has to be worked out
+     * @param {number} [most] - floors to go over at this call
+     */
+    plan(from = null, most = Infinity) {
+        if (!this.job) {
+            if (!this.stale.size) return;
+            const { columns, blocks: { width } } = this;
+            for (const i of this.stale) {
+                const before = columns[i], column = columns[i] = this._column(i % width, Math.floor(i / width));
+                for (const floor of column.floors) {
+                    const old = before?.floors.find(({ y }) => y === floor.y);
+                    if (old) Object.assign(floor, { left: old.left, to: old.to, climbs: old.climbs });
+                }
+            }
+            this.stale.clear();
+            this.job = this._begin();
+        }
+        if (this._goOn(this.job, from, most)) this.job = null;
     }
 
     /** Where it is caught, with nothing left to look at, it asks again what it had given up. */
     askAgain() {
         if (!this.useless.size) return;
         this.useless.clear();
-        this._spread();
+        this.stale.add(0);
     }
 
-    _spread() {
-        const { goal, settings, columns, blocks: { width } } = this;
-        const heap = new Heap(), done = new Set();
+    /** From the goal, and from every place where one would have to go and look. `next` is what comes out of it. */
+    _begin() {
+        const { goal, settings, columns, blocks: { width } } = this, heap = new Heap();
         for (let i = 0; i < columns.length; i++) {
             const x = i % width, z = Math.floor(i / width);
             for (const floor of columns[i].floors) {
-                floor.left = Infinity;
-                floor.to = null;
+                const next = floor.next = { left: Infinity, to: null, climbs: 0, done: false };
                 const far = Math.hypot(goal.x - floor.x, goal.z - floor.z);
-                if (far < 0.8 && Math.abs(floor.y - goal.y) < 1.1) Object.assign(floor, { left: far, to: this.end });
+                if (far < 0.8 && Math.abs(floor.y - goal.y) < 1.1) Object.assign(next, { left: far, to: this.end });
                 else {
                     const edge = this._edge(x, z, floor);
                     if (!edge) continue;
                     const to = { x: edge.x + 0.5, y: edge.y + 0.5, z: edge.z + 0.5, to: null, unknown: true };
                     to.left = Math.hypot(goal.x - to.x, goal.z - to.z) * settings.doubt + 1;
-                    Object.assign(floor, { left: to.left + 1, to });
+                    Object.assign(next, { left: to.left + 1, to });
                 }
-                heap.push(floor.left, floor);
+                heap.push(next.left, floor);
             }
         }
-        while (heap.items.length) {
-            const [cost, here] = heap.pop();
-            if (done.has(here) || cost > here.left) continue;
-            done.add(here);
-            const x = Math.floor(here.x), z = Math.floor(here.z);
-            for (const [dx, dz, far] of AROUND) {
-                const column = this._at(x + dx, z + dz);
-                if (!column) continue;
-                for (const floor of column.floors) {
-                    const up = here.y - floor.y;
-                    if (up > UP || up < -DOWN || up > 0.6 && !floor.room || done.has(floor)) continue;
-                    if (dx && dz && !(this._passes(x + dx, z, floor.y, here.y) && this._passes(x, z + dz, floor.y, here.y))) continue;
-                    // straight on to where this one goes, if one can walk there in a line
-                    const beyond = here.to, climb = Math.max(0, up) * settings.climb + (up < -UP ? settings.drop : 0);
-                    let left = here.left + far + climb, to = here;
-                    if (beyond && !beyond.unknown) {
-                        const straight = beyond.left + Math.hypot(beyond.x - floor.x, beyond.z - floor.z) + (here.climbs ?? 0) + climb;
-                        if (straight < left + 0.3 && this.line(floor, beyond)) [left, to] = [Math.min(left, straight), beyond];
-                    }
-                    if (left < floor.left) {
-                        Object.assign(floor, { left, to, climbs: to === here ? climb : (here.climbs ?? 0) + climb });
-                        heap.push(left, floor);
-                    }
+        return heap;
+    }
+
+    /** @returns {boolean} whether it is done, and holds from now on */
+    _goOn(heap, from, most) {
+        const { settings, columns } = this, own = from && this.floorUnder(from);
+        for (let n = 0; heap.items.length; n++) {
+            if (n >= most) return false;
+            const [cost, floor_here] = heap.pop(), here = floor_here.next;
+            if (own?.next?.done && cost > own.next.left + BEYOND) break;
+            if (here.done || cost > here.left) continue;
+            here.done = true;
+            this._around(heap, floor_here, here, settings);
+        }
+        for (const { floors } of columns) for (const floor of floors) {
+            const { left, to, climbs } = floor.next;
+            Object.assign(floor, { left, to, climbs });
+        }
+        return true;
+    }
+
+    _around(heap, floor_here, here, settings) {
+        const { x: at_x, y: at_y, z: at_z } = floor_here;
+        const x = Math.floor(at_x), z = Math.floor(at_z);
+        for (const [dx, dz, far] of AROUND) {
+            const column = this._at(x + dx, z + dz);
+            if (!column) continue;
+            for (const floor of column.floors) {
+                const up = at_y - floor.y, { next } = floor;
+                if (up > UP || up < -DEEPEST || up > 0.6 && !floor.room || next.done) continue;
+                if (dx && dz && !(this._passes(x + dx, z, floor.y, at_y) && this._passes(x, z + dz, floor.y, at_y))) continue;
+                // straight on to where this one goes, if one can walk there in a line
+                const beyond = here.to, climb = Math.max(0, up) * settings.climb + (up < -UP ? settings.drop : 0) + Math.max(0, -up - DOWN) * settings.hurt;
+                let left = here.left + far + climb, to = null;
+                if (beyond && !beyond.unknown) {
+                    const straight = (beyond.next ?? beyond).left + Math.hypot(beyond.x - floor.x, beyond.z - floor.z) + here.climbs + climb;
+                    if (straight < left + 0.3 && this.line(floor, beyond)) [left, to] = [Math.min(left, straight), beyond];
+                }
+                if (left < next.left) {
+                    Object.assign(next, { left, to: to ?? floor_here, climbs: to ? here.climbs + climb : climb });
+                    heap.push(left, floor);
                 }
             }
         }
@@ -208,7 +244,7 @@ export class GroundWay {
         const steps = Math.ceil(Math.min(far, longest) / 0.4);
         const sx = far ? -dz / far * HALF : 0, sz = far ? dx / far * HALF : 0;
         // a drop is a step of its own, not something on the way to a far place
-        const down = far < 1.6 ? DOWN : UP;
+        const down = far < 1.6 ? DEEPEST : UP;
         let { y } = from, last_x = Math.floor(from.x), last_z = Math.floor(from.z);
         for (let i = 1; i <= steps; i++) {
             const s = i * 0.4 / far, x = from.x + dx * Math.min(1, s), z = from.z + dz * Math.min(1, s);

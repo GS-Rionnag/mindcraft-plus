@@ -28,6 +28,7 @@ export const SIGHT = {
     ...GROUND,
     pitch: 12, // degrees it looks down
     again: 5, // ticks after which it works out the way again, if it saw something new
+    most: 500, // places that it goes over in one tick to work out the way
     stare: 20, // ticks near something it wants to see, after which it gives that up
     unseen: 12, // ticks that a plan costs which ends at something it has not seen
 };
@@ -100,7 +101,7 @@ export class GroundPlanner extends Planner {
 
     act(t, state) {
         this._feel(this.seen[t - this.delay] ?? this.course.start);
-        if (this.way.stale.size && t % this.settings.again === 0) this.way.plan();
+        if (this.way.job || t % this.settings.again === 0) this.way.plan(state, this.settings.most);
         if (t % 40 === 0 && !this.way.floorUnder(state)) this.way.askAgain();
         const out = super.act(t, state);
         // the eyes go to what it wants to know next, and rest on the ground ahead when there is no such thing near
@@ -148,12 +149,28 @@ export class GroundPlanner extends Planner {
         return false;
     }
 
-    /** How far down one may fall where nobody saw the ground: to the first block that is known. */
-    _bottom({ x, y, z }) {
-        const { blocks } = this;
-        let at = Math.ceil(y) - 1;
-        while (at > 0 && [AIR, UNKNOWN].includes(blocks.get(Math.floor(x), at, Math.floor(z)))) at--;
-        return at + 1;
+    /** Half hearts that it may cost to come down from here with no key pressed, if what nobody saw is empty. */
+    _fall({ x, y, z, vx, vy, vz, fallen }) {
+        const { blocks } = this, top = y + fallen;
+        for (let t = 0; t < 60 && y > 0; t++) {
+            const lowest = y + vy;
+            x += vx;
+            z += vz;
+            let floor = 0;
+            for (const dx of [-0.3, 0.3]) for (const dz of [-0.3, 0.3]) {
+                const cx = Math.floor(x + dx), cz = Math.floor(z + dz);
+                for (let at = Math.ceil(y - 0.01) - 1; vy < 0 && at >= Math.floor(lowest); at--) {
+                    const kind = blocks.get(cx, at, cz);
+                    if (kind !== AIR && kind !== UNKNOWN) floor = Math.max(floor, at + 1);
+                }
+            }
+            if (floor) return Math.max(0, top - floor - 3.2);
+            y = lowest;
+            vy = (vy - 0.08) * 0.98;
+            vx *= 0.91;
+            vz *= 0.91;
+        }
+        return top;
     }
 
     _try(plan, unsteady = null) {
@@ -167,6 +184,7 @@ export class GroundPlanner extends Planner {
             before.fallen = trial.fallen;
             before.vx = trial.vx;
             before.vz = trial.vz;
+            before.vy = trial.vy;
             before.yaw = trial.yaw;
             const turn = wrist.tick(plan.yaw[t]) * LIMITS.degrees_per_step, keys = fingers.tick(plan.keys[t]);
             told[t] = keys;
@@ -176,17 +194,12 @@ export class GroundPlanner extends Planner {
             // beside it, what was not seen is a wall. But nobody knows whether it holds a foot, or stops a head: a plan that
             // needs that ends before it
             if (touched.unknown && (trial.hit_ceiling || trial.on_ground && !this._held(trial))) {
-                const deep = trial.on_ground ? Math.max(0, before.y + before.fallen - this._bottom(trial) - 3.2) : 0;
-                return t + settings.unseen + judged(this.table, way, before, settings.pace) + HURT * (trial.damage - hurt + deep);
+                return t + settings.unseen + judged(this.table, way, before, settings.pace) + HURT * (trial.damage - hurt + this._fall(before));
             }
             const part = arrival(goal, before.x, before.z, trial);
             if (part >= 0 && Math.abs(trial.y - this.up) < 1.3) return t + part + HURT * (trial.damage - hurt);
         }
-        let fall = 0;
-        if (!trial.on_ground) {
-            const floor = way.floorUnder(trial);
-            fall = Math.max(0, trial.fallen + trial.y - (floor?.y ?? 0) - 3.2);
-        }
+        const fall = trial.on_ground ? 0 : this._fall(trial);
         return settings.ahead + judged(this.table, way, trial, settings.pace) + HURT * (trial.damage - hurt + fall);
     }
 }
