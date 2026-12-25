@@ -3,6 +3,7 @@ package mindcraftplus.client.reader;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import java.util.Locale;
+import mindcraftplus.client.motor.AimCurve;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
@@ -97,7 +98,6 @@ public final class Hands {
         VoxelShape shape = level.getBlockState(pos).getShape(level, pos);
         if (shape.isEmpty()) return answer;
         Vec3 eye = player.getEyePosition();
-        Vec3 view = sight.forward();
         double reach = player.blockInteractionRange() - 0.1;
         AABB box = shape.bounds().move(pos);
         Vec3 half = new Vec3(box.getXsize() / 2, box.getYsize() / 2, box.getZsize() / 2);
@@ -124,7 +124,9 @@ public final class Hands {
                     if (side != null && hit.getDirection() != direction) continue;
                     // the least turning, in degrees, but not to an edge, nor to a side seen nearly along it
                     double edge = Math.max(Math.abs(a), Math.abs(b));
-                    double cost = Math.toDegrees(Math.acos(Math.clamp(look.normalize().dot(view), -1, 1)))
+                    double yaw = Math.toDegrees(Math.atan2(-look.x, look.z)) - player.getYRot();
+                    double pitch = Math.toDegrees(-Math.atan2(look.y, Math.hypot(look.x, look.z))) - player.getXRot();
+                    double cost = Math.hypot(AimCurve.wrap(yaw), pitch)
                         + (edge > 0.8 ? 25 : edge > 0.5 ? 4 : 0) + 10 * (1 + look.normalize().dot(normal));
                     if (cost >= best) continue;
                     BlockPos first = firstOutline(level, eye, into);

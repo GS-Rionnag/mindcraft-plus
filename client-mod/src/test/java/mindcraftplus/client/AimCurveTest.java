@@ -134,4 +134,52 @@ class AimCurveTest {
             }
         }
     }
+
+    /** Degrees between where one looks and a point that is up blocks over the eyes and x, z beside them. */
+    private static double apart(double yaw, double pitch, double x, double up, double z) {
+        double flat = Math.cos(Math.toRadians(pitch));
+        double dot = -Math.sin(Math.toRadians(yaw)) * flat * x - Math.sin(Math.toRadians(pitch)) * up + Math.cos(Math.toRadians(yaw)) * flat * z;
+        return Math.toDegrees(Math.acos(Math.clamp(dot / Math.sqrt(x * x + up * up + z * z), -1, 1)));
+    }
+
+    @Test
+    void doesNotSpinForAPointStraightOverhead() {
+        for (double up : new double[] {3, -1.6, 5}) {
+            for (double behind = 0.05; behind < 0.36; behind += 0.1) {
+                for (long seed = 1; seed <= 20; seed++) {
+                    AimCurve curve = new AimCurve(new Random(seed));
+                    double size = Math.toDegrees(Math.atan(0.5 / Math.abs(up)));
+                    double yaw = 0;
+                    double pitch = 10;
+                    double turned = 0;
+                    for (int frame = 0; frame < 240; frame++) {
+                        // it stands a little to and fro
+                        double z = -behind + 0.03 * Math.sin(frame / 20.0);
+                        double targetPitch = -Math.toDegrees(Math.atan2(up, Math.abs(z)));
+                        int[] move = curve.frame(yaw, pitch, z < 0 ? 180 : 0, targetPitch, 1 / 60.0, DEGREES_PER_PIXEL, size);
+                        yaw += move[0] * DEGREES_PER_PIXEL;
+                        pitch = Math.clamp(pitch + move[1] * DEGREES_PER_PIXEL, -90, 90);
+                        turned += Math.abs(move[0]) * DEGREES_PER_PIXEL;
+                    }
+                    String what = up + " up, " + behind + " behind";
+                    assertTrue(turned < 5, "yaw turned " + turned + ": " + what);
+                    assertTrue(apart(yaw, pitch, 0, up, -behind) <= size, "not on it: " + what);
+                    assertTrue(curve.still(), what);
+                }
+            }
+        }
+    }
+
+    @Test
+    void turnsForWhatIsBesideThePoleWhenItMustBeExact() {
+        AimCurve curve = new AimCurve(new Random(1));
+        double yaw = 0;
+        double pitch = 0;
+        for (int frame = 0; frame < 300; frame++) {
+            int[] move = curve.frame(yaw, pitch, 90, -60, 1 / 60.0, DEGREES_PER_PIXEL, 0.5);
+            yaw += move[0] * DEGREES_PER_PIXEL;
+            pitch += move[1] * DEGREES_PER_PIXEL;
+        }
+        assertTrue(apart(yaw, pitch, -0.5, Math.sqrt(3) / 2, 0) <= 0.5);
+    }
 }
