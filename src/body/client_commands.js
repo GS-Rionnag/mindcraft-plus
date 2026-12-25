@@ -60,7 +60,8 @@ export function clientQueries() {
                 const position = Object.entries({ x, y, z }).map(([axis, value]) => `${axis}: ${value.toFixed(2)}`).join(', ');
                 return Promise.resolve(`STATS\n- Playing as: ${agent.body.player}\n- Position: ${position}\n- Dimension: ${dimension}\n- Gamemode: ${gamemode}` +
                     `\n- Health: ${Math.round(health)} / 20\n- Hunger: ${food} / 20\n- Current Action: ${agent.isIdle() ? 'Idle' : agent.actions.currentActionLabel}` +
-                    (agent.meetings ? `\n- Orders for creatures: ${agent.meetings.text(agent.name)?.replaceAll('\n', '\n  ') ?? 'none'}` : ''));
+                    (agent.meetings ? `\n- Orders for creatures: ${agent.meetings.text(agent.name)?.replaceAll('\n', '\n  ') ?? 'none'}` : '') +
+                    (agent.asker ? `\n- Quick questions about creatures: ${agent.asker.text()}` : ''));
             }),
         }),
         rebuilt(queryList, '!inventory', {

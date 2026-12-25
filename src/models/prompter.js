@@ -51,6 +51,9 @@ export class Prompter {
             this.code_model = this.chat_model;
         }
 
+        // for questions that have to be answered within a second or two. There is no other model in its place
+        this.quick_model = this.profile.quick_model ? createModel(selectAPI(this.profile.quick_model)) : null;
+
         if (this.profile.vision_model) {
             let vision_model_profile = selectAPI(this.profile.vision_model);
             this.vision_model = createModel(vision_model_profile);

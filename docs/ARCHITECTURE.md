@@ -244,6 +244,14 @@ OutsideAgents ─────┘                  src/body/skills/              
   whom, and what it cost. The orders are in `orders.json` beside it, for a restart of the agent process.
 - A driver that has written none is asked once, beside its first job, which does not wait: the brain with `Prompter.promptBeside`, an outside
   agent in the first answer to that job. It writes them with `!setOrders`, or the tool `setOrders`.
+- **The quick question**: with a `quick_model` in the profile, `meetings.js` asks that one when creatures come up, and its answer goes before the orders,
+  as an order for just these creatures. `question.js` writes the question, reads the answer by its keys, and has `Asker`, which counts, pauses for a
+  minute after three failures in a row, and stops at the limit per hour or of the plan. An order waits for the answer only as long as the creatures are
+  far, and never when health is down to `leave`. An answer after 3 seconds, or for another job, driver or period, is dropped. The question brings the owner's words and
+  the main model's reason, and not the orders: with those in it a model followed them into bad fights.
+- `estimate.js` calculates what each choice costs and gives `null` for what it does not know. The numbers of fights are in `fight_facts.json`, made by
+  `tests/make_fight_facts.js` with the simulated player: make them again when `Fight` changes. A creature without numbers is "not known", never guessed.
+- `src/models/claude_open.js` is a provider for that: one Claude Code process that stays open. Any other provider can take its place.
 - The choices `hit` and `round`, in passing, are carried out by the job itself. They are offered only when an entry in `TASKS` names them in
   `passes`. That skill reads `ctx.choice`, `{do, ids, done}`, and calls `done({ok, why})` when it is past.
 - `recipes.js` knows how to craft and smelt, from `recipes-26.1.2.json`. That is made from the game's own files by

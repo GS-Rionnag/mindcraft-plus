@@ -159,7 +159,17 @@ zombie, to walk on past a skeleton, and to get away from three at 10 health. The
 has written any it goes on with its job, and tells the model what hit it. To have it otherwise, tell it so: `/bot leave the zombies alone`.
 `!stats` on the web page lists the orders.
 
-Each decision is a line that only you see, such as `zombie 11 ahead: kill (order)`. The setting `show_creature_choices` switches these lines off.
+A quick model can decide about each creature as it comes, in about a second, and the orders then count only when it has no answer in time. It is off
+unless the bot's profile names one. With your own Claude Code, installed and signed in:
+
+```json
+"quick_model": { "api": "claude-open", "model": "claude-haiku-5-5" }
+```
+
+This uses your Claude plan, and shares its limits with all else you do. It is asked at most `creature_questions_per_hour` times (120), and `!stats` shows
+how often it was. Without Claude Code, or when the plan is at its limit, it says so once and goes by the orders.
+
+Each decision is a line that only you see, such as `zombie 11 ahead: kill (order)`, or `(asked, 0.9 s)`. The setting `show_creature_choices` switches these lines off.
 Each meeting is written to `meetings.jsonl` in the bot's folder in `bots/`, with what was chosen and what it cost.
 
 The orders never take the controls from you, and after you stopped the bot they do nothing. Players, pets, villagers and creatures with a name are

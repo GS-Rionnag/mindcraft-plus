@@ -18,6 +18,7 @@ import { ClientLink, clientConfig } from './client_link.js';
 import { ClientModes, Reflexes } from './reflexes.js';
 import { KeptStops } from './kept_stops.js';
 import { Meetings } from './meetings.js';
+import { Asker } from './question.js';
 import { ordersHelp } from './orders.js';
 import { MAY_ACT, OutsideAgents } from './outside_agents.js';
 import { TASKS } from './skills/index.js';
@@ -109,7 +110,17 @@ export class ClientAgent extends Agent {
             if (driver === this.driver) this.bot.modes.behavior_log += text + '\n';
         });
         this.driver = { name: this.name };
+        const { quick_model } = this.prompter;
+        this.asker = quick_model && new Asker((system, text) => quick_model.sendRequest([{ role: 'user', content: text }], system), {
+            per_hour: settings.creature_questions_per_hour ?? 120,
+            tell: text => {
+                console.log(text);
+                this.body.say(text).catch(err => console.error('Could not tell the owner about the quick model:', err.message));
+            },
+        });
         this.meetings = new Meetings(this.runner, {
+            asker: this.asker,
+            said: () => this.owner_wrote ?? [],
             isKind: isCreature,
             folder: `./bots/${this.name}`,
             keep: settings.load_memory,

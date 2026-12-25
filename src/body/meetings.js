@@ -2,9 +2,11 @@ import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFil
 import path from 'path';
 import process from 'process';
 import { REACTION_TICKS } from './human.js';
+import { speedOf } from './estimate.js';
 import { fits, orderText, parseOrders } from './orders.js';
+import { ANSWER_MS, question, readAnswer } from './question.js';
 import { approachOf, hurters } from './skills/danger.js';
-import { isBlow, isLit, isShooter, isThreat } from './skills/foes.js';
+import { isBlow, isLit, isShooter, isThreat, kitOf } from './skills/foes.js';
 import { lineOver } from './skills/ground.js';
 import { offeredBy } from './skills/index.js';
 import { distance, flatDistance, yawTo } from './skills/look.js';
@@ -13,7 +15,7 @@ import { wrap } from './skills/stance.js';
 
 // Goes by the orders for creatures, see orders.js: looks in every state whom they are about, and tells the TaskRunner what is chosen
 // (TaskRunner.choose), which carries it out. It makes no choice itself, also not where there is no order: then the task goes on, and what
-// happened is told. Each meeting with creatures is written down, with what was chosen and what it cost.
+// happened is told. With a quick model that one is asked first, see question.js, and its answer goes before the orders. Each meeting with creatures is written down, with what was chosen and what it cost.
 
 export const SEEN_FAR = 24; // blocks
 export const LEAVE_NEAR = 16; // blocks at which one counts for the health to leave at
@@ -32,6 +34,11 @@ const PACE = 1.5; // blocks a second
 const ROOM = 3.5; // blocks to the side that going round takes
 const AHEAD = [5, 3]; // blocks along the way at which that is looked for. Beside the player itself it is seldom in view
 const LATE_MS = 150; // the health can be told a moment after the blow
+const AGAIN_MS = 2000; // between two questions about the same
+const HEALTH_LOST = 4; // after which it is asked again
+const ACTS_AT = 10; // blocks at which an order has to begin, if no answer has come
+const SAID_LINES = 3; // of the owner
+const EARLIER = 5; // meetings that are told of
 const FILE_BYTES = 2_000_000;
 
 const VILLAGER = /^(villager|wandering_trader)$/;
@@ -111,8 +118,13 @@ export class Meetings {
      * @param {function(string)} [options.show] - shows the owner a line for each decision.
      * @param {string} [options.folder] - where orders and meetings are kept. Nowhere if not given.
      * @param {boolean} [options.keep] - the orders of an earlier start of mindcraft still count.
+     * @param {Asker} [options.asker] - asks the quick model. Without one the orders decide alone.
+     * @param {function(): string[]} [options.said] - what the owner wrote last.
      */
-    constructor(runner, { isKind, show = () => {}, folder = null, keep = false }) {
+    constructor(runner, { isKind, show = () => {}, folder = null, keep = false, asker = null, said = () => [] }) {
+        this.asker = asker;
+        this.said = said;
+        this.earlier = []; // {kind, do, seconds, lost} of meetings that are over
         this.runner = runner;
         this.body = runner.body;
         this.isKind = isKind;
@@ -182,6 +194,9 @@ export class Meetings {
         this.clear_of = new Map(); // id: how far away it was when it was got clear of
         this.there = []; // ids of those that are there
         this.first_seen = new Map(); // id: when, of those
+        this.asking = null; // the question that is out, see _ask
+        this.answer = null; // the order that was made of the last answer
+        this.asked_about = null; // {kinds, count, health, job, at, last}
         this.runner.reflexes.overruled.clear();
     }
 
@@ -195,7 +210,12 @@ export class Meetings {
         this.hurts = state.hurt?.count ?? 0;
         this.health = state.health;
         const { driver } = runner;
-        if (!driver || runner.stopped || !this.body.has_control) return;
+        if (!driver || runner.stopped || !this.body.has_control) {
+            this.plays = false;
+            return;
+        }
+        if (!this.plays) this.asker?.warmUp();
+        this.plays = true;
         if (this.driver !== driver) {
             this._over(this.driver ? 'another took over' : '');
             this._reset();
@@ -214,9 +234,12 @@ export class Meetings {
             this.track = [];
             this.was_moving = undefined;
         }
-        const rows = this.book.orders.get(driver.name)?.rows ?? [];
+        const orders = this.book.orders.get(driver.name)?.rows ?? [];
+        this._hear(orders, creatures);
+        const rows = this.answer ? [this.answer, ...orders] : orders;
         this._sort(rows, creatures, state);
         this._overrule(rows, creatures, state);
+        if (this.asker) this._ask(creatures, state);
         this._decide(rows, creatures, state);
         if (hurt && (isBlow(hurt) || hurt.from !== undefined || hurt.kind?.startsWith('explosion'))) this._wasHit(hurt, Math.max(lost, 0), creatures, state);
         else if (lost > 0 && this.last_hit && now - this.last_hit.at < LATE_MS) this._cost(this.last_hit.about, lost);
@@ -296,6 +319,127 @@ export class Meetings {
         for (const { id, row } of swelling) if (row?.is.hissing) overruled.add(id);
     }
 
+    // ---- the quick question ----
+
+    /** Whom a question is about: those that attack or would. What else is there is no matter for a quick model. */
+    _matters(creatures) {
+        return creatures.filter(entity => !this.clear_of.has(entity.id) && !entity.unseen && !isKept(entity) && (entity.is.hit || isThreat(entity, entity.away)));
+    }
+
+    /** Asks when there is something new to decide, one question at a time. */
+    _ask(creatures, state) {
+        const now = Date.now();
+        this.will_ask = false;
+        const about = this._matters(creatures), unseen = creatures.some(entity => entity.unseen);
+        const { asked_about: before, runner } = this;
+        if (before && now - before.last > OVER_MS) {
+            this.asked_about = this.answer = null;
+            return;
+        }
+        if (!about.length && !unseen) return;
+        if (before) before.last = now;
+        if (this.now?.choice.low) return; // it gets away, and that is no question
+        // it takes a moment to see where they go, and where the player does
+        if (about.some(({ id, is }) => is.coming === undefined && now - this.first_seen.get(id) < LOOKS_MS) || this.was_moving === undefined && runner.current && !this.busy_since) {
+            this.will_ask = !before && this.asker.ready;
+            return;
+        }
+        const kinds = new Set(about.map(kindOf));
+        if (unseen) kinds.add('unseen');
+        const job = runner.current && !runner.current.reflex ? runner.current : before?.job ?? null;
+        const is_new = !before || [...kinds].some(kind => !before.kinds.has(kind));
+        const changed = before && now - before.at >= AGAIN_MS && !this.asking &&
+            (before.health - state.health >= HEALTH_LOST || about.length >= 2 * Math.max(before.count, 1) || before.job !== job || before.moving !== this.was_moving || this.answer?.asked.failed);
+        if (!is_new && !changed || !this.asker.ready) return;
+        this.asked_about = { kinds: new Set([...before?.kinds ?? [], ...kinds]), count: about.length, health: state.health, job, moving: this.was_moving, at: now, last: now };
+        const { text, costs } = question(this._questionScene(about, unseen, state));
+        // the creatures come at the player, and it goes towards them
+        const pace = this._pace();
+        const reaches = Math.min(...about.map(entity => (entity.away - ACTS_AT) / ((speedOf(entity) ?? Infinity) + pace) * 1000), unseen ? 0 : Infinity);
+        this.asking = {
+            question: this.asker.ask(text), text, costs, stop: this.stops, driver: runner.driver, job: runner.current?.reflex ? null : runner.current, has_job: !!job,
+            ids: new Set(about.map(({ id }) => id).concat(unseen ? [null] : [])), who: about.map(({ type, baby }) => ({ type, ...baby !== undefined && { baby } })), until: now + Math.min(ANSWER_MS, Math.max(0, reaches || 0)),
+        };
+    }
+
+    _pace() {
+        return this.track.length > 1 ? flatDistance(this.track[0], this.track.at(-1)) / (this.track.length - 1) * 20 : 0;
+    }
+
+    _questionScene(about, unseen, state) {
+        const { runner } = this;
+        const moving = this.was_moving ?? !!runner.current?.params?.target; // it was in a fight before that showed
+        const { items = [], selected = 0 } = runner.reflexes;
+        const way = this._heading(state) ?? state.yaw;
+        const { current } = runner;
+        const { params } = current ?? {};
+        const at = params?.target?.block_loc;
+        const { melee } = kitOf(items, selected);
+        const weapon = items.find(({ slot }) => slot === melee.slot);
+        const row = about.find(({ row: of_it }) => of_it?.why)?.row;
+        const room = moving ? roomBeside(this.body.memory, state, way) : undefined;
+        return {
+            job: current && !current.reflex ? `${current.name} ${JSON.stringify(params)}` : '', to_go: at && moving ? flatDistance({ x: at[0] + 0.5, z: at[2] + 0.5 }, state) : undefined,
+            said: this.said().slice(-SAID_LINES), reason: row?.asked ? undefined : row?.why,
+            you: { health: state.health, food: state.food, wears: items.filter(({ slot }) => slot >= 36 && slot < 40).map(({ name }) => name), weapon: melee.name, uses: weapon?.uses, uses_left: weapon?.uses_left, moving: !!moving, pace: this._pace() || undefined, sprinting: this._pace() > 5 },
+            creatures: about.toSorted((a, b) => a.away - b.away).map(entity => {
+                const aside = wrap(yawTo(state, entity) - way) * Math.PI / 180, flat = flatDistance(entity, state);
+                return { ...entity, moving, coming: entity.is.coming, ahead: flat * Math.cos(aside), aside: flat * Math.sin(aside) };
+            }),
+            unseen, room, offered: this.offered.filter(name => ['kill', 'away', 'ignore'].includes(name) || current && runner.tasks[current.name]?.passes?.includes(name)), earlier: this._earlier(about),
+        };
+    }
+
+    /** What came of the same choices before, of the last meetings with this kind. */
+    _earlier(about) {
+        const kinds = new Set(about.map(kindOf));
+        const same = this.earlier.filter(({ kind }) => kinds.has(kind));
+        return Object.entries(Object.groupBy(same, ({ kind, do: what }) => `${what}, ${kind}`)).map(([what, all]) => {
+            const last = all.slice(-EARLIER), mean = (key) => last.reduce((sum, one) => sum + one[key], 0) / last.length;
+            return `${what}, ${all.length === 1 ? 'once' : `${all.length} times`}: ${Math.round(mean('seconds'))} s, ${Math.round(mean('lost'))} health lost${all.length > 1 ? ' on average' : ''}`;
+        });
+    }
+
+    /** Takes the answer when it is there. A late one, and one to a question that is not open any more, is dropped. */
+    _hear(orders, creatures) {
+        const { asking } = this;
+        if (!asking) return;
+        const { question: { at, answer, failed, seconds } } = asking;
+        const { runner } = this;
+        const job = runner.current?.reflex ? asking.job : runner.current;
+        // another job, or none any more: what was asked does not count for that
+        if (asking.driver !== runner.driver || job !== asking.job) {
+            this.asking = null;
+            return;
+        }
+        const late = Date.now() - at > ANSWER_MS;
+        if (answer === null && !failed && !late) return;
+        this.asking = null;
+        const read = answer === null || late ? null : readAnswer(answer, this.offered);
+        this.asker.count(!!read);
+        if (!read) return;
+        const there = creatures.filter(({ id }) => asking.ids.has(id));
+        if (!there.length) return;
+        let { leave } = read, note = '';
+        if (leave === undefined || read.do[0] === 'kill' && leave === null) {
+            // the orders say it, those for the same creatures before all
+            const ordered = orders.filter(row => row.leave !== null && row.who.some(who => there.some(entity => isMeant(who, entity)))).map(row => row.leave);
+            const said = leave;
+            leave = ordered.length ? Math.max(...ordered) : null;
+            note = ` It ${said === null ? 'said never to leave' : 'gave no health to leave at'}${ordered.length ? `, so ${leave} counts, from your orders` : said === null ? ', and you have no order that says otherwise' : ', and neither do your orders'}.`;
+        }
+        const who = read.all ? asking.who : [...asking.ids].map(id => id === null ? { unseen: true } : { id });
+        this.answer = { who, number: undefined, distance: [], health: [], is: {}, do: read.do, leave, why: read.why, asked: { at, seconds, costs: asking.costs, note, failed: false } };
+    }
+
+    /** Whether an order waits for the answer to a question about the same creatures. To get away at a low health waits for nothing. */
+    _waits(due) {
+        const { asking } = this;
+        if (due.low || due.row.asked) return false;
+        if (this.will_ask) return due.creatures.every(({ away }) => away > ACTS_AT);
+        return !!asking && Date.now() < asking.until && due.creatures.every(({ id }) => asking.ids.has(id));
+    }
+
     /** Whether something can be done about a creature now, as far as is known. */
     _isPossible(name, entity) {
         if (Date.now() < (this.tried.get(`${entity.id} ${name}`) ?? 0)) return false;
@@ -327,7 +471,7 @@ export class Meetings {
 
     _decide(rows, creatures, state) {
         const due = this._due(rows, creatures, state);
-        const key = due && `${rows.indexOf(due.row)} ${due.do} ${due.low}`;
+        const key = due && `${due.row.asked ? `asked ${due.row.asked.at}` : rows.indexOf(due.row) - (this.answer ? 1 : 0)} ${due.do} ${due.low}`;
         if (key !== (this.next?.key ?? null)) this.next = due && { key, states: 0 };
         if (!due) {
             // what is being carried out finds its own end
@@ -339,6 +483,11 @@ export class Meetings {
         }
         this.next.states++;
         const { now } = this;
+        // the answer says to do what is being done by an order already: that goes on
+        if (now && now.key !== key && due.row.asked && this.busy_since && now.choice.do === due.do && !due.low && !now.choice.low) {
+            now.key = key;
+            now.choice.record = this._tell(due, state, true);
+        }
         if (now?.key === key) {
             now.choice.ids = due.creatures.flatMap(({ id }) => id ?? []);
             now.choice.leave = due.leave ?? now.choice.leave; // it is out of view for a moment
@@ -350,6 +499,7 @@ export class Meetings {
             return;
         }
         if (this.next.states < REACTION_TICKS) return; // nobody is quicker than that
+        if (this._waits(due)) return;
         this._choose(due, key, creatures, state);
     }
 
@@ -387,6 +537,7 @@ export class Meetings {
         this.held.clear();
         this.track = []; // it stood still for that, and not for the job
         if (choice.record) choice.record.ended = why;
+        if (!ok && this.answer && choice.record?.who === 'asked') this.answer.asked.failed = true;
         const got_away = why === 'away';
         const name = choice.do === 'kill' && !['killed', 'gone', 'changed', 'no way', 'no blow', 'too long'].includes(why) ? 'away' : choice.do; // a fight that was left
         // it ran from all that were there, and not only from those it is about
@@ -426,11 +577,13 @@ export class Meetings {
         const { meeting } = this;
         const what = due.low ? `away, health ${Math.round(state.health)}` : due.do;
         const last = meeting.choices.at(-1);
+        const { asked } = due.row;
         if (known && last?.what === due.do && last.order === orderText(due.row) && last.low === due.low) return last;
-        meeting.choices.push({ what: due.do, low: due.low, who: 'order', order: orderText(due.row), after_s: Math.round((Date.now() - meeting.began) / 100) / 10 });
+        meeting.choices.push({ what: due.do, low: due.low, who: asked ? 'asked' : 'order', order: orderText(due.row), ...asked && { answered_s: asked.seconds, expected: asked.costs[due.do] }, after_s: Math.round((Date.now() - meeting.began) / 100) / 10 });
         const way = this._heading(state) ?? state.yaw;
         const nearest = due.creatures.toSorted((a, b) => a.away - b.away)[0];
-        this.show(`${listed(due.creatures)} ${whereabouts(nearest, state, way)}: ${what} (order)`);
+        this.show(`${listed(due.creatures)} ${whereabouts(nearest, state, way)}: ${what} (${asked ? `asked, ${asked.seconds.toFixed(1)} s` : 'order'})`);
+        if (asked && !due.low) this._report(`About ${listed(due.creatures)} a quick question was answered: ${due.row.do.join(', else ')}${due.row.why ? `, "${due.row.why}"` : ''}.${asked.note}`);
         return meeting.choices.at(-1);
     }
 
@@ -493,6 +646,7 @@ export class Meetings {
         this.meeting = null;
         if (this.busy_since) meeting.busy += Date.now() - this.busy_since;
         const { began, last, scene, task, by, choices, hits, lost, busy } = meeting;
+        for (const kind of new Set(scene.creatures.map(({ kind: name }) => name))) if (choices.length) this.earlier.push({ kind, do: choices[0].what, seconds: busy / 1000, lost });
         this.last = { at: new Date(began).toISOString(), driver: by, task, scene, choices, over: why, hits, seconds: Math.round((last - began) / 100) / 10, seconds_job_waited: Math.round(busy / 100) / 10, health_lost: Math.round(lost * 10) / 10 };
         if (!this.file) return;
         try {

@@ -57,6 +57,9 @@ const MEANT = [
     ['round', /^(round|around|(go|walk|run) (a)?round( (it|them))?)$/],
 ];
 
+/** The choice that some words mean, by its name, or undefined. */
+export const choiceOf = (words) => MEANT.find(([, pattern]) => pattern.test(words))?.[0];
+
 /** The game's names a word can mean, the likeliest first. */
 function singulars(word) {
     const name = word.trim().replace(/[\s-]+/g, '_');
@@ -168,7 +171,7 @@ function readChoices(text, row, offered) {
             if (row.leave > 19) throw new Unreadable('the health to leave at is a number from 0 to 19, or never');
             continue;
         }
-        const choice = MEANT.find(([, pattern]) => pattern.test(part))?.[0];
+        const choice = choiceOf(part);
         if (!choice) throw new Unreadable(`"${part}" is nothing you can choose. There is: ${offered.join(', ')}`);
         if (!offered.includes(choice)) throw new Unreadable(`"${choice}" cannot be done yet. There is: ${offered.join(', ')}`);
         if (!row.do.includes(choice)) row.do.push(choice);

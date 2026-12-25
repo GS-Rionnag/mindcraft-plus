@@ -97,6 +97,11 @@
         "description": "Maximum number of commands allowed in consecutive responses. -1 for no limit",
         "default": -1
     },
+    "creature_questions_per_hour": {
+        "type": "number",
+        "description": "With body \"client\" and a quick_model in the profile: how many times an hour that may be asked what to do about creatures",
+        "default": 120
+    },
     "show_creature_choices": {
         "type": "boolean",
         "description": "With body \"client\": whether to show you a line in the game for each decision about creatures, such as \"zombie 24 ahead: kill (order)\"",

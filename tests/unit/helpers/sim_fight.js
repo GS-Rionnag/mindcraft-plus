@@ -17,7 +17,8 @@ const KINDS = { // speed in blocks per tick
 const AIR = 300; // ticks under water
 const UNDER_WATER = 7; // blocks an arrow gets there
 const SWEEP = 1.4, REMEMBERED = 60, LOST = 10; // as Motor.java and Spared.java have them
-const SWORDS = { iron_sword: [6, 12.5], stone_sword: [5, 12.5], wooden_sword: [4, 12.5] };
+const SWORDS = { diamond_sword: [7, 12.5], iron_sword: [6, 12.5], stone_sword: [5, 12.5], wooden_sword: [4, 12.5] };
+const AXES = { stone_axe: [9, 25], iron_axe: [9, 22.2] }; // which do not sweep
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
 
 export class SimFight extends SimBody {
@@ -79,7 +80,7 @@ export class SimFight extends SimBody {
         this._crossbow(foe);
         for (const answer of this.answers) if (--answer.ticks === 0) answer.give();
         for (const arrow of this.flying) if (--arrow.ticks === 0 && !arrow.foe.gone) this._reach(arrow.foe, 8);
-        const [damage, period] = SWORDS[this.holding] ?? [1, 5];
+        const [damage, period] = SWORDS[this.holding] ?? AXES[this.holding] ?? [1, 5];
         this.charge = Math.min(this.charge + 1, period);
         this.strength = this.charge / period;
         if (this.has_control && foe && this.orders?.strike && !shield && this.strength >= 0.95 && !foe.red && this._onIt(foe) && this._free(foe)) this._strike(foe, damage);

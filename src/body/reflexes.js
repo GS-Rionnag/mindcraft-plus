@@ -79,7 +79,7 @@ export class Reflexes {
         if (state.on_ground && !state.in_lava && !state.on_fire) this.safe = { x: state.x, y: state.y, z: state.z };
         if (this.body.has_control && Date.now() > (this.looked ?? 0)) { // into the pockets, now and then
             this.looked = Date.now() + 2000;
-            this.body.inventory().then(({ items }) => { this.items = items; }).catch(() => {});
+            this.body.inventory().then(({ items, selected }) => { this.items = items; this.selected = selected; }).catch(() => {});
         }
     }
 
