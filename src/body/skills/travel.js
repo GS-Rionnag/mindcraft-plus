@@ -20,7 +20,8 @@ const MAX_FAILURES = 12;
 const MAX_FEET_LOOKS = 5;
 const MAX_HOVER = 40; // states in the air at one height
 const MAX_FALL = 600; // states in the air at all, which slow falling can make long
-const MAX_SEARCH = 150; // blocks walked, on top of twice the way there, without getting nearer than before
+const MAX_SEARCH = 150; // blocks walked, on top of twice the way there, without getting nearer than before, unless told otherwise
+const KNOWN_AHEAD = 48; // with see-all: as far as walk.js asks for what is there
 const RISE_TICKS = 3.2; // a jump needs these to get a block up
 const ON_FOOT = new Set(['walk', 'step', 'drop']);
 
@@ -44,7 +45,8 @@ function keysTowards(state, { x, z }, least = 0.38) {
 
 class Traveller {
     /** @param {function(): {x, y, z, radius}} goal - asked again and again, since what is walked to can move. */
-    constructor(ctx, goal) {
+    constructor(ctx, goal, search = MAX_SEARCH) {
+        this.search = search;
         this.ctx = ctx;
         this.body = ctx.body;
         this.memory = ctx.body.memory;
@@ -193,7 +195,7 @@ class Traveller {
             this.walked = 0;
         }
         this.whole ??= left;
-        if (this.walked > MAX_SEARCH + 2 * this.whole && this._settled())
+        if (this.walked > this.search + 2 * this.whole && this._settled())
             return `you searched for a way for ${Math.round(this.walked)} blocks and found none. The nearest you got was ${this.nearest.toFixed(0)} blocks from it`;
         this.states_since_plan++;
         if (this.replan && !this.thinking && this._settled()) {
@@ -365,6 +367,11 @@ class Traveller {
                 return undefined;
             }
             return plan.reason;
+        }
+        // with see-all what is between here and there is known, so a way that is not there would only be found far around
+        if (plan.status === 'partial' && this.body.sees_all && this.search < MAX_SEARCH && distance(state, goal) < KNOWN_AHEAD) {
+            this.hold([]);
+            return 'no way leads there from around here';
         }
         // from the edge of a block the first move may not be free, though it is from the middle
         const own = blockOf(this._foothold());
@@ -852,10 +859,11 @@ class Traveller {
 /**
  * Goes to a point by what was seen on the way, looking further where that is needed.
  * @param {function(): {x, y, z, radius}} goal
+ * @param {number} [search] - how many blocks to walk in search of a way, on top of twice the way there.
  * @returns {Promise<string | null>} why it did not get there, in words, or null when it did.
  */
-export async function travel(ctx, goal) {
-    const traveller = new Traveller(ctx, goal);
+export async function travel(ctx, goal, search) {
+    const traveller = new Traveller(ctx, goal, search);
     const reason = await traveller.run();
     await ctx.body.hold([]);
     return reason;

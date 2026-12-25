@@ -14,6 +14,9 @@ const LOOKS_AROUND = 5; // views that make a full circle
 const LONGEST = 1200; // ticks. What takes longer is not worth standing there for
 const NOTHING_CAME = 8; // blocks broken in a row with nothing to show for it
 const MAX_SKIPPED = 12;
+const MAX_SKIPPED_ALL = 60; // with see-all, which knows of many in caves with no way in, and finds that out without going there
+const SEARCH = 12; // blocks walked to find a way to one block or drop. There are others, and a longer search looks lost
+const VEIN = 3; // blocks. Where one cannot be got to, those this near cannot either
 const AT_ONCE = 6; // blocks dug before their drops are fetched
 const SETTLED_MS = 150; // an answer about a block can have been on its way when it broke
 const FALLS = /^(sand|red_sand|suspicious_sand|gravel|suspicious_gravel|dragon_egg|.*_concrete_powder|(chipped_|damaged_)?anvil)$/;
@@ -197,6 +200,14 @@ class Collecting {
         if (this.wanted(name)) this.known.set(key(at), { at, name });
     }
 
+    /** Leaves one alone, and with see-all what is beside one that could not be got to. */
+    skip(at, why) {
+        this.skipped.set(key(at), why);
+        if (!this.ctx.body.sees_all || !why.startsWith('you could not get to it')) return;
+        for (const other of this.known.values())
+            if (distance(middleOf(at), middleOf(other.at)) <= VEIN && !this.skipped.has(key(other.at))) this.skipped.set(key(other.at), why);
+    }
+
     forget(at) {
         this.known.delete(key(at));
         this.gone.set(key(at), Date.now());
@@ -337,17 +348,17 @@ class Collecting {
         let problem = null;
         if (far) {
             if (up > REACH + 0.4 && flatDistance(point, state) < 4) throw new CannotDig(at[1] > state.y ? 'it is too high up' : 'it is too far down');
-            problem = await travelTo(ctx, { name, point, block: at }, Math.hypot(near, at[1] - state.y));
+            problem = await travelTo(ctx, { name, point, block: at }, Math.hypot(near, at[1] - state.y), ctx.body.sees_all ? SEARCH : undefined);
             await ctx.body.hold([]);
         }
         let there = await ctx.nextState();
         const isBehind = () => ctx.body.sees_all && isHidden(ctx.body.memory, there, at);
-        if (isBehind()) {
-            problem = await travelTo(ctx, { name, point, block: at }, Math.hypot(BESIDE, at[1] - there.y));
+        if (isBehind() && !problem) {
+            problem = await travelTo(ctx, { name, point, block: at }, Math.hypot(BESIDE, at[1] - there.y), SEARCH);
             await ctx.body.hold([]);
             there = await ctx.nextState();
-            if (isBehind()) throw new CannotDig(problem ? `you could not get to it: ${problem}` : 'other blocks are in front of it');
         }
+        if (isBehind()) throw new CannotDig(problem ? `you could not get to it: ${problem}` : 'other blocks are in front of it');
         if (distance(point, { ...there, y: there.eye }) > REACH + 0.4) throw new CannotDig(problem ? `you could not get to it: ${problem}` : 'you cannot get within reach of it');
         const now = await blockAt(ctx, at);
         if (now && !this.wanted(now.name)) return this.forget(at); // it is gone, or something else by now
@@ -482,8 +493,8 @@ export async function collectBlocks(ctx, { type, num = 1 }) {
             await run.take(next);
         } catch (error) {
             if (!(error instanceof CannotDig)) throw error;
-            run.skipped.set(key(next.at), error.message);
-            if (run.skipped.size >= MAX_SKIPPED) why = 'You gave up after trying many.';
+            run.skip(next.at, error.message);
+            if (run.skipped.size >= (ctx.body.sees_all ? MAX_SKIPPED_ALL : MAX_SKIPPED)) why = 'You gave up after trying many.';
         }
     }
     await run.count();
