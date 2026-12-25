@@ -4,6 +4,7 @@ import process from 'node:process';
 import { check, section, sleep, until } from '../lib/checks.js';
 import { driver, server, status } from '../lib/game.js';
 import { connectApp, first } from '../lib/outside.js';
+import { nod } from '../lib/nod.js';
 import { game } from '../lib/places.js';
 import { relay } from '../lib/relay.js';
 
@@ -15,9 +16,9 @@ export const order = 60;
 const G = -60; // where the feet are on the flat world
 const oak = (x, z, half) => `oak_door[facing=south,half=${half},open=false,hinge=left]`;
 
-/** Each builds at an origin, facing south: commands with ~ replaced, the start, and where to go. halt: seconds it may stand still, wide: blocks it may stray to the side. */
+/** Each builds at an origin, facing south: commands with ~ replaced, the start, and where to go. halt: seconds it may stand still, wide: blocks it may stray to the side, nods: degrees the head may go up or down and back. */
 export const COURSES = {
-    flat: { build: [], to: [20, 0, 98], halt: 0.3, limit: 40 },
+    flat: { build: [], to: [20, 0, 98], halt: 0.3, limit: 40, nods: 4 },
     wall: { build: ['fill -6 0 8 6 3 8 stone'], to: [0, 0, 14], halt: 1 },
     dead_end: { build: ['fill -5 0 8 5 3 8 stone', 'fill -5 0 0 -5 3 8 stone', 'fill 5 0 0 5 3 8 stone'], to: [0, 0, 14], halt: 2 },
     steps: {
@@ -110,13 +111,14 @@ export async function run() {
             const wet = !course.over || Math.min(...states.map(({ message }) => message.y)) > start - 1;
             const aside = Math.max(...states.map(({ message }) => Math.abs(message.x - origin[0] - 0.5)));
             const straight = !course.wide || aside <= course.wide;
+            const nods = nod(states.map(({ message }) => message.pitch));
             const leaked = course.hidden && relay.from_mod.slice(from).some(({ text }) => text.includes(course.hidden));
-            const ok = there && answer.text.includes('DONE') && wet && straight && !leaked && how.longest <= course.halt && how.fastest < 450 && how.shakes < 4;
+            const ok = there && answer.text.includes('DONE') && wet && straight && nods <= (course.nods ?? 90) && !leaked && how.longest <= course.halt && how.fastest < 450 && how.shakes < 4;
             if (ok) worked++;
             await driver('screenshot', { name: `travel-${name}.png` });
             writeFileSync(path.join(game, `travel-${name}-${i + 1}.json`), JSON.stringify({ answer, states: states.map(({ message }) => message) }));
             check(`${name} ${i + 1}`, ok, `${there ? 'got there' : `at ${now.x.toFixed(1)} ${now.y.toFixed(1)} ${now.z.toFixed(1)}`} in ${how.seconds.toFixed(1)} s, halted ${how.halted.toFixed(1)} s, at once ${how.longest.toFixed(1)}, ` +
-                `turned at most ${how.fastest.toFixed(0)}/s, ${how.shakes} shakes${wet ? '' : ', fell in'}${straight ? '' : `, went ${aside.toFixed(0)} blocks round`}${leaked ? ', LEAKED' : ''}, ${now.fps} fps${there ? '' : `: ${first(answer.text)} ${answer.text.split('\n').slice(1).join(' ').slice(0, 300)}`}`);
+                `turned at most ${how.fastest.toFixed(0)}/s, ${how.shakes} shakes, nodded ${nods.toFixed(0)}${wet ? '' : ', fell in'}${straight ? '' : `, went ${aside.toFixed(0)} blocks round`}${leaked ? ', LEAKED' : ''}, ${now.fps} fps${there ? '' : `: ${first(answer.text)} ${answer.text.split('\n').slice(1).join(' ').slice(0, 300)}`}`);
         }
         totals.push(`${name} ${worked}/${repeat}`);
     }

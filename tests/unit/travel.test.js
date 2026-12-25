@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { travel } from '../../src/body/skills/travel.js';
+import { nod } from '../client/lib/nod.js';
 import { SimBody, SimWorld } from './helpers/sim_body.js';
 
 /** Goes somewhere in a simulated world, and gives {reason, end, trace, body}. */
@@ -144,4 +145,22 @@ test('round the end of a long wall, which takes more thought than fits in a stat
     const world = new SimWorld();
     world.fill(-30, 64, 7, 30, 67, 7, 'stone');
     near(await go(world, [0, 64, 12], { start: { yaw: 180 } }), [0, 64, 12]);
+});
+
+test('the head does not go down and up again around a walk, whatever it looked at before', async () => {
+    for (const pitch of [-70, -20, 0, 15, 40, 85]) {
+        const body = new SimBody(new SimWorld(), { pitch, yaw: 100 });
+        await body.takeControl();
+        const ctx = { body, check() {}, nextState: () => body.nextState() };
+        try {
+            for (const [x, z] of [[8, 8], [8, 20], [-3, 12], [0, 0]]) {
+                assert.equal(await travel(ctx, () => ({ x: x + 0.5, y: 64, z: z + 0.5, radius: 0.6 })), null);
+                for (let i = 0; i < 20; i++) await ctx.nextState();
+            }
+        } finally {
+            body.stop();
+        }
+        const went = nod(body.trace.map(state => state.pitch));
+        assert.ok(went < 3, `from ${pitch} it went ${went.toFixed(1)} degrees back and forth`);
+    }
 });

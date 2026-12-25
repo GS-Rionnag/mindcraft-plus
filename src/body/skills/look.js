@@ -108,7 +108,8 @@ export async function find(ctx, target, range = 64, to_go = false) {
             continue;
         }
         if (++looked === LOOKS_AROUND) break;
-        await body.aimAlong(state.yaw + 360 / LOOKS_AROUND, 10);
+        // the head stays as it is, unless that is at the sky or its feet
+        await body.aimAlong(state.yaw + 360 / LOOKS_AROUND, Math.min(Math.max(state.pitch, -10), 25));
         await settle(ctx);
     }
     const before = recall(memory, target, await ctx.nextState(), range);

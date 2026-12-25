@@ -84,7 +84,7 @@ const NEAR = OFFSETS.findIndex(at => Math.hypot(...at) > 7);
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
 
 export class SimBody extends EventEmitter {
-    constructor(world, { x = 0.5, y = 64, z = 0.5, yaw = 0 } = {}) {
+    constructor(world, { x = 0.5, y = 64, z = 0.5, yaw = 0, pitch = 0 } = {}) {
         super();
         this.setMaxListeners(50);
         this.world = world;
@@ -99,7 +99,7 @@ export class SimBody extends EventEmitter {
         this.has_control = false;
         this.keys = [];
         this.yaw = yaw;
-        this.pitch = 0;
+        this.pitch = pitch;
         this.speed = [0, 0];
         this.next_far = NEAR;
         this.trace = [];
