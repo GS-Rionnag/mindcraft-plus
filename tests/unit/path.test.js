@@ -225,6 +225,14 @@ test('looks behind a shut door by going into it', () => {
     assert.equal(result.types, 'walk door');
 });
 
+test('takes the unseen under water for its ground, but looks there before it says there is no way', () => {
+    const world = new DrawnWorld([7, 9, 5]).fill(0, 0, 0, 6, 8, 4, 'stone').carve(1, 6, 1, 3, 7, 3).fill(2, 2, 2, 2, 5, 2, 'water');
+    world.hide(2, 1, 2, 6, 1, 2);
+    const result = plan({ world, from: { x: 1.5, y: 6, z: 1.5 }, goal: { x: 12.5, y: 1, z: 2.5, radius: 1 } });
+    assert.equal(result.status, 'partial', result.reason);
+    assert.deepEqual(result.look, { x: 2.5, y: 1.5, z: 2.5 });
+});
+
 test('stays with the place it was exploring when another is as good, and gives up places that teach nothing', () => {
     // two ends alike, north and south
     const fork = draw(['?#?|?#?|?#?|?#?|?#?', '? ?|? ?|?S?|? ?|? ?', '? ?|? ?|? ?|? ?|? ?']);

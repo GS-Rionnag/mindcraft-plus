@@ -391,6 +391,14 @@ class Search {
                 this.bound = Math.max(this.bound * 2, this.heap[0].f) + 1;
                 return false;
             }
+            // unseen, what is under water was taken for its ground. Before it gives up: there may be more water
+            const deeper = this.deeper ? [] : [...this.edges.values()].filter(({ at: [x, y, z] }) => this.cell(x, y + 1, z)?.water);
+            this.deeper = true;
+            if (deeper.length) {
+                this.guess = { heap: [], done: new Set(), count: 0 };
+                for (const edge of deeper) this.push(edge.cost + this.left(...edge.at) * UNSEEN, { at: edge.at, g: edge.cost, edge }, this.guess.heap);
+                return false;
+            }
             this.frontier = null;
             return true;
         }
