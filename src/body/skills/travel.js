@@ -7,6 +7,7 @@ import { lineOver, swimOver } from './ground.js';
 // only takes the moves that need care one at a time.
 
 const THINK_MS = 15; // of a state, which is 50 ms. Nearly all plans take less
+const REST_MS = 35; // and while it stands and waits for the plan, where nothing is late but the plan
 // The head moves only for a reason. Any pitch in here shows the ground ahead, so one in here is kept
 const WALKING = [5, 35];
 const UPHILL = [-15, 12]; // what is over the head further on has to be seen too
@@ -16,6 +17,8 @@ const SPARE = 0.08; // room kept from corners
 const SPRINT_FROM = 5; // blocks of straight line
 const STUCK_STATES = 25;
 const MAX_FAILURES = 12;
+const MAX_HOVER = 40; // states in the air at one height
+const MAX_FALL = 600; // states in the air at all, which slow falling can make long
 const MAX_SEARCH = 150; // blocks walked, on top of twice the way there, without getting nearer than before
 const RISE_TICKS = 3.2; // a jump needs these to get a block up
 const ON_FOOT = new Set(['walk', 'step', 'drop']);
@@ -172,6 +175,7 @@ class Traveller {
             this.hold([]);
             return null;
         }
+        if (this._hanging()) return 'you are in the air and do not come down. You may be flying, or sitting on something';
         // what is walked to has moved
         if (this.plan && distance(goal, this.planned_goal) > 1.5) this.replan = true;
         if (this.plan?.status === 'partial' && this.memory.learned !== this.learned && this._careless()) {
@@ -192,7 +196,7 @@ class Traveller {
         this.states_since_plan++;
         if (this.replan && !this.thinking && this._settled()) this._think(goal);
         if (this.thinking && this._settled()) {
-            const plan = this.thinking.planning.advance({ ms: THINK_MS });
+            const plan = this.thinking.planning.advance({ ms: this.speed < 0.02 && !this.thinking.walk_on ? REST_MS : THINK_MS });
             if (plan) {
                 const end = this._follow(plan);
                 if (end !== undefined) return end;
@@ -210,6 +214,15 @@ class Traveller {
         if (this.index >= this.moves.length) return this._end(goal);
         this._move();
         return undefined;
+    }
+
+    /** Whether it has been in the air without falling for longer than a jump has it, or for longer than any fall takes. */
+    _hanging() {
+        const { y } = this.state;
+        this.in_air = this._settled() ? 0 : (this.in_air ?? 0) + 1;
+        this.level = this.in_air > 0 && Math.abs(y - this.level_at) < 0.01 ? this.level + 1 : 0;
+        this.level_at = y;
+        return this.level > MAX_HOVER || this.in_air > MAX_FALL;
     }
 
     /** Standing, swimming or on a ladder, and not in the middle of a jump. */
@@ -256,11 +269,10 @@ class Traveller {
         if (under.some(block => block?.top >= 1)) return;
         // none of the blocks it knows can be what it stands on: it is one it does not, or one that changed out of view
         const wrong = under.every(block => block);
-        for (const [cx, cz] of columns) {
-            const ground = { name: 'ground', bottom: 0, top: 1 };
-            if (wrong) this.own.set(`${cx},${feet - 1},${cz}`, { x: cx, y: feet - 1, z: cz, ...ground });
-            else put(cx, feet - 1, cz, ground);
-        }
+        // under its middle only: beside that may be a hole it has not looked into
+        const ground = { name: 'ground', bottom: 0, top: 1 };
+        if (wrong) this.own.set(`${x},${feet - 1},${z}`, { x, y: feet - 1, z, ...ground });
+        else put(x, feet - 1, z, ground);
     }
 
     /** Stays where it is, which takes a key in water and on a ladder. */
