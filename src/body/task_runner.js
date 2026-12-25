@@ -1,6 +1,7 @@
 import { EventEmitter } from 'events';
 
 const MENU_MS = 10000;
+const BY_OWNER = ['input', 'command', 'key']; // and not by a death, leaving the world or a lost connection
 
 class Interrupted extends Error {}
 
@@ -10,7 +11,8 @@ class Interrupted extends Error {}
  *
  * It takes control when a task starts. When the owner takes control back, or stops the bot, the task ends and no other
  * runs until the driver calls allow(), for a new request by the owner, or resume(). Emits 'stopped' with the reason and
- * the driver who had the body.
+ * the driver who had the body, when it was not stopped yet, and before that 'owner_stop' with the reason each time the
+ * owner stops it, whatever state it is in.
  *
  * One driver has the body at a time, from its first task until release() or a stop. A driver is an object with a name,
  * which the owner sees, and yields: true if it must wait for others and not take over from them.
@@ -28,6 +30,7 @@ export class TaskRunner extends EventEmitter {
         this.current = null; // {name, params, driver, interrupted, failed, log, done}
         this.unfinished = null; // the task the owner stopped, as {name, params, driver}
         this.stopped = false;
+        this.stops = 0;
         body.on('control', ({ bot, reason }) => {
             if (!bot && reason !== 'released') this.stop(reason);
         });
@@ -48,11 +51,14 @@ export class TaskRunner extends EventEmitter {
         const task = this.tasks[name];
         if (!task) throw new Error(`There is no task ${name}.`);
         const busy = () => driver?.yields && this.driver && this.driver !== driver;
-        while (this.current && !this.stopped && !busy()) {
+        // a stop also counts for a task that waits here, even if the owner has asked for something new since
+        const { stops } = this;
+        const stopped = () => this.stopped || this.stops !== stops;
+        while (this.current && !stopped() && !busy()) {
             this._cut(driver);
             await this.current.done;
         }
-        if (this.stopped) return { status: 'refused', message: 'The owner has stopped you.' };
+        if (stopped()) return { status: 'refused', message: 'The owner has stopped you.' };
         if (busy()) return { status: 'busy', message: `${this.driver.name} is playing.` };
         const run = { name, params, driver, interrupted: false, failed: false, log: [] };
         let finished;
@@ -95,6 +101,8 @@ export class TaskRunner extends EventEmitter {
             this.unfinished = { name: this.current.name, params: this.current.params, driver: this.current.driver };
             this._cut('owner');
         }
+        this.stops++;
+        if (BY_OWNER.includes(reason)) this.emit('owner_stop', reason);
         if (this.stopped) return;
         this.stopped = true;
         const { driver } = this;

@@ -220,7 +220,7 @@ One driver has the body at a time:
 | `/bot` is only answered in words | The outside agent plays on |
 | An outside agent starts a task while the brain has the body (its turn or goal is not over) | Refused, with who is playing |
 | A second outside agent starts a task while the first has the body | Refused |
-| The owner's input, `/bot stop`, the stop key, or `!stop` on the web page | Stops whoever plays. Outside agents are refused until `resume` or `/bot resume` |
+| The owner's input, `/bot stop`, the stop key, or `!stop` on the web page | Stops whoever plays, and holds for every driver in any state: idle, dead, stopped already, not connected to the game. Outside agents are refused until `resume` or `/bot resume`, the brain until it is asked for something |
 | `/bot resume` | Goes to the driver stopped last. Its task starts again. If that is an outside agent and the brain plays, it stays stopped and the owner is told |
 | The agent process restarts, by a crash or from the web page | Outside agents that were stopped stay so (`bots/<name>/outside_stop.json`). Starting `main.js` again forgets it |
 | `/bot <message>` after an outside agent was stopped | Is for the brain. The outside agent stays stopped |

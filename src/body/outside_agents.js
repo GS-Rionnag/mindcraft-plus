@@ -6,7 +6,7 @@ import { TOOLS, WAIT_MS } from './tools.js';
 
 const HOLD_MS = 30000; // an agent thinks between two tasks, and keeps the controls for this long
 const NAME_CHARS = 24;
-const BY_OWNER = ['input', 'command', 'key'];
+const RETRY_MS = 1000;
 const STOPS = {
     input: 'The owner took the controls with their keyboard or mouse',
     command: 'The owner told you to stop',
@@ -45,15 +45,14 @@ export class OutsideAgents {
         this.drivers = new Set(); // {name, yields, timer}, one per connection
         this.stop_file = stop_file;
         this.stopped = this._keptStop(); // why, a key of STOPS
-        this.unfinished = null; // the task the owner cut off, as {name, params, driver}
+        this.unfinished = null; // the task that was cut off by that, as {name, params, driver}
         this.task = null; // the latest: {id, name, driver, began, result, ended}
         this.next_id = 1;
+        runner.on('owner_stop', reason => this._setStopped(reason));
         runner.on('stopped', (reason, driver) => {
-            const ours = this.drivers.has(driver);
-            if (!ours && !BY_OWNER.includes(reason)) return;
-            this.stopped = reason;
-            this._keepStop();
-            if (ours) this.unfinished = runner.unfinished;
+            if (!this.drivers.has(driver)) return;
+            this._setStopped(reason);
+            this.unfinished = runner.unfinished;
         });
     }
 
@@ -124,7 +123,6 @@ export class OutsideAgents {
         if (runner.driver && runner.driver !== driver) return error(this._busyText());
         const task = { id: this.next_id++, name, driver, began: Date.now(), result: null };
         this.task = task;
-        this.unfinished = null;
         console.log(`${driver.name} started ${name}:`, JSON.stringify(params));
         task.ended = runner.run(name, params, driver).then(result => {
             task.result = result;
@@ -213,7 +211,6 @@ export class OutsideAgents {
         if (runner.driver && runner.driver !== driver) return error(this._busyText());
         if (!this.stopped && !runner.stopped) return ok('You are not stopped. Start a task when you want.');
         const task = this.unfinished;
-        this.unfinished = null; // done again now, or dropped
         this.allow();
         runner.allow();
         if (task && restart_task) return this._start(driver, task.name, task.params);
@@ -222,21 +219,34 @@ export class OutsideAgents {
 
     // ---- for the owner's side ----
 
-    /** The owner lets outside agents act again. @returns {boolean} whether they were stopped. */
+    /**
+     * The owner lets outside agents act again. The task that was cut off is forgotten: who wants it again takes it first.
+     * @returns {boolean} whether they were stopped.
+     */
     allow() {
         const was_stopped = this.stopped !== null;
-        this.stopped = null;
-        if (was_stopped && this.stop_file) rmSync(this.stop_file, { force: true });
+        this.unfinished = null;
+        this._setStopped(null);
         return was_stopped;
     }
 
-    // The parent process is mindcraft itself, which restarts this one. Another parent means that the owner started it anew
-    _keepStop() {
+    _setStopped(reason) {
+        if (this.stopped === reason) return;
+        this.stopped = reason;
+        this._keepStop();
+    }
+
+    /** Makes the file say what stopped says. While another program holds it open that fails, and is tried again. */
+    _keepStop(again = false) {
         if (!this.stop_file) return;
+        clearTimeout(this.keeping);
         try {
-            writeFileSync(this.stop_file, JSON.stringify({ reason: this.stopped, mindcraft: process.ppid }));
+            // the parent process is mindcraft itself, which restarts this one. Another parent means that the owner started it anew
+            if (this.stopped) writeFileSync(this.stop_file, JSON.stringify({ reason: this.stopped, mindcraft: process.ppid }));
+            else rmSync(this.stop_file, { force: true });
         } catch (err) {
-            console.error('Could not keep the stop for a restart:', err.message);
+            if (!again) console.error('Could not write down whether outside agents are stopped, trying again:', err.message);
+            this.keeping = setTimeout(() => this._keepStop(true), RETRY_MS).unref();
         }
     }
 
@@ -254,7 +264,6 @@ export class OutsideAgents {
         const task = this.unfinished;
         const other = this.runner.driver?.name;
         if (task && other) return `${other} is playing now, so ${task.driver.name} stays stopped. Type /bot resume again when ${other} is done.`;
-        this.unfinished = null;
         this.allow();
         this.runner.allow();
         if (!task) return MAY_ACT;

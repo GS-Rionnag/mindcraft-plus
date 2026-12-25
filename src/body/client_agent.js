@@ -71,6 +71,7 @@ export class ClientAgent extends Agent {
         this.turns = 0; // prompts, and commands the owner gave, that are being worked on
         this.stopped_goal = null;
         this.stopped_turn = false;
+        this.halted = false; // the brain was stopped, and has not been asked for anything since. An outside agent may have been
         this.last_stopped = null; // the driver the owner stopped last
         this.no_brain = modelProblem(settings.profile);
         if (this.no_brain) {
@@ -161,6 +162,7 @@ export class ClientAgent extends Agent {
     /** The owner took the controls back, stopped the bot, or left the world. */
     _stopped(reason, driver) {
         this.last_stopped = driver;
+        this.halted = true;
         this.bot.interrupt_code = true;
         this.stopped_turn = this.turns > 0;
         if (this.self_prompter.isActive()) {
@@ -199,7 +201,7 @@ export class ClientAgent extends Agent {
         const task = this.runner.unfinished?.driver === this.driver ? this.runner.unfinished : null;
         const goal = this.stopped_goal;
         const had_turn = this.stopped_turn;
-        this.runner.allow();
+        this._allow();
         this.stopped_goal = null;
         this.stopped_turn = false;
         if (!task && !goal && !had_turn) return outside_may_act ? MAY_ACT : 'There is nothing to resume.';
@@ -220,6 +222,12 @@ export class ClientAgent extends Agent {
                 await this.handleMessage('system', news);
             }
         });
+    }
+
+    /** The owner asked the brain for something, so it may act again. */
+    _allow() {
+        this.halted = false;
+        this.runner.allow();
     }
 
     async _turn(work) {
@@ -243,7 +251,9 @@ export class ClientAgent extends Agent {
      */
     async runTask(name, params) {
         let result;
-        await this.actions.runAction(`action:${name}`, async () => { result = await this.runner.run(name, params, this.driver); });
+        await this.actions.runAction(`action:${name}`, async () => {
+            if (!this.halted) result = await this.runner.run(name, params, this.driver);
+        });
         if (result?.status === 'done' || result?.status === 'failed') return `Action output:\n${result.message}`;
     }
 
@@ -253,8 +263,12 @@ export class ClientAgent extends Agent {
     hear(from, message) {
         if (!message) return;
         this.shut_up = false;
-        this.runner.allow();
         console.log(this.name, 'received message from', from, ':', message);
+        if (containsLegacyCommand(message) === '!stop') {
+            this.runUserCommand(from, { commandName: '!stop' }).catch(err => console.error('Error stopping:', err));
+            return;
+        }
+        this._allow();
         Promise.resolve(this.gatherMessage(from, message)).catch(err => console.error('Error handling message:', err));
     }
 
@@ -276,8 +290,15 @@ export class ClientAgent extends Agent {
         return super.routeResponse(to_player, message, command);
     }
 
-    runUserCommand(source, command, message = null) {
-        this.runner.allow();
+    async runUserCommand(source, command, message = null) {
+        // given by the owner it is the same as /bot stop. The model has it too, to end what it is doing itself
+        if (command.commandName === '!stop' && !command.error) {
+            this.stopByOwner();
+            const answer = 'Stopped. /bot resume lets me carry on.';
+            await this.openChat(answer);
+            return answer;
+        }
+        this._allow();
         return this._turn(() => super.runUserCommand(source, command, message));
     }
 
