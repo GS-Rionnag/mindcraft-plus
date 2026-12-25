@@ -216,15 +216,15 @@ const SCENES = {
                     return [color, Math.floor(0.5 - Math.sin(angle) * far), -60, Math.floor(0.5 + Math.cos(angle) * far)];
                 });
                 await home();
-                for (const [color, ...at] of places) await server(`setblock ${at.join(' ')} ${color}_wool`);
-                await sleep(200);
-                forget();
                 const told = new Map();
                 let state = 0, still = 0;
-                const onState = ({ aimed }) => { state++; if (aimed && !still) still = state; };
+                const onState = ({ aimed }) => { state++; if (aimed && !still && body.has_control) still = state; };
                 const onSeen = ({ event, types }) => { if (event === 'seen') for (const { name } of types) if (name.endsWith('_wool') && !told.has(name)) told.set(name, state); };
                 body.on('state', onState);
-                link.on('event', onSeen);
+                link.on('event', onSeen); // before they are there, since what is in view is told only once
+                for (const [color, ...at] of places) await server(`setblock ${at.join(' ')} ${color}_wool`);
+                await sleep(200);
+                still = 0;
                 await play('now find', { target: { block_type: 'beacon' }, range: 64 });
                 body.off('state', onState);
                 link.off('event', onSeen);
