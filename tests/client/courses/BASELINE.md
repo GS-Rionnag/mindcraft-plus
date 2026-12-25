@@ -29,6 +29,8 @@ progress has to be looked for in `pathfinder`. Commit f048c4f (src 9155f0d97a, m
 
 Got there: parkour, thin (died 3 times), water_maze, weird_blocks, hazard_blocks, crowd, monsters, collect_logs, collect_obsidian and farm_house.
 Most others need what it does not do yet: to build, to dig its way, or to dig under water. Before the movement work it was 0 of 41.
+The machine was overloaded during the last ten runs, from `mine_waterfall` on, so what failed among them (all but collect_obsidian and farm_house) has to be
+played again before it says anything.
 
 # The courses for rounds, on two machines
 
