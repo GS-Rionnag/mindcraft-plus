@@ -4,7 +4,6 @@
 import { AIR, NOT_FOR_FEET, TOPS, UNKNOWN } from './physics.js';
 
 const UP = 1.05, DOWN = 3.05; // blocks one can jump up, and drop without being hurt
-const DEEPEST = 12; // a drop that hurts is a way too, if there is no other
 const BEYOND = 25; // blocks of way beyond the body that are worked out too
 const HALF = 0.3;
 const AROUND = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2]];
@@ -18,7 +17,8 @@ export const GROUND = {
     // (src/body/path/plan.js). With this many blocks of way seen from its foot on it costs nothing on top
     blind: 15,
     onward: 12,
-    deep: 40, // and for a drop of more than 3 blocks, so that it is taken only if there is no other way
+    deep: 300, // and for a drop of more than 3 blocks, which is worse than any way round
+    deepest: DOWN, // blocks down that are a way at all. Where only a deeper drop leads on, the walker has to see to it
 };
 
 /** What it costs to come down so far onto a floor, in blocks of way. */
@@ -188,7 +188,7 @@ export class GroundWay {
             if (!column) continue;
             for (const floor of column.floors) {
                 const up = at_y - floor.y, { next } = floor;
-                if (up > UP || up < -DEEPEST || up > 0.6 && !floor.room || next.done) continue;
+                if (up > UP || up < -settings.deepest || up > 0.6 && !floor.room || next.done) continue;
                 if (dx && dz && !(this._passes(x + dx, z, floor.y, at_y) && this._passes(x, z + dz, floor.y, at_y))) continue;
                 // straight on to where this one goes, if one can walk there in a line
                 const beyond = here.to, climb = Math.max(0, up) * settings.climb + downCost(settings, -up, here.ahead);
@@ -260,7 +260,7 @@ export class GroundWay {
         const steps = Math.ceil(Math.min(far, longest) / 0.4);
         const sx = far ? -dz / far * HALF : 0, sz = far ? dx / far * HALF : 0;
         // a drop is a step of its own, not something on the way to a far place
-        const down = far < 1.6 ? DEEPEST : UP;
+        const down = far < 1.6 ? this.settings.deepest : UP;
         let { y } = from, last_x = Math.floor(from.x), last_z = Math.floor(from.z);
         for (let i = 1; i <= steps; i++) {
             const s = i * 0.4 / far, x = from.x + dx * Math.min(1, s), z = from.z + dz * Math.min(1, s);

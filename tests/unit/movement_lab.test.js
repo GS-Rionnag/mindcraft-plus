@@ -233,7 +233,7 @@ function ledge(seen, deep = 2) {
 test('it goes down where it cannot come up again only for a good reason', () => {
     const [blind, seen, deep] = [ledge(2), ledge(30), ledge(30, 5)];
     assert.ok(blind > seen + 10, `${blind} against ${seen}`);
-    assert.ok(deep > seen + EASY.deep, `${deep} against ${seen}`);
+    assert.ok(deep > seen + 10, `${deep} against ${seen}`); // that is no way for it, and it has to look for another
     assert.equal(downCost(EASY, 1, 0), 0);
 });
 
