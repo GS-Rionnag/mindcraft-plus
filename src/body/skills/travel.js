@@ -2,6 +2,8 @@ import { Planning } from '../path/plan.js';
 import { distance, flatDistance, yawTo } from './look.js';
 import { lineOver, swimOver } from './ground.js';
 import { AirSearch, SWIM_STATES, isDeep, swimLength, wayToLand, wayUp } from './air.js';
+import { runView } from './run_view.js';
+import { person } from '../practice/limits.js';
 
 // Gets the body along a planned way. The planner gives moves from block to block. A person does not walk from middle to
 // middle: this heads for the furthest block of the way it can go to in a straight line, which rounds off the corners, and
@@ -9,9 +11,9 @@ import { AirSearch, SWIM_STATES, isDeep, swimLength, wayToLand, wayUp } from './
 
 const THINK_MS = 15; // of a state, which is 50 ms. Nearly all plans take less
 const REST_MS = 35; // and while it stands and waits for the plan, where nothing is late but the plan
-// The head moves only for a reason. Any pitch in here shows the ground ahead, so one in here is kept
+// Any pitch in here shows the ground ahead. How low the eyes rest on the way is in run_view.js
 const WALKING = [5, 35];
-const UPHILL = [-15, 12]; // what is over the head further on has to be seen too
+const DOWN_FAR = 8; // blocks ahead in which a step down is a reason to look down
 const IN_VIEW = 28; // degrees up or down from the middle of the view that are surely in it
 const LOOK_FAR = 16; // blocks of a straight line judged ahead
 const SPARE = 0.08; // room kept from corners
@@ -66,6 +68,8 @@ class Traveller {
         this.body = ctx.body;
         this.memory = ctx.body.memory;
         this.goal = goal;
+        this.view = person();
+        this.calm = Infinity; // states since there was a reason to look down
         this.ignore = []; // points where looking taught nothing
         this.blocked = new Map(); // blocks a move to failed, and how often
         this.failures = 0;
@@ -1007,14 +1011,30 @@ class Traveller {
         if (plan.status === 'partial') {
             const { look } = plan;
             const flat = flatDistance(look, state);
-            if (flat < 12 && Math.abs(wrap(yawTo(state, look) - yaw)) < 40 && !this.memory.get(...blockOf(look))) return clamp(this.glimpse(look), -20, 50);
+            if (flat < 12 && Math.abs(wrap(yawTo(state, look) - yaw)) < 40 && !this.memory.get(...blockOf(look))) {
+                const pitch = clamp(this.glimpse(look), -20, 50);
+                if (pitch > this.view.run_view_down) this.calm = 0; // more to see down there follows mostly. Up at once and down again is a nod
+                return pitch;
+            }
         }
-        const [low, high] = line?.rises[0] < 4 ? UPHILL : WALKING;
+        const [low, high] = runView(this.view, line?.rises[0] < 4, this._looksDown());
         // a way to something high up, such as a ladder, shows only with the head up
         const goal = this.planned_goal;
         const up = goal.y - state.y > 2 && flatDistance(goal, state) < 20 ? Math.atan2(goal.y - state.eye, flatDistance(goal, state)) * 180 / Math.PI : -90;
         const most = Math.max(IN_VIEW - up, -15);
         return this.keep([Math.min(low, most), Math.min(high, most)]);
+    }
+
+    /** Whether there is a reason to look down, or was one a moment ago. What is right behind an edge shows only from close by. */
+    _looksDown() {
+        const { state, moves } = this;
+        let down = false;
+        for (let i = this.index; i < moves.length && !down; i++) {
+            if (flatDistance(middle(moves[i].to), state) > DOWN_FAR) break;
+            down = moves[i].to[1] < state.y - 0.6;
+        }
+        this.calm = down ? 0 : this.calm + 1;
+        return this.calm * 50 < this.view.run_view_rest_ms;
     }
 
     /** In the air: forwards, back or sideways, whatever brings it down on a point. */

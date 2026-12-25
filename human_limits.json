@@ -1,0 +1,13 @@
+{
+    "about": [
+        "What the bot can do of what a person's hands and eyes do. It goes as fast as it can within these.",
+        "Change a number and save. It holds from the next time on, with nothing to restart.",
+        "run_view_up, run_view_down: how many degrees below straight ahead it looks while it walks or runs over level ground, at least and at most. With 35 only the next few blocks show.",
+        "run_view_rest_ms: how long it keeps looking down after a step down or after ground it had not seen, before it looks ahead again."
+    ],
+    "person": {
+        "run_view_up": 0,
+        "run_view_down": 10,
+        "run_view_rest_ms": 1250
+    }
+}

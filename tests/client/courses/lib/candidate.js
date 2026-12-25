@@ -23,7 +23,7 @@ export const MAX_CANDIDATES = 5;
 const copies = path.join(path.dirname(fileURLToPath(import.meta.url)), '../candidates', String(SLOT));
 
 const PARTS = ['main.js', 'settings.js', 'package.json', 'src', 'profiles', 'bots/execTemplate.js', 'bots/lintTemplate.js',
-    'client-mod/src/main', 'client-mod/input-only-allowed.txt'];
+    'client-mod/src/main', 'client-mod/input-only-allowed.txt', 'human_limits.json'];
 const NAME = 'runner'; // of the agent in every candidate
 
 const git = (args, options = {}) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...options }).trim();
@@ -101,7 +101,9 @@ export class Candidate {
                 throw new Error(`${this.where} is neither a folder with a main.js in it nor a commit or branch.`);
             }
             // unpacked where it lies: one tar on Windows wants C:\ paths, and another takes them for another computer's
-            git(['archive', '-o', path.join(this.dir, 'code.tar'), this.origin.commit, ...PARTS]);
+            // an older commit has not all of them
+            const there = PARTS.filter(part => git(['ls-tree', '--name-only', this.origin.commit, part]));
+            git(['archive', '-o', path.join(this.dir, 'code.tar'), this.origin.commit, ...there]);
             execFileSync('tar', ['-xf', 'code.tar'], { cwd: this.dir });
             rmSync(path.join(this.dir, 'code.tar'));
         }

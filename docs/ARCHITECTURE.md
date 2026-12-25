@@ -228,6 +228,10 @@ OutsideAgents ─────┘                  src/body/skills/              
   straight line leads to (`skills/ground.js`), and does jumps over gaps, swimming, ladders and doors one at a time. It plans
   again when a block on the way is not what it was, when it is off the way or stuck, and when a way that ended at the edge of
   what was seen can go on.
+- On the way the eyes rest near the horizon, where a person looks: `runView` in `skills/run_view.js`, the one place that says how
+  high, for every skill that walks. They go down before a step down, since what is right behind an edge shows only from close by, and for
+  ground not seen yet, and up again soon after. `tests/unit/run_view.test.js` and `travel.test.js` hold it to that.
+- `practice/limits.js` reads `human_limits.json`, which says what a person's hands and eyes can do. Nothing else holds such numbers.
 - A long plan is spread over several states with `Planning`, while it walks on along the old one.
 - Travel does not wait for the answers to `hold` and `aim`: that would cost ticks. A refusal ends it at the next state.
 - `travel` watches the air in every state under water. It keeps the way it swam in by, and when the air left is only just
