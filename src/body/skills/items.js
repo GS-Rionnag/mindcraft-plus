@@ -109,7 +109,7 @@ export async function equip(ctx, { item_name }) {
 // ---- discard ----
 
 /** Turns if something within reach is in front, the ground too: what is thrown would bounce back or land at the feet. */
-async function faceOpenSpace(ctx) {
+export async function faceOpenSpace(ctx) {
     const { yaw, target } = await ctx.nextState();
     if (!target) return;
     await ctx.body.aimAlong(yaw, 0); // mostly it was only the ground

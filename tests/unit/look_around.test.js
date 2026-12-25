@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { readLimits } from '../../src/body/practice/limits.js';
 import { TASKS } from '../../src/body/skills/index.js';
+import { faceOpenSpace } from '../../src/body/skills/items.js';
 import { search } from '../../src/body/skills/container.js';
 import { find } from '../../src/body/skills/look.js';
 import { lookAround, wayRound } from '../../src/body/skills/look_around.js';
@@ -76,6 +77,20 @@ test('all chests but those known are found on the way round, and it ends with th
     assert.deepEqual(result.map(({ block }) => block.join()), ['2,64,-5', '7,64,-6', '-10,64,-4']);
     assert.equal(stood(steps), 0);
     assert.ok(trace.length > 20);
+});
+
+test('to throw something away it turns to the opening in the walls around it, and not to a slit', async t => {
+    const world = new SimWorld();
+    for (let x = -2; x <= 2; x++) for (let z = -2; z <= 2; z++) if (Math.max(Math.abs(x), Math.abs(z)) === 2) world.fill(x, 64, z, x, 66, z, 'stone');
+    for (let x = -1; x <= 1; x++) world.fill(x, 64, -2, x, 66, -2, 'air'); // behind it, 60 degrees wide
+    world.fill(2, 64, 0, 2, 66, 0, 'air'); // and a slit to the left
+    for (let i = 0; i < 6; i++) {
+        const { end, body, steps } = await look(t, faceOpenSpace, { world });
+        assert.equal(end.status, 'done');
+        assert.equal(body.state.target, null);
+        assert.ok(Math.abs(wrap(body.yaw - 180)) < 35, `it looks along ${wrap(body.yaw)}`);
+        assert.ok(stood(steps) <= 1);
+    }
 });
 
 test('the owner stops it in the middle, at any moment', async t => {
