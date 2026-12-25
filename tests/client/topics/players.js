@@ -41,10 +41,13 @@ const task = async (name, params) => (await begin(name, params)).ended;
 
 /** Watches both while something goes on: the least and the most between them. */
 async function watched(play) {
-    const seen = { least: Infinity, most: 0, on: true };
+    const seen = { least: Infinity, most: 0, on: true, path: [] };
+    const from = Date.now();
     const watching = (async () => {
         while (seen.on) {
-            const now = await gap();
+            const me = await status(), them = friend.position();
+            const now = apart(me, them);
+            seen.path.push(`${Date.now() - from}: ${me.x.toFixed(1)} ${me.z.toFixed(1)} looks ${me.yaw.toFixed(0)} ${me.pitch.toFixed(0)}, they ${them.x.toFixed(1)} ${them.z.toFixed(1)}`);
             seen.least = Math.min(seen.least, now);
             seen.most = Math.max(seen.most, now);
             await sleep(50);
@@ -82,6 +85,7 @@ async function followed(play, { most = 14, end = 6, passes = false } = {}) {
     // who comes past the bot has to have been near it, or this shows nothing
     const good = !early && (!passes || seen.least < 2) && seen.least >= BODY && seen.most <= most && last <= end && !now.down.length;
     if (good) console.log(`      ${numbers}`);
+    else console.log(seen.path.slice(0, 60).map(line => `        ${line}`).join('\n'));
     return good ? null : `${numbers}, held ${now.down}${early ? `, ended early: ${flat(early.text)}` : ''}`;
 }
 
