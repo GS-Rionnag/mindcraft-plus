@@ -100,7 +100,7 @@ test('a tunnel goes round a corner, and nothing beside or behind it breaks', asy
         assert.equal(status, 'done', message);
         assert.deepEqual([...names(body)], ['coal_ore']);
         assert.ok(middle(body.pauses) <= 7, body.pauses.join(' '));
-        assert.ok(body.presses <= 6 && Math.max(...body.pauses) < 75, `${body.presses} presses, ${body.pauses.join(' ')}`);
+        assert.ok(body.presses <= 5 && Math.max(...body.pauses.slice(0, 18)) <= 14, `${body.presses} presses, ${body.pauses.join(' ')}`);
     }
 });
 
@@ -118,15 +118,18 @@ test('a vein gives all of its ore, also what fell into the hole behind', async (
     }
 });
 
-test('lava that shows behind a block is not dug up to', async () => {
+test('when lava shows behind a block that broke, nothing near it is dug any more', async () => {
     const build = w => {
         rock(w);
-        w.fill(0, 65, 3, 0, 65, 6, 'coal_ore');
-        w.set(1, 65, 5, 'lava');
+        w.fill(0, 65, 3, 0, 65, 4, 'coal_ore');
+        w.fill(1, 64, 3, 2, 65, 4, 'coal_ore');
+        w.set(0, 65, 5, 'lava');
     };
-    const { status, body } = await collect(build, 'coal_ore', 4);
+    let at_sight = null;
+    const watch = (body) => { if (body.memory.get(0, 65, 5)) at_sight ??= body.broken.length; };
+    const { status, body } = await collect(build, 'coal_ore', 10, { watch });
     assert.equal(status, 'failed');
-    assert.deepEqual(body.broken, ['0,65,3,coal_ore', '0,65,4,coal_ore'].slice(0, body.broken.length));
+    assert.equal(body.broken.length, at_sight, body.broken.join(' '));
     assert.deepEqual(body.keys, []);
 });
 

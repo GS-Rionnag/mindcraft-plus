@@ -2,7 +2,7 @@ import { DIRECTIONS, HURTS } from '../path/blocks.js';
 import { isOutside } from '../outside.js';
 import { HOTBAR, aim, placeText, wholeOf } from './hands.js';
 import { distance, flatDistance, settle, yawTo } from './look.js';
-import { CannotDig, FALLS, SOFT, digAll } from './mine.js';
+import { CannotDig, FALLS, SOFT, digAll, keysTo } from './mine.js';
 import { placeAgainst } from './place.js';
 import { travelTo } from './walk.js';
 
@@ -405,7 +405,7 @@ class Stair {
                 there = left < 0.25 && Math.abs(state.y - goal.y) < 0.6 && state.on_ground;
                 if (there && speed < 0.02) return;
                 // it goes on for a little after the key is let go
-                const keys = left < 0.1 || left < speed * 1.2 ? [] : this.keysTo(state, goal);
+                const keys = left < 0.1 || left < speed * 1.2 ? [] : keysTo(state, goal);
                 if (dig) keys.push('attack');
                 if (goal.y - state.y > 0.55 && left > 0.3) keys.push('jump');
                 if (keys.join() !== held) {
@@ -429,14 +429,6 @@ class Stair {
     /** Whether sand or gravel lies in one of these places. */
     fellInto(cells) {
         return cells.some(at => FALLS.test(this.memory.get(...at)?.name));
-    }
-
-    keysTo(state, goal) {
-        const off = wrap(yawTo(state, goal) - state.yaw) * Math.PI / 180;
-        const keys = [];
-        if (Math.abs(Math.cos(off)) > 0.38) keys.push(Math.cos(off) > 0 ? 'forward' : 'back');
-        if (Math.abs(Math.sin(off)) > 0.38) keys.push(Math.sin(off) > 0 ? 'right' : 'left');
-        return keys;
     }
 
     /** Places a torch on the wall beside the next step, when it is dark and there is one in the hotbar. */
