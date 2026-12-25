@@ -17,6 +17,7 @@ import { goThere } from './travel.js';
 //   TUNNEL_REPEAT=4        runs of each kind
 //   TRICKS_RACE=1          with the hands for a race, not those of a person. MINDCRAFT_LIMITS=file: with other limits than
 //                          those in human_limits.json
+//   TUNNEL=limits          other numbers in the file while it runs. It writes to the file MINDCRAFT_LIMITS names
 
 export const manual = true; // it takes minutes
 
@@ -80,6 +81,27 @@ async function race(app, name, repeat) {
     check(`${name}: fewer than 5% of the taps come late`, bad < 0.05 * sum('taps'), `${sum('late')} pressed late, ${sum('long')} let go late, ${sum('lost')} lost, of ${sum('taps')}`);
 }
 
+/** The owner changes a number and saves. Nothing is started again. */
+async function limits(app) {
+    section('other limits, saved while it runs');
+    const file = process.env.MINDCRAFT_LIMITS;
+    if (!file) throw new Error('MINDCRAFT_LIMITS has to name a file it may write to');
+    const sets = readLimits();
+    const runs = [await runThrough(app, 'straight', 'off', await dig('straight'))];
+    for (const presses_per_second of [7, 5, 3]) {
+        writeFileSync(file, JSON.stringify({ ...sets, person: { ...sets.person, presses_per_second } }));
+        const one = await runThrough(app, 'straight', 'on', await dig('straight'));
+        const at = presses(one.rows);
+        one.most = Math.max(...at.map(t => at.filter(other => other <= t && t - other < 20).length));
+        runs.push(one);
+        check(`${presses_per_second} a second: it is there unhurt, and never taps more often than that`, one.there && !one.hurt && one.most <= presses_per_second && one.taps > 5, `${one.whole.toFixed(2)} s, ${one.roof.toFixed(2)} under the roof, plain ${runs[0].whole.toFixed(2)} and ${runs[0].roof.toFixed(2)}; ${one.taps} taps, ${one.most} in a second at most, ${one.late.late + one.late.long + one.late.lost} late`);
+    }
+    writeFileSync(file, JSON.stringify(sets));
+    mkdirSync(RESULTS, { recursive: true });
+    writeFileSync(path.join(RESULTS, `limits-${Date.now()}.json`), JSON.stringify(runs));
+    check('slower limits take longer, and all are quicker than plain', runs[1].roof < runs[2].roof && runs[2].roof < runs[3].roof && runs[3].roof < runs[0].roof);
+}
+
 const TOUCHES = [
     ['the mouse', async () => { await driver('move', { x: 500, y: 300 }); await driver('move', { x: 503, y: 300 }); }, () => {}],
     ['a key', () => press(KEY.TAB), () => release(KEY.TAB)],
@@ -134,6 +156,7 @@ export async function run() {
     const app = await connectApp();
     for (const name of names) {
         if (name === 'stop') await stops(app, Number(process.env.TUNNEL_STOPS ?? 20));
+        else if (name === 'limits') await limits(app);
         else await race(app, name, Number(process.env.TUNNEL_REPEAT ?? 2));
     }
     await tricks('off');
