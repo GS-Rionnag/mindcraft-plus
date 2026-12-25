@@ -69,6 +69,11 @@ export class Work {
         return this.screen.slots.filter(slot => parts.includes(slot.container) && slot.count && (name === undefined || slot.name === name));
     }
 
+    /** The parts of the screen that are not the player's inventory. */
+    get beyond() {
+        return [...new Set(this.screen.slots.map(({ container }) => container))].filter(part => !PLAYER.includes(part));
+    }
+
     count(parts, name) {
         return this.stacks(parts, name).reduce((sum, slot) => sum + slot.count, 0);
     }
@@ -176,27 +181,28 @@ export class Work {
         return !this.carried;
     }
 
-    /** What the player has, as {name: count}. */
-    owned() {
+    /** What there is in some parts of the screen, the player's if not given, as {name: count}. */
+    owned(parts = PLAYER) {
         const counts = {};
-        for (const { name, count } of this.stacks(PLAYER)) counts[name] = (counts[name] ?? 0) + count;
+        for (const { name, count } of this.stacks(parts)) counts[name] = (counts[name] ?? 0) + count;
         return counts;
     }
 
     /** Shift-clicks a stack over to the other side. If the click hit another one, that is brought back. Throws Misclick. */
     async _quick(index) {
         const { name } = this.slot(index);
+        const beyond = this.beyond;
         const before = this.owned();
-        const changed = () => {
-            const now = this.owned();
-            return Object.keys({ ...before, ...now }).map(item => [item, (now[item] ?? 0) - (before[item] ?? 0)]).filter(([, more]) => more);
-        };
+        const there = this.owned(beyond);
+        const gain = (item) => this.count(PLAYER, item) - (before[item] ?? 0);
+        // what only the player's side got was picked up meanwhile, and is no slip
+        const slipped = () => Object.keys({ ...before, ...this.owned() }).map(item => [item, gain(item)])
+            .filter(([item, more]) => item !== name && more && this.count(beyond, item) - (there[item] ?? 0) === -more);
         await this.press(index, { shift: true });
-        await this.until(() => changed().length, SETTLE_STATES);
-        const wrong = changed().filter(([item]) => item !== name);
-        const beyond = [...new Set(this.screen.slots.map(({ container }) => container))].filter(part => !PLAYER.includes(part));
+        await this.until(() => gain(name) || slipped().length, SETTLE_STATES);
+        const wrong = slipped();
         for (const [item, more] of wrong) await this.transfer(item, Math.abs(more), ...(more > 0 ? [PLAYER, beyond] : [beyond, PLAYER]));
-        if (wrong.length || !changed().length) throw new Misclick();
+        if (wrong.length || !gain(name)) throw new Misclick();
     }
 
     /**
@@ -225,7 +231,8 @@ export class Work {
             await this.retry(async () => {
                 const now = this.slot(source.index);
                 if (moved() !== last || !alike(now, source)) return; // the try before did more than it seemed
-                if (quick && fits === now.count) {
+                // nothing can be put back into the output of a furnace, and a shift-click leaves there what does not fit
+                if (quick && (fits === now.count || now.container === 'output')) {
                     await this._quick(source.index);
                 } else {
                     const target = this.place(to, now);
@@ -235,7 +242,8 @@ export class Work {
             stuck = moved() > best ? 0 : stuck + 1;
             best = Math.max(best, moved());
         }
-        if (quick && moved() > count) await this.transfer(name, moved() - count, to, from); // a slip took more
+        // a slip took more. From a furnace it is one that got done meanwhile
+        if (quick && moved() > count && [...from, ...to].includes('container')) await this.transfer(name, moved() - count, to, from);
         return moved();
     }
 }
@@ -276,12 +284,15 @@ export async function inScreen(ctx, open, fn) {
     } finally {
         // the mod has closed it already when the owner took over. When another driver did, or something went wrong, the mod
         // still sees to it that nothing drops
+        const held = work.carried || work.stacks(['grid']).length;
         if (body.has_control) {
             const closing = body.closeScreen();
             if (done) await closing;
             else await closing.catch(() => {});
         }
         if (done) for (let i = 0; i < 40 && (await ctx.nextState()).screen; i++);
+        // the next task reads the inventory, and the server has yet to put back there what was on the cursor
+        else if (held) for (let i = 0; i < SERVER_STATES && body.has_control; i++) await body.nextState().catch(() => {});
     }
 }
 

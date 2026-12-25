@@ -372,6 +372,84 @@ test('a furnace that is protected is not told as emptied', async () => {
     }
 });
 
+test('a burning furnace is emptied, whenever the next item gets done', async () => {
+    const items = [{ slot: 0, name: 'raw_iron', count: 12 }, { slot: 1, name: 'coal', count: 3 }, { slot: 2, name: 'iron_ingot', count: 9 }];
+    const speed = 200;
+    await Promise.all(Array.from({ length: 40 }, (_, i) => speed - 40 + i).map(done => withBody({ pace: 5, speed, furnaces: { [NEAR]: items }, blocks: { [NEAR]: 'furnace' } }, async (body, run) => {
+        Object.assign(body.boxes[NEAR], { fire: 1e6, done });
+        const result = await run('clearFurnace', {});
+        assert.ok(result.success, `${done}: ${result.message}`);
+        assert.deepEqual([count(body, 'coal'), count(body, 'raw_iron') + count(body, 'iron_ingot')], [3, 21]);
+        assert.match(result.message, new RegExp(`${count(body, 'iron_ingot')} iron_ingot`));
+        assert.match(result.message, new RegExp(`${count(body, 'raw_iron')} raw_iron`));
+    })));
+    // one got done on the server just before the click on the input, and the game hears of it after
+    await withBody({ speed: 1e9, furnaces: { [NEAR]: items }, blocks: { [NEAR]: 'furnace' } }, async (body, run) => {
+        body.boxes[NEAR].fire = 1e9;
+        const task = run('clearFurnace', {});
+        while (!count(body, 'raw_iron')) await body.nextState();
+        body.items.find(({ name }) => name === 'raw_iron').count--;
+        body.boxes[NEAR][2] = { name: 'iron_ingot', count: 1 };
+        const result = await task;
+        assert.ok(result.success, result.message);
+        assert.deepEqual([count(body, 'raw_iron'), count(body, 'iron_ingot')], [11, 10]);
+        assert.match(result.message, /10 iron_ingot/);
+    });
+});
+
+test('what of the output has no room stays in the output', async () => {
+    for (const input of [[], [{ slot: 0, name: 'raw_iron', count: 5 }]]) {
+        const items = [{ slot: 0, name: 'iron_ingot', count: 34 }, ...full('dirt', 1)];
+        await withBody({ furnaces: { [NEAR]: [...input, { slot: 2, name: 'iron_ingot', count: 50 }] }, blocks: { [NEAR]: 'furnace' }, items }, async (body, run) => {
+            const result = await run('clearFurnace', {});
+            assert.match(result.message, /You took 30 iron_ingot[^]*inventory is full: .*20 iron_ingot/);
+            assert.deepEqual(body.cursor_at_close, { count: 0 });
+            assert.deepEqual(body.boxes[NEAR][2], { name: 'iron_ingot', count: 20 });
+        });
+    }
+});
+
+test('what is picked up during a click stays with the player', async () => {
+    const chests = { [NEAR]: [0, 1, 2].map(slot => ({ slot, name: 'coal', count: 64 })) };
+    for (const name of ['takeFromChest', 'putInChest']) {
+        const taking = name === 'takeFromChest';
+        await Promise.all(Array.from({ length: 24 }, (_, i) => withBody({ pace: 5, chests: taking ? chests : { [NEAR]: [] }, blocks: { [NEAR]: 'chest' }, items: taking ? [] : chests[NEAR].map(item => ({ ...item })) }, async (body, run) => {
+            const task = run(name, { items: { coal: 192 } });
+            while (!body.open) await body.nextState();
+            for (let j = 0; j < i; j++) await body.nextState();
+            body.give('diamond', 3);
+            const result = await task;
+            assert.ok(result.success, result.message);
+            assert.equal(count(body, 'diamond'), 3, `${name}, picked up after ${i}`);
+        })));
+    }
+});
+
+test('what arrives after the screen of a chest or furnace is waited for', async () => {
+    for (const late of [1, 3]) {
+        await withBody({ late, chests: { [NEAR]: [{ slot: 0, name: 'bread', count: 10 }] }, blocks: { [NEAR]: 'chest' } }, async (body, run) => {
+            assert.match((await run('viewChest', {})).message, /10 bread/);
+            assert.ok((await run('takeFromChest', { items: { bread: 4 } })).success);
+        });
+        await withBody({ late, furnaces: { [NEAR]: [{ slot: 2, name: 'iron_ingot', count: 8 }] }, blocks: { [NEAR]: 'furnace' } }, async (body, run) => {
+            assert.match((await run('clearFurnace', {})).message, /You took 8 iron_ingot/);
+        });
+    }
+});
+
+test('a task that cuts another off finds what was on the cursor back in the inventory', async () => {
+    for (const back of [1, 4, 14]) {
+        await withBody({ pace: 4, back, chests: { [NEAR]: [] }, blocks: { [NEAR]: 'chest' }, items: [{ slot: 0, name: 'coal', count: 20 }] }, async (body) => {
+            const runner = new TaskRunner(body, TASKS);
+            const first = runner.run('putInChest', { items: { coal: 14 } });
+            while (!body.cursor.count) await body.nextState();
+            const next = await runner.run('discard', { items: { coal: 20 } });
+            assert.equal((await first).status, 'interrupted');
+            assert.equal(next.status, 'done', `back after ${back}: ${next.message}`);
+        });
+    }
+});
+
 test('a hopper or another player that empties the chest does not make the inventory full', async () => {
     const withChest = (fn) => withBody({ pace: 4, chests: { [NEAR]: [{ slot: 0, name: 'coal', count: 64 }] }, blocks: { [NEAR]: 'chest' } }, async (body, run) => {
         const task = run('takeFromChest', { items: { coal: 64 } });

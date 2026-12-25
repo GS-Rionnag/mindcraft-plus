@@ -16,12 +16,13 @@ const OPENING = 60; // states the mod waits for a screen
  * next to it (seed: which of them do), stop_at: the click at which the owner takes over, speed: states for one smelted item,
  * lag: states until a screen that was asked for opens, pace: states a click takes, undo: the server does not allow clicks in
  * a chest or furnace, and sets each of them right so many states later, only_box: it does allow those on the player's own
- * slots, refusal: what the mod says instead of waiting for a screen.
+ * slots, late: states until what is in a chest or furnace is shown in its screen, back: states until what was on the cursor or
+ * in the grid is back in the inventory, refusal: what the mod says instead of waiting for a screen.
  */
 export class ScreenBody extends MiningBody {
-    constructor({ chests = {}, furnaces = {}, slips = 0, seed = 1, stop_at = 0, speed = 3, lag = 0, pace = 0, undo = 0, only_box = false, refusal = null, ...options } = {}) {
+    constructor({ chests = {}, furnaces = {}, slips = 0, seed = 1, stop_at = 0, speed = 3, lag = 0, pace = 0, undo = 0, only_box = false, late = 0, back = 0, refusal = null, ...options } = {}) {
         super(options);
-        Object.assign(this, { slips, seed, stop_at, speed, lag, pace, undo, only_box, refusal, answers: [], uses: 0, use_delay: 0, coming: [], clicks: 0, thrown: {}, open: null, cursor: { ...EMPTY }, boxes: {} });
+        Object.assign(this, { slips, seed, stop_at, speed, lag, pace, undo, only_box, late, back, refusal, coming_back: [], answers: [], uses: 0, use_delay: 0, coming: [], clicks: 0, thrown: {}, open: null, cursor: { ...EMPTY }, boxes: {} });
         for (const [at, items] of Object.entries(chests)) this.boxes[at] = this._box(27, items);
         for (const [at, items] of Object.entries(furnaces)) this.boxes[at] = Object.assign(this._box(3, items), { fire: 0, done: 0 });
     }
@@ -52,7 +53,7 @@ export class ScreenBody extends MiningBody {
     everything() {
         const all = { ...this.thrown };
         const add = ({ name, count }) => { if (count) all[name] = (all[name] ?? 0) + count; };
-        [...this.items, this.cursor, ...Object.values(this.boxes).flat(), ...(this.open?.grid ?? [])].forEach(add);
+        [...this.items, this.cursor, ...this.coming_back.map(({ stack }) => stack), ...Object.values(this.boxes).flat(), ...(this.open?.grid ?? [])].forEach(add);
         return all;
     }
 
@@ -105,7 +106,7 @@ export class ScreenBody extends MiningBody {
         const show = (stack) => !stack.count ? { count: 0 } : { name: stack.name, count: stack.count, max: maxOf(stack.name), kind: stack.name, plain: true };
         return {
             type: this.open.type, title: 'Chest', named: false,
-            slots: this._slots().map((slot, index) => ({ index, container: slot.container, ...show(slot.get()) })),
+            slots: this._slots().map((slot, index) => ({ index, container: slot.container, ...show(this.open.unseen > 0 && this.open.box?.includes(slot.get()) ? EMPTY : slot.get()) })),
             carried: this.cursor.count ? show(this.cursor) : null,
             ...(this.open.type === 'furnace' && { lit: this.open.box.fire > 0 }),
         };
@@ -146,6 +147,10 @@ export class ScreenBody extends MiningBody {
     _leave() {
         if (!this.open) return;
         for (const stack of [this.cursor, ...(this.open.grid ?? [])]) {
+            if (this.back && stack.count) {
+                this.coming_back.push({ stack, left: this.back });
+                continue;
+            }
             const left = this._insert({ ...stack }, this._slots().filter(({ container }) => ['hotbar', 'inventory'].includes(container)));
             if (left.count) this._drop(left);
         }
@@ -323,6 +328,9 @@ export class ScreenBody extends MiningBody {
     tick() {
         for (const box of Object.values(this.boxes)) if ('fire' in box) this._smelt(box);
         this._answer();
+        if (this.open?.unseen) this.open.unseen--;
+        this.coming_back.forEach(it => { if (--it.left <= 0) this.give(it.stack.name, it.stack.count); });
+        this.coming_back = this.coming_back.filter(({ left }) => left > 0);
         this._useBlock();
         if (this.opening && --this.opening.left <= 0) {
             this.opening.reject(new Error('No screen opened.'));
@@ -352,7 +360,7 @@ export class ScreenBody extends MiningBody {
         while (this.coming.length && this.coming[0].left < 0) {
             const { type, at } = this.coming.shift();
             this._leave();
-            this.open = { type, box: this.boxes[at], foreign: !this.opening, ...(type === 'crafting' && { grid: this._box(9, []) }) };
+            this.open = { type, box: this.boxes[at], foreign: !this.opening, unseen: this.late, ...(type === 'crafting' && { grid: this._box(9, []) }) };
             this.keys = [];
             this.opening?.resolve(this._show());
             this.opening = null;

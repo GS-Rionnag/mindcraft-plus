@@ -1,6 +1,6 @@
 import { itemCounts, placeText, plain } from './hands.js';
 import { atBlock, given, search } from './container.js';
-import { PLAYER, REFUSED, inInventory, settleMoved } from './screen.js';
+import { PLAYER, REFUSED, inInventory } from './screen.js';
 import { FUEL, SMELTING, groups, missing, needs, planText, recipesFor } from '../recipes.js';
 
 // Crafting and smelting, by putting the items into the slots.
@@ -10,6 +10,7 @@ const STACK = 64;
 const RESULT_STATES = 60; // the server works out the result, and may be far away
 const ONE_SMELT = 200; // ticks
 const LOOK_EVERY = 10; // states between looks at a furnace
+const CLEAR_TRIES = 3;
 const COLD = 60; // states without a fire that mean that it is out
 
 // what stays of an item when it is crafted with, and how many of that go into a slot
@@ -320,20 +321,26 @@ export async function clearFurnace(ctx, { furnace }) {
     const { place, problem: none } = furnace ? await given(ctx, furnace, FURNACES, 'a furnace') : { place: (await search(ctx, FURNACES, 32))[0] };
     if (none || !place) return ctx.fail(none ?? 'You looked around and see no furnace.');
     const { problem, result } = await atBlock(ctx, place, FURNACES, async work => {
-        const taken = {};
-        const refused = new Set();
+        const parts = ['output', 'input', 'fuel'];
         const before = work.owned();
-        // the output again after the input, when nothing more can get done
-        for (const part of ['output', 'input', 'output', 'fuel']) {
-            for (const [name, count] of Object.entries(await takeOut(work, part))) taken[name] = (taken[name] ?? 0) + count;
+        const names = new Set();
+        const left = () => work.stacks(parts);
+        const fits = () => left().some(stack => work.room(PLAYER, stack));
+        // more than once, because something may get done between a look and a click. The server's word is waited for each time
+        for (let i = 0; i < CLEAR_TRIES && fits(); i++) {
+            for (const part of parts) {
+                names.add(inFurnace(work, part).name);
+                await takeOut(work, part);
+            }
+            await work.settle();
         }
-        await settleMoved(work, taken, refused, name => work.count(PLAYER, name) - (before[name] ?? 0));
-        return { taken, refused: refused.size > 0, left: work.stacks(['output', 'input', 'fuel']).map(({ name, count }) => `${count} ${name}`) };
+        const taken = Object.fromEntries([...names].filter(name => name).map(name => [name, work.count(PLAYER, name) - (before[name] ?? 0)]));
+        return { taken, refused: fits(), left: left().map(({ name, count }) => `${count} ${name}`) };
     });
     if (problem) return ctx.fail(problem);
     const where = `the ${place.name} at ${placeText(place.block)}`;
-    const what = Object.entries(result.taken).filter(([, count]) => count).map(([name, count]) => `${count} ${name}`).join(', ');
+    const what = Object.entries(result.taken).filter(([, count]) => count > 0).map(([name, count]) => `${count} ${name}`).join(', ');
     ctx.log(what ? `You took ${what} out of ${where}.` : `There was nothing ${result.left.length ? 'taken out of' : 'in'} ${where}.`);
-    if (result.refused) ctx.fail(`${REFUSED} ${result.left.join(', ') || 'Something'} stayed in the furnace.`);
+    if (result.refused) ctx.fail(`${REFUSED} ${result.left.join(', ')} stayed in the furnace.`);
     else if (result.left.length) ctx.fail(`Your inventory is full: ${result.left.join(', ')} stayed in the furnace.`);
 }

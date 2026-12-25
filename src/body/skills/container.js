@@ -7,6 +7,7 @@ import { inScreen } from './screen.js';
 
 const LOOKS_AROUND = 5; // views that make a full circle
 const CLICK = 3; // states in which the button goes down and is seen by the game, but fewer than the 4 ticks of a second click
+const FILL_STATES = 5; // what is in a chest comes from the server after its screen, mostly in the same tick
 const NEAR = 4; // blocks from the eye, within reach of any part of it that is seen
 
 /**
@@ -142,6 +143,7 @@ export async function atBlock(ctx, place, types, fn) {
     if (!screen) return { problem: `The ${place.name} at ${placeText(place.block)} did not open, though you clicked it twice and waited. A block on top of a chest keeps it shut, and some places are protected.` };
     return inScreen(ctx, () => Promise.resolve(screen), async work => {
         if (!types.some(type => screen.type === type || type.test?.(screen.type))) return { problem: `Clicking the ${place.name} opened something else, which you closed again.` };
+        if (screen.type !== 'crafting') await work.until(() => work.stacks(work.beyond).length, FILL_STATES);
         return { result: await fn(work) };
     });
 }
