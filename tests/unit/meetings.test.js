@@ -81,7 +81,9 @@ test('ignore: it walks on and hits nobody, and is told what that cost', () => am
     assert.ok(t.body.health < 20);
     // how far it is when that one hits depends on the clock of the planner, so it may be just out of view
     assert.match(message, /(A zombie|Something unseen) hit you: 1\d of 20 health left\. Your order is to ignore it, so goTo goes on\./);
-    assert.deepEqual(t.lines.map(line => line.replace(/\d+ ahead/, 'N ahead')), ['4 zombies N ahead: ignore (order)']);
+    assert.match(t.lines[0], /^4 zombies \d+ ahead: ignore \(order\)$/);
+    const more = t.lines.slice(1); // and then the owner reads that too, once
+    assert.ok(more.length <= (/Something unseen/.test(message) ? 1 : 0) && more.every(line => /^something unseen .*: ignore \(order\)$/.test(line)), t.lines.join());
 }));
 
 test('leave at 10: it gets away at that health, whatever was chosen', async () => {
