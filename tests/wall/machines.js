@@ -7,6 +7,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { Source } from './source.mjs';
+import { Windows } from './windows.js';
 
 const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'source.mjs');
 const FOLDER = '~/mindcraft-tests'; // all there is of ours on another computer
@@ -20,13 +21,20 @@ export class Here {
         this.label = 'this PC';
         this.problem = null;
         this.source = new Source(options);
+        this.windows = new Windows();
     }
 
-    open() { this.source.forget(); }
-    close() {}
+    open() {}
+    close() { this.windows.close(); }
     scan() { return Promise.resolve(this.source.scan()); }
     now(id) { return this.source.now(id); }
-    picture(id, options) { return this.source.picture(id, options); }
+
+    /** From the window, if there is one, which costs the game nothing and works for every branch. Else from the test. */
+    async picture(id, options) {
+        const run = this.source.current.get(id);
+        const body = run && await this.windows.picture(run.pid, options.width);
+        return body ? { type: 'image/jpeg', n: null, at: Date.now(), body } : this.source.picture(id, options);
+    }
 }
 
 /** Another computer, by its ssh alias. The script goes there each time the page is opened, and ends when it is closed. */

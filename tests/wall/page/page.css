@@ -57,6 +57,7 @@ select { background: var(--card); color: var(--ink); border: 1px solid var(--edg
 #below h2 span { color: var(--quiet); font-weight: 400; }
 #below li { border-top: 1px solid var(--edge); padding: 7px 0; font-size: .9rem; }
 #below h2 + ol { margin-top: 6px; }
+#quiet_box { margin-bottom: 18px; }
 #below li p { color: var(--quiet); font-size: .84rem; overflow-wrap: anywhere; }
 #below li button.open { all: unset; cursor: pointer; display: block; width: 100%; }
 #below li button.open:hover b { text-decoration: underline; }

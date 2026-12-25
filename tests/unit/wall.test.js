@@ -96,6 +96,8 @@ test('an end is passed, failed with the first reason, stopped or scored', () => 
     assert.equal(outcome({ id: '1', code: 0, test: null, log: null }).how, 'passed');
     assert.equal(outcome({ id: 'old-1', code: null, test: null, log: null }).how, 'unknown');
     assert.deepEqual(partWords({ test: null, log: { topics: 1, section: 'x' }, parts: ['a', 'b', 'c'] }), { n: 2, of: 3, name: null });
+    const fights = commandWords(['node', 'tests/client/fights.js', '--times', '5', 'flee', 'zombie:day:fists', 'pen'], null);
+    assert.deepEqual(partWords({ test: null, log: { passed: 1, failed: 0, lines: ['x'] }, ...fights }), { n: 2, of: 3, name: 'a zombie by day with bare hands' });
 });
 
 test('history never grows past its limits, and finds a moment', () => {
@@ -242,6 +244,7 @@ test('a page sees a running test, gets pictures only of what it shows, and the o
         await until('the page to be gone', () => !wall.pages.size);
         clearTimeout(wall.closing);
         wall.timers.forEach(clearInterval);
+        wall.machines[0].close();
         server.close();
         server.closeAllConnections();
     }

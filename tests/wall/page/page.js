@@ -43,7 +43,8 @@ const facts = (...parts) => parts.filter(text => text).map(capital).join('. ');
 const clock = (at) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const capital = (text) => text ? text[0].toUpperCase() + text.slice(1) : '';
 
-const whoText = ({ whose, why }) => `${whose ?? 'not known who'}${why ? `, for: ${why}` : ''}`;
+/** Whose it is and why it runs, as far as that is known. */
+const whoText = ({ whose, why }) => capital(whose && why ? `${whose}, for: ${why}` : whose ?? why ?? '');
 
 const several = () => new Set([...runs.values()].map(({ machine }) => machine)).size > 1;
 
@@ -90,8 +91,8 @@ function newTile(key) {
 
 function noPicture(run) {
     if (run.state === 'ended') return 'No picture of it was kept';
-    if (run.sees === 'live') return run.doing ? '' : 'The game is starting';
-    return 'This test has no picture yet';
+    if (run.sees === 'live' && run.doing) return '';
+    return run.sees ? 'The game is not open yet' : 'This one cannot show a picture yet';
 }
 
 function drawTile(key) {
@@ -113,10 +114,10 @@ function drawTile(key) {
     }
     tile.track.style.visibility = run.part?.of > 1 ? '' : 'hidden';
     tile.bar.style.width = run.part ? `${100 * (run.part.n - 1) / run.part.of}%` : '0';
-    const who = `${capital(run.whose ?? 'Not known who')}|${run.why ?? ''}`;
+    const who = `${run.whose ?? ''}|${run.why ?? ''}`;
     if (tile.who_said !== who) {
         tile.who_said = who;
-        tile.who.replaceChildren(capital(run.whose ?? 'Not known who'), make('span', 'why', run.why ? `, for: ${run.why}` : ''));
+        tile.who.replaceChildren(capital(run.whose ?? run.why ?? ''), make('span', 'why', run.whose && run.why ? `, for: ${run.why}` : ''));
         tile.who.title = run.why ?? '';
     }
     tile.box.classList.toggle('faults', run.failed > 0);
@@ -135,7 +136,19 @@ function layOut(count) {
     if (!count) return;
     const wall = $('wall');
     const width = wall.clientWidth - 32;
-    const height = innerHeight - wall.getBoundingClientRect().top - scrollY - 14;
+    const whole = innerHeight - wall.getBoundingClientRect().top - scrollY - 14;
+    // what waits and what ended stays in view, as long as the tiles do not get small for it
+    const fits = [whole * 0.62, whole].map(height => fitIn(width, height, count));
+    const best = fits[0].size >= 300 ? fits[0] : fits[1];
+    // on a small screen it scrolls rather than show tiles nobody can read
+    const size = Math.floor(Math.max(best.size, Math.min(190, width)));
+    const columns = best.size >= 190 ? best.columns : Math.max(1, Math.floor((width + 10) / (size + 10)));
+    wall.style.gridTemplateColumns = `repeat(${columns}, ${size}px)`;
+    wall.classList.toggle('tight', best.tight);
+}
+
+/** The largest tiles of which count fit: {size, columns, tight}. */
+function fitIn(width, height, count) {
     let best = { size: 0, columns: 1, tight: false };
     for (const [tight, words] of [[false, 108], [true, 88]]) {
         for (let columns = 1; columns <= count; columns++) {
@@ -147,15 +160,11 @@ function layOut(count) {
         }
         if (best.size >= 270) break;
     }
-    // on a small screen it scrolls rather than show tiles nobody can read
-    const size = Math.floor(Math.max(best.size, Math.min(190, width)));
-    const columns = best.size >= 190 ? best.columns : Math.max(1, Math.floor((width + 10) / (size + 10)));
-    wall.style.gridTemplateColumns = `repeat(${columns}, ${size}px)`;
-    wall.classList.toggle('tight', best.tight);
+    return best;
 }
 
 function drawWall() {
-    const running = keys.map(key => runs.get(key)).filter(run => run?.state === 'runs' && sifted(run)).sort(SORTS[$('sort').value]);
+    const running = keys.map(key => runs.get(key)).filter(run => run?.state === 'runs' && run.game && sifted(run)).sort(SORTS[$('sort').value]);
     const shown = new Set(running.map(({ key }) => key));
     for (const [key, { box }] of tiles) {
         if (shown.has(key)) continue;
@@ -195,6 +204,9 @@ function row(run, ...inside) {
 function drawBelow() {
     const all = keys.map(key => runs.get(key)).filter(run => run && sifted(run));
     const now = Date.now();
+    const quiet = all.filter(({ state, game }) => state === 'runs' && !game);
+    $('quiet_box').hidden = !quiet.length;
+    $('quiet').replaceChildren(...quiet.map(run => make('li', '', make('b', '', run.about), make('p', '', facts(whoText(run), `runs for ${span(now - run.started)}`, several() && run.machine)))));
     const waiting = all.filter(({ state }) => state === 'waits').sort((a, b) => a.machine.localeCompare(b.machine) || a.place - b.place);
     put($('waiting_count'), waiting.length ? String(waiting.length) : '');
     $('waiting').replaceChildren(...waiting.map(run => make('li', '', make('b', '', run.about), make('p', '', facts(
@@ -336,7 +348,7 @@ function drawBig() {
         put($('big_part'), [part.about ?? capital(part.name ?? ''), attemptText(part)].filter(text => text).join('. '));
         $('big_bar').style.width = `${100 * (run.state === 'ended' ? part.n : part.n - 1) / (part.of || 1)}%`;
     }
-    $('body_box').hidden = !shown && !from_past;
+    $('body_box').hidden = !(shown ?? from_past)?.keys;
     drawKeys((shown ?? from_past)?.keys ?? []);
     gauge('health', (shown ?? from_past)?.health);
     gauge('food', (shown ?? from_past)?.food);

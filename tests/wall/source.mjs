@@ -99,6 +99,7 @@ export class Source {
         this.runs_dir = path.join(runs, 'runs');
         this.tests_dir = path.join(runs, 'tests');
         this.slots_dir = slots;
+        this.places_dir = path.join(runs, '../places'); // where tests/remote gives out the cores of the other machine
         this.files = new Map(); // file: {modified, content}, for what is JSON
         this.logs = new Map(); // id: {read, log}
         this.old = new Map(); // pid: what is known of a run the queue in use wrote no record of
@@ -245,12 +246,22 @@ export class Source {
             });
     }
 
+    /** Runs of another machine, which has no queue but gives out its cores, as records. */
+    _places() {
+        const places = this._folder(this.places_dir).filter(({ pid }) => alive(pid)).sort((a, b) => a.since - b.since);
+        let waits = 0;
+        return places.map(({ id, pid, since, started, who, what, slot, game }) => ({
+            id: `place-${id}`, pid, command: String(what ?? '').split(' '), root: null, whose: null, by: null, for: who ?? null, why: null, alone: false, kind: 2, game: !!game, slot,
+            queued: since, started: started ?? null, ended: null, code: null, state: started ? 'runs' : 'waits', place: started ? null : ++waits }));
+    }
+
     /** Everything there is: {ids, changed}. ids in order, changed with each run that is not as it was the last time. */
     scan() {
         const queue = this._queue();
         const records = this._folder(this.runs_dir);
         const recorded = new Set(records.filter(({ ended }) => !ended).map(({ pid }) => pid));
         const tests = this._folder(this.tests_dir);
+        const places = this._places();
         const place = new Map(queue.waiting.map(({ pid }, i) => [pid, i + 1]));
         const used = new Set();
         const runs = [];
@@ -264,6 +275,11 @@ export class Source {
             const ended = record.ended ?? (here ? null : test?.ended ?? modified(path.join(this.runs_dir, `${record.id}.log`)) ?? null);
             if (!here && !record.started && !record.code) continue; // it went from the queue without a run
             runs.push(this._run({ ...record, ended: here ? null : ended || record.started, state: !here ? 'ended' : record.started ? 'runs' : 'waits', place: place.get(record.pid) ?? null }, test));
+        }
+        for (const { test, ...given } of places.map(given => ({ ...given, test: given.started && given.game ? tests.findLast(entry => String(entry.slot) === String(given.slot) && entry.began >= given.started - 2000) ?? null : null }))) {
+            if (test) used.add(test);
+            // the same name as when its place is given back and only the test's own file is left
+            runs.push(this._run({ ...given, id: test ? `test-${test.began}-${test.pid}` : given.id }, test));
         }
         for (const test of tests) {
             if (used.has(test)) continue; // started without the queue
@@ -287,7 +303,7 @@ export class Source {
     }
 
     _run(run, test) {
-        const log = run.state === 'waits' || run.id.startsWith('old-') || run.id.startsWith('test-') ? null : this._log(run.id);
+        const log = run.state === 'waits' || /^(old|test|place)-/.test(run.id) ? null : this._log(run.id);
         const { port, token, pid: _, args: __, run: ___, by, for: for_whom, why, ...tells } = test ?? {};
         const live = run.state === 'runs' && !!port;
         const shot = run.state === 'runs' && !live && run.root ? this._shot(run.root, run.started) : null;

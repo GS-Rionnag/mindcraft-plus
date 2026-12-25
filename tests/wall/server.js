@@ -16,7 +16,7 @@ import { Feedback } from './feedback.js';
 import { History } from './history.js';
 import { Far, Here } from './machines.js';
 import { workspaces } from './orca.js';
-import { commandWords, keyWords, momentWords, outcome, partWords } from './words.js';
+import { commandWords, keyWords, withoutGame, momentWords, outcome, partWords } from './words.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SCAN_MS = 1000;
@@ -62,7 +62,10 @@ export class Wall {
         clearTimeout(this.closing);
         this.closing = null;
         if (this.timers.length) return;
-        for (const machine of this.machines) machine.open();
+        for (const machine of this.machines) {
+            machine.source?.forget();
+            machine.open();
+        }
         const every = (ms, work) => {
             let busy = false;
             const run = async () => {
@@ -95,7 +98,7 @@ export class Wall {
     // ---- what runs ----
 
     async _scan(machine) {
-        machine.open();
+        if (machine.name !== 'here') machine.open(); // again, when the connection broke
         const got = await machine.scan();
         if (got) {
             const keys = new Set(got.ids.map(id => `${machine.name}/${id}`));
@@ -114,24 +117,25 @@ export class Wall {
     /** Whose run it is: the workspace, the agent and what it works on. */
     _whose({ by, for: for_whom, whose, root, why }) {
         // what the run says itself first. An agent may also run a copy of the code that lies in some other folder
-        const place = this.places.find(({ name }) => for_whom && whoseName(name) === whoseName(for_whom))
+        const place = this.places.find(({ name }) => for_whom && name && whoseName(name) === whoseName(for_whom))
             ?? this.places.find(({ agents }) => by && agents.some(({ id }) => id === by))
-            ?? this.places.find(({ path: at }) => root && folder(at) === folder(root) || whose && whoseName(path.basename(at)) === whose);
+            ?? this.places.find(({ path: at }) => at && (root && folder(at) === folder(root) || whose && whoseName(path.basename(at)) === whose));
         const agent = place?.agents.find(({ id }) => id === by) ?? place?.agents.find(({ works, does }) => works && does) ?? place?.agents.find(({ does }) => does);
-        const name = place?.name ?? for_whom ?? whose ?? (root ? path.basename(root) : null);
+        // the name of some folder says nothing to the owner, and is left out
+        const name = place?.name ?? null;
         return { whose: name && name.replaceAll(/[_-]+/g, ' '), session: by ?? agent?.id ?? null, why: why ?? agent?.does ?? null };
     }
 
     _view({ key, machine, run, now }) {
-        const { about, parts } = commandWords(run.command ?? [], run.root);
-        const known = { ...run, parts };
+        const { about, parts, each } = commandWords(run.command ?? [], run.root);
+        const known = { ...run, parts, each };
         const ended = run.state === 'ended' ? { ended: run.ended, ...outcome(known) } : {};
         const told = run.test?.passed || run.test?.failed ? run.test : run.log;
         return {
             key, machine: machine.label, far: machine.name !== 'here', state: run.state, place: run.place, alone: run.alone, about: run.test?.about ?? about, part: partWords(known),
             doing: run.state === 'runs' ? momentWords(known, now) : null, ...this._whose(run),
             queued: run.queued, started: run.started, first: run.kind === 0, last: run.kind === 3, passed: told?.passed ?? 0, failed: told?.failed ?? 0,
-            sees: run.live ? 'live' : run.shot_at ? 'shot' : null, told: !!(run.test || run.log?.lines.length), ...ended,
+            game: run.game ?? !withoutGame(run.command), sees: run.live || machine.windows ? 'live' : run.shot_at ? 'shot' : null, told: !!(run.test || run.log?.lines.length), ...ended,
         };
     }
 
@@ -233,7 +237,7 @@ export class Wall {
 
     _moment({ view, now }) {
         const { status } = now ?? {};
-        const keys = keyWords(status?.down);
+        const keys = status ? keyWords(status.down) : null; // null is not known
         const at = status?.x === undefined ? null : [status.x, status.y, status.z].map(value => Math.round(value * 10) / 10);
         return { doing: view.doing, keys, bot: status?.bot ?? null, health: status?.health ?? null, food: status?.food ?? null, at_place: at };
     }
@@ -243,7 +247,7 @@ export class Wall {
             const got = await entry.machine.picture(entry.run.id, { width, fps, have: entry.have });
             const rest = 1000 / fps;
             // it can show nothing yet, or nothing new
-            if (!got) return entry.run.live ? Math.max(rest, 60) : 2000;
+            if (!got) return entry.run.live ? Math.max(rest, 60) : 1500;
             entry.have = got.n;
             const body = got.type === 'image/jpeg' ? got.body : await small(got.body, width);
             const { doing, keys, health, food, at_place } = this._moment(entry);

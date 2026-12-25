@@ -28,7 +28,10 @@
     <section id="wall" aria-label="Tests that run now"></section>
     <p id="nothing" hidden>No test runs now. The next one shows up here by itself.</p>
     <div id="below">
-        <section><h2>Waiting <span id="waiting_count"></span></h2><ol id="waiting"></ol></section>
+        <section>
+            <div id="quiet_box" hidden><h2>Running without a game</h2><ol id="quiet"></ol></div>
+            <h2>Waiting <span id="waiting_count"></span></h2><ol id="waiting"></ol>
+        </section>
         <section><h2>Ended</h2><ol id="ended"></ol></section>
         <section><h2>What you said</h2><ol id="said"></ol></section>
     </div>

@@ -72,7 +72,8 @@ function topicWords(name, root) {
     return TOPICS[name] ?? null;
 }
 
-/** What a command tests: {about, parts}, parts being the names of what it goes through, if that can be told. */
+/** What a command tests: {about, parts, each}, parts being the names of what it goes through, if that can be
+ * told, and each what puts such a name in words when there is one check for each. */
 export function commandWords(command = [], root = null) {
     const words = command.join(' ').split(/\s+/).filter(word => word);
     const at = words.findIndex(word => /\.m?js$/.test(word) && !/node_modules/.test(word));
@@ -92,10 +93,18 @@ export function commandWords(command = [], root = null) {
         const which = rest.includes('--courses') ? `: ${list(courses.map(spaced))}` : '';
         return { about: against > 1 ? `${against} versions of the bot play the same practice courses, to see which is better${which}` : `The bot plays practice courses, and gets a score for each${which}`, parts: rest.includes('--courses') ? courses : [] };
     }
+    if (withoutGame(command)) return { about: 'Many small checks of how the bot thinks, without a game', parts: [] };
     const base = script?.split('/').at(-1);
-    if (base === 'fights.js') return { about: names.length && names.length < 4 ? `The bot fights: ${list(names.map(fightWords))}` : SCRIPTS[base], parts: names };
+    if (base === 'fights.js') return { about: names.length && names.length < 4 ? `The bot fights: ${list(names.map(fightWords))}` : SCRIPTS[base], parts: names, each: fightWords };
+    if (base === 'screens.js') return { about: SCRIPTS[base], parts: names, each: spaced };
     if (SCRIPTS[base]) return { about: SCRIPTS[base], parts: names };
     return { about: base ? `Runs "${spaced(base.replace(/\.m?js$/, ''))}"` : words.length ? 'Runs a command of its own' : 'What it runs is not known yet', parts: [] };
+}
+
+/** Whether a command starts no game, so that there is nothing to see. */
+export function withoutGame(command = []) {
+    const text = command.join(' ');
+    return /\bnpm (run )?test\b(?!:)|--test\b|\beslint\b/.test(text) && !/test:client|tests\/client/.test(text);
 }
 
 const thing = (target) => typeof target === 'string' ? spaced(target) : !target ? 'something'
@@ -173,15 +182,23 @@ export function momentWords(run, now = null) {
     if (does) return `The bot ${does}${moves ? `, ${moves}` : ''}`;
     if (moves && status?.bot) return `The bot is ${moves}${told ? `: ${told}` : ''}`;
     if (told) return capital(told);
-    if (run.state === 'runs' && !test?.part) return test || log?.lines.length ? 'The game is starting' : null;
+    if (run.state === 'runs' && !test?.part) {
+        const begun = log?.topics || log?.passed || log?.failed || log?.part || test?.section || Date.now() - run.started > 90000;
+        return begun ? null : 'The game is starting';
+    }
     return null;
 }
 
 /** Which part runs: {n, of, name, about, attempt}, or null. */
 export function partWords(run) {
-    const { test, log, parts } = run;
+    const { test, log, parts, each } = run;
     if (test?.part) return test.part;
     if (log?.part) return log.part;
+    // these write one check for each part, when it is over
+    if (each && parts.length && log?.lines.length) {
+        const n = Math.min(log.passed + log.failed + 1, parts.length);
+        return { n, of: parts.length, name: each(parts[n - 1]) };
+    }
     if (parts.length > 1 && log && (log.section || log.topics)) return { n: Math.min(log.topics + 1, parts.length), of: parts.length, name: null };
     return null;
 }

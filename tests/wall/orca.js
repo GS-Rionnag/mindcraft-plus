@@ -30,10 +30,15 @@ export function orca(args) {
 /** Who works where: workspaces as {path, name, agents: [{id, does}]}. */
 export async function workspaces() {
     const { worktrees } = await orca(['worktree', 'ps', '--limit', '300']);
-    return worktrees.map(({ path: folder, displayName, agents }) => ({
+    // agents that work outside a workspace, as in the chat of a bot
+    const { agents: all } = await orca(['agent', 'list']).catch(() => ({ agents: [] }));
+    const listed = new Set(worktrees.flatMap(({ agents }) => agents ?? []).map(({ orcaSessionId }) => orcaSessionId));
+    const others = all.filter(({ orcaSessionId }) => !listed.has(orcaSessionId)).map(({ orcaSessionId, title, state }) => ({
+        path: '', name: null, agents: [{ id: orcaSessionId, does: title || null, works: state === 'working' }] }));
+    return [...worktrees.map(({ path: folder, displayName, agents }) => ({
         path: folder, name: displayName,
         agents: (agents ?? []).map(agent => ({ id: agent.orcaSessionId, does: agent.taskTitle || agent.displayName || agent.conversationName || null, works: agent.state === 'working' })),
-    }));
+    })), ...others];
 }
 
 /**
