@@ -14,15 +14,19 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import mindcraftplus.client.MindcraftClient;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ServerboundChatCommandPacket;
 import net.minecraft.network.protocol.game.ServerboundChatCommandSignedPacket;
 import net.minecraft.network.protocol.game.ServerboundChatPacket;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.level.GameType;
@@ -30,6 +34,7 @@ import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
+import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
 /**
@@ -57,10 +62,50 @@ public final class DevDriver implements ClientModInitializer {
         }
     }
 
+    // how the head moved, a tick after the other: yaw, pitch and flags. Up to an hour, in case nobody asks for it
+    private static final int MOST_MOTION = 3 * 20 * 3600;
+    private static final int ACTING = 1;
+    private static final int BREAK = 2;
+    private static final double MOVED_BY_SERVER = 8; // blocks in a tick, which no player walks or falls
+    private static JsonArray motion = new JsonArray();
+    private static LocalPlayer watched;
+    private static Vec3 watchedAt = Vec3.ZERO;
+    private static boolean moved;
+
+    private static void watchHead(Minecraft minecraft) {
+        LocalPlayer player = minecraft.player;
+        // coming back to life makes a new player, looking elsewhere
+        boolean other = player != watched;
+        watched = player;
+        if (player == null) return;
+        moved |= other || player.isDeadOrDying() || player.position().distanceTo(watchedAt) > MOVED_BY_SERVER;
+        watchedAt = player.position();
+        if (player.isDeadOrDying() || motion.size() >= MOST_MOTION) return;
+        boolean acting = player.swinging || player.isUsingItem() || minecraft.options.keyAttack.isDown() || minecraft.options.keyUse.isDown();
+        motion.add(Math.round(player.getYRot() * 100) / 100.0);
+        motion.add(Math.round(player.getXRot() * 100) / 100.0);
+        motion.add((acting ? ACTING : 0) | (moved ? BREAK : 0));
+        moved = false;
+    }
+
+    // the same for every frame: milliseconds, yaw, pitch. The mouse moves with the frames, so ticks would miss a jitter
+    private static final int MOST_FRAMES = 3 * 60 * 3600;
+    private static JsonArray frames = new JsonArray();
+
+    private static void watchFrame() {
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (player == null || frames.size() >= MOST_FRAMES) return;
+        frames.add(System.nanoTime() / 1_000_000);
+        frames.add(Math.round(player.getYRot() * 1000) / 1000.0);
+        frames.add(Math.round(player.getXRot() * 1000) / 1000.0);
+    }
+
     @Override
     public void onInitializeClient() {
         String port = System.getenv("MINDCRAFT_DEV_PORT");
         if (port == null) return;
+        ClientTickEvents.END_CLIENT_TICK.register(DevDriver::watchHead);
+        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("mindcraft-client-dev", "frames"), (graphics, delta) -> watchFrame());
         Thread thread = new Thread(() -> serve(Integer.parseInt(port)), "mindcraft-dev");
         thread.setDaemon(true);
         thread.start();
@@ -150,6 +195,13 @@ public final class DevDriver implements ClientModInitializer {
                 asked_focus = true;
                 callback.invoke(window, request.get("focused").getAsBoolean());
                 asked_focus = false;
+            }
+            // how the head moved since this was last asked
+            case "motion" -> {
+                answer.add("samples", motion);
+                answer.add("frames", frames);
+                motion = new JsonArray();
+                frames = new JsonArray();
             }
             case "minimize" -> GLFW.glfwIconifyWindow(window);
             case "restore" -> GLFW.glfwRestoreWindow(window);

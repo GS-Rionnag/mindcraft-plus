@@ -1,0 +1,86 @@
+# Practice courses in the real client
+
+For agents that improve the bot that plays through a real Minecraft client (`src/body/`, `client-mod/`). The runner builds a
+course in a test client, gives the bot the goal, scores how it does, and tells whether one version of the code does better
+than another. It needs no server, account or model: the world is the test client's own.
+
+Read the human's goals in [tests/challenges/AGENTS.md](../../challenges/AGENTS.md) first, and the design's rules in
+[AGENTS.md](../../../AGENTS.md): the bot acts only through input, and knows only what it saw.
+
+## Run
+
+```
+node tests/client/courses/run.js                                              the basic courses, once each
+node tests/client/courses/run.js --courses steps_up,one_gap --repeats 5
+node tests/client/courses/run.js --suite pathfinder --tags jump --repeats 3
+node tests/client/courses/run.js --suite pathfinder --list                    what there is
+```
+
+- `basic` ([basic/index.js](basic/index.js)) is a few simple courses for this body. Every other suite is one of
+  `tests/challenges/courses`, played and scored by the same code as there.
+- `flat_walk` and `walled_off` check the runner. When the first ever fails, or the second ever passes, trust nothing else in
+  that run before you know why.
+- On a PC others test on too, go through its queue, and hold it for a few minutes at a time: with `--name` and `--add` the
+  runs of several short turns come together in one folder. The code has to be the same each time.
+- Leave the game's window alone. A click or key in it takes the controls from the bot, and the run is counted as an error.
+- One run at a time in a worktree, and not together with `npm run test:client`: they share the game's folder.
+
+## Compare
+
+```
+node tests/client/courses/run.js --candidates base,idea=../my-worktree --courses parkour,thin --suite pathfinder --repeats 8
+node tests/client/courses/run.js --candidates old=main,new=base --repeats 8
+```
+
+A candidate is `base` (this worktree as it is now, uncommitted changes too), a folder, or a commit or branch, with `name=`
+before it if you like. The others are compared with the first, at most four of them.
+
+- A folder needs `main.js`. Of `src/`, `client-mod/src/main/` and the rest it uses its own where it has them, and this
+  worktree's where it does not, so a folder with only `main.js` and a changed `src/` will do. Packages always come from this
+  worktree's `node_modules`.
+- The code is copied when the run begins, so you can go on editing.
+- Candidates play in turns in one game, so what else the PC does meets them alike. One with a changed mod needs the game
+  started again once a repeat, about 40 seconds, and its mod has to pass the input-only check.
+- The verdict comes from a permutation test on the score, within each course. `better` and `worse` mean that luck alone
+  gives such a difference in fewer than 1 of 20 comparisons, or fewer still with several candidates. `too few runs` means that no
+  result could have shown anything: one course needs at least 4 runs of each candidate.
+- The score hardly notices speed. The last column compares the time of the successes.
+
+## Read the results
+
+`results/<name>/` (not in git, some 10 KB a course) has `summary.md`, `results.json` with a row for each run, a trace of
+every run that did not succeed (`[seconds, x, y, z]` in the course's coordinates, and what the bot reported), and the end of
+each candidate's log. `minutes` and `seconds` are the PC's time, the rest is the course's.
+
+The score is that of `scoreRun` in `tests/challenges/lib/job.js`: 50 for reaching the goal, up to 25 for not being hurt, 15 for
+not standing still and 10 for speed. A failure gets at most 15, for how near it got.
+
+**An error is not a failure.** A crash, a lost connection, a bot that does not start, someone touching the window, or a PC too
+slow for the game says nothing about how well the bot plays. Such a run is tried once more, is in no mean, and is listed by
+itself. A bot that crashes more than the one it is compared with is never called better.
+
+A bot whose command ended 5 times in a row in the same words at the same place is taken to have given up, and the run ends as a
+failure. That saves minutes a run while the bot can do little. If your change makes the bot try something new each time without
+moving, use `--patience 0`, for all candidates alike.
+
+## Rules
+
+1. **No special case for a course**, its coordinates, its blocks or its name. The courses are examples of the world.
+2. **Several repeats, and no final claim from one run.** The mouse moves a little differently each time. Find ideas with 2 or 3
+   repeats, and decide with 8 or more, in a new run and not in the one that gave you the idea.
+3. **What you did not look at may have got worse.** Before you hand in a change, compare on all of `basic` and on the courses
+   with other tags.
+4. The more you try, the sooner one of them looks better by luck. Say how many you tried.
+5. Do not change a course, the scoring or the runner to make a change look better. A course of your own goes into `basic`, or
+   into the lab of `tests/challenges`.
+6. Report the numbers with their interval and errors, and the code they are of: `summary.md` has the hashes.
+
+## How it works
+
+- `lib/play.js` gives `runJob` of `tests/challenges` a console and a bot. The console is an op of the test client's second mod
+  (`client-mod/src/dev`) that runs a command in the client's own world. What the scoring knows comes from the world, not from the bot.
+- Every run is at a new place, 256 blocks from the last, so the bot cannot remember a course from the run before.
+- The bot is given `goTo` with the position of the goal (or what the course names, such as `collectBlocks`) as a command, and
+  again whenever it ends, as a model would. A command the body does not have yet ends in a failure.
+- Courses are closed in by barrier blocks, which the bot is told of when it looks at them, though a person sees nothing there.
+- Suites with several agents in a course (some of `combat`) leave those out.

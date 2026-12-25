@@ -6,7 +6,7 @@
 //   node tests/client/courses/run.js --candidates base,idea=../my-worktree --repeats 10
 //   node tests/client/courses/run.js --list
 
-import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -39,6 +39,7 @@ const argv = yargs(hideBin(process.argv))
     .option('patience', { type: 'number', default: 5, describe: 'Give a course up when this many tries in a row ended in the same words at the same place. 0 for never' })
     .option('tick-rate', { type: 'number', default: 20, describe: 'Ticks a second. Anything but 20 changes the results: see README.md' })
     .option('name', { type: 'string', describe: 'The folder in results/. The time if not given' })
+    .option('add', { type: 'boolean', describe: 'Add to the runs that are in the folder of --name already. The candidates have to be the same' })
     .option('list', { type: 'boolean', describe: 'Name the courses and stop' })
     .strict().help().parse();
 
@@ -65,10 +66,10 @@ async function setUpWorld({ settings }) {
 }
 
 /** Every run there is to do, in turns, so that whatever changes on the PC meanwhile meets all candidates alike. */
-function plan(courses, candidates) {
+function plan(courses, candidates, first) {
     const mods = [...new Set(candidates.map(candidate => candidate.origin.mod))];
     const jobs = [];
-    for (let repeat = 0; repeat < argv.repeats; repeat++) {
+    for (let repeat = first; repeat < first + argv.repeats; repeat++) {
         // candidates with the same mod share a game. A change of mod needs a new one, so that is done once a repeat
         for (const mod of repeat % 2 ? [...mods].reverse() : mods) {
             const sharing = candidates.filter(candidate => candidate.origin.mod === mod);
@@ -88,7 +89,7 @@ function sizeOf(dir) {
 
 const describe = (row) => row.error ? `ERROR ${row.error}` : `${row.success ? 'ok  ' : 'FAIL'} ${String(row.time).padStart(5)} s  score ${String(row.score).padStart(5)}` +
     `${row.success ? '' : row.items_wanted ? `  got ${row.items}/${row.items_wanted}` : row.closest !== null ? `  closest ${row.closest} of ${row.start_distance}` : ''}` +
-    `${row.deaths ? `  deaths ${row.deaths}` : ''}${row.damage ? `  damage ${row.damage}` : ''}${row.success || !row.note ? '' : `  (${row.note.slice(0, 140)})`}`;
+    `${row.deaths ? `  deaths ${row.deaths}` : ''}${row.damage ? `  damage ${row.damage}` : ''}  turned ${row.turned}, nods ${row.nods}, jitter ${row.jitter}${row.success || !row.note ? '' : `  (${row.note.slice(0, 140)})`}`;
 
 async function main() {
     const suite = await suiteNamed(argv.suite);
@@ -109,20 +110,27 @@ async function main() {
 
     removeCopies();
     const candidates = specs.map((spec, i) => new Candidate(spec, i, { patience: argv.patience }).copy());
-    const jobs = plan(courses, candidates);
     const when = new Date();
     const name = argv.name ?? when.toISOString().replace(/[:T]/g, '-').slice(0, 19);
     const out = path.join(here, 'results', path.basename(name));
-    mkdirSync(path.join(out, 'traces'), { recursive: true });
-    console.log(`${courses.length} courses x ${argv.repeats} repeats x ${candidates.length} candidates = ${jobs.length} runs. Results in ${out}`);
-
     const run = {
         when: when.toISOString(), suite: suite.name, courses: courses.map(course => course.name),
         candidates: candidates.map(candidate => ({ name: candidate.name, ...candidate.origin })),
-        options: { repeats: argv.repeats, patience: argv.patience, tick_rate: argv['tick-rate'] }, minutes: 0, rows: [],
+        options: { patience: argv.patience, tick_rate: argv['tick-rate'] }, minutes: 0, rows: [],
     };
+    if (existsSync(path.join(out, 'results.json'))) {
+        if (!argv.add) throw new Error(`There are results in ${out}. Take another --name, or --add to add to them.`);
+        const before = JSON.parse(readFileSync(path.join(out, 'results.json'), 'utf8'));
+        const same = ({ suite, options, candidates }) => JSON.stringify([suite, options.patience, options.tick_rate, candidates.map(({ name, src, mod }) => [name, src, mod])]);
+        if (same(before) !== same(run)) throw new Error(`The results in ${out} are of another suite, other options or other code, so these runs cannot be added.`);
+        Object.assign(run, { when: before.when, minutes: before.minutes, rows: before.rows, courses: [...new Set([...before.courses, ...run.courses])] });
+    }
+    const jobs = plan(courses, candidates, Math.max(0, ...run.rows.map(row => row.repeat + 1)));
+    const minutes_before = run.minutes;
+    mkdirSync(path.join(out, 'traces'), { recursive: true });
+    console.log(`${courses.length} courses x ${argv.repeats} repeats x ${candidates.length} candidates = ${jobs.length} runs. Results in ${out}`);
     const save = () => {
-        run.minutes = (Date.now() - when) / 60000;
+        run.minutes = minutes_before + (Date.now() - when) / 60000;
         writeFileSync(path.join(out, 'results.json'), JSON.stringify(run, null, 1));
         writeFileSync(path.join(out, 'summary.md'), summarize(run));
     };

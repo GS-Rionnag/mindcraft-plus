@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { voxelize } from '../challenges/lib/cell.js';
 import { courses } from '../client/courses/basic/index.js';
+import { ACTING, BREAK, headMotion, jitter } from '../client/courses/lib/motion.js';
 import { errorOf } from '../client/courses/lib/play.js';
 import { summarize } from '../client/courses/lib/report.js';
 import { compareScores } from '../client/courses/lib/stats.js';
@@ -66,6 +67,64 @@ test('errors are counted apart in the summary', () => {
     assert.match(text, /\| b \| 1 \| 1 \| 1\/1 \| 90\.0 /);
     assert.match(text, /too few runs/);
     assert.match(text, /\| b \| flat \| 2 \| the bot crashed \|/);
+});
+
+test('a bot that crashes is not called better for the runs it finished', () => {
+    const rows = Array.from({ length: 6 }, (_, repeat) => ['a', 'b'].map(candidate => ({ candidate, course: 'flat', repeat, success: true,
+        score: (candidate === 'a' ? 60 : 90) + repeat, time: candidate === 'a' ? 20 : 10, deaths: 0, damage: 0, still: 0, note: '', error: null }))).flat();
+    const run = (more) => summarize({ when: 'today', suite: 'basic', courses: ['flat'], candidates: [{ name: 'a' }, { name: 'b' }], options: { tick_rate: 20, patience: 5 }, minutes: 1, rows: [...rows, ...more] });
+    assert.match(run([]), /\*\*better\*\* \| -10\.0 s .*faster/);
+    assert.match(run([{ candidate: 'b', course: 'flat', repeat: 6, error: 'the bot crashed' }]), /not settled: it crashed 1 times/);
+    // what is not the bot's doing changes nothing
+    assert.match(run([{ candidate: 'b', course: 'flat', repeat: 6, error: 'the PC was too slow: 9 frames a second' }]), /\*\*better\*\*/);
+});
+
+// a view that goes through these pitches at 5 degrees a tick, with the flags of each
+const looking = (...stops) => {
+    const samples = [];
+    let pitch = stops[0][0];
+    for (const [to, flags = 0] of stops) {
+        while (pitch !== to) samples.push(-90, pitch += Math.sign(to - pitch) * Math.min(5, Math.abs(to - pitch)), 0);
+        samples.push(-90, pitch, flags);
+    }
+    return samples;
+};
+
+test('looking down and up again is a nod, unless something was done there', () => {
+    assert.deepEqual(headMotion(looking([0], [48], [15])), { turned: 81, nods: 1 });
+    assert.equal(headMotion(looking([0], [-30], [0])).nods, 1);
+    assert.equal(headMotion(looking([0], [48, ACTING], [0])).nods, 0);
+    assert.equal(headMotion(looking([0], [40], [45, ACTING], [40], [0])).nods, 0);
+    assert.equal(headMotion(looking([0], [40], [0], [40], [0])).nods, 2);
+    assert.equal(headMotion(looking([0], [40, ACTING], [0], [40], [0])).nods, 1);
+});
+
+test('small moves, one way only, and being moved are no nods', () => {
+    assert.equal(headMotion(looking([0], [12], [0], [14], [0])).nods, 0);
+    assert.equal(headMotion(looking([0], [20], [45], [60])).nods, 0);
+    assert.deepEqual(headMotion([-90, 50, 0, 90, 0, BREAK, 90, 0, 0]), { turned: 0, nods: 0 });
+    assert.deepEqual(headMotion([]), { turned: 0, nods: 0 });
+    // across the end of the scale
+    assert.equal(headMotion([179, 0, 0, -179, 0, 0]).turned, 2);
+});
+
+test('jitter is small moves back and forth, not turns', () => {
+    const frames = (yaws) => yaws.flatMap((yaw, i) => [i * 100, yaw, 0]);
+    assert.equal(jitter(frames([0, 0.3, 0, 0.3, 0, 0.3, 0, 0.3, 0, 0.3, 0])), 9); // in one second
+    assert.equal(jitter(frames([0, 5, 10, 20, 30, 40, 40, 40, 40, 40, 40])), 0);
+    assert.equal(jitter(frames([0, 30, 60, 30, 0, 30, 60, 30, 0, 30, 60])), 0);
+    // coming to rest from a wide turn, a little too far and back
+    assert.equal(jitter(frames([0, 20, 40, 40.5, 40, 40, 40, 40, 40, 40, 40])), 0);
+    assert.equal(jitter([]), 0);
+});
+
+test('a faster bot that jerks its head about is not better', () => {
+    const rows = (nods, turned) => Array.from({ length: 6 }, (_, repeat) => ['a', 'b'].map(candidate => ({ candidate, course: 'flat', repeat, success: true, score: candidate === 'a' ? 60 : 90,
+        time: candidate === 'a' ? 20 : 10, deaths: 0, damage: 0, still: 0, note: '', error: null, nods: candidate === 'a' ? 0 : nods, turned: candidate === 'a' ? 100 : turned }))).flat();
+    const run = (...args) => summarize({ when: 'today', suite: 'basic', courses: ['flat'], candidates: [{ name: 'a' }, { name: 'b' }], options: { tick_rate: 20, patience: 5 }, minutes: 1, rows: rows(...args) });
+    assert.match(run(0, 105), /\*\*better\*\*.*faster \| no worse/);
+    assert.match(run(1, 105), /not better: it nods more, \+1\.0 a run/);
+    assert.match(run(0, 300), /not better: it turns its head more/);
 });
 
 test('the basic courses are whole', () => {

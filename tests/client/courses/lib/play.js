@@ -70,7 +70,6 @@ export async function play({ course, candidate, repeat, template, tick_rate = NO
     candidate.begin();
     relay.from_mod.length = 0;
     const connections = relay.connections;
-    const focus_changes = (await status()).outside_focus.length;
     const frames = [];
     let playing = true;
     const sampling = (async () => {
@@ -82,9 +81,10 @@ export async function play({ course, candidate, repeat, template, tick_rate = NO
     try {
         await cell.prepare();
         const job = await runJob({ course: courseFor(course, candidate, speed), repeat, solution: candidate, agent: PLAYER, cell, template });
+        const motion = await candidate.motion;
         const mspt = await tickTime();
+        // the focus coming and going does not disturb the bot. It does so by itself when another game closes
         const stopped = relay.from_mod.find(({ message }) => message.event === 'control' && !message.bot && ['input', 'key', 'command'].includes(message.reason));
-        const focus = (await status()).outside_focus.slice(focus_changes);
         const { trace, reports, solution: _, agent: __, ...result } = job;
         if (speed !== 1) {
             for (const key of ['time', 'still']) result[key] = Math.round(result[key] * speed * 10) / 10;
@@ -93,9 +93,9 @@ export async function play({ course, candidate, repeat, template, tick_rate = NO
         if (candidate.gave_up && !result.success) result.note = `gave up after ${result.attempts} tries. ${result.note}`;
         result.time = Math.min(result.time, course.timeout);
         const error = errorOf(result, { connections: relay.connections - connections, fps: mean(frames), mspt, rate: tick_rate,
-            touched: stopped ? stopped.message.reason : focus.join(', ') || null });
+            touched: stopped?.message.reason });
         return {
-            row: { ...base, ...result, error, seconds: Math.round((Date.now() - began) / 1000), fps: Math.round(mean(frames)), mspt },
+            row: { ...base, ...result, turned: motion?.turned ?? null, nods: motion?.nods ?? null, jitter: motion?.jitter ?? null, error, seconds: Math.round((Date.now() - began) / 1000), fps: Math.round(mean(frames)), mspt },
             trace: trace.map(([t, x, y, z]) => [t, x - cell.origin[0], y - cell.origin[1], z - cell.origin[2]].map(n => Math.round(n * 10) / 10)),
             reports,
         };

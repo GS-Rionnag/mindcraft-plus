@@ -9,8 +9,10 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { io } from 'socket.io-client';
 import { kill, sleep, start, until } from '../../lib/checks.js';
+import { driver } from '../../lib/game.js';
 import { root, tempFile, token } from '../../lib/places.js';
 import { relay, relayOpen, relayTo } from '../../lib/relay.js';
+import { headMotion, jitter } from './motion.js';
 
 // below the ports of the client test, and the same in every slot. 8790 is the owner's own
 const SLOT = Number(process.env.CLIENT_TEST_SLOT ?? 0);
@@ -87,9 +89,10 @@ export class Candidate {
             } catch {
                 throw new Error(`${this.where} is neither a folder with a main.js in it nor a commit or branch.`);
             }
-            const file = tempFile('candidate.tar', '');
-            git(['archive', '-o', file, this.origin.commit, ...PARTS]);
-            execFileSync('tar', ['-xf', path.basename(file), '-C', this.dir], { cwd: path.dirname(file) });
+            // unpacked where it lies: one tar on Windows wants C:\ paths, and another takes them for another computer's
+            git(['archive', '-o', path.join(this.dir, 'code.tar'), this.origin.commit, ...PARTS]);
+            execFileSync('tar', ['-xf', 'code.tar'], { cwd: this.dir });
+            rmSync(path.join(this.dir, 'code.tar'));
         }
         this.origin.src = hashOf(path.join(this.dir, 'src'));
         this.origin.mod = hashOf(path.join(this.dir, 'client-mod'));
@@ -103,9 +106,9 @@ export class Candidate {
     }
 
     launch() {
-        const profile = tempFile(`${this.name}.json`, { name: NAME, model: { api: 'mock', params: { rules: [] } }, embedding: 'mock' });
+        const profile = tempFile(`candidate-${this.name}.json`, { name: NAME, model: { api: 'mock', params: { rules: [] } }, embedding: 'mock' });
         this.child = start(process.execPath, ['main.js'], { cwd: this.dir, env: { ...process.env,
-            MINDCRAFT_CLIENT_FILE: tempFile(`${this.name}.client.json`, { port: this.port, token }), MINDSERVER_PORT: this.mindserver_port,
+            MINDCRAFT_CLIENT_FILE: tempFile(`candidate-${this.name}.client.json`, { port: this.port, token }), MINDSERVER_PORT: this.mindserver_port,
             PROFILES: JSON.stringify([profile]),
             SETTINGS_JSON: JSON.stringify({ body: 'client', init_message: '', load_memory: false, listen_cooldown: 0, chat_ingame: false, narrate_behavior: false }) } });
         this.in_game = false;
@@ -157,6 +160,8 @@ export class Candidate {
     /** Resolves with {result, error} when the command has ended. */
     command(agent, name, params = {}) {
         if (name === 'setMode') return Promise.resolve({}); // there are none yet with this body
+        if (name !== 'stop') this.commanded();
+        else this.stopped();
         return new Promise(resolve => {
             if (!this.inGame()) return resolve({ error: 'agent is not in game' });
             this.socket.emit('run-command', NAME, { name, params, from: 'runner' }, res => {
@@ -173,6 +178,20 @@ export class Candidate {
         this.same = 0;
         this.last = null;
         this.gave_up = false;
+        this.started = false;
+        this.motion = null; // how the head moved, once the run is over
+    }
+
+    /** The first command of a run: from here on it is watched how the head moves. */
+    commanded() {
+        if (this.started) return;
+        this.started = true;
+        driver('motion').catch(() => {}); // forgets what came before
+    }
+
+    /** The run is over, and so is what the bot did after it got there. */
+    stopped() {
+        if (this.started) this.motion ??= driver('motion').then(({ samples, frames }) => ({ ...headMotion(samples), jitter: jitter(frames) }), () => null);
     }
 
     /** Counts the commands in a row that ended in the same words at the same place, which more of them will not change. */
