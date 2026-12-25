@@ -18,6 +18,7 @@ export const MINDSERVER_PORT = 8097 + SLOT;
 export const AGENT_PORT = 8796 + SLOT;
 export const RELAY_PORT = 8797 + SLOT;
 export const DRIVER_PORT = 8798 + SLOT;
+export const WORLD_PORT = 8799 + SLOT; // where the second player of the test comes in
 
 let temp = null; // made when it is first needed, so that --list leaves none behind
 

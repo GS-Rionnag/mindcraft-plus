@@ -224,6 +224,10 @@ OutsideAgents ─────┘                  src/body/skills/              
   what was seen can go on.
 - A long plan is spread over several states with `Planning`, while it walks on along the old one.
 - Travel does not wait for the answers to `hold` and `aim`: that would cost ticks. A refusal ends it at the next state.
+- `skills/follow.js` stays near somebody. `skills/track.js` keeps what was seen of them: the way they took, how fast they go and
+  whether they come at the bot. `Companion` walks with `travel`, ends a walk when they do something that calls for another,
+  steps aside, and looks for them where they went out of view. `skills/give.js` is built on it, and throws only when `skills/toss.js`,
+  which flies the item by the game's rules, says that it lands at their feet. `skills/place.js` has `stay` and `moveAway`.
 - `skills/ground.js` judges a straight walk by the blocks seen. Unseen is a problem of its own, never air.
 - `path/plan.js` plans a way over the blocks that were seen, with `Planning`, which the caller holds and gives a little
   time in every state until it has an answer. It knows no body: it gets the blocks through `get(x, y, z)` and gives moves,

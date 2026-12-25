@@ -78,7 +78,7 @@ whoever resolves the next sync knows what to keep.
 - Custom client, setting `body: "client"` (default `mineflayer`, unchanged). New and only ours: `client-mod/`, `src/body/`,
   `tests/client/`, `tests/unit/client_body.test.js`, `tests/unit/travel.test.js`, `tests/unit/mining.test.js`, `tests/unit/screen.test.js`,
   `tests/unit/recipes.test.js`, `tests/make_recipes.js`, `tests/unit/outside_agents.test.js`,
-  `tests/unit/client_courses.test.js`, `tests/unit/path*`, `tests/unit/helpers/`,
+  `tests/unit/client_courses.test.js`, `tests/unit/company.test.js`, `tests/unit/path*`, `tests/unit/helpers/`,
   `profiles/outside_agents.json`. Hooks to keep in shared files:
   - `src/agent/agent.js`: `start` ends by calling `startBody`, which holds everything that needs mineflayer.
   - `src/process/init_agent.js`: picks `ClientAgent` or `Agent`.

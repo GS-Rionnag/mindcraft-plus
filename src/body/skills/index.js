@@ -139,7 +139,8 @@ export const TASKS = {
         description: 'Take everything out of a furnace: what is smelted, what is not, and the fuel.',
         params: { furnace: FURNACE },
         optional: ['furnace'],
-    },    follow: {
+    },
+    follow: {
         run: follow,
         description: 'Follow a player, or the nearest creature of a type, or one by its id, and stay near them: you walk and run along behind them, stop when they stop, and step out of ' +
             'their way. It goes on until the time is over, you do something else, or you lose them. Then you are told where you saw them last. You know where they are only while you see them.',

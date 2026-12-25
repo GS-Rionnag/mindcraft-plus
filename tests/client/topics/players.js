@@ -1,0 +1,202 @@
+// Another player: following them, giving them things, staying and getting away. Set PLAYERS_TIMES to do each scene that
+// many times, and PLAYERS_SCENES to some of their names, as in PLAYERS_SCENES=walk,give.
+
+import process from 'node:process';
+import { check, section, sleep, until } from '../lib/checks.js';
+import { FRIEND, friendJoins } from '../lib/friend.js';
+import { KEY, driver, focus, server, status, tap } from '../lib/game.js';
+import { connectApp, first } from '../lib/outside.js';
+
+const times = Number(process.env.PLAYERS_TIMES ?? 1);
+const only = process.env.PLAYERS_SCENES?.split(',');
+const ME = `@a[name=!${FRIEND}]`;
+const BODY = 0.6; // blocks from the middle of one player to that of another when they touch
+
+let app = null;
+let friend = null;
+
+const flat = (text) => text.replaceAll('\n', ' ').slice(0, 400);
+const apart = (one, other) => Math.hypot(one.x - other.x, one.z - other.z);
+const gap = async () => apart(await status(), friend.position());
+
+/** Begins a task as an outside agent: {ended}. Unfocused, or the real mouse passing over the window stops it. */
+async function begin(name, params) {
+    const started = app.call(name, params);
+    await until('the task to start or end', async () => (await status()).bot, 5).catch(() => {});
+    await driver('focus_event', { focused: false });
+    const ended = (async () => {
+        let result = await started;
+        while (result.text.includes('STILL RUNNING')) result = await app.call('wait');
+        return { ...result, done: result.text.includes('is DONE') };
+    })();
+    ended.catch(() => {}); // reported by whoever waits for it
+    return { ended };
+}
+
+const task = async (name, params) => (await begin(name, params)).ended;
+
+/** Watches both while something goes on: the least and the most between them. */
+async function watched(play) {
+    const seen = { least: Infinity, most: 0, on: true };
+    const watching = (async () => {
+        while (seen.on) {
+            const now = await gap();
+            seen.least = Math.min(seen.least, now);
+            seen.most = Math.max(seen.most, now);
+            await sleep(50);
+        }
+    })();
+    try {
+        await play();
+    } finally {
+        seen.on = false;
+        await watching;
+    }
+    return seen;
+}
+
+/** Follows while the friend does something, and stops then. What is wrong with it, or null. */
+async function followed(play, { most = 14, end = 6, follow_dist } = {}) {
+    const { ended } = await begin('follow', { target: { player: FRIEND }, ...(follow_dist && { follow_dist }) });
+    let over = null;
+    ended.then(result => { over = result; }, () => {});
+    const seen = await watched(async () => {
+        await play();
+        await sleep(2500);
+    });
+    const last = await gap();
+    const early = over;
+    await app.call('stop');
+    await ended;
+    const now = await status();
+    const numbers = `${seen.least.toFixed(1)} to ${seen.most.toFixed(1)} blocks apart, ${last.toFixed(1)} at the end`;
+    const good = !early && seen.least >= BODY && seen.most <= most && last <= end && !now.down.length;
+    if (good) console.log(`      ${numbers}`);
+    return good ? null : `${numbers}, held ${now.down}${early ? `, ended early: ${flat(early.text)}` : ''}`;
+}
+
+/** The owner presses a key in the middle of a task. What is wrong then, or null. */
+async function takenOver(ended) {
+    await driver('focus_event', { focused: true });
+    await tap(KEY.W);
+    const now = await status();
+    const { text } = await ended;
+    await app.call('resume', { restart_task: false });
+    return !now.bot && !now.down.length && text.includes('owner took the controls') ? null : `bot ${now.bot}, held ${now.down}, ${first(text)}`;
+}
+
+const mine = async (name) => Number((await app.call('inventory')).text.match(new RegExp(`^- ${name}: (\\d+)`, 'm'))?.[1] ?? 0);
+
+/** Gives 3 of 5 bread, with a stick that is to stay. */
+const gives = (x, y, z, extra = []) => [[`tp ${FRIEND} ${x} ${y} ${z}`, `give ${ME} bread 5`, `give ${ME} stick 1`, ...extra], async () => {
+    const { done, text } = await task('givePlayer', { player_name: FRIEND, items: { bread: 3 } });
+    await sleep(500);
+    const has = [friend.has('bread'), await mine('bread'), await mine('stick')];
+    return done && has.join() === '3,2,1' ? null : `the friend has ${has[0]} bread, the bot ${has[1]} and ${has[2]} sticks: ${flat(text)}`;
+}];
+
+const away = (distance) => async () => {
+    const from = await status();
+    const { done, text } = await task('moveAway', { distance });
+    const now = await status();
+    const went = apart(from, now);
+    return done && went >= distance - 0.2 && went < distance + 4 && Math.abs(now.y + 60) < 0.01 ? null : `${went.toFixed(1)} blocks at y ${now.y.toFixed(1)}: ${flat(text)}`;
+};
+
+/** What each builds, and what it does: null when it went well, else what went wrong. */
+const SCENES = {
+    walk: [[`tp ${FRIEND} 0.5 -60 4.5`], () => followed(() => friend.go([[0.5, 14], [9, 14], [9, 4]]))],
+    run: [[`tp ${FRIEND} 0.5 -60 4.5`], () => followed(() => friend.go([[-3.5, 13], [-14, 13], [-14, 0]], { sprint: true }))],
+    // the friend jumps it, and it finds a way of its own
+    gap: [[`tp ${FRIEND} 0.5 -60 4.5`, 'fill -7 -63 8 7 -61 9 air'], () => followed(async () => {
+        await friend.go([[0.5, 7.5, 'jump'], [0.5, 15]], { sprint: true });
+        await sleep(4000);
+    }, { most: 20 })],
+    'behind a wall': [[`tp ${FRIEND} 0.5 -60 4.5`, 'fill -8 -60 8 3 -57 8 stone'], () => followed(() => friend.go([[5, 7], [5, 10], [-5, 11]]))],
+    'towards it': [[`tp ${FRIEND} 0.5 -60 6.5`], () => followed(() => friend.go([[0.5, -6]]))],
+    'in a passage': [[`tp ${FRIEND} 0.5 -60 9.5`, 'fill -1 -60 0 -1 -58 12 stone', 'fill 1 -60 0 1 -58 12 stone'], () => followed(() => friend.go([[0.5, -5]]))],
+    lost: [[`tp ${FRIEND} 0.5 -60 6.5`], async () => {
+        const { ended } = await begin('follow', { target: { player: FRIEND } });
+        await sleep(1500);
+        await server(`tp ${FRIEND} 300 -60 300`);
+        const { done, text } = await ended;
+        return !done && text.includes(FRIEND) && /0\.5, -60\.0, 6\.5|\(0, -60, 6\)/.test(text) ? null : flat(text);
+    }],
+    'the owner stops it following': [[`tp ${FRIEND} 0.5 -60 4.5`], async () => {
+        const { ended } = await begin('follow', { target: { player: FRIEND } });
+        const walk = friend.go([[0.5, 17]]);
+        await until('walking', async () => (await status()).down.includes('key.forward'));
+        const wrong = await takenOver(ended);
+        await walk;
+        return wrong;
+    }],
+    stay: [[`tp ${FRIEND} 3.5 -60 4.5`], async () => {
+        const from = await status();
+        const began = Date.now();
+        const { done, text } = await task('stay', { seconds: 3 });
+        const now = await status();
+        const took = (Date.now() - began) / 1000;
+        return done && took >= 3 && took < 5 && apart(from, now) < 0.01 && now.yaw === from.yaw ? null : `${took} s: ${flat(text)}`;
+    }],
+    'the owner stops it staying': [[`tp ${FRIEND} 3.5 -60 4.5`], async () => {
+        const { ended } = await begin('stay', {});
+        await sleep(1000);
+        return takenOver(ended);
+    }],
+    away: [[`tp ${FRIEND} 3.5 -60 4.5`], away(8)],
+    // open only to the west, past a pit
+    'away from between walls': [[`tp ${FRIEND} 3.5 -60 8.5`, 'fill -4 -60 -3 3 -57 -3 stone', 'fill 3 -60 -3 3 -57 3 stone', 'fill -4 -60 3 3 -57 3 stone',
+        'fill -3 -63 -2 -3 -61 0 air'], away(8)],
+    give: gives(4.5, -60, 7.5),
+    'give to somebody close': gives(0.5, -60, 1.5),
+    'give to somebody higher': gives(2.5, -58, 6.5, ['fill 1 -60 5 5 -60 9 stone', 'fill 1 -59 6 5 -59 9 stone']),
+    'the owner stops it giving': [[`tp ${FRIEND} 0.5 -60 12.5`, `give ${ME} bread 5`], async () => {
+        const { ended } = await begin('givePlayer', { player_name: FRIEND, items: { bread: 3 } });
+        await until('walking', async () => (await status()).down.includes('key.forward'));
+        const wrong = await takenOver(ended);
+        const has = await mine('bread');
+        return wrong ?? (has === 5 ? null : `${has} bread left`);
+    }],
+};
+
+async function build(commands) {
+    await focus();
+    await app.call('stop');
+    friend.stop();
+    await server(`tp ${ME} 0.5 -60 0.5 0 0`);
+    await server(`tp ${FRIEND} 18.5 -60 18.5`);
+    for (const line of ['fill -20 -60 -20 20 -48 20 air', 'fill -20 -61 -20 20 -61 20 grass_block', 'fill -20 -63 -20 20 -62 20 dirt',
+        'kill @e[type=!player]', 'clear @a', ...commands]) await server(line);
+    await server(`tp ${ME} 0.5 -60 0.5 0 0`);
+    await sleep(700);
+}
+
+export async function run() {
+    section('another player');
+    app = await connectApp();
+    friend = await friendJoins();
+    try {
+        for (const [name, [commands, play]] of Object.entries(SCENES)) {
+            if (only && !only.includes(name)) continue;
+            let good = 0;
+            const took = [];
+            for (let i = 0; i < times; i++) {
+                await build(commands);
+                const from = Date.now();
+                const wrong = await play().catch(error => error.message);
+                took.push(Math.round((Date.now() - from) / 1000));
+                if (wrong === null) {
+                    good++;
+                    continue;
+                }
+                console.log(`      ${name}, time ${i + 1}: ${wrong}`);
+                await driver('screenshot', { name: `players-${name.replaceAll(' ', '-')}-${i + 1}.png` });
+            }
+            check(`${name}, ${good} of ${times}`, good === times, `${took.join(', ')} s`);
+        }
+        check('nobody hurt the friend', !friend.hurt, friend.hurt);
+    } finally {
+        friend.leave();
+    }
+    await focus();
+}
