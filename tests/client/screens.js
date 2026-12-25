@@ -11,7 +11,7 @@ import { ClientLink } from '../../src/body/client_link.js';
 import { TASKS } from '../../src/body/skills/index.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
 import { killAll, seconds, sleep, until } from './lib/checks.js';
-import { KEY, driver, endGame, newWorld, press, release, removeWorld, server, startGame, status } from './lib/game.js';
+import { KEY, driver, endGame, newWorld, pace, press, release, removeWorld, server, startGame, status } from './lib/game.js';
 import { RELAY_PORT, game, removeTemp, token } from './lib/places.js';
 
 const args = process.argv.slice(2);
@@ -413,6 +413,7 @@ async function main() {
         failures += times - went_well;
         console.log(`${went_well === times ? 'PASS' : 'FAIL'}  ${name}: ${went_well} of ${times}  [${took.join(', ')} s]${disturbed ? `, ${disturbed} disturbed and done again` : ''}`);
     }
+    console.log(`      ${await pace()}`);
     const { outside_focus } = await status();
     if (outside_focus.length) console.log(`      someone else changed the focus of the window: ${outside_focus.join(', ')}`);
     return failures;

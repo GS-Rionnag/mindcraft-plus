@@ -48,10 +48,10 @@ function runs({ name, style, hands, tapping }) {
     return { course: name, style, hands, tapping, runs: list };
 }
 
-/** Does jobs on six threads, in the order of the list. `file` answers each message [i, job] with [i, result]. */
+/** Does jobs on six threads, or as many as LAB_THREADS says (tests/remote), in the order of the list. `file` answers each message [i, job] with [i, result]. */
 export function spread(jobs, file, name) {
     const results = [], todo = jobs.map((_, i) => i);
-    return Promise.all(Array.from({ length: Math.min(6, jobs.length) }, () => new Promise((resolve, reject) => {
+    return Promise.all(Array.from({ length: Math.min(Number(process.env.LAB_THREADS ?? 6), jobs.length) }, () => new Promise((resolve, reject) => {
         const worker = new Worker(file, { workerData: { [name]: true } });
         const more = () => { const i = todo.shift(); return i === undefined ? resolve(worker.terminate()) : worker.postMessage([i, jobs[i]]); };
         worker.on('message', ([i, result]) => {
