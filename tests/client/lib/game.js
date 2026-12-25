@@ -19,7 +19,9 @@ let client = null;
 let world = null;
 let server_socket = null;
 let listening = false;
-const JVM = ['-Xmx2G'];
+// A game keeps about 300 MB. What it took while it started is given back, since many games run beside each other
+const JVM = ['-Xms64m', '-Xmx1200m', '-XX:MaxHeapFreeRatio=25', '-XX:MinHeapFreeRatio=10', '-XX:G1PeriodicGCInterval=15000',
+    ...(process.env.CLIENT_TEST_JVM?.split(' ').filter(option => option) ?? [])]; // more options for java, to try them
 const ANSWER_S = 60; // the longest the game is given for one answer. It takes a second or so, and more only while a world loads
 
 function listen() {
@@ -69,6 +71,11 @@ export function driver(op, params = {}) {
 
 /** What the game is told by its surroundings when it has no window. */
 function surroundings() {
+    const pace = process.env.MINDCRAFT_TESTS_PACE; // a folder, where a machine that runs many games wants to know how they run
+    return { ...drawing(), ...(pace ? { MINDCRAFT_DEV_PACE_FILE: path.join(pace, `${process.pid}.json`) } : {}) };
+}
+
+function drawing() {
     if (!windowless) return {};
     // sound goes nowhere, by the sound library's own way for that
     const env = { MINDCRAFT_DEV_WINDOWLESS: '1', ALSOFT_DRIVERS: 'null' };
