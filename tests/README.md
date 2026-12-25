@@ -34,6 +34,10 @@ owner` plays only those, and `-- --list` names them all. `real_focus` runs only 
 focus for a few seconds. To add a test, add a file there; the top of `run.js` says what it exports. `client/lib/` is what
 they share.
 
+`client/screens.js` crafts, wears armour, uses chests and furnaces and is stopped by the owner halfway, at several window sizes
+and GUI scales, without an agent: `node tests/client/screens.js [--times 5] [scene ...]`. After each scene the items the
+server has must add up. `client/hands.js` does the same kind of thing for digging, eating and placing.
+
 To run test clients from two worktrees at once, give each another `CLIENT_TEST_SLOT` (0, 1, ...), which moves its ports.
 
 ## Challenges

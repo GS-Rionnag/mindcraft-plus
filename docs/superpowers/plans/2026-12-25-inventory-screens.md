@@ -23,6 +23,7 @@ clicks, and it loses nothing when a click goes wrong, the inventory is full or t
   `closeScreen()`. Protocol 3.
 - `skills/screen.js`: working in a screen. Every click is compared with what the game's rules say it must give, with one
   way back: put down what is on the cursor and look again.
+- `skills/container.js`: getting to a chest, table or furnace and opening it.
 - `skills/items.js`: equip, discard, viewChest, takeFromChest, putInChest. `skills/craft.js`: craftRecipe, smeltItem,
   clearFurnace.
 - `recipes.js` with `recipes-26.1.2.json`: recipes, smelting and fuel. minecraft-data has too little, see below.
@@ -32,7 +33,8 @@ clicks, and it loses nothing when a click goes wrong, the inventory is full or t
 minecraft-data 3.120.0 has data for 26.1. Compared with the recipe files of the 26.1.2 game, 91 of 887 results are wrong or
 too narrow: where an ingredient without a shape can be one of several, it knows only the first (planks only from a log, not from wood or
 stripped logs; dyeing only from one colour). Dyed shulker boxes and bundles are missing, and there is nothing on smelting.
-So the table is made from the game's own files with `node tests/make_recipes.js <minecraft jar>`.
+So the table is made from the game's own files with `node tests/make_recipes.js <folder>`, where the folder
+is `data/minecraft` unpacked from the game's jar.
 
 ## Tests
 
