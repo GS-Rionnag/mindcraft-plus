@@ -10,7 +10,9 @@ import java.io.PrintWriter;
 import java.net.InetAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import mindcraftplus.client.MindcraftClient;
 import net.fabricmc.api.ClientModInitializer;
@@ -19,6 +21,8 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ServerboundChatCommandPacket;
 import net.minecraft.network.protocol.game.ServerboundChatCommandSignedPacket;
@@ -28,6 +32,7 @@ import net.minecraft.world.Difficulty;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
 import org.lwjgl.glfw.GLFW;
@@ -177,6 +182,7 @@ public final class DevDriver implements ClientModInitializer {
                 if (record != null) answer.add("ticks", record);
                 record = request.get("on").getAsBoolean() ? new JsonArray() : null;
             }
+            case "blocks" -> blocks(minecraft.getSingleplayerServer(), request, answer);
             case "film" -> {
                 film = request.has("name") ? request.get("name").getAsString() : null;
                 pictures = 0;
@@ -185,6 +191,53 @@ public final class DevDriver implements ClientModInitializer {
             default -> throw new IllegalArgumentException("unknown op");
         }
         return answer;
+    }
+
+    /**
+     * Every block between two corners, whether seen or not, so that a test knows the ground it is on. types: {name, bottom,
+     * top, liquid, odd}, runs: [type, how many times, ...] with x fastest, then z, then y. odd: not as wide as a block.
+     */
+    private static void blocks(MinecraftServer server, JsonObject request, JsonObject answer) {
+        int[] low = {number(request, "x1"), number(request, "y1"), number(request, "z1")}, high = {number(request, "x2"), number(request, "y2"), number(request, "z2")};
+        server.submit(() -> {
+            var level = server.overworld();
+            Map<BlockState, Integer> ids = new HashMap<>();
+            JsonArray types = new JsonArray(), runs = new JsonArray();
+            int last = -1, count = 0;
+            for (int y = low[1]; y <= high[1]; y++) for (int z = low[2]; z <= high[2]; z++) for (int x = low[0]; x <= high[0]; x++) {
+                BlockPos at = new BlockPos(x, y, z);
+                BlockState state = level.getBlockState(at);
+                Integer id = ids.get(state);
+                if (id == null) {
+                    ids.put(state, id = types.size());
+                    JsonObject type = new JsonObject();
+                    type.addProperty("name", BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath());
+                    var shape = state.getCollisionShape(level, at);
+                    if (!shape.isEmpty()) {
+                        var box = shape.bounds();
+                        type.addProperty("bottom", box.minY);
+                        type.addProperty("top", box.maxY);
+                        if (box.getXsize() < 1 || box.getZsize() < 1) type.addProperty("odd", true);
+                    }
+                    if (!state.getFluidState().isEmpty()) type.addProperty("liquid", true);
+                    if (!state.canOcclude()) type.addProperty("clear", true);
+                    types.add(type);
+                }
+                if (id != last) {
+                    if (count > 0) {
+                        runs.add(last);
+                        runs.add(count);
+                    }
+                    last = id;
+                    count = 0;
+                }
+                count++;
+            }
+            runs.add(last);
+            runs.add(count);
+            answer.add("types", types);
+            answer.add("runs", runs);
+        }).join();
     }
 
     private static int number(JsonObject request, String name) {
