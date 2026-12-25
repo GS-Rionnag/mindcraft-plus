@@ -17,8 +17,8 @@ function boxesOf(world, x, y, z) {
 }
 
 class Body {
-    constructor(world, x, y, z) {
-        Object.assign(this, { world, x, y, z, vx: 0, vy: 0, vz: 0, grounded: true, highest: y });
+    constructor(world, x, y, z, grounded = true) {
+        Object.assign(this, { world, x, y, z, vx: 0, vy: 0, vz: 0, grounded, highest: y });
         this.touch();
     }
 
@@ -139,12 +139,23 @@ class Body {
 
 const middle = ([x, , z]) => ({ x: x + 0.5, z: z + 0.5 });
 
+/** How many times its speed it still travels before its feet are down at a height. */
+function airGlide({ y, vy }, height) {
+    let glide = 0;
+    for (let part = 1; y > height || vy > 0; part *= 0.91) {
+        glide += part;
+        y += vy;
+        vy = (vy - 0.08) * 0.98;
+    }
+    return Math.max(glide, 1);
+}
+
 /** Steers to the middle of a block, slowing down in time. Fails when it does not come to a stand in it. */
 function steer(body, to, keys = () => ({})) {
     const goal = middle(to);
     let still = 0;
     for (let i = 0; i < TICKS; i++) {
-        const glide = body.grounded ? 1.2 : 6;
+        const glide = body.grounded ? 1.2 : airGlide(body, to[1]);
         const want = { x: goal.x - body.x - body.vx * glide, z: goal.z - body.z - body.vz * glide };
         const near = Math.hypot(want.x, want.z) < 0.05;
         body.tick(near ? { x: 0, z: 0 } : { x: want.x * 10, z: want.z * 10 }, keys(body));
@@ -164,14 +175,14 @@ function float(world, from, points) {
         for (let i = 1; i <= Math.ceil(length / 0.05); i++) {
             const part = Math.min(1, i * 0.05 / length);
             [x, y, z] = start.map((n, k) => n + (to[k] - n) * part);
-            const body = new Body(world, x, y, z);
+            const body = new Body(world, x, y, z, false);
             if (!body.fits(x, y, z)) throw new Error(`bumps at (${[x, y, z].map(n => n.toFixed(2)).join(', ')})`);
         }
     }
 }
 
 /** The height of what a body in the middle of a block stands on. */
-function restingHeight(world, [x, y, z]) {
+export function restingHeight(world, [x, y, z]) {
     let height = null;
     for (const cy of [y - 1, y]) for (const [x1, , z1, x2, y2, z2] of world.boxes(x, cy, z)) {
         const on = x1 < 0.8 && x2 > 0.2 && z1 < 0.8 && z2 > 0.2;
@@ -236,6 +247,7 @@ export function checkMoves(world, from, moves) {
             if (type === 'swim') {
                 if (!wet) fail('there is no water');
                 if (dx && dz && dy) fail('not in one stroke');
+                if (isWater(world, to) && HURT.test(nameAt(world, [to[0], to[1] - 1, to[2]]) ?? '') && world.boxes(to[0], to[1] - 1, to[2]).length) fail('it burns there');
             }
             if (type === 'climb' && !held) fail('there is nothing to climb');
             if (type === 'swim' || type === 'climb' || type === 'drop' && (!flat || isWater(world, at))) {
@@ -247,7 +259,7 @@ export function checkMoves(world, from, moves) {
                 if (!isWater(world, to) && !isClimbable(world, to) && restingHeight(world, to) === null) fail('nothing to stand on');
             } else if (type === 'jump') {
                 if (flat < 2) fail('that is no gap');
-                const run = before && before.type === 'walk' && Math.sign(at[0] - before.at[0]) === Math.sign(dx) && Math.sign(at[2] - before.at[2]) === Math.sign(dz) ? before.at : null;
+                const run = !(dx && dz) && before?.type === 'walk' && Math.sign(at[0] - before.at[0]) === Math.sign(dx) && Math.sign(at[2] - before.at[2]) === Math.sign(dz) ? before.at : null;
                 const start = run ? restingHeight(world, run) : height;
                 const { good, error } = jumpPlans(at, to, run, world, start);
                 if (good < 3) fail(`${good} of the tries land. ${error.message}`);
@@ -255,7 +267,7 @@ export function checkMoves(world, from, moves) {
                 const a = middle(at);
                 const body = new Body(world, a.x, height, a.z);
                 if (!body.fits(body.x, body.y, body.z)) fail('no room to start');
-                if (type === 'step') steer(body, to, b => ({ jump: Math.floor(b.x) !== to[0] || Math.floor(b.z) !== to[2] }));
+                if (type === 'step') steer(body, to, b => ({ jump: b.y < (restingHeight(world, to) ?? to[1]) - 0.01 }));
                 else if (type === 'walk' || type === 'drop' || type === 'door') steer(body, to);
                 else fail('no such move');
             }
