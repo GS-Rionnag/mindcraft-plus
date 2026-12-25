@@ -138,6 +138,7 @@ export class DrawnWorld {
 /**
  * A world from drawings, one per height from y = 0, rows going south and letters east. The legend gives each letter a
  * block; '?' is never seen, ' ' is air, '#' is stone, and S and G are air at the start and the goal.
+ * Barriers close it off, unless part of it is unseen.
  */
 export function draw(layers, legend = {}) {
     const rows = layers.map(layer => layer.split('|'));
@@ -150,5 +151,6 @@ export function draw(layers, legend = {}) {
         else if (letter === '?') world.hide(x, y, z);
         else if (letter !== ' ') world.set(x, y, z, legend[letter] ?? 'stone');
     })));
+    if (!layers.join().includes('?')) world.enclose();
     return { world, from: found.S, goal: found.G && { ...found.G, radius: 0.4 } };
 }
