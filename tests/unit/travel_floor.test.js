@@ -6,6 +6,10 @@ import { SimBody, SimWorld } from './helpers/sim_body.js';
 // The floor below a drop or behind a gap was seen earlier, and is another one by now. It has to be seen again before the
 // feet leave the ground.
 
+// as in travel.test.js: how far it thinks in a state does not depend on how busy the machine is
+let clock = 0;
+performance.now = () => clock += 0.2;
+
 const DAY = 24 * 3600 * 1000;
 const STARTS = 4;
 const NOW = { gone: 'air', lava: 'lava', water: 'water', slab: 'stone_slab' };
