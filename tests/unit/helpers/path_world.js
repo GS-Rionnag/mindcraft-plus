@@ -85,6 +85,7 @@ export class DrawnWorld {
         const { name, facing = 'north' } = block;
         if (LOW[name]) return [name === 'stone_slab' && block.type === 'top' ? px(0, 8, 0, 16, 16, 16) : px(0, 0, 0, 16, LOW[name], 16)];
         if (name === 'ladder') return [SIDE[BACK[facing]](3)];
+        if (name === 'hopper') return [px(0, 10, 0, 16, 11, 16), px(0, 11, 0, 2, 16, 16), px(14, 11, 0, 16, 16, 16), px(0, 11, 0, 16, 16, 2), px(0, 11, 14, 16, 16, 16)];
         if (name === 'chest') return [px(1, 0, 1, 15, 14, 15)];
         if (/_door$/.test(name)) return [SIDE[block.open ? BACK[TURN[facing]] : BACK[facing]](3)];
         if (/_trapdoor$/.test(name)) return [block.open ? SIDE[BACK[facing]](3) : block.half === 'top' ? px(0, 13, 0, 16, 16, 16) : px(0, 0, 0, 16, 3, 16)];
@@ -114,7 +115,7 @@ export class DrawnWorld {
 
     isFull(x, y, z) {
         const block = this.at(x, y, z);
-        return !!block && !THROUGH.test(block.name) && !LOW[block.name] && !/ladder|chest|_door|trapdoor|_gate|_stairs|_fence|_wall|_bars|_pane/.test(block.name);
+        return !!block && !THROUGH.test(block.name) && !LOW[block.name] && !/ladder|chest|hopper|_door|trapdoor|_gate|_stairs|_fence|_wall|_bars|_pane/.test(block.name);
     }
 
     /** As the memory of the world gives it. tell_state false leaves out what the mod may not tell. */

@@ -1,6 +1,6 @@
 import { seeded } from '../../challenges/lib/cell.js';
-import { planPath } from '../../../src/body/path/plan.js';
 import { checkMoves } from './path_check.js';
+import { planAll } from './path_plan.js';
 import { DrawnWorld } from './path_world.js';
 
 const CLUTTER = ('stone stone stone air air air air stone_slab oak_fence cobblestone_wall chest white_carpet ice soul_sand honey_block dirt_path farmland ' +
@@ -51,7 +51,7 @@ export function checkRandomWorlds(first, last) {
     const problems = [], statuses = {}, types = {};
     for (let seed = first; seed <= last; seed++) {
         const { world, from, goal } = randomWorld(seed);
-        const { status, moves } = planPath(world, from, goal);
+        const { status, moves } = planAll(world, from, goal);
         statuses[status] = (statuses[status] ?? 0) + 1;
         for (const { type } of moves) types[type] = (types[type] ?? 0) + 1;
         try {
