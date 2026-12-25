@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { HURTS } from '../path/blocks.js';
+import { Tunnel } from '../skills/tunnel.js';
 import { readCards } from './card.js';
 import { Hand } from './hand.js';
 import { describe, readLimits } from './limits.js';
@@ -11,12 +12,12 @@ import { Notes, PLAIN, choose } from './notes.js';
 
 export const MODES = ['off', 'on', 'learn'];
 
-const HALF_WIDTH = 0.3; // of the player
+const BESIDE = 0.45; // blocks from the middle of the body: its half width, 0.3, and what it may drift in a hop
 const FRESH_MS = 12000; // seen longer ago than this somebody may have changed it. The mod sends what stays in view every 8 s
 const TURNING = 20; // degrees between where it moves and where it wants to go
 const RUNNING = 0.18; // blocks a tick
 const GAP = 4; // states the card may not fit in the middle of a stretch
-const SHORTEST = 6; // blocks of a stretch worth a note
+const SHORTEST = 3; // blocks of a stretch worth a note
 const NEAR_MOB = 2; // blocks from which it can be in the way or push
 const MOB_MS = 1500;
 const NOT_FLAT = /(^|_)(bars|pane|chain|wall|fence|gate|trapdoor|door|rod|head|skull|candle)$/;
@@ -42,7 +43,7 @@ export function misfit(card, memory, { x, y, z }, way, now = Date.now()) {
     };
     for (let d = 0; d <= card.ahead; d += 0.5) {
         const at = [x + way.x * d, z + way.z * d];
-        const columns = new Set([[0, 0], ...[-HALF_WIDTH, HALF_WIDTH].flatMap(dx => [-HALF_WIDTH, HALF_WIDTH].map(dz => [dx, dz]))]
+        const columns = new Set([[0, 0], ...[-BESIDE, BESIDE].flatMap(dx => [-BESIDE, BESIDE].map(dz => [dx, dz]))]
             .map(([dx, dz]) => `${Math.floor(at[0] + dx)},${Math.floor(at[1] + dz)}`));
         let first = true;
         for (const column of columns) {
@@ -51,10 +52,12 @@ export function misfit(card, memory, { x, y, z }, way, now = Date.now()) {
             first = false;
             // a wall beside the way is the walker's business. It cannot be under a body that is there
             if (!middle && full(memory.get(cx, feet, cz))) continue;
+            // what is behind a wall is out of reach, and the floor under it is never seen
+            if (middle && d >= (card['wall ahead'] ?? Infinity) && [0, 1].some(up => full(seen(cx, feet + up, cz)))) return null;
             const where = middle ? '' : 'side ';
             if (!full(seen(cx, feet - 1, cz))) return wrong(`${where}floor`, cx, feet - 1, cz, d);
             // the block over its middle stops a jump, whatever is beside it
-            if (middle && !full(seen(cx, feet + card.roof, cz))) return wrong(`${where}roof`, cx, feet + card.roof, cz, d);
+            if (middle && d <= (card['roof ahead'] ?? card.ahead) && !full(seen(cx, feet + card.roof, cz))) return wrong(`${where}roof`, cx, feet + card.roof, cz, d);
             for (let up = 0; up < (middle ? card.roof : 2); up++) if (!empty(seen(cx, feet + up, cz))) return wrong(`${where}space ${up}`, cx, feet + up, cz, d);
         }
     }
@@ -68,10 +71,12 @@ export class Book {
      *   learn: plain walking and the cards take turns on each stretch, and the fastest is kept.
      * @param {boolean} [options.race] - go by the limits for a race, and not by those of a person.
      * @param {() => {person: Object, race: Object}} [options.limits] - what the hands can do. Asked for at every walk.
+     * @param {Object} [options.corner] - how it takes the corners of a low tunnel, when not as in skills/tunnel.js. null: it steers as without a trick.
      * @param {string} [options.folder] - where the notes are kept.
      */
-    constructor({ mode = 'off', race = false, limits = readLimits, cards = readCards(), folder = null, random = Math.random } = {}) {
+    constructor({ mode = 'off', race = false, limits = readLimits, cards = readCards(), corner, folder = null, random = Math.random } = {}) {
         this.cards = cards;
+        this.corner = corner;
         this.folder = folder;
         this.notes = new Notes(folder);
         this.random = random;
@@ -132,6 +137,8 @@ class Trick {
         const limits = book.hands();
         this.hands = describe(limits);
         this.hand = new Hand(book.random, limits);
+        const [card] = book.cards.filter(({ roof, key }) => roof === 2 && key === 'jump');
+        this.tunnel = card && book.corner !== null ? new Tunnel(card.roof, book.corner) : null;
         this.waited = ctx.waited;
         this.reasons = {}; // why no card fitted, and in how many states
     }
@@ -147,7 +154,7 @@ class Trick {
         this.health = state.health;
         this.on_ground = state.on_ground;
         const way = speed > RUNNING ? { x: velocity.x / speed, z: velocity.z / speed } : null;
-        const turning = way && this._turning(walker, way);
+        const turning = way && (walker.may_tap === undefined ? this._turning(walker, way) : !walker.may_tap);
         const fitting = way && !state.in_water && !turning
             ? this.book.cards.filter(card => state.food > card.food && !card['not in'].includes(state.gamemode) && !this._note(misfit(card, walker.memory, state, way))) : [];
         if (turning) this._note('turning');

@@ -50,7 +50,10 @@ test('it taps only under a low roof it has seen, and is there clearly sooner', a
     assert.ok(taps.length > 15, `${taps.length} taps`);
     assert.ok(seen_first.every(known => known));
     const [z1, z2] = TUNNELS.straight.under;
-    for (const { from } of taps) assert.ok(on.trace[from].z > z1 - 0.3 && on.trace[from].z < z2 - 2, `tapped at z ${on.trace[from].z}`);
+    // a tick before, where the key was asked for
+    for (const { from } of taps) assert.ok(on.trace[from].z > z1 - 0.3 && on.trace[from - 1].z < z2 - 0.5, `tapped at z ${on.trace[from].z}`);
+    // a jump that comes out from under the roof goes up 1.25
+    assert.ok(Math.max(...on.trace.map(({ y }) => y)) < GROUND + 0.25, 'a leap out into the open');
     const [slow, quick] = [off, on].map(({ trace }) => between(trace, z1, z2 + 0.5));
     assert.ok(quick < slow * 0.75, `${quick} ticks instead of ${slow}`);
     // uneven, as a thumb is, and up for a tick in between
@@ -79,8 +82,8 @@ test('round two corners it stops tapping before each, and gets there sooner', as
     assert.equal(on.reason, null);
     assert.ok(on.trace.length < off.trace.length * 0.85, `${on.trace.length} ticks instead of ${off.trace.length}`);
     for (const { from } of presses(on.trace)) {
-        const { x, z } = on.trace[from];
-        assert.ok(z < 22.4 || x > 2.5 && x < 19 || z > 24.5, `tapped in a corner, at ${x} ${z}`);
+        const { x, z } = on.trace[from - 1]; // where the key was asked for
+        assert.ok(z < 22.4 || x > 1.5 && x < 19.6 || z > 24.2, `tapped in a corner, at ${x} ${z}`);
     }
 });
 

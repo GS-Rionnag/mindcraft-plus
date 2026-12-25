@@ -44,7 +44,7 @@ const TWINS = {
         low([12, 14, 0, 8], [2, 24, 7, 8], [2, 3, 7, 27], [23, 24, 7, 27], [2, 24, 26, 27]),
         (world, which) => world.fill(which ? 2 : 23, GROUND, 20, which ? 3 : 24, GROUND + 1, 20, 'stone'), [13, 0, 26], { x: 13.5, z: 2.5 }],
     'behind two corners the roof is higher': [LEGS, (world, which) => { if (which) world.fill(20, GROUND + 2, 26, 21, GROUND + 2, 46, 'air'); }, [20, 0, 44]],
-    'behind two corners there is a hole in the floor': [LEGS, (world, which) => { if (which) world.fill(21, GROUND - 3, 30, 21, GROUND - 1, 36, 'air'); }, [20, 0, 44]],
+    'behind two corners there is a hole in the floor': [LEGS, (world, which) => { if (which) world.fill(20, GROUND - 3, 30, 20, GROUND - 1, 36, 'air'); }, [20, 0, 44]],
     'behind the first corner a block is in the way': [LEGS, (world, which) => { if (which) world.fill(10, GROUND, 24, 10, GROUND + 1, 24, 'stone'); }, [20, 0, 44]],
 };
 

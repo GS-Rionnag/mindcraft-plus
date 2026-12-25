@@ -5,6 +5,8 @@ about: Under a roof two blocks high a jump is over at once, and every jump of a 
 # when: it sprints over ground it has seen, level and with nothing in the way, and has seen the roof
 roof: 2 blocks above the floor
 ahead: 3.5 blocks, along the way it moves
+roof ahead: 1.5 blocks, so that it is over before the roof ends
+wall ahead: 1 block
 food: over 6
 not in: creative
 
@@ -14,7 +16,7 @@ key: jump
 down: 2
 every: 3
 
-stop: when any of this no longer holds, so about 3.5 blocks before a corner, a step or the end of the roof
+stop: when any of this no longer holds, so about 3.5 blocks before a step or a hole, and 1.5 before the roof ends. In a tunnel about a block before a corner
 cost: about 5.5 food points in 100 blocks, where running takes 2.5
 made for: 26.1.2
 made under: 7 presses a second, press 100 ms, pause 50 ms, 25 ms uneven, 5% late

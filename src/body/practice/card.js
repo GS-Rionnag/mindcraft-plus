@@ -17,6 +17,8 @@ const READ = {
     name: words, about: words, stop: words, cost: words, 'made for': words, 'made under': words,
     roof: number, // how many blocks above the floor it is, exactly
     ahead: number, // blocks of the way that have to be as the card says
+    'roof ahead': number, // and for how many of them the roof has to go on, when fewer will do
+    'wall ahead': number, // a wall this far away is no hindrance: it stops nothing but the run
     food: number, // it takes more than this
     'not in': (text) => text.split(/,\s*/),
     key: (text) => {

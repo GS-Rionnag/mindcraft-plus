@@ -237,6 +237,11 @@ OutsideAgents ─────┘                  src/body/skills/              
   dimension of a world, none for servers. The card says how quick a tap is of use, and `practice/hand.js` taps as near to that
   as `human_limits.json` lets it, unevenly by default. The owner tunes that file while the bot runs: nothing else holds a
   limit of the hands, and times made under other limits do not count. `tests/unit/tricks_unseen.test.js` plays two worlds that differ only out of sight.
+- While a trick is open, `skills/tunnel.js` steers in low tunnels: the view down the tunnel and level, a drift put right with the
+  side keys, a corner as one turn, and clear of holes. Aimed at a far block instead, the view stays 2 degrees off, the body
+  drifts to the wall, and there the walker lets go of sprint and the taps stop. A corner may be begun by the air seen round it,
+  but the feet go only onto floor that was seen. How it takes corners is `CORNER`, found by `tests/unit/train_corners.js`, which
+  also judges it on tunnels it was not trained on. Off, or with no trick open, none of this runs.
 - Travel does not wait for the answers to `hold` and `aim`: that would cost ticks. A refusal ends it at the next state.
 - `travel` watches the air in every state under water. It keeps the way it swam in by, and when the air left is only just
   enough for the way to air, it drops everything and swims there. Only when the way it came by gets long does it search for a

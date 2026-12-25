@@ -12,6 +12,8 @@ const REST_MS = 35; // and while it stands and waits for the plan, where nothing
 // The head moves only for a reason. Any pitch in here shows the ground ahead, so one in here is kept
 const WALKING = [5, 35];
 const UNDER_ROOFS = [5, 25]; // with a book of tricks. Further down, a low roof ahead is out of the picture
+const IN_TUNNEL = [0, 10]; // degrees down. Lower, and round a corner the roof is seen only once it is above the head
+const TUNNEL_END = 3; // moves before the end of a way, or before one that needs care, from which it walks as always
 const UPHILL = [-15, 12]; // what is over the head further on has to be seen too
 const IN_VIEW = 28; // degrees up or down from the middle of the view that are surely in it
 const LOOK_FAR = 16; // blocks of a straight line judged ahead
@@ -74,6 +76,7 @@ class Traveller {
         this.held = '';
         this.trick = ctx.book?.open(ctx) ?? null; // adds a key where a card of the book fits
         this.walking = this.trick ? UNDER_ROOFS : WALKING;
+        this.tunnel = this.trick?.tunnel ?? null; // steers along a low one
         this.aimed = null;
         this.moves = [];
         this.index = 0;
@@ -342,7 +345,7 @@ class Traveller {
             await this._backOff();
             return undefined;
         }
-        if (this.index >= this.moves.length) return this._end(goal);
+        if (this.index >= this.moves.length) return this.tunnel && this._inTunnel() ? undefined : this._end(goal);
         this._move();
         return undefined;
     }
@@ -858,6 +861,7 @@ class Traveller {
 
     /** Heads for the furthest move that can be got to straight on, and jumps up what is in between. */
     _onFoot() {
+        if (this.tunnel && this._inTunnel()) return;
         const { state, moves } = this;
         let line = null;
         if (state.on_ground) {
@@ -923,6 +927,38 @@ class Traveller {
         this.held_running = [...keys];
         if (jump || state.in_water) keys.push('jump');
         this.hold(keys);
+    }
+
+    /** In a low tunnel, with a trick for it: one direction to look in, the feet for the rest. @returns {boolean} whether it was one */
+    _inTunnel() {
+        const { state, moves } = this;
+        this.may_tap = undefined;
+        const way = [];
+        // not from the move it aims at, which may be far on already
+        const from = Math.min(this.sure, this.index);
+        for (let i = from; i < moves.length && moves[i].type === 'walk' && moves[i].to[1] === Math.floor(state.y + 0.01); i++) way.push(moves[i].to);
+        const hidden = this.plan.status === 'partial' && from + way.length >= moves.length;
+        const ends = way.length < TUNNEL_END;
+        // the end of the way, and what needs care after it, are for the walker
+        if (state.in_water || ends && !hidden) {
+            this.tunnel.leave();
+            return false;
+        }
+        const here = way.findIndex(([x, , z]) => x === Math.floor(state.x) && z === Math.floor(state.z));
+        // beside the way the nearest block of it counts: a new plan begins where the body was when the planning began
+        const nearest = here >= 0 ? here : way.slice(0, 12).reduce((best, cell, i) => flatDistance(middle(cell), state) < flatDistance(middle(way[best]), state) ? i : best, 0);
+        const run = this.tunnel.steer(this, way.slice(here >= 0 ? here + 1 : nearest), hidden);
+        // the walker by itself would stop at the end of what is planned, and look
+        if (hidden && way.length <= TUNNEL_END && this.states_since_plan > 1 && this.tunnel.more(this.world, way.at(-1) ?? blockOf(state))) this.replan = true;
+        if (!run || ends && !run.corner) return false;
+        this.index = this.sure = from + nearest;
+        this.leg = null;
+        this.airborne_to = null;
+        this.may_tap = run.tap;
+        this.aim(run.yaw, run.look ? clamp(this.glimpse(run.look), IN_TUNNEL[0], WALKING[1]) : this.keep(IN_TUNNEL), 0.5);
+        this.held_running = ['forward', 'sprint'];
+        this.hold(state.food > 6 ? run.keys : run.keys.filter(key => key !== 'sprint'));
+        return true;
     }
 
     /** It drifted off the straight line to a move further on: back to the nearest ones it had left out for that. */

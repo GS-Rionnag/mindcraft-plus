@@ -132,7 +132,7 @@ export class SimBody extends EventEmitter {
         this._turn();
         const { player } = this;
         const holds = (key) => this.has_control && this.keys.includes(key);
-        if (!holds('forward') || player.isCollidedHorizontally || player.isInWater) this.sprinting = false;
+        if (!holds('forward') || player.isCollidedHorizontally && !this.slides_along || player.isInWater) this.sprinting = false;
         else if (holds('sprint')) this.sprinting = true;
         player.control = Object.fromEntries(['forward', 'back', 'left', 'right', 'jump', 'sneak'].map(key => [key, holds(key)]));
         player.control.sprint = this.sprinting;
@@ -142,6 +142,12 @@ export class SimBody extends EventEmitter {
         const held_back = holds('sneak') && player.onGround && this._supported(before);
         this.physics.simulatePlayer(player, this.world);
         if (held_back) this._stayOnEdge(before);
+        // as the game has it, sliding along a wall at less than 8 degrees does not end a sprint
+        const across = (holds('left') ? 1 : 0) - (holds('right') ? 1 : 0), forth = (holds('forward') ? 1 : 0) - (holds('back') ? 1 : 0);
+        const moved = [player.pos.x - before.x, player.pos.z - before.z], yaw = this.yaw * Math.PI / 180;
+        const push = [across * Math.cos(yaw) - forth * Math.sin(yaw), across * Math.sin(yaw) + forth * Math.cos(yaw)];
+        const size = Math.hypot(...moved) * Math.hypot(...push);
+        this.slides_along = size > 1e-5 && (moved[0] * push[0] + moved[1] * push[1]) / size > Math.cos(8 * Math.PI / 180);
         if (holds('use')) this._use();
         else this.used = false;
         this._breathe();
