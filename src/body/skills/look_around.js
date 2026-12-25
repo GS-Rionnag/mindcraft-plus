@@ -150,7 +150,9 @@ export class Lookout {
     /**
      * Looks around, see lookAround. When it saw nothing and what it looks for can be far off, it goes on round once more,
      * slower.
-     * @returns {Promise<Object[]>} what was noticed, the nearest first. It turns to that one.
+     * @param {Object} how - as for lookAround, without notice, and best: a function that gets what was noticed, the nearest
+     *   first, and the state, and gives the one to turn to or null when none will do. It is the nearest without it.
+     * @returns {Promise<Object[]>} what was noticed, the nearest first, or nothing when none will do.
      */
     async around({ last, ...how }) {
         const way = wayRound(this.memory, await this.ctx.nextState(), last, Math.random);
@@ -158,11 +160,11 @@ export class Lookout {
         return found.length || this.range <= SURE ? found : await this._round({ ...how, way, again: true });
     }
 
-    async _round(how) {
+    async _round({ best = ([first]) => first ?? null, ...how }) {
         let nearest = [];
         const notice = (state) => {
             nearest = this.nearest(state);
-            return nearest[0] ?? null;
+            return best(nearest, state);
         };
         let round = true;
         const views = (async () => {
@@ -180,11 +182,10 @@ export class Lookout {
             await this._view();
         };
         try {
-            await lookAround(this.ctx, { ...how, notice, look_well });
+            return await lookAround(this.ctx, { ...how, notice, look_well }) ? nearest : [];
         } finally {
             round = false;
         }
-        return nearest;
     }
 }
 

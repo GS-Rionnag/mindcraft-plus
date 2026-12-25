@@ -1,4 +1,5 @@
 import { distance, flatDistance, settle, yawTo } from './look.js';
+import { Lookout } from './look_around.js';
 import { lineOver } from './ground.js';
 import { travelTo } from './walk.js';
 import { HOTBAR, aim, itemCounts, middleOf, sameBlock, selectSlot, wholeOf } from './hands.js';
@@ -7,7 +8,7 @@ import { isLeaves, isLog, meant } from './names.js';
 const REACH = 4.2; // the game allows 4.5 from the eye to the side of a block
 const HALF_WIDTH = 0.3; // of the player
 const RANGE = 48; // how far to look for blocks
-const LOOKS_AROUND = 5; // views that make a full circle
+const HEIGHT = [0, 25]; // of the view when it looks around
 const LONGEST = 1200; // ticks. What takes longer is not worth standing there for
 const NOTHING_CAME = 8; // blocks broken in a row with nothing to show for it
 const MAX_SKIPPED = 12;
@@ -344,13 +345,6 @@ class Collecting {
         this.recallNear(await ctx.nextState());
     }
 
-    async view() {
-        const { blocks } = await this.ctx.body.view(RANGE);
-        this.ctx.check();
-        for (const [name, { nearest }] of Object.entries(blocks)) for (const at of nearest) this.add(at, name);
-        return this.best(await this.ctx.nextState());
-    }
-
     best(state) {
         const [first] = this.choices(state);
         return first && first.cost < 100 ? first : null;
@@ -367,17 +361,27 @@ class Collecting {
         state = await ctx.nextState();
         if (this.best(state)) return this.best(state);
         for (const name of memory.names.filter(this.wanted)) this.remember(memory.nearest(name, state, RANGE));
-        const found = this.best(state) ?? await this.view();
-        if (found) return found;
-        if (this.again()) return this.best(state); // before turning all round for others
-        const pitch = Math.max(0, Math.min(25, state.pitch));
-        for (let i = 1; i < LOOKS_AROUND; i++) {
-            await ctx.body.aimAlong(state.yaw + i * 360 / LOOKS_AROUND, pitch);
-            await settle(ctx);
-            const seen = await this.view();
-            if (seen) return seen;
+        if (this.best(state)) return this.best(state);
+        const noticed = (name, at) => {
+            this.add(at, name);
+            return this.wanted(name) && !this.skipped.has(key(at)) ? { point: middleOf(at) } : null;
+        };
+        const eyes = new Lookout(ctx, { block: noticed }, RANGE);
+        try {
+            await eyes.glance();
+            state = await ctx.nextState();
+            if (this.best(state)) return this.best(state);
+            if (this.again()) return this.best(state); // before turning all round for others
+            const best = (_, now) => {
+                const block = this.best(now);
+                return block && { point: middleOf(block.at) };
+            };
+            const [last] = memory.names.filter(this.wanted).map(name => memory.nearest(name, state)).filter(block => block && !this.skipped.has(key([block.x, block.y, block.z])));
+            await eyes.around({ height: HEIGHT, last, best });
+            return this.best(await ctx.nextState());
+        } finally {
+            eyes.close();
         }
-        return null;
     }
 
     /** Goes to a block and breaks it. Throws CannotDig. */
