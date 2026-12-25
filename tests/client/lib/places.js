@@ -22,8 +22,8 @@ export const DRIVER_PORT = 8798 + SLOT;
 
 // no window system at all, as on a server
 export const no_display = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
-/** Whether the game has no window and draws only the pictures that are asked for. CLIENT_TEST_WINDOW=1 gives it one, 0 none. */
-export const windowless = no_display || process.env.CLIENT_TEST_WINDOW === '0';
+/** Whether the game has no window and draws only the pictures that are asked for. CLIENT_TEST_WINDOW=1 gives it one. */
+export const windowless = no_display || process.env.CLIENT_TEST_WINDOW !== '1';
 
 let temp = null; // made when it is first needed, so that --list leaves none behind
 

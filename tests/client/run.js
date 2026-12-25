@@ -70,7 +70,7 @@ async function main(chosen) {
     startRelay();
     startAgent([...chosen.flatMap(topic => topic.rules), ...SCENE_RULES]);
     await startGame();
-    check('the window opened without taking focus', !(await status()).really_focused);
+    if (!windowless) check('the window opened without taking focus', !(await status()).really_focused);
     await newWorld();
     await connected();
     await openPage();
