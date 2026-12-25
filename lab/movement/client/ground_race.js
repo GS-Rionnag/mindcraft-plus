@@ -1,4 +1,4 @@
-// Races over ground with a roof that is not in sight at the start, in the real client. The walker of the movement branch
+// Races over natural ground and through ridges with a low tunnel, in the real client. The walker of the movement branch
 // plays as the bot does, and the planner knows only what the mod reports as seen. Both look with their own eyes.
 //
 // node C:/Users/giris/.orca/bots/mindcraft/skills/client-slot/client-slot.mjs -- node lab/movement/client/ground_race.js [--times 2] [--styles walker,hop,sight,easy] [--film out.mp4] 1 2

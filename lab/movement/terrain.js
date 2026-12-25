@@ -1,5 +1,5 @@
-// Natural ground for the lab: pieces copied out of a world the game made (client/survey.js), and tunnels made here, whose
-// low roof is not in sight at the start. The truth is a Blocks; what a bot has seen of it is another one, full of UNKNOWN.
+// Natural ground for the lab: pieces copied out of a world the game made (client/survey.js), and ridges made here with one low
+// tunnel. Its mouth is mostly in sight from the start, and what is inside is not. The truth is a Blocks; what a bot has seen of it is another one, full of UNKNOWN.
 
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -72,7 +72,7 @@ export function unpacked({ runs, ...piece }) {
 
 /**
  * Hilly ground with a ridge right across it, and one tunnel through the ridge, two blocks high, that has a bend.
- * The roof cannot be seen from the start.
+ * The mouth is in sight from most starts, the bend and the roof inside are not.
  */
 export function tunnel({ seed, long = 24, bend = 5, wide = 2 }) {
     const width = 48, height = 32, length = long + 44, chance = random(seed);

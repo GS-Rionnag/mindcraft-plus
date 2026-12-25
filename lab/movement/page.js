@@ -8,6 +8,7 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { FLOOR, build } from './courses.js';
 import { tryPlanner } from './corners.js';
+import { added, rates } from './look.js';
 import { readRule, tryRule } from './distil.js';
 import { playTape } from './play.js';
 import { RESULTS } from './train.js';
@@ -121,6 +122,21 @@ function groundRaces() {
     }));
 }
 
+const CALM_STYLES = ['walker', 'hop', 'sight', 'easy', 'dangers'];
+
+/** The runs over the ground that was copied last, and what they looked like: from the simulator, and from the real game. */
+function calm() {
+    const rows = ['second_natural', 'second_ridges'].flatMap(name => read(name) ?? []);
+    const real = readdirSync(RESULTS).filter(file => /^race_calm-.*json$/.test(file)).flatMap(file => JSON.parse(readFileSync(path.join(RESULTS, file), 'utf8'))).filter(run => /^(29-|tunnel 4)/.test(run.course));
+    const looks = (list) => Object.fromEntries(CALM_STYLES.map(style => [style, list.filter(run => run.style === style).map(run => run.look)]).filter(([, all]) => all.length).map(([style, all]) => [style, rates(added(all))]));
+    const table = (list) => [...new Set(list.map(run => run.course))].map(course => ({ course, styles: Object.fromEntries(CALM_STYLES.map(style => {
+        const mine = list.filter(run => run.course === course && run.style === style);
+        return [style, { ...spread(mine.filter(run => run.arrived).map(run => round(run.ticks / 20))), tried: mine.length, hurt: mine.filter(run => (run.damage ?? run.hurt) > 0).length }];
+    })) }));
+    const natural = rows.filter(run => !run.course.startsWith('tunnel')), ridges = rows.filter(run => run.course.startsWith('tunnel'));
+    return { natural: table(natural), ridges: table(ridges), looks: { natural: looks(natural), ridges: looks(ridges), real: looks(real) }, real: table(real) };
+}
+
 const middle = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
 const spread = (list) => list.length ? { middle: middle(list), low: Math.min(...list), high: Math.max(...list), count: list.length } : null;
 
@@ -150,6 +166,7 @@ function main() {
         natural: natural(read('natural_held_out')),
         ground_tapes: read('compare_ground_11')?.map(({ place, what, ticks, own, climbed }) => ({ place, what, ticks, own, climbed })) ?? [],
         ground_races: groundRaces(),
+        calm: calm(),
         compare: compare?.map(row => ({ course: row.course, tape: row.tape, ticks: row.ticks, worst: row.worst, own: row.own, turned: row.turned })) ?? [],
         claims: claims.filter(row => row.seed === 1),
     };
