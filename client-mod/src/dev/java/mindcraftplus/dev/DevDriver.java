@@ -252,6 +252,7 @@ public final class DevDriver implements ClientModInitializer {
                     String op = request.get("op").getAsString();
                     if (op.equals("console")) console(minecraft.getSingleplayerServer(), request, answer);
                     else if (op.equals("view")) Drawing.view(request, answer);
+                    else if (op.equals("survey")) Survey.make(minecraft.getSingleplayerServer(), request, answer);
                     else if (op.equals("screenshot") && Drawing.WINDOWLESS) {
                         // it has to be drawn first. The answer comes when it is taken, and other requests go on meanwhile
                         minecraft.execute(() -> {
