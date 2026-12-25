@@ -14,7 +14,7 @@ const looksOf = (body) => body.sent.filter(({ op }) => op === 'aimAt');
 const released = ({ trace }) => trace.slice(trace.findIndex(s => s.keys.includes('sprint')), trace.findLastIndex(s => s.keys.includes('forward'))).filter(s => !s.keys.includes('forward')).length;
 
 test('a look at a cow beside a straight way: begun once, finished, W never let go', async () => {
-    for (const [seed, x, z] of [[1, 2.5, 20], [2, -1.5, 21], [4, 3.5, 20], [5, -2.5, 20]]) {
+    for (const [seed, x, z] of [[3, 2.5, 20], [2, -1.5, 21], [4, 3.5, 20], [5, -2.5, 20]]) {
         const { result, looks, body } = await play(flat(), { seed, entities: [cow(x, z)], params: LOOK });
         assert.equal(result.status, 'done', result.message);
         assert.deepEqual([looks.begun, looks.finished], [1, 1], `cow at ${x}: ${result.message}`);

@@ -560,7 +560,8 @@ class Traveller {
         this.steering = !!this.eyes?.lent || this.steering && off > 10;
         if (!this.steering) this.steer.reset();
         // not planned on by what a look aside happens to show, but once the ground ahead has been in view again
-        else this.states_since_plan = -4;
+        // that is gone over bit by bit: too soon, a way round over what the look showed is all it knows as free
+        else this.states_since_plan = this.moves.length && flatDistance(middle(this.moves.at(-1).to), this.state) > 7 ? -20 : -4;
         return this.steering;
     }
 

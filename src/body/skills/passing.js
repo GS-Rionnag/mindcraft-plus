@@ -13,6 +13,8 @@ const TAKES = 14; // states until the view has been on it
 // the angle from the way at which it is then. A smaller one needs no turn of the head, and a wider one costs speed and has
 // the way out of the picture
 const ASIDE = [30, 48];
+const CLOSE = 1.5; // blocks from the line. What passes closer goes by faster than the view can turn
+const BESIDE = 75; // degrees from the way. Nobody looks after a thing for longer
 const LAG = 3.6; // states the view is behind something that goes past, by AimCurve.java. It aims that much ahead
 const STARES = 20; // degrees kept from an enderman's face, which makes it attack
 
@@ -41,6 +43,7 @@ function notNow(ctx, state, thing, moved) {
     const then = { x: state.x + moved.x * TAKES, z: state.z + moved.z * TAKES };
     const way = eyes.spare > 0 ? eyes.way : yawTo({ x: 0, z: 0 }, moved);
     const aside = Math.abs(wrap(yawTo(then, thing.point) - way));
+    if (flatDistance(thing.point, state) * Math.abs(Math.sin(wrap(yawTo(state, thing.point) - way) * Math.PI / 180)) < CLOSE) return { why: 'it was right beside the way' };
     if (aside < ASIDE[0]) return { why: 'it was right ahead' };
     if (aside > ASIDE[1]) return { why: 'it was too far to the side' };
     if (eyes.spare < LOOK_MS) return { why: eyes.why || 'the way was busy', refused: true };
@@ -68,6 +71,7 @@ async function look(ctx, target, thing, state, moved) {
             thing = inMemory(body.memory, target, state, FAR + 10) ?? thing;
             const { yaw, pitch } = offBy(state, thing.point);
             on = Math.hypot(yaw, pitch) < ON_IT ? on + 1 : 0;
+            if (Math.abs(wrap(yawTo(state, thing.point) - yawTo({ x: 0, z: 0 }, moved))) > BESIDE) break;
         }
         return on >= REST;
     } finally {
@@ -92,8 +96,9 @@ export async function lookInPassing(ctx, target) {
             ({ name } = thing);
             const no = notNow(ctx, state, thing, moved);
             if (no) {
-                // that the walk was in the way counts for more than that it was still far off, or behind it by then
-                if (no.refused || !result.refused) result.why = no.why;
+                // the last reason before it was past, and that the walk was in the way counts for more than where the thing was
+                const ahead = (thing.point.x - state.x) * moved.x + (thing.point.z - state.z) * moved.z > 0;
+                if (no.refused || ahead && !result.refused) result.why = no.why;
                 if (no.refused) result.refused++;
                 continue;
             }

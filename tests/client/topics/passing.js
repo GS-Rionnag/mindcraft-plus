@@ -17,14 +17,15 @@ export const order = 61;
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
 const yawTo = (a, b) => Math.atan2(-(b.x - a.x), b.z - a.z) * 180 / Math.PI;
 export const median = (list) => list.toSorted((a, b) => a - b)[list.length >> 1];
-const summon = (type, x, z) => `summon ${type} ${x} 0 ${z} {NoAI:1b,Silent:1b,PersistenceRequired:1b}`;
+export const summon = (type, x, z) => `summon ${type} ${x} 0 ${z} {NoAI:1b,Silent:1b,PersistenceRequired:1b}`;
 
 const SCENES = {
     // two to four blocks beside the way, by turns on either side
     straight: { to: [0, 0, 40], build: (i) => [summon('cow', [2, -3, 4, -2, 3, -4][i % 6], 20 + i % 3)], slowest: 5 },
     // the cow stands before a way that turns to the left, and the wall behind it ends the straight part
     bend: {
-        to: [24, 0, 22], build: () => ['fill -3 0 -4 -3 2 25 stone', 'fill 3 0 -4 3 2 18 stone', 'fill 3 0 18 28 2 18 stone', 'fill -3 0 25 28 2 25 stone', summon('cow', -2, 13)], slowest: 3.4,
+        to: [24, 0, 31], slowest: 3.4,
+        build: () => ['fill -6 0 -4 -6 2 36 stone', 'fill 5 0 -4 5 2 27 stone', 'fill 5 0 27 28 2 27 stone', 'fill -6 0 36 28 2 36 stone', summon('cow', -1, 20)],
     },
 };
 
@@ -40,10 +41,10 @@ export function looked(ticks, moments, mob) {
     return best;
 }
 
-const kill = () => server('kill @e[type=!player]');
+export const kill = () => server('kill @e[type=!player]');
 /** The number of the state that came last before each message to the mod, counted like the ticks of the record. */
 const aims = (from) => relay.asked.filter(({ after, message }) => after >= from && message.op === 'aim')
-    .map(({ after, message }) => ({ at: relay.from_mod.slice(from, after).filter(({ message: m }) => m.event === 'state').length, look: message.x !== undefined, yaw: message.yaw }));
+    .map(({ after, message }) => ({ at: relay.from_mod.slice(from, after).filter(({ message: m }) => m.event === 'state').length, look: message.x !== undefined, strike: message.entity !== undefined, yaw: message.yaw }));
 
 async function walk(app, scene, i, watch) {
     await kill();
@@ -88,7 +89,14 @@ async function compare(app, name, repeat) {
     check(`${name}: the median is at most 5% slower with the look`, look <= plain * 1.05, `${plain} and ${look} ticks`);
 }
 
-const husk = (x, z, more = '') => `summon husk ${x} 0 ${z} {Silent:1b,PersistenceRequired:1b,CanPickUpLoot:0b,IsBaby:0b${more}}`;
+/** Husks at these places, counted from an origin. They come at the player by themselves. @returns their ids */
+export async function bringHusks([ox, oz], places) {
+    for (const [x, z] of places) await server(`summon husk ${ox + x + 0.5} -60 ${oz + z + 0.5} {Silent:1b,PersistenceRequired:1b,CanPickUpLoot:0b,IsBaby:0b}`);
+    await driver('record', { on: true });
+    await sleep(150);
+    const { ticks } = await driver('record', { on: false });
+    return ticks.at(-1).mobs.filter(({ type }) => type === 'husk').map(({ id }) => id);
+}
 // how far beside the way it starts, and how far on
 const COMES = [[1, 26], [-1, 26], [2, 27], [-2, 27], [1, 28], [-1, 28]];
 
@@ -105,13 +113,7 @@ async function hits(app, name, repeat) {
         await server('effect clear @a');
         await server('effect give @a instant_health 1 5 true');
         await server('item replace entity @a hotbar.0 with iron_sword');
-        const placed = (text) => text.replace(/husk (-?\d+) 0 (\d+)/, (_, a, b) => `husk ${origin[0] + Number(a) + 0.5} -60 ${origin[1] + Number(b) + 0.5}`);
-        await server(placed(husk(x, z)));
-        if (name === 'two') await server(placed(husk(-x, z + 9)));
-        await driver('record', { on: true });
-        await sleep(150);
-        const { ticks: [first] } = await driver('record', { on: false });
-        const ids = first.mobs.filter(({ type }) => type === 'husk').map(({ id }) => id);
+        const ids = await bringHusks(origin, name === 'two' ? [[x, z], [-x, z + 9]] : [[x, z]]);
         const from = relay.from_mod.length;
         await driver('record', { on: true });
         const { answer } = await goThere(app, { block_loc: to }, 40, 1, name === 'plain' ? {} : { hit: ids });
@@ -145,18 +147,26 @@ function fight({ ticks, ids }) {
     return { ticks: last - first, released: ticks.slice(first, last).filter(({ keys }) => !keys.includes('W')).length, swings: clicks.length, hurt, lost: round(ticks[0].health - Math.min(...ticks.map(({ health }) => health))) };
 }
 
-/** The owner moves the mouse at some moment of the look, and lets it go on at once. */
-async function owner(app, repeat) {
-    section('passing: the owner takes the mouse during the look');
+/** The owner moves the mouse at some moment of the look, or of the hit, and lets it go on at once. */
+async function owner(app, repeat, hit = false) {
+    section(`passing: the owner takes the mouse during the ${hit ? 'hit' : 'look'}`);
+    if (hit) await server('difficulty easy');
     for (let i = 0; i < repeat; i++) {
         await kill();
-        const { to: [x, y, z] } = await build({ to: [0, 0, 40], build: [summon('cow', 3, 20)] });
+        const { origin, to: [x, y, z] } = await build({ to: [0, 0, 40], build: hit ? [] : [summon('cow', 3, 20)] });
+        let more = { watch: { entity_type: 'cow' } };
+        if (hit) {
+            await server('effect clear @a');
+            await server('effect give @a instant_health 1 5 true');
+            await server('item replace entity @a hotbar.0 with iron_sword');
+            more = { hit: await bringHusks(origin, [COMES[i % COMES.length]]) };
+        }
         const from = relay.from_mod.length;
         await driver('move', { x: 500, y: 300 });
         await driver('record', { on: true });
-        const going = app.call('goTo', { target: { block_loc: [x, y, z] }, closeness: 1, watch: { entity_type: 'cow' } });
-        await until('the look', () => aims(from).some(({ look }) => look), 15);
-        const wait = Math.random() * 1100;
+        const going = app.call('goTo', { target: { block_loc: [x, y, z] }, closeness: 1, ...more });
+        await until(hit ? 'the turn to the husk' : 'the look', () => aims(from).some(({ look, strike }) => look || strike), 15);
+        const wait = Math.random() * (hit ? 600 : 1100);
         await sleep(wait);
         await driver('move', { x: 503 + i, y: 300 });
         const now = await status();
@@ -168,12 +178,14 @@ async function owner(app, repeat) {
         const { ticks } = await driver('record', { on: false });
         const stop = ticks.findIndex(({ bot }, n) => !bot && ticks[n - 1]?.bot);
         const pressed = ticks.slice(stop).filter(({ bot, keys }) => !bot && keys);
-        const old = relay.asked.slice(asked).filter(({ message }) => message.op === 'aim' && message.x !== undefined);
-        check(`stop ${i + 1}, ${Math.round(wait)} ms into it`, !now.bot && now.down.length === 0 && pressed.length === 0 && old.length === 0 && ticks.at(-1).keys.includes('W'),
-            `held then: ${now.down.join() || 'nothing'}, held while the owner had control: ${pressed.length} ticks, looks after it: ${old.length}, after resume: ${ticks.at(-1).keys}`);
+        const old = relay.asked.slice(asked).filter(({ message }) => message.op === 'aim' && (message.x !== undefined || message.entity !== undefined));
+        const late = ticks.slice(stop).filter(({ keys }) => keys.includes('L')).length;
+        check(`stop ${i + 1}, ${Math.round(wait)} ms into it`, !now.bot && now.down.length === 0 && pressed.length === 0 && old.length === 0 && late === 0 && ticks.at(-1).keys.includes('W'),
+            `held then: ${now.down.join() || 'nothing'}, held while the owner had control: ${pressed.length} ticks, aims at it afterwards: ${old.length}, clicks: ${late}, after resume: ${ticks.at(-1).keys}`);
         await app.call('stop');
         await sleep(100);
     }
+    if (hit) await server('difficulty peaceful');
 }
 
 /** Past an enderman that it was asked to look at, which it does not. */
@@ -194,6 +206,7 @@ export async function run() {
     for (const name of names) {
         if (SCENES[name]) await compare(app, name, repeat);
         else if (['hit', 'two', 'plain'].includes(name)) await hits(app, name, repeat);
+        else if (name === 'owner_hit') await owner(app, repeat, true);
         else await { owner, enderman }[name](app, repeat);
     }
     await kill();

@@ -1,4 +1,4 @@
-import { column } from './ground.js';
+import { HURTS, column } from './ground.js';
 import { flatDistance, yawTo } from './look.js';
 
 // Walking with the eyes somewhere else: which keys keep to a line whatever the view, and where that can be done.
@@ -35,7 +35,9 @@ export class Steer {
         const point = { x: near.x + (to.x - near.x) * part, z: near.z + (to.z - near.z) * part };
         const off = wrap(yawTo(state, point) - state.yaw);
         const cost = (choice) => Math.abs(wrap(off - choice[0])) - (choice === this.choice ? STAY : 0);
-        const best = KEYS.reduce((a, b) => cost(b) < cost(a) ? b : a, this.choice ?? KEYS[0]);
+        // W stays down while that gets it on at all
+        const choices = Math.abs(off) < 80 ? KEYS.filter(([, keys]) => keys.includes('forward')) : KEYS;
+        const best = choices.reduce((a, b) => cost(b) < cost(a) ? b : a, choices.includes(this.choice) ? this.choice : KEYS[0]);
         this.since++;
         if (best !== this.choice && (!this.choice || this.since >= LEAST)) {
             this.choice = best;
@@ -46,14 +48,20 @@ export class Steer {
 }
 
 export const TURN_BACK_MS = 500; // until the view is on the way again
-const LANE = 9; // blocks judged, which is over a second and a half at a sprint
+const LANE = 9.5; // blocks judged, over a second and a half at a sprint
 const LEVEL = 0.1;
 const ASIDE = 0.8; // blocks the planned way may be beside a straight line and still count as straight
 const SPRINT = 0.281; // blocks a tick
 
+/** Whether a block one can only bump into is at the feet: no drop, and nothing that hurts, at the height of the head either. */
+function isWall(world, x, y, z) {
+    const [feet, head] = [world.get(x, y, z), world.get(x, y + 1, z)];
+    return feet?.top >= 1 && feet.bottom === 0 && !feet.climbable && feet.open === undefined && !HURTS.has(feet.name) && !!head && !HURTS.has(head.name) && !head.liquid;
+}
+
 /**
  * Whether the way ahead can be walked without looking: straight, and with one more block on both sides of the body seen,
- * level and harmless. Without the view one strays by up to half a block, which on a narrow bridge is a fall.
+ * level and harmless, or a wall. Without the view one strays by up to half a block, which on a narrow bridge is a fall.
  * @returns {{spare: number, way: number, why: string}} as in the eyes of Limbs. spare is less the time to turn back.
  */
 export function laneAhead(world, state, moves, index, speed) {
@@ -68,20 +76,26 @@ export function laneAhead(world, state, moves, index, speed) {
     const length = end ? flatDistance(end, state) : 0;
     if (length < 1) return none('the way was nearly over');
     if (points.some(point => flatDistance(point, onLine(state, end, { ...point, y: 0 })) > ASIDE)) return none('the way had a bend');
+    const way = yawTo(state, end);
+    const lend = (blocks, why) => ({ spare: Math.max(0, blocks / Math.max(speed, SPRINT) * 50 - TURN_BACK_MS), way, why });
+    const far = Math.min(length, LANE);
     const judged = new Set();
-    for (let d = 0; d <= length; d += 0.5) {
+    for (let d = 0; d <= far; d += 0.5) {
         const x = state.x + (end.x - state.x) * d / length, z = state.z + (end.z - state.z) * d / length;
-        for (let cx = Math.floor(x - 0.3) - 1; cx <= Math.floor(x + 0.3) + 1; cx++) {
-            for (let cz = Math.floor(z - 0.3) - 1; cz <= Math.floor(z + 0.3) + 1; cz++) {
-                const key = `${cx},${cz}`;
+        const [x1, x2, z1, z2] = [x - 0.3, x + 0.3, z - 0.3, z + 0.3].map(Math.floor);
+        for (let cx = x1 - 1; cx <= x2 + 1; cx++) {
+            for (let cz = z1 - 1; cz <= z2 + 1; cz++) {
+                const beside = cx < x1 || cx > x2 || cz < z1 || cz > z2;
+                const key = `${cx},${cz},${beside}`;
                 if (judged.has(key)) continue;
                 judged.add(key);
+                if (beside && isWall(world, cx, Math.floor(state.y + 0.01), cz)) continue;
                 const found = column(world, cx, cz, state.y);
                 if (found.unseen && d < 1) continue; // beside its own feet, which are out of view. It came over that
-                if (found.unseen) return none('not all of the ground beside the way was seen');
-                if (found.problem || Math.abs(found.support - state.y) > LEVEL) return none('the ground beside the way was not level and free');
+                if (found.unseen) return lend(d - 0.5, 'not all of the ground beside the way was seen');
+                if (found.problem || Math.abs(found.support - state.y) > LEVEL) return lend(d - 0.5, 'the ground beside the way was not level and free');
             }
         }
     }
-    return { spare: length / Math.max(speed, SPRINT) * 50 - TURN_BACK_MS, way: yawTo(state, end), why: '' };
+    return lend(far, 'the way was nearly over');
 }
