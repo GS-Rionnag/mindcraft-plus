@@ -79,7 +79,8 @@ test('ignore: it walks on and hits nobody, and is told what that cost', () => am
     assert.equal(status, 'done', message);
     assert.equal(t.body.strikes, 0);
     assert.ok(t.body.health < 20);
-    assert.match(message, /A zombie hit you: 1\d of 20 health left\. Your order is to ignore it, so goTo goes on\./);
+    // how far it is when that one hits depends on the clock of the planner, so it may be just out of view
+    assert.match(message, /(A zombie|Something unseen) hit you: 1\d of 20 health left\. Your order is to ignore it, so goTo goes on\./);
     assert.deepEqual(t.lines.map(line => line.replace(/\d+ ahead/, 'N ahead')), ['4 zombies N ahead: ignore (order)']);
 }));
 
