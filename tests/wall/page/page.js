@@ -27,7 +27,7 @@ function span(ms) {
 }
 const ago = (ms) => ms < 90000 ? `${Math.max(0, Math.round(ms / 1000))} s` : span(ms);
 /** Facts one after the other, each a sentence. */
-const facts = (...parts) => parts.filter(text => text).map(capital).join('. ');
+const facts = (...parts) => parts.filter(text => text).map(text => capital(text).replace(/\.$/, '')).join('. ');
 const clock = (at) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const capital = (text) => text ? text[0].toUpperCase() + text.slice(1) : '';
 
@@ -121,6 +121,9 @@ const SORTS = {
 };
 const sifted = (run) => ($('tools').checked || !run.tool) && (!$('whose').value || run.whose === $('whose').value) && (!$('where').value || run.machine === $('where').value);
 
+/** Whether there is, or will be, something to see. */
+const hasPicture = ({ game, sees }) => game && !!sees;
+
 /** Fits all tiles on the screen, as large as they can be. */
 function layOut(count) {
     if (!count) return;
@@ -154,7 +157,7 @@ function fitIn(width, height, count) {
 }
 
 function drawWall() {
-    const running = keys.map(key => runs.get(key)).filter(run => run?.state === 'runs' && run.game && sifted(run)).sort(SORTS[$('sort').value]);
+    const running = keys.map(key => runs.get(key)).filter(run => run?.state === 'runs' && hasPicture(run) && sifted(run)).sort(SORTS[$('sort').value]);
     const shown = new Set(running.map(({ key }) => key));
     for (const [key, { box }] of tiles) {
         if (shown.has(key)) continue;
@@ -170,6 +173,8 @@ function drawWall() {
         if (pictures.has(key)) showIn(tiles.get(key), pictures.get(key));
     });
     $('nothing').hidden = running.length > 0;
+    const listed = [...runs.values()].some(run => run.state === 'runs' && sifted(run));
+    put($('nothing'), listed ? 'None of the tests that run now can show a picture. They are in the list below.' : 'The bot plays in no test now. The next one shows up here by itself.');
     layOut(running.length);
     tick();
 }
@@ -194,9 +199,9 @@ function row(run, ...inside) {
 function drawBelow() {
     const all = keys.map(key => runs.get(key)).filter(run => run && sifted(run));
     const now = Date.now();
-    const quiet = all.filter(({ state, game }) => state === 'runs' && !game);
+    const quiet = all.filter(run => run.state === 'runs' && !hasPicture(run));
     $('quiet_box').hidden = !quiet.length;
-    $('quiet').replaceChildren(...quiet.map(run => make('li', '', make('b', '', run.about), make('p', '', facts(whoText(run), `runs for ${span(now - run.started)}`, several() && run.machine)))));
+    $('quiet').replaceChildren(...quiet.map(run => row(run, make('b', '', run.part?.about ?? run.about), make('p', '', facts(whoText(run), `runs for ${span(now - run.started)}`, several() && run.machine)))));
     const waiting = all.filter(({ state }) => state === 'waits').sort((a, b) => a.machine.localeCompare(b.machine) || a.place - b.place);
     put($('waiting_count'), waiting.length ? String(waiting.length) : '');
     $('waiting').replaceChildren(...waiting.map(run => make('li', '', make('b', '', run.about), make('p', '', facts(

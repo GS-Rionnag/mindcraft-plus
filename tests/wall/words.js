@@ -40,7 +40,7 @@ const FIGHTS = {
 };
 const KIT = { sword: 'with a sword', shield: 'with sword and shield', bow: 'with a bow', crossbow: 'with a crossbow', fists: 'with bare hands' };
 
-const spaced = (name) => String(name).replaceAll(/[_-]+/g, ' ').trim();
+const spaced = (name) => String(name).replace(/\.\d+$/, '').replaceAll(/[_-]+/g, ' ').trim(); // "trunk.1" is one way to build the course "trunk"
 const capital = (text) => text ? text[0].toUpperCase() + text.slice(1) : text;
 const list = (parts) => parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
 

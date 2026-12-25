@@ -62,5 +62,13 @@ agent works on.
   carries no environment over, so what starts a test there sets `TEST_RUN_BY` (the agent's Orca session), `TEST_RUN_FOR` (its workspace)
   and `TEST_RUN_WHY`.
 
+**Whether looking slows a test** (`measure.js 6` on 2026-12-25, a game with a window, this PC to itself, walks in turns):
+
+| page | walks that arrived | seconds a walk | frames a second | time of a frame: mean, 1 of 100, longest | pictures |
+| --- | --- | --- | --- | --- | --- |
+| closed | 12 of 12 | 11.67 | 59.8 | 16.7, 23, 54 ms | 0 |
+| a tile | 12 of 12 | 11.55 | 59.8 | 16.7, 23, 32 ms | 383 |
+| big | 12 of 12 | 11.53 | 59.6 | 16.8, 23, 494 ms | 749 |
+
 `node tests/wall/pretend.js 24` shows a page full of made-up tests on port 8601. `node tests/wall/measure.js`, through the queue, tells
 whether looking slows a test.
