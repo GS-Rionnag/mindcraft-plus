@@ -88,8 +88,8 @@ async function main() {
         }
         const { answer, states, from } = await goThere(app, { block_loc: to }, 90, 3, watch ? { watch: { entity_type: 'cow' } } : {});
         if (watch) {
-            const looks = relay.asked.filter(({ after, message }) => after >= from && message.op === 'aim' && message.x !== undefined).length;
-            console.log(`      look ${i}: ${looks ? 'begun' : 'none'}. ${answer.text.split('\n').filter(line => /look/.test(line)).join(' ')}`);
+            const looks = relay.asked.filter(({ after, message }) => after >= from && message.op === 'aim' && message.why === 'glance').length;
+            console.log(`      look ${i}: ${looks ? 'begun' : 'none'}. ${answer.text.split('\n').filter(line => /glanced|You saw|get to look/.test(line)).join(' ')}`);
         }
         const on_leaves = await driver('console', { command: `execute if block ${to[0]} ${to[1] - 1} ${to[2]} #minecraft:leaves` });
         console.log(`      way ${i}: ${[start.x, start.y, start.z].map(Math.floor)}>${to}${/passed/.test(on_leaves.text) ? ', which is on top of a tree' : ''}`);
