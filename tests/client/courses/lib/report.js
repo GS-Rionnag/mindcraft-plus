@@ -75,14 +75,17 @@ function comparison(rows, courses, first, name, limit) {
     if (!score) return [name, '-', '-', '-', 'no course was run by both', '-', '-'];
     // runs with an error are in no mean, so who has them where it is hard would look good for it. Whose fault they are cannot
     // be told: a mod can bring the game down, slow the PC, or take its own input for the owner's
-    const errors = (candidate) => rows.filter(row => row.candidate === candidate && row.error).length;
-    const more = errors(name) - errors(first);
+    // and course by course, as errors of the first elsewhere do not make up for those on the hard one
+    const errors = (candidate, course) => rows.filter(row => row.candidate === candidate && row.course === course && row.error).length;
+    const erring = (one, other) => courses.filter(course => errors(one, course) > errors(other, course))
+        .map(course => `${errors(one, course)} on ${course}, where ${other} had ${errors(other, course)}`).join('; ');
+    const more = erring(name, first), fewer = erring(first, name);
     const has = (candidate, course) => valid.some(row => row.candidate === candidate && row.course === course);
     const missing = courses.filter(course => has(first, course) && !has(name, course));
     let verdict = `**${score.verdict}**`;
-    const unsettled = more > 0 ? `it had ${errors(name)} errors, and ${first} ${errors(first)}` : missing.length ? `it has no valid run of ${missing.join(', ')}` : null;
+    const unsettled = more ? `it had more errors: ${more}` : missing.length ? `it has no valid run of ${missing.join(', ')}` : null;
     if (score.verdict !== 'worse' && unsettled) verdict = `**not settled: ${unsettled}** (${score.verdict} otherwise)`;
-    if (score.verdict === 'worse' && more < 0) verdict = `**not settled: ${first} had ${errors(first)} errors, and it ${errors(name)}** (worse otherwise)`;
+    if (score.verdict === 'worse' && fewer && !more) verdict = `**not settled: ${first} had more errors: ${fewer}** (worse otherwise)`;
     const time = compareScores(pairs(valid.filter(row => row.success), courses, first, name, 'time'), limit);
     const head = headBeside(valid, courses, first, name, limit);
     if (score.verdict === 'better' && !unsettled) {
@@ -121,7 +124,7 @@ export function summarize({ when, suite, courses, candidates, options, minutes, 
         text.push(`## Compared with ${first}`, '',
             table(['candidate', 'score difference', 'rough interval', 'chance by luck alone', 'verdict', 'time of successes', 'head'],
                 others.map(name => comparison(rows, courses, first, name, limit))), '',
-            `The verdict is on the score, over the courses both have runs of. A candidate with more errors of any kind than ${first}, or without a valid run of a course that ${first} has, is not called better. "No difference shown" does not mean that there is none. "Too few runs" means that not even the clearest result could have been told from luck. The real difference lies outside the interval in about 15 of 100 comparisons with 4 runs of one course, and in 8 with 8 runs of three.`, '',
+            `The verdict is on the score, over the courses both have runs of. A candidate with more errors of any kind than ${first} on any course, or without a valid run of a course that ${first} has, is not called better. "No difference shown" does not mean that there is none. "Too few runs" means that not even the clearest result could have been told from luck. The real difference lies outside the interval in about 15 of 100 comparisons with 4 runs of one course, and in 8 with 8 runs of three.`, '',
             'A candidate that nods more is not called better, nor one that turns its head clearly more, or whose view clearly jitters more, on the courses both pass.', '');
     }
 

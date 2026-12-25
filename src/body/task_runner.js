@@ -32,7 +32,7 @@ export class TaskRunner extends EventEmitter {
         this.body = body;
         this.tasks = tasks;
         this.driver = null; // who has the body
-        this.current = null; // {name, params, driver, interrupted, failed, log, done}
+        this.current = null; // {name, params, driver, interrupted, stopped, failed, log, done}
         this.unfinished = null; // the task the owner stopped, as {name, params, driver}
         this.stopped = false;
         this.stops = 0; // how often it was stopped. A task belongs to the count it was asked for in
@@ -76,6 +76,8 @@ export class TaskRunner extends EventEmitter {
             await this.body.takeControl(driver?.name);
             const context = new TaskContext(this.body, run);
             context.check();
+            await this._closeLeft();
+            context.check();
             await task.run(context, params);
             if (run.failed) status = 'failed';
         } catch (error) {
@@ -93,6 +95,14 @@ export class TaskRunner extends EventEmitter {
         this.emit('ran', name, run.by);
         finished();
         return { status, message: run.log.join('\n'), by: run.by };
+    }
+
+    /** Closes a screen of the bot that is open from before. The mod neither moves nor turns while there is one. */
+    async _closeLeft() {
+        if (!this.body.state?.screen) return;
+        await this.body.closeScreen().catch(error => {
+            throw new Error(`An inventory screen is still open from before. ${error.message} The owner has to make room.`);
+        });
     }
 
     _cut(by) {
@@ -115,6 +125,7 @@ export class TaskRunner extends EventEmitter {
             this.unfinished = null; // what an earlier stop cut off is no longer what there is to resume
         }
         this.stops++;
+        if (this.current) this.current.stopped = true; // no task comes after it, so it need not leave things ready for one
         if (BY_OWNER.includes(reason)) this.emit('owner_stop', reason);
         if (this.stopped) return;
         this.stopped = true;
@@ -126,6 +137,7 @@ export class TaskRunner extends EventEmitter {
 
     _forget() {
         this._cut('vision');
+        if (this.current) this.current.stopped = true;
         this.unfinished = null;
         this.stops++; // so that a task that waits does not start
         this.driver = null;
@@ -161,7 +173,7 @@ class TaskContext {
 
     /** Tells the driver something, in words meant for a model. */
     log(text) {
-        if (!this.run.interrupted) this.run.log.push(text); // it may know of things that came after the end
+        if (this.run.by !== 'vision') this.run.log.push(text); // after that it may know of things of the other mode
     }
 
     /** The same, for a task that could not do what was asked. */
@@ -184,7 +196,7 @@ class TaskContext {
             if (!state.waiting_for) return state;
             // chat closes when the owner is done with it, but nobody may be there to close a menu the server opened
             if (state.waiting_for !== 'chat' && Date.now() - began > MENU_MS)
-                throw new Error('A menu is open in the game, and you cannot use menus yet. The owner has to close it.');
+                throw new Error('A menu that you did not open is open in the game. The owner has to close it.');
         }
     }
 }

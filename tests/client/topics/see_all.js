@@ -14,6 +14,8 @@ import { relay } from '../lib/relay.js';
 
 // the first ore is behind the wall of the scene. The second is closed in, and nobody but see-all can know of it
 const SECOND = [18, -60, 18];
+export const shows_ore = true;
+export const order = 60;
 export const scene = ['fill 16 -61 16 20 -57 20 stone_bricks', `setblock ${SECOND.join(' ')} diamond_ore`, 'give @a iron_pickaxe 1'];
 
 // none of these says what it is about in words that the checks look for
@@ -47,11 +49,9 @@ function traces(from_message, printed) {
         'what the mod sent': relay.from_mod.slice(from_message).map(({ text }) => text).join('\n') };
 }
 
-/** What has the ore in it. Files that had it before the topic began do not count. */
-const leaks = (now, before = {}) => Object.entries(now).filter(([name, text]) => {
-    const old = before[name];
-    return ORE.test(old !== undefined && text.startsWith(old) ? text.slice(old.length) : text);
-}).map(([name, text]) => `${name}: ${text.match(new RegExp(`.{0,60}(${ORE.source}).{0,30}`))?.[0]}`);
+/** What has the ore in it more often than before the topic began. */
+const times = (text = '') => text.match(new RegExp(ORE, 'g'))?.length ?? 0;
+const leaks = (now, before = {}) => Object.entries(now).filter(([name, text]) => times(text) > times(before[name])).map(([name, text]) => `${name}: ${text.match(new RegExp(`.{0,60}(${ORE.source}).{0,30}`))?.[0]}`);
 
 async function tryToSwitch(call) {
     section('nothing but the owner switches it on');
@@ -116,6 +116,15 @@ const frames = async () => {
 };
 
 export async function run() {
+    try {
+        await play();
+    } finally { // the other topics are about sight
+        await focus();
+        if ((await label()).endsWith('SEE-ALL')) await type('/bot sight');
+    }
+}
+
+async function play() {
     const { call, heard } = await connectApp();
     await sleep(500);
     const printed = agent.child.text.length;

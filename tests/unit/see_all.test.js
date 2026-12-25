@@ -62,7 +62,7 @@ test('each mode has a memory of its own, and the one of see-all begins empty eac
     see('gold_block', 1);
     event('vision', { see_all: true, vision_id: 5 });
     assert.equal(body.sees_all, true);
-    assert.deepEqual(link.given_up[0].ops, ['view', 'region', 'blocks', 'dig', 'part', 'inventory'], 'answers of the other mode reach nobody');
+    assert.deepEqual(link.given_up[0].ops, ['view', 'region', 'blocks', 'dig', 'part', 'inventory', 'screen'], 'answers of the other mode reach nobody');
     assert.equal(body.memory.get(1, 60, 0), undefined, 'nor does see-all know what sight does');
     see('diamond_ore', 2);
     assert.equal(body.memory.get(2, 60, 0).name, 'diamond_ore');

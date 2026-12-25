@@ -26,6 +26,20 @@ export const TOOLS = [
         inputSchema: NONE,
         annotations: reads,
     },
+    {
+        name: 'getCraftingPlan',
+        description: 'Get the steps to make an item from what the player carries, and what is missing for it.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                item_name: { type: 'string', description: 'The item to make, such as "iron_pickaxe".' },
+                num: { type: 'integer', minimum: 1, description: 'How many to make. 1 if not given.' },
+            },
+            required: ['item_name'],
+            additionalProperties: false,
+        },
+        annotations: reads,
+    },
     ...task_tools,
     { name: 'wait', description: `Wait until the running task ends, for ${WAIT_MS / 1000} seconds at most, and get its progress or result.`, inputSchema: NONE, annotations: reads },
     { name: 'stop', description: 'End your task and give the owner the controls. Call it when you are done playing.', inputSchema: NONE },
