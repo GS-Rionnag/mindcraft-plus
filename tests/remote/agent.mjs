@@ -31,8 +31,16 @@ if (split < 0) {
 }
 // a test game that is not said to be one would share its cores with simulations
 const options = args.slice(0, split);
-const plays = /test:client|tests\/client\/[\w/]+\.js/.test(args.slice(split).join(' ')) && !args.includes('--list');
-if (plays && !options.includes('--games')) options.push('--games', '1');
+const line = args.slice(split + 1).join(' ');
+const plays = /test:client|tests\/client\/[\w/]+\.js/.test(line) && !args.includes('--list');
+if (plays && !options.includes('--games')) {
+    const games = line.match(/--games[ =](\d+)/)?.[1];
+    if (!games && line.includes('crowd.js')) {
+        console.error('crowd.js plays in several games at once: say how many at most, as in agent.mjs --games 4 -- node tests/client/crowd.js 1 2 4');
+        process.exit(2);
+    }
+    options.push('--games', games ?? '1');
+}
 const temp = path.join(HOME, 'tmp'); // nothing goes to /tmp
 mkdirSync(temp, { recursive: true });
 const child = spawn(process.execPath, [file('remote.mjs'), '--host', 'local', ...options, ...args.slice(split)],
