@@ -177,6 +177,8 @@ async function build(commands) {
     await server(`tp ${FRIEND} 18.5 -60 18.5`);
     for (const line of ['fill -20 -60 -20 20 -48 20 air', 'fill -20 -61 -20 20 -61 20 grass_block', 'fill -20 -63 -20 20 -62 20 dirt',
         'kill @e[type=!player]', 'clear @a', ...commands]) await server(line);
+    // once more, now that what it stands on is there
+    await server(commands.find(line => line.startsWith(`tp ${FRIEND} `)));
     await server(`tp ${ME} 0.5 -60 0.5 0 0`);
     // the friend may not know yet where it was put, and would take itself for somewhere else
     const place = commands.map(line => line.match(new RegExp(`^tp ${FRIEND} (\\S+) (\\S+) (\\S+)$`))).find(match => match).slice(1).map(Number);

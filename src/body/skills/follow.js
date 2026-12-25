@@ -11,6 +11,9 @@ const TOO_NEAR = 1.4;
 const BEHIND = 1; // blocks nearer than it is to keep, where it walks behind them
 const LEAVES_VIEW = 35; // degrees to the side. One sees about 50
 const ASIDE = 1.2; // blocks off the line of somebody who comes by. Two bodies are 0.6 wide
+const COMING = 10; // blocks. From nearer it lets somebody who comes to it come, as walking at each other leaves no time to get aside
+const DOWN = 55; // degrees, to see the ground beside its own feet and as much as can be of who comes
+const GLANCE = 14; // states at most
 const AHEAD = 10; // blocks it goes on in front of them before it looks back
 const SEARCH = 60; // blocks walked for a way to somebody who stands still
 const WALKS_ON = 4; // blocks beyond where somebody was last, to look round a corner
@@ -201,6 +204,27 @@ export class Companion {
         return !line.problem && !line.rises.length && Math.abs(line.floor - state.y) < 0.6;
     }
 
+    /**
+     * Looks down in front of its feet if it has not seen what is beside them. Without that it knows no place to step to, and had to turn
+     * all the way round while they walked into it.
+     * @returns {Promise<Object>} the state after that.
+     */
+    async _glanceDown(state, { along, side }) {
+        const { memory } = this.body;
+        const unseen = (now) => [1, -1].every(way => {
+            const off = Math.max(0, ASIDE - side * way) * way;
+            return lineOver(memory, now, { x: now.x + along.z * off, z: now.z - along.x * off }).unseen;
+        });
+        if (this.glanced && flatDistance(this.glanced, state) < 1 || !unseen(state)) return state;
+        this.glanced = state;
+        const { yaw, pitch } = state;
+        await this.hold([]);
+        await this.body.aimAlong(yaw, DOWN);
+        for (let i = 0; i < GLANCE && unseen(state); i++) state = await this.ctx.nextState();
+        await this.body.aimAlong(yaw, clamp(pitch, -10, 25));
+        return state;
+    }
+
     /** The next step in a direction: {free, unseen, way}. In a passage that is to the middle of it, away from the walls. */
     _further(state, along) {
         const { memory } = this.body;
@@ -212,6 +236,8 @@ export class Companion {
 
     /** Makes room for them: to the side, and where that is not possible further along until it is. */
     async stepAside(state) {
+        const first = this.track.comesAt(state);
+        if (first) state = await this._glanceDown(state, first);
         for (let i = 0; i < 60; i++) {
             const comes = this.track.comesAt(state);
             if (!comes) break;
@@ -300,7 +326,9 @@ class Follower extends Companion {
                 await this.stepAside(state);
                 continue;
             }
-            if (this.gap(state) > this.keep + SETS_OFF && !this._isWaiting()) {
+            const will_come = track.comesAt(state, COMING);
+            if (will_come) await this._glanceDown(state, will_come);
+            else if (this.gap(state) > this.keep + SETS_OFF && !this._isWaiting()) {
                 const reason = await this._goAfter();
                 if (!reason) {
                     this.waits = null;
@@ -349,7 +377,7 @@ class Follower extends Companion {
             if (before) walked += flatDistance(before, state);
             before = state;
             if (track.moving && distance(from, track.ground) > 3) [from, walked] = [track.ground, 0];
-            if (track.in_view && (track.comesAt(state) || distance(track.at, state) < TOO_NEAR)) return 'near';
+            if (track.in_view && (track.comesAt(state, COMING) || distance(track.at, state) < TOO_NEAR)) return 'near';
             return walked > SEARCH + 2 * this.keep ? 'far' : this.over();
         };
         const { left, reason } = await this.walk(() => this._goal(now), watch, Infinity);
