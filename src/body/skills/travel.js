@@ -36,6 +36,10 @@ const MAX_RESCUE = 900; // states of looking for air, which is longer than anyon
 const MAX_RESCUES = 3; // before it gives up a way that runs out of air
 const NEAR_LAND = 32; // blocks it swims to land when it ends in deep water
 const ON_FOOT = new Set(['walk', 'step', 'drop']);
+const SMALL_DROP = 1.1; // blocks, which are walked down without a look at where one lands
+const MOMENT_MS = 3000; // for which a landing that was in view is taken to be there still
+const LOOK_BEFORE = 2; // blocks before the edge at which the eyes go down for it, so that they are there in time
+const AT_EDGE = 0.8; // blocks from the middle of the landing under a drop, where it comes into view
 
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
 const clamp = (value, low, high) => Math.min(Math.max(value, low), high);
@@ -109,7 +113,7 @@ class Traveller {
 
     /** The pitch nearest to the present one that is between two. */
     keep([low, high]) {
-        return clamp(this.aimed?.pitch ?? this.state.pitch, low, high);
+        return clamp(this.pitch_before ?? this.aimed?.pitch ?? this.state.pitch, low, high);
     }
 
     /** The pitch nearest to the present one that has a point in view. */
@@ -812,6 +816,7 @@ class Traveller {
     _move() {
         const move = this.moves[this.index];
         this.waiting = false;
+        this._checkLanding();
         if (ON_FOOT.has(move.type)) return this._onFoot();
         const from = this.index > 0 ? this.moves[this.index - 1].to : this.start ?? blockOf(this.state);
         // missed what it was to land on or get off to. From here it is another way. A run-up goes back a little over a block
@@ -820,6 +825,50 @@ class Traveller {
             return this.rest();
         }
         return this[`_${move.type}`](move, from);
+    }
+
+    /**
+     * The next jump or deep drop near ahead: the floor there may be gone since it was seen, so it has to be in view again before
+     * the feet leave the ground. Asks for it in every state, since the mod answers only for what is in view.
+     */
+    _checkLanding() {
+        const { state, moves } = this;
+        const height = ([x, y, z]) => y + (this.world.get(x, y, z)?.top ?? 0);
+        this.landing = null;
+        for (let i = this.index; i < moves.length && !this.landing && flatDistance(middle(moves[i].to), state) < LOOK_FAR; i++) {
+            const { type, to } = moves[i], from = moves[i - 1]?.to ?? this.start ?? blockOf(state);
+            if (type !== 'jump' && !(type === 'drop' && height(from) - height(to) > SMALL_DROP)) continue;
+            this.landing = { to, type, near: flatDistance(middle(to), state) < flatDistance(middle(from), middle(to)) + LOOK_BEFORE };
+        }
+        if (!this.landing) return;
+        const { to } = this.landing;
+        const own = this.memory.get(...to);
+        const cells = own?.top !== undefined || own?.liquid ? [to] : [to, [to[0], to[1] - 1, to[2]]];
+        const known = cells.map(at => this.memory.get(...at));
+        if (known.every(block => Date.now() - block?.seen_at < MOMENT_MS)) this.landing_seen = { to, at: Date.now() };
+        else this._ask(this.body.blocksAt(cells).then(seen => {
+            if (known.every(block => seen.some(({ x, y, z, name }) => same([x, y, z], [block?.x, block?.y, block?.z]) && name === block.name))) this.landing_seen = { to, at: Date.now() };
+        }));
+    }
+
+    /** Whether the landing ahead has yet to come into view. */
+    _unsure() {
+        const { landing, landing_seen: seen } = this;
+        return !!landing && !(seen && same(seen.to, landing.to) && Date.now() - seen.at < MOMENT_MS);
+    }
+
+    /** The pitch, but for a look down over the edge ahead in the same movement, and back up to where the view was. */
+    _overEdge(usual) {
+        if (this.landing?.near && this._unsure()) {
+            const { to: [x, y, z], type } = this.landing;
+            const before = this.pitch_before ?? this.aimed?.pitch ?? this.state.pitch;
+            const flat = type === 'drop' ? AT_EDGE : flatDistance(middle([x, y, z]), this.state);
+            this.pitch_before = before;
+            return Math.max(before, Math.atan2(this.state.eye - y, flat) * 180 / Math.PI - IN_VIEW);
+        }
+        const pitch = usual();
+        this.pitch_before = undefined;
+        return pitch;
     }
 
     _done(move) {
@@ -875,7 +924,7 @@ class Traveller {
         // what comes after the straight line needs a slow and exact start
         const care = following && !ON_FOOT.has(following.type) && following.type !== 'swim';
         // in a jump or a fall one keeps looking where one goes
-        if (!this.airborne || left > 1.5 || falling) this.aim(yaw, this._pitch(yaw, line), left < 1.5 ? 8 : 2.5); // close to it, a small step turns the way to it a lot
+        if (!this.airborne || left > 1.5 || falling) this.aim(yaw, this._overEdge(() => this._pitch(yaw, line)), left < 1.5 ? 8 : 2.5); // close to it, a small step turns the way to it a lot
 
         if (!state.on_ground && !state.in_water) {
             if (falling || this.airborne_to) return this._steerInAir(this.airborne_to ?? to);
@@ -893,6 +942,8 @@ class Traveller {
         const jump = rise !== undefined && off < 30 && rise <= RISE_TICKS * (sprint ? 0.34 : Math.max(0.17, Math.min(this.speed, 0.22)));
         // still sliding to the side from a turn, it would come down beside a narrow step
         if (jump && !state.in_water && this._slidesOff(to, rise)) return this.hold(this._brake(to));
+        // sneaking it does not go over the edge
+        if (falling && left < 0.6 && this._unsure()) return this.hold([...keysTowards(state, { x: to.x - state.x, z: to.z - state.z }), 'sneak']);
         const slow = falling && left < 1.3 || care && left < (following.type === 'jump' ? 0.5 : 0.8);
         if (slow && this.speed > 0.13) return this.hold([]);
         // turning, it slides on as it went, and may slide over an edge
@@ -1068,13 +1119,13 @@ class Traveller {
         this.phase.states++;
 
         if (this.phase.name === 'line') {
-            this.aim(yaw, this.keep([5, 30]), 0.5);
+            this.aim(yaw, this._overEdge(() => this.keep([5, 30])), 0.5);
             const running = this.speed > 0.1 && (this.velocity.x * along.x + this.velocity.z * along.z) / this.speed > 0.98;
             // the longest jumps need an exact start. For a short one it is enough to face the other side
             const easy = length < 3.2;
             const aligned = Math.abs(wrap(yaw - state.yaw)) < (easy ? 20 : 3) && side < (easy ? 0.25 : 0.12);
-            if (aligned && ((running || easy) && gone < 0.3 || this._stepOnto(this._runUp(takeoff, along, length)))) this.phase.name = 'run';
-            else if (!aligned) this._stepOnto(this._runUp(takeoff, along, length));
+            if (aligned && !this._unsure() && ((running || easy) && gone < 0.3 || this._stepOnto(this._runUp(takeoff, along, length)))) this.phase.name = 'run';
+            else if (!aligned || this._unsure()) this._stepOnto(this._runUp(takeoff, along, length));
             if (this.phase.states > 100) this._failed();
             if (this.phase?.name !== 'run') return;
         }

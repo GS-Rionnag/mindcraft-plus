@@ -1,0 +1,68 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import process from 'node:process';
+import { travel } from '../../src/body/skills/travel.js';
+import { SimBody, SimWorld } from './helpers/sim_body.js';
+
+// The floor below a drop or behind a gap was seen earlier, and is another one by now. It has to be seen again before the
+// feet leave the ground.
+
+const DAY = 24 * 3600 * 1000;
+const NOW = { gone: 'air', lava: 'lava', water: 'water', slab: 'stone_slab' };
+
+/** A platform to run from, its landing a drop lower or behind a gap, and the goal beyond that. */
+function place({ drop = 0, gap = 0 }) {
+    const world = new SimWorld(() => 40);
+    const floor = 63 - drop, first = 9 + gap;
+    world.fill(-1, 60, -3, 1, 63, 8, 'stone');
+    world.fill(-1, floor, first, 1, floor, first + 9, 'stone');
+    return { world, floor, first, last: first + 9, goal: [0, floor + 1, first + 7] };
+}
+
+/** Walks there with the landing changed since it was seen. Tells each state in which it is in the air and still takes the landing for what it was. */
+async function walk(t, where, now, { x = 0.5, z = 0.5, age = DAY, states = 1200 } = {}) {
+    const { world, floor, first, last, goal } = where;
+    const body = new SimBody(world, { x, z });
+    const types = [], cells = [];
+    for (let cx = -3; cx <= 3; cx++) for (let y = floor - 4; y <= 67; y++) for (let cz = -4; cz <= last + 2; cz++) cells.push(types.push(world.kind(cx, y, cz).seen) - 1, cx, y, cz);
+    body.memory.learn({ world: 'sim', dimension: 'overworld', types, cells });
+    t.mock.timers.tick(age);
+    if (now) world.fill(-1, floor, first, 1, floor, last, now);
+    let blind = 0, looks = 0, low = false, knows = 0;
+    body.on_tick = ({ player, memory, pitch }) => {
+        t.mock.timers.tick(50);
+        const { y, z } = player.pos;
+        if (now && !player.onGround && z > 8.5 && y < 65.5 && memory.get(0, floor, first).name !== now) blind++;
+        if (pitch > 40 !== low && (low = !low)) looks++;
+        if (now && player.onGround && memory.get(0, floor, first).name === now) knows++;
+    };
+    await body.takeControl();
+    let left = states;
+    const ctx = { body, check() {}, nextState: () => left-- < 0 || blind || knows > 10 ? Promise.reject(new Error(blind ? 'it left the ground' : knows ? 'saw it' : 'too long')) : body.nextState() };
+    try {
+        const { reason } = await travel(ctx, () => ({ x: goal[0] + 0.5, y: goal[1], z: goal[2] + 0.5, radius: 0.6 }));
+        return { reason, blind, looks, trace: body.trace };
+    } catch (error) {
+        return { reason: error.message, blind, looks, trace: body.trace };
+    } finally {
+        body.stop();
+    }
+}
+
+const PLACES = [{ drop: 2 }, { drop: 3 }, { gap: 1 }, { gap: 2 }, { gap: 3 }];
+const nameOf = ({ drop, gap }) => drop ? `down ${drop}` : `over a gap of ${gap}`;
+
+for (const where of PLACES) for (const [name, block] of Object.entries(NOW)) {
+    test(`${nameOf(where)}: not onto a floor that is ${name} by now`, async (t) => {
+        t.mock.timers.enable({ apis: ['Date'] });
+        let fell = 0;
+        const ends = [];
+        for (let i = 0; i < 10; i++) {
+            const { reason, blind, trace } = await walk(t, place(where), block, { x: 0.1 + 0.09 * i, z: 0.3 * i - 1 });
+            ends.push(`${reason?.slice(0, 40)} after ${trace.length}`);
+            if (blind) fell++;
+        }
+        if (process.env.FLOOR) console.log(nameOf(where), name, `${fell} of 10`, ends.join(' | '));
+        assert.equal(fell, 0, `${fell} of 10 trusted what is no longer there`);
+    });
+}
