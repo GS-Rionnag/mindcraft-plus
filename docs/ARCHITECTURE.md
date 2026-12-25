@@ -209,6 +209,12 @@ OutsideAgents ─────┘                  src/body/skills/              
   again when a block on the way is not what it was, when it is off the way or stuck, and when a way that ended at the edge of
   what was seen can go on.
 - A long plan is spread over several states with `Planning`, while it walks on along the old one.
+- `practice/book.js` holds the tricks, a card each in `techniques/*.txt`: when it fits, which key and rhythm, when to stop. A
+  skill gets the book through its task (`ctx.book`), and `Traveller` shows its `Trick` every state and lets it add one key in
+  `hold`. It decides by the memory alone, and by blocks seen in the last 12 seconds. The setting `tricks` is `off` (the walker
+  is then as if there were no book), `on`, or `learn`: plain walking and the card take turns on a stretch until each has three
+  clean runs, and the faster is kept. `practice/notes.js` keeps the times in `bots/<name>/practice/`, a file for each
+  dimension of a world, none for servers. `tests/unit/tricks_unseen.test.js` plays two worlds that differ only out of sight.
 - Travel does not wait for the answers to `hold` and `aim`: that would cost ticks. A refusal ends it at the next state.
 - `skills/ground.js` judges a straight walk by the blocks seen. Unseen is a problem of its own, never air.
 - `path/plan.js` plans a way over the blocks that were seen, with `Planning`, which the caller holds and gives a little

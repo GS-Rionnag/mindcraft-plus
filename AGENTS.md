@@ -33,6 +33,8 @@ Running bots needs a Minecraft server and, for real models, API keys in `keys.js
 | `npm run test:client` | a desktop. Opens a game window in the background for about four minutes; clicking it can fail the test |
 | `npm run test:client -- walk owner` | the same for only these topics, each a file in `tests/client/topics/`. `-- --list` names them |
 | `node tests/client/terrain.js 5` | the same. Five walks of 100 blocks over natural terrain. `TRAVEL_REPEAT=5 npm run test:client -- travel` repeats the obstacle courses |
+| `npm run test:client -- tunnel` | the same. Tunnels with and without the trick for low roofs, some minutes; only when named |
+| `node tests/client/ten_trips.js low` | the same. There and back ten times, with a restart in between |
 | `npm run challenge` | a Paper server with RCON |
 
 There is no CI, so run lint and unit tests yourself and put the results in the PR.
@@ -80,6 +82,7 @@ Baseline on 2026-12-24 (Node 22.24.0, Windows 11), so you can tell new failures 
   agent. What the mod did not see is unknown: never treat it as air.
 - A new skill for the body is an entry in `TASKS` (`src/body/skills/index.js`), which makes it a tool for outside agents as
   it stands; the built-in brain needs a command in `client_commands.js`. Report what could not be done with `ctx.fail`.
+- A trick for walking is a card in `src/body/techniques/`, without code and without places. It may go only by what was seen.
 - Outside agents get no key or mouse tools and no way to switch the vision mode. What they are given from the game goes
   through `gameData`. `src/body/mcp.js` must write nothing to stdout.
 - The messages between `src/body/client_link.js` and the mod have a version, `PROTOCOL`, in both. Change them together.

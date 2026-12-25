@@ -121,6 +121,18 @@ What is behind something it has not seen, and it does not pretend to know. When 
 It remembers what it saw until mindcraft is closed, for each world and dimension by itself. On a server it forgets when you
 leave and come back, because it cannot tell whether that is the same world.
 
+## Tricks
+
+Off at first. With one it taps jump under a roof two blocks high, which is about a quarter quicker there.
+
+| | |
+| --- | --- |
+| `/bot !tricks("on")` | It uses a trick wherever one fits |
+| `/bot !tricks("learn")` | It goes the same way with and without the trick in turns, and after three good runs of each keeps the faster. It remembers that for each place, also after a restart, in `bots\<name>\practice` on this PC. On servers only until mindcraft is closed |
+| `/bot !tricks("off")` | It walks as before |
+
+This holds until mindcraft is closed. `"tricks"` in `settings.js` sets what it starts with.
+
 ## What it cannot do yet
 
 Dig or build its way, open menus, or fight. If you die you have to press Respawn. It does not defend itself.
