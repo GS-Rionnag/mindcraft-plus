@@ -20,7 +20,7 @@ async function inHotbar(ctx, wanted, fits, what) {
     const usable = named.filter(fits);
     if (!usable.length) return { problem: `${named[0].name} is nothing you can ${what}.` };
     const item = usable.find(({ slot }) => slot < HOTBAR);
-    if (!item) return { problem: `The ${usable[0].name} is in your inventory and not in your hotbar, so you cannot take it in hand yet.` };
+    if (!item) return { problem: `The ${usable[0].name} is in your inventory and not in your hotbar. Take it in hand with equip first.` };
     return { item };
 }
 
