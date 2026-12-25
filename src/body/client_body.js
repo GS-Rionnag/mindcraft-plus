@@ -30,6 +30,8 @@ export class ClientBody extends EventEmitter {
         this.memory = new WorldMemory(); // what was seen, also what is out of view now
         this.notes = notes;
         notes.block = (x, y, z) => this.memory.get(x, y, z);
+        notes.nearest = (...args) => this.memory.nearest(...args);
+        this.left_at = null; // the block the bot had the crosshair on when it was done, until the owner looks at something else
         this.memory.on('seen', seen => notes.see(seen));
         link.on('connected', hello => {
             this.player = hello.player;
@@ -45,7 +47,7 @@ export class ClientBody extends EventEmitter {
             if (event.event === 'state') {
                 this.memory.enter(event.world, event.dimension);
                 this.notes.enter(event.world, event.dimension);
-                if (!event.bot && event.target?.block) this.notes.doubt(event.target.block);
+                this._doubt(event);
                 this.state = event;
                 this.emit('state', event);
             } else if (event.event === 'seen') {
@@ -58,8 +60,19 @@ export class ClientBody extends EventEmitter {
         });
     }
 
+    /** What the owner may have been at. After a task the crosshair is still on the chest the bot used, which says nothing about them. */
+    _doubt({ bot, target }) {
+        const at = target?.block?.join() ?? null;
+        if (bot) this.left_at = at;
+        else if (at !== this.left_at) {
+            this.left_at = null;
+            if (at) this.notes.doubt(target.block);
+        }
+    }
+
     _control(bot, reason) {
         this.has_control = bot;
+        if (!bot && reason !== 'released') this.left_at = null; // the owner took over, maybe with the chest open
         if (!bot && (reason === 'left' || reason === 'disconnected')) this.state = null;
         this.emit('control', { bot, reason });
     }

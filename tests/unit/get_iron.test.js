@@ -26,12 +26,12 @@ const PLACES = [[-6, 5], [6, 6], [-7, -5], [8, -6], [0, -9]];
 const FOURTH = '8,64,-6';
 
 /** Runs tasks in a world with chests, as on one day. The notes are read from dir, and nothing else is known at first. */
-async function day(t, dir, { boxes, name = 'chest', blocks = {}, yaw = 0, before = () => {} }, ...tasks) {
+async function day(t, dir, { boxes, name = 'chest', blocks = {}, yaw = 0, start = {}, before = () => {} }, ...tasks) {
     const world = new SimWorld();
     for (const at of Object.keys(boxes)) world.set(...at.split(',').map(Number), name);
     for (const [at, text] of Object.entries(blocks)) world.set(...at.split(',').map(Number), text);
     const notes = new Notebook(dir);
-    const body = new SimChests(world, { yaw }, boxes, notes);
+    const body = new SimChests(world, { yaw, ...start }, boxes, notes);
     t.after(() => body.stop());
     await before(notes, body);
     const results = [];
@@ -120,4 +120,77 @@ test('the owner takes over while a chest is open: what it saw is noted, and is i
     notes.doubt([0, 64, 3]);
     assert.ok(!notes.isFresh(notes.chest([0, 64, 3])));
     assert.match(notes.recall(HERE), /The owner was at it since/);
+});
+
+/** A house with a doorway in front, and a chest at the back wall inside. */
+const house = () => {
+    const blocks = {};
+    for (let x = 5; x <= 13; x++) for (let z = 6; z <= 12; z++) for (let y = 64; y <= 67; y++) {
+        const wall = x === 5 || x === 13 || z === 6 || z === 12 || y === 67;
+        if (wall && !(x === 9 && z === 6 && y < 66)) blocks[`${x},${y},${z}`] = 'oak_planks';
+    }
+    return blocks;
+};
+
+test('from every side of a house it gets in to the chest at the back wall', async t => {
+    for (let i = 0; i < 12; i++) {
+        const angle = i * Math.PI / 6;
+        const start = { x: 9.5 + 15 * Math.sin(angle), z: 9.5 + 15 * Math.cos(angle) };
+        const { results, opened } = await day(t, folder(t), { boxes: { '9,64,11': [{ slot: 0, name: 'iron_ingot', count: 40 }] }, blocks: house(), start,
+            before: notes => notes.noteChest(chestAt(9, 64, 11), { iron_ingot: 40 }, false) }, GET_IRON);
+        assert.equal(results[0].status, 'done', `start ${i}: ${results[0].message}`);
+        assert.deepEqual(opened, ['9,64,11']);
+    }
+});
+
+test('in a row of double chests each has one note, which is right also after it was used through the other half', async t => {
+    const boxes = {}, blocks = {};
+    for (const [x, items] of [[-3, []], [-1, [{ slot: 0, name: 'iron_ingot', count: 40 }]], [1, []]]) {
+        boxes[`${x},64,5`] = boxes[`${x + 1},64,5`] = items;
+        blocks[`${x},64,5`] = 'chest facing=north joined=east';
+        blocks[`${x + 1},64,5`] = 'chest facing=north joined=west';
+    }
+    const take = (name, count, x) => ['takeFromChest', { items: { [name]: count }, ...(x !== undefined && { chest: { block_loc: [x, 64, 5] } }) }];
+    const { notes, results, opened } = await day(t, folder(t), { boxes, blocks }, take('iron_ingot', 15, -1), take('iron_ingot', 15, 0), take('gold_ingot', 1), take('gold_ingot', 1), take('iron_ingot', 10, 0), take('iron_ingot', 5));
+    assert.equal(notes.near(HERE).length, 3);
+    assert.equal(notes.chest([-1, 64, 5]), notes.chest([0, 64, 5]));
+    assert.equal(notes.chest([0, 64, 5]).items.iron_ingot ?? 0, 0);
+    assert.equal(opened.length, 5, opened.join(' ')); // the first search for gold looks into the two others, and the second into none
+    assert.doesNotMatch(results.at(-1).message, /any more/);
+});
+
+test('among chests that do not open it gives up after four and says so, and sooner where there is no way in', async t => {
+    const boxes = Object.fromEntries(Array.from({ length: 24 }, (_, i) => [`${i % 6 * 3 - 7},64,${4 + 3 * Math.floor(i / 6)}`, []]));
+    const { results: [market], body } = await day(t, folder(t), { boxes, before: (notes, body) => { body.stuck_lid = true; } }, GET_IRON);
+    assert.equal(market.status, 'failed');
+    assert.match(market.message, /You did not try any others, after 4 chests that you could not open/);
+    assert.ok(body.uses <= 8, `${body.uses} clicks`);
+
+    const shut = { ...house(), '9,64,6': 'oak_planks', '9,65,6': 'oak_planks' };
+    const inside = Object.fromEntries([6, 8, 10, 12].map(x => [`${x},64,9`, [{ slot: 0, name: 'iron_ingot', count: 9 }]]));
+    const { results: [room] } = await day(t, folder(t), { boxes: inside, blocks: shut,
+        before: notes => { for (const x of [6, 8, 10, 12]) notes.noteChest(chestAt(x, 64, 9), { iron_ingot: 9 }, false); } }, GET_IRON);
+    assert.match(room.message, /You did not try any others, after 2 chests/);
+});
+
+test('it goes no further than 32 blocks from where it was asked, however the noted chests lie', async t => {
+    const places = Array.from({ length: 8 }, (_, i) => [15 + 26 * i, 64, 0]);
+    const boxes = Object.fromEntries(places.map(at => [at.join(), [{ slot: 0, name: 'iron_ingot', count: 1 }]]));
+    const before = notes => {
+        for (const at of places) notes.noteChest(chestAt(...at), { iron_ingot: 1 }, false);
+        hourLater(notes);
+    };
+    const { results, body, opened } = await day(t, folder(t), { boxes, before }, GET_IRON);
+    assert.deepEqual(opened, ['15,64,0']);
+    assert.ok(body.state.x < 40, `it ended at ${body.state.x}`);
+    assert.match(results[0].message, /further away: chest \(41, 64, 0\)/);
+});
+
+test('a ban on a small chest that became half of a double one keeps it shut from the other half too', async t => {
+    const dir = folder(t), at = '0,64,5', items = [{ slot: 0, name: 'iron_ingot', count: 9 }];
+    await day(t, dir, { boxes: { [at]: items }, blocks: { [at]: 'chest facing=north joined=false' } }, ['viewChest', { chest: { block_loc: [0, 64, 5] } }]);
+    const { opened, results } = await day(t, dir, { boxes: { [at]: items, '1,64,5': items }, blocks: { [at]: 'chest facing=north joined=east', '1,64,5': 'chest facing=north joined=west' },
+        before: notes => assert.ok(notes.forbid([0, 64, 5], 'never take from my chest').done) }, GET_IRON);
+    assert.deepEqual(opened, []);
+    assert.match(results[0].message, /never take from my chest/);
 });

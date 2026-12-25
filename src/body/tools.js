@@ -9,8 +9,8 @@ export const WAIT_MS = 20000;
 /** What both the built-in brain and outside agents can do with what the bot remembers. It needs no controls. */
 export const REMEMBERING = {
     recall: 'Get what you remember: what was in the chests you opened, also on other days, and what is to be left alone. It is answered from memory, so nothing moves.',
-    leaveAlone: 'Leave a chest, barrel, furnace or crafting table alone from now on, because the owner said so. You cannot open or dig it then, whoever asks, until the owner lifts that.',
-    mayOpenAgain: 'Lift what leaveAlone did, because the owner said that it may be opened again.',
+    leaveAlone: 'Leave a chest, barrel, furnace or crafting table alone from now on, because the owner said so. You cannot open or dig it then, whoever asks, until the owner lifts that. It is for that one block: when they mean several, do it for each.',
+    mayOpenAgain: 'Lift what leaveAlone did, because the owner said that it may be opened again.', // the brain's first call only asks them
     nameServer: 'Remember which server this is, by the name the owner calls it, such as "Tom\'s server". What you noted there on other days counts again then. Only when the owner has said it. Never give an address.',
 };
 

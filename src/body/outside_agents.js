@@ -215,7 +215,7 @@ export class OutsideAgents {
     }
 
     _nameServer(driver, { name }) {
-        return this._remembered(driver, this.body.notes.nameServer(name));
+        return this._remembered(driver, this.body.notes.nameServer(name, false));
     }
 
     /** The owner reads it too, since the bot did not hear them say it. */

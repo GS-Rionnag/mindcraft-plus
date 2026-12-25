@@ -205,6 +205,11 @@ export class ClientAgent extends Agent {
         return this.for_goal.getStore()?.words ?? null;
     }
 
+    /** Whether the owner gave the command that runs themselves, typed or picked on the web page, and not the model. */
+    ownerDidIt() {
+        return this.for_goal.getStore()?.by_hand === true;
+    }
+
     // ---- control ----
 
     _startPeriods() {
@@ -212,6 +217,8 @@ export class ClientAgent extends Agent {
         this.period = stopped ? null : { turns: 0 }; // turns: the prompts, and commands the owner gave, being worked on. Null while stopped
         this.begun = new AsyncLocalStorage(); // the period in which the code that asks was begun
         this.heard = []; // what the owner said and was not begun to be answered
+        this.last_words = null; // what they said last, for a ban that takes the model a look first
+        this.lift = { asked: null, answered: null }; // the block of which the owner was asked whether it may be opened, and that of the question their latest message came after
         this.for_goal = new AsyncLocalStorage(); // {goal, next, words}: the SelfPrompter a turn was begun by, null when it was not a goal, the one after it when the turn itself ended the goal, and what the owner said when they began it
         this.cut = { task: null, goal: null, turn: false, ...stopped }; // what a stop cut off, for /bot resume
         this.runner.on('stopped', (reason, driver) => this._stopped(reason, driver));
@@ -414,6 +421,10 @@ export class ClientAgent extends Agent {
         // several that came at once are answered together
         const last = source === 'system' ? -1 : this.heard.lastIndexOf(message);
         const words = last < 0 ? null : this.heard.splice(0, last + 1).join(' ');
+        if (words !== null) {
+            this.last_words = words;
+            this.lift = { asked: null, answered: this.lift.asked };
+        }
         // only the goal's loop asks without a limit
         return this.for_goal.run({ goal: max_responses === -1 ? this.self_prompter : null, next: null, words }, () => this._turn(() => super.handleMessage(source, message, max_responses)));
     }
@@ -438,7 +449,10 @@ export class ClientAgent extends Agent {
             await this.openChat(answer);
             return answer;
         }
-        return this._turn(() => super.runUserCommand(source, command, message), this._open());
+        const given = this.for_goal.getStore();
+        const by_hand = message === null || !!given?.words; // what the owner typed comes by handleMessage, and has their words
+        return this.for_goal.run({ goal: null, next: null, ...given, words: given?.words ?? (by_hand ? 'picked on the web page' : null), by_hand },
+            () => this._turn(() => super.runUserCommand(source, command, message), this._open()));
     }
 
     /** Replies go to the owner's own screen and the web page. Nothing the agent says is sent to the server. */

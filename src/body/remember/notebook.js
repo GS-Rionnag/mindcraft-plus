@@ -24,14 +24,19 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 const CHESTS = ['chest', 'trapped_chest', 'barrel'];
 const PAIRS = ['chest', 'trapped_chest']; // two of these make a double one
-const OPENS = [...CHESTS, 'furnace', 'blast_furnace', 'smoker', 'crafting_table'];
+const OPENS = [...CHESTS, 'furnace', 'blast_furnace', 'smoker', 'crafting_table', 'ender_chest', 'hopper', 'dropper', 'dispenser'];
+const OPENS_TOO = /(^|_)(shulker_box|copper_chest)$/; // in every colour and state. The bot opens none of these, but it could dig them
+const MOST_OTHERS = 4; // blocks of the same kind that are said not to be left alone
 const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+const TOWARDS = { east: [1, 0], west: [-1, 0], south: [0, 1], north: [0, -1] };
 const ALONG = { north: 0, south: 0, east: 2, west: 2 }; // the axis on which the halves of a chest lie, by where it faces
 const SAY_NOTHING = new Set('the and for you get with from into some all any what where which there this that have has can need want block item chest barrel box put take bring look'.split(' '));
 
 const beside = (a, b) => a[1] === b[1] && Math.abs(a[0] - b[0]) + Math.abs(a[2] - b[2]) === 1;
 const awayFrom = ({ x, y, z }, at) => Math.hypot(at[0] + 0.5 - x, at[1] + 0.5 - y, at[2] + 0.5 - z);
 const column = (x, z) => x * 2 ** 26 + z; // no two are the same within the 30 million blocks of a world
+/** Whether a block that is joined to another, as the mod says it, is joined to the one at b. */
+const joins = (joined, a, b) => !!joined && a[0] + TOWARDS[joined][0] === b[0] && a[2] + TOWARDS[joined][1] === b[2];
 const slug = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 24);
 const halves = ({ at, other }) => other ? [at, other] : [at];
 const singular = (word) => word.replace(/s$/, '');
@@ -70,6 +75,15 @@ function spokenOf(text) {
 /** An address would go into prompts and logs with the name. */
 const isAddress = (name) => /\d+\.\d+\.\d+\.\d+|::|:\d{2,5}\b|\blocalhost\b|[\w-]\.[a-z]{2,}\b/i.test(name);
 
+/** What a name of a server comes down to: "the Tom's Server" and "toms" are the same one. */
+const plainName = (name) => name.toLowerCase().replace(/^the /, '').replace(/[^\p{L}\p{N}]+/gu, '').replace(/(?<=.)server$/, '');
+
+/** Whether the owner said this name of a server, in words such as "this is Tom's server". */
+export function saysName(words, name) {
+    const plain = plainName(oneLine(name));
+    return plain !== '' && words.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '').includes(plain);
+}
+
 export class Notebook {
     /**
      * @param {string | null} folder - where the notes are kept. Without one they last until the program ends.
@@ -78,6 +92,7 @@ export class Notebook {
     constructor(folder = null, block = () => undefined) {
         this.folder = folder;
         this.block = block;
+        this.nearest = () => undefined; // the nearest block of a name that was seen, as WorldMemory.nearest
         this.news = []; // what the owner has to be told
         this.yours = new Yours(folder && path.join(folder, 'yours.txt'), text => this.news.push(text));
         this.places = new Map(); // what is noted, by the folder of a world and the dimension
@@ -89,17 +104,22 @@ export class Notebook {
         this.place = this._empty(); // what is noted there
         this.older = null; // what was noted under the name of a server that is not certain. Only read
         this.against = new Set(); // the notes in it that were seen to be wrong
+        this.moved = new Set(); // the bans of which was said that the block is gone
         this.forgetting = null;
         this.server_file = new KeptFile(folder && path.join(folder, 'servers.txt'));
         this.servers = {
             visit: null, mark: '', // the last visit to one
             current: null, // the key of the name it goes by
-            said: false, // the owner said that name on this visit
-            matched: false, // something noted under it was seen there
+            said: false, // somebody said that name on this visit
+            owner: false, // and that was the owner themselves
+            matched: false, // it was found to be right, and what is noted goes under it
+            proven: false, // by something noted under it that was seen there, not because the name was said twice
             aside: [], // names it does not look like
             given: [], // bans of this visit that were written under the name
             names: {}, // as the owner says them, by key
+            told: [], // the names that the owner never said themselves
             marks: {}, // the key of the name that was right the last time, by mark
+            had: {}, // the keys of all names that were right once, by mark
             ...this._parse(this.server_file.read()),
         };
     }
@@ -116,12 +136,25 @@ export class Notebook {
 
     /** The player is in this dimension of this world now. */
     enter(world, dimension) {
-        if (!world || world === this.world && dimension === this.dimension) return;
+        if (!world || world === this.world && slug(dimension) === this.dimension) return;
         this.changes = [];
         this.dimension = slug(dimension);
         if (world !== this.world) this._enterWorld(world);
         this.world = world;
         this._open();
+        if (!this.visit) this._knownBefore();
+    }
+
+    /** Says once that the bans of another world of this name do not hold: a copy, or one put back from a backup, counts as a new one. */
+    _knownBefore() {
+        const name = this.world.replace(/^single:|#\d*$/g, '');
+        if (!this.folder || !slug(name) || existsSync(path.join(this.folder, this.key))) return;
+        const bans = this.yours.bans();
+        const before = bans.filter(({ world }) => world !== this.key && world.replace(/-[^-]*$/, '') === `world-${slug(name)}`);
+        if (!before.length || bans.some(({ world }) => world === this.key)) return;
+        const some = before.slice(0, MOST_BANS).map(ban => `"${ban.words}" (${ban.name} ${placeText(ban.at)})`).join(', ');
+        this.news.push(`I knew another world called "${oneLine(name)}". What I was told to leave alone there does not hold here: ${some}${before.length > MOST_BANS ? ' and more' : ''}. Say it again if this is the same world.`);
+        this._save(this.place); // with its folder there it is not said again
     }
 
     _enterWorld(world) {
@@ -145,16 +178,25 @@ export class Notebook {
             // When it was certain there is nothing left to move, unless the program was killed in the middle of that
             written = this._moveNotes(visit, visit, name_before, false);
             this._moveBans(visit, name_before);
-            if (mark_before) marks[mark_before] = name_before;
+            if (mark_before) {
+                marks[mark_before] = name_before;
+                this._hadName(mark_before, name_before);
+            }
         }
         const current = mark && marks[mark] || null;
-        Object.assign(this.servers, { visit: this.visit, mark, current, said: false, matched: false, aside: [], given: [] });
+        Object.assign(this.servers, { visit: this.visit, mark, current, said: false, owner: false, matched: false, proven: false, aside: [], given: [] });
         if (current) this.news.push(`I take this to be "${names[current]}".`);
         // only then is it no longer needed where it was
         this.forgetting = Promise.all(written.map(({ file }) => file.saved())).then(() => {
             this._saveServers();
             this._forgetVisits();
         }).catch(err => console.error('Could not end the visit before:', err.code ?? err.message));
+    }
+
+    /** Bans under a name go on holding at the same address when the server gets another one. */
+    _hadName(mark, key) {
+        const { had } = this.servers;
+        if (mark && !had[mark]?.includes(key)) had[mark] = [...had[mark] ?? [], key];
     }
 
     /** Opens the notes for where the player is, and compares them with what was seen here already: the mod does not say that again. */
@@ -176,17 +218,17 @@ export class Notebook {
 
     /** Whether it is the server it is taken for, by notes of it that were seen to be right or wrong: [{note, same}]. */
     _weigh(signs) {
-        if (signs.some(({ same }) => same)) return this._certain();
+        if (signs.some(({ same }) => same)) return this._certain(true);
         for (const { note } of signs) this.against.add(this._idOf(note));
         if (this.against.size >= DIFFERENT) this._setAside();
     }
 
     /** It is that server. From here on its notes are corrected by what is seen, as in a world of the owner's own. */
-    _certain() {
+    _certain(proven) {
         const { current } = this.servers;
         this._moveNotes(this.visit, this.visit, current);
         this._moveBans(this.visit, current);
-        this._saveServers({ matched: true });
+        this._saveServers({ matched: true, proven });
         this.key = current;
         this._open();
     }
@@ -194,8 +236,8 @@ export class Notebook {
     /** It is not that server, or not as it was. Its notes stay as they are for when it is. */
     _setAside() {
         const { current, aside, names } = this.servers;
-        const text = `This does not look like "${names[current]}": chests I noted there are not here. I leave those notes as they are, and go on as in a new place.`;
-        this._saveServers({ current: null, said: false, aside: [...aside, current] });
+        const text = `This does not look like "${names[current]}": chests I noted there are not here. I leave those notes as they are, and go on as in a new place. What I note now is lost when you leave, unless you tell me which server this is.`;
+        this._saveServers({ current: null, said: false, owner: false, aside: [...aside, current] });
         this.against = new Set();
         this.news.push(text);
         this.changes.push({ at: Date.now(), text });
@@ -220,36 +262,41 @@ export class Notebook {
         return this.visit && this.servers.names[this.servers.current] || null;
     }
 
-    /** Whether that name is more than a guess. */
+    /** Whether that name is more than a guess, so that the bans of other servers need not hold. For that nobody's word counts but the owner's. */
     get is_certain() {
-        return this.servers.said || this.servers.matched;
+        const { current, owner, proven, told } = this.servers;
+        return !!current && (owner || proven) && !told.includes(current);
     }
 
     /**
      * The owner says which server this is. Their word can be wrong too, so that name is set aside as a guess is. When they
      * then say it again, it holds.
+     * @param {boolean} [by_owner] - whether the owner said the name themselves, and not an outside agent or the model.
      * @returns {{text: string, done: boolean}} what to tell the owner and the model.
      */
-    nameServer(given) {
+    nameServer(given, by_owner = true) {
         const name = oneLine(given).replaceAll('"', '').slice(0, 40);
         if (!this.world) return { done: false, text: 'You are not in a world.' };
         if (!this.visit) return { done: false, text: 'This is a world on the owner\'s own computer. It needs no name: you know it when you see it.' };
         if (!/[\p{L}\p{N}]/u.test(name) || isAddress(name)) return { done: false, text: 'That is not a name to remember a server by. An address is not kept. Ask the owner for a name, such as "Tom\'s server".' };
-        const plain = name.toLowerCase().replace(/^the /, '').replace(/[^\p{L}\p{N}]+/gu, '').replace(/(?<=.)server$/, ''); // "Toms" is the same one
+        const plain = plainName(name);
         const key = `server-${slug(plain) || 'x'}-${hash(plain, 8)}`;
         const { current, matched, aside, given: bans, names } = this.servers;
         const known = key in names;
+        const told = by_owner ? this.servers.told.filter(other => other !== key) : known ? this.servers.told : [...this.servers.told, key];
+        const owner = by_owner || key === current && this.servers.owner;
         if (key === current) {
-            this._saveServers({ said: true });
+            this._saveServers({ said: true, owner, told });
         } else {
-            if (matched) { // it was another one after all
+            if (matched) { // it was another one after all, or is called something else now
+                this._hadName(this.servers.mark, current);
                 this._moveNotes(this.visit, current, this.visit);
                 for (const ban of bans) this.yours.add({ ...ban, world: this.visit });
             }
             this.key = this.visit;
             this.against = new Set();
-            this._saveServers({ current: key, said: true, matched: false, given: [], names: { ...names, [key]: names[key] ?? name } });
-            if (aside.includes(key)) this._certain();
+            this._saveServers({ current: key, said: true, owner, told, matched: false, proven: false, given: [], names: { ...names, [key]: names[key] ?? name } });
+            if (aside.includes(key)) this._certain(false);
             else this._open();
             if (this.servers.current !== key) return { done: true, text: `${this.news.pop()} If it is that server after all, say it again.` };
         }
@@ -364,14 +411,32 @@ export class Notebook {
     noteChest({ name, block: at }, items, big) {
         const now = this.block(...at);
         if (now && now.name !== name) return; // it was broken meanwhile
-        const half = big ? SIDES.map(([x, z]) => [at[0] + x, at[1], at[2] + z]).filter(next => this._pairs(at, next, name)) : [];
-        const other = half.length === 1 ? half[0] : null;
-        this._add(this.place, { name, at: [...at], other, big, items, seen_at: Date.now(), ...(this.visit && { visit: this.visit }) });
+        const other = big ? this.halfOf(at, name) : null;
+        // those that stood beside a small one and are no part of it. One that is put there later may be
+        const apart = !big && PAIRS.includes(name) ? SIDES.map(([x, z]) => [at[0] + x, at[1], at[2] + z]).filter(next => this.block(...next)?.name === name) : [];
+        this._add(this.place, { name, at: [...at], other, big, ...(apart.length && { apart }), items, seen_at: Date.now(), ...(this.visit && { visit: this.visit }) });
         this._save(this.place);
+    }
+
+    /** Where the other half of a double chest is, or null when that is not known. */
+    halfOf(at, name) {
+        const half = PAIRS.includes(name) ? SIDES.map(([x, z]) => [at[0] + x, at[1], at[2] + z]).filter(next => this._pairs(at, next, name)) : [];
+        return half.length === 1 ? half[0] : null;
+    }
+
+    /** Whether two blocks beside each other are one chest, by what was seen of them: true, false, or null when that was not enough to tell. */
+    _joined(a, b, name) {
+        const [one, two] = [this.block(...a), this.block(...b)];
+        if (one && one.name !== name || two && two.name !== name) return false;
+        if (one?.joined !== undefined) return joins(one.joined, a, b);
+        if (two?.joined !== undefined) return joins(two.joined, b, a);
+        return null;
     }
 
     /** Whether two blocks beside each other may be one chest, by what was seen of them. */
     _pairs(a, b, name) {
+        const joined = this._joined(a, b, name);
+        if (joined !== null) return joined;
         const [one, two] = [this.block(...a), this.block(...b)];
         if (two?.name !== name) return false;
         if (!one?.facing || !two.facing) return true;
@@ -403,6 +468,23 @@ export class Notebook {
     see(seen) {
         if (this.older) this._weigh(this._compare(this.older, seen));
         for (const { note, same } of this._compare(this.place, seen)) if (!same) this.forget(note.at);
+        this._missBanned();
+    }
+
+    /** Says once that a block to be left alone is gone from its place. A ban is about a place, and does not go with a barrel that is moved. */
+    _missBanned() {
+        for (const { name, at, by, words, world } of this._bansHere()) {
+            if (world !== this.key && !(this.is_certain && world === this.servers.current)) continue; // it may be of another server
+            const now = this.block(...at);
+            const id = `${world} ${this._idOf({ at })} ${name}`;
+            if (!now || now.name === name || name.endsWith('copper_chest') && now.name.endsWith('copper_chest')) this.moved.delete(id); // copper goes green
+            else if (!this.moved.has(id)) {
+                this.moved.add(id);
+                const text = `The ${name} at ${placeText(at)}, of which ${by ?? 'the owner'} said "${words}", is gone.`;
+                this.news.push(`The ${name} at ${placeText(at)}, of which ${by ?? 'you'} said "${words}", is gone. If it was moved, tell me which one to leave alone now.`);
+                this.changes.push({ at: Date.now(), text });
+            }
+        }
     }
 
     /** The notes of what is seen now: [{note, same}]. */
@@ -427,26 +509,36 @@ export class Notebook {
     _covers(ban, at, name) {
         if (ban.at.join() === at.join()) return true;
         if (!PAIRS.includes(ban.name) || name && name !== ban.name || !beside(ban.at, at)) return false;
-        const note = this.chest(at) ?? this.chest(ban.at);
-        if (note && !note.big) return false;
-        if (note?.other) return [at, ban.at].every(half => this.chest(half) === note);
+        // what is seen now counts more than a note: a small chest can have become half of a double one
+        const joined = this._joined(at, ban.at, ban.name);
+        if (joined !== null) return joined;
+        const notes = [[at, ban.at], [ban.at, at]].map(([one, other]) => ({ note: this.chest(one), other }));
+        if (notes.some(({ note, other }) => note && !note.big && note.apart?.some(place => place.join() === other.join()))) return false;
+        const double = notes.find(({ note }) => note?.other)?.note;
+        if (double) return [at, ban.at].every(half => this.chest(half) === double);
         // when it is not known whether they are one chest, it is left shut
-        const [one, two] = [this.block(...at), this.block(...ban.at)];
-        if (one && one.name !== ban.name) return false;
-        return !(one?.facing && two?.facing) || this._pairs(at, ban.at, ban.name);
+        return !(this.block(...at)?.facing && this.block(...ban.at)?.facing) || this._pairs(at, ban.at, ban.name);
     }
 
     /** What is to be left alone near a point, in words. */
     shutNear(from, range = NEAR) {
-        return this._bansHere().filter(({ at }) => awayFrom(from, at) <= range).map(ban => `The ${ban.name} at ${placeText(ban.at)} stays shut. ${ban.by ?? 'The owner'} said: "${ban.words}".`);
+        return this._bansToTell().filter(({ at }) => awayFrom(from, at) <= range).map(ban => `The ${ban.name} at ${placeText(ban.at)} stays shut. ${ban.by ?? 'The owner'} said: "${ban.words}".`);
     }
 
     _bansHere() {
         const { visit, servers } = this;
-        // while it is not certain which server it is, it may be any of those the owner spoke of. A chest too many stays shut then
+        // While it is not certain which server it is, it may be any of those the owner spoke of. A chest too many stays shut then.
+        // Bans of a visit without a name hold until they are lifted, as nothing says which server that was, and so do those under
+        // any name that this address had: no naming may end a ban
+        const had = visit && servers.had[servers.mark] || [];
         const any = visit && !this.is_certain;
         return this.yours.bans().filter(({ world, dimension }) => dimension === this.dimension &&
-            (world === this.key || visit && world === servers.current || any && /^(server|visit)-/.test(world)));
+            (world === this.key || visit && (world === servers.current || world.startsWith('visit-') || had.includes(world) || any && world.startsWith('server-'))));
+    }
+
+    /** Each once, also when it is written under two names of a server. */
+    _bansToTell() {
+        return [...new Map(this._bansHere().reverse().map(ban => [`${ban.at.join()} ${ban.words}`, ban])).values()].reverse();
     }
 
     /**
@@ -459,14 +551,39 @@ export class Notebook {
         const problem = this._problem(at, words);
         if (problem) return { done: false, text: problem };
         const name = this._opens(at);
-        if (!name) return { done: false, text: `You have not seen a chest, barrel, furnace or crafting table at ${placeText(at)}. Look at it first, or ask the owner which one is meant.` };
+        if (!name) return { done: false, text: `You have not seen a chest, barrel, furnace or anything else that opens at ${placeText(at)}. Look at it first, or ask the owner which one is meant.` };
         if (by && this.yours.bans().filter(ban => ban.by).length >= MOST_TOLD) return { done: false, text: `Outside agents have had ${MOST_TOLD} things left alone already, which is as many as they can. The owner can say it with /bot.` };
         const old = this.banOn(at, name);
         if (by && old && !old.by) return { done: true, text: `The owner said so already: "${old.words}".` };
         const ban = { name, at, world: this.key, dimension: this.dimension, by, words };
         const kept = this.yours.add(ban);
         if (this.visit && this.key !== this.visit) this._saveServers({ given: [...this.servers.given, ban] });
-        return { done: true, text: `The ${name} at ${placeText(at)} stays shut from now on: "${oneLine(words)}".${kept ? '' : ' It could not be written down, so say it again after mindcraft was closed.'}` };
+        return { done: true, text: `The ${name} at ${placeText(at)} stays shut from now on: "${oneLine(words)}".${this._othersText(name, at)}${kept ? '' : ' It could not be written down, so say it again after mindcraft was closed.'}` };
+    }
+
+    /** The other blocks of a kind that were seen near one, and are not left alone: "my barrels" may have meant them too. */
+    _othersText(name, [x, y, z]) {
+        const others = [];
+        const except = (at) => others.some(other => other.join() === at.join()) || this.banOn(at, name) !== null;
+        while (others.length <= MOST_OTHERS) {
+            const next = this.nearest(name, { x: x + 0.5, y: y + 0.5, z: z + 0.5 }, NEAR, except);
+            if (!next) break;
+            others.push([next.x, next.y, next.z]);
+        }
+        if (!others.length) return '';
+        return ` Only that one. Not left alone: ${name} ${others.slice(0, MOST_OTHERS).map(placeText).join(', ')}${others.length > MOST_OTHERS ? ' and more' : ''}. If more than one was meant, each has to be named.`;
+    }
+
+    /**
+     * What to ask the owner before a ban is lifted.
+     * @returns {{text: string, done: boolean}} the question, or with done false why there is none.
+     */
+    askToLift(at) {
+        const problem = this._problem(at, 'x');
+        if (problem) return { done: false, text: problem };
+        const ban = this._bansHere().find(ban => this._covers(ban, at, this._opens(at)));
+        if (!ban) return { done: false, text: `Nothing was said about a block at ${placeText(at)}.` };
+        return { done: true, text: `${ban.by ?? 'You'} told me: "${ban.words}". May I open the ${ban.name} at ${placeText(ban.at)} from now on?` };
     }
 
     /** Lifts a ban. What the owner said themselves only they can lift. */
@@ -492,7 +609,7 @@ export class Notebook {
 
     _opens(at) {
         const name = this.block(...at)?.name ?? this.chest(at)?.name;
-        return OPENS.includes(name) ? name : null;
+        return OPENS.includes(name) || OPENS_TOO.test(name) ? name : null;
     }
 
     // ---- in words ----
@@ -509,14 +626,23 @@ export class Notebook {
     }
 
     _banText({ name, at, by, words, world }) {
-        const where = this.visit && world !== this.key && !(this.is_certain && world === this.servers.current) ? ` on ${this.servers.names[world] ? `"${this.servers.names[world]}"` : 'another server'}` : '';
+        const where = this.visit && world !== this.key && !(this.is_certain && world === this.servers.current) ? ` on ${this.servers.names[world] ? `"${this.servers.names[world]}"` : 'a server without a name'}` : '';
         return `${by ? `Told by ${by}` : 'Owner'}${where}: "${words}" = ${name} ${placeText(at)}. It stays shut`;
     }
 
-    /** Where some items were seen further away than it goes by itself, or an empty text. */
-    farther(names, from) {
-        const far = this.near(from).filter(note => awayFrom(from, note.at) > NEAR && names.some(name => note.items[name]) && !this.banOn(note.at, note.name));
+    /** Where some items were seen further away than it goes by itself, which is measured from start, or an empty text. */
+    farther(names, from, start = from) {
+        const far = this.near(from).filter(note => awayFrom(start, note.at) > NEAR && names.some(name => note.items[name]) && !this.banOn(note.at, note.name));
         return far.slice(0, 3).map(note => `You remember one further away: ${this._chestText(note, from, name => names.includes(name), 3)}. Give it as chest to go there.`).join('\n');
+    }
+
+    _serverText() {
+        const { server } = this;
+        if (server && this.is_certain) return `- This is the server the owner calls "${server}".`;
+        if (server && this.servers.said) return `- This is "${server}", as you were told. The owner has not said so themselves, so what they had left alone on other servers stays shut too.`;
+        if (server) return `- You take this to be "${server}", and will see whether it is by what you noted there. Do not ask. If the owner says that it is another, use nameServer.`;
+        const names = Object.values(this.servers.names).slice(-5).map(name => `"${name}"`).join(', ');
+        return `- The owner has not said which server this is, so what you note here is lost when they leave. When they say it, use nameServer.${names ? ` You know ${names}.` : ''}`;
     }
 
     /**
@@ -526,14 +652,11 @@ export class Notebook {
      */
     lines(from, about) {
         if (!this.key || !from) return '';
-        const bans = this._bansHere().sort((a, b) => awayFrom(from, a.at) - awayFrom(from, b.at));
+        const bans = this._bansToTell().sort((a, b) => awayFrom(from, a.at) - awayFrom(from, b.at));
         const lines = bans.slice(0, MOST_BANS).map(ban => `- ${this._banText(ban)}.`);
         if (bans.length > MOST_BANS) lines.push(`- ${bans.length - MOST_BANS} more are to be left alone. The bot keeps them shut by itself.`);
         lines.push(...this.changes.filter(({ at }) => Date.now() - at < FRESH_MS).slice(-MOST_CHANGES).map(({ text }) => `- CHANGED: ${text}`));
-        const names = Object.values(this.servers.names).slice(-5).map(name => `"${name}"`).join(', ');
-        if (this.visit) lines.push(this.server && this.is_certain ? `- This is the server the owner calls "${this.server}".`
-            : this.server ? `- You take this to be "${this.server}", and will see whether it is by what you noted there. Do not ask. If the owner says that it is another, use nameServer.`
-            : `- The owner has not said which server this is, so what you note here is lost when they leave. When they say it, use nameServer.${names ? ` You know ${names}.` : ''}`);
+        if (this.visit) lines.push(this._serverText());
         const notes = this.near(from);
         const open = notes.filter(note => !this.banOn(note.at, note.name));
         const spoken = spokenOf(about);
@@ -552,7 +675,8 @@ export class Notebook {
         const all = !about.trim() || /\b(chest|barrel|box)/i.test(about), spoken = spokenOf(about);
         const wanted = (name) => all || spoken(name);
         const notes = this.near(from).filter(({ items }) => all || Object.entries(items).some(([name, count]) => count && spoken(name)));
-        const lines = this._bansHere().map(ban => `- ${this._banText(ban)}.`);
+        const lines = this._bansToTell().map(ban => `- ${this._banText(ban)}.`);
+        if (this.visit) lines.unshift(this._serverText());
         lines.push(...notes.slice(0, 12).map(note => `- ${this._chestText(note, from, wanted, 12)}${this.banOn(note.at, note.name) ? '. To be left alone' : ''}.`));
         if (notes.length > 12) lines.push(`- and ${notes.length - 12} chests further away.`);
         if (!notes.length) lines.push(all ? 'You remember no chest in this dimension of this world.' : `You remember no chest with ${oneLine(about)} in it, of ${this.near(from).length} you looked into here. There may be some where you have not looked.`);

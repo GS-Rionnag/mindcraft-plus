@@ -2,6 +2,7 @@ import { actionsList } from '../agent/commands/actions.js';
 import { targetParam } from '../agent/commands/target.js';
 import { queryList } from '../agent/commands/queries.js';
 import { REMEMBERING } from './tools.js';
+import { saysName } from './remember/notebook.js';
 import { TASKS } from './skills/index.js';
 import { craftingPlan } from './skills/craft.js';
 import { entitiesText, inventoryText, viewText } from './skills/look.js';
@@ -35,6 +36,31 @@ const toldBoth = (change) => async (agent, ...args) => {
     await agent.openChat(text);
     return pad(`${text} The owner was told this.`);
 };
+
+/**
+ * Lifts a ban. The model may misread what the owner wants, or what somebody wrote on a chest, so the program asks the owner
+ * itself, and only when they have written again can the model lift it. What they pick on the web page needs no question.
+ */
+async function mayOpenAgain(agent, { block_loc }) {
+    if (!agent.body.state) return pad('The Minecraft client is not connected, or not in a world.');
+    const { notes } = agent.body;
+    const words = agent.ownersWords();
+    if (!words) return pad('Only the owner decides that. Do it when they have just said so.');
+    if (agent.ownerDidIt() || agent.lift.answered === String(block_loc)) {
+        const { text, done } = notes.permit(block_loc, words);
+        if (!done) return pad(text);
+        agent.lift.answered = null;
+        await agent.openChat(text);
+        return pad(`${text} The owner was told this.`);
+    }
+    const { text, done } = notes.askToLift(block_loc);
+    if (!done) return pad(text);
+    if (agent.lift.asked !== String(block_loc)) {
+        agent.lift.asked = String(block_loc);
+        await agent.openChat(text);
+    }
+    return pad(`It stays shut for now. The owner was asked: ${text} Say nothing more about it and wait. Only when their next message says yes, use mayOpenAgain for this block again.`);
+}
 
 /** The commands, which do nothing for a turn of the model that a stop has ended. Its answer can come long after that. */
 export const endedByStop = (commands) => commands.map(command => ({
@@ -102,19 +128,20 @@ export function clientActions() {
             name: '!leaveAlone',
             description: REMEMBERING.leaveAlone,
             params: { block: BLOCK },
-            perform: toldBoth((notes, words, { block_loc }) => notes.forbid(block_loc, words)),
+            // with a goal the turn that the owner began can be over after one look at the block
+            perform: (agent, ...args) => toldBoth((notes, words, { block_loc }) => notes.forbid(block_loc, words ?? agent.last_words))(agent, ...args),
         },
         {
             name: '!mayOpenAgain',
             description: REMEMBERING.mayOpenAgain,
             params: { block: BLOCK },
-            perform: toldBoth((notes, words, { block_loc }) => notes.permit(block_loc, words)),
+            perform: mayOpenAgain,
         },
         {
             name: '!nameServer',
             description: REMEMBERING.nameServer,
             params: { name: { type: 'string', description: 'What the owner calls it.' } },
-            perform: toldBoth((notes, words, name) => words ? notes.nameServer(name) : { done: false, text: 'Only the owner knows that. Do it when they have just said it.' }),
+            perform: (agent, ...args) => toldBoth((notes, words, name) => words ? notes.nameServer(name, agent.ownerDidIt() || saysName(words, name)) : { done: false, text: 'Only the owner knows that. Do it when they have just said it.' })(agent, ...args),
         },
         rebuilt(actionsList, '!goTo', {
             description: TASKS.goTo.description,

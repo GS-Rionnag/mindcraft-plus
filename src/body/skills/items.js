@@ -1,6 +1,6 @@
-import { settle } from './look.js';
+import { distance, settle } from './look.js';
 import { lookAround } from './look_around.js';
-import { HOTBAR, itemCounts, placeText, plain, selectSlot } from './hands.js';
+import { HOTBAR, itemCounts, middleOf, placeText, plain, selectSlot } from './hands.js';
 import { NEAR, roughly, when } from '../remember/notebook.js';
 import { atBlock, given, goBack, search } from './container.js';
 import { Misclick, OUTSIDE, PLAYER, REFUSED, inInventory, roomIn, settleMoved } from './screen.js';
@@ -10,6 +10,7 @@ import { Misclick, OUTSIDE, PLAYER, REFUSED, inInventory, roomIn, settleMoved } 
 export const CHESTS = ['chest', 'trapped_chest', 'barrel'];
 const CHEST_SCREENS = [/^generic_9x\d$/];
 const MAX_CHESTS = 6; // looked into for one request
+const MAX_FAILED = 4; // chests that did not open. One it found no way to counts as two, since that takes far longer
 const PICKED_UP_AFTER = 50; // states. What was thrown can be picked up again after 40 ticks
 const OPENING = 30; // degrees. What is thrown through a slit may not get through
 const WORN = { helmet: 5, chestplate: 6, elytra: 6, leggings: 7, boots: 8, shield: 45 }; // slots of the inventory screen
@@ -185,11 +186,12 @@ const NO_CHEST = 'You looked all around and see no chest or barrel.';
  * The chests to look into for some items, one after the other: those that had them when it last looked, then those it never
  * looked into, and at last those where it was so long ago that they may be there by now.
  * @param {function(): string[]} wanted - the items still to be found.
+ * @param {{x, y, z}} start - where it was asked. All are near there, or it would go from one to the next and end far away.
  */
-async function* likely(ctx, wanted) {
+async function* likely(ctx, wanted, start) {
     const { notes } = ctx.body;
     const gone_to = new Set();
-    const next = (fits) => notes.near(ctx.body.state, NEAR).find(note => !gone_to.has(note.at.join()) && !notes.banOn(note.at, note.name) && fits(note));
+    const next = (fits) => notes.near(ctx.body.state).find(note => isNear(start, note.at) && !gone_to.has(note.at.join()) && !notes.banOn(note.at, note.name) && fits(note));
     async function* again(fits) {
         for (let note = next(fits); note; note = next(fits)) {
             gone_to.add(note.at.join());
@@ -198,7 +200,7 @@ async function* likely(ctx, wanted) {
         }
     }
     yield* again(({ items }) => wanted().some(name => items[name]));
-    const noted = (name, at) => notes.chest(at) !== null;
+    const noted = (name, at) => notes.chest(at) !== null || !isNear(start, at);
     const found = await search(ctx, CHESTS, NEAR, [], noted);
     yield* found;
     if (found.length) yield* await search(ctx, CHESTS, NEAR, found, noted);
@@ -211,6 +213,7 @@ function note({ body }, place, work) {
     if (!body.sees_all) body.notes.noteChest(place, work.owned(['container']), work.screen.type === 'generic_9x6');
 }
 
+const isNear = ({ x, y, z }, at) => distance({ x, y, z }, middleOf(at)) <= NEAR;
 const beside = (a, b) => a[1] === b[1] && Math.abs(a[0] - b[0]) + Math.abs(a[2] - b[2]) === 1;
 
 /**
@@ -219,14 +222,16 @@ const beside = (a, b) => a[1] === b[1] && Math.abs(a[0] - b[0]) + Math.abs(a[2] 
  * @param {function(Work, Object): Promise<boolean>} fn - returns whether that was all.
  */
 async function eachChest(ctx, places, fn) {
-    let opened = 0;
+    let opened = 0, failed = 0;
+    const { notes } = ctx.body;
     const done = [];
     const problems = [];
+    let gave_up = null;
     for await (const place of places) {
         // the other half of a double chest that was looked into
-        if (done.some(other => other.big && other.name === place.name && beside(other.block, place.block))) continue;
-        const { problem, result } = await atBlock(ctx, place, CHEST_SCREENS, async work => {
-            done.push({ ...place, big: work.screen.type === 'generic_9x6' });
+        if (done.some(({ big, name, block, half }) => big && name === place.name && (half ? half.join() === place.block.join() : beside(block, place.block)))) continue;
+        const { problem, no_way, result } = await atBlock(ctx, place, CHEST_SCREENS, async work => {
+            done.push({ ...place, big: work.screen.type === 'generic_9x6', half: notes.halfOf(place.block, place.name) });
             try {
                 return { finished: await fn(work, place) };
             } finally {
@@ -235,12 +240,16 @@ async function eachChest(ctx, places, fn) {
         });
         if (problem) {
             problems.push(problem);
-            continue;
+            failed += no_way ? 2 : 1;
+            if (failed < MAX_FAILED) continue;
+            gave_up = `You did not try any others, after ${problems.length} chests that you could not open.`;
+            break;
         }
         opened++;
         if (result.finished || opened >= MAX_CHESTS) break;
     }
     if (!opened) problems.forEach(problem => ctx.fail(problem));
+    if (gave_up) ctx.log(gave_up);
 }
 
 /** What went from one side to the other, in all chests of a task. */
@@ -319,9 +328,11 @@ export async function takeFromChest(ctx, { items, chest }) {
     let full = false;
     const refused = new Set();
     const { notes } = ctx.body;
+    const { x, y, z } = ctx.body.state;
+    const start = { x, y, z };
     let tried = false; // a chest that did not open is told by eachChest
     async function* each() {
-        for await (const place of chest ? await chests(ctx, chest) : likely(ctx, () => names.filter(name => got.of(name) < wanted.get(name)))) {
+        for await (const place of chest ? await chests(ctx, chest) : likely(ctx, () => names.filter(name => got.of(name) < wanted.get(name)), start)) {
             tried = true;
             yield place;
         }
@@ -353,9 +364,9 @@ export async function takeFromChest(ctx, { items, chest }) {
     }));
     const lacking = names.filter(name => got.of(name) < wanted.get(name));
     // what else it knows of, which the driver may want to go to or ask about
-    const known = () => chest || full || refused.size || !lacking.length ? [] : [...notes.shutNear(ctx.body.state), notes.farther(lacking, ctx.body.state)].filter(text => text);
+    const known = () => chest || full || refused.size || !lacking.length ? [] : [...notes.shutNear(ctx.body.state), notes.farther(lacking, ctx.body.state, start)].filter(text => text);
     if (!got.chests) {
-        const looked = notes.near(ctx.body.state, NEAR).filter(note => notes.isFresh(note) && !notes.banOn(note.at, note.name));
+        const looked = notes.near(start, NEAR).filter(note => notes.isFresh(note) && !notes.banOn(note.at, note.name));
         if (!tried && !chest) ctx.fail(looked.length ? `There is no ${lacking.join(' or ')} in the ${looked.length === 1 ? 'chest' : `${looked.length} chests`} near here that you looked into a few minutes ago, and you see no others.` : NO_CHEST);
         known().forEach(text => ctx.log(text));
         return;

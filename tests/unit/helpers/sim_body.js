@@ -104,6 +104,7 @@ export class SimBody extends EventEmitter {
         this.memory.enter('sim', 'overworld');
         this.notes = notes;
         notes.block = (...at) => this.memory.get(...at);
+        notes.nearest = (...args) => this.memory.nearest(...args);
         this.memory.on('seen', seen => notes.see(seen));
         notes.enter('single:sim', 'overworld');
         this.has_control = false;
@@ -330,7 +331,7 @@ export class SimBody extends EventEmitter {
             if (ahead <= 0 || Math.abs(dot(off, right)) > ahead * 1.24 + 2 || Math.abs(dot(off, up)) > ahead * 0.7 + 1.5) return;
             const kind = this.world.kind(...cell);
             const known = this.memory.get(...cell);
-            if (known && known.name === kind.seen.name && known.open === kind.seen.open) return;
+            if (known && known.name === kind.seen.name && known.open === kind.seen.open && known.joined === kind.seen.joined) return;
             if (kind.opaque && [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].every(([x, y, z]) => this.world.kind(cell[0] + x, cell[1] + y, cell[2] + z).opaque)) return;
             const points = kind.boxes.length ? [0, 1, 2].flatMap(axis => {
                 const point = cell.map((v, i) => v + (kind.boxes[0][i] + kind.boxes[0][i + 3]) / 2);

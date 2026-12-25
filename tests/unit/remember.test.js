@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { buildCommand } from '../../src/agent/commands/index.js'; // from the list the client has put in place
+import { ClientBody } from '../../src/body/client_body.js';
 import { Notebook, roughly, when } from '../../src/body/remember/notebook.js';
 import { KeptFile } from '../../src/body/remember/store.js';
 import { brainAgent, until, use, withOutside } from './helpers/drivers.js';
@@ -265,6 +268,111 @@ test('until it is certain which server it is, the bans of all hold, and those of
     assert.match(last.banOn([1, 64, 1], 'barrel').world, /^server-bob/);
 });
 
+test('a ban of a visit without a name holds when the server gets one, and until the owner lifts it', async t => {
+    const dir = folder(t);
+    const blocks = { [BARREL.join()]: { name: 'barrel' } };
+    const first = open(dir, { world: visit(), blocks });
+    first.forbid(BARREL, 'never take from my barrel');
+    await first.saved();
+    const named = open(dir, { world: visit(), blocks });
+    named.nameServer('Tom\'s server');
+    assert.ok(named.is_certain && named.banOn(BARREL, 'barrel'));
+    named.noteChest(chestAt(...IRON), { iron_ingot: 34 }, false);
+    await named.saved();
+    const proven = open(dir, { world: visit(), blocks });
+    proven.see(seen(IRON, 'chest'));
+    assert.ok(proven.is_certain && proven.banOn(BARREL, 'barrel'));
+    assert.doesNotMatch(proven.lines(HERE, ''), /another server/);
+    assert.ok(proven.permit(BARREL, 'you can use it').done);
+    await proven.saved();
+    assert.equal(open(dir, { world: visit(), blocks }).banOn(BARREL, 'barrel'), null);
+});
+
+test('no name ends a ban at the same address, and at another one only a name that the owner said themselves', async t => {
+    const dir = folder(t);
+    await toms(dir);
+    const blocks = { [BARREL.join()]: { name: 'barrel' } };
+    const again = open(dir, { world: visit(), blocks });
+    again.see(seen(IRON, 'chest'));
+    again.nameServer('Tom\'s SMP');
+    assert.equal(again.server, 'Tom\'s SMP');
+    assert.ok(again.banOn(BARREL, 'barrel'), 'the owner calls it something else');
+    assert.equal(again.lines(HERE, '').match(/never take from my barrel/g).length, 1);
+    await again.saved();
+
+    const other = open(dir, { world: visit(OTHER), blocks });
+    other.nameServer('Survival', false);
+    other.noteChest(chestAt(30, 64, 1), { dirt: 1 }, false);
+    assert.ok(other.banOn(BARREL, 'barrel'), 'an agent gave the name');
+    assert.match(other.recall(HERE), /This is "Survival", as you were told\. The owner has not said so/);
+    await other.saved();
+    const later = open(dir, { world: visit(OTHER), blocks });
+    later.see(seen([30, 64, 1], 'chest'));
+    assert.ok(later.chest([30, 64, 1]) && later.banOn(BARREL, 'barrel'), 'nor when a chest confirms that name');
+    later.nameServer('Survival');
+    assert.equal(later.banOn(BARREL, 'barrel'), null, 'the owner says it too');
+});
+
+test('a ban holds for a small chest that becomes half of a double one, whichever half it was on', () => {
+    const north = { name: 'chest', facing: 'north' };
+    for (const [banned, looked] of [[[0, 64, 5], [0, 64, 5]], [[1, 64, 5], [0, 64, 5]]]) for (const joined of [true, false]) {
+        const blocks = { '0,64,5': { ...north, ...(joined && { joined: false }) } };
+        const notes = open(null, { blocks });
+        const look = () => notes.noteChest(chestAt(...looked), { iron_ingot: 5 }, false);
+        const put = () => Object.assign(blocks, { '0,64,5': { ...north, ...(joined && { joined: 'east' }) }, '1,64,5': { ...north, ...(joined && { joined: 'west' }) } });
+        look();
+        if (banned[0]) put();
+        notes.forbid(banned, 'not my chest');
+        put();
+        assert.ok(notes.banOn([0, 64, 5], 'chest') && notes.banOn([1, 64, 5], 'chest'), JSON.stringify({ banned, joined }));
+    }
+});
+
+test('it says which others of the kind are not left alone', () => {
+    const blocks = Object.fromEntries([-2, 0, 2].map(x => [`${x},64,5`, { name: 'barrel' }]));
+    const notes = open(null, { blocks });
+    notes.nearest = (name, from, range, except) => [[-2, 64, 5], [0, 64, 5], [2, 64, 5]].filter(at => !except(at)).map(([x, y, z]) => ({ x, y, z }))[0];
+    assert.match(notes.forbid([0, 64, 5], 'never take from my barrels').text, /Not left alone: barrel \(-2, 64, 5\), \(2, 64, 5\)\. If more than one was meant/);
+    assert.match(notes.forbid([-2, 64, 5], 'never take from my barrels').text, /Not left alone: barrel \(2, 64, 5\)\./);
+    assert.doesNotMatch(notes.forbid([2, 64, 5], 'never take from my barrels').text, /Not left alone/);
+});
+
+test('a banned barrel that is gone from its place is said once, and shulker boxes can be banned too', () => {
+    const blocks = { [BARREL.join()]: { name: 'barrel' }, '1,64,1': { name: 'red_shulker_box' } };
+    const notes = open(null, { blocks });
+    notes.forbid(BARREL, 'not my barrel');
+    assert.ok(notes.forbid([1, 64, 1], 'nor this').done);
+    notes.see(seen(BARREL, 'barrel'));
+    assert.deepEqual(notes.news, []);
+    blocks[BARREL.join()] = { name: 'air' };
+    for (let i = 0; i < 2; i++) notes.see(seen(BARREL, 'air'));
+    assert.equal(notes.news.length, 1);
+    assert.match(notes.news[0], /barrel at \(5, 64, 5\), of which you said "not my barrel", is gone/);
+});
+
+test('what changed is still told in a dimension with a dash in its name', () => {
+    const notes = open(null, { dimension: 'resource-world' });
+    notes.noteChest(chestAt(...IRON), { iron_ingot: 34 }, false);
+    notes.see(seen(IRON, 'air'));
+    notes.enter(OWN, 'resource-world');
+    assert.match(notes.lines(HERE, ''), /CHANGED/);
+});
+
+test('a copied world says once that the bans of the first do not hold there', async t => {
+    const dir = folder(t);
+    const blocks = { [BARREL.join()]: { name: 'barrel' } };
+    const first = open(dir, { blocks });
+    first.forbid(BARREL, 'not my barrel');
+    await first.saved();
+    const world = 'single:New World#1800000000000';
+    const copy = open(dir, { world, blocks });
+    assert.equal(copy.news.length, 1);
+    assert.match(copy.news[0], /another world called "New World".*"not my barrel" \(barrel \(5, 64, 5\)\)\. Say it again/);
+    await copy.saved();
+    assert.deepEqual(open(dir, { world, blocks }).news, []);
+    assert.deepEqual(open(dir, { world: 'single:Other#1', blocks }).news, []);
+});
+
 test('without a name the notes of a visit end with it, and an address is no name', async t => {
     const dir = folder(t);
     const notes = open(dir, { world: SERVER });
@@ -430,6 +538,116 @@ test('the brain writes down the owner\'s own words, and only in a turn that they
         assert.ok(t.body.notes.banOn(BARREL, 'barrel'));
         agent.asked[3].answer('Fine.');
     }, {}, { [BARREL.join()]: 'barrel' });
+});
+
+test('the model cannot lift a ban by itself: the program asks the owner, and only their next message can lift it', async () => {
+    await withOutside(async t => {
+        const agent = brainAgent(t);
+        const { notes } = t.body;
+        notes.forbid(BARREL, 'never take from my barrel');
+        const lift = use('mayOpenAgain', { block: { block_loc: BARREL } });
+        const next = async (answer) => {
+            const nth = agent.asked.findIndex(({ answered }) => !answered);
+            const count = agent.asked.length;
+            agent.asked[nth].answer(answer);
+            if (answer !== 'Fine.') await until(t.body, () => agent.asked.length > count);
+            else await until(t.body, () => !agent.period.turns);
+        };
+        const hear = async (text) => {
+            const count = agent.asked.length;
+            agent.hear('owner', text);
+            await until(t.body, () => agent.asked.length > count);
+        };
+        const questions = () => agent.said.filter(text => /You told me: "never take from my barrel"\. May I open the barrel at \(5, 64, 5\) from now on\?/.test(text)).length;
+        await hear('get me 5 iron');
+        await next(lift);
+        await next(lift);
+        assert.equal(questions(), 1);
+        assert.ok(notes.banOn(BARREL, 'barrel'));
+        await next('Fine.');
+        await hear('what are you doing?'); // no answer to that
+        await next('Fine.');
+        await hear('get me 5 iron');
+        await next(lift);
+        assert.equal(questions(), 2, 'it is asked anew');
+        assert.ok(notes.banOn(BARREL, 'barrel'));
+        await next('Fine.');
+        await hear('yes');
+        await next(lift);
+        assert.equal(notes.banOn(BARREL, 'barrel'), null);
+        await next('Fine.');
+    }, {}, { [BARREL.join()]: 'barrel' });
+});
+
+test('with a goal going on, a ban that takes a look first is made in the owner\'s words', { timeout: 20000 }, async () => {
+    await withOutside(async t => {
+        const agent = brainAgent(t);
+        agent.self_prompter.start('64 iron');
+        await until(t.body, () => agent.asked.length === 1);
+        agent.hear('owner', 'never take from my barrel');
+        await until(t.body, () => agent.asked.length === 2);
+        agent.asked[0].answer('');
+        agent.asked[1].answer(use('inventory', {})); // that was the one answer it has in this turn
+        while (agent.asked.length < 3) {
+            agent.self_prompter.update(1);
+            await t.body.nextState();
+        }
+        agent.asked[2].answer(use('leaveAlone', { block: { block_loc: BARREL } }));
+        await until(t.body, () => agent.said.some(text => /stays shut/.test(text)));
+        assert.equal(t.body.notes.banOn(BARREL, 'barrel').words, 'never take from my barrel');
+        agent.self_prompter.stop(false);
+    }, {}, { [BARREL.join()]: 'barrel' });
+});
+
+test('a name for the server that the owner did not say is not theirs, and what they pick on the web page is', async () => {
+    await withOutside(async t => {
+        const agent = brainAgent(t);
+        const { notes } = t.body;
+        const world = visit();
+        notes.enter(world, 'overworld');
+        agent.hear('owner', 'get me iron');
+        await until(t.body, () => agent.asked.length === 1);
+        agent.asked[0].answer(use('nameServer', { name: 'My World' }));
+        await until(t.body, () => agent.asked.length === 2);
+        assert.deepEqual([notes.server, notes.is_certain], ['My World', false]);
+        agent.asked[1].answer('Fine.');
+        await until(t.body, () => !agent.period.turns);
+        agent.hear('owner', 'this is TOMS server!');
+        await until(t.body, () => agent.asked.length === 3);
+        agent.asked[2].answer(use('nameServer', { name: 'Tom\'s server' }));
+        await until(t.body, () => agent.asked.length === 4);
+        assert.deepEqual([notes.server, notes.is_certain], ['Tom\'s server', true]);
+        agent.asked[3].answer('Fine.');
+        for (const [name, held] of [['leaveAlone', true], ['mayOpenAgain', false]]) {
+            await agent.runUserCommand('ADMIN', buildCommand(name, { block: { block_loc: BARREL } }));
+            assert.equal(notes.banOn(BARREL, 'barrel') !== null, held, name);
+        }
+    }, {}, { [BARREL.join()]: 'barrel' });
+});
+
+test('a chest is in doubt when the owner was at it, and not because the bot had just used it', () => {
+    const link = new EventEmitter();
+    const body = new ClientBody(link);
+    const state = (bot, block) => link.emit('event', { event: 'state', world: OWN, dimension: 'overworld', ...HERE, bot, target: block && { block, name: 'chest' } });
+    const control = (bot, reason) => link.emit('event', { event: 'control', bot, reason });
+    const fresh = () => body.notes.isFresh(body.notes.chest(IRON));
+    const use_it = () => {
+        control(true, 'taken');
+        state(true, IRON);
+        body.notes.noteChest(chestAt(...IRON), { iron_ingot: 34 }, false);
+    };
+    state(false, null);
+    use_it();
+    control(false, 'released');
+    for (let i = 0; i < 3; i++) state(false, IRON);
+    assert.ok(fresh(), 'the crosshair is where the bot left it');
+    state(false, null);
+    state(false, IRON);
+    assert.ok(!fresh(), 'the owner came back to it');
+    use_it();
+    control(false, 'input');
+    state(false, IRON);
+    assert.ok(!fresh(), 'the owner took over with the chest before them');
 });
 
 test('an outside agent can ask and add, marked as told by it, and the owner reads that', async () => {

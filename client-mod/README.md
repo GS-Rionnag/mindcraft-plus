@@ -152,9 +152,14 @@ leave and come back, because it cannot tell whether that is the same world.
 | `/bot get me iron` | It looks into chests until it finds some, and remembers what was in each. The next time, also after a restart, it goes straight to the right one |
 | `/bot where did we have coal?` | It answers from memory, without moving |
 | `/bot never take from my barrel` | That barrel stays shut, whoever asks, and it is not dug either. It reads your words back to you with the place, so check that it is the right one |
-| `/bot you can use my barrel again` | Lifts that |
+| `/bot you can use my barrel again` | It asks whether it may open that one, and does so from then on when you say yes |
 | `/bot this is Tom's server` | Say it once for each server. When you join it again, the bot says "I take this to be Tom's server" and uses what it noted there. Until a server has a name, it forgets its notes of it when you leave |
 
+- A ban is for one block at one place. If it saw others of the kind near there, it says which ones are still allowed. When the
+  block is gone from its place, it tells you once: a barrel that you moved needs a new ban.
+- A copy of a world, also one put back from a backup, counts as a new one. It says so once if there were bans in the first.
+- On a server the bans of every name that you gave to that address go on, and so do those from before it had a name. Only you
+  lift them.
 - When a chest is gone, or no longer holds what it remembered, it says so once and corrects its notes.
 - Everything is in the folder `memories`, on this PC only. `yours.txt` there has what you told it to leave alone. You may edit
   it: a line that you take out no longer holds. The rest only the program writes.

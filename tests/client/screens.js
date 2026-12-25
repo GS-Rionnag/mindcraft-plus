@@ -213,6 +213,37 @@ const SCENES = {
             }
         });
     },
+    /** Its chest is at the back wall of a house, and after a restart it stands behind that wall or beside the house. */
+    async house(round) {
+        await server('fill -4 -60 3 4 -57 9 oak_planks hollow');
+        await server('fill 0 -60 3 0 -59 3 air');
+        await server('setblock 2 -60 8 chest[facing=north]');
+        await server('item replace block 2 -60 8 container.4 with iron_ingot 20');
+        await withNotes(async folder => {
+            await server('tp @a 0.5 -60 5.5 0 0');
+            await good('takeFromChest', { items: { iron_ingot: 5 } });
+            await body.releaseControl();
+            const [x, z] = [[2.5, 11.5], [-7.5, 7.5], [7.5, 9.5], [-1.5, 11.5], [8.5, 4.5]][round % 5];
+            await server(`tp @a ${x} -60 ${z} 0 0`);
+            await restartBot(folder);
+            opened = 0;
+            await good('takeFromChest', { items: { iron_ingot: 5 } });
+            if (opened !== 1) throw new Error(`it opened ${opened} chests`);
+            expect('with the player', (await all()).own, { iron_ingot: 10 });
+        });
+    },
+    /** Three double chests side by side: the game tells which halves belong together, so each has one note. */
+    async row() {
+        for (const x of [-3, -1, 1]) for (const [at, type] of [[x, 'left'], [x + 1, 'right']]) await server(`setblock ${at} -60 5 chest[facing=north,type=${type}]`);
+        await server('item replace block -1 -60 5 container.4 with iron_ingot 20');
+        await withNotes(async () => {
+            for (const x of [-1, 0]) await good('takeFromChest', { items: { iron_ingot: 5 }, chest: { block_loc: [x, -60, 5] } });
+            const joined = [-3, -2, -1, 0, 1, 2].map(x => body.memory.get(x, -60, 5)?.joined).join();
+            if (joined !== 'east,west,east,west,east,west') throw new Error(`joined: ${joined}`);
+            const [note] = body.notes.near(body.state);
+            if (body.notes.near(body.state).length !== 1 || note.items.iron_ingot !== 10 || body.notes.chest([0, -60, 5]) !== body.notes.chest([-1, -60, 5])) throw new Error(`notes: ${JSON.stringify(body.notes.near(body.state))}`);
+        });
+    },
     /** The owner's barrel holds the only iron, and stays shut. */
     async barrel() {
         await server('setblock 4 -60 5 barrel');

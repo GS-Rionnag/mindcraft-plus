@@ -10,6 +10,7 @@ const HEIGHT = [0, 30]; // of the view when it looks around. What one opens stan
 const CLICK = 3; // states in which the button goes down and is seen by the game, but fewer than the 4 ticks of a second click
 const CLOSE = 2.5; // how near it goes to a block that it wants to open
 const FILL_STATES = 5; // what is in a chest comes from the server after its screen, mostly in the same tick
+const BESIDE = 1.5; // so near a wall between it and the block has no room
 const TRIPS = 3; // times it goes by what it remembers, and finds it gone, before it looks around
 const NEAR = 4; // blocks from the eye, within reach of any part of it that is seen
 
@@ -118,7 +119,7 @@ export async function given(ctx, target, names, what) {
     return { place: { name: block?.name ?? what, block: at, point: middleOf(at), problem } };
 }
 
-/** Goes to a block and gets the crosshair on it. @returns {Promise<string | null>} why that did not work. */
+/** Goes to a block and gets the crosshair on it. @returns {Promise<{problem, no_way} | null>} why that did not work. no_way: it looked for a way there. */
 async function reach(ctx, place) {
     const { body } = ctx;
     const where = `the ${place.name} at ${placeText(place.block)}`;
@@ -138,12 +139,22 @@ async function reach(ctx, place) {
         part = await body.partOf(place.block);
         ctx.check();
     }
+    let no_way = !!problem;
+    if (part.x === undefined && !problem && !part.behind) {
+        // the nearest place to a chest at the back wall of a house is outside, behind that wall
+        problem = await travelTo(ctx, place, BESIDE);
+        await body.hold([]);
+        await aim(ctx, place.point);
+        part = await body.partOf(place.block);
+        ctx.check();
+        no_way = part.x === undefined;
+    }
     if (part.x === undefined) {
-        if (problem) return `You could not get to ${where}: ${problem}.`;
-        return `You cannot click on ${where}: ${part.behind ? `${part.name} is in the way` : 'no side of it is in view and within reach'}.`;
+        if (problem) return { no_way, problem: `You could not get to ${where}: ${problem}.` };
+        return { no_way, problem: `You cannot click on ${where}: ${part.behind ? `${part.name} is in the way` : 'no side of it is in view and within reach'}.` };
     }
     const { target } = await aim(ctx, part);
-    return sameBlock(target?.block, place.block) ? null : `You cannot click on ${where}: something is in the way.`;
+    return sameBlock(target?.block, place.block) ? null : { no_way: false, problem: `You cannot click on ${where}: something is in the way.` };
 }
 
 /**
@@ -172,12 +183,16 @@ async function clickOpen(ctx, block) {
 /**
  * Goes to a block that has a screen, opens it, works in it and closes it.
  * @param {string[]} types - the screens it may have. Any other is closed again.
- * @returns {Promise<{problem: string} | {result}>}
+ * @returns {Promise<{problem: string, no_way: boolean} | {result}>}
  */
 export async function atBlock(ctx, place, types, fn) {
     // whatever wants to open something comes by here. It may also be said on the way there
-    const problem = forbidden(ctx, place.block, place.name) ?? await reach(ctx, place) ?? forbidden(ctx, place.block, place.name);
-    if (problem) return { problem };
+    const shut = () => {
+        const problem = forbidden(ctx, place.block, place.name);
+        return problem && { problem, no_way: false };
+    };
+    const failed = shut() ?? await reach(ctx, place) ?? shut();
+    if (failed) return failed;
     // the second click comes when the mod has waited 3 seconds, longer than any server one can play on takes
     await ctx.nextState(); // waits while the owner has chat open
     let screen = await clickOpen(ctx, place.block);

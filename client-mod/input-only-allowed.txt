@@ -232,6 +232,7 @@ net/minecraft/world/level/block/state/BlockState.is
 net/minecraft/world/level/block/state/BlockState.isAir
 net/minecraft/world/level/block/state/BlockState.isSolidRender
 net/minecraft/world/level/block/state/BlockState.requiresCorrectToolForDrops
+net/minecraft/world/level/block/state/properties/BlockStateProperties.CHEST_TYPE
 net/minecraft/world/level/block/state/properties/BlockStateProperties.DOUBLE_BLOCK_HALF
 net/minecraft/world/level/block/state/properties/BlockStateProperties.HALF
 net/minecraft/world/level/block/state/properties/BlockStateProperties.HORIZONTAL_FACING
