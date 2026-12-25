@@ -858,15 +858,15 @@ class Traveller {
         return !!landing && !(seen && same(seen.to, landing.to) && Date.now() - seen.at < MOMENT_MS);
     }
 
-    /** The pitch, but for a look down over the edge ahead in the same movement, and back up to where the view was. */
+    /** The pitch, but for a look at the landing ahead in the same movement, mostly down over an edge, and back to where the view was. */
     _overEdge(usual) {
         if (this.landing?.near && this._unsure()) {
             const { to: [x, y, z], type } = this.landing;
-            const before = this.pitch_before ?? this.aimed?.pitch ?? this.state.pitch;
             // under a drop it shows only from the edge, so the eyes go at once to where it will be then
             const flat = Math.min(flatDistance(middle([x, y, z]), this.state), type === 'drop' ? AT_EDGE : Infinity);
-            this.pitch_before = before;
-            return Math.max(before, Math.atan2(this.state.eye - y, flat) * 180 / Math.PI - IN_VIEW);
+            const down = Math.atan2(this.state.eye - y, flat) * 180 / Math.PI;
+            this.pitch_before ??= this.aimed?.pitch ?? this.state.pitch;
+            return this.keep([down - IN_VIEW, down + IN_VIEW]);
         }
         const pitch = usual();
         this.pitch_before = undefined;

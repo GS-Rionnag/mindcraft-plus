@@ -99,3 +99,12 @@ test('no look down where the floor is on the screen anyway, was seen a moment ag
         assert.ok(lowest < 25, `${nameOf(where)}: looked ${lowest.toFixed(0)} degrees down`);
     }
 });
+
+test('over a gap, begun at its edge with the view at the feet: the head comes up to see the other side, without a wait', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'] });
+    for (const gap of [1, 2]) {
+        const { reason, trace } = await walk(t, place({ gap }), null, { z: 8.5, pitch: 85 });
+        assert.equal(reason, null);
+        assert.ok(trace.findIndex(({ y }) => y > 64.1) < 20, `gap of ${gap}: jumped after ${trace.findIndex(({ y }) => y > 64.1)} states`);
+    }
+});
