@@ -58,6 +58,14 @@ test('it taps only under a low roof it has seen, and is there clearly sooner', a
     assert.ok(nod(on.trace.map(({ pitch }) => pitch)) <= nod(off.trace.map(({ pitch }) => pitch)) + 1);
 });
 
+test('lights in the roof are roof too', async () => {
+    const world = dig(TUNNELS.straight.rooms);
+    for (let z = 10; z < 49; z += 5) for (const [x, light] of [[-1, 'glowstone'], [0, 'sea_lantern'], [1, 'jack_o_lantern']]) world.set(x, GROUND + 2, z, light);
+    const { trace, reason } = await go('straight', { book: book('on'), world });
+    assert.equal(reason, null);
+    assert.ok(between(trace, ...TUNNELS.straight.under) < 39 / 0.28 * 0.8);
+});
+
 test('on a busy computer, where it sees less in each tick, it still taps', async () => {
     const slow = { before: body => { body.looks = 100; } };
     const [off, on] = [await go('straight', { book: book('off'), ...slow }), await go('straight', { book: book('on'), ...slow })];

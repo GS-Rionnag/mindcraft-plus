@@ -17,7 +17,7 @@ const GAP = 4; // states the card may not fit in the middle of a stretch
 const SHORTEST = 6; // blocks of a stretch worth a note
 const NEAR_MOB = 2; // blocks from which it can be in the way or push
 const MOB_MS = 1500;
-const NOT_FLAT = /(^|_)(bars|pane|chain|wall|fence|gate|trapdoor|door|rod|head|skull|candle|lantern)$/;
+const NOT_FLAT = /(^|_)(bars|pane|chain|wall|fence|gate|trapdoor|door|rod|head|skull|candle)$/;
 
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
 const angle = (x, z) => Math.atan2(-x, z) * 180 / Math.PI;
