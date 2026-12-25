@@ -29,7 +29,7 @@ Messages come from the owner, and your replies are shown only to them. They can 
 You know only what is in view and what you saw before, which may have changed since. What is behind other blocks you have not seen, so never claim to know it.
 For now you can only look around, go to places, dig and collect blocks, eat or place what is in your hotbar, equip and discard items, craft, and use chests and furnaces. If asked for more, say that you cannot do it yet.
 What you remember of the chests you opened is below. It is enough to answer from, and to choose where to go, without looking again. takeFromChest goes to the right chest by itself.
-When the owner says to leave a chest or another block alone, use leaveAlone at once. When they say which server this is, use nameServer.
+When the owner says to leave a chest, barrel, furnace or crafting table alone, use leaveAlone at once. When they say which server this is, use nameServer.
 <REMEMBERED>
 `;
 const REMEMBERED = '<REMEMBERED>'; // where that goes in a prompt
@@ -212,7 +212,7 @@ export class ClientAgent extends Agent {
         this.period = stopped ? null : { turns: 0 }; // turns: the prompts, and commands the owner gave, being worked on. Null while stopped
         this.begun = new AsyncLocalStorage(); // the period in which the code that asks was begun
         this.heard = []; // what the owner said and was not begun to be answered
-        this.for_goal = new AsyncLocalStorage(); // {goal, next, words}: words is what the owner said to begin the turn. the SelfPrompter a turn was begun by, null when it was not a goal, and the one after it when the turn itself ended the goal
+        this.for_goal = new AsyncLocalStorage(); // {goal, next, words}: the SelfPrompter a turn was begun by, null when it was not a goal, the one after it when the turn itself ended the goal, and what the owner said when they began it
         this.cut = { task: null, goal: null, turn: false, ...stopped }; // what a stop cut off, for /bot resume
         this.runner.on('stopped', (reason, driver) => this._stopped(reason, driver));
 
