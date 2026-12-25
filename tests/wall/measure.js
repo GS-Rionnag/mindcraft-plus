@@ -43,10 +43,10 @@ function openPage() {
 const PORT = process.env.TEST_WALL_PORT ?? 8600;
 const answers = () => fetch(`http://127.0.0.1:${PORT}/`).then(({ ok }) => ok, () => false);
 
-const ABOUT = 'Whether looking at a test slows it: the same walks with the page closed and open';
+const ABOUT = crowd ? 'The bot walks and jumps while 200 people watch' : 'Whether looking at a test slows it: the same walks with the page closed and open';
 
 async function main() {
-    about(ABOUT, { tool: true });
+    about(ABOUT, { tool: !crowd }); // on the page for everyone only how the bot plays shows
     startRelay();
     startAgent([]);
     await startGame();

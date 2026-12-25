@@ -37,6 +37,7 @@ Running bots needs a Minecraft server and, for real models, API keys in `keys.js
 | `npm run test:client -- real_focus` | `CLIENT_TEST_WINDOW=1` and a desktop nobody uses: it takes the computer's focus |
 | `node tests/remote/remote.mjs -- npm test` | the ssh alias `nzxt`. Runs any of these on a second machine: [tests/remote/README.md](tests/remote/README.md) |
 | `npm run wall` | nothing. Opens no window: http://127.0.0.1:8600 plays films of the bot, `/live` there shows every running test, and `/asked` what the owner asked for. `tests/wall/README.md` |
+| `npm run wall:public` | nothing. http://127.0.0.1:8610 shows the same to everyone, to look at only. Read "The public page" in `tests/wall/README.md` before changing `tests/wall/public*` |
 | `npm run challenge` | a Paper server with RCON |
 
 There is no CI, so run lint and unit tests yourself and put the results in the PR.

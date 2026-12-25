@@ -59,6 +59,58 @@ do, and keep as many notes as you like; "Send" mails the new ones together to th
   name keeps them. A note has frames counted from 0 and seconds, lines from 0 to 1 across the picture, and the pictures drawn on.
 - A key frame every second or two (`-g 20` in ffmpeg for a film with a frame a tick) keeps going backwards quick in a long film.
 
+## The public page
+
+```
+npm run wall:public   then open http://127.0.0.1:8610
+```
+
+The same films, running tests, prompts and wishes for everyone, to look at only. `public.js` is a program of its own, and the only one that
+may be reached from the internet; the owner's page on 8600 never is. Everything that comes through a tunnel looks as if it came from
+this PC, so neither program ever decides by a visitor's address what they may see.
+
+**What keeps it safe**
+
+- It answers GET and HEAD for a fixed list of addresses, and 404 to everything else. It loads no code that writes notes, sends mail or
+  gives orders to a game. It reads the owner's page as a browser on this PC does. Nothing a visitor sends is passed on or used as a path.
+- `public_view.js` names each field that goes out and its kind. A new field inside does not show until it is written there.
+- Films, pictures and letters have made-up names. The copies of films lose their sound, chapters and other data, and pictures all that is not the picture.
+- Texts of the owner and the answers go through `public_words.js`. One with a path, mail address, IP address, key, commit or a name on the
+  list is not shown, and the owner's page says so under "held back". The names are the user and the computers of this PC, the workspaces with a
+  `-`, `_` or digit in their name, and `names` in the settings. **A workspace named by a plain word, such as `mining`, is not found.**
+- A live picture is only of a game that the queue started. If that is not certain, the test is counted but not shown.
+- **What stands in a picture or film is not checked.** The chat and the names in the game show as they are.
+
+**The owner's side** is on the pages on 8600: whether it is on, how many watch, a switch that turns it off within half a second and cuts off films
+under way, and "Do not show publicly" at each note. Notes that were sent together are hidden together. It writes
+`%LOCALAPPDATA%\mindcraft-plus-tests\public\settings.json` (`TEST_PUBLIC_DIR`): `on`, `hidden`, `places`, and by hand `names`, more words that
+must never show, and `address`, where the link leads. If the file cannot be read, the page is off.
+
+**Many visitors** (`public_limits.js`): one picture a second of each game for all, 640 pixels wide, and none when nobody looks. One visitor gets 15
+answers a second after a first 90, all together 900; live and still pictures 3 MB a second, films 3 MB a second and 24 at once. The
+visitor is the address in `CF-Connecting-IP`; without it all count as one. Who is over it reads "Many people are watching, try again in a minute".
+
+**Try it**
+
+- `node tests/wall/public_search.js [port]` gets everything the page has, and searches it for the users, computers, workspaces, branches, commits, agents, commands and
+  ids of this PC.
+- `node tests/wall/public_crowd.js [visitors] [seconds] [--flood]` sends many visitors; `--flood` adds 20 who ask as fast as they can.
+- `node tests/wall/measure.js 2 --crowd`, through the queue, does so while a bot walks:
+
+CROWDTABLE
+
+**After a restart of the PC** `node tests/wall/start.mjs` brings up both pages and brings back one that ends. Nothing registers it. It has to be started from a
+terminal of Orca for the owner's page to send mail. Its logs are beside the settings.
+
+**Before it goes on the internet**
+
+- The tunnel may lead to `http://127.0.0.1:8610` and nothing else. The page answers only to the hosts in `TEST_PUBLIC_HOSTS` (`mindcraft.rionnag.net`) and
+  to this PC.
+- Films may be kept for 30 days and live pictures for a minute. Cloudflare needs a rule to keep `/film/*` and `/live/*`, and must not keep
+  `/`, `/page.json` or `/now.json`.
+- **The switch and "Do not show publicly" do not reach what Cloudflare or a visitor has kept.** Purge Cloudflare's cache after hiding a film.
+- Cloudflare must not add scripts of its own (Web Analytics, Rocket Loader, email obfuscation): the content policy refuses them.
+
 ## What a test has to do
 
 Nothing: the library in `tests/client/lib` tells sections, checks, tasks and reports by itself. To say more, use `lib/wall.js`:
