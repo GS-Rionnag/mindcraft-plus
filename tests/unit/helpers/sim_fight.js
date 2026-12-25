@@ -27,6 +27,8 @@ export class SimFight extends SimBody {
         this.clock = clock; // called every tick, to let 50 ms pass: how long ago something was seen counts
         this.items = items;
         this.selected = 0;
+        this.on_fire = this.in_lava = false;
+        this.food = 20;
         this.health = health;
         this.charge = 100;
         this.strikes = this.shots = 0;
@@ -294,7 +296,7 @@ export class SimFight extends SimBody {
 
     _state() {
         const seen = this.orders && this.mobs.find(mob => mob.id === this.orders.id && this._sees(mob));
-        return { ...super._state(), health: this.health, charge: this.strength, strikes: this.strikes, shots: this.shots, hurt: { ...this.hurt, ago: this.hurt_at === undefined ? undefined : this.ticks - this.hurt_at }, using: this.blocking || this.drawn || this.pull || undefined,
+        return { ...super._state(), health: this.health, charge: this.strength, strikes: this.strikes, shots: this.shots, hurt: { ...this.hurt, ago: this.hurt_at === undefined ? undefined : this.ticks - this.hurt_at }, food: this.food, on_fire: this.on_fire, in_lava: this.in_lava, using: this.blocking || this.drawn || this.pull || undefined,
             creature: seen ? this._told(seen) : undefined, target: null };
     }
 

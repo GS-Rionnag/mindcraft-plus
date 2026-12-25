@@ -148,6 +148,14 @@ the off hand it blocks arrows. At the health the model chose for this fight it s
 When you take over or open chat while it draws a bow, it changes to another hotbar slot first, so that no arrow flies off. When chat closes it takes
 the bow again.
 
+## Staying alive
+
+While the bot has the controls it gets out of lava, puts out fire in water it saw near by or with a water bucket from the hotbar, comes up for
+air, and gets away from a creeper that hisses within 7 blocks. Then it goes on with what it was doing, or tells you why not. `/bot turn off
+self_preservation`, the web page, or `modes` in the profile switches that off. While you play it does nothing by itself.
+
+It does not fight, run or eat unasked. If a player hits it, it does nothing about it and tells you who it was, if it saw them.
+
 ## Getting around
 
 It goes to things in view and to things it saw earlier, and finds a way over what it has seen: around walls, up and down
@@ -159,8 +167,8 @@ leave and come back, because it cannot tell whether that is the same world.
 
 ## What it cannot do yet
 
-Dig or build its way, or use an anvil, enchanting table or villager. If you die you have to press Respawn. It fights when you ask for it, and does not
-defend itself.
+Dig or build its way, or use an anvil, enchanting table or villager. If you die you have to press Respawn. It does not dodge
+arrows, and does not look after itself while nothing is asked of it, because you have the controls then.
 
 ## For developers
 

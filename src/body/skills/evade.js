@@ -137,7 +137,7 @@ export async function getAway(ctx, from, { far = SAFE, states = 400, till_hurt =
     }
 }
 
-const LEAST = { far: 10, states: 160 };
+export const LEAST = { far: 10, states: 160 };
 
 /** The least that keeps the player alive when something ended a fight: out of reach, and no further. In words. */
 export async function backOut(ctx, from, { till_hurt } = {}) {

@@ -11,6 +11,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { ClientBody } from '../../src/body/client_body.js';
 import { ClientLink } from '../../src/body/client_link.js';
+import { ClientModes, Reflexes } from '../../src/body/reflexes.js';
 import { TASKS } from '../../src/body/skills/index.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
 import { killAll, seconds, sleep, until } from './lib/checks.js';
@@ -24,7 +25,14 @@ const times = args.includes('--times') ? Number(args.splice(args.indexOf('--time
 
 const link = new ClientLink({ port: RELAY_PORT, token });
 const body = new ClientBody(link);
-const runner = new TaskRunner(body, TASKS);
+/** A task that does nothing, for so many seconds. */
+async function stay(ctx, { seconds: time }) {
+    for (let i = 0; i < time * 20; i++) await ctx.nextState();
+}
+const modes = new ClientModes();
+const runner = new TaskRunner(body, { ...TASKS, stay: { run: stay } }, new Reflexes(body, modes));
+const told = []; // what reflexes did between tasks
+runner.on('reflex', text => told.push(text));
 let trace = [];
 body.on('state', state => { if (body.has_control) trace.push(state); });
 
@@ -56,6 +64,7 @@ const KIT = {
     bow: ['item replace entity @p hotbar.0 with iron_sword', 'item replace entity @p hotbar.1 with bow', 'item replace entity @p inventory.0 with arrow 64'],
     crossbow: ['item replace entity @p hotbar.0 with iron_sword', 'item replace entity @p hotbar.1 with crossbow', 'item replace entity @p inventory.0 with arrow 64'],
     fists: [],
+    bucket: ['item replace entity @p hotbar.2 with water_bucket'],
 };
 
 async function calm() {
@@ -70,6 +79,8 @@ async function calm() {
 
 async function reset({ when = 'night', kit = 'sword', health = 20 }) {
     await calm();
+    for (const { name } of modes.getList()) modes.setOn(name, true);
+    told.length = 0;
     for (const command of ['kill @e[type=!player]', 'clear @p', 'effect clear @p', `tp @p 0.5 ${G} 0.5 0 0`, `fill -30 ${G} -30 30 ${G + 7} 30 air`, `fill -30 ${G - 1} -30 30 ${G - 1} 30 grass_block`,
         `time set ${when === 'day' ? 'noon' : 'midnight'}`, 'effect give @p instant_health 1 20', 'effect give @p saturation 1 20', ...KIT[kit]]) {
         // a fill that is too large does nothing, and says so only here
@@ -421,7 +432,113 @@ const SCENES = {
         if (kit === 'bow' && await arrowsShot() - body.state.shots > flying) throw new Error(`an arrow left the bow after ${hand}`);
         return `stopped by ${hand} with ${kit}, ${took} ms`;
     },
+    // ---- reflexes, on the way to a place 24 blocks off ----
+
+    /** The ground burns under its feet, with water near by, with a bucket, and with neither. */
+    async fire(round) {
+        await reset({ kit: round % 3 === 1 ? 'bucket' : 'fists' });
+        if (round % 3 === 0) await server(`fill 5 ${G - 1} 9 7 ${G - 1} 11 water`);
+        const task = run('goTo', { target: { block_loc: [0, G, 24] }, closeness: 2 });
+        await until('it to walk', () => body.state.z > 6, 10);
+        await server('execute at @p run fill ~-1 ~ ~-1 ~1 ~ ~2 fire');
+        const { status: end, message } = await task;
+        if (end !== 'done' || !/fire/.test(message)) throw new Error(`${end}: ${message}`);
+        return `${['water', 'bucket', 'neither'][round % 3]}: health ${Math.round(body.state.health)}, ${body.state.on_fire ? 'still burning' : 'out'}. ${message.replaceAll('\n', ' ')}`;
+    },
+    /** Pushed into a pool of lava, which nobody would walk into. */
+    async lava() {
+        await reset({ kit: 'fists' });
+        await server(`fill -3 ${G - 2} 6 3 ${G - 1} 9 lava`);
+        await server(`fill 7 ${G - 1} 4 9 ${G - 1} 8 water`);
+        const task = run('goTo', { target: { block_loc: [12, G, 20] }, closeness: 2 });
+        await until('it to walk', () => runner.current && body.state.z > 1.5, 10);
+        await server(`tp @p ${near(-1, 1).toFixed(1)} ${G - 1} 8`);
+        const { status: end, message } = await task;
+        if (body.state.in_lava || !/lava/.test(message)) throw new Error(`${end}: ${message}`);
+        return `${end}, health ${Math.round(body.state.health)}: ${message}`;
+    },
+    /** At the bottom of a pool, once open and once with a lid that has one hole: up for air before it runs out. */
+    async air(round) {
+        await reset({ kit: 'fists' });
+        await server(`fill -4 ${G - 1} 4 4 ${G + 7} 12 glass`);
+        await server(`fill -3 ${G} 5 3 ${G + 6} 11 water`);
+        await server(`fill -4 ${G + 7} 4 4 ${G + 7} 12 ${round % 2 ? 'glass' : 'air'}`);
+        if (round % 2) await server(`setblock 3 ${G + 7} 11 air`);
+        await server(`tp @p 0.5 ${G} 8 0 20`);
+        await sleep(300);
+        const least = () => Math.min(...trace.map(({ air }) => air));
+        const { status: end, message } = await run('stay', { seconds: 25 });
+        if (!/came up to breathe/.test(message) || least() <= 0 || body.state.health < 20) throw new Error(`${end}, air ${least()} at least: ${message}`);
+        return `${round % 2 ? 'lid' : 'open'}: ${least()} of 300 air at least`;
+    },
+    /** A zombie, a spider or a skeleton on the way, and it was said beforehand what to do: the choice is carried out, no other. */
+    async chosen(round) {
+        await reset({});
+        const choice = ['kill', 'away', 'ignore'][round % 3], kind = ['zombie', 'spider', 'skeleton'][Math.floor(round / 3) % 3];
+        await summon(kind, near(-2, 2), 11);
+        const { strikes } = body.state;
+        const task = run('goTo', { target: { block_loc: [0, G, 24] }, closeness: 2 });
+        await until('it to have the body', () => body.has_control, 5);
+        if (!runner.choose({ do: choice, leave: 6 })) throw new Error('the choice was not taken');
+        const { status: end, message } = await task;
+        const blows = body.state.strikes - strikes;
+        const right = { kill: end === 'done' && blows > 0 && !await left(kind), away: end === 'failed' && !blows, ignore: end === 'done' && !blows }[choice];
+        if (!right) throw new Error(`${choice} a ${kind}, ${blows} blows, ${end}: ${message}`);
+        return `${choice} a ${kind}, health ${Math.round(body.state.health)}: ${message.replaceAll('\n', ' ')}`;
+    },
+    /** Two zombies come while it digs: it goes on after the fight, and gets as many as it was asked for and no more. */
+    async dig() {
+        await reset({});
+        await server(`fill -3 ${G} 5 3 ${G} 5 oak_log`);
+        const task = run('collectBlocks', { type: 'oak_log', num: 5 });
+        await until('it to dig', async () => (await status()).down.includes('key.attack'), 10);
+        runner.choose({ do: 'kill', leave: 6 });
+        await summon('zombie', 6, 9);
+        await summon('zombie', -6, 9);
+        const { status: end, message } = await task;
+        const got = (await body.inventory()).items.filter(({ name }) => name === 'oak_log').reduce((sum, { count }) => sum + count, 0);
+        if (end !== 'done' || got !== 5) throw new Error(`${end} with ${got} logs: ${message}`);
+        return `${2 - await left('zombie')} zombies killed. ${message.replaceAll('\n', ' ')}`;
+    },
+    /** Nobody has said anything about it: it goes on until the creeper hisses, and gets clear of that. */
+    async creeper() {
+        await reset({});
+        await summon('creeper', near(-1, 1), 9);
+        const { strikes } = body.state;
+        const message = await walk(24, true);
+        if (body.state.strikes > strikes) throw new Error(`it hit it: ${message}`);
+        return `health ${Math.round(body.state.health)}. ${message}`;
+    },
+    /** A blow by a player, as the game tells it. No second player is there to be seen. */
+    async player() {
+        await reset({});
+        const task = run('goTo', { target: { block_loc: [0, G, 24] }, closeness: 2 });
+        await until('it to walk', () => body.state.z > 4, 10);
+        await server('damage @p 1 player_attack by @p');
+        const { status: end, message } = await task;
+        if (end !== 'done' || !/player.* hit you/i.test(message)) throw new Error(`${end}: ${message}`);
+        return message;
+    },
+    /** While the owner has control nothing happens by itself, and the bot takes nothing. */
+    async owners_turn() {
+        await reset({});
+        if (body.has_control) await body.releaseControl();
+        const before = await status();
+        await summon('zombie', 0.5, 5);
+        await until('it to be hit', () => body.state.health < 20, 12);
+        await sleep(1500);
+        const now = await status();
+        if (now.bot || now.down.length || now.yaw !== before.yaw) throw new Error(`bot ${now.bot}, held ${now.down}`);
+        return '';
+    },
 };
+
+/** Walks south, and has to arrive. @returns what the task told. */
+async function walk(z, may_end = false) {
+    const { status: end, message } = await run('goTo', { target: { block_loc: [0, G, z] }, closeness: 2 });
+    if (end !== 'done' && !may_end) throw new Error(`${end}: ${message}`);
+    return message.replaceAll('\n', ' ');
+}
 for (const kind of ['zombie', 'skeleton', 'spider', 'creeper']) for (const when of ['day', 'night']) for (const kit of Object.keys(KIT))
     SCENES[`${kind}:${when}:${kit}`] = async () => {
         await reset({ when, kit });
@@ -429,7 +546,7 @@ for (const kind of ['zombie', 'skeleton', 'spider', 'creeper']) for (const when 
         return fight(kind, 1, { may_flee: true, .../bow$/.test(kit) && { task: 'shoot', when_near: 'fight' } });
     };
 
-const MAIN = Object.keys(SCENES).filter(name => !/:(shield|bow|crossbow)$/.test(name));
+const MAIN = Object.keys(SCENES).filter(name => !/:(shield|bow|crossbow|bucket)$/.test(name));
 
 async function main() {
     const chosen = args.length ? args : MAIN;

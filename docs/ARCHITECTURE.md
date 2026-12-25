@@ -186,7 +186,7 @@ OutsideAgents ─────┘                  src/body/skills/              
 - `ClientAgent` extends `Agent` and replaces `startBody`, chat output and the event handlers. `init_agent.js` picks it by
   the `body` setting. mineflayer is still imported, through the shared command files, but no mineflayer bot is made, and
   `mindcraft.js` does not look for a server. `agent.bot` is a small record for what shared code keeps there (`output`,
-  `interrupt_code`, an empty `modes`).
+  `interrupt_code`, `modes`).
 - `client_commands.js` is the whole command list in this mode, put in place by `replaceCommands`. Names and params are
   those of the mineflayer commands.
 - `TaskRunner` runs one task at a time: takes control, runs the skill, reports `{status, message}`. It knows drivers only as
@@ -224,6 +224,15 @@ OutsideAgents ─────┘                  src/body/skills/              
   `skills/foes.js` says who is a threat, who is spared and what the best weapon is; `skills/footwork.js` which keys lead somewhere while the
   eyes are on something else, over ground that was seen. A player is attacked only through `attackPlayer`, and the brain gets to that only
   with a name the owner wrote (`ClientAgent.ownerNamed`), since what other players write reaches the brain too.
+- `reflexes.js` is what the bot does without being asked, and `ClientModes` the modes that switch it, with the interface of the ones in
+  `modes.js`. `react(state, above, fights)` says what to do about a state, and `TaskRunner` asks it whenever a skill waits for the next
+  one (`TaskContext.nextState`), and between two tasks of a driver. It is done while the skill waits; then the keys, view and slot are as
+  the skill had them and it goes on, knowing nothing of it. A skill must therefore judge by the state it gets, not by the one before it.
+  Only something that matters more interrupts a reflex. It never takes control: without it nobody is asked. A task that fights itself
+  is marked `fights` in `TASKS`.
+- By itself the bot only gets out of lava, fire and water without air, and away from a creeper that hisses. What to do about any other
+  creature comes in at one place: `TaskRunner.choose({do, leave, ids, types}, driver)`, with `kill`, `away` or `ignore` and the health to get
+  away at. Nothing in the code calls it yet: until it does, a task goes on whatever comes, and creatures are dealt with by the task that was given.
 - `recipes.js` knows how to craft and smelt, from `recipes-26.1.2.json`. That is made from the game's own files by
   `tests/make_recipes.js`, because minecraft-data has only one of the possible ingredients for many recipes and nothing on
   smelting. For another version of the game, make the file again.

@@ -15,6 +15,7 @@ import { handleTranslation } from '../utils/translator.js';
 import { ClientBody } from './client_body.js';
 import { clientActions, clientQueries, endedByStop } from './client_commands.js';
 import { ClientLink, clientConfig } from './client_link.js';
+import { ClientModes, Reflexes } from './reflexes.js';
 import { KeptStops } from './kept_stops.js';
 import { MAY_ACT, OutsideAgents } from './outside_agents.js';
 import { TASKS } from './skills/index.js';
@@ -44,23 +45,13 @@ export function modelProblem({ model }) {
     }
 }
 
-// what the shared agent code keeps on a mineflayer bot. It holds no part of the game, and has no modes yet
+// what the shared agent code keeps on a mineflayer bot. It holds no part of the game
 class AgentRecord extends EventEmitter {
-    constructor() {
+    constructor(modes) {
         super();
         this.output = '';
         this.interrupt_code = false;
-        this.modes = {
-            behavior_log: '',
-            flushBehaviorLog() {
-                const log = this.behavior_log;
-                this.behavior_log = '';
-                return log;
-            },
-            exists: () => false,
-            getList: () => [],
-            unPauseAll: () => {},
-        };
+        this.modes = new ClientModes(modes);
     }
 }
 
@@ -100,10 +91,13 @@ export class ClientAgent extends Agent {
     }
 
     async startBody(save_data, init_message, note) {
-        this.bot = new AgentRecord();
+        this.bot = new AgentRecord(this.prompter.getInitModes());
         const link = new ClientLink(clientConfig());
         this.body = new ClientBody(link);
-        this.runner = new TaskRunner(this.body, TASKS);
+        this.runner = new TaskRunner(this.body, TASKS, new Reflexes(this.body, this.bot.modes));
+        this.runner.on('reflex', (text, driver) => {
+            if (driver === this.driver) this.bot.modes.behavior_log += text + '\n';
+        });
         this.driver = { name: this.name };
         this.kept = new KeptStops(`./bots/${this.name}/stopped.json`);
         this.outside = new OutsideAgents(this.runner, target => convertTarget('this tool', 'target', ANY_TARGET, target).error, { kept: this.kept });
