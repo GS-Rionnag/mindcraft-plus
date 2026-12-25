@@ -19,6 +19,10 @@ Patched packages are therefore pinned to exact versions in `package.json`, under
 directly. To update one, change the pin and remake its patch in the same commit. There is no lockfile, so the other
 packages still move within their ranges.
 
+On the machine NZXT, do not run `npm install` or tests directly: `node tests/remote/agent.mjs` makes a workspace ready, and
+`node tests/remote/agent.mjs -- <command>` runs things. Read
+[Working on that machine itself](tests/remote/README.md#working-on-that-machine-itself) first.
+
 Running bots needs a Minecraft server and, for real models, API keys in `keys.json` (copy `keys.example.json`):
 `node main.js`. Do not start bots or call LLM APIs unless the task asks for it.
 

@@ -3,6 +3,7 @@
 //   node there.mjs run     the first line of the input says what to run; each later line says that remote.mjs still lives
 //   node there.mjs take    the first line names a run. Its results go to the output as a tar
 //   node there.mjs forget  the first line names a run whose results have arrived. It is deleted
+//   node there.mjs ready   the first line names a workspace on this machine. It gets its npm packages (agent.mjs)
 //
 // Everything stays in one folder, ~/mindcraft-tests. Nothing here listens on a port. Exit codes of its own: 75 no room, 124 took too
 // long, 130 remote.mjs is gone.
@@ -263,7 +264,7 @@ function repository() {
     renameSync(`${REPO}.new`, REPO);
 }
 
-/** node_modules for this package.json and these patches: the same folder for all runs that have the same. */
+/** node_modules for this package.json and these patches: the same folder for all that have the same. Returns where it is. */
 async function modules(dir) {
     const hash = createHash('sha256').update(process.version);
     const files = ['package.json', ...(existsSync(path.join(dir, 'patches')) ? readdirSync(path.join(dir, 'patches')).sort().map(name => `patches/${name}`) : [])];
@@ -302,7 +303,27 @@ async function modules(dir) {
         writeFileSync(done, '');
     }
     utimesSync(done, new Date(), new Date());
-    symlinkSync(path.join(home, 'node_modules'), path.join(dir, 'node_modules'));
+    return path.join(home, 'node_modules');
+}
+
+/** Gives a workspace somebody works in a node_modules of its own, whose files are hard links to the shared ones. */
+async function ready(dir) {
+    const shared = await modules(dir);
+    const own = path.join(dir, 'node_modules');
+    const mark = path.join(own, '.shared-from');
+    const from = existsSync(mark) ? readFileSync(mark, 'utf8') : null;
+    if (from === shared) return note('the npm packages are there already');
+    if (from === null && existsSync(own)) throw new Error('this workspace has a node_modules that was not made by this script. Delete it and try again');
+    const quietly = (...command) => execFileSync('nice', ['-n', '10', ...command], { stdio: ['ignore', 'inherit', 'inherit'] });
+    // A linked file is the same file everywhere. Read-only, a change in place fails instead of changing it for all; npm replaces files, which works
+    quietly('find', shared, '-type', 'f', '-perm', '/222', '-exec', 'chmod', 'a-w', '{}', '+');
+    rmSync(own, { recursive: true, force: true });
+    const half = `${own}.new`; // so that one that was stopped halfway is not taken for a whole one
+    rmSync(half, { recursive: true, force: true });
+    quietly('cp', '-al', shared, half);
+    writeFileSync(path.join(half, '.shared-from'), shared);
+    renameSync(half, own);
+    note('the npm packages are linked');
 }
 
 /** Nothing a run writes to its home or to the folder for temporary files gets out of our folder. */
@@ -445,7 +466,7 @@ async function run(spec, lines) {
     const temp = path.join(runDir(spec.id), 'tmp');
     mkdirSync(temp, { recursive: true });
     git(['worktree', 'add', '--quiet', '--detach', dir, spec.commit], { cwd: REPO });
-    if (existsSync(path.join(dir, 'package.json'))) await modules(dir);
+    if (existsSync(path.join(dir, 'package.json'))) symlinkSync(await modules(dir), path.join(dir, 'node_modules'));
     for (const [name, text] of Object.entries(spec.files)) {
         mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
         writeFileSync(path.join(dir, name), Buffer.from(text, 'base64'));
@@ -504,6 +525,7 @@ async function main() {
     if (process.argv[2] === 'prepare') repository();
     else if (process.argv[2] === 'take') await take(asked.id);
     else if (process.argv[2] === 'forget') await locked(() => forget(asked.id));
+    else if (process.argv[2] === 'ready') await ready(asked.dir);
     else await run(asked, lines);
     process.exit(0);
 }
