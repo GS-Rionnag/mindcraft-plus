@@ -44,6 +44,7 @@ const ROUND = 60; // degrees between the way to a place and the first steps of i
 const WIDE = 5; // blocks of the way ahead that tell where to look while the feet find the way to a place near by
 const BESIDE = 65; // degrees to the side the feet go to without a turn
 const ELSEWHERE = 60; // degrees to where the way goes on from which it is time to turn
+const STEPS = 2.2; // blocks to a place that the feet get to in any direction
 const NEAR = 1.2; // blocks to a place at which a small step turns the way to it a lot
 const ON_FOOT = new Set(['walk', 'step', 'drop']);
 
@@ -317,7 +318,7 @@ class Traveller {
         if (this.walked > (this.max_search ?? MAX_SEARCH + 2 * this.whole) && this._settled())
             return `you searched for a way for ${Math.round(this.walked)} blocks and found none. The nearest you got was ${this.nearest.toFixed(0)} blocks from it`;
         this.states_since_plan++;
-        if (this.replan && !this.thinking && this._settled()) {
+        if (this.replan && !this.thinking && this._settled() && !this._leaving()) {
             this._feel();
             if (this.look_down) return this._learnFeet();
             if (this.unsure && this.feet_looks < MAX_FEET_LOOKS) return this._lookAtFeet();
@@ -367,6 +368,17 @@ class Traveller {
         return this.standing || this.state.in_water || this.state.climbing;
     }
 
+    /** Just past an edge the game still says it is on the ground, for one tick. No way can begin there. */
+    _leaving() {
+        const { state } = this;
+        const feet = Math.floor(state.y + 0.01);
+        return this.speed > 0.1 && state.on_ground && state.y - feet < 0.05 && this._under(0.299).every(([x, z]) => {
+            // a wall it only touches does not hold it, nor does what is under that
+            const block = this.memory.get(x, feet - 1, z);
+            return block && (block.top === undefined && !block.liquid || block.top < 0.9);
+        });
+    }
+
     /** Whether now is a good time to think, which can take longer than a tick. */
     _careless() {
         const move = this.moves[this.index];
@@ -403,6 +415,7 @@ class Traveller {
         const { state } = this;
         const feet = Math.floor(state.y + 0.01);
         this.own.clear();
+        this.blocked.delete(blockOf(state).join()); // it got there after all
         const put = (x, y, z, block) => { if (!this.memory.get(x, y, z)) this.own.set(`${x},${y},${z}`, { x, y, z, ...block }); };
         const columns = this._under();
         // it hangs on a ladder there, which is the one it saw over it or under it
@@ -430,9 +443,9 @@ class Traveller {
     }
 
     /** The columns its body is over, some of them more than once. */
-    _under() {
+    _under(half = 0.3) {
         const { x, z } = this.state;
-        return [-0.3, 0.3].flatMap(dx => [-0.3, 0.3].map(dz => [Math.floor(x + dx), Math.floor(z + dz)]));
+        return [-half, half].flatMap(dx => [-half, half].map(dz => [Math.floor(x + dx), Math.floor(z + dz)]));
     }
 
     /** What it must be standing on, {x, y, z, top}, when none of the blocks it knows can be that. Undefined when it cannot tell. */
@@ -962,7 +975,7 @@ class Traveller {
         if (side) off = Math.abs(wrap(yaw - state.yaw - side.turn));
         const beside = !running && !falling && left < NEAR && state.on_ground && this.aimed && Math.abs(wrap(yaw - this.aimed.yaw)) < 100;
         const look = running ? running.yaw : calm ? calm.yaw : beside ? this.aimed.yaw : passing && Math.abs(wrap(ahead - yaw)) < 100 ? ahead : yaw;
-        if (!this.airborne || left > 1.5 || falling) this.aim(look, this._pitch(look, line), left < 1.5 ? 8 : 2.5);
+        if (!this.airborne || left > 1.5 || falling) this.aim(look, this._pitch(look, line), left < 3 ? 8 : 2.5);
 
         if (!state.on_ground && !state.in_water) {
             if (falling || this.airborne_to) return this._steerInAir(this.airborne_to ?? to);
@@ -1065,7 +1078,8 @@ class Traveller {
         const there = yawTo(state, to);
         const wide = flatDistance(far, state) > 1 ? yawTo(state, far) : there;
         const side = (yaw) => Math.abs(wrap(there - yaw));
-        if (side(now) < BESIDE && Math.abs(wrap(wide - now)) < ELSEWHERE) return { yaw: now };
+        // a step or two to any side, or back
+        if (left < STEPS || side(now) < BESIDE && Math.abs(wrap(wide - now)) < ELSEWHERE) return { yaw: now };
         return { yaw: side(wide) < BESIDE ? wide : there };
     }
 
@@ -1073,10 +1087,9 @@ class Traveller {
     _sideKeys(to) {
         const { state } = this;
         const off = wrap(yawTo(state, to) - state.yaw);
-        if (Math.abs(off) > 100) return { keys: [], turn: 0 };
         const miss = flatDistance(to, state) * Math.sin(off * Math.PI / 180);
         const key = miss > 0 ? 'right' : 'left';
-        if (Math.abs(off) > 70) return { keys: [key], turn: Math.sign(miss) * 90 };
+        if (Math.abs(off) > 70) return { keys: keysTowards(state, { x: to.x - state.x, z: to.z - state.z }), turn: off };
         if (Math.abs(miss) < (this.held.includes(key) ? 0.08 : 0.25)) return { keys: ['forward'], turn: 0 };
         return { keys: ['forward', key], turn: Math.sign(miss) * 45 };
     }
