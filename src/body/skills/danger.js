@@ -9,6 +9,7 @@ const OVER_MS = 400; // creatures are reported five times a second, and stand fo
 const COMES = 0.5; // blocks a second
 const LISTED = 5;
 const HURT_MS = 10_000; // after which one that hurt the player, and has not come at it since, is not taken to be at it any more
+const STAYS_MS = 3000; // for which one that is out of view is taken to be there yet
 const TICK_MS = 50;
 
 /** Tells which creatures come nearer by themselves, and not only because the player walks up to them. */
@@ -48,7 +49,9 @@ export class Approach {
         if (hurt.by !== undefined) {
             if (isBlow(hurt)) this.unseen = null;
         } else if (isBlow(hurt) && hurt.from !== undefined) {
-            this.unseen = { at, from: hurt.from, stood: this.unseen?.stood }; // most likely the same again
+            // most likely the same again, if it is there yet
+            const before = this.body.memory.entity(this.unseen?.stood);
+            this.unseen = { at, from: hurt.from, stood: before && !before.dying && Date.now() - before.seen_at < STAYS_MS ? before.id : undefined };
         }
     }
 
@@ -148,6 +151,6 @@ export function facts(body, state, { items, selected }) {
     const threats = threatsTo(body, state);
     const approach = approachOf(body), by = hurters(body, state);
     const more = threats.length - LISTED;
-    return `${approach.unseenBlow() ? 'You did not see who hit you. ' : ''}Enemies in view: ${threats.slice(0, LISTED).map(entity => told(entity, approach, by)).join('; ') || 'none'}${more > 0 ? `; ${more} more` : ''}. ` +
+    return `${approach.unseen ? 'You did not see who hit you. ' : ''}Enemies in view: ${threats.slice(0, LISTED).map(entity => told(entity, approach, by)).join('; ') || 'none'}${more > 0 ? `; ${more} more` : ''}. ` +
         `You have ${Math.round(state.health)} of 20 health, ${state.food} of 20 hunger, ${armed(items, selected)}.`;
 }
