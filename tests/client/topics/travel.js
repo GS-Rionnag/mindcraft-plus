@@ -32,6 +32,7 @@ export const COURSES = {
         start: 6, to: [0, 6, 21], halt: 3, over: true,
     },
     water: { build: ['fill -14 -3 5 14 -1 15 water', 'fill -15 0 4 -15 2 16 stone', 'fill 15 0 4 15 2 16 stone', 'fill -15 0 4 -1 2 4 stone', 'fill 1 0 4 15 2 4 stone'], to: [0, 0, 20], halt: 2 },
+    slab: { build: ['fill -6 0 -6 6 0 16 smooth_stone_slab'], start: 0.5, to: [0, 0, 14], halt: 1 },
     ladder: { build: ['fill -2 0 6 2 5 10 stone', 'fill 0 0 5 0 5 5 ladder[facing=north]'], to: [0, 6, 8], halt: 2 },
     door: { build: ['fill -20 0 7 20 3 7 stone', `setblock 0 0 7 ${oak(0, 7, 'lower')}`, `setblock 0 1 7 ${oak(0, 7, 'upper')}`], to: [0, 0, 12], halt: 1, wide: 3 },
     ore: { build: ['fill -6 0 9 6 3 9 stone', 'setblock 0 0 11 diamond_ore', 'setblock 1 0 11 diamond_ore', 'fill -2 0 10 3 0 10 stone', 'fill -2 0 11 -1 0 11 stone', 'fill 2 0 11 3 0 11 stone', 'fill -2 0 12 3 0 12 stone',

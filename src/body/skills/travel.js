@@ -17,6 +17,7 @@ const SPARE = 0.08; // room kept from corners
 const SPRINT_FROM = 5; // blocks of straight line
 const STUCK_STATES = 25;
 const MAX_FAILURES = 12;
+const MAX_FEET_LOOKS = 5;
 const MAX_HOVER = 40; // states in the air at one height
 const MAX_FALL = 600; // states in the air at all, which slow falling can make long
 const MAX_SEARCH = 150; // blocks walked, on top of twice the way there, without getting nearer than before
@@ -51,6 +52,7 @@ class Traveller {
         this.ignore = []; // points where looking taught nothing
         this.blocked = new Map(); // blocks a move to failed, and how often
         this.failures = 0;
+        this.feet_looks = 0;
         this.held = '';
         this.aimed = null;
         this.moves = [];
@@ -194,7 +196,11 @@ class Traveller {
         if (this.walked > MAX_SEARCH + 2 * this.whole && this._settled())
             return `you searched for a way for ${Math.round(this.walked)} blocks and found none. The nearest you got was ${this.nearest.toFixed(0)} blocks from it`;
         this.states_since_plan++;
-        if (this.replan && !this.thinking && this._settled()) this._think(goal);
+        if (this.replan && !this.thinking && this._settled()) {
+            this._feel();
+            if (this.unsure && this.feet_looks < MAX_FEET_LOOKS) return this._lookAtFeet();
+            this._think(goal);
+        }
         if (this.thinking && this._settled()) {
             const plan = this.thinking.planning.advance({ ms: this.speed < 0.02 && !this.thinking.walk_on ? REST_MS : THINK_MS });
             if (plan) {
@@ -264,15 +270,40 @@ class Traveller {
         const [x, , z] = blockOf(state);
         const full = (block) => block?.bottom === 0 && block.top >= 1 && !block.climbable && block.open === undefined;
         for (const y of [feet, feet + 1]) if (full(this.memory.get(x, y, z))) this.own.set(`${x},${y},${z}`, { x, y, z, name: 'air' });
-        if (!state.on_ground || state.y - feet > 0.05) return;
-        const under = columns.map(([cx, cz]) => this.memory.get(cx, feet - 1, cz));
-        if (under.some(block => block?.top >= 1)) return;
-        // none of the blocks it knows can be what it stands on: it is one it does not, or one that changed out of view
-        const wrong = under.every(block => block);
-        // under its middle only: beside that may be a hole it has not looked into
-        const ground = { name: 'ground', bottom: 0, top: 1 };
-        if (wrong) this.own.set(`${x},${feet - 1},${z}`, { x, y: feet - 1, z, ...ground });
-        else put(x, feet - 1, z, ground);
+        const ground = this._ground(columns, feet);
+        this.unsure = ground === undefined;
+        if (ground) this.own.set(`${ground.x},${ground.y},${ground.z}`, { ...ground, name: 'ground', bottom: 0 });
+    }
+
+    /** What it must be standing on, {x, y, z, top}, when none of the blocks it knows can be that. Undefined when it cannot tell. */
+    _ground(columns, feet) {
+        const { state } = this;
+        if (!state.on_ground) return null;
+        const inside = state.y - feet > 0.05; // on a slab or a path, which is in the block of its feet
+        const y = inside ? feet : feet - 1;
+        const holds = (x, z) => [feet, feet - 1].some(at => {
+            const top = this.memory.get(x, at, z)?.top;
+            return Math.abs(at + top - state.y) < 0.06 || !inside && at < feet && top >= 1;
+        });
+        if (columns.some(([x, z]) => holds(x, z))) return null;
+        const own = blockOf(state);
+        const ground = (x, z) => ({ x, y, z, top: inside ? state.y - feet : 1 });
+        const unseen = columns.filter(([x, z], i) => !this.memory.get(x, y, z) && columns.findIndex(c => c[0] === x && c[1] === z) === i);
+        // under its middle, for beside that may be a hole it has not looked into
+        if (unseen.some(([x, z]) => x === own[0] && z === own[2])) return ground(own[0], own[2]);
+        // the middle can be past the edge of the block that holds it. Of two it cannot tell which that is
+        if (unseen.length) return unseen.length === 1 ? ground(...unseen[0]) : undefined;
+        // it knows them all: one of them changed out of view
+        return inside ? undefined : ground(own[0], own[2]);
+    }
+
+    /** Looks down at what it stands on, for when it cannot tell and so could not begin to plan. */
+    async _lookAtFeet() {
+        this.feet_looks++;
+        this.hold([]);
+        this.aim(this.state.yaw, 80);
+        for (let after = 0, i = 0; after < 3 && i < 30; i++) if ((await this.next()).aimed) after++;
+        return undefined;
     }
 
     /** Stays where it is, which takes a key in water and on a ladder. */

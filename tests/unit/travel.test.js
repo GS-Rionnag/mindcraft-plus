@@ -233,6 +233,20 @@ test('not into a deep hole beside its feet that it has not looked into', async (
     assert.equal(falls, 0);
 });
 
+test('sets off from ground under its feet that it has not seen', async () => {
+    const slabs = new SimWorld();
+    slabs.fill(-12, 64, -12, 12, 64, 12, 'smooth_stone_slab type=bottom');
+    for (const yaw of [-90, 90]) near(await go(slabs, [8, 64.5, 0], { start: { y: 64.5, yaw } }), [8, 64.5, 0]);
+    // landed with its middle past the edge of the block that holds it, over air that it saw
+    const ledge = new SimWorld((x) => x < 1 ? 63 : 62);
+    const before = ({ memory }) => memory.learn({ world: 'sim', dimension: 'overworld', types: [{ name: 'air' }], cells: [0, 1, 63, 0] });
+    for (const yaw of [-90, 90]) near(await go(ledge, [6, 63, 0], { start: { x: 1.2, yaw }, before }), [6, 63, 0]);
+    // at a corner more than one could hold it, which only a look at its feet tells
+    const corner = new SimWorld((x, z) => x < 1 || z < 1 ? 63 : 62);
+    const over = ({ memory }) => memory.learn({ world: 'sim', dimension: 'overworld', types: [{ name: 'air' }], cells: [0, 1, 63, 1] });
+    near(await go(corner, [6, 63, 6], { start: { x: 1.2, z: 1.2 }, before: over }), [6, 63, 6]);
+});
+
 test('gives up with a reason when the player hangs in the air, as in creative flight', async () => {
     const hover = ({ player }) => {
         player.pos.y = 70;
