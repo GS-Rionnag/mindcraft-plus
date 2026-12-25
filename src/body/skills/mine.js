@@ -269,12 +269,13 @@ class Collecting {
         };
         const lying = async () => {
             const state = await ctx.nextState();
+            const middle = middleOf(at);
             await aim(ctx, { x: at[0] + 0.5, y: Math.min(at[1] + 0.2, state.y), z: at[2] + 0.5 });
             const { entities } = await ctx.body.view(12);
             ctx.check();
-            const items = entities.filter(e => e.type === 'item' && flatDistance(e, middleOf(at)) < 3.5 && e.y < at[1] + 1.5);
+            const items = entities.filter(e => e.type === 'item' && flatDistance(e, middle) < 3.5 && e.y < at[1] + 1.5);
             items.forEach(({ item }) => drops.add(item));
-            return items.sort((a, b) => flatDistance(a, state) - flatDistance(b, state));
+            return items.sort((a, b) => flatDistance(a, middle) - flatDistance(b, middle));
         };
         let done = await waitForGain(14); // a drop cannot be picked up for half a second
         let problem = null;
@@ -284,7 +285,10 @@ class Collecting {
             const [item] = await lying();
             const from = await ctx.nextState();
             if (item) {
-                problem = await travelTo(ctx, { name: item.item, entity: item, point: { x: item.x, y: item.y, z: item.z } }, near);
+                // on the edge of a hole one stands right over a drop and does not reach it: step into the middle of it
+                const below = from.y - item.y > 0.45;
+                const point = below ? { x: Math.floor(item.x) + 0.5, y: item.y, z: Math.floor(item.z) + 0.5 } : { x: item.x, y: item.y, z: item.z };
+                problem = await travelTo(ctx, { name: item.item, entity: item, point }, below ? 0.15 : near);
             } else {
                 // it fell into a hole, or there was none
                 if (flatDistance(middleOf(at), from) < 1.3) break;
