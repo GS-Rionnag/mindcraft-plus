@@ -206,6 +206,7 @@ export async function walkIt(terrain, one) {
     return { ...result(body, one), reason };
 }
 
+/** @returns also the tape: the keys and mouse steps it chose, to play in the game */
 export function planIt(terrain, one, { told = false, ...options } = {}) {
     const body = new LabBody(terrain, one.start);
     body.stop();
@@ -224,7 +225,8 @@ export function planIt(terrain, one, { told = false, ...options } = {}) {
         if (body.wet || Math.hypot(state.x - goal.x, state.z - goal.z) < 1 && Math.abs(state.y - goal.y) < 1.3) break;
     }
     slow.sort((a, b) => a - b);
-    return { ...result(body, one), ms: slow[slow.length >> 1], worst_ms: slow.at(-1) };
+    const tape = { keys: body.trace.map(tick => tick.keys), mouse: body.trace.map((tick, t) => Math.round((tick.yaw - (body.trace[t - 1]?.yaw ?? one.start.yaw)) / LIMITS.degrees_per_step)) };
+    return { ...result(body, one), tape, ms: slow[slow.length >> 1], worst_ms: slow.at(-1) };
 }
 
 export function groundCourses(held_out) {
@@ -247,7 +249,11 @@ async function runs({ course: { ground, tunnel: at, one, name }, style, settings
     const terrain = ground ? surveyed(ground) : tunnel({ seed: at }).terrain;
     const list = [];
     if (style === 'walker') list.push(await walkIt(terrain, one));
-    else for (let seed = 1; seed <= SEEDS; seed++) list.push(planIt(terrain, one, { seed, told: style === 'told', settings: { ...SIGHT, ...settings } }));
+    else for (let seed = 1; seed <= SEEDS; seed++) {
+        const run = planIt(terrain, one, { seed, told: style === 'told', settings: { ...SIGHT, ...settings } });
+        delete run.tape;
+        list.push(run);
+    }
     return { course: name, style, runs: list };
 }
 

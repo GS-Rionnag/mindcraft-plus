@@ -40,15 +40,21 @@ function boxes({ width, height, length, cells }) {
 }
 
 export class Client {
-    async open() {
+    /**
+     * @param {number} [seed] - of a world with natural ground. Without it the world is flat
+     * @param {Function} [with_link] - gets the link before the client connects
+     */
+    async open(seed, with_link) {
+        this.low = { x: 0, y: FLOOR_Y - FLOOR, z: 0 }; // where the course's own 0, 0, 0 is in the world
         this.link = new ClientLink({ port: RELAY_PORT, token });
         this.link.on('event', event => { if (event.event === 'state') this.on_state?.(event); });
+        with_link?.(this.link);
         await this.link.listen();
         await startGame();
-        await newWorld();
+        await newWorld(seed ?? undefined);
         await until('the mod', () => this.link.connected, 30);
         await focus();
-        for (const line of ['gamerule send_command_feedback false', 'gamerule advance_time false', 'time set noon', 'forceload add -32 -32 111 143']) await server(line);
+        for (const line of ['gamerule send_command_feedback false', 'gamerule advance_time false', 'time set noon', 'gamerule spawn_mobs false', 'kill @e[type=!player]', 'forceload add -32 -32 111 143']) await server(line);
         await sleep(1500);
         await this.link.ask('take', { driver: 'movement lab' });
     }
@@ -67,16 +73,16 @@ export class Client {
     }
 
     async toStart() {
-        const { x, z, yaw } = this.course.start;
+        const { start } = this.course, x = start.x + this.low.x, y = (start.y ?? FLOOR) + this.low.y, z = start.z + this.low.z, { yaw } = start;
         // the game ignores the first mouse move after the controls changed hands. The teleport puts the view right again
         await this.link.ask('play', { instead: true, steps: [step(0, 1), step(0, 1), step(0)] });
         await sleep(200);
         await this.link.ask('hold', { keys: [] });
         await server('effect give @a instant_health 1 5');
-        const near = async () => { const now = await status(); return Math.abs(now.x - x) + Math.abs(now.z - z) + Math.abs(now.y - FLOOR_Y) < 0.001; };
+        const near = async () => { const now = await status(); return Math.abs(now.x - x) + Math.abs(now.z - z) + Math.abs(now.y - y) < 0.001; };
         // more than once: after a long way the ground may not be there yet in the client, and the player falls through
         await until('the player to stand still at the start', async () => {
-            await server(`tp @a ${x.toFixed(4)} ${FLOOR_Y} ${z.toFixed(4)} ${yaw} 0`); // a whole number would mean the middle of the block
+            await server(`tp @a ${x.toFixed(4)} ${y.toFixed(4)} ${z.toFixed(4)} ${yaw} 0`); // a whole number would mean the middle of the block
             await sleep(400);
             if (!await near()) return false;
             await sleep(350);
@@ -88,7 +94,7 @@ export class Client {
     /** What was written down, in the course's own heights. */
     async stopRecord() {
         const { ticks } = await driver('record', { on: false });
-        return ticks.map(([x, y, z, yaw, on_ground, sprinting, health, hit_ceiling, keys]) => ({ x, y: y - FLOOR_Y + FLOOR, z, yaw, on_ground, sprinting, health, hit_ceiling, keys }));
+        return ticks.map(([x, y, z, yaw, on_ground, sprinting, health, hit_ceiling, keys]) => ({ x: x - this.low.x, y: y - this.low.y, z: z - this.low.z, yaw, on_ground, sprinting, health, hit_ceiling, keys }));
     }
 
     /** Plays a tape tick for tick. Gives the ticks from its first one on. */
@@ -117,7 +123,7 @@ export class Client {
         await new Promise((resolve, reject) => {
             let t = 0;
             this.on_state = state => {
-                const now = t < limit ? act({ ...state, y: state.y - FLOOR_Y + FLOOR }, t++) : null;
+                const now = t < limit ? act({ ...state, x: state.x - this.low.x, y: state.y - this.low.y, z: state.z - this.low.z }, t++) : null;
                 if (!now) this.on_state = null;
                 this.link.ask('play', { instead: true, steps: [now ? step(now.keys, now.mouse) : step(0)] }).then(() => { if (!now) resolve(); }, reject);
             };

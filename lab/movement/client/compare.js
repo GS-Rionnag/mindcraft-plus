@@ -51,7 +51,7 @@ export function anything(seed) {
 
 /** @param {Array<{yaw: number}>} [seen] - when given, the view is what it really was in each tick, and the mouse is not used */
 export function simulate(course, { keys, mouse }, seen) {
-    const player = new Player(course.blocks, { ...course.start, y: FLOOR });
+    const player = new Player(course.blocks, { y: FLOOR, ...course.start });
     return Array.from(keys, (bits, t) => {
         if (seen) player.yaw = seen[t].yaw;
         player.tick(bits, seen ? 0 : mouse[t] * LIMITS.degrees_per_step);

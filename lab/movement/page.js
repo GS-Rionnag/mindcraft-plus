@@ -2,7 +2,7 @@
 //
 // node lab/movement/page.js out.html
 
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -73,6 +73,46 @@ function walls(blocks) {
     return cells;
 }
 
+const EIGHT = ['zigzag_tight', 'zigzag_long', 'zigzag_wide', 'bends_1', 'bends_2', 'bends_3', 'bends_4', 'bends_5'];
+
+/** person.json as {course: {style: {'exact fast': {middle, count, ...}}}}. */
+function hands(rows) {
+    const found = {};
+    for (const { course, style, hands: how, tapping, runs } of rows) {
+        const times = runs.filter(run => run.arrived).map(run => round(run.ticks / 20));
+        ((found[course] ??= {})[style] ??= {})[`${how} ${tapping}`] = { ...spread(times), tried: runs.length };
+    }
+    found.eight = {};
+    for (const style of Object.keys(found[EIGHT[0]])) {
+        found.eight[style] = {};
+        for (const how of Object.keys(found[EIGHT[0]][style])) {
+            const all = EIGHT.map(name => found[name][style][how]);
+            found.eight[style][how] = { middle: round(all.reduce((sum, one) => sum + (one.middle ?? 0), 0)), count: all.reduce((sum, one) => sum + (one.count ?? 0), 0), tried: all.reduce((sum, one) => sum + one.tried, 0) };
+        }
+    }
+    return found;
+}
+
+/** Every race in the real client: by course, then by style and hands. plans1 is the planner before it learned to turn round. */
+function realRaces() {
+    const list = readdirSync(RESULTS).filter(file => /^race-.*json$/.test(file)).flatMap(file => JSON.parse(readFileSync(path.join(RESULTS, file), 'utf8')));
+    const found = {};
+    for (const run of list) ((found[run.course] ??= {})[`${run.style === 'plans' && !run.hands ? 'plans1' : run.style} ${run.hands ?? 'exact'} ${run.tapping ?? 'fast'}`] ??= []).push(run);
+    for (const styles of Object.values(found)) for (const [key, runs] of Object.entries(styles)) {
+        const good = runs.filter(run => run.arrived);
+        styles[key] = { ...spread(good.map(run => round(run.ticks / 20))), tried: runs.length, promised: middle(runs.filter(run => run.promised).map(run => round(run.promised / 20))), hits: middle(runs.map(run => run.hits)) };
+    }
+    return found;
+}
+
+function natural(rows) {
+    if (!rows) return null;
+    return [...new Set(rows.map(row => row.course))].map(course => {
+        const mine = rows.filter(row => row.course === course);
+        return { course, straight: Math.round(mine[0].runs[0].straight), styles: Object.fromEntries(mine.map(({ style, runs }) => [style, { ...spread(runs.filter(run => run.arrived).map(run => round(run.ticks / 20))), tried: runs.length, damage: Math.max(...runs.map(run => run.damage)), hits: middle(runs.map(run => run.hits)) }])) };
+    });
+}
+
 const middle = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
 const spread = (list) => list.length ? { middle: middle(list), low: Math.min(...list), high: Math.max(...list), count: list.length } : null;
 
@@ -85,7 +125,6 @@ function table(rows) {
 
 function main() {
     const [free, plain, advice, slow, held_out, compare, claims] = ['free', 'plain', 'advice', 'slow_fingers', 'held_out', 'compare', 'claims'].map(read);
-    const races = ['low', 'high', 'open', 'zigzag', 'gaps', 'low_narrow', 'bends_1', 'bends_2'].flatMap(name => read(`race-${name}`) ?? []);
     const needed = (told) => advice.filter(run => run.told === told).map(run => run.curve.find(([, ticks, arrived]) => arrived && ticks <= 95)?.[0] ?? null);
     const data = {
         courses: ['low', 'high', 'open', 'zigzag', 'gaps'].map(name => courseData(name, free, plain)),
@@ -97,14 +136,10 @@ function main() {
         })(),
         slow: round(middle(slow.map(run => run.best.ticks)) / 20),
         held_out: table(held_out),
-        corners: { held_out: table(read('corners_held_out')), others: table(read('corners_others')), replay: cornerData('bends_1') },
-        races: [...new Set(races.map(run => run.course))].map(course => ({
-            course, title: TITLES[course]?.[0] ?? { low_narrow: 'Narrow low corridor (never practised)', bends_1: 'Corners 1 (never practised)', bends_2: 'Corners 2 (never practised)' }[course],
-            styles: Object.fromEntries(['plain', 'learned', 'plans'].filter(style => races.some(run => run.course === course && run.style === style)).map(style => {
-                const runs = races.filter(run => run.course === course && run.style === style), good = runs.filter(run => run.arrived);
-                return [style, { ...spread(good.map(run => round(run.ticks / 20))), tried: runs.length, promised: middle(runs.map(run => round(run.promised / 20))), hits: middle(runs.map(run => run.hits)), hurt: runs.reduce((sum, run) => sum + run.hurt, 0) }];
-            })),
-        })),
+        corners: { held_out: table(read('corners_held_out')), others: table(read('corners_others')), replay: cornerData('bends_1'), behind: cornerData('open_behind') },
+        races: realRaces(),
+        hands: hands(read('person')),
+        natural: natural(read('natural_held_out')),
         compare: compare?.map(row => ({ course: row.course, tape: row.tape, ticks: row.ticks, worst: row.worst, own: row.own, turned: row.turned })) ?? [],
         claims: claims.filter(row => row.seed === 1),
     };

@@ -1,27 +1,57 @@
 // Copies pieces of natural ground out of a world the game made, for the lab to walk on without the game. Each piece holds
 // walks of about 60 blocks over dry land. Which walks is decided here, before anything has walked them.
 //
-// node C:/Users/giris/.orca/bots/mindcraft/skills/client-slot/client-slot.mjs -- node lab/movement/client/survey.js 7 6
-//     the seed of the world, and how many places
+// It also plays tapes on some of the places (three, or the third number), and compares the game with the simulator tick by tick:
+// one tape that does anything at all, and one of the planner that is told every block, on its way over the place.
+//
+// node C:/Users/giris/.orca/bots/mindcraft/skills/client-slot/client-slot.mjs -- node lab/movement/client/survey.js 7 6 3
+//     the seed of the world, how many places, and on how many of them it plays tapes
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { gzipSync } from 'node:zlib';
-import { killAll, sleep } from '../../../tests/client/lib/checks.js';
-import { driver, endGame, focus, newWorld, removeWorld, server, startGame, status } from '../../../tests/client/lib/game.js';
+import { sleep } from '../../../tests/client/lib/checks.js';
+import { driver, server, status } from '../../../tests/client/lib/game.js';
+import { planIt } from '../natural.js';
+import { touched } from '../physics.js';
+import { surveyed, walksOver } from '../terrain.js';
 import { RESULTS } from '../train.js';
+import { anything, simulate } from './compare.js';
+import { Client } from './real.js';
 
 const SIZE = 96, LOW = 50, HIGH = 130;
 
+/** The same tapes in both, on a place that was just copied. */
+async function prove(client, name, rows) {
+    const terrain = surveyed(name), [one] = walksOver(terrain, 900, 1);
+    if (!one) return console.log(`${name}: no walk without water, so no tapes`);
+    const course = { name, blocks: terrain.blocks, start: one.start }, tapes = [];
+    for (let seed = 31; !tapes.length && seed < 90; seed++) {
+        const tape = anything(seed);
+        touched.bad = false;
+        simulate(course, tape);
+        if (!touched.bad) tapes.push(['anything', tape]);
+    }
+    tapes.push(['planner', planIt(terrain, one, { told: true, seed: 5 }).tape]);
+    client.low = { x: terrain.low.x, y: terrain.low.y, z: terrain.low.z };
+    client.course = course;
+    for (const [what, tape] of tapes) {
+        const promised = simulate(course, tape), { played, same_keys } = await client.tape(tape);
+        const apart = (list) => list.map((tick, t) => Math.hypot(tick.x - played[t].x, tick.y - played[t].y, tick.z - played[t].z));
+        const own = apart(simulate(course, tape, played)), whole = apart(promised.slice(0, played.length));
+        const row = { place: name, what, ticks: played.length, same_keys, own: Math.max(...own), first: own.findIndex(far => far > 0.001), worst: Math.max(...whole), climbed: played.reduce((sum, tick, t) => sum + Math.max(0, t && tick.y - played[t - 1].y), 0), start: one.start, played, promised };
+        rows.push(row);
+        const at = played[Math.max(0, row.first)];
+        console.log(`${name} ${what.padEnd(8)} ${row.ticks} ticks, keys ${same_keys ? 'the same' : 'DIFFER'}, up ${row.climbed.toFixed(1)} blocks, apart ${row.own.toExponential(2)} with the view as it was, ${row.worst.toExponential(2)} without${row.first < 0 ? '' : `, from tick ${row.first} at ${at.x.toFixed(2)} ${at.y.toFixed(2)} ${at.z.toFixed(2)}`}`);
+    }
+}
+
 async function main() {
-    const [seed, places] = process.argv.slice(2).map(Number);
+    const [seed, places, tapes = 3] = process.argv.slice(2).map(Number), rows = [], client = new Client();
     mkdirSync(path.join(RESULTS, 'ground'), { recursive: true });
     try {
-        await startGame();
-        await newWorld(seed);
-        await focus();
-        await sleep(1500);
+        await client.open(seed);
         const spawn = await status();
         for (let i = 0, found = 0; found < places && i < places * 4; i++) {
             const angle = i * 2.4, out = 160 * Math.sqrt(i);
@@ -29,18 +59,21 @@ async function main() {
             await server(`forceload add ${x1} ${z1} ${x1 + SIZE - 1} ${z1 + SIZE - 1}`);
             await sleep(2500);
             const { types, runs } = await driver('blocks', { x1, y1: LOW, z1, x2: x1 + SIZE - 1, y2: HIGH, z2: z1 + SIZE - 1 });
-            await server(`forceload remove ${x1} ${z1} ${x1 + SIZE - 1} ${z1 + SIZE - 1}`);
             const water = runs.reduce((sum, id, j) => sum + (j % 2 === 0 && types[id].liquid ? runs[j + 1] : 0), 0);
             console.log(`place ${i} at ${x1} ${z1}: ${types.length} kinds of block, ${water} of water, ${runs.length / 2} runs`);
-            if (water > 1500) continue;
+            const leave = () => server(`forceload remove ${x1} ${z1} ${x1 + SIZE - 1} ${z1 + SIZE - 1}`);
+            if (water > 1500) {
+                await leave();
+                continue;
+            }
             found++;
             writeFileSync(path.join(RESULTS, 'ground', `${seed}-${found}.json.gz`), gzipSync(JSON.stringify({ seed, x: x1, y: LOW, z: z1, width: SIZE, height: HIGH - LOW + 1, length: SIZE, types, runs })));
+            if (found <= tapes) await prove(client, `${seed}-${found}`, rows);
+            await leave();
         }
     } finally {
-        endGame();
-        killAll();
-        await sleep(500);
-        removeWorld();
+        await client.close();
+        if (rows.length) writeFileSync(path.join(RESULTS, `compare_ground_${seed}.json`), JSON.stringify(rows));
     }
 }
 
