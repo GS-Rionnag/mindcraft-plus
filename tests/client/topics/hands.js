@@ -60,6 +60,10 @@ const SCENES = {
     'low tree': [oak(4, 6, 4), () => collected('wood', 4, 'oak_log')],
     'trees that touch': [[...oak(4, 6, 4), ...oak(8, 7, 5), ...oak(5, 10, 4)], () => collected('wood', 10, 'oak_log')],
     stone: [['fill -1 -60 4 1 -59 4 stone', 'give @a stick 1', 'give @a wooden_pickaxe 1'], () => collected('stone', 4, 'cobblestone')],
+    // nobody can stand where the drop lies then: it is picked up from in front of the hole
+    'ore in a wall': [['fill -6 -60 4 6 -55 4 stone', 'setblock 1 -59 4 iron_ore', 'give @a stone_pickaxe 1'], () => collected('iron_ore', 1, 'raw_iron')],
+    'ore in a tunnel': [['fill -3 -60 -3 3 -57 9 stone', 'fill 0 -60 -3 0 -59 8 air', 'setblock 1 -59 4 iron_ore', 'give @a stone_pickaxe 1'],
+        () => collected('iron_ore', 1, 'raw_iron')],
     sand: [['fill 0 -60 4 0 -58 4 sand'], () => collected('sand', 3, 'sand')],
     'stone without a pickaxe': [['fill -1 -60 4 1 -59 4 stone'], async () => {
         const { done, text } = await task('collectBlocks', { type: 'stone', num: 1 });
