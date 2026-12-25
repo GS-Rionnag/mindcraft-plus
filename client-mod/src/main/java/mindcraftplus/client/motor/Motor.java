@@ -512,7 +512,7 @@ public final class Motor {
         double yaw = part.yaw(creature, eye, ahead, player.getYRot());
         double aside = from + AimCurve.wrap(yaw - ahead); // as if it stood still
         // a blow throws it back and up, and it comes again. The view follows that only when the next blow is due
-        boolean due = player.getAttackStrengthScale(0) >= SOON_CHARGED && sinceClick >= RED && (!jumps || beside || jump.falls() && above < LANDS);
+        boolean due = player.getAttackStrengthScale(0) >= SOON_CHARGED && sinceClick >= RED && (!jumps || jump.falls() && above < LANDS);
         boolean waits = !near || !due;
         // up and down by where it is now: one that is knocked back and charges again would have the head nod
         double[] body = Heights.of(creature, eye, aside, 0.3, 0.85);
