@@ -23,6 +23,7 @@ export function orca(args) {
             let answer = null;
             try { answer = JSON.parse(out); } catch { /* not even that */ }
             if (answer?.ok) resolve(answer.result);
+            else if (error?.killed) reject(new Error('Orca did not answer in time. It may have arrived all the same'));
             else reject(new Error(answer?.error?.message ?? (error?.code === 'ENOENT' ? 'Orca is not installed here' : error?.message ?? 'Orca gave no answer')));
         });
     });
@@ -52,6 +53,7 @@ export class Mailbox {
         this.file = file;
         let remembered = null;
         try { remembered = JSON.parse(readFileSync(file, 'utf8')).handle; } catch { /* none yet */ }
+        this.remembered = remembered;
         this.handle = own_terminal ?? remembered;
     }
 
@@ -74,10 +76,16 @@ export class Mailbox {
         return messageId;
     }
 
-    /** The mail that came: [{id, thread, text, at}]. It stays as it is, read or not. */
-    async mail() {
-        if (!this.handle) return [];
-        const { messages } = await orca(['orchestration', 'inbox', '--terminal', this.handle, '--limit', '100', '--full']);
-        return messages.filter(({ to_handle }) => to_handle === this.handle).map(({ id, thread_id, body, created_at }) => ({ id, thread: thread_id, text: body, at: created_at }));
+    /** The mail that came: [{id, thread, text, at}]. It stays as it is, read or not. others are terminals letters were sent from before. */
+    async mail(others = []) {
+        const all = [];
+        // answers go to the terminal a letter was sent from, and the page may be started from another one the next day
+        for (const terminal of new Set([this.handle, this.remembered, ...others].filter(handle => handle))) {
+            try {
+                const { messages } = await orca(['orchestration', 'inbox', '--terminal', terminal, '--limit', '100', '--full']);
+                all.push(...messages.filter(({ to_handle }) => to_handle === terminal).map(({ id, thread_id, body, created_at }) => ({ id, thread: thread_id, text: body, at: created_at })));
+            } catch { /* that terminal is gone */ }
+        }
+        return all;
     }
 }

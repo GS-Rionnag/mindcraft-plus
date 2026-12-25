@@ -35,9 +35,12 @@ export class Windows {
         });
     }
 
-    /** A JPEG of the game that belongs to the run with this process, or null when there is no window to see. */
-    picture(pid, width) {
-        if (process.platform !== 'win32') return Promise.resolve(null);
+    /**
+     * A JPEG of the game that belongs to the run with this process, or null when there is no window to see.
+     * @param {number} since - when the run wrote itself down. A younger process only has the same number.
+     */
+    picture(pid, width, since) {
+        if (process.platform !== 'win32' || !since) return Promise.resolve(null);
         if (!this.child) this._start();
         return new Promise(resolve => {
             const id = String(this.next++);
@@ -49,7 +52,7 @@ export class Windows {
             // one that hangs takes the others with it, so it is started again
             const timer = setTimeout(() => this.child?.kill(), ANSWER_MS);
             this.asked.set(id, settle);
-            this.child.stdin.write(`${id} ${pid} ${width}\n`);
+            this.child.stdin.write(`${id} ${pid} ${width} ${Math.round(since)}\n`);
         });
     }
 

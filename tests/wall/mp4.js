@@ -85,7 +85,7 @@ export function frames(path) {
                 for (let n = 0; n < count && i < at.length; n++) at[i++] += later;
             }
             at.sort((a, b) => a - b);
-            const start = begin(data, inside('edts', 'elst')) ?? 0;
+            const start = begin(data, inside('edts', 'elst'), scale) ?? 0;
             const size = inside('tkhd');
             const times = at.map(value => (value - start) / scale).filter(value => value > -1e-6);
             return { width: data.readUInt32BE(size.to - 8) >>> 16, height: data.readUInt32BE(size.to - 4) >>> 16, times,
@@ -93,22 +93,26 @@ export function frames(path) {
         }
         return null;
     } catch (error) {
-        if (error instanceof RangeError) return null; // cut off, or no MP4 at all
+        if (error instanceof RangeError || error instanceof TypeError) return null; // cut off, without a part it needs, or no MP4 at all
         throw error;
     } finally {
         closeSync(file);
     }
 }
 
-/** Where in the track the film begins, by its edit list. */
-function begin(data, box) {
+/** Where in the track the film begins, by its edit list. An empty piece before it shows nothing, so all frames come later by its length. */
+function begin(data, box, scale) {
     if (!box) return null;
     const long = data[box.from] === 1;
     const count = data.readUInt32BE(box.from + 4);
+    const film = find(data, ['mvhd'], 0, data.length);
+    const film_scale = film ? data.readUInt32BE(film.from + (data[film.from] === 1 ? 20 : 12)) : scale;
+    let empty = 0;
     for (let i = 0; i < count; i++) {
         const at = box.from + 8 + i * (long ? 20 : 12);
         const time = long ? Number(data.readBigInt64BE(at + 8)) : data.readInt32BE(at + 4);
-        if (time >= 0) return time; // -1 is an empty piece
+        if (time >= 0) return time - empty * scale / film_scale;
+        empty += long ? Number(data.readBigUInt64BE(at)) : data.readUInt32BE(at); // -1 is an empty piece
     }
     return null;
 }

@@ -15,7 +15,8 @@ system's dark or light theme. It is for testing only: nothing of it is in the mo
 **What looks wrong.** "This looks wrong" keeps the moment on the screen, and "Send" mails it, with what was written, to the Home chat
 of the bot mindcraft+, which passes it on. The answer shows under "What you said". Each moment is a folder in
 `%LOCALAPPDATA%\mindcraft-plus-tests\feedback`, with the picture, up to five from the seconds before, and what was known of the test.
-They stay until someone deletes them. Orca takes mail only from one of its own terminals, so the page uses the terminal it was started
+They stay until someone deletes them. Words that are begun and not sent stay in the browser, by test, film and note, until they are sent
+or deleted by hand. Orca takes mail only from one of its own terminals, so the page uses the terminal it was started
 in, or makes one named "Test wall (mail)". Close that one only if you no longer wait for an answer.
 
 ## The big run
@@ -41,7 +42,8 @@ The list is `~/.orca/bots/mindcraft/memory/training/wishes.json` (`TEST_WALL_WIS
 - Above a film and a big test stands what is not in that version yet, what is still being worked on, and, folded in, what is in it. A tile says
   "Older version" when the test lacks something with the state `in main`.
 - "Not in this version" and "in it" come from `git merge-base --is-ancestor` with the wish's `commit`. A wish without one is "still being worked on",
-  because the test may be the very branch that tries it. Give it its commit as soon as a branch has it.
+  because the test may be the very branch that tries it. Give it its commit as soon as a branch has it. `commit` can be a list, when
+  branches have the same thing as different commits: any one of them counts.
 - The version of a test is the commit its folder was at when it started, from the log git keeps of each folder. Changes that were not committed are
   not seen. A run on another computer has a folder of its own for its commit. When versions are compared, `part({ commit })` says which one plays.
 - A wish concerns a test when a word of its `about` is in the test's sentences or topics, whatever its ending ("dig" and "digging"). `all` concerns every test.
@@ -56,7 +58,8 @@ do, and keep as many notes as you like; "Send" mails the new ones together to th
 - A small file beside a film, `film.json` for `film.mp4`, says what the page cannot know: `{"commit": "7caa8e10", "about": "walk", "older": true, "newer": "calm.mp4"}`,
   all of it optional. Without `commit` the page says "Version not known". `about` is needed when the film's name does not say what it shows. An `older` one at the end of the list, and says so above the picture with a link to the newer one.
 - Notes are in `%LOCALAPPDATA%\mindcraft-plus-tests\film-notes` (`TEST_WALL_NOTES`), by what is in the film, so that a copy or a new
-  name keeps them. A note has frames counted from 0 and seconds, lines from 0 to 1 across the picture, and the pictures drawn on.
+  name keeps them. The first note also puts a copy of the film there (up to 300 MB), since films are often made again under the same name:
+  the old one then stays in the list among the older versions, and the letter names the copy. A note has frames counted from 0 and seconds, lines from 0 to 1 across the picture, and the pictures drawn on.
 - A key frame every second or two (`-g 20` in ffmpeg for a film with a frame a tick) keeps going backwards quick in a long film.
 
 ## The public page
@@ -140,8 +143,8 @@ agent works on.
 - `server.js` asks only for what a page has on the screen: a tile once a second, the open test up to 12 times. With no page open it
   does nothing. Pictures to go back to are in memory only, 30 MB a test and 240 MB in all, and gone when it ends.
 - **Pictures** come from the window of the game, if it has one: `window.ps1` has Windows draw it into a picture (`PrintWindow`), read only,
-  without focus and also when it is covered. It takes the window that belongs to the processes of the run, so every branch shows, and no
-  other window ever. A game without a window gives them by the op `view` of the test mod, or, where that is missing, as screenshots.
+  without focus and also when it is covered. It takes a window only if its game was started by the build of the mod, is connected to a process
+  of the run, and that run's process is not a younger one with the same number. So every branch shows, and the owner's own game never does. A game without a window gives them by the op `view` of the test mod, or, where that is missing, as screenshots.
 - **Branches without `lib/wall.js`** have a picture on this PC, and none on the other. Part, checks and reason are read from their
   output, if they ran through a queue that writes it down. Otherwise the page knows who runs, the command and for how long.
 - **The other machine**, `ssh nzxt`: the page copies `source.mjs` to `~/mindcraft-tests/wall` and talks to it through the input and

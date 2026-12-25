@@ -32,7 +32,7 @@ export class Here {
     /** From the window, if there is one, which costs the game nothing and works for every branch. Else from the test. */
     async picture(id, options) {
         const run = this.source.current.get(id);
-        const body = run && await this.windows.picture(run.pid, options.width);
+        const body = run && await this.windows.picture(run.pid, options.width, run.queued ?? run.started);
         return body ? { type: 'image/jpeg', n: null, at: Date.now(), body } : this.source.picture(id, options);
     }
 }
