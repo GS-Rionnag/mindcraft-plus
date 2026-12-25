@@ -1,7 +1,8 @@
 // The part of remote.mjs that runs on the other machine (Linux). remote.mjs brings it there and starts it through ssh.
 //
 //   node there.mjs run     the first line of the input says what to run; each later line says that remote.mjs still lives
-//   node there.mjs take    the first line names a run. Its results go to the output as a tar, and the run is deleted
+//   node there.mjs take    the first line names a run. Its results go to the output as a tar
+//   node there.mjs forget  the first line names a run whose results have arrived. It is deleted
 //
 // Everything stays in one folder, ~/mindcraft-tests. Nothing here listens on a port. Exit codes of its own: 75 no room, 124 took too
 // long, 130 remote.mjs is gone.
@@ -93,8 +94,13 @@ function places() {
         const file = path.join(PLACES, name);
         try {
             const place = JSON.parse(readFileSync(file, 'utf8'));
-            if (alive(place.pid)) all.push(place);
-            else rmSync(file, { force: true });
+            if (alive(place.pid)) {
+                all.push(place);
+                continue;
+            }
+            // killed without a word. What it started may still run
+            killRun(place.id);
+            rmSync(file, { force: true });
         } catch { /* being written, or gone */ }
     }
     return all.sort((a, b) => a.since - b.since);
@@ -107,15 +113,18 @@ const goesFirst = (a, b) => (!!b.first - !!a.first || !!a.last - !!b.last || beg
 
 // Goes up with every change of who goes before whom. Copies of this script by other rules run at the same time, and two that each
 // let the other go first would wait for ever, with everybody behind them: so a run waits only behind those by its own rules
-const RULES = 4;
-const PASS_AFTER_MS = 5000, PASS_UNTIL_MS = 10 * 60000;
+const RULES = 5;
+const PASS_AFTER_MS = 5000, TURN_MS = 10 * 60000;
 
-/** Whether this one waits behind the other. A larger one that does not fit yet lets smaller ones go, but not for ever. */
+/**
+ * Whether this one waits behind the other. A larger one that does not fit yet lets smaller ones go for ten minutes, and then holds them
+ * back for ten, so that room can become free. Then they go again: it may be waiting for what somebody else has, and would hold them for ever.
+ */
 function waitsBehind(me, other) {
     if (other.cores || other.rules !== RULES || !!other.game !== !!me.game || !goesFirst(other, me)) return false;
     const waited = Date.now() - other.since;
     const larger = other.memory > me.memory || !!me.game && other.wants > me.wants;
-    return !larger || waited < PASS_AFTER_MS || waited > PASS_UNTIL_MS;
+    return !larger || waited < PASS_AFTER_MS || Math.floor(waited / TURN_MS) % 2 === 1;
 }
 
 // ---- how the games run ----
@@ -129,8 +138,22 @@ const MOST_STARTING = 3; // a start takes three cores for half a minute
 // games whose code is too old to write down how they run
 const MOST_STALLED = 10; // percent, in the last ten seconds
 
+const GROUPS = `/sys/fs/cgroup/user.slice/user-${process.getuid()}.slice/user@${process.getuid()}.service/mindcrafttests.slice`;
+const unitOf = (id) => `mindcrafttests-run-${id}`;
+/** The folder the system keeps for the group of a run, or null. */
+const groupOf = (id) => ['games', 'other'].map(kind => `${GROUPS}/mindcrafttests-${kind}.slice/${unitOf(id)}.scope`).find(folder => existsSync(folder)) ?? null;
+
+/** What a run takes, in GB, without what the system only keeps for it because there is room. */
+function memoryOf(id) {
+    try {
+        return Number(readFileSync(path.join(groupOf(id), 'memory.stat'), 'utf8').match(/^anon (\d+)/m)[1]) / 2 ** 30;
+    } catch {
+        return 0; // it has just ended
+    }
+}
+
 function stalled() {
-    const slice = `/sys/fs/cgroup/user.slice/user-${process.getuid()}.slice/user@${process.getuid()}.service/mindcrafttests.slice/mindcrafttests-games.slice`;
+    const slice = `${GROUPS}/mindcrafttests-games.slice`;
     const all = [];
     for (const name of existsSync(slice) ? readdirSync(slice).filter(name => name.endsWith('.scope')) : []) {
         try {
@@ -169,20 +192,21 @@ function gamesLag(others) {
 }
 
 // Each ssh connection is a group of its own to the processor, and nice counts only within a group. So the runs are put into two groups of
-// ours: games, and the rest, which gets only what the games leave. Together they have half the weight of what the owner starts by hand.
+// ours: games, and the rest with a tenth of their weight. With only what the games leave, a build stood still for minutes. Together they have half the weight of what the owner starts by hand.
 // It is all gone after a restart of the machine, and nothing is installed for it
-const SLICES = { 'mindcrafttests.slice': '50', 'mindcrafttests-games.slice': '1000', 'mindcrafttests-other.slice': 'idle' };
+const SLICES = { 'mindcrafttests.slice': '50', 'mindcrafttests-games.slice': '1000', 'mindcrafttests-other.slice': '100' };
 
 /** What goes before a command so that it runs in its group. Nothing where that does not work. */
-function group(game) {
+function group(game, id) {
     const env = { ...process.env, XDG_RUNTIME_DIR: `/run/user/${process.getuid()}` };
-    const scope = ['systemd-run', '--user', '--scope', '--quiet', '--collect', `--slice=mindcrafttests-${game ? 'games' : 'other'}.slice`];
+    const slice = `mindcrafttests-${game ? 'games' : 'other'}.slice`;
+    const scope = ['systemd-run', '--user', '--scope', '--quiet', '--collect', `--slice=${slice}`];
     if (spawnSync(scope[0], [...scope.slice(1), 'true'], { env }).status !== 0) {
         note('there are no groups for the processor here, so games and simulations get the same share');
         return [];
     }
     for (const [name, weight] of Object.entries(SLICES)) spawnSync('systemctl', ['--user', 'set-property', '--runtime', name, `CPUWeight=${weight}`], { env });
-    return ['env', `XDG_RUNTIME_DIR=${env.XDG_RUNTIME_DIR}`, ...scope, 'env', '-u', 'XDG_RUNTIME_DIR'];
+    return ['env', `XDG_RUNTIME_DIR=${env.XDG_RUNTIME_DIR}`, ...scope, `--unit=${unitOf(id)}`, 'env', '-u', 'XDG_RUNTIME_DIR'];
 }
 
 /** Waits until there is room, and returns the cores this run may use. */
@@ -191,6 +215,8 @@ async function takePlace(spec) {
     const file = path.join(PLACES, `${spec.id}.json`);
     const save = () => { writeFileSync(`${file}.new`, JSON.stringify(me)); renameSync(`${file}.new`, file); };
     process.on('exit', () => rmSync(file, { force: true }));
+    const most = Number(readFileSync('/proc/meminfo', 'utf8').match(/MemTotal:\s+(\d+)/)[1]) / 2 ** 20 - LEAVE_MEMORY_GB;
+    if (me.memory > most) throw new Error(`it asks for ${me.memory} GB of memory, and this machine never has more than ${most.toFixed(0)} for tests`);
     await locked(save);
     const all = cores();
     let said = '';
@@ -264,10 +290,14 @@ async function modules(dir) {
         rmSync(path.join(home, 'node_modules'), { recursive: true, force: true });
         mkdirSync(path.join(home, 'patches'), { recursive: true });
         for (const file of files) writeFileSync(path.join(home, file), readFileSync(path.join(dir, file)));
-        const npm = spawnSync('nice', ['-n', '10', 'npm', 'install', '--no-audit', '--no-fund'], { cwd: home, encoding: 'utf8', env: surroundings(home) });
-        if (npm.status) {
+        // not all at once: remote.mjs has to be heard meanwhile
+        const npm = spawn('nice', ['-n', '10', 'npm', 'install', '--no-audit', '--no-fund'], { cwd: home, stdio: ['ignore', 'pipe', 'pipe'], env: surroundings(home) });
+        let said = '';
+        for (const stream of [npm.stdout, npm.stderr]) stream.on('data', data => { said += data; });
+        const failed = await new Promise(resolve => { npm.on('close', resolve); });
+        if (failed) {
             rmSync(claim, { force: true });
-            throw new Error(`npm install failed:\n${(npm.stdout + npm.stderr).slice(-3000)}`);
+            throw new Error(`npm install failed:\n${said.slice(-3000)}`);
         }
         writeFileSync(done, '');
     }
@@ -279,23 +309,40 @@ async function modules(dir) {
 function surroundings(temp, more = {}) {
     const keep = Object.fromEntries(['PATH', 'LANG', 'USER', 'LOGNAME', 'SHELL', 'TERM'].filter(name => process.env[name]).map(name => [name, process.env[name]]));
     mkdirSync(at('home'), { recursive: true });
-    return { ...keep, HOME: at('home'), TMPDIR: temp, npm_config_cache: at('npm'), GRADLE_USER_HOME: at('gradle'), MINDCRAFT_TESTS_HOME: HOME,
-        MINDCRAFT_TESTS_DIR: at('state', 'runs'), CLIENT_SLOT_DIR: at('state', 'slots'), ...more };
+    // Java looks at neither HOME nor TMPDIR
+    const { JAVA_TOOL_OPTIONS = '', ...others } = more;
+    const java = `-Djava.io.tmpdir=${temp} -Duser.home=${at('home')} -XX:-UsePerfData ${JAVA_TOOL_OPTIONS}`.trim();
+    // Gradle likes to go on working in a process that another run has left, and it would end together with that run
+    const gradle = `-Dorg.gradle.daemon=false -Dorg.gradle.daemon.registry.base=${path.join(temp, 'gradle')}`;
+    return { ...keep, JAVA_TOOL_OPTIONS: java, GRADLE_OPTS: gradle, HOME: at('home'), TMPDIR: temp, npm_config_cache: at('npm'), GRADLE_USER_HOME: at('gradle'), MINDCRAFT_TESTS_HOME: HOME,
+        MINDCRAFT_TESTS_DIR: at('state', 'runs'), CLIENT_SLOT_DIR: at('state', 'slots'), ...others };
 }
 
 // ---- cleaning up ----
 
 const runDir = (id) => at('runs', id);
 
+/** What was sent: refs/runs/<id>, and with .1, .2 ... after it the other commits the command names. */
+const refs = () => git(['for-each-ref', '--format=%(refname)', 'refs/runs/'], { cwd: REPO }).split('\n').filter(ref => ref);
+const runOf = (ref) => path.basename(ref).split('.')[0];
+
 function forget(id) {
     try { git(['worktree', 'remove', '--force', path.join(runDir(id), 'code')], { cwd: REPO }); } catch { /* not that far, or gone */ }
-    try { git(['update-ref', '-d', `refs/runs/${id}`], { cwd: REPO }); } catch { /* gone */ }
+    for (const ref of refs()) if (runOf(ref) === id) try { git(['update-ref', '-d', ref], { cwd: REPO }); } catch { /* gone */ }
     rmSync(runDir(id), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 
 function cleanUp() {
     const now = Date.now();
     const running = new Set(places().map(place => place.id));
+    // groups whose run is gone, whoever took its place away
+    for (const kind of ['games', 'other']) {
+        const folder = `${GROUPS}/mindcrafttests-${kind}.slice`;
+        for (const name of existsSync(folder) ? readdirSync(folder) : []) {
+            const id = name.match(/^mindcrafttests-run-(.+)\.scope$/)?.[1];
+            if (id && !running.has(id)) killRun(id);
+        }
+    }
     for (const id of existsSync(PACE) ? readdirSync(PACE) : []) if (!running.has(id)) rmSync(path.join(PACE, id), { recursive: true, force: true });
     for (const id of readdirSync(at('runs'))) {
         try { if (!running.has(id) && now - statSync(runDir(id)).mtimeMs > KEEP_RUN_MS) forget(id); } catch { /* somebody else did */ }
@@ -310,8 +357,8 @@ function cleanUp() {
         } catch { /* being installed */ }
     }
     // what was sent for a run that never began
-    for (const ref of git(['for-each-ref', '--format=%(refname)', 'refs/runs/'], { cwd: REPO }).split('\n').filter(ref => ref)) {
-        const id = path.basename(ref);
+    for (const ref of refs()) {
+        const id = runOf(ref);
         if (!running.has(id) && !existsSync(runDir(id)) && now - Number(id.split('-')[0]) > KEEP_RUN_MS) git(['update-ref', '-d', ref], { cwd: REPO });
     }
     for (const name of readdirSync(at('bin'))) {
@@ -322,10 +369,18 @@ function cleanUp() {
 /** Ends whatever a run started, also what has left its process group. */
 function killRun(id, group) {
     if (group) try { process.kill(-group, 'SIGKILL'); } catch { /* gone */ }
+    // the system knows all that belongs to it, wherever it runs
+    const folder = groupOf(id);
+    if (folder) {
+        try {
+            writeFileSync(path.join(folder, 'cgroup.kill'), '1');
+            return;
+        } catch { /* it has ended, or this system cannot */ }
+    }
+    if (existsSync(GROUPS)) return; // so nothing of it is left
     for (const pid of readdirSync('/proc').filter(name => /^\d+$/.test(name))) {
         try {
-            // of other programs only the folder they run in is looked at, to pass them by
-            if (Number(pid) === process.pid || !readlinkSync(`/proc/${pid}/cwd`).startsWith(HOME)) continue;
+            if (Number(pid) === process.pid) continue;
             if (readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`MINDCRAFT_TESTS_RUN=${id}`)) process.kill(Number(pid), 'SIGKILL');
         } catch { /* gone, or another user's */ }
     }
@@ -377,8 +432,10 @@ async function run(spec, lines) {
         if (!child) return;
         if (Date.now() - began > spec.minutes * 60000) end(`it took longer than ${spec.minutes} minutes (--minutes)`, 124);
         if (memoryFree() < STOP_MEMORY_GB) {
-            const youngest = places().filter(place => place.cores).sort((a, b) => b.started - a.started)[0];
-            if (youngest?.id === spec.id) end(`only ${memoryFree().toFixed(1)} GB of memory were left on this machine, so the youngest run ends`, 75);
+            // the one that took most beyond what it asked for, or else the youngest
+            const running = places().filter(place => place.cores).map(place => ({ ...place, over: memoryOf(place.id) - place.memory }));
+            const first = running.sort((a, b) => Math.max(0, b.over) - Math.max(0, a.over) || b.started - a.started)[0];
+            if (first?.id === spec.id) end(`only ${memoryFree().toFixed(1)} GB of memory were left on this machine, and this run ${first.over > 0 ? `took ${first.over.toFixed(1)} GB more than it asked for` : 'is the youngest'}, so it ends`, 75);
         }
     }, 2000);
 
@@ -398,7 +455,7 @@ async function run(spec, lines) {
     note(`running on ${cpus.length} threads of ${os.hostname()}`);
     const pace = path.join(PACE, spec.id);
     if (spec.games) mkdirSync(pace, { recursive: true });
-    const before = [...group(!!spec.games), 'nice', '-n', '10', 'taskset', '-c', cpus.join(',')];
+    const before = [...group(!!spec.games, spec.id), 'nice', '-n', '10', 'taskset', '-c', cpus.join(',')];
     child = spawn(before[0], [...before.slice(1), ...spec.command], { cwd: path.join(dir, spec.folder), detached: true, stdio: ['ignore', 'inherit', 'inherit'],
         env: surroundings(temp, { ...spec.env, ...(spec.games ? { CLIENT_TEST_SLOT: String(slot), MINDCRAFT_TESTS_PACE: pace, JAVA_TOOL_OPTIONS: `-XX:ActiveProcessorCount=${GAME_THREADS}` } : {}), MINDCRAFT_TESTS_RUN: spec.id }) });
     const code = await new Promise(resolve => {
@@ -428,9 +485,9 @@ async function take(id) {
     if (fits.length) {
         writeFileSync(list, fits.join('\0'));
         const tar = spawn('tar', ['-czf', '-', '--null', '--verbatim-files-from', '-T', list], { cwd: dir, stdio: ['ignore', 'inherit', 'inherit'] });
-        await new Promise(resolve => { tar.on('close', resolve); });
+        const code = await new Promise(resolve => { tar.on('close', resolve); });
+        if (code) process.exit(70);
     }
-    await locked(() => forget(id));
 }
 
 // ---- what was asked ----
@@ -446,6 +503,7 @@ async function main() {
     const asked = JSON.parse(first);
     if (process.argv[2] === 'prepare') repository();
     else if (process.argv[2] === 'take') await take(asked.id);
+    else if (process.argv[2] === 'forget') await locked(() => forget(asked.id));
     else await run(asked, lines);
     process.exit(0);
 }

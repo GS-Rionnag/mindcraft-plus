@@ -28,7 +28,7 @@
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
@@ -36,7 +36,8 @@ import { fileURLToPath } from 'node:url';
 
 const SSH = ['-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=6', '-o', 'ConnectTimeout=20'];
 const HOME = 'mindcraft-tests'; // in the home folder there
-const SECRETS = /(^|\/)(keys\.json|\.env(\..*)?|.*\.pem|id_[a-z0-9]+|credentials.*|client\.json)$/i;
+const SECRETS = /(^|\/)(keys\.json.*|\.env(\..*)?|.*\.pem|id_[a-z0-9]+|credentials.*|client\.json)$/i;
+const LOOKS_LIKE_ONE = /(^|\/)keys\.example\.json$/i;
 const MAX_WITH_MB = 100;
 
 const usage = (problem) => {
@@ -65,11 +66,11 @@ if (![options.cores, options.memory, options.minutes].every(n => n > 0)) usage('
 
 const git = (args, more = {}) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 2 ** 28, ...more }).trim();
 
-/** The commit to run, and the folder in the repository to run in. */
-function code() {
-    const start = options.from && existsSync(options.from) ? path.resolve(options.from) : process.cwd();
+/** The commit to run, and the folder in the repository to run in. from is a folder or a commit. */
+function code(from) {
+    const start = from && existsSync(from) ? path.resolve(from) : process.cwd();
     const root = git(['rev-parse', '--show-toplevel'], { cwd: start });
-    if (options.from && !existsSync(options.from)) return { root, folder: '', commit: git(['rev-parse', '--verify', `${options.from}^{commit}`], { cwd: root }) };
+    if (from && !existsSync(from)) return { root, folder: '', commit: git(['rev-parse', '--verify', `${from}^{commit}`], { cwd: root }) };
     // what the workspace holds now, written down by an index of our own
     const temp = mkdtempSync(path.join(os.tmpdir(), 'mindcraft-remote-'));
     try {
@@ -78,7 +79,7 @@ function code() {
         if (existsSync(own)) copyFileSync(own, index); // which saves reading every file again
         const env = { ...process.env, GIT_INDEX_FILE: index };
         git(['add', '--all'], { cwd: root, env });
-        const secret = git(['diff', '--cached', '--name-only', 'HEAD'], { cwd: root, env }).split('\n').filter(name => SECRETS.test(name));
+        const secret = git(['diff', '--cached', '--name-only', '-z', 'HEAD'], { cwd: root, env }).split('\0').filter(name => SECRETS.test(name) && !LOOKS_LIKE_ONE.test(name));
         if (secret.length) usage(`These may hold secrets and git does not ignore them, so nothing was sent: ${secret.join(', ')}`);
         const who = { GIT_AUTHOR_NAME: 'remote test', GIT_AUTHOR_EMAIL: 'test@localhost', GIT_COMMITTER_NAME: 'remote test', GIT_COMMITTER_EMAIL: 'test@localhost' };
         const commit = git(['commit-tree', git(['write-tree'], { cwd: root, env }), '-p', 'HEAD', '-m', 'workspace'], { cwd: root, env: { ...env, ...who } });
@@ -86,6 +87,34 @@ function code() {
     } finally {
         rmSync(temp, { recursive: true, force: true });
     }
+}
+
+/**
+ * Names in the command that mean other code: --candidates old=main,idea=../folder and --against <commit>. A branch there is as old as the
+ * copy of the repository, HEAD is what was sent just now, and a folder of this PC does not exist. So they become commits, which go along.
+ */
+function otherCode(words) {
+    const commits = [];
+    const resolved = (where) => {
+        const { commit } = code(where);
+        commits.push(commit);
+        return commit;
+    };
+    const named = (list) => list.split(',').map(entry => {
+        const at = entry.indexOf('=');
+        const [name, where] = at < 0 ? [entry, entry] : [entry.slice(0, at), entry.slice(at + 1)];
+        if (where === 'base') return entry; // the code that is sent
+        return `${at < 0 ? path.basename(name).replace(/[^\w.-]/g, '_') : name}=${resolved(where)}`;
+    }).join(',');
+    const changed = words.map((word, i) => {
+        const given = word.match(/^(--candidates|--against)=(.*)$/);
+        const option = given?.[1] ?? words[i - 1];
+        const value = given?.[2] ?? word;
+        if (option !== '--candidates' && option !== '--against') return word;
+        const now = option === '--candidates' ? named(value) : resolved(value);
+        return given ? `${option}=${now}` : now;
+    });
+    return { command: changed, commits: [...new Set(commits)] };
 }
 
 /** Files git ignores, by name, for the run. */
@@ -102,6 +131,10 @@ function extra(root) {
         files[name] = readFileSync(file).toString('base64');
     };
     for (const name of options.with) add(path.resolve(name));
+    // a course run looks into the folder of its results: it adds to them, or refuses when there are some
+    const name = command.join(' ').match(/courses[\\/]run\.js.*--name[ =]([\w.-]+)/)?.[1];
+    const results = name && path.join(root, 'tests/client/courses/results', path.basename(name));
+    if (results && existsSync(path.join(results, 'results.json'))) add(path.join(results, 'results.json'));
     return files;
 }
 
@@ -139,29 +172,76 @@ async function prepare() {
     if (made.status) throw new Error(`the repository could not be copied there: ${made.stderr}`);
 }
 
-function takeBack(id, root) {
+/** Brings the results and unpacks them into a folder of their own. */
+async function fetchTo(folder, id) {
     // the tar of Windows, since the one of Git takes C: for the name of a computer
     const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot, 'System32', 'tar.exe') : 'tar';
-    return new Promise(resolve => {
-        const from = spawn('ssh', [...SSH, options.host, `node ${script} take`], { stdio: ['pipe', 'pipe', 'inherit'] });
-        from.stdin.on('error', () => {});
-        from.stdin.end(JSON.stringify({ id }) + '\n');
-        let to = null, all = 0;
-        from.stdout.on('data', data => { // nothing comes when there is nothing to bring
-            if (!to) {
-                to = spawn(tar, ['-xzf', '-'], { cwd: root, stdio: ['pipe', 'ignore', 'inherit'] });
-                to.stdin.on('error', () => {});
-                to.on('close', () => resolve(all));
-            }
-            all += data.length;
-            to.stdin.write(data);
-        });
-        from.stdout.on('end', () => to ? to.stdin.end() : resolve(0));
+    const from = spawn('ssh', [...SSH, options.host, `node ${script} take`], { stdio: ['pipe', 'pipe', 'inherit'] });
+    from.stdin.on('error', () => {});
+    from.stdin.end(JSON.stringify({ id }) + '\n');
+    const fetched = new Promise(resolve => { from.on('close', resolve); });
+    let to = null, unpacked = Promise.resolve(0);
+    from.stdout.on('data', data => { // nothing comes when there is nothing to bring
+        if (!to) {
+            to = spawn(tar, ['-xzf', '-'], { cwd: folder, stdio: ['pipe', 'ignore', 'inherit'] });
+            to.stdin.on('error', () => {});
+            unpacked = new Promise(resolve => { to.on('close', resolve); });
+        }
+        to.stdin.write(data);
     });
+    from.stdout.on('end', () => to?.stdin.end());
+    return !await fetched && !await unpacked;
 }
 
-const { root, folder, commit } = code();
-const files = extra(root);
+/** Puts the results into the workspace. A file that is there already stays, unless it is the one that was sent. Returns whether all came. */
+async function takeBack(id, root, sent) {
+    const temp = mkdtempSync(path.join(os.tmpdir(), 'mindcraft-remote-'));
+    try {
+        if (!await fetchTo(temp, id)) {
+            console.error(`remote: the results did not all arrive. They stay on ${options.host} for six hours, in ${HOME}/runs/${id}/code`);
+            return false;
+        }
+        const beside = [];
+        let bytes = 0;
+        for (const entry of readdirSync(temp, { recursive: true, withFileTypes: true })) {
+            if (!entry.isFile()) continue;
+            const file = path.join(entry.parentPath, entry.name);
+            const name = path.relative(temp, file).replaceAll('\\', '/');
+            let to = path.join(root, name);
+            if (existsSync(to)) {
+                const here = statSync(to).isFile() ? readFileSync(to) : null;
+                if (here && here.equals(readFileSync(file))) continue;
+                if (!here || here.toString('base64') !== sent[name]) {
+                    to = `${to}.from-${id}`;
+                    beside.push(name);
+                }
+            }
+            mkdirSync(path.dirname(to), { recursive: true });
+            copyFileSync(file, to);
+            bytes += statSync(to).size;
+        }
+        if (bytes) console.error(`remote: brought back ${(bytes / 2 ** 20).toFixed(1)} MB`);
+        if (beside.length) console.error(`remote: these were here already and stay. What came is beside them, with .from-${id} after the name: ${beside.slice(0, 10).join(', ')}`);
+        return true;
+    } catch (error) {
+        console.error(`remote: the results could not be written: ${error.message}. They stay on ${options.host} for six hours, in ${HOME}/runs/${id}/code`);
+        return false;
+    } finally {
+        rmSync(temp, { recursive: true, force: true });
+    }
+}
+
+let sent; // what goes there: root, folder, commit, files, others
+try {
+    const { commits, command: named } = otherCode(command);
+    command = named;
+    sent = { ...code(options.from), others: commits };
+    sent.files = extra(sent.root);
+} catch (error) {
+    console.error(`remote: ${String(error.stderr || error.message).trim()}`);
+    process.exit(70);
+}
+const { root, folder, commit, files, others } = sent;
 const env = {};
 for (const entry of [...options.env, 'TEST_RUN_BY', 'TEST_RUN_FOR', 'TEST_RUN_WHY', 'TEST_RUN_ID']) {
     const [name, ...value] = entry.split('=');
@@ -181,9 +261,11 @@ function run() {
     return new Promise(resolve => {
         const child = spawn('ssh', [...SSH, options.host, `node ${script} run`], { stdio: ['pipe', 'pipe', 'pipe'] });
         let heard = false;
+        let ended = false; // by itself, which a code of 255 does not tell
         let complaint = '';
         for (const [from, to] of [[child.stdout, process.stdout], [child.stderr, process.stderr]]) {
             from.on('data', data => {
+                if (/there: exit code 255 /.test(String(data))) ended = true;
                 if (!heard && from === child.stderr && /^(ssh|kex_|Connection|client_loop|banner)/i.test(String(data))) complaint += data;
                 else {
                     heard = true;
@@ -197,7 +279,7 @@ function run() {
         stop = () => child.stdin.end(); // it ends the run there, and then ends itself
         child.on('close', code => {
             clearInterval(alive);
-            resolve({ code, complaint, refused: code === 255 && !heard });
+            resolve({ code, complaint, lost: code === 255 && !ended, refused: code === 255 && !heard });
         });
     });
 }
@@ -205,15 +287,16 @@ function run() {
 async function main() {
     await prepare();
     const pushed = await patiently(() => {
-        const { status, stderr } = spawnSync('git', ['push', '--quiet', '--no-verify', `${options.host}:${HOME}/repo.git`, `${commit}:refs/runs/${id}`],
+        const { status, stderr } = spawnSync('git', ['push', '--quiet', '--no-verify', `${options.host}:${HOME}/repo.git`, `${commit}:refs/runs/${id}`, ...others.map((other, i) => `${other}:refs/runs/${id}.${i + 1}`)],
             { cwd: root, encoding: 'utf8', env: { ...process.env, GIT_SSH_COMMAND: `ssh ${SSH.join(' ')}` } });
         return { status, stderr, refused: status !== 0 };
     });
     if (pushed.status) throw new Error(`the code could not be sent: ${pushed.stderr}`);
-    const { code, complaint } = await patiently(run);
-    if (code === 255) console.error(`remote: the connection was lost. What still ran there ends by itself. ${complaint}`);
-    const bytes = options.back && code !== 255 ? await takeBack(id, root) : 0;
-    if (bytes) console.error(`remote: brought back ${(bytes / 2 ** 20).toFixed(1)} MB`);
+    const { code, complaint, lost } = await patiently(run);
+    if (lost) console.error(`remote: the connection was lost. What still ran there ends by itself. ${complaint}`);
+    const known = !lost && (!options.back || await takeBack(id, root, files));
+    // only now: until here they were nowhere else
+    if (known) spawnSync('ssh', [...SSH, options.host, `node ${script} forget`], { input: JSON.stringify({ id }) + '\n', stdio: ['pipe', 'ignore', 'ignore'] });
     process.exitCode = code ?? 1;
 }
 
