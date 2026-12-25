@@ -18,6 +18,8 @@ const FALLS = /^(sand|red_sand|suspicious_sand|gravel|suspicious_gravel|dragon_e
 const SOFT = /_leaves$|^(short_grass|tall_grass|fern|large_fern|dead_bush|bush|short_dry_grass|tall_dry_grass|leaf_litter|vine|snow|glow_lichen|hanging_roots|cobweb)$/;
 
 const key = (at) => at.join();
+/** How long an item falls. From overhead it takes longer than one that lies there needs to be picked up. */
+const fallMs = (height) => Math.sqrt(50 * Math.max(0, height)) * 50; // it gets faster by 0.04 blocks a tick in every tick
 
 class CannotDig extends Error {}
 
@@ -351,7 +353,9 @@ class Collecting {
         let problem = null;
         const guessed = new Set();
         // a drop cannot be picked up for half a second, and those that are near come by themselves
-        const wait = 600 - (Date.now() - this.open.at(-1).when);
+        const { y } = await ctx.nextState();
+        const ready = Math.max(...this.open.map(({ at, when }) => when + Math.max(600, fallMs(at[1] - y) + 300)));
+        const wait = ready - Date.now();
         if (wait > 0) await this.more(wanted - 1, Math.ceil(wait / 50));
         for (let i = 0; i < 2 * this.open.length + 2 && await this.count() < wanted; i++) {
             const state = await ctx.nextState();
