@@ -25,8 +25,8 @@ This needs any Java 17 or newer. The first time it downloads Gradle, Minecraft a
 2. Edit the instance, Mods, Download mods: **Fabric API**.
 3. Same page, Add file: the jar from step 1.
 
-After a change to the mod, build again and replace the jar. If you have version 0.2.0 or older, replace it: mindcraft no longer talks
-to it, and says so in its window.
+After a change to the mod, build again and replace the jar. An older jar has to be replaced too, also one
+named 0.3.0 from before the bot looked around in one movement: mindcraft does not talk to it, and says so in its window.
 
 ## 3. Start mindcraft
 
