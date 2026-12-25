@@ -1,0 +1,340 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Planning, planPath } from '../../src/body/path/plan.js';
+import { courses } from '../challenges/courses/pathfinder/index.js';
+import { checkMoves } from './helpers/path_check.js';
+import { largeWorld, wallAcross } from './helpers/path_large.js';
+import { DrawnWorld, draw } from './helpers/path_world.js';
+import { explore } from './helpers/path_explore.js';
+
+/** Plans, checks every move, and gives the plan with the types of its moves in a row. */
+function plan({ world, from, goal }, options) {
+    const result = planPath(world, from, goal, options);
+    checkMoves(world, from, result.moves);
+    return { ...result, types: result.moves.map(move => move.type).join(' '), end: result.moves.at(-1)?.to };
+}
+
+const cell = ({ x, y, z }) => [Math.floor(x), Math.floor(y), Math.floor(z)];
+
+function found(drawn, types) {
+    const result = plan(drawn);
+    assert.equal(result.status, 'found', result.reason);
+    assert.deepEqual(result.end, cell(drawn.goal));
+    if (types) assert.equal(result.types, types);
+    return result;
+}
+
+function none(drawn) {
+    const result = plan(drawn);
+    assert.equal(result.status, 'none');
+    assert.deepEqual(result.moves, []);
+    assert.match(result.reason, /nearest you can get/);
+}
+
+// ---- walking, steps and drops ----
+
+test('walks over open ground, also at an angle, but not past the corner of a wall', () => {
+    found(draw(['#####|#####|#####|#####', 'S    |     |     |   G ']), 'walk walk walk');
+    const round = found(draw(['####|####|####', 'S#  | #  |  G ', ' #  | #  |    ']));
+    assert.deepEqual(round.moves.map(m => m.to), [[0, 1, 1], [0, 1, 2], [1, 1, 2], [2, 1, 2]]);
+});
+
+test('steps up one block, not two, and drops three, not four', () => {
+    found(draw(['###', 'S##', '  G']), 'step walk');
+    none(draw(['###', 'S##', ' ##', '  G']));
+    found(draw([' ##', '# G', '#  ', '#  ', 'S  ']), 'drop walk');
+    none(draw([' ##', '# G', '#  ', '#  ', '#  ', 'S  ']));
+});
+
+test('needs room over the head to step up', () => {
+    none(draw(['###', 'S##', '  G', '#  ']));
+    found(draw(['###', 'S##', '  G', '   ', '###']), 'step walk');
+});
+
+test('slabs, stairs, carpets, paths and chests', () => {
+    const legend = { s: 'stone_slab', u: 'oak_stairs[facing=east,half=bottom]', c: 'white_carpet', p: 'dirt_path', h: 'chest' };
+    const slab = found(draw(['####', 'Ss##', '   G'], legend), 'walk walk walk');
+    assert.deepEqual(slab.moves[0].to, [1, 1, 0], 'on a slab the feet are in its own block');
+    found(draw(['####', 'Su##', '   G'], legend), 'walk walk walk');
+    found(draw(['####', 'S#u#', '   G'], legend));
+    found(draw(['#p##', 'S  G'], legend), 'walk walk walk');
+    found(draw(['####', 'Sc G'], legend), 'walk walk walk');
+    found(draw(['####', 'Sh G'], legend), 'step drop walk');
+});
+
+test('fences and walls are too high to step on, and can be walked along the top', () => {
+    const legend = { f: 'oak_fence', w: 'cobblestone_wall' };
+    none(draw(['#####', 'S f G'], legend));
+    none(draw(['#####', 'S w G'], legend));
+    const along = found(draw(['      ', '#ffww#', 'S    G'], legend), 'walk walk walk walk walk');
+    assert.deepEqual(along.moves[0].to, [1, 2, 0], 'the block over the fence');
+});
+
+// ---- jumps ----
+
+test('jumps gaps as far as is safe', () => {
+    const gap = (width, before = 1) => draw([
+        `${'~'.repeat(width + before + 2)}`,
+        `${'#'.repeat(before)}${' '.repeat(width)}##`,
+        `S${' '.repeat(before + width)}G`,
+    ], { '~': 'lava' });
+    found(gap(1), 'jump walk');
+    found(gap(2), 'jump walk');
+    none(gap(3), 'without a run');
+    assert.match(found(gap(3, 3)).types, /walk jump walk$/);
+    none(gap(4, 3));
+    none(gap(5, 3));
+});
+
+test('jumps up one, and down no deeper than a fall that does no harm', () => {
+    const lava = '~~~~~';
+    found(draw([lava, '#    ', 'S ## ', '   G '], { '~': 'lava' }), 'jump walk');
+    found(draw([lava, '  ## ', '#  G ', 'S    '], { '~': 'lava' }), 'jump walk');
+    none(draw([lava, '  ## ', '   G ', '#    ', 'S    '], { '~': 'lava' }));
+});
+
+test('does not jump under a low ceiling, or when a level way round is not long', () => {
+    none(draw(['~~~~', '# ##', 'S  G', '    ', '### '], { '~': 'lava' }));
+    const round = found(draw(['~~~~~|~~~~~|~~~~~|~~~~~', '## ##|## ##|#####|#####', 'S   G|     |     |     '], { '~': 'lava' }));
+    assert.doesNotMatch(round.types, /jump/);
+});
+
+// ---- danger ----
+
+test('goes round what hurts, and never through', () => {
+    for (const block of ['lava', 'magma_block', 'powder_snow']) none(draw(['##x##', 'S   G', '     ', '#####'], { x: block }));
+    for (const block of ['cactus', 'fire', 'sweet_berry_bush', 'cobweb', 'campfire']) {
+        none(draw(['#####', 'S x G', '     ', '#####'], { x: block }));
+        const round = found(draw(['#####|#####|#####|#####', 'S x G|     |     |     '], { x: block }));
+        assert.ok(round.moves.every(({ to }) => to[0] !== 2 || to[2] > 1), 'and keeps a block away from it');
+    }
+});
+
+// ---- water ----
+
+test('swims across and out on the bank, dives under, and falls into water', () => {
+    const legend = { w: 'water' };
+    found(draw(['#####', '#www#', 'S   G'], legend), 'swim swim swim swim');
+    found(draw(['#######', '#wwwww#', '#wwwww#', 'S ### G', '  ###  ', '  ###  '], legend));
+    found(draw(['####', '#ww#', '#ww#', '#ww#', '#  G', '#   ', '#   ', 'S   '], legend));
+});
+
+test('does not dive further than a breath lasts', () => {
+    const tunnel = (length) => draw([
+        '#'.repeat(length + 4), `#w${'w'.repeat(length)}w#`, `#w${'w'.repeat(length)}w#`, `#w${'#'.repeat(length)}w#`, `S ${'#'.repeat(length)} G`, `  ${'#'.repeat(length)}  `, `  ${'#'.repeat(length)}  `,
+    ], { w: 'water' });
+    found(tunnel(12));
+    none(tunnel(30));
+    assert.equal(plan(tunnel(12), { breath: 5 }).status, 'none', 'with little air left');
+});
+
+// ---- ladders, vines, doors ----
+
+test('climbs ladders and vines, up and down', () => {
+    const up = (block) => draw(['#####', 'Sl## ', ' l## ', ' l## ', ' l## ', '   G '], { l: block });
+    for (const block of ['ladder[facing=west]', 'vine']) {
+        const drawn = up(block);
+        found(drawn, 'climb climb climb climb climb walk');
+        const down = found({ world: drawn.world, from: drawn.goal, goal: { ...drawn.from, radius: 0.4 } });
+        assert.match(down.types, /^walk climb climb climb climb climb$|^walk climb climb climb climb climb walk$/);
+    }
+});
+
+test('climbs out through an open trapdoor over a ladder, not a shut one', () => {
+    const hatch = (state) => draw(['####', 'Sl##', ' l##', ' t##', '   G'], { l: 'ladder[facing=west]', t: `oak_trapdoor[facing=west,half=bottom,open=${state}]` });
+    found(hatch(true));
+    none(hatch(false));
+});
+
+test('opens wooden doors and gates, and goes straight through', () => {
+    const wall = (door, over) => draw(['#####|#####|#####', '  #  |S d G|  #  ', '  #  |  o  |  #  ', '  #  |  #  |  #  '], { d: door, o: over });
+    for (const tell of [true, false]) {
+        const drawn = wall('oak_door[half=lower,facing=east]', 'oak_door[half=upper,facing=east]');
+        drawn.world.tell_state = tell;
+        const through = found(drawn, 'walk door walk walk');
+        assert.deepEqual(through.moves[1].to, [2, 1, 1]);
+    }
+    found(wall('oak_door[half=lower,facing=east,open=true]', 'oak_door[half=upper,facing=east,open=true]'), 'walk walk walk walk');
+    found(wall('oak_fence_gate[facing=east]', 'air'), 'walk door walk walk');
+    none(wall('iron_door[half=lower,facing=east]', 'iron_door[half=upper,facing=east]'));
+});
+
+// ---- courses, mazes, dead ends ----
+
+for (const name of ['parkour', 'thin', 'swim_long', 'water_maze', 'weird_blocks', 'hazard_blocks', 'ruins', 'farm_house', 'crop_terraces']) {
+    test(`finds a way through the shape of the course ${name}`, () => {
+        const course = courses.find(c => c.name === name);
+        for (const tell of [true, false]) {
+            const world = new DrawnWorld(course.size);
+            course.build(world);
+            world.enclose();
+            world.tell_state = tell;
+            const [x, y, z] = course.start, [gx, gy, gz] = course.goal.reach;
+            const result = plan({ world, from: { x: x + 0.5, y, z: z + 0.5 }, goal: { x: gx + 0.5, y: gy, z: gz + 0.5, radius: course.goal.radius ?? 2 } });
+            assert.equal(result.status, 'found', result.reason);
+        }
+    });
+}
+
+const MAZE = [
+    '###############', '#S#     #     #', '# # ### # ### #', '#   # #   #   #', '##### ##### ###', '#   #     #   #', '# # ##### ### #', '# #         # #', '# ########### #', '#            G#', '###############',
+].join('|');
+
+test('finds the way through a maze with dead ends', () => {
+    const drawn = draw([MAZE.replace(/[SG ]/g, '#'), MAZE, MAZE.replace(/[SG]/g, ' ')]);
+    found(drawn);
+});
+
+test('says none when the known world is closed, and what is nearest', () => {
+    const result = plan(draw(['#####|#####|#####', '#####|S # G|#####', '#####|  #  |#####', '#####|#####|#####']));
+    assert.equal(result.status, 'none');
+    assert.match(result.reason, /\(1, 1, 1\), 3\.0 blocks/);
+});
+
+// ---- the unknown ----
+
+test('stops at the edge of the known world and says where to look', () => {
+    const result = plan(draw(['###??', 'S  ?G', '   ??']));
+    assert.equal(result.status, 'partial');
+    assert.deepEqual(result.end, [2, 1, 0]);
+    assert.deepEqual(result.look, { x: 3.5, y: 1.5, z: 0.5 });
+});
+
+test('unknown is not air: not in the way, not underfoot, not overhead', () => {
+    for (const [name, layers] of Object.entries({
+        floor: ['##?##', 'S   G', '     '], feet: ['#####', 'S ? G', '     '], head: ['#####', 'S   G', '  ?  '], deep: ['     ', '     ', '#   #', 'S   G'],
+    })) {
+        const drawn = draw(layers);
+        if (name === 'deep') drawn.world.hide(1, 0, 0, 3, 1, 0);
+        const result = plan(drawn);
+        assert.notEqual(result.status, 'found', name);
+        for (const { to: [x, y, z] } of result.moves) assert.ok(drawn.world.at(x, y, z) && drawn.world.at(x, y + 1, z) && drawn.world.at(x, y - 1, z), name);
+    }
+});
+
+test('takes a known way that is not much longer before looking for another', () => {
+    const drawn = draw(['#####|#####|#####|#####', 'S ? G|  ?  |  #  |     ', '  ?  |  ?  |  #  |     ']);
+    found(drawn);
+});
+
+test('looks behind a shut door by going into it', () => {
+    const drawn = draw(['####?|####?|####?', '  # ?|S d G|  # ?', '  # ?|  o ?|  # ?', '  # ?|  # ?|  # ?'], { d: 'oak_door[half=lower,facing=east]', o: 'oak_door[half=upper,facing=east]' });
+    drawn.world.hide(3, 0, 0, 4, 3, 2);
+    const result = plan(drawn);
+    assert.equal(result.status, 'partial');
+    assert.equal(result.types, 'walk door');
+});
+
+test('stays with the place it was exploring when another is as good, and gives up places that teach nothing', () => {
+    // two ends alike, north and south
+    const fork = draw(['?#?|?#?|?#?|?#?|?#?', '? ?|? ?|?S?|? ?|? ?', '? ?|? ?|? ?|? ?|? ?']);
+    const goal = { x: 30.5, y: 1, z: 2.5, radius: 1 };
+    const first = plan({ ...fork, goal });
+    assert.equal(first.status, 'partial');
+    const ignore = [];
+    let last;
+    for (let i = 0; i < 60; i++) {
+        last = plan({ ...fork, goal }, { ignore, previous: last?.look });
+        if (last.status === 'none') break;
+        assert.ok(!ignore.some(p => p.x === last.look.x && p.y === last.look.y && p.z === last.look.z), 'not the same place twice');
+        ignore.push(last.look);
+    }
+    assert.equal(last.status, 'none', 'exploring ends');
+});
+
+test('explores a maze it has not seen, knowing only what came into view', () => {
+    const drawn = draw([MAZE.replace(/[SG ]/g, '#'), MAZE, MAZE.replace(/[SG]/g, ' '), MAZE.replace(/[SG ]/g, '#')]);
+    const { status, plans, steps } = explore(drawn);
+    assert.equal(status, 'found');
+    assert.ok(plans < 60 && steps < 120, `${plans} plans, ${steps} moves`);
+});
+
+test('explores without swinging between two ways alike', () => {
+    // a wall across, open at both ends, equally far
+    const width = 25;
+    const rows = Array.from({ length: 15 }, (_, z) => z === 6 ? `  ${'#'.repeat(width - 4)}  ` : z === 2 ? `${' '.repeat(12)}S${' '.repeat(12)}` : z === 12 ? `${' '.repeat(12)}G${' '.repeat(12)}` : ' '.repeat(width));
+    const drawn = draw([rows.map(() => '#'.repeat(width)).join('|'), rows.join('|'), rows.join('|').replace(/[SG]/g, ' '), rows.join('|').replace(/[SG]/g, ' ')]);
+    drawn.world.enclose();
+    const { status, turns, steps } = explore(drawn);
+    assert.equal(status, 'found');
+    assert.ok(turns <= 1 && steps < 50, `turned back ${turns} times in ${steps} moves`);
+});
+
+test('gets on over hills it sees piece by piece', () => {
+    const world = new DrawnWorld([24, 24, 60]);
+    const ground = (x, z) => Math.round(9 + 4 * Math.sin((x + z) / 7));
+    for (let x = 0; x < 24; x++) for (let z = 0; z < 60; z++) world.fill(x, 0, z, x, ground(x, z), z, 'stone');
+    world.enclose();
+    const spot = (x, z) => ({ x: x + 0.5, y: ground(x, z) + 1, z: z + 0.5 });
+    const { status, plans, steps } = explore({ world, from: spot(12, 3), goal: { ...spot(12, 56), radius: 0.6 } });
+    assert.equal(status, 'found');
+    assert.ok(steps < 85 && plans < 60, `${steps} moves for 53 blocks, ${plans} plans`);
+});
+
+test('does not go to look down a pit it cannot leave while there is another way on', () => {
+    // a pit three deep right across, that may be jumped or may go on at its bottom: the far side was not seen
+    const pit = draw(['#####????', '###  ????', '###  ????', '###  ????', 'S    ????', '     ????', '     ????', '     ????']);
+    const looked = plan({ ...pit, goal: { x: 8.5, y: 4, z: 0.5, radius: 0.4 } });
+    assert.equal(looked.status, 'partial');
+    assert.ok(looked.moves.every(({ to }) => to[1] === 4), JSON.stringify(looked));
+    // by sight, from the start, with a way round it or a jump over it
+    for (const side of ['###  ####', '#########']) {
+        const drawn = draw(['#########|#########', `###  ####|${side}`, `###  ####|${side}`, `###  ####|${side}`, 'S       G|         ', '         |         ', '         |         ', '         |         ']);
+        const { status, steps } = explore(drawn);
+        assert.equal(status, 'found');
+        assert.ok(steps < 16, `${steps} moves`);
+    }
+});
+
+test('a drop that cannot be undone is no trouble on a way that is known', () => {
+    found(draw([' ####', '#    ', '#    ', '#    ', 'S    ', '     '].map((l, y) => y === 1 ? '#   G' : l)));
+});
+
+test('exploring ends when there is no way', () => {
+    const drawn = draw(['#######|#######|#######', '#######|#S  #G#|#######', '#######|#   # #|#######', '#######|#######|#######']);
+    assert.equal(explore(drawn).status, 'none');
+});
+
+// ---- where it starts ----
+
+test('starts from the edge of a block, a slab, a fence, and blocks out of its own view', () => {
+    const { world, goal } = draw(['###', '#  ', 'S #', '  G']);
+    const edge = planPath(world, { x: 1.2, y: 2, z: 0.5 }, goal);
+    assert.deepEqual(edge.moves[0], { type: 'walk', to: [0, 2, 0] });
+    const slab = draw(['####', 's  G'], { s: 'stone_slab' });
+    assert.equal(plan({ ...slab, from: { x: 0.5, y: 1.5, z: 0.5 } }).status, 'found');
+    const unseen = draw(['?###', '?  G', '?   ']);
+    assert.equal(planPath(unseen.world, { x: 0.5, y: 1, z: 0.5 }, unseen.goal).status, 'found');
+    assert.equal(planPath(unseen.world, { x: 2.5, y: 4, z: 0.5 }, unseen.goal).status, 'none', 'in the air');
+});
+
+test('gets out of a cobweb or fire it is in', () => {
+    const { world, goal } = draw(['####', 'x  G'], { x: 'cobweb' });
+    assert.equal(planPath(world, { x: 0.5, y: 1, z: 0.5 }, goal).status, 'found');
+});
+
+// ---- the work of one call ----
+
+test('one call looks at a bounded number of blocks, and Planning finishes a long way over several', () => {
+    const { world, from, goal } = wallAcross();
+    planPath(world, from, goal);
+    assert.ok(world.asked < 30000, `${world.asked} blocks`);
+    const planning = new Planning(world, from, goal);
+    let calls = 0, result = null;
+    while (!result) {
+        result = planning.advance({ max_nodes: 1000 });
+        calls++;
+    }
+    assert.equal(result.status, 'found');
+    assert.ok(calls > 2);
+    const last = result.moves.at(-1).to;
+    assert.ok(Math.hypot(last[0] + 0.5 - goal.x, last[2] + 0.5 - goal.z) <= 1);
+});
+
+test('crosses a large hilly world', () => {
+    const { world, ground } = largeWorld(1);
+    const spot = (x, z) => ({ x: x + 0.5, y: ground(x, z) + 1, z: z + 0.5 });
+    const result = new Planning(world, spot(2, 2), { ...spot(97, 97), radius: 1 }).advance();
+    assert.equal(result.status, 'found');
+    checkMoves(world, spot(2, 2), result.moves);
+});

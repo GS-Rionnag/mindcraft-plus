@@ -51,10 +51,9 @@ const SCENES = {
         const { done, text } = await task('collectBlocks', { type: 'stone', num: 1 });
         return !done && text.includes('better tool') ? null : flat(text);
     }],
-    'lava behind it': [['setblock 1 -60 5 glass', 'setblock -1 -60 5 glass', 'setblock 0 -60 6 glass', 'setblock 0 -60 5 lava',
-        'setblock 1 -60 4 glass', 'setblock -1 -60 4 glass', 'setblock 0 -60 4 birch_log'], async () => {
+    'lava beside it': [['setblock 1 -60 3 glass', 'setblock 2 -60 4 glass', 'setblock 1 -60 5 glass', 'setblock 0 -60 4 birch_log', 'setblock 1 -60 4 lava'], async () => {
         const { done, text } = await task('collectBlocks', { type: 'birch_log', num: 1 });
-        return !done && text.includes('lava') ? null : flat(text);
+        return !done && text.includes('lava is right') ? null : flat(text);
     }],
     eat: [['give @a stone 1', 'give @a bread 3', 'difficulty easy', 'effect give @a hunger 3 255 true'], async () => {
         await sleep(3300);

@@ -1,0 +1,210 @@
+package mindcraftplus.client.reader;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import java.util.Arrays;
+import java.util.IdentityHashMap;
+import java.util.Map;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * Looks along with the player and tells Node what comes into view, so that it can remember. Each tick it goes on over the
+ * blocks around, nearest first, and over rays further out, for a set time and no longer. A block is sent when it is
+ * seen and was not sent before, is another than was sent, or was sent long ago. What is not seen is never sent, also not
+ * that a block sent before has changed: that shows when it is seen again.
+ */
+public final class Seen {
+    private static final long NANOS_PER_TICK = 2_000_000;
+    private static final int NEAR = 9; // blocks around that are gone over again and again
+    private static final int FAR = 28;
+    private static final int UP = 10;
+    private static final int DOWN = 14;
+    private static final double RAY = 64;
+    private static final int RAYS_PER_TICK = 60;
+    private static final int MOST_PER_TICK = 2500;
+    private static final int FRESH = 160; // ticks until a block that is still in view is sent again
+    private static final int ENTITIES_EVERY = 4;
+
+    // what was sent, by a hash of the position. Two that fall on one place only make it send more
+    private static final int SIZE = 1 << 18;
+    private final long[] sentAt = new long[SIZE];
+    private final int[] sentType = new int[SIZE];
+    private final int[] sentTick = new int[SIZE];
+
+    private static final int[] offsets = offsets();
+    private static final int near = nearCount();
+
+    private final Map<BlockState, Integer> ids = new IdentityHashMap<>();
+    private ClientLevel level;
+    private String world;
+    private String base;
+    private String dimension;
+    private int visits;
+    private int tick;
+    private int nextNear;
+    private int nextFar;
+    private long nextRay;
+
+    // what goes into the next message
+    private final Map<Integer, Integer> listed = new java.util.HashMap<>();
+    private JsonArray types = new JsonArray();
+    private JsonArray cells = new JsonArray();
+    private int count;
+
+    public Seen() {
+        forget();
+    }
+
+    /** Sends everything anew, for a Node that has just connected. */
+    public void forget() {
+        Arrays.fill(sentType, -1);
+        clearMessage();
+    }
+
+    /**
+     * Which world this is. A server can move the player to another of its worlds without a word, and the only sign is that
+     * the game makes the level anew. That then counts as a new world, also when it was the same one after all.
+     */
+    public String world(Minecraft minecraft) {
+        if (minecraft.level == level) return world;
+        String now = minecraft.getSingleplayerServer() != null
+            ? "single:" + minecraft.getSingleplayerServer().getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).normalize().getFileName()
+            : "server:" + (minecraft.getCurrentServer() == null ? "" : minecraft.getCurrentServer().ip);
+        String place = Sight.name(minecraft.level.dimension().identifier());
+        if (now.startsWith("server:") && now.equals(base) && place.equals(dimension)) visits++;
+        level = minecraft.level;
+        base = now;
+        dimension = place;
+        world = visits > 0 && now.startsWith("server:") ? now + "#" + visits : now;
+        forget();
+        return world;
+    }
+
+    private static int[] offsets() {
+        java.util.List<int[]> list = new java.util.ArrayList<>();
+        for (int x = -FAR; x <= FAR; x++) {
+            for (int z = -FAR; z <= FAR; z++) {
+                for (int y = -DOWN; y <= UP; y++) if (x * x + z * z <= FAR * FAR) list.add(new int[] {x, y, z});
+            }
+        }
+        list.sort(java.util.Comparator.comparingInt(at -> at[0] * at[0] + at[1] * at[1] + at[2] * at[2]));
+        int[] all = new int[list.size() * 3];
+        for (int i = 0; i < list.size(); i++) System.arraycopy(list.get(i), 0, all, i * 3, 3);
+        return all;
+    }
+
+    private static int nearCount() {
+        int n = 0;
+        while (n < offsets.length && offsets[n] * offsets[n] + offsets[n + 1] * offsets[n + 1] + offsets[n + 2] * offsets[n + 2] <= NEAR * NEAR) n += 3;
+        return n;
+    }
+
+    /** Looks for a moment. @return the message for Node, or null when there is nothing new. */
+    public JsonObject tick(Minecraft minecraft) {
+        world(minecraft);
+        tick++;
+        long start = System.nanoTime();
+        Sight sight = Sight.now();
+        BlockPos eye = BlockPos.containing(sight.eye);
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        nextNear = look(sight, eye, pos, 0, near, nextNear, start + NANOS_PER_TICK / 2);
+        rays(sight, start + NANOS_PER_TICK * 3 / 4);
+        nextFar = look(sight, eye, pos, near, offsets.length, nextFar, start + NANOS_PER_TICK);
+        JsonArray entities = tick % ENTITIES_EVERY == 0 ? sight.entities() : null;
+        return message(entities);
+    }
+
+    /** Goes on over a part of the blocks around, once round at most. */
+    private int look(Sight sight, BlockPos eye, BlockPos.MutableBlockPos pos, int from, int to, int next, long until) {
+        int i = Math.max(from, next);
+        for (int n = from; n < to; n += 3) {
+            if (count >= MOST_PER_TICK || (n & 15) == 0 && System.nanoTime() > until) return i;
+            pos.set(eye.getX() + offsets[i], eye.getY() + offsets[i + 1], eye.getZ() + offsets[i + 2]);
+            i = i + 3 >= to ? from : i + 3;
+            if (!sight.near(pos) || !sight.loaded(pos)) continue;
+            BlockState state = level.getBlockState(pos);
+            if (isSent(pos, id(state)) || !state.isAir() && buried(pos)) continue;
+            if (sight.sees(pos, state)) record(sight, pos, state);
+        }
+        return i;
+    }
+
+    private boolean buried(BlockPos pos) {
+        return level.getBlockState(pos.above()).isSolidRender() && level.getBlockState(pos.below()).isSolidRender()
+            && level.getBlockState(pos.north()).isSolidRender() && level.getBlockState(pos.south()).isSolidRender()
+            && level.getBlockState(pos.west()).isSolidRender() && level.getBlockState(pos.east()).isSolidRender();
+    }
+
+    /** Rays spread evenly over the view, for what is further away. */
+    private void rays(Sight sight, long until) {
+        for (int i = 0; i < RAYS_PER_TICK && count < MOST_PER_TICK && System.nanoTime() < until; i++) {
+            nextRay++;
+            // each next one falls in the widest gap the ones before left
+            double x = nextRay * 0.7548776662466927 % 1 * 2 - 1;
+            double y = nextRay * 0.5698402909980532 % 1 * 2 - 1;
+            sight.follow(sight.towards(x, y, RAY), (pos, state) -> record(sight, pos, state));
+        }
+    }
+
+    private int id(BlockState state) {
+        return ids.computeIfAbsent(state, key -> ids.size());
+    }
+
+    private static int slot(long at) {
+        long mixed = at * 0x9E3779B97F4A7C15L;
+        return (int) (mixed >>> 46);
+    }
+
+    private boolean isSent(BlockPos pos, int id) {
+        long at = pos.asLong();
+        int slot = slot(at);
+        return sentType[slot] == id && sentAt[slot] == at && tick - sentTick[slot] < FRESH;
+    }
+
+    /** Notes a block that is seen. Only call it for one that is. */
+    void record(Sight sight, BlockPos pos, BlockState state) {
+        int id = id(state);
+        if (sight.level != level || isSent(pos, id)) return;
+        long at = pos.asLong();
+        int slot = slot(at);
+        sentAt[slot] = at;
+        sentType[slot] = id;
+        sentTick[slot] = tick;
+        Integer index = listed.get(id);
+        if (index == null) {
+            index = types.size();
+            listed.put(id, index);
+            types.add(sight.kind(pos, state));
+        }
+        cells.add(index);
+        cells.add(pos.getX());
+        cells.add(pos.getY());
+        cells.add(pos.getZ());
+        count++;
+    }
+
+    private void clearMessage() {
+        listed.clear();
+        types = new JsonArray();
+        cells = new JsonArray();
+        count = 0;
+    }
+
+    /** {event, world, dimension, types: [a block without its place], cells: [type, x, y, z, type, ...], entities} */
+    private JsonObject message(JsonArray entities) {
+        if (count == 0 && (entities == null || entities.isEmpty())) return null;
+        JsonObject message = new JsonObject();
+        message.addProperty("event", "seen");
+        message.addProperty("world", world);
+        message.addProperty("dimension", dimension);
+        message.add("types", types);
+        message.add("cells", cells);
+        if (entities != null) message.add("entities", entities);
+        clearMessage();
+        return message;
+    }
+}
