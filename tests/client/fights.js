@@ -466,7 +466,7 @@ for (const kind of ['zombie', 'skeleton', 'spider', 'creeper']) for (const when 
         return fight(kind, 1, { may_flee: true, .../bow$/.test(kit) && { task: 'shoot', when_near: 'fight' } });
     };
 
-const MAIN = Object.keys(SCENES).filter(name => !/:(shield|bow|crossbow)$/.test(name));
+const MAIN = Object.keys(SCENES).filter(name => !/:(shield|bow|crossbow|miner)$/.test(name));
 
 async function main() {
     const chosen = args.length ? args : MAIN;
