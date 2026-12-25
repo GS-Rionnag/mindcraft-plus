@@ -15,7 +15,7 @@ import { handleTranslation } from '../utils/translator.js';
 import { ClientBody } from './client_body.js';
 import { clientActions, clientQueries, endedByStop } from './client_commands.js';
 import { ClientLink, clientConfig } from './client_link.js';
-import { ClientModes, Reflexes, decide } from './reflexes.js';
+import { ClientModes, Reflexes } from './reflexes.js';
 import { KeptStops } from './kept_stops.js';
 import { MAY_ACT, OutsideAgents } from './outside_agents.js';
 import { TASKS } from './skills/index.js';
@@ -97,9 +97,6 @@ export class ClientAgent extends Agent {
         this.runner = new TaskRunner(this.body, TASKS, new Reflexes(this.body, this.bot.modes));
         this.runner.on('reflex', (text, driver) => {
             if (driver === this.driver) this.bot.modes.behavior_log += text + '\n';
-        });
-        this.runner.on('danger', (notice, driver) => {
-            if (driver === this.driver) this._inDanger(notice).catch(err => console.error('Error telling the model of a danger:', err));
         });
         this.driver = { name: this.name };
         this.kept = new KeptStops(`./bots/${this.name}/stopped.json`);
@@ -336,27 +333,6 @@ export class ClientAgent extends Agent {
         this.runner.interrupt(this.driver);
     }
 
-    /** Lets the model decide about an enemy while its task goes on. One such question at a time, and then only the newest. */
-    async _inDanger(notice) {
-        this.danger = notice;
-        if (this.deciding || this.no_brain || !this.mayAct()) return;
-        this.deciding = (async () => {
-            while (this.danger) {
-                const { n, text } = this.danger;
-                this.danger = null;
-                this.asked_about = n;
-                // with a goal its loop goes on from what came of this. Else what the task was done for is gone on with here
-                await this.handleMessage('system', `${text} ${decide('Answer without a command')}`, this.self_prompter.isActive() ? 1 : null);
-                this.runner.accept(n);
-            }
-        })();
-        try {
-            await this.deciding;
-        } finally {
-            this.deciding = this.asked_about = null;
-        }
-    }
-
     /**
      * Runs a task for a command.
      * @returns {Promise<string | undefined>} what came of it. Nothing when it was cut off, which ends the turn.
@@ -366,7 +342,6 @@ export class ClientAgent extends Agent {
         await this.actions.runAction(`action:${name}`, async () => {
             if (!this.mayAct()) return;
             this.cut.task = null; // it does something else now
-            if (this.asked_about) this.runner.accept(this.asked_about); // and that is its answer
             result = await this.runner.run(name, params, this.driver);
         });
         if (result?.status === 'done' || result?.status === 'failed') return `Action output:\n${result.message}`;
@@ -399,8 +374,7 @@ export class ClientAgent extends Agent {
     handleMessage(source, message, max_responses = null) {
         // commands such as !stop need no model
         if (this.no_brain && (source === 'system' || !containsLegacyCommand(message))) return this._sayNoBrain();
-        // only the goal's loop asks without a limit. Cut off by what the model did about a danger, it would ask again at once and cut that off
-        if (max_responses === -1 && this.deciding) return this.deciding.catch(() => {}).then(() => this.mayAct() && this.handleMessage(source, message, max_responses));
+        // only the goal's loop asks without a limit
         return this.for_goal.run({ goal: max_responses === -1 ? this.self_prompter : null, next: null }, () => this._turn(() => super.handleMessage(source, message, max_responses)));
     }
 

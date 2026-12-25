@@ -1,8 +1,6 @@
-import { REACTION_TICKS } from './human.js';
-import { approachOf, facts } from './skills/danger.js';
-import { LEAST, getAway } from './skills/evade.js';
-import { Fight, LOW_HEALTH } from './skills/fight.js';
-import { isShooter, isThreat } from './skills/foes.js';
+import { isLit, isThreat, spared } from './skills/foes.js';
+import { getAway } from './skills/evade.js';
+import { Fight } from './skills/fight.js';
 import { HOTBAR, selectSlot } from './skills/hands.js';
 import { distance, flatDistance, settle, yawTo } from './skills/look.js';
 import { travelTo } from './skills/walk.js';
@@ -10,31 +8,24 @@ import { travelTo } from './skills/walk.js';
 // What the bot does without being asked, only while it has control anyway. TaskRunner asks react() in every state a task
 // waits for. What that gives is done at once, and then the task goes on where it was, or ends with the reason.
 //
-// What to do about an enemy is not for the code to say. The model is told of it early, by notice(), while the task goes on. Until it has
-// answered, one that gets to the player is only backed off from. Fighting back or running by itself is a mode the model or the owner sets.
-
-/** What is asked with a danger. answer: how to say that the task is to go on. */
-export const decide = (answer) => `Decide what to do about it. Another task ends the one that is going on. ${answer} to leave things as they are. Until then you only back off when one gets to you.`;
+// By itself it only gets out of lava, fire and water without air, and away from a creeper that hisses. What to do about any other creature
+// is not decided here: it comes in through choose(), and without that the task goes on.
 
 const FRESH_MS = 700;
-const AT_ONES_THROAT = 3.5; // blocks at which an enemy is dealt with before it has hit
-const HURT_MS = 2500; // for so long after being hurt the one who did it matters wherever it stands
-const HISSING = 6.5; // blocks from a lit creeper
-const TELL_AT = 16; // blocks
-const TELL_GAP_MS = 4000;
-const TELL_AGAIN = 4; // health lost since it was told of them
-const FORGET_MS = 60_000;
-const ENOUGH_TO_FIGHT = LOW_HEALTH + 3;
-const LET_BE_MS = 20_000; // for one that cannot be got at
+const HURT_MS = 2500; // for so long after being hurt the one who did it counts as an enemy wherever it stands
+const HISSING = 7; // blocks from a lit creeper, which goes out beyond that
+const NEAR = 16; // blocks at which an enemy counts for the health to get away at
+const TELL_PLAYER_MS = 10_000;
 const WATER = 12; // blocks to go to put out a fire. It burns out by itself in the time a longer way takes
-const BAD_FOOD = /rotten|spider_eye|poison|pufferfish|chorus|suspicious|potion|ominous|raw|^(chicken|beef|porkchop|mutton)$/;
+const RISES = 0.12; // blocks a tick, of a swimmer with jump held
+const SPARE_AIR = 40; // ticks
+const BREATHES = 200; // of 300. With so much it goes on
 
 const MODES = {
-    self_preservation: 'Get out of lava and fire, get away from a creeper that is about to blow up, from a player who hits you, and out of reach of an enemy until you have said what to do about it, and eat when hungry or hurt. Interrupts all tasks.',
-    self_defense: 'Standing order: fight back when an enemy attacks or comes close. Interrupts all tasks.',
-    cowardice: 'Standing order: run away from enemies that attack or come close, and do not fight back. Interrupts all tasks.',
+    self_preservation: 'Get out of lava and fire, up for air, and away from a creeper that is about to blow up. Interrupts all tasks.',
 };
-const ON = { self_preservation: true, self_defense: false, cowardice: false };
+const ON = { self_preservation: true };
+const CHOICES = ['kill', 'away', 'ignore'];
 
 /** The modes there are when playing through the owner's client, with the interface of the ModeController in modes.js. */
 export class ClientModes {
@@ -62,16 +53,12 @@ export class Reflexes {
     constructor(body, modes) {
         this.body = body;
         this.modes = modes;
-        this.let_be = new Map(); // id: until when
+        this.choice = null;
         this.rest = {}; // name: until when
         this.hurts = null;
-        this.hurt = null; // {at, by, kind, player}
-        this.told = new Map(); // id of an enemy the driver was told of: {n, at, accepted}
-        this.notices = 0;
-        this.told_at = 0;
-        this.told_health = 20;
-        approachOf(body);
-        this.food = null; // the slot of something to eat, or null
+        this.hurt = null; // {at, by, kind}
+        this.players = new Map(); // name of one who hit it: when that was told
+        this.air = 300;
         body.on('state', state => { this._notice(state); });
     }
 
@@ -79,165 +66,177 @@ export class Reflexes {
     _notice(state) {
         const { hurt } = state;
         if (hurt && this.hurts !== null && hurt.count > this.hurts) {
+            this.hurt = { at: Date.now(), by: hurt.by, kind: hurt.kind };
             const by = hurt.by === undefined ? undefined : this.body.memory.entity(hurt.by);
-            this.hurt = { at: Date.now(), by: hurt.by, kind: hurt.kind, player: by?.player, health: state.health, is_player: by?.player !== undefined || hurt.kind === 'player' };
+            if (by?.player !== undefined || hurt.kind === 'player') this.hit_by = by?.player ?? null;
         }
         this.hurts = hurt?.count ?? null;
+        this.sinks = state.in_water && state.air < this.air;
+        this.air = state.air;
         if (state.on_ground && !state.in_lava && !state.on_fire) this.safe = { x: state.x, y: state.y, z: state.z };
         if (this.body.has_control && Date.now() > (this.looked ?? 0)) { // into the pockets, now and then
             this.looked = Date.now() + 2000;
-            this.body.inventory().then(({ items, selected }) => {
-                this.items = items;
-                this.selected = selected;
-                this.food = items.filter(({ slot, food, name }) => food && slot < HOTBAR && !BAD_FOOD.test(name))[0] ?? null;
-            }).catch(() => {});
+            this.body.inventory().then(({ items }) => { this.items = items; }).catch(() => {});
         }
+    }
+
+    /**
+     * What is to be done about creatures from now on. The only place where that is said: nothing in here makes a choice.
+     * @param {Object | null} choice - null for none.
+     * @param {'kill' | 'away' | 'ignore'} choice.do - kill: the task waits for the fight and then goes on. away: it gets clear, and the task
+     *   ends. ignore: the task goes on.
+     * @param {number} [choice.leave] - the health at which it gets away whatever was chosen. Never if not given.
+     * @param {number[]} [choice.ids] - whom it is about. Those with a name or a master only count when they are in here.
+     * @param {string[]} [choice.types] - or all of these kinds. With neither, every enemy. Never a player.
+     */
+    choose(choice) {
+        if (choice && !CHOICES.includes(choice.do)) throw new Error(`"${choice.do}" is none of ${CHOICES.join(', ')}.`);
+        this.choice = choice;
     }
 
     /**
      * What to do about the state now, or null. Cheap, since it is asked every tick.
      * @param {Object} state
      * @param {number} [above] - only what matters more than this, the level of what is being done about another thing.
-     * @param {boolean | 'players'} [fights] - the task is a fight itself, and sees to enemies, or to a player it was asked to fight.
+     * @param {boolean} [fights] - the task deals with creatures itself.
      * @returns {{level: number, name: string, run: function(Object): Promise<{text, end}>} | null} run takes a context as a skill does.
      *   text says what happened, and end is true when the task should not go on.
      */
     react(state, above = 0, fights = false) {
         if (state.dead || state.gamemode === 'creative' || state.gamemode === 'spectator') return null;
-        const now = Date.now();
         const all = [];
-        const add = (level, name, run) => { if (level > above && now > (this.rest[name] ?? 0)) all.push({ level, name, run }); };
-        const recent = this.hurt && now - this.hurt.at < HURT_MS ? this.hurt : null;
-        const preserve = this.modes.isOn('self_preservation');
-        const enemies = this._enemies(state, now, recent);
-        const danger = enemies.filter(({ away, id, swelling }) => away < AT_ONES_THROAT || recent?.by === id || swelling > 0 && away < HISSING);
-
-        if (preserve) {
+        const add = (level, name, run) => { if (level > above && Date.now() > (this.rest[name] ?? 0)) all.push({ level, name, run }); };
+        if (this.modes.isOn('self_preservation')) {
             if (state.in_lava) add(6, 'lava', ctx => this._leaveLava(ctx));
             else if (state.on_fire) add(5, 'fire', ctx => this._putOut(ctx));
-            if (recent?.is_player && fights !== 'players') add(4, 'player', ctx => this._leavePlayer(ctx, recent));
-            if (!fights && !this.modes.isOn('self_defense') && enemies.some(({ swelling, away }) => swelling > 0 && away < HISSING)) add(3, 'creeper', ctx => this._backOff(ctx));
+            if (this.sinks && state.air <= this._airNeeded(state)) add(6, 'air', ctx => this._breathe(ctx));
+            if (!fights && this._around(state).some(entity => isLit(entity) && entity.away < HISSING)) add(3, 'creeper', ctx => this._backOff(ctx));
         }
-        if (!fights && danger.length) {
-            if (this.modes.isOn('cowardice')) add(2, 'flee', ctx => this._flee(ctx));
-            else if (this.modes.isOn('self_defense') && state.health >= ENOUGH_TO_FIGHT) add(2, 'defend', ctx => this._defend(ctx));
-            else if (preserve && danger.some(({ id }) => !this.told.get(id)?.accepted)) add(2, 'least', ctx => this._least(ctx));
+        const { choice } = this;
+        if (choice && !fights) {
+            const covered = this._covered(state);
+            const low = choice.leave !== undefined && state.health <= choice.leave && [...covered, ...this._enemies(state)].some(({ away }) => away < NEAR);
+            if (low || choice.do === 'away' && covered.length) add(2, 'away', ctx => this._getAway(ctx, low));
+            else if (choice.do === 'kill' && covered.length) add(2, 'kill', ctx => this._kill(ctx));
         }
-        if (preserve && this.food && !enemies.some(({ away }) => away < 10) && !state.in_water && (state.food <= 6 || state.health <= 10 && state.food < 18)) add(1, 'eat', ctx => this._eat(ctx));
         return all.sort((a, b) => b.level - a.level)[0] ?? null;
     }
 
-    /**
-     * What the driver has to be told of now, to decide about: an enemy that comes, once, and again when it has cost health since.
-     * @param {{name, params}} [task] - what the driver is doing.
-     * @param {boolean} [fights] - it deals with enemies already.
-     * @returns {{n: number, text: string} | null} n is for accept.
-     */
-    notice(state, task = null, fights = false) {
-        if (state.dead || state.gamemode === 'creative' || state.gamemode === 'spectator' || !this.items) return null;
+    /** A line for the driver about a player who hit the bot, or null. Nothing is done about it: it may be a mistake or a game. */
+    note() {
+        const { hit_by } = this;
+        this.hit_by = undefined;
+        if (hit_by === undefined || Date.now() - (this.players.get(hit_by) ?? 0) < TELL_PLAYER_MS) return null;
+        this.players.set(hit_by, Date.now());
+        return `${hit_by === null ? 'A player you did not see' : `The player ${hit_by}`} hit you. You did nothing about it. Tell the owner who it was.`;
+    }
+
+    _around(state) {
         const now = Date.now();
-        for (const [id, { at }] of this.told) if (now - at > FORGET_MS && now - (this.body.memory.entity(id)?.seen_at ?? 0) > FORGET_MS) this.told.delete(id);
-        const recent = this.hurt && now - this.hurt.at < HURT_MS ? this.hurt : null;
-        const enemies = this._enemies(state, now, recent).filter(({ away }) => away < TELL_AT);
-        const tell = (accepted) => {
-            this.told_health = state.health;
-            for (const { id } of enemies) this.told.set(id, { n: this.notices, at: now, accepted });
+        return this.body.memory.entities.filter(({ living, dying, seen_at }) => living && !dying && now - seen_at <= FRESH_MS).map(entity => ({ ...entity, away: distance(entity, state) }));
+    }
+
+    _enemies(state) {
+        const by = this.hurt && Date.now() - this.hurt.at < HURT_MS ? this.hurt.by : undefined;
+        return this._around(state).filter(entity => entity.away < 24 && isThreat(entity, entity.away, by));
+    }
+
+    /** Whether the choice is about a creature. */
+    _isCovered(entity, state) {
+        const { ids, types } = this.choice ?? {};
+        if (entity.player !== undefined) return false;
+        if (ids) return ids.includes(entity.id);
+        if (spared(entity)) return false;
+        return types ? types.includes(entity.type) : isThreat(entity, flatDistance(entity, state), this.hurt?.by);
+    }
+
+    _covered(state) {
+        return this._around(state).filter(entity => entity.away < 24 && this._isCovered(entity, state));
+    }
+
+    // ---- what was chosen ----
+
+    async _kill(ctx) {
+        const { choice } = this;
+        const meant = new Set(); // one that falls over is no threat any more, and is still one of them
+        const wanted = (entity) => {
+            if (this.choice === choice && this._isCovered(entity, this.body.state)) meant.add(entity.id);
+            return this.choice === choice && meant.has(entity.id);
         };
-        if (fights) { // it is told of them when that ends
-            tell(true);
-            return null;
-        }
-        if (now - this.told_at < TELL_GAP_MS) return null;
-        const approach = approachOf(this.body);
-        const matters = (entity) => approach.comes(entity.id) || isShooter(entity) && entity.using >= REACTION_TICKS || recent?.by === entity.id || entity.away < AT_ONES_THROAT;
-        const worse = this.told_health - state.health >= TELL_AGAIN;
-        this.told_health = Math.max(this.told_health, state.health);
-        if (!enemies.some(entity => matters(entity) && (worse || !this.told.has(entity.id)))) return null;
-        this.notices++;
-        this.told_at = now;
-        tell(false);
-        const doing = task ? ` You are busy with ${task.name} ${JSON.stringify(task.params ?? {})}, which goes on.` : '';
-        return { n: this.notices, text: `DANGER. ${facts(this.body, state, this)}${doing}` };
+        const fight = new Fight(ctx, wanted, { low: choice.leave ?? 0 });
+        const { ended, name } = await fight.run(this._covered(await ctx.nextState()).length);
+        if (ended === 'hurt') return this._getAway(ctx, true, fight);
+        // what cannot be got at, or was lost sight of, would be begun with again and again
+        if (ended !== 'killed' || choice.ids) this._done(choice);
+        const killed = fight.killed.length ? `You killed ${tell(fight.killed)} on the way.` : '';
+        const left = ended === 'killed' ? '' : ended === 'gone' ? `The ${name} was out of view then.` : `You did not get the ${name}${fight.why ? `: ${fight.why}` : ''}.`;
+        return { text: `${[killed, left].filter(Boolean).join(' ')} ${healthOf(await ctx.nextState())}` };
     }
 
-    /** The driver has answered notice n: what it does now is what it wants done about those enemies. */
-    accept(n) {
-        for (const about of this.told.values()) if (about.n <= n) about.accepted = true;
+    async _getAway(ctx, low, fight = null) {
+        const { choice } = this;
+        const state = await ctx.nextState();
+        const names = [...new Set([...this._covered(state), ...this._enemies(state)].map(({ type }) => type))];
+        const { away, cornered } = await getAway(ctx, (entity) => fight?.fought.has(entity.id) || this._isCovered(entity, this.body.state) || isThreat(entity, distance(entity, this.body.state), this.hurt?.by));
+        this._done(choice);
+        const killed = fight?.killed.length ? `You killed ${tell(fight.killed)}. ` : '';
+        const why = low ? `Your health was down to ${choice.leave}, so you` : 'You';
+        return { end: true, text: `${killed}${why} ${away ? 'got away' : cornered ? 'tried to get away, but know no way out,' : 'ran, but are not clear yet,'} from ${names.length ? `a ${names.join(' and a ')}` : 'what was there'}. ${healthOf(await ctx.nextState())}` };
     }
 
-    _enemies(state, now, recent) {
-        const found = [];
-        for (const entity of this.body.memory.entities) {
-            if (!entity.living || now - entity.seen_at > FRESH_MS || now < (this.let_be.get(entity.id) ?? 0)) continue;
-            const away = distance(entity, state);
-            if (away < 24 && isThreat(entity, away, recent?.by)) found.push({ ...entity, away });
-        }
-        return found;
+    /** It is carried out, unless another has come in its place meanwhile. */
+    _done(choice) {
+        if (this.choice === choice) this.choice = null;
     }
 
-    // ---- what it does ----
-
-    /** Fights whatever attacks from near, until none is left that does. */
-    async _defend(ctx) {
-        const start = await ctx.nextState();
-        const by = this.hurt?.by;
-        const attacks = (entity) => isThreat(entity, flatDistance(entity, this.body.state), by) && !this.let_be.has(entity.id) &&
-            (flatDistance(entity, this.body.state) < 9 || entity.id === by || isShooter(entity) && entity.using > 0);
-        const fight = new Fight(ctx, attacks, { also: (entity, away) => isThreat(entity, away, by) && away < 9 });
-        const { ended, name } = await fight.run(Infinity);
-        const killed = fight.killed.length ? `killed ${tell(fight.killed)}` : '';
-        const { health } = await ctx.nextState();
-        const now = `Your health is ${Math.round(health)} of 20.`;
-        if (ended === 'hurt') {
-            const { away } = await getAway(ctx, (entity, at) => fight.fought.has(entity.id) || isThreat(entity, at, by));
-            return { end: true, text: `You were attacked${name ? ` by a ${name}` : ''}, fought back${killed && ` and ${killed}`}, and ${away ? 'ran away' : 'tried to run away'} because your health was low. ${now}` };
-        }
-        if (ended === 'no way' || ended === 'too long') this._letBe(fight.target?.id);
-        else this.rest.defend = Date.now() + (killed ? 0 : 3000); // it went off
-        if (!killed && health >= start.health) return {};
-        return { text: `On the way you were attacked${killed ? ` and ${killed}` : name ? ` by a ${name}, which is not there any more` : ''}. ${now}` };
-    }
-
-    /** Out of reach of what got to it, and no more, since nobody has said yet what to do about it. */
-    async _least(ctx) {
-        const by = this.hurt?.by;
-        const names = new Set(this._enemies(await ctx.nextState(), Date.now(), this.hurt).map(({ type }) => type));
-        const { away, cornered } = await getAway(ctx, (entity, at) => isThreat(entity, at, by), LEAST);
-        if (cornered) return this._defend(ctx); // there is nothing else left
-        const { health } = await ctx.nextState();
-        this.rest.least = Date.now() + 1000;
-        return { end: health <= LOW_HEALTH, text: `A ${[...names].join(' and a ') || 'creature'} got to you before you said what to do about it, so you ${away ? 'backed off' : 'tried to back off'}. Your health is ${Math.round(health)} of 20.` };
-    }
-
-    _letBe(id) {
-        if (id === undefined) return;
-        this.let_be.set(id, Date.now() + LET_BE_MS);
-        setTimeout(() => { this.let_be.delete(id); }, LET_BE_MS).unref?.();
-    }
-
-    async _flee(ctx) {
-        const by = this.hurt?.by;
-        const names = new Set(this._enemies(await ctx.nextState(), Date.now(), this.hurt).map(({ type }) => type));
-        const { away } = await getAway(ctx, (entity, at) => isThreat(entity, at, by));
-        const { health } = await ctx.nextState();
-        const text = `You ${away ? 'ran away' : 'tried to run away'} from ${names.size ? `a ${[...names].join(' and a ')}` : 'what attacked you'}. Your health is ${Math.round(health)} of 20.`;
-        this.rest.flee = Date.now() + 1000;
-        // going on would lead back to it
-        return { end: health < ENOUGH_TO_FIGHT || !away, text };
-    }
+    // ---- what it does by itself ----
 
     async _backOff(ctx) {
-        const { away } = await getAway(ctx, (entity) => entity.type === 'creeper', { far: 8, states: 60 });
-        return { text: `A creeper was about to blow up, and you ${away ? 'got away from it' : 'backed off'}.` };
+        const { away } = await getAway(ctx, (entity) => entity.type === 'creeper', { far: HISSING + 1, states: 60 });
+        return { text: `A creeper was about to blow up, and you ${away ? 'got away from it' : 'backed off'}. ${healthOf(await ctx.nextState())}` };
     }
 
-    /** One does not hit back at a player: it may be a mistake or a game, and the owner is the one who has to live with it. */
-    async _leavePlayer(ctx, { player, by }) {
-        this.rest.player = Date.now() + 1000;
-        const who = player ? `The player ${player}` : 'A player you did not see';
-        const { away } = await getAway(ctx, (entity) => entity.player !== undefined && (by === undefined || entity.id === by), { far: 14, states: 200 });
-        const { health } = await ctx.nextState();
-        return { end: true, text: `${who} hit you. You did not hit back, and ${away ? 'got away' : 'tried to get away'}. Your health is ${Math.round(health)} of 20. Tell the owner who it was.` };
+    /** Ticks of air it takes to get up from here, as far as the water above was seen. */
+    _airNeeded(state) {
+        const { memory } = this.body;
+        const [x, y, z] = [state.x, state.eye, state.z].map(Math.floor);
+        let up = 0;
+        while (up < 24 && memory.get(x, y + up, z)?.liquid) up++;
+        return up / RISES + SPARE_AIR;
+    }
+
+    /** Up, or first to where the way up is open. */
+    async _breathe(ctx) {
+        const { body } = ctx;
+        let state = await ctx.nextState();
+        for (let i = 0; i < 300 && state.in_water && state.air < BREATHES; i++) {
+            const to = this._openWater(state);
+            const aside = to && flatDistance(to, state) > 0.7;
+            if (aside && i % 4 === 0) await body.aimAlong(yawTo(state, to), -20);
+            await body.hold(aside ? ['jump', 'forward'] : ['jump']);
+            state = await ctx.nextState();
+        }
+        await body.hold([]);
+        const out = state.air > 0 && (!state.in_water || state.air >= BREATHES);
+        return { end: !out, text: `You were running out of air and ${out ? 'came up to breathe' : 'could not get up to breathe'}. ${healthOf(state)}` };
+    }
+
+    /** The nearest place to come up: water with nothing over it. */
+    _openWater(state) {
+        const { memory } = this.body;
+        const [x0, y0, z0] = [state.x, state.eye, state.z].map(Math.floor);
+        let best = null, least = Infinity;
+        for (let x = x0 - 8; x <= x0 + 8; x++) for (let z = z0 - 8; z <= z0 + 8; z++) {
+            const away = Math.hypot(x + 0.5 - state.x, z + 0.5 - state.z);
+            if (away >= least) continue;
+            for (let y = y0; y < y0 + 24; y++) {
+                const block = memory.get(x, y, z);
+                if (block?.liquid) continue;
+                if (block && block.top === undefined && y > y0) [best, least] = [{ x: x + 0.5, y, z: z + 0.5 }, away];
+                break;
+            }
+        }
+        return best;
     }
 
     /** Swims to the nearest solid ground that was seen, or back to where it last stood. */
@@ -252,7 +251,7 @@ export class Reflexes {
         }
         await body.hold([]);
         if (state.in_lava) return { end: true, text: 'You are in lava and cannot get out.' };
-        return { text: `You fell into lava and got out. Your health is ${Math.round(state.health)} of 20.`, end: state.health <= LOW_HEALTH };
+        return { text: `You fell into lava and got out. Your health is ${Math.round(state.health)} of 20.` };
     }
 
     _shore(state) {
@@ -325,33 +324,12 @@ export class Reflexes {
         }
         return {};
     }
-
-    async _eat(ctx) {
-        this.rest.eat = Date.now() + 8000;
-        const { slot, name } = this.food;
-        await selectSlot(ctx, slot);
-        let state = await ctx.nextState();
-        // the same button opens and feeds what is under the crosshair
-        for (const pitch of [-25, -60, 20]) {
-            if (!state.target) break;
-            await ctx.body.aimAlong(state.yaw, pitch);
-            await settle(ctx, 20);
-            state = await ctx.nextState();
-        }
-        if (state.target) return {};
-        const { food } = state;
-        await ctx.body.hold(['use']);
-        for (let i = 0; i < 45 && state.food <= food; i++) state = await ctx.nextState();
-        await ctx.body.hold([]);
-        this.looked = 0; // there is one less now
-        if (state.food <= food) return {};
-        return { text: `You ate 1 ${name}. Your hunger bar is at ${state.food} of 20.` };
-    }
 }
 
 const HOT = /lava|fire$|magma|campfire|cactus|sweet_berry|wither_rose/;
 class Out extends Error {}
 
+const healthOf = ({ health }) => `Your health is ${Math.round(health)} of 20.`;
 const tell = (names) => Object.entries(Object.groupBy(names, name => name)).map(([name, all]) => all.length > 1 ? `${all.length} of ${name}` : `a ${name}`).join(' and ');
 
 async function click(ctx) {

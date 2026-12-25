@@ -227,9 +227,9 @@ OutsideAgents ─────┘                  src/body/skills/              
   the skill had them and it goes on, knowing nothing of it. A skill must therefore judge by the state it gets, not by the one before it.
   Only something that matters more interrupts a reflex. It never takes control: without it nobody is asked. A task that fights itself
   is marked `fights` in `TASKS`.
-- What to do about an enemy is the model's choice. `Reflexes.notice` tells of one that comes, once, and again when it has cost health since.
-  `TaskRunner` emits that as `danger` while the task goes on. `ClientAgent` asks the model beside the task (`_inDanger`); for an outside agent it
-  ends the call that waits. Another task, or `accept(n)`, is the answer. Until then the bot only gets out of reach (`_least`).
+- By itself the bot only gets out of lava, fire and water without air, and away from a creeper that hisses. What to do about any other
+  creature comes in at one place: `TaskRunner.choose({do, leave, ids, types}, driver)`, with `kill`, `away` or `ignore` and the health to get
+  away at. Nothing in the code calls it yet: until it does, a task goes on whatever comes, and creatures are dealt with by the task that was given.
 - `recipes.js` knows how to craft and smelt, from `recipes-26.1.2.json`. That is made from the game's own files by
   `tests/make_recipes.js`, because minecraft-data has only one of the possible ingredients for many recipes and nothing on
   smelting. For another version of the game, make the file again.

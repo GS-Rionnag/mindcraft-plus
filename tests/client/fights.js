@@ -25,8 +25,12 @@ const times = args.includes('--times') ? Number(args.splice(args.indexOf('--time
 
 const link = new ClientLink({ port: RELAY_PORT, token });
 const body = new ClientBody(link);
+/** A task that does nothing, for so many seconds. */
+async function stay(ctx, { seconds: time }) {
+    for (let i = 0; i < time * 20; i++) await ctx.nextState();
+}
 const modes = new ClientModes();
-const runner = new TaskRunner(body, TASKS, new Reflexes(body, modes));
+const runner = new TaskRunner(body, { ...TASKS, stay: { run: stay } }, new Reflexes(body, modes));
 const told = []; // what reflexes did between tasks
 runner.on('reflex', text => told.push(text));
 let trace = [];
@@ -73,7 +77,7 @@ async function calm() {
 
 async function reset({ when = 'night', kit = 'sword', health = 20 }) {
     await calm();
-    for (const { name } of modes.getList()) modes.setOn(name, name === 'self_preservation');
+    for (const { name } of modes.getList()) modes.setOn(name, true);
     told.length = 0;
     for (const command of ['kill @e[type=!player]', 'clear @p', 'effect clear @p', `tp @p 0.5 ${G} 0.5 0 0`, `fill -30 ${G} -30 30 ${G + 8} 30 air`, `fill -30 ${G - 1} -30 30 ${G - 1} 30 grass_block`,
         `time set ${when === 'day' ? 'noon' : 'midnight'}`, 'effect give @p instant_health 1 20', 'effect give @p saturation 1 20', ...KIT[kit]]) await server(command);
@@ -280,45 +284,42 @@ const SCENES = {
         if (body.state.in_lava || !/lava/.test(message)) throw new Error(`${end}: ${message}`);
         return `${end}, health ${Math.round(body.state.health)}: ${message}`;
     },
-    /** A zombie on the way. The driver is told, and answers after as long as a model takes: fight, hit once and go on, run past, or nothing at all. */
-    async told(round) {
-        await reset({});
-        const choice = ['attack', 'hitOnce', 'go on', 'no answer'][round % 4];
-        await summon('zombie', near(-1, 1), 13);
-        const heard = [];
-        let answer = null;
-        const listen = ({ n }) => {
-            heard.push(Math.round(Math.min(...body.memory.entities.filter(({ type }) => type === 'zombie').map(({ x, z }) => Math.hypot(x - body.state.x, z - body.state.z)))));
-            if (choice === 'no answer' || answer) return;
-            answer = sleep(3000).then(() => choice === 'go on' ? runner.accept(n) : run(choice, { target: { entity_type: 'zombie' } }));
-        };
-        runner.on('danger', listen);
-        let message;
-        try {
-            const first = await run('goTo', { target: { block_loc: [0, G, 24] }, closeness: 2 });
-            const done = await answer;
-            message = `${first.status}: ${first.message} ${done?.message ?? ''}`;
-            if (choice === 'hitOnce') message += (await run('goTo', { target: { block_loc: [0, G, 24] }, closeness: 2 })).message;
-        } finally {
-            runner.off('danger', listen);
-        }
-        if (!heard.length) throw new Error(`it was not told: ${message}`);
-        return `${choice}, told at ${heard} blocks, health ${Math.round(body.state.health)}: ${message.replaceAll('\n', ' ')}`;
+    /** At the bottom of a pool, once open and once with a lid that has one hole: up for air before it runs out. */
+    async air(round) {
+        await reset({ kit: 'fists' });
+        await server(`fill -4 ${G - 1} 4 4 ${G + 7} 12 glass`);
+        await server(`fill -3 ${G} 5 3 ${G + 6} 11 water`);
+        await server(`fill -4 ${G + 7} 4 4 ${G + 7} 12 ${round % 2 ? 'glass' : 'air'}`);
+        if (round % 2) await server(`setblock 3 ${G + 7} 11 air`);
+        await server(`tp @p 0.5 ${G} 8 0 20`);
+        await sleep(300);
+        const least = () => Math.min(...trace.map(({ air }) => air));
+        const { status: end, message } = await run('stay', { seconds: 25 });
+        if (!/came up to breathe/.test(message) || least() <= 0 || body.state.health < 20) throw new Error(`${end}, air ${least()} at least: ${message}`);
+        return `${round % 2 ? 'lid' : 'open'}: ${least()} of 300 air at least`;
     },
-    /** A zombie, a spider or a skeleton on the way, with the order to fight back: it does and then arrives. */
-    async attacked(round) {
+    /** A zombie, a spider or a skeleton on the way, and it was said beforehand what to do: the choice is carried out, no other. */
+    async chosen(round) {
         await reset({});
-        modes.setOn('self_defense', true);
-        await summon(['zombie', 'spider', 'skeleton'][round % 3], near(-2, 2), 11);
-        return walk(24);
+        const choice = ['kill', 'away', 'ignore'][round % 3], kind = ['zombie', 'spider', 'skeleton'][Math.floor(round / 3) % 3];
+        await summon(kind, near(-2, 2), 11);
+        const { strikes } = body.state;
+        const task = run('goTo', { target: { block_loc: [0, G, 24] }, closeness: 2 });
+        await until('it to have the body', () => body.has_control, 5);
+        if (!runner.choose({ do: choice, leave: 6 })) throw new Error('the choice was not taken');
+        const { status: end, message } = await task;
+        const blows = body.state.strikes - strikes;
+        const right = { kill: end === 'done' && blows > 0 && !await left(kind), away: end === 'failed' && !blows, ignore: end === 'done' && !blows }[choice];
+        if (!right) throw new Error(`${choice} a ${kind}, ${blows} blows, ${end}: ${message}`);
+        return `${choice} a ${kind}, health ${Math.round(body.state.health)}: ${message.replaceAll('\n', ' ')}`;
     },
     /** Two zombies come while it digs: it goes on after the fight, and gets as many as it was asked for and no more. */
     async dig() {
         await reset({});
-        modes.setOn('self_defense', true);
         await server(`fill -3 ${G} 5 3 ${G} 5 oak_log`);
         const task = run('collectBlocks', { type: 'oak_log', num: 5 });
         await until('it to dig', async () => (await status()).down.includes('key.attack'), 10);
+        runner.choose({ do: 'kill', leave: 6 });
         await summon('zombie', 6, 9);
         await summon('zombie', -6, 9);
         const { status: end, message } = await task;
@@ -326,32 +327,14 @@ const SCENES = {
         if (end !== 'done' || got !== 5) throw new Error(`${end} with ${got} logs: ${message}`);
         return `${2 - await left('zombie')} zombies killed. ${message.replaceAll('\n', ' ')}`;
     },
-    /** With self_defense off, the creeper is only backed off from. */
-    async creeper(round) {
+    /** Nobody has said anything about it: it goes on until the creeper hisses, and gets clear of that. */
+    async creeper() {
         await reset({});
-        modes.setOn('self_defense', round % 2 === 1);
         await summon('creeper', near(-1, 1), 9);
+        const { strikes } = body.state;
         const message = await walk(24, true);
-        return `self_defense ${modes.isOn('self_defense') ? 'on' : 'off'}: health ${Math.round(body.state.health)}. ${message}`;
-    },
-    async coward() {
-        await reset({});
-        modes.setOn('cowardice', true);
-        await summon('zombie', near(-1, 1), 10);
-        const { message } = await run('goTo', { target: { block_loc: [0, G, 24] }, closeness: 2 });
-        if (body.state.strikes > (trace[0]?.strikes ?? 0)) throw new Error(`it hit back: ${message}`);
-        return message;
-    },
-    /** Hungry, with bread in the hotbar. */
-    async hungry() {
-        await reset({ health: 9 });
-        await server('item replace entity @p hotbar.3 with bread 5');
-        await server('effect give @p hunger 6 255');
-        await until('hunger', () => body.state.food < 17, 15);
-        await server('effect clear @p');
-        const message = await walk(24);
-        if (!/ate 1 bread/.test(message)) throw new Error(message);
-        return message;
+        if (body.state.strikes > strikes) throw new Error(`it hit it: ${message}`);
+        return `health ${Math.round(body.state.health)}. ${message}`;
     },
     /** A blow by a player, as the game tells it. No second player is there to be seen. */
     async player() {
@@ -360,7 +343,7 @@ const SCENES = {
         await until('it to walk', () => body.state.z > 4, 10);
         await server('damage @p 1 player_attack by @p');
         const { status: end, message } = await task;
-        if (end !== 'failed' || !/player.* hit you/i.test(message)) throw new Error(`${end}: ${message}`);
+        if (end !== 'done' || !/player.* hit you/i.test(message)) throw new Error(`${end}: ${message}`);
         return message;
     },
     /** While the owner has control nothing happens by itself, and the bot takes nothing. */
