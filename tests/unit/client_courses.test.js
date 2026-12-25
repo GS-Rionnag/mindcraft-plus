@@ -231,7 +231,7 @@ test('time decides between runs that are as safe, and only then', () => {
 
 test('a faster candidate that is hurt or fails now and then is not better', () => {
     assert.notEqual(beside(i => ({ time: 3, damage: i === 0 ? 8 : 0 })).kind, 'better');
-    assert.match(beside(i => ({ time: 3, success: i !== 0 })).verdict, /not better: it fails or dies more on flat \(got there in 7 of 8, a got there in 8 of 8\)/);
+    assert.match(beside(i => ({ time: 3, success: i !== 0 })).verdict, /not settled: one run went wrong on flat \(got there in 7 of 8, a got there in 8 of 8.*Play more runs/);
     assert.equal(arrival({ success: true }), 100);
     assert.ok(arrival({ success: true, deaths: 2 }) > arrival({ success: false, progress: 1 }));
 });
@@ -242,7 +242,7 @@ test('failing or dying more is worse whatever else gets better, and the course i
     // less harm everywhere does not make up for deaths
     const died = judged(on('lava', () => ({ damage: 12 }), i => ({ damage: 0, deaths: i < 2 ? 1 : 0, time: 3 })));
     assert.notEqual(died.kind, 'better');
-    assert.match(died.verdict, /lava \(died 2 times, a died 0 times\)/);
+    assert.match(died.verdict, /worse on lava \(died 2 times, a died 0 times\)/);
     // nor does one course for another
     const other = judged(on('easy', i => ({ success: i > 5 }), () => ({ time: 3 })), on('hard', () => ({}), i => ({ success: i > 2 })));
     assert.notEqual(other.kind, 'better');
@@ -253,6 +253,40 @@ test('failing or dying more is worse whatever else gets better, and the course i
     const close = judged(on('mixed', i => ({ success: i > 2 }), i => ({ success: i > 3, time: 3 })), on('far', i => ({ success: i > 6, damage: 9 }), () => ({ time: 3 })), on('wide', () => ({ damage: 9 }), () => ({ time: 3 })));
     assert.equal(close.kind, 'better', close.verdict);
     assert.match(close.verdict, /worse on mixed \(got there in 4 of 8, a got there in 5 of 8\)/);
+});
+
+/** Eight runs each of a and b on every course: {name: [what differs for a, what differs for b]}. */
+const over = (courses) => compareAll(run_of(Object.entries(courses).flatMap(([course, [a, b]]) => Array.from({ length: 8 }, (_, i) => [result('a', i, { course, ...a(i) }), result('b', i, { course, time: 3, ...b(i) })]).flat())))[0];
+const usual = () => ({});
+
+test('harm on one course is not made up for by less of it on another', () => {
+    const swapped = over({ lava: [() => ({ damage: 0 }), () => ({ damage: 10 })], cave: [() => ({ damage: 10 }), () => ({ damage: 0 })],
+        b1: [usual, usual], c1: [usual, usual], d1: [usual, usual] });
+    assert.equal(swapped.kind, 'no', swapped.verdict);
+    assert.match(swapped.verdict, /not better: it fails, dies or is hurt more on lava \(hurt \+10\.0 a run\)/);
+    // beyond luck, though under a heart, and hidden among five courses
+    const little = over({ lava: [() => ({ damage: 1 }), () => ({ damage: 2.5 })], b1: [usual, usual], c1: [usual, usual], d1: [() => ({ damage: 3 }), usual], e1: [usual, usual] });
+    assert.match(little.verdict, /not better.*lava \(hurt \+1\.5 a run\)/);
+    // what luck gives as well is only named
+    const some = over({ lava: [i => ({ damage: i % 2 }), i => ({ damage: i % 2 + (i === 0 ? 1 : 0) })], b1: [() => ({ damage: 2 }), usual] });
+    assert.equal(some.kind, 'better');
+    assert.match(some.verdict, /worse on lava \(hurt \+0\.1 a run\)/);
+});
+
+test('nobody is called as safe who did worse on a course', () => {
+    const more = (i) => ({ success: i > 2 }), one_more = (i) => ({ success: i > 3 }), fewer = (i) => ({ success: i > 1 });
+    const mixed = over({ x: [more, one_more], y: [more, one_more], z: [more, fewer], w: [more, fewer], v: [usual, usual] });
+    assert.doesNotMatch(mixed.verdict, /as safe/);
+    assert.match(mixed.verdict, /worse on x \(got there in 4 of 8, a got there in 5 of 8\), y/);
+    assert.match(over({ v: [usual, usual] }).verdict, /as safe and faster/);
+});
+
+test('one unlucky run settles nothing, and two are worse', () => {
+    const unlucky = (count) => over({ x: [usual, i => ({ success: i >= count })], y: [usual, usual], z: [usual, usual] });
+    assert.match(unlucky(1).verdict, /not settled: one run went wrong on x .*Play more runs.*better otherwise/);
+    assert.match(unlucky(2).verdict, /not better: it fails, dies or is hurt more on x/);
+    assert.match(over({ x: [usual, i => ({ deaths: i ? 0 : 1 })], y: [usual, usual] }).verdict, /not settled: one run went wrong on x \(died 1 times/);
+    for (const count of [1, 2]) assert.deepEqual(winners([unlucky(count)]), []);
 });
 
 test('a race that was stopped has no verdict until the rest is played', () => {

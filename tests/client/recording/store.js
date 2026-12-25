@@ -1,5 +1,6 @@
 // Recordings of runs: a folder for each, with everything that was written down of it. README.md says what is in one.
 
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -147,6 +148,34 @@ export function repair(dir) {
 export function readRecording(dir) {
     repair(dir);
     return { dir, run: readRunJson(dir), rows: readRows(dir), events: readEvents(dir) };
+}
+
+/**
+ * Makes film.mp4 of the film.mkv that the game wrote, which can be read even when the game went down in the middle.
+ * @param {Object} film - width, height, per_tick, pictures and repeated.
+ * @returns {Object | undefined} the same, or undefined if there is no film.
+ */
+export function packFilm(dir, film) {
+    const [raw, packed] = ['film.mkv', 'film.mp4'].map(name => path.join(dir, name));
+    if (!existsSync(raw)) return undefined;
+    const done = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', raw, '-c', 'copy', '-movflags', '+faststart', packed], { encoding: 'utf8' });
+    if (done.status !== 0) throw new Error(`ffmpeg: ${done.stderr || done.error?.message}`);
+    rmSync(raw);
+    return film;
+}
+
+/**
+ * Names the run that the page shows as the latest or the best. One the owner picked as best stays until they pick another.
+ * @param {{latest?: string, best?: string, by?: string}} runs - ids.
+ */
+export function show(folder, runs) {
+    const file = path.join(folder, 'shown.json');
+    const shown = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { latest: null, best: null, by: null };
+    const { best, by, ...rest } = runs;
+    Object.assign(shown, rest);
+    if (best && (by === 'owner' || shown.by !== 'owner')) Object.assign(shown, { best, by: by ?? 'rule' });
+    write(file, JSON.stringify(shown, null, 1));
+    return shown;
 }
 
 /** All recordings of a folder, the newest first. */

@@ -5,7 +5,9 @@ import { beyondHuman } from './limits.js';
 import { compareScores, mean } from './stats.js';
 
 const LESS_SAFE = 0.5; // of 100, on average. A candidate that arrives worse than that is not better, however fast
-const RUNS_WORSE = 2; // failures or deaths more on a course, from which it is worse there. One more counts where the first had none
+const RUNS_WORSE = 2; // failures or deaths more, on a course or in all, from which it is worse. One more can be bad luck
+const HARM_WORSE = 2; // health more a run on a course, which is a heart
+const HARM_NAMED = 0.05; // the same, from which it is worth a word
 const MORE_NODS = 0.5; // a run
 const MORE_JITTER = 0.5; // a second
 const MORE_TURNING = 0.1; // of what the first turns
@@ -57,10 +59,11 @@ function places(rows, courses, first, second) {
 }
 
 /**
- * The courses on which a candidate failed or died more often than the first, by itself and before anything else is looked at.
- * @returns {Array<{course, says, clear}>} clear is false for one failure more where the first fails as well, which luck gives often.
+ * The courses on which a candidate failed, died or was hurt more than the first, by itself and before anything else is looked at.
+ * @returns {Array<{course, says, clear, doubt}>} clear is true where it is worse beyond luck, or by a lot. doubt is true for a single failure or death
+ *   where the first had none: that settles nothing, one way or the other.
  */
-function worseOn(rows, courses, first, name) {
+function worseOn(rows, courses, first, name, limit) {
     const found = [];
     for (const course of courses) {
         const [ours, theirs] = [name, first].map(candidate => rows.filter(row => row.candidate === candidate && row.course === course));
@@ -68,15 +71,21 @@ function worseOn(rows, courses, first, name) {
         const failed = (of) => of.filter(row => !row.success).length;
         const died = (of) => of.reduce((sum, row) => sum + (row.deaths ?? 0), 0);
         const parts = [];
-        let clear = false;
+        let [clear, doubt] = [false, false];
         for (const [count, says] of [[failed, (bad, of) => `got there in ${of.length - bad} of ${of.length}`], [died, bad => `died ${bad} times`]]) {
             const [mine, other] = [count(ours), count(theirs)];
             const more = mine / ours.length - other / theirs.length;
             if (more <= 0) continue;
             parts.push(`${says(mine, ours)}, ${first} ${says(other, theirs)}`);
-            clear ||= other === 0 || more * ours.length >= RUNS_WORSE - 1e-9;
+            if (more * ours.length >= RUNS_WORSE - 1e-9) clear = true;
+            else if (other === 0) doubt = true;
         }
-        if (parts.length) found.push({ course, says: `${course} (${parts.join('; ')})`, clear });
+        const harm = compareScores([[theirs, ours].map(of => of.map(row => row.damage ?? 0))], limit);
+        if (harm.difference > HARM_NAMED) {
+            parts.push(`hurt ${signed(harm.difference)} a run`);
+            if (harm.verdict === 'better' || harm.difference >= HARM_WORSE) clear = true; // more of it
+        }
+        if (parts.length) found.push({ course, says: `${course} (${parts.join('; ')})`, clear, doubt });
     }
     return found;
 }
@@ -148,13 +157,18 @@ function compare(rows, courses, first, name, limits, limit) {
     const inhuman = share(name) > share(first) ? `beyond a person: ${beyond(name)[0]}, in ${beyond(name).length} runs` : null;
     const ended = compareScores(pairs(valid, courses, first, name, arrival), limit);
     // each by itself: less harm would else make up for a death, and one course for another
-    const got_worse = worseOn(valid, courses, first, name);
+    const got_worse = worseOn(valid, courses, first, name, limit);
     const clearly = got_worse.filter(({ clear }) => clear);
     const [failing, dying] = [row => row.success ? 0 : 1, row => row.deaths ?? 0].map(key => compareScores(pairs(valid, courses, first, name, key), limit));
-    const less_safe = clearly.length ? `it fails or dies more on ${clearly.map(({ says }) => says).join(', ')}`
-        : failing.difference > 0 ? `it fails more often, ${signed(100 * failing.difference)} of 100 runs`
-        : dying.difference > 0 ? `it dies more often, ${signed(dying.difference, 2)} a run`
-        : ended.difference < -LESS_SAFE ? `it is hurt more, ${signed(ended.difference)} of 100` : null;
+    // by how many runs in all, if it had as many on each course as the first
+    const runs = valid.filter(row => row.candidate === name).length;
+    const [more_failures, more_deaths] = [failing, dying].map(({ difference }) => difference * runs);
+    const less_safe = clearly.length ? `it fails, dies or is hurt more on ${clearly.map(({ says }) => says).join(', ')}`
+        : more_failures >= RUNS_WORSE - 1e-9 ? `it fails more often, ${signed(100 * failing.difference)} of 100 runs`
+        : more_deaths >= RUNS_WORSE - 1e-9 ? `it dies more often, ${signed(dying.difference, 2)} a run`
+        : ended.difference < -LESS_SAFE && more_failures <= 0 && more_deaths <= 0 ? `it is hurt more, ${signed(ended.difference)} of 100` : null;
+    const doubts = got_worse.filter(({ doubt }) => doubt);
+    const doubt = doubts.length ? `one run went wrong on ${doubts.map(({ says }) => says).join(', ')}` : more_failures > 0 || more_deaths > 0 ? 'it failed or died once more than the first' : null;
     const surely_worse = [failing, dying].some(({ verdict }) => verdict === 'better'); // more of it
     const looks = looksBeside(valid, courses, first, name, limit);
     const time = compareScores(pairs(valid.filter(row => row.success), courses, first, name, 'time'), limit);
@@ -166,15 +180,17 @@ function compare(rows, courses, first, name, limits, limit) {
     else if (found === 'better') {
         const but = inhuman ?? less_safe ?? looks.problem;
         if (but) [kind, verdict] = ['no', `**not better: ${but}** (better otherwise)`];
+        else if (doubt) [kind, verdict] = ['no', `**not settled: ${doubt}. Play more runs** (better otherwise)`];
         else {
-            verdict += ended.verdict === 'better' ? ', gets there more often or less hurt' : time?.verdict === 'worse' ? ', as safe and faster' : ', and no less safe';
+            const faster = time?.verdict === 'worse';
+            verdict += ended.verdict === 'better' ? ', gets there more often or less hurt' : got_worse.length ? faster ? ', faster' : '' : faster ? ', as safe and faster' : ', and no less safe';
             if (!looks.known) verdict += ', but how it moves its head is not known';
         }
     }
     // a course that got worse is named whatever the verdict, once
     const unsaid = got_worse.filter(({ says }) => !verdict.includes(says));
     if (unsaid.length) verdict += `; worse on ${unsaid.map(({ says }) => says).join(', ')}`;
-    const but = unsettled ?? inhuman ?? less_safe ?? looks.problem;
+    const but = unsettled ?? inhuman ?? less_safe ?? looks.problem ?? doubt;
     return { name, kind, verdict, score, place, time, faster: time?.verdict === 'worse', but, looks: looks.says };
 }
 

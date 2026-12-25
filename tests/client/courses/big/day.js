@@ -1,11 +1,11 @@
 // Plays the big run once, as a process of its own: one game, one bot with the stand-in for its model, and one recording.
-// days.js starts it, with what to do as JSON in BIG_DAY: {world, recordings, commit, branch, command}. It tells how it went with process.send.
+// days.js starts it, with what to do as JSON in BIG_DAY: {world, recordings, film, commit, branch, command}. It tells how it went with process.send.
 
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { finish, begin, readRunJson, writeEvents, writeRun } from '../../recording/store.js';
+import { finish, begin, packFilm, readRunJson, writeEvents, writeRun } from '../../recording/store.js';
 import { kill, killAll, sleep, start, until } from '../../lib/checks.js';
 import { driver, endGame, focus, gameRuns, removeWorld, startGame, status, type } from '../../lib/game.js';
 import { AGENT_PORT, MINDSERVER_PORT, removeTemp, root, tempFile, token } from '../../lib/places.js';
@@ -22,7 +22,8 @@ const HUNGER = 6; // half drumsticks that it starts without
 const LOOK_S = 1;
 const NAME = `day${process.env.CLIENT_TEST_SLOT ?? ''}`; // of the bot, whose folder is its own in each game
 
-const { world, recordings, ...about } = JSON.parse(process.env.BIG_DAY);
+const FILM = { width: 960, height: 540, per_tick: 3 };
+const { world, recordings, film, ...about } = JSON.parse(process.env.BIG_DAY);
 
 let bot = null;
 /** The bot as its owner would have it, but for who thinks for it. */
@@ -57,7 +58,7 @@ function listen(events, state) {
 /** Watches the day until it is over. @returns why it ended */
 async function watch(events, state, describes) {
     const began = Date.now();
-    let last = '', gained = Date.now(), deaths = 0, was_dead = false, orders = 0;
+    let last = '', gained = Date.now(), deaths = 0, looks = 0;
     const places = [];
     while (true) {
         await sleep(LOOK_S * 1000);
@@ -65,18 +66,16 @@ async function watch(events, state, describes) {
         if (bot.exitCode !== null) return 'the bot went down';
         await happened(events);
         const now = await status();
-        const [health, inventory] = [await run('data get entity TestOwner Health'), await run('data get entity TestOwner Inventory')];
-        const dead = / 0\.0f/.test(health);
-        if (dead && !was_dead) {
-            deaths++;
+        const inventory = await run('data get entity TestOwner Inventory');
+        // who dies stands at home again in the same moment, so the game counts
+        const died = Number((await run('scoreboard players get TestOwner died')).match(/has (\d+)/)?.[1] ?? 0);
+        if (died > deaths) {
+            deaths = died;
             events.push({ wall: Date.now(), kind: 'died', text: '', data: { deaths } });
-        }
-        if (!dead && was_dead) {
             if (deaths > 1) return 'died twice';
             await sleep(1500); // a person sees first where they are
             await type('/bot resume');
         }
-        was_dead = dead;
         const at = [now.x, now.y, now.z];
         if (inventory !== last || !places.some(place => Math.hypot(...place.map((value, i) => value - at[i])) < NEW_PLACE)) {
             gained = Date.now();
@@ -94,8 +93,8 @@ async function watch(events, state, describes) {
             return 'stuck';
         }
         if (Date.now() - began > MOST_MINUTES * 60000) return 'too late';
-        orders++;
-        if (orders % 60 === 0) console.log(`${Math.round((Date.now() - began) / 60000)} min, at ${at.map(Math.round)}, ${events.findLast(({ kind }) => kind === 'task')?.text ?? 'nothing yet'}`);
+        looks++;
+        if (looks % 60 === 0) console.log(`${Math.round((Date.now() - began) / 60000)} min, at ${at.map(Math.round)}, ${events.findLast(({ kind }) => kind === 'task')?.text ?? 'nothing yet'}`);
     }
 }
 
@@ -114,9 +113,10 @@ async function main() {
     await run('effect give @a hunger 30 200 true');
     await until('it to be a little hungry', async () => Number((await run('data get entity TestOwner foodLevel')).match(/(\d+)$/)?.[1]) <= 20 - HUNGER, 30);
     await run('effect clear @a');
+    await run('scoreboard objectives add died deathCount');
     await driver('motion'); // what was before does not belong to the day
     const dir = begin({ scenario: 'The big run', world, agent: 'client-courses', stand_in: true, machine: process.platform === 'win32' ? 'this PC' : 'nzxt', ...about }, { folder: recordings });
-    await driver('tape', { folder: dir });
+    await driver('tape', { folder: dir, ...film ? { film: FILM } : {} });
     relay.from_mod.length = 0;
     await type(`/bot !goal("${GOAL}")`);
     let result = 'the runner failed';
@@ -127,12 +127,13 @@ async function main() {
     }
     const inventory = await run('data get entity TestOwner Inventory').catch(() => '');
     const carried = [...inventory.matchAll(/count: (\d+)[^{}]*?id: "minecraft:(\w+)"/g)].map(([, count, id]) => `${count} ${id}`);
-    await driver('tape', { stop: true }).catch(() => {});
+    // what was filmed is told when the film is written to its end
+    const taped = await driver('tape', { stop: true }).catch(() => ({}));
     // in the recording's own folder, also when the game is gone
     const asked = readFileSync(orders, 'utf8').split('\n').filter(line => line).map(line => JSON.parse(line));
     writeEvents(dir, [...events, ...asked]);
     writeFileSync(path.join(dir, 'seen.jsonl'), relay.from_mod.filter(({ message }) => message.event === 'seen').map(({ text }) => `${text}\n`).join(''));
-    const { rows, events: all } = finish(dir, { result, ended: Date.now(), carried });
+    const { rows, events: all } = finish(dir, { result, ended: Date.now(), carried, ...film ? { film: packFilm(dir, { ...FILM, ...taped.film }) } : {} });
     const chapters = chaptersOf(rows, all, describes);
     writeRun(dir, { ...readRunJson(dir), chapters });
     writeEvents(dir, [...all, ...chapters.map(({ from, id, title }) => ({ n: from, tick: rows[from].tick, wall: rows[from].wall, kind: 'chapter', text: title, data: { id } }))].sort((a, b) => a.n - b.n || a.wall - b.wall));

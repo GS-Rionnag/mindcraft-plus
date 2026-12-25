@@ -47,6 +47,11 @@ final class Tape {
         n = 0;
     }
 
+    /** @return the number of the row written last, or -1. To be asked on the thread of the game */
+    static int last() {
+        return rows == null ? -1 : n - 1;
+    }
+
     /** @return how many rows were written */
     static int stop() {
         if (rows == null) return 0;

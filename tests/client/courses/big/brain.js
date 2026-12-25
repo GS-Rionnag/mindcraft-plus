@@ -255,6 +255,8 @@ export async function serve(tell, { port = 0, faster = 1 } = {}) {
             const content = decide(messages);
             const pause = PAUSES[asked++ % PAUSES.length] / faster;
             const began = Date.now();
+            // how the last task ended, which is why it is asked
+            if (!kept && messages.length > 2) tell({ kind: 'report', wall: began, text: text(messages.at(-1).content), data: { n: asked } });
             tell({ kind: 'question', wall: began, text: kept ? 'shorten the conversation' : 'what next', data: { n: asked, messages: messages.length } });
             setTimeout(() => {
                 tell({ kind: 'answer', wall: Date.now(), text: content.replace(/```command\n([\s\S]*?)\n```/, '$1'), data: { n: asked, by: 'stand-in', made_up: true, seconds: pause } });

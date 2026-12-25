@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { readRecording } from '../../recording/store.js';
+import { readRecording, recordings_folder, show } from '../../recording/store.js';
 import { findMoments, KINDS } from '../lib/moments.js';
 import { slotsFor } from '../lib/games.js';
 
@@ -21,12 +21,12 @@ export function describeDay({ dir, result, seconds, chapters, questions }) {
     return `${result}, ${seconds} s, of these ${Math.round(thought)} s thinking over ${questions} questions; ${chapters.join(' > ')}; odd moments: ${Object.entries(counts).map(([kind, count]) => `${KINDS[kind].name} ${count}`).join(', ') || 'none'}`;
 }
 
-/** @param {{repeats: number, games: number, name: string, world: string}} how */
-export async function playDays({ repeats, games, name, world }) {
+/** @param {{repeats: number, games: number, name: string, world: string, film: boolean}} how - filmed days go where the owner is shown them */
+export async function playDays({ repeats, games, name, world, film = false }) {
     const out = path.join(here, '../results', name);
-    const recordings = path.join(out, 'recordings');
+    const recordings = film ? recordings_folder() : path.join(out, 'recordings');
     mkdirSync(recordings, { recursive: true });
-    const about = { world, recordings, commit: git('rev-parse', 'HEAD'), branch: git('rev-parse', '--abbrev-ref', 'HEAD'), command: `node tests/client/courses/run.js ${process.argv.slice(2).join(' ')}` };
+    const about = { world, recordings, film, commit: git('rev-parse', 'HEAD'), branch: git('rev-parse', '--abbrev-ref', 'HEAD'), command: `node tests/client/courses/run.js ${process.argv.slice(2).join(' ')}` };
     const days = [];
     let next = 0;
     await Promise.all(slotsFor(games, Number(process.env.CLIENT_TEST_SLOT ?? 0)).map(async slot => {
@@ -45,6 +45,9 @@ export async function playDays({ repeats, games, name, world }) {
             });
         }
     }));
+    const whole = days.filter(({ dir, chapters }) => dir && chapters.length).sort((a, b) => a.seconds - b.seconds);
+    // the middle one, so that nobody is shown a lucky day
+    if (film && whole.length) show(recordings, { latest: path.basename(whole[Math.floor((whole.length - 1) / 2)].dir) });
     const home = days.filter(({ result }) => result === 'home').length;
     console.log(`\n${home} of ${days.length} days ended at home. Recordings in ${recordings}`);
     return home;

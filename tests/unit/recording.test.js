@@ -8,7 +8,7 @@ import { findMoments } from '../client/courses/lib/moments.js';
 import { KEY, STATE } from '../client/courses/lib/ticks.js';
 import { sameMoment } from '../client/recording/moment.js';
 import { packNote } from '../client/recording/package.js';
-import { begin, finish, isClean, list, readRecording, readRunJson, rowAt, writeEvents, writeRun } from '../client/recording/store.js';
+import { begin, finish, isClean, list, readRecording, readRunJson, rowAt, show, writeEvents, writeRun } from '../client/recording/store.js';
 import { tell } from '../client/recording/tell.js';
 import { callers, watch } from '../client/recording/who_asked.js';
 
@@ -55,6 +55,15 @@ test('a run whose process is gone is packed by the next who reads it, and stays 
     writeRun(dir, { ...readRunJson(dir), pid: 2 ** 30 });
     const { run, rows } = readRecording(dir);
     assert.deepEqual([rows.length, run.ended, run.result], [80, null, 'broke off']);
+});
+
+test('what the owner picked as best stays until they pick another', (t) => {
+    const folder = mkdtempSync(path.join(tmpdir(), 'recordings-'));
+    t.after(() => rmSync(folder, { recursive: true, force: true }));
+    assert.deepEqual(show(folder, { latest: 'one', best: 'one' }), { latest: 'one', best: 'one', by: 'rule' });
+    assert.deepEqual(show(folder, { best: 'two', by: 'owner' }), { latest: 'one', best: 'two', by: 'owner' });
+    assert.deepEqual(show(folder, { latest: 'three', best: 'three' }), { latest: 'three', best: 'two', by: 'owner' });
+    assert.equal(show(folder, { best: 'three', by: 'owner' }).best, 'three');
 });
 
 test('a run is not clean when pictures are missing or the ticks came late', () => {
