@@ -175,6 +175,11 @@ test('another that comes a moment after the first is a decision of its own, with
     assert.equal(t.lines.length, 2, t.lines.join());
 }));
 
+test('another kind that comes to it gets its line, though the same is done about it', () => among([at('zombie', 0.5, 12, { speed: 0 }), at('skeleton', 0.5, 45)], 'enemy: ignore, leave never', async (t) => {
+    await walks(t, 50);
+    assert.deepEqual(t.lines.slice(0, 2).map(line => line.split(' ')[0]), ['zombie', 'skeleton'], t.lines.join());
+}));
+
 test('the number counts: one is fought, and two are run from', async () => {
     const orders = '2 or more zombies: away, leave at 6\none zombie: kill, leave at 6';
     await among([at('zombie', 0.5, 14)], orders, async (t) => { await walks(t); assert.match(t.lines[0], /: kill/); });

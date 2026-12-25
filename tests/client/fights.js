@@ -534,7 +534,7 @@ const SCENES = {
         const after = Math.round(near(0, 5000));
         await Promise.race([sleep(after), task.then(() => sleep(100))]);
         if (!body.has_control) return `it was over before the owner came: ${shown}`;
-        const doing = `${runner.current?.name ?? 'nothing'}${runner.chosen?.do ? ` (${runner.chosen.do})` : ''}`;
+        const doing = `${runner.current?.name ?? 'nothing'}${meetings.busy_since ? `, in the middle of: ${meetings.now?.choice.do}` : ''}`;
         await driver('focus_event', { focused: true });
         const asked = Date.now();
         if (round % 2) await driver('button', { button: 0, action: 1 }).then(() => driver('button', { button: 0, action: 0 }));
