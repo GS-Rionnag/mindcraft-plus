@@ -20,8 +20,11 @@ import { build, goThere } from './topics/travel.js';
 const F5 = 294;
 const pictures = path.join(game, 'screenshots');
 const list = path.join(game, 'film-passing.json');
-const COW = { to: [0, 0, 40], build: [summon('cow', 3, 20), 'fill -1 -1 -1 1 -1 44 dirt_path'] };
-const HUSK = { to: [0, 0, 40], build: ['fill -1 -1 -1 1 -1 44 dirt_path'] };
+const COW = { to: [0, 0, 40], build: [summon('cow', 3, 20), 'fill -1 -1 -1 1 -1 44 oak_planks'] };
+const HUSK = { to: [0, 0, 40], build: ['fill -1 -1 -1 1 -1 44 oak_planks'] };
+const TRIES = 4;
+// the pictures shown again slowly, by what is done
+const SLOWLY = { look: [45, 105], hit: [60, 120], two: [55, 145] };
 // name, course, whether from behind, what to do beside the walk, and the caption
 const TAKES = [
     ['before', COW, false, null, 'BEFORE  runs past the cow'],
@@ -33,21 +36,31 @@ const TAKES = [
     ['two-behind', HUSK, true, 'two', 'the same, from behind'],
 ];
 
+const clean = (name) => { for (const file of readdirSync(pictures)) if (new RegExp(`^passing-${name}-\\d+\\.png$`).test(file)) rmSync(path.join(pictures, file)); };
+
+/** Films one walk. What did not come off is filmed again, and it says how often. */
 async function take(app, [name, course, , what]) {
-    await kill();
-    await server('difficulty peaceful');
-    const { origin, to } = await build(course);
-    await server('effect clear @a');
-    let more = what === 'look' ? { watch: { entity_type: 'cow' } } : {};
-    if (what === 'hit' || what === 'two') {
-        await server('difficulty easy');
-        await server('item replace entity @a hotbar.0 with iron_sword');
-        more = { hit: await bringHusks(origin, what === 'two' ? [[1, 26], [-1, 35]] : [[1, 26]]) };
-    } else await server('clear @a');
-    await driver('film', { name: `passing-${name}-` });
-    const { answer } = await goThere(app, { block_loc: to }, 40, 1, more);
-    await driver('film');
-    console.log(name, answer.text.replaceAll('\n', ' '));
+    for (let i = 1; i <= TRIES; i++) {
+        await kill();
+        await server('difficulty peaceful');
+        const { origin, to } = await build(course);
+        await server('effect clear @a');
+        await server('effect give @a instant_health 1 5 true');
+        let more = what === 'look' ? { watch: { entity_type: 'cow' } } : {};
+        if (what === 'hit' || what === 'two') {
+            await server('difficulty easy');
+            await server('item replace entity @a hotbar.0 with iron_sword');
+            more = { hit: await bringHusks(origin, what === 'two' ? [[2, 27], [-2, 36]] : [[2, 27]]) };
+        } else await server('clear @a');
+        await driver('film', { name: `passing-${name}-` });
+        const { answer: { text } } = await goThere(app, { block_loc: to }, 40, 1, more);
+        await driver('film');
+        const came_off = text.includes('DONE') && (what !== 'look' || text.includes('You looked at')) && (text.match(/You hit /g)?.length ?? 0) === (more.hit?.length ?? 0);
+        console.log(`${name}, try ${i}: ${came_off ? 'as wanted' : 'NOT as wanted'}. ${text.replaceAll('\n', ' ')}`);
+        if (came_off) return;
+        await sleep(2000); // the last pictures are still being written
+        if (i < TRIES) clean(name);
+    }
 }
 
 async function play() {
@@ -58,7 +71,9 @@ async function play() {
         await newWorld();
         await connected();
         await focus();
+        await server('gamerule send_command_feedback false');
         await server('time set noon');
+        await server('gamerule advance_time false');
         const app = await connectApp();
         await sleep(6000); // what stands in the chat fades
         for (const behind of [false, true]) {
@@ -88,15 +103,19 @@ function ffmpeg(args) {
 /** Two takes side by side, each with its caption, then all pairs one after the other. The last one is alone. */
 function put(out) {
     const parts = [];
+    const label = (text) => `drawtext=fontfile='C\\:/Windows/Fonts/arial.ttf':text='${text}':x=20:y=45:fontsize=28:fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=8`;
+    const add = (takes, rate, from, to, more) => {
+        const inputs = takes.flatMap(([name]) => ['-framerate', String(rate), '-start_number', String(from), '-i', path.join(pictures, `passing-${name}-%05d.png`)]);
+        const side = (i) => `[${i}]scale=960:540,${label(takes[i][4] + more)},tpad=stop_mode=clone:stop_duration=60[s${i}]`;
+        const part = path.join(game, `film-passing-${parts.length}.mp4`);
+        ffmpeg([...inputs, '-filter_complex', `${side(0)};${side(1)};[s0][s1]hstack,scale=1600:-2`, '-t', String((to - from) / rate), '-r', '20', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '25', part]);
+        parts.push(part);
+    };
     for (const names of [['before', 'look'], ['look', 'look-behind'], ['hit', 'hit-behind'], ['two', 'two-behind']]) {
         const takes = names.map(name => TAKES.find(([other]) => other === name));
-        const label = (text) => `drawtext=fontfile='C\\:/Windows/Fonts/arial.ttf':text='${text}':x=20:y=h-50:fontsize=28:fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=8`;
-        const inputs = takes.flatMap(([name]) => ['-framerate', '20', '-i', path.join(pictures, `passing-${name}-%05d.png`)]);
-        const longest = Math.max(...takes.map(([name]) => readdirSync(pictures).filter(file => new RegExp(`^passing-${name}-\\d+\\.png$`).test(file)).length)) / 20;
-        const side = (i) => `[${i}]scale=960:540,${label(takes[i][4])},tpad=stop_mode=clone:stop_duration=10[s${i}]`;
-        const part = path.join(game, `film-passing-${parts.length}.mp4`);
-        ffmpeg([...inputs, '-filter_complex', `${side(0)};${side(1)};[s0][s1]hstack,scale=1600:-2`, '-t', String(longest), '-r', '20', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '25', part]);
-        parts.push(part);
+        const longest = Math.max(...names.map(name => readdirSync(pictures).filter(file => new RegExp(`^passing-${name}-\\d+\\.png$`).test(file)).length));
+        add(takes, 20, 0, longest, '');
+        add(takes, 5, ...SLOWLY[takes[1][3]], ' (4 times slower)');
     }
     const all = path.join(game, 'film-passing.txt');
     writeFileSync(all, parts.map(part => `file '${part.replaceAll('\\', '/')}'`).join('\n'));
