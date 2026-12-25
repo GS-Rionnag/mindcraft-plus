@@ -108,9 +108,12 @@ Any other app that can start a local (stdio) MCP server works the same way: comm
 | `/bot collect 10 wood` | Digs what it sees with the best tool in the hotbar, and picks up the drops. "wood", "stone", "dirt", "grass" and "coal" work as well as exact names. It counts what arrived in the inventory |
 | `/bot eat something` | Eats one food from the hotbar that does no harm: no rotten flesh, raw chicken or pufferfish unless you name it |
 | `/bot put down a torch` | Places one block on the ground in front of it |
+| `/bot dig down 20 blocks` | Digs a stair, so that it can walk back up, and ends about as far to the side. It stops before lava, water and a drop and tells you why. With torches in the hotbar it puts one on the wall where it gets dark |
+| `/bot get back to the surface` | Goes out the way it came in. When it does not know a way, it digs a stair up |
 
 It uses only what is in the hotbar; it can move things there, see below. It does not dig what it stands on, blocks with lava or water against them, or what would
-fall on it, and it leaves stone alone when it has no pickaxe.
+fall on it, and it leaves stone alone when it has no pickaxe. A stair goes only through natural ground: it goes round planks, bricks
+and other things that somebody may have built, or stops there. Dirt and stone that you placed look the same to it as any other.
 
 ## Inventory, crafting, chests and furnaces
 

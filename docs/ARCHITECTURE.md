@@ -207,6 +207,11 @@ OutsideAgents ─────┘                  src/body/skills/              
   (`MINDCRAFT_CLIENT_FILE` overrides the path). It refuses a wrong token, any browser (an Origin header, or a Host that is not this PC), and a second mod.
 - `skills/mine.js` finds, digs and picks up; `use.js` eats and places; `names.js` knows what "wood" and "grass" mean. They
   hold the buttons with `hold(keys, on)`, which ties them to one block. `digProblem` in `mine.js` decides what is not safe to dig.
+- `skills/stair.js` digs down and gets up to the surface, always by a stair: never what the player stands on, and each block
+  comes into view before the next step. What it may dig is the list `NATURAL`; anything else may be somebody's build.
+  `skills/place.js` places one block against a side of another, for other skills to use.
+- `outside.js` tells whether the player is out in the open, from `sky` in the state (the daylight where its eyes are) and what
+  was seen around it. `body.way_out` is where it last was so, which is the way out of a cave or mine it went into.
 - `skills/screen.js` is the hands in an inventory screen. `Work` compares every click with what the game's rules make of it
   (`afterClick`), and after a misclick puts down what is on the cursor and looks again. `inScreen` closes the screen
   whatever happens. `container.js` gets to a chest, table or furnace and opens it, `items.js` equips, discards and uses
