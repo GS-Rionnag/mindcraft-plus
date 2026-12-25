@@ -182,6 +182,7 @@ test('the MindServer saves the agents it holds, with their settings as they are 
     mindserver.registerAgent(settingsFor('dee'));
     mindserver.registerAgent(settingsFor('eli', { port: 25566 }));
     socket.emit('bot-output', 'dee', 'hello from dee');
+    socket.emit('bot-output', 'dee', 'only see-all knows this', false);
     await sleep(50);
 
     assert.equal((await ask('save-session', { name: 'bad name' })).success, false);
@@ -199,6 +200,7 @@ test('the MindServer saves the agents it holds, with their settings as they are 
     assert.equal(session.agents[1].settings.port, 25566, 'and each agent keeps its own settings');
     assert.match(read('sessions/run/bots/dee/memory.json'), /dee before/);
     assert.match(read('sessions/run/firehose.jsonl'), /hello from dee/);
+    assert.doesNotMatch(read('sessions/run/firehose.jsonl'), /only see-all/);
 
     const list = await ask('get-sessions');
     assert.ok(list.sessions.some(s => s.name === 'run' && s.agents.length === 2));
