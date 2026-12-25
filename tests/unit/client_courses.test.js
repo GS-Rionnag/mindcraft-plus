@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { test } from 'node:test';
-import { voxelize } from '../challenges/lib/cell.js';
+import { seeded, voxelize } from '../challenges/lib/cell.js';
 import { courses } from '../client/courses/basic/index.js';
 import { Candidate } from '../client/courses/lib/candidate.js';
 import { readIdea, unlikeHands } from '../client/courses/lib/code.js';
@@ -18,6 +18,7 @@ import { roundText } from '../client/courses/lib/record.js';
 import { company, next, plan } from '../client/courses/lib/schedule.js';
 import { compareScores } from '../client/courses/lib/stats.js';
 import { freshSeeds, suiteOf } from '../client/courses/lib/suites.js';
+import { countLuck, drawRace } from '../client/courses/luck.js';
 import { lossesOf, numbersOf, say, tableOf } from '../client/courses/lib/numbers.js';
 import { KEY, STATE, arrivedAt, readHappenings, readTicks } from '../client/courses/lib/ticks.js';
 import { steadiness } from '../client/courses/lib/view.js';
@@ -295,6 +296,15 @@ test('the same code twice is never better, whatever the runs say', () => {
     assert.equal(with_code('one', 'two').kind, 'better');
     assert.equal(with_code('one', 'one').kind, 'same');
     assert.match(with_code('one', 'one').verdict, /the same code as a.*luck/);
+});
+
+test('races drawn from runs of the same code use each run once, and hardly ever find a better side', () => {
+    const run = run_of(['flat', 'far'].flatMap(course => Array.from({ length: 32 }, (_, i) => result('ab'[i % 2], i >> 1, { course, time: 5 + (i * 7 % 32) / 50 }))));
+    const { rows } = drawRace(run, 4, seeded(1));
+    assert.equal(rows.length, 16);
+    assert.equal(new Set(rows.map(({ course, time }) => `${course} ${time}`)).size, 16);
+    const { better = 0, worse = 0 } = countLuck(run, 4, 20);
+    assert.ok(better + worse <= 4, `${better} better and ${worse} worse of 20`);
 });
 
 test('a race that was stopped has no verdict until the rest is played', () => {
