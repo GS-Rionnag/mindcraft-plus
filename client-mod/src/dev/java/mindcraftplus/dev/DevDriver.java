@@ -349,10 +349,9 @@ public final class DevDriver implements ClientModInitializer {
             row.addProperty("aim", String.valueOf(aim));
             row.addProperty("unseen", (Integer) inside(motor, motor.getClass(), "unseen"));
             row.addProperty("creature", String.valueOf(inside(motor, motor.getClass(), "creature")));
-            var can = motor.getClass().getDeclaredMethod("canStrike", int.class);
+            var can = motor.getClass().getDeclaredMethod("canStrike", aim.getClass());
             can.setAccessible(true);
-            int id = (Integer) inside(aim, aim.getClass(), "id");
-            row.addProperty("can", (Boolean) can.invoke(motor, id));
+            row.addProperty("can", (Boolean) can.invoke(motor, aim));
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException(e);
         }
