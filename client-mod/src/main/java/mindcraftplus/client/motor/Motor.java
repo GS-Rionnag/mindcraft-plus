@@ -46,6 +46,7 @@ public final class Motor {
     private static final double SWEEP = 1.4; // blocks around it that a sword reaches too, with some room
     private static final double LANDS = 0.55; // blocks over the ground under which a blow falls out of a jump
     private static final double HOP = 1.4; // blocks a jump goes up at most
+    private static final int PATIENCE = 4; // ticks
     private static final double STARE = 12; // degrees kept from the eyes of an enderman
     private static final int DRAWN = 21; // ticks
     private static final double ARROW_ROOM = 1; // blocks between an arrow and what is to be spared
@@ -78,6 +79,8 @@ public final class Motor {
     private boolean falls;
     private double heightWas;
     private double ground; // the height it stood at last
+    private double toPitch; // what the view is on its way to
+    private int waited; // ticks a blow that would have hit waited for the view to be on the middle part
     private int sinceClick = 1000;
     private int strikes;
     private int shots;
@@ -110,6 +113,7 @@ public final class Motor {
             creatureMoves = creatureWalks = Vec3.ZERO;
             unseen = seen = 0;
             part = MiddlePart.any(random);
+            waited = 0;
         }
         aim = new Aim.Creature(orders);
         aimed = false;
@@ -249,6 +253,7 @@ public final class Motor {
         if (strike && click(options.keyAttack)) {
             strikes++;
             part = MiddlePart.any(random);
+            waited = 0;
             sinceClick = 0;
         }
         if (shoot && click(options.keyUse)) {
@@ -312,11 +317,12 @@ public final class Motor {
         Sight sight = Sight.now();
         if (sight.stillHurt(orders.id)) return false;
         Vec3 eye = player.getEyePosition();
-        boolean on_it = Heights.hit(creature, eye, view(player), player.entityInteractionRange())
-            .map(point -> sight.first(orders.id, point)).orElse(false);
-        if (!on_it) return false;
+        Vec3 on = Heights.hit(creature, eye, view(player), player.entityInteractionRange()).filter(point -> sight.first(orders.id, point)).orElse(null);
+        if (on == null) return false;
         // out of a jump the blow comes late on the way down: that does half as much again, and the view need not go up and down with the jump
         if (!player.onGround() && !player.isInWater() && !player.onClimbable() && (!falls || player.getY() > ground + LANDS)) return false;
+        // one that runs in is under the crosshair before the view is where it goes. Nobody hits that early, but nobody waits for long either
+        if (!MiddlePart.isOn(creature, on) && Math.abs(player.getXRot() - toPitch) > ALONG && ++waited <= PATIENCE) return false;
         // only a sword has a sweep, and not in a blow that falls out of a jump
         if (!Hands.sweeps(player) || !player.onGround() && falls) return true;
         AABB space = creature.inflate(SWEEP, 0.5, SWEEP);
@@ -509,6 +515,7 @@ public final class Motor {
             }
             pitch = there;
         }
+        toPitch = pitch;
         return new double[] {yaw, pitch, MiddlePart.size(creature, eye, near)};
     }
 

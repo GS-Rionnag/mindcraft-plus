@@ -201,7 +201,7 @@ export class SimFight extends SimBody {
             this.unasked++;
             fire();
         } else if (!item.loaded) {
-            if (this.pull >= 25) item.loaded = true; // while the button is held yet
+            if (this.pull >= (this.loads ?? 25)) item.loaded = true; // while the button is held yet
             this.pull = use ? (this.pull ?? 0) + 1 : 0;
         }
         this.used = use;
@@ -263,8 +263,8 @@ export class SimFight extends SimBody {
                     this.arrows.push({ x: pos.x + (this.random() - 0.5) * away * 0.06, z: pos.z + (this.random() - 0.5) * away * 0.06, ticks: Math.round(away / 1.6), damage: mob.damage, from: mob });
                 } else if (!mob.draw && --mob.wait <= 0) mob.draw = 1;
             } else if (mob.type === 'creeper') {
-                if (away < 3 || mob.swell > 0 && away < 7) mob.swell++;
-                else mob.swell = Math.max(0, mob.swell - 1);
+                mob.lit = away < 3 || !!mob.lit && away < 7; // once it goes out, it lights again only from near by
+                mob.swell = Math.max(0, mob.swell + (mob.lit ? 1 : -1));
                 if (mob.swell > 0) speed = 0;
                 if (mob.swell >= 30) {
                     mob.gone = true;

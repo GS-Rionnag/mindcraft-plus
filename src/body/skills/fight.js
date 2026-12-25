@@ -25,7 +25,6 @@ const CREEPER_MS = 6000; // one that went out of view is still coming for so lon
 const CREEPER_PACE = 2.6; // blocks a second
 const SHOOT_FROM = 6; // blocks. Nearer than this a bow is too slow
 const DRAW_STATES = 80; // of a bow that finds no free way
-const LOADED = 26; // states of a crossbow
 const SPARED_MS = 3000; // where one to spare was seen counts for so long
 const HELD_BACK = 6; // states a blow is held back for one to spare, before it jumps for it
 const BESIDE = 3; // blocks from the enemy at which one to spare can be what holds it back
@@ -271,6 +270,7 @@ export class Fight {
         this.in_air = state.on_ground ? 0 : this.in_air + 1;
         if (!free) {
             if (this.in_air && this.in_air < JUMP) return undefined; // from up there the ground looks like a drop
+            if (this._backsOffLit()) return undefined;
             if (this.no_way.get(foe.id) >= NO_WAY || this.no_ways >= NO_WAYS) {
                 // another of them may stand where one can get to
                 if (this.no_ways >= NO_WAYS || !this._leaves(foe, UNREACHED)) return { ended: 'no way', name: this.name };
@@ -443,6 +443,17 @@ export class Fight {
         return true;
     }
 
+    /** With no free line to the target, away from a creeper that hisses: a journey would be cut at once, with the keys still down. */
+    _backsOffLit() {
+        const { state, stance } = this;
+        const lit = this.all.find(({ id, away }) => this.hissing.has(id) && away < CREEPER_OUT);
+        if (!lit) return false;
+        stance.face(lit.id, blowAt(lit, state, this.toSpare(), this.fair(), false));
+        const steps = step(this.memory, state, { x: state.x - lit.x, z: state.z - lit.z }, { last: stance.keys });
+        stance.hold(steps ? [...steps.keys, ...steps.jump ? ['jump'] : []] : []);
+        return true;
+    }
+
     /** Where to go, as a direction, or nothing to stand. */
     _where(foe, crowd, ready, reach, line) {
         const { state } = this;
@@ -541,14 +552,15 @@ export class Fight {
         // under water an arrow gets nowhere, and there is no air
         const up = inWater(this.memory, state).deep ? ['jump'] : [];
         const clickable = !state.using && wouldUse(state);
-        // a crossbow is let go of when it is loaded, and the mod shoots it
-        // Until it is known whether it is loaded, use stays up: with a bolt in it that would shoot, whoever stands in the way
-        if (loading && state.using > LOADED && !this.loaded_at) this.loaded_at = this.states;
-        if (this.loaded_at && !this.asked && this.states - this.loaded_at >= 2) {
+        // The server says when a crossbow is loaded, and a slow one says it late. So the button stays down until the mod, which sees the bolt,
+        // lets go of it. Then it is time to ask, and the mod shoots
+        if (loading && state.using > 0) {
+            this.pulls = true;
+        } else if (this.pulls && !this.asked) {
             this.asked = true;
-            stance._ask(this.look().then(() => { this.loaded_at = this.asked = undefined; }));
+            stance._ask(this.look().then(() => { this.pulls = this.asked = undefined; }));
         }
-        const press = crossbow ? loading && !this.loaded_at : true;
+        const press = !crossbow || loading;
         // letting go of the button and pressing it again are two states
         const again = this.shots_held !== state.shots;
         this.shots_held = state.shots;

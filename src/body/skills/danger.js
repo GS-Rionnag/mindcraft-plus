@@ -85,6 +85,11 @@ export class Approach {
         return this.hurt_at.has(id);
     }
 
+    /** Seconds since it did. */
+    hitAgo(id) {
+        return Math.round((Date.now() - this.hurt_at.get(id)) / 1000);
+    }
+
     /** true, false, or undefined when it was not watched for long enough. */
     comes(id) {
         const pace = this.were.get(id)?.pace;
@@ -115,6 +120,9 @@ export function threatsTo(body, state, { fresh = FRESH_MS, far = FAR } = {}) {
         .sort((a, b) => a.away - b.away);
 }
 
+/** A friend who hit once by mistake and then walks along is told of for long, and the age of the blow tells that apart. */
+const hitTold = (seconds) => seconds < 5 ? 'hit you' : `hit you ${seconds} seconds ago`;
+
 /** How long a fight with it would be. How hurt it is does not show, so this is for one that is not. */
 function blowsTold(entity, melee) {
     const blows = entity.player === undefined && blowsFor(melee, entity);
@@ -125,7 +133,7 @@ function blowsTold(entity, melee) {
 function told(entity, approach, by, melee) {
     const comes = approach.comes(entity.id);
     const does = isLit(entity) ? 'about to blow up' : isShooter(entity) && entity.using ? 'drawing its bow' : comes ? 'coming' : comes === false ? 'not coming' : null;
-    const looks = [entity.baby && 'baby', does, by.has(entity.id) && (approach.saw(entity.id) ? 'hit you' : 'stood where the blow came from'), entity.burning && 'burning', entity.holds && `holds ${entity.holds}`, entity.wears && `wears ${entity.wears.join(' and ')}`, blowsTold(entity, melee)].filter(Boolean);
+    const looks = [entity.baby && 'baby', does, by.has(entity.id) && (approach.saw(entity.id) ? hitTold(approach.hitAgo(entity.id)) : 'stood where the blow came from'), entity.burning && 'burning', entity.holds && `holds ${entity.holds}`, entity.wears && `wears ${entity.wears.join(' and ')}`, blowsTold(entity, melee)].filter(Boolean);
     return `${entity.player === undefined ? entity.type : `player ${entity.player}`} (entity ${entity.id}) ${[`${Math.round(entity.away)} blocks away`, ...looks].join(', ')}`;
 }
 
