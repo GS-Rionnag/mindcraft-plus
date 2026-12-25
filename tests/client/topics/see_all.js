@@ -172,7 +172,6 @@ async function play() {
     await tap(KEY.ENTER);
     await until('see-all', async () => (await label()).endsWith('| SEE-ALL'));
     check('the owner switches it on by typing, also where a link wrote before', true, await label());
-    await driver('screenshot', { name: 'see-all.png' });
     const told = await call('view');
     check('an outside agent is told', /^The owner has switched on SEE-ALL/.test(told.text), first(told.text));
     check('and knows of the ore behind the wall', /diamond_ore: 2 seen/.test(told.text), told.text.match(/.*diamond_ore.*/)?.[0]);
@@ -181,6 +180,7 @@ async function play() {
     console.log(`      a look at everything within 32 blocks took ${relay.view_ms.slice(view_from).join(', ')} ms`);
     const seeing = await frames();
     console.log(`      sight: ${plain.text}\n      see-all: ${seeing.text}`);
+    await driver('screenshot', { name: 'see-all.png' }); // not before: without a graphics card it takes a second of frames
     check('the frame rate is as before', seeing.fps >= plain.fps * 0.9, `${plain.fps} and ${seeing.fps}`);
 
     await home();

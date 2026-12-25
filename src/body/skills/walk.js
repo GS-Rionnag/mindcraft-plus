@@ -1,5 +1,5 @@
 import { distance, find, seenAgo } from './look.js';
-import { NO_WAY, travel } from './travel.js';
+import { MAX_SEARCH, NO_WAY, travel } from './travel.js';
 
 const REACH_BLOCK = 1.5; // from the middle of a solid block to that of any beside it
 const AHEAD = 24; // blocks. Those nearer are sent without asking, also with see-all
@@ -93,7 +93,8 @@ export async function travelTo(ctx, target, near, search) {
 async function journey(ctx, target, near, { stay = false, search }) {
     const { sees_all } = ctx.body;
     if (search === BY_TYPE && sees_all) {
-        search = SEARCH_BY_TYPE + 2 * distance(groundOf(ctx, target), await ctx.nextState());
+        // following a player who walks on takes longer than getting to what stays where it is
+        search = (target.entity?.player ? MAX_SEARCH : SEARCH_BY_TYPE) + 2 * distance(groundOf(ctx, target), await ctx.nextState());
         const first = await journey(ctx, target, near, { stay, search });
         if (first.reason !== NO_WAY || first.water === 'no air') return first;
         await learnAhead(ctx, groundOf(ctx, target), 0, FAR_ASIDE);

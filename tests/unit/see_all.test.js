@@ -309,6 +309,31 @@ test('places that sight knew or that the agent was given are not refused, also a
     assert.doesNotMatch(readFileSync(file, 'utf8'), /,|ore/);
 });
 
+test('a place the owner named stays allowed when see-all told of the ground there afterwards, and one named after that does not', async () => {
+    const file = path.join(folder, 'named', 'not_in_sight.json');
+    const [given, ground, ore] = [[0, 64, 30], [0, 63, 30], [20, 40, 30]];
+    const beside = [21, 40, 30];
+    const hidden = Object.fromEntries([given, ground, ore, beside].map(at => [at.join(), null])); // sight has seen none of them
+    const go = (outside, claude, at) => outside.call(claude, 'goTo', { target: { block_loc: at }, closeness: 500 });
+    await withOutside(async ({ body, outside, claude }) => {
+        outside.told = new ToldPlaces(file);
+        body.learnRegion = () => Promise.resolve();
+        Object.assign(body.state, { world: 'single:w#1', dimension: 'overworld' });
+        switchTo(body, true);
+        await outside.call(claude, 'status', {});
+        assert.match((await go(outside, claude, given)).text, /DONE/);
+        body.seen = { blocks: { grass_block: { count: 1, nearest: [ground] }, diamond_ore: { count: 1, nearest: [ore] } }, entities: [] };
+        await outside.call(claude, 'view', {});
+        for (const at of [ore, beside]) await go(outside, claude, at); // what it has from see-all does not become its own by asking for it
+        switchTo(body, false);
+        await outside.call(claude, 'status', {});
+        assert.match((await go(outside, claude, given)).text, /DONE/);
+        for (const at of [ground, ore, beside]) assert.match((await go(outside, claude, at)).text, /^REFUSED/, `${at}`);
+    }, {}, hidden);
+    const names = (at) => new ToldPlaces(file).names(['single:w#1', 'overworld'], { target: { block_loc: at } }, new WorldMemory());
+    assert.deepEqual([given, ground, ore, beside].map(names), [false, true, true, true], 'after a restart');
+});
+
 test('a place that was seen after it was told stays allowed after a restart', () => {
     const file = path.join(folder, 'later', 'not_in_sight.json');
     const params = { target: { block_loc: [7, 60, 9] } };
@@ -613,9 +638,9 @@ test('ore that is closed in on all sides is left alone and reported, and the ope
 });
 
 /** Runs a task in a world of blocks, and gives {status, message, walked, states, parts}. */
-async function walkSeeing(world, task, params, { entities = [], stop_after, start, air = 300 } = {}) {
+async function walkSeeing(world, task, params, { entities = [], stop_after, start, air = 300, on_tick = null } = {}) {
     const body = new SeeingWalker(world, start);
-    Object.assign(body, { entities, air });
+    Object.assign(body, { entities, air, on_tick });
     const runner = new TaskRunner(body, TASKS);
     try {
         await body.nextState();
@@ -669,6 +694,34 @@ test('nobody runs about for the nearest of a type that is closed in', async () =
         assert.match(message, /no way leads there from around here/);
         assert.ok(walked < 3 && states < 200, `${walked} blocks in ${states} states`);
     }
+});
+
+/** Steve, who walks away from the start over open ground, and stands still after some blocks. The mod tells of him every 4 ticks. */
+function walker(from, blocks) {
+    const steve = { id: 9, type: 'player', player: 'Steve', x: 0.5, y: 64, z: from, height: 1.8 };
+    let ticks = 0;
+    return {
+        entities: [steve],
+        on_tick: (body) => {
+            steve.z = Math.min(from + blocks, steve.z + 4.3 / 20);
+            if (ticks++ % 4 === 0) body.memory.learn({ world: 'sim', dimension: 'overworld', types: [], cells: [], entities: [{ ...steve }] });
+        },
+    };
+}
+
+test('a player who walks on is followed out of what was known at the start', async () => {
+    for (const [from, blocks] of [[32, 60], [40, 60], [47, 60], [20, 120]]) {
+        const { status, message } = await walkSeeing(new SimWorld(), 'goTo', { target: { player: 'Steve' } }, walker(from, blocks));
+        assert.equal(status, 'done', `from ${from} blocks: ${message}`);
+    }
+});
+
+test('a player in a closed room is given up without running about', async () => {
+    const steve = { id: 9, type: 'player', player: 'Steve', x: 3.5, y: 57, z: 3.5, height: 1.8 };
+    const { status, message, walked } = await walkSeeing(cave(), 'goTo', { target: { player: 'Steve' } }, { entities: [steve] });
+    assert.equal(status, 'failed');
+    assert.match(message, /no way leads there from around here/);
+    assert.ok(walked < 3, `${walked} blocks`);
 });
 
 test('a cave whose mouth is off to the side is found', async () => {

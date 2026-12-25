@@ -21,7 +21,7 @@ const MAX_FAILURES = 12;
 const MAX_FEET_LOOKS = 5;
 const MAX_HOVER = 40; // states in the air at one height
 const MAX_FALL = 600; // states in the air at all, which slow falling can make long
-const MAX_SEARCH = 150; // blocks walked, on top of twice the way there, without getting nearer than before, unless told otherwise
+export const MAX_SEARCH = 150; // blocks walked, on top of twice the way there, without getting nearer than before, unless told otherwise
 const JUMP_SLIDE = 6.5; // how much further a speed carries in a jump up a block than in one state
 const GROUND_SLIDE = 2.2; // how much further a speed carries on the ground, with a state to spare
 const KNOWN_AHEAD = 48; // with see-all: as far as walk.js asks for what is there
@@ -485,8 +485,9 @@ class Traveller {
             }
             return plan.reason;
         }
-        // with see-all what is between here and there is known, so a way that is not there would only be found far around
-        if (plan.status === 'partial' && this.body.sees_all && this.max_search !== undefined && distance(state, goal) < KNOWN_AHEAD) {
+        // with see-all what is between here and there is known, so a way that is not there would only be found far around.
+        // Not when the goal itself is not known yet: a player walks out of what was asked for, and a tree can be farther than that
+        if (plan.status === 'partial' && this.body.sees_all && this.max_search !== undefined && distance(state, goal) < KNOWN_AHEAD && this.memory.get(...blockOf(goal))) {
             this.hold([]);
             return NO_WAY;
         }

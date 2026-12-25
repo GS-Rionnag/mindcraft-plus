@@ -117,9 +117,9 @@ cannot see the switch itself, but it can see a player walk straight to hidden or
 - See-all has a conversation, goal and memory of its own, which begin empty. When you go back to sight they are deleted, and
   the bot goes on where it was before, with one note of which tasks it did meanwhile and no places.
 - Your own agent, such as Claude, is told of each switch. What it was told in see-all cannot be taken out of its
-  conversation, so afterwards it is refused the places and creatures it was told of there, and
-  what is within 3 blocks of them, unless you named them yourself or it saw them in sight. Start a new conversation in its app
-  to be sure that it has forgotten them.
+  conversation, so afterwards it is refused the places and creatures it was told of there, and what is within 3 blocks
+  of them, unless you named the place before it was told of anything near it, or it saw it in sight. Start a new
+  conversation in its app to be sure that it has forgotten them.
 - A task that is running when you switch ends.
 - The bot still walks, digs and looks with your keyboard and mouse, knows nothing of what is in a chest, and does not dig its way to
   ore that is closed in on all sides.

@@ -26,10 +26,12 @@ function placesIn(params) {
  * The places and creatures that outside agents were told of in see-all. An agent remembers what it was told after the owner
  * has switched back, so in sight it is refused what it can only have from there.
  *
- * That is not all it was told. See-all also lists what was in sight before, such as the owner's base, and repeats the places an
- * agent was given by its owner. Those are left out. What sight knows of the blocks near a place is noted beside it, because
- * the memory of sight is empty after a restart and this is not. An old look counts only while the same block is there: sight saw
- * air where a chest was put since, and knows nothing of the chest.
+ * That is not all it was told. See-all also lists what was in sight before, such as the owner's base, and repeats the places
+ * an agent was given by its owner. Those are left out. Such a place stays allowed when see-all tells of the ground beside it
+ * later, as a view after getting there always does. One that was named after something near it was told may come from that,
+ * and does not. What sight knows of the blocks near a place is noted beside it, because the memory of sight is empty after a
+ * restart and this is not. An old look counts only while the same block is there: sight saw air where a chest was put since,
+ * and knows nothing of the chest.
  *
  * In the file they are hashes, so that it cannot be read as a list of what see-all found. Who tries every place around the
  * player could still work them out: it guards against reading it by chance, and no more.
@@ -74,6 +76,8 @@ export class ToldPlaces {
      */
     learn(where, text, { own = [], sight = null, now = null } = {}) {
         const known = new Set(own.flatMap(placesIn));
+        this._note([], [...known].map(text => text.split(',').map(Number))
+            .filter(at => at.every(Number.isInteger) && !this._nearTold(where, at)).map(at => this._seenHash(where, at)));
         const places = new Map([...text.matchAll(PLACE)].map(([, ...at]) => at.map(Number)).map(at => [at.join(), at]));
         const differs = (at) => {
             const is = now?.get(...at);
@@ -87,6 +91,10 @@ export class ToldPlaces {
         for (const at of sight ? secret : []) for (const beside of around(at)) if (knows(beside)) seen.set(beside.join(), beside);
         this._note([...secret.map(at => this._hash(where, at.join())), ...entities.map(id => this._hash(where, `entity ${id}`))],
             [...seen.values()].map(at => this._seenHash(where, at)));
+    }
+
+    _nearTold(where, at) {
+        return [...around(at)].some(beside => this.told.has(this._hash(where, beside.join())));
     }
 
     /** What sight saw at a place holds no more. */
