@@ -193,6 +193,23 @@ test('it looks well ahead on level ground, whatever it looked at before, and dow
     assert.ok(nod(result.trace.map(state => state.pitch)) < 45);
 });
 
+test('in a tunnel with bends, where there is always more to see, it does not keep looking at the floor', async () => {
+    const rest = person().run_view_down;
+    for (const side of [-1, 1]) {
+        const world = new SimWorld();
+        world.fill(-20, 64, -4, 20, 70, 40, 'stone');
+        world.fill(-1, 64, -2, 1, 66, 1, 'air');
+        world.fill(0, 64, 2, 0, 65, 14, 'air');
+        world.fill(Math.min(0, side * 7), 64, 14, Math.max(0, side * 7), 65, 14, 'air');
+        world.fill(side * 7, 64, 14, side * 7, 65, 26, 'air');
+        const result = await go(world, [side * 7, 64, 26], { start: { pitch: 0 } });
+        near(result, [side * 7, 64, 26]);
+        const pitches = result.trace.slice(20).map(state => state.pitch);
+        const low = pitches.filter(pitch => pitch > rest + 5).length / pitches.length;
+        assert.ok(low < 0.4, `it looks down for ${Math.round(low * 100)} of 100 parts of the way`);
+    }
+});
+
 test('past the corner of a flight of steps is no straight line up it', () => {
     const world = new SimWorld();
     for (let i = 0; i < 5; i++) world.fill(-1, 64, 5 + i, 1, 64 + i, 5 + i, 'stone');

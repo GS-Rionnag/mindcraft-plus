@@ -119,8 +119,13 @@ class Traveller {
 
     /** The pitch nearest to the present one that has a point in view. */
     glimpse(point) {
-        const down = Math.atan2(this.state.eye - point.y, flatDistance(point, this.state)) * 180 / Math.PI;
+        const down = this._down(point);
         return this.keep([down - IN_VIEW, down + IN_VIEW]);
+    }
+
+    /** How many degrees below the horizon a point is. */
+    _down(point) {
+        return Math.atan2(this.state.eye - point.y, flatDistance(point, this.state)) * 180 / Math.PI;
     }
 
     aimAt(point) {
@@ -1009,10 +1014,15 @@ class Traveller {
     /** As it is, if that shows the ground ahead, or as little up or down as shows what has to be seen. */
     _pitch(yaw, line) {
         const { state, plan } = this;
+        this.states++;
         if (plan.status === 'partial') {
             const { look } = plan;
             const flat = flatDistance(look, state);
             if (flat < 12 && Math.abs(wrap(yawTo(state, look) - yaw)) < 40 && !this.memory.get(...blockOf(look))) {
+                // down only when the usual view does not show it: in a tunnel there is always more to see, and the head would stay down
+                const [low, high] = runView(this.view, false, this.states < this.low_until);
+                const down = this._down(look);
+                if (down - IN_VIEW <= high && down + IN_VIEW >= low) return this.keep([Math.max(low, down - IN_VIEW), Math.min(high, down + IN_VIEW)]);
                 const pitch = clamp(this.glimpse(look), -20, 50);
                 // more to see down there follows often, and up at once and down again is a nod
                 if (pitch > this.view.run_view_down) this.low_until = this.states + this.view.run_view_glimpse_ms / 50;
@@ -1035,7 +1045,6 @@ class Traveller {
             if (flatDistance(middle(moves[i].to), state) > DOWN_FAR) break;
             down = moves[i].to[1] < state.y - 0.6;
         }
-        this.states++;
         if (down) this.low_until = Math.max(this.low_until, this.states + this.view.run_view_rest_ms / 50);
         return this.states < this.low_until;
     }
