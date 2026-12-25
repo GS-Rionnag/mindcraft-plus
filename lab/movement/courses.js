@@ -51,6 +51,27 @@ function zigzag({ legs = 5, leg = 6, width = 2, yaw = 0 }) {
     return { blocks, start: { x: 1 + width / 2, z: 1.5, yaw }, goal: { x1: x + 1, x2: x + 1 + width, z1: z + 1, z2: z + 1 + width } };
 }
 
+/**
+ * A path between walls with corners at uneven distances, some of them twice the same way.
+ * @param {Array<[string, number]>} legs - where each goes, as seen from above (S, E or W), and how many blocks
+ */
+function bends({ legs = [['S', 6], ['E', 5]], width = 2, yaw = 0 }) {
+    const cells = [];
+    let x = 0, z = 0;
+    const pave = () => { for (let i = 0; i < width; i++) for (let j = 0; j < width; j++) cells.push([x + i, z + j]); };
+    pave();
+    for (const [way, length] of legs) for (let step = 0; step < length; step++) {
+        if (way === 'S') z++;
+        else x += way === 'E' ? 1 : -1;
+        pave();
+    }
+    const left = 1 - Math.min(...cells.map(at => at[0]));
+    const blocks = ground(Math.max(...cells.map(at => at[0])) + left + 2, Math.max(...cells.map(at => at[1])) + 3);
+    blocks.fill(0, FLOOR, 0, blocks.width - 1, FLOOR + SKY - 1, blocks.length - 1, FULL);
+    for (const [cx, cz] of cells) blocks.fill(cx + left, FLOOR, cz + 1, cx + left, FLOOR + SKY - 1, cz + 1, 0);
+    return { blocks, start: { x: left + width / 2, z: 1.5, yaw }, goal: { x1: x + left, x2: x + left + width, z1: z + 1, z2: z + 1 + width } };
+}
+
 /** Platforms with nothing between them. */
 function gaps({ sizes = [2, 3, 2], run = 7, width = 3, yaw = 0 }) {
     const length = run + sizes.reduce((sum, size) => sum + size + run, 0) + 6;
@@ -64,7 +85,7 @@ function gaps({ sizes = [2, 3, 2], run = 7, width = 3, yaw = 0 }) {
     return { blocks, start: { x: 1 + width / 2, z: 1.5, yaw }, goal: { x1: 1, x2: width + 1, z1: z - 1, z2: z + 1 } };
 }
 
-const KINDS = { corridor, open, zigzag, gaps };
+const KINDS = { corridor, open, zigzag, bends, gaps };
 
 export const COURSES = {
     // the five the learner practises on
@@ -100,7 +121,33 @@ export const HELD_OUT = {
     gaps_narrow: { kind: 'gaps', sizes: [2, 2, 3], run: 10, width: 1 },
 };
 
+const path = (text) => text.split(' ').map(leg => [leg[0], Number(leg.slice(1))]);
+
+/** For the rule for corners (corners.js), which has more of them to practise on. */
+export const CORNERS = {
+    zigzag: COURSES.zigzag,
+    zigzag_b: COURSES.zigzag_b,
+    bends_a: { kind: 'bends', legs: path('S7 E4 S9 W6 S5') },
+    bends_b: { kind: 'bends', legs: path('S5 W9 S4 W5 S8'), width: 3 },
+    bends_c: { kind: 'bends', legs: path('S10 E12 S7') },
+    bends_d: { kind: 'bends', legs: path('S4 E5 S6 E10 S5 W7'), width: 2 },
+    bends_e: { kind: 'bends', legs: path('S12 W5 S5 E8 S6'), width: 3 },
+    bends_f: { kind: 'bends', legs: path('S6 E7 S4 W10 S9'), width: 2 },
+};
+
+/** Kept out of learning too. The three zigzags were looked at once before, for the first rule; the bends never. */
+export const CORNERS_HELD_OUT = {
+    zigzag_tight: HELD_OUT.zigzag_tight,
+    zigzag_long: HELD_OUT.zigzag_long,
+    zigzag_wide: HELD_OUT.zigzag_wide,
+    bends_1: { kind: 'bends', legs: path('S8 W5 S6 E9 S4') },
+    bends_2: { kind: 'bends', legs: path('S5 E6 S11 E4 S5 W8'), width: 3 },
+    bends_3: { kind: 'bends', legs: path('S14 E9 S5 E6 S10') },
+    bends_4: { kind: 'bends', legs: path('S4 W4 S5 W12 S4 E5'), width: 2 },
+    bends_5: { kind: 'bends', legs: path('S9 E15 S8 W4 S7'), width: 3 },
+};
+
 export function build(name) {
-    const settings = COURSES[name] ?? HELD_OUT[name];
+    const settings = { ...CORNERS, ...CORNERS_HELD_OUT, ...COURSES, ...HELD_OUT }[name];
     return { name, kind: settings.kind, settings, ...KINDS[settings.kind](settings) };
 }

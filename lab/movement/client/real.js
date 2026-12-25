@@ -68,6 +68,9 @@ export class Client {
 
     async toStart() {
         const { x, z, yaw } = this.course.start;
+        // the game ignores the first mouse move after the controls changed hands. The teleport puts the view right again
+        await this.link.ask('play', { instead: true, steps: [step(0, 1), step(0, 1), step(0)] });
+        await sleep(200);
         await this.link.ask('hold', { keys: [] });
         await server(`tp @a ${x.toFixed(4)} ${FLOOR_Y} ${z.toFixed(4)} ${yaw} 0`); // a whole number would mean the middle of the block
         await server('effect give @a instant_health 1 5');

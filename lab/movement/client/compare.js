@@ -5,6 +5,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
+import { fileURLToPath } from 'node:url';
 import { FLOOR, build } from '../courses.js';
 import { random } from '../learn.js';
 import { Blocks, FULL, KEYS, Player, SLAB } from '../physics.js';
@@ -16,7 +17,7 @@ import { Client } from './real.js';
 const TICKS = 160;
 
 /** A walled yard with something of everything: slabs, blocks, posts, low roofs of two sorts, and holes to sneak along. */
-function yard() {
+export function yard() {
     const blocks = new Blocks(15, 14, 15), chance = random(7);
     blocks.fill(0, FLOOR - 2, 0, 14, FLOOR - 1, 14, FULL);
     for (const [x1, z1, x2, z2] of [[0, 0, 14, 0], [0, 14, 14, 14], [0, 0, 0, 14], [14, 0, 14, 14]]) blocks.fill(x1, FLOOR, z1, x2, FLOOR + 4, z2, FULL);
@@ -33,7 +34,7 @@ function yard() {
 }
 
 /** Hands that do anything at all. */
-function anything(seed) {
+export function anything(seed) {
     const chance = random(seed), keys = new Uint8Array(TICKS), yaw = new Float32Array(TICKS);
     const often = { forward: 0.75, back: 0.12, left: 0.2, right: 0.2, jump: 0.35, sprint: 0.6, sneak: 0.12 };
     for (const [name, share] of Object.entries(often)) for (let t = 1; t < TICKS;) {
@@ -48,10 +49,12 @@ function anything(seed) {
     return legal(keys, yaw, 0);
 }
 
-export function simulate(course, { keys, mouse }) {
+/** @param {Array<{yaw: number}>} [seen] - when given, the view is what it really was in each tick, and the mouse is not used */
+export function simulate(course, { keys, mouse }, seen) {
     const player = new Player(course.blocks, { ...course.start, y: FLOOR });
     return Array.from(keys, (bits, t) => {
-        player.tick(bits, mouse[t] * LIMITS.degrees_per_step);
+        if (seen) player.yaw = seen[t].yaw;
+        player.tick(bits, seen ? 0 : mouse[t] * LIMITS.degrees_per_step);
         const { x, y, z, yaw, on_ground, sprinting, hit_ceiling } = player;
         return { x, y, z, yaw, on_ground, sprinting, hit_ceiling };
     });
@@ -74,11 +77,13 @@ async function main() {
                 const promised = simulate(course, tape);
                 const { played, before, same_keys } = await client.tape(tape);
                 const off = played.map((tick, t) => Math.hypot(tick.x - promised[t].x, tick.y - promised[t].y, tick.z - promised[t].z));
+                // a slow frame brings a mouse step a tick late. With the view as it really was, what is left is the simulator's own error
+                const own = simulate(course, tape, played).map((tick, t) => Math.hypot(tick.x - played[t].x, tick.y - played[t].y, tick.z - played[t].z));
                 const turned = played.map((tick, t) => Math.abs(tick.yaw - promised[t].yaw));
                 const first = off.findIndex(distance => distance > 0.001);
-                const row = { course: course.name, tape: index, time, ticks: tape.keys.length, same_keys, off, worst: Math.max(...off), first, turned: Math.max(...turned), before, played, promised };
+                const row = { course: course.name, tape: index, time, ticks: tape.keys.length, same_keys, off, worst: Math.max(...off), own: Math.max(...own), first, turned: Math.max(...turned), before, played, promised };
                 rows.push(row);
-                console.log(`${course.name.padEnd(7)} tape ${index} run ${time}: ${row.ticks} ticks, keys ${same_keys ? 'the same' : 'DIFFER'}, worst ${row.worst.toExponential(2)} blocks, view off by ${row.turned.toFixed(4)} degrees${first < 0 ? '' : `, apart from tick ${first}`}`);
+                console.log(`${course.name.padEnd(7)} tape ${index} run ${time}: ${row.ticks} ticks, keys ${same_keys ? 'the same' : 'DIFFER'}, worst ${row.worst.toExponential(2)} blocks, ${row.own.toExponential(2)} with the view as it was, view off by ${row.turned.toFixed(4)} degrees${first < 0 ? '' : `, apart from tick ${first}`}`);
             }
         }
     } finally {
@@ -88,4 +93,4 @@ async function main() {
     writeFileSync(path.join(RESULTS, 'compare.json'), JSON.stringify(rows));
 }
 
-main().then(() => process.exit(0), error => { console.error(error); process.exit(1); });
+if (process.argv[1] === fileURLToPath(import.meta.url)) main().then(() => process.exit(0), error => { console.error(error); process.exit(1); });

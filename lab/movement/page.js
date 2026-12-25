@@ -73,7 +73,7 @@ function main() {
                 return [style, { ...spread(good.map(run => round(run.ticks / 20))), tried: runs.length, promised: middle(runs.map(run => round(run.promised / 20))), hits: middle(runs.map(run => run.hits)), hurt: runs.reduce((sum, run) => sum + run.hurt, 0) }];
             })),
         })),
-        compare: compare?.map(row => ({ course: row.course, tape: row.tape, ticks: row.ticks, worst: row.worst, turned: row.turned })) ?? [],
+        compare: compare?.map(row => ({ course: row.course, tape: row.tape, ticks: row.ticks, worst: row.worst, own: row.own, turned: row.turned })) ?? [],
         claims: claims.filter(row => row.seed === 1),
     };
     const template = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'page.html'), 'utf8');

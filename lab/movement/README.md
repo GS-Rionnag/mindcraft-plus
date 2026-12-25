@@ -31,6 +31,7 @@ In the real client, each through the queue for test clients where others test to
 node lab/movement/client/compare.js 3           the same tapes in the simulator and in the game
 node lab/movement/client/race.js low high       plain sprinting against the rule, 5 times each
 node lab/movement/client/film.js out.mp4        before and after, side by side. Needs ffmpeg
+node lab/movement/client/stop.js                does the owner still stop it at once?
 ```
 
 ## How the learner works
