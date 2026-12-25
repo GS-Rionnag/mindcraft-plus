@@ -14,16 +14,22 @@ node tests/client/courses/run.js                                              th
 node tests/client/courses/run.js --courses steps_up,one_gap --repeats 5
 node tests/client/courses/run.js --suite pathfinder --tags jump --repeats 3
 node tests/client/courses/run.js --suite pathfinder --list                    what there is
+node tests/client/courses/run.js --suite round --seeds 1,2                    stairs, tunnels, trunks and ridges, two of each
 ```
 
 - `basic` ([basic/index.js](basic/index.js)) is a few simple courses for this body. Every other suite is one of
   `tests/challenges/courses`, played and scored by the same code as there.
+- `round` ([round/index.js](round/index.js)) is for training rounds. It makes its courses from numbers: `stair_down` (dig 20 steps down),
+  `tunnel_dig` and `tunnel_run` (two high, 20 blocks, with a bend), `trunk` (six logs) and `ridge` (natural ground). There is no command
+  to dig a tunnel, so `tunnel_dig` is a seam of coal in that shape, which the bot is told to collect.
 - `flat_walk` and `walled_off` check the runner. When the first ever fails, or the second ever passes, trust nothing else in
   that run before you know why.
 - On a PC others test on too, go through its queue, and hold it for a few minutes at a time: with `--name` and `--add` the
   runs of several short turns come together in one folder. The code has to be the same each time.
 - The game has no window, unless `CLIENT_TEST_WINDOW=1` gives it one. Leave that alone: a click or key in it takes the controls from the bot, and the run is counted as an error.
 - Several runs at a time in a worktree need a `CLIENT_TEST_SLOT` each, which is a game folder and ports of its own. The queue gives one.
+- One run at a time in a worktree without a slot, and not together with `npm run test:client`: they share the game's folder. For more
+  games at the same time there is `--games`.
 
 ## Compare
 
@@ -33,33 +39,70 @@ node tests/client/courses/run.js --candidates old=main,new=base --repeats 8
 ```
 
 A candidate is `base` (this worktree as it is now, uncommitted changes too), a folder, or a commit or branch, with `name=`
-before it if you like. The others are compared with the first, at most four of them.
+before it if you like. The others are compared with the first. There can be 16 in all.
 
 - A folder needs `main.js`. Of `src/`, `client-mod/src/main/` and the rest it uses its own where it has them, and this
   worktree's where it does not, so a folder with only `main.js` and a changed `src/` will do. Packages always come from this
   worktree's `node_modules`.
 - The code is copied when the run begins, so you can go on editing.
-- Candidates play in turns in one game, so what else the PC does meets them alike. One with a changed mod needs the game
-  started again once a repeat, about 40 seconds, and its mod has to pass the input-only check.
-- The verdict comes from a permutation test on the score, within each course. `better` and `worse` mean that luck alone
-  gives such a difference in fewer than 1 of 20 comparisons, or fewer still with several candidates. `too few runs` means that no
-  result could have shown anything: one course needs at least 4 runs of each candidate.
+- `--games 4` plays in four games at once. A course is played by all candidates before any goes far ahead, and candidates change
+  games, so that none gets a quieter moment or a better game. `summary.md` says what company each had. A candidate with a mod of its
+  own needs a game started with that mod, and its mod has to pass the input-only check.
+- **Fast counts once it is safe.** Of two runs of a course the better is the one that got there, then the one that was hurt less, and
+  only between two that are alike in this the faster, to the tick. The verdict comes from a permutation test on these places, within each course.
+  `better` and `worse` mean that luck alone gives such a difference in fewer than 1 of 20 comparisons, or fewer still with several
+  candidates. `too few runs` means that no result could have shown anything: one course needs at least 4 runs of each candidate.
+- What no person could do is not better: more presses of a key in a second, or faster turns, than `human_limits.json` of the first
+  candidate allows (7 and 400° a second if it does not say). All candidates play with the file of the first, so none gets faster by
+  changing it.
+- An idea that will be used by more than you belongs in an `IDEA.md` in the candidate's folder, with the lines `By: ...` and `Idea: ...`.
 - **Fix the number of repeats before you begin**, and read the verdict when all are done. If you look after every `--add` and stop
   when you like what you see, two copies of the same code come out different in 1 of 6 comparisons instead of 1 of 20.
 - `rough interval` is drawn from the runs there are. With 4 runs of one course the real difference lies outside it in about 15 of
   100 comparisons, with 8 runs of three courses in about 8. Go by the verdict, which does not use it.
-- The score hardly notices speed, so the time of the successes is compared beside it.
 - **A candidate that jerks its head about is not better.** The owner wants the head to move only for a reason a person would
-  have. Whoever nods more, or turns or jitters clearly more on the courses both pass, does not get `better`, whatever it scores.
+  have. Whoever nods more, turns or jitters clearly more, turns back more or lets go of keys more on the courses both pass, does not get
+  `better`, however fast it is.
   `not known` means that there were too few runs to tell.
+
+## A training round
+
+```
+node tests/client/courses/run.js --suite round --courses stair_down.1,trunk.1 --games 4 --repeats 8 \
+    --candidates now=base,hold=tests/client/courses/ideas/hold,look=tests/client/courses/ideas/look --exam 2 --round dig
+```
+
+1. Read `rounds/<thing>.md`: what is known, and what was tried in vain.
+2. Put each idea in a folder in `ideas/` (not in git), with an `IDEA.md`.
+3. Race them. Each agent reads `results/<name>/numbers/<course>.md` for where the time went and `moments/<course>.md` for what was odd, not the
+   recordings.
+4. `--exam 2` then plays up to three winners on two new courses of each kind, made from random numbers after the code was copied. Only what
+   is better there too is good at more than the courses it was made with. An exam that has been played is known: the next one needs new numbers, and gets them.
+5. `--round dig` adds the race to `rounds/dig.md`. Write under it what was learnt, and bring "What is known" up to date: the next
+   round begins there. That file goes into git, the results do not.
+
+The games can run on a PC without a screen ([tests/remote/README.md](../../remote/README.md)), where nothing takes the controls away. Do not compare
+the times of one PC with those of another: play the old version beside the new one.
+
+`--stand-in` tries the runner without a game: a candidate's `stand_in.json` says how its made-up runs go ([lib/stand_in.js](lib/stand_in.js)).
 
 ## Read the results
 
 [BASELINE.md](BASELINE.md) has the first scores, of 2026-12-25.
 
-`results/<name>/` (not in git, some 10 KB a course) has `summary.md`, `results.json` with a row for each run, a trace of
+`results/<name>/` (not in git) has `summary.md`, `results.json` with a row for each run, a trace of
 every run that did not succeed (`[seconds, x, y, z]` in the course's coordinates, and what the bot reported), and the end of
-each candidate's log. `minutes` and `seconds` are the PC's time, the rest is the course's.
+each candidate's log. Beside them:
+
+- `moments/<course>.md`: what was odd in the runs of each candidate, the worst first and at most eight: stops, turning back, keys let go
+  without need, near falls, damage, jerks of the head, and where time was lost against the best run. Each has the state, the keys, and
+  up to three small pictures. Pictures of a dark place are as dark as the bot had it.
+- `numbers/<course>.md`: where the time went, the largest loss first, for whoever looks for ideas, and a table of all numbers. The `.json` beside it is the
+  same for a program. See [below](#the-numbers-behind-a-run).
+- `recordings/`: every tick of every run, packed, a few KB each. Every tick has the world's tick, and so have the pictures in their names, so
+  the two can be laid beside each other. `readRun` in [lib/moments_report.js](lib/moments_report.js) reads them.
+
+`minutes` and `seconds` are the PC's time, the rest is the course's.
 
 The score is that of `scoreRun` in `tests/challenges/lib/job.js`: 50 for reaching the goal, up to 25 for not being hurt, 15 for
 not standing still and 10 for speed. A failure gets at most 15, for how near it got.
@@ -83,6 +126,35 @@ A bot whose command ended 5 times in a row in the same words at the same place, 
 no mob hit, is taken to have given up, and the run ends as a
 failure. That saves minutes a run while the bot can do little. If your change makes the bot try something new each time without
 moving, use `--patience 0`, for all candidates alike.
+
+How steadily it holds the view on the way is counted from the ticks ([lib/view.js](lib/view.js)), and **a candidate that does clearly worse in one of these
+than the first is not better, however fast it is**:
+
+| | |
+| --- | --- |
+| `taken_back`, `taken_back_small` | For 100 blocks, turns to a side of which at least half was taken back within a second, with nothing done there, and those under 15° |
+| `turns` | Separate turns for 100 blocks |
+| `view_moves` | The part of the walking time in which the view turns at 10° a second or more. People: 0.47, most of them 0.37 to 0.55 |
+| `view_still`, `still_share` | The longest time in seconds that the view was held while walking, and as a part of the walking time |
+| `looks_down`, `looks_low` | How many degrees below the horizon the view is while walking with nothing done (middle value), and the part of that time in which it is more than 20. People look some 0 to 10 below it |
+
+## The numbers behind a run
+
+[lib/numbers.js](lib/numbers.js) makes them from a recording: `numbersOf(ticks, happenings, { goal })` for one run, and `say` (sentences), `tableOf` (lines for a
+table) and `lossesOf` for one run or several. It needs nothing of node, so a page can use it. `node tests/client/courses/numbers.js results/<name>`
+writes them anew for a folder of results.
+
+- **Moving.** Each tick is compared with the best speed such ground allows: sprint-jumping in the open, tapped jumps under a low ceiling, ice, water,
+  ladders, soul sand. These speeds are computed from the game's rules, not measured. What is missing goes to one cause, so the causes of a run
+  add up. Digging, using, a screen and slowness beside a foe are called work, not lost time.
+- **Fighting.** Each blow with weapon, charge, damage, whether critical, distance and height on the body; the ticks in which a charged blow
+  had a foe in reach and did not come; harm taken and from what; blows to kill against the least that charged critical ones would need.
+- **Hands.** Ticks between blocks (the game asks for 5), presses, degrees turned, and time with nothing to do.
+
+**They explain the time and do not replace it.** Nothing here makes a candidate better, or it would learn to hop for the sake of speed. A cause is a
+guess from the keys and what the body did just before.
+
+What a tick and a blow hold is written down by the second mod (`DevDriver.java`, `Happenings.java`), never by the one the owner uses.
 
 ## How many runs an hour, and why not faster
 

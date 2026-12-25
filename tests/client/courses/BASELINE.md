@@ -25,6 +25,19 @@ progress has to be looked for in `pathfinder`. Commit f048c4f (src 9155f0d97a, m
 
 `pathfinder` was not played with it yet.
 
+# The courses for rounds, on two machines
+
+The branch dig-down, which digs with the button held. Seconds of each run, on Windows with a window and on the second machine without one
+(`tests/remote/`). Few runs, so this only shows that no course goes quite differently there. Do not compare a time of one machine with one of the other.
+
+| course | this PC | nzxt |
+| --- | --- | --- |
+| stair_down.1 | 45.00, 45.95 | 45.7, 45.8 |
+| tunnel_dig.1 | 53.45, 53.20 | 51.6, 51.9 |
+| tunnel_run.1 | 4.65, 4.55 | 4.65, 4.65 |
+| trunk.1 | 10.15 | 8.55, 8.60 |
+| ridge.1 | 8.95 | 9.55, 9.70 |
+
 # Before the movement work
 
 It could only walk straight to a place in sight over open, level ground, and had no `collectBlocks`.

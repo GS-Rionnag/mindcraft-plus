@@ -3,9 +3,20 @@ import { test } from 'node:test';
 import { voxelize } from '../challenges/lib/cell.js';
 import { courses } from '../client/courses/basic/index.js';
 import { Candidate } from '../client/courses/lib/candidate.js';
+import { readIdea } from '../client/courses/lib/code.js';
+import { slotsFor } from '../client/courses/lib/games.js';
+import { arrival, compareAll, winners } from '../client/courses/lib/judge.js';
+import { beyondHuman, mostDone } from '../client/courses/lib/limits.js';
+import { findMoments, groupMoments, timeLost } from '../client/courses/lib/moments.js';
 import { ACTING, BREAK, headMotion, jitter } from '../client/courses/lib/motion.js';
 import { errorOf, summarize } from '../client/courses/lib/report.js';
+import { roundText } from '../client/courses/lib/record.js';
+import { company, next, plan } from '../client/courses/lib/schedule.js';
 import { compareScores } from '../client/courses/lib/stats.js';
+import { lossesOf, numbersOf, say, tableOf } from '../client/courses/lib/numbers.js';
+import { KEY, STATE, arrivedAt, readHappenings, readTicks } from '../client/courses/lib/ticks.js';
+import { steadiness } from '../client/courses/lib/view.js';
+import * as round from '../client/courses/round/index.js';
 import { relay } from '../client/lib/relay.js';
 
 test('a clear difference is told from luck', () => {
@@ -58,6 +69,7 @@ test('what is no fault of the playing is an error and not a failure', () => {
     assert.match(errorOf(row, { mspt: 48 }), /too slow/);
     assert.equal(errorOf(row, { mspt: 20 }), null);
     assert.match(errorOf(row, { mspt: 20, rate: 60 }), /too slow/);
+    assert.match(errorOf(row, { ticks: 15 }), /too slow/);
 });
 
 test('errors are counted apart in the summary', () => {
@@ -74,7 +86,7 @@ test('a bot that crashes is not called better for the runs it finished', () => {
     const rows = Array.from({ length: 6 }, (_, repeat) => ['a', 'b'].map(candidate => ({ candidate, course: 'flat', repeat, success: true,
         score: (candidate === 'a' ? 60 : 90) + repeat, time: candidate === 'a' ? 20 : 10, deaths: 0, damage: 0, still: 0, note: '', error: null, turned: 80, nods: 1, jitter: 0 }))).flat();
     const run = (more) => summarize({ when: 'today', suite: 'basic', courses: ['flat'], candidates: [{ name: 'a' }, { name: 'b' }], options: { tick_rate: 20, patience: 5 }, minutes: 1, rows: [...rows, ...more] });
-    assert.match(run([]), /\*\*better\*\* \| -10\.0 s .*faster/);
+    assert.match(run([]), /\*\*better\*\*, as safe and faster \|.*-10\.00 s .*faster/);
     assert.match(run([{ candidate: 'b', course: 'flat', repeat: 6, error: 'the bot crashed' }]), /not settled: it had more errors: 1 on flat, where a had 0/);
     // a mod can bring the game down or slow it, so it does not matter what the error says
     for (const error of ['the runner failed: console: the game closed', 'the runner failed: status: the game hung, with no answer for 60 s',
@@ -103,7 +115,7 @@ test('a bot that has no valid run of a course is not called better for the other
 
 test('a worse candidate is called so whatever else went wrong, but not for the errors of the first', () => {
     const rows = Array.from({ length: 8 }, (_, repeat) => ['a', 'b'].flatMap(candidate => ['easy', 'hard'].map(course => ({ candidate, course, repeat, success: true,
-        score: (candidate === 'a' ? 90 : 60) + repeat, time: 9, deaths: 0, damage: 0, still: 0, note: '', error: null, turned: 80, nods: 1, jitter: 0 })))).flat();
+        score: (candidate === 'a' ? 90 : 60) + repeat, time: candidate === 'a' ? 9 : 19, deaths: 0, damage: 0, still: 0, note: '', error: null, turned: 80, nods: 1, jitter: 0 })))).flat();
     const run = (...errors) => summarize({ when: 'today', suite: 'basic', courses: ['easy', 'hard'], candidates: [{ name: 'a' }, { name: 'b' }], options: { tick_rate: 20, patience: 5 }, minutes: 1,
         rows: [...rows, ...errors.map(([candidate, course]) => ({ candidate, course, repeat: 9, error: 'the bot crashed' }))] });
     assert.match(run(), /\*\*worse\*\*/);
@@ -115,14 +127,14 @@ test('a head nothing is known of is not called no worse', () => {
     const run = (head, repeats = 6) => summarize({ when: 'today', suite: 'basic', courses: ['flat'], candidates: [{ name: 'a' }, { name: 'b' }], options: { tick_rate: 20, patience: 5 }, minutes: 1,
         rows: Array.from({ length: repeats }, (_, repeat) => ['a', 'b'].map(candidate => ({ candidate, course: 'flat', repeat, success: candidate === 'b', score: (candidate === 'a' ? 5 : 90) + repeat,
             time: 9, deaths: 0, damage: 0, still: 0, closest: 1, start_distance: 20, note: '', error: null, ...head }))).flat() });
-    assert.match(run({ turned: null, nods: null, jitter: null }), /\*\*better\*\*, but how it moves its head is not known .*\| not known \|/);
-    assert.match(run({ turned: 80, nods: 1, jitter: 0 }), /\*\*better\*\* \|.*\| nods no more, the rest not known \|/);
+    assert.match(run({ turned: null, nods: null, jitter: null }), /\*\*better\*\*, gets there more often or less hurt, but how it moves its head is not known .*\| not known \|/);
+    assert.match(run({ turned: 80, nods: 1, jitter: 0 }), /\*\*better\*\*, gets there more often or less hurt \|.*\| nods no more, the rest not known \|/);
     assert.match(run({ turned: 80, nods: 1, jitter: 0 }, 2), /\| not known \|/);
 });
 
 test('a bot has given up only when its tries gain nothing', () => {
     const tries = (has) => {
-        const candidate = new Candidate({ name: 'a', where: 'base' }, 0, { patience: 5 });
+        const candidate = new Candidate({ name: 'a', dir: '.' }, 0, { patience: 5 });
         relay.from_mod.push({ message: { event: 'state', x: 1, y: 2, z: 3 } });
         for (let i = 0; i < 5; i++) candidate._ended('You collected 1 oak_log.', has(i));
         relay.from_mod.length = 0;
@@ -175,7 +187,7 @@ test('a faster bot that jerks its head about is not better', () => {
     const rows = (nods, turned) => Array.from({ length: 6 }, (_, repeat) => ['a', 'b'].map(candidate => ({ candidate, course: 'flat', repeat, success: true, score: candidate === 'a' ? 60 : 90,
         time: candidate === 'a' ? 20 : 10, deaths: 0, damage: 0, still: 0, note: '', error: null, nods: candidate === 'a' ? 0 : nods, turned: candidate === 'a' ? 100 : turned }))).flat();
     const run = (...args) => summarize({ when: 'today', suite: 'basic', courses: ['flat'], candidates: [{ name: 'a' }, { name: 'b' }], options: { tick_rate: 20, patience: 5 }, minutes: 1, rows: rows(...args) });
-    assert.match(run(0, 105), /\*\*better\*\*.*faster \| no worse/);
+    assert.match(run(0, 105), /\*\*better\*\*.*faster \| no odder/);
     assert.match(run(1, 105), /not better: it nods more, \+1\.0 a run/);
     assert.match(run(0, 300), /not better: it turns its head more/);
 });
@@ -192,4 +204,313 @@ test('the basic courses are whole', () => {
             }
         }
     }
+});
+
+// ---- races ----
+
+const run_of = (rows, more = {}) => ({ when: '2026-12-25T00:00:00Z', suite: 'round', courses: [...new Set(rows.map(({ course }) => course))], candidates: [...new Set(rows.map(({ candidate }) => candidate))].map(name => ({ name, from: name, src: 's', mod: 'm' })),
+    options: { tick_rate: 20, patience: 5, games: 1, limits: { turn_speed: 400, presses_per_second: 7 } }, minutes: 1, rows, ...more });
+const result = (candidate, repeat, more = {}) => ({ candidate, course: 'flat', repeat, success: true, score: 99, time: 5 + repeat / 100, progress: 1, deaths: 0, damage: 0, still: 0, note: '', error: null,
+    turned: 80, nods: 0, jitter: 0, jerks: 0, backs: 0, let_go: 0, turn_speed: 200, presses: 1, ...more });
+/** Eight runs of a, and eight of b that differ from them as said. */
+const beside = (change) => compareAll(run_of(Array.from({ length: 8 }, (_, i) => [result('a', i), result('b', i, change(i))]).flat()))[0];
+
+test('time decides between runs that are as safe, and only then', () => {
+    assert.equal(beside(i => ({ time: 4 + i / 100 })).verdict, '**better**, as safe and faster');
+    assert.equal(beside(i => ({ time: 6 + i / 100 })).kind, 'worse');
+    assert.equal(beside(i => ({ time: 5 + i / 100 })).kind, 'same');
+    // slower, but no longer hurt
+    const rows = Array.from({ length: 8 }, (_, i) => [result('a', i, { damage: 6 }), result('b', i, { time: 9 })]).flat();
+    assert.match(compareAll(run_of(rows))[0].verdict, /better.*less hurt/);
+});
+
+test('a faster candidate that is hurt or fails now and then is not better', () => {
+    assert.notEqual(beside(i => ({ time: 3, damage: i === 0 ? 8 : 0 })).kind, 'better');
+    assert.match(beside(i => ({ time: 3, success: i !== 0 })).verdict, /not better: it got there less often or more hurt/);
+    assert.equal(arrival({ success: true }), 100);
+    assert.ok(arrival({ success: true, deaths: 2 }) > arrival({ success: false, progress: 1 }));
+});
+
+test('a candidate that does what no person can, or looks odder, is not better', () => {
+    assert.match(beside(() => ({ time: 3, turn_speed: 900 })).verdict, /not better: beyond a person: turned at 900/);
+    assert.match(beside(() => ({ time: 3, presses: 12 })).verdict, /beyond a person: pressed one key 12 times/);
+    assert.match(beside(() => ({ time: 3, jerks: 2 })).verdict, /not better: it jerks its head more/);
+    assert.match(beside(() => ({ time: 3, backs: 1 })).verdict, /not better: it turns back more/);
+    // the first does it as well, so it says nothing about the other
+    const both = Array.from({ length: 8 }, (_, i) => [result('a', i, { turn_speed: 900 }), result('b', i, { time: 3, turn_speed: 900 })]).flat();
+    assert.equal(compareAll(run_of(both))[0].kind, 'better');
+});
+
+test('one that never got to play is no winner, and the fastest of the better ones comes first', () => {
+    const rows = Array.from({ length: 10 }, (_, i) => [result('a', i), result('b', i, { time: i % 2 ? 4 : 5.2 - i / 100 }), result('c', i, { time: 3 }), { candidate: 'd', course: 'flat', repeat: i, error: 'the bot crashed' }]).flat();
+    const compared = compareAll(run_of(rows));
+    assert.equal(winners(compared)[0], 'c');
+    assert.match(compared[2].verdict, /no valid run\*\*: the bot crashed/);
+});
+
+/** Plays a plan with made-up lengths, and gives when each run was. */
+function simulate(count, games, mods, repeats = 6) {
+    const candidates = Array.from({ length: count }, (_, i) => ({ name: `c${i}`, origin: { mod: mods ? `m${i}` : 'm' } }));
+    const jobs = plan([{ name: 'one' }, { name: 'two' }, { name: 'three' }], candidates, 0, repeats);
+    const waiting = [...jobs], rows = [];
+    const lanes = Array.from({ length: games }, (_, game) => ({ game, at: 0, mod: null, bots: [], repeat: null, played: new Map(), started: 0 }));
+    while (waiting.length) {
+        const lane = lanes.reduce((a, b) => b.at < a.at ? b : a);
+        const job = next(waiting, lane, lanes.filter(other => other !== lane && other.started).map(({ mod }) => mod));
+        if (!job) { // until the next run ends
+            lane.at = Math.min(...lanes.filter(({ at }) => at > lane.at).map(({ at }) => at)) + 0.01;
+            continue;
+        }
+        const { heat, course, repeat, candidate: { name, origin: { mod } } } = job;
+        if (lane.mod !== mod) { lane.at += 45; lane.started++; }
+        const from = lane.at + (lane.bots.includes(name) ? 0 : 8);
+        // some candidates are quicker than others
+        const to = lane.at = from + 10 + Number(name.slice(1));
+        rows.push({ candidate: name, course: course.name, repeat, heat, from, to, game: lane.game });
+        Object.assign(lane, { mod, repeat, bots: [name] });
+        lane.played.set(name, (lane.played.get(name) ?? 0) + 1);
+    }
+    return { jobs, rows, started: lanes.reduce((sum, lane) => sum + lane.started, 0) };
+}
+
+test('every run is played once, and all candidates have as much company', () => {
+    for (const [count, games, mods] of [[8, 8, false], [8, 8, true], [8, 3, false], [2, 5, false], [3, 1, true]]) {
+        const { jobs, rows } = simulate(count, games, mods);
+        assert.equal(rows.length, count * 3 * 6);
+        assert.equal(new Set(rows.map(({ candidate, course, repeat }) => [candidate, course, repeat].join())).size, jobs.length);
+        const others = company(rows);
+        const means = [...new Set(rows.map(({ candidate }) => candidate))].map(name => { const own = rows.filter(({ candidate }) => candidate === name); return own.reduce((sum, row) => sum + others.get(row), 0) / own.length; });
+        // with a mod of its own each has a game of its own, and here the slowest needs 70% longer: it ends with less company
+        assert.ok(Math.max(...means) - Math.min(...means) < (mods ? 0.25 : 0.15) * games, `${count} in ${games}: ${means.map(value => value.toFixed(1))}`);
+    }
+});
+
+test('the runs of a heat are at about the same time', () => {
+    const { rows } = simulate(8, 8, false);
+    for (const heat of new Set(rows.map(row => row.heat))) {
+        const starts = rows.filter(row => row.heat === heat).map(({ from }) => from);
+        assert.ok(Math.max(...starts) - Math.min(...starts) < 70, `heat ${heat}: ${starts}`);
+    }
+});
+
+test('candidates change games when they share a mod, and keep theirs when a change would take a new game', () => {
+    const { rows } = simulate(8, 8, false);
+    assert.ok(new Set(rows.filter(({ candidate }) => candidate === 'c0').map(({ game }) => game)).size > 1);
+    assert.ok(simulate(8, 8, true).started === 8);
+});
+
+test('the games of a race never have a slot of the queue or of another race', () => {
+    assert.deepEqual(slotsFor(1, 2), [2]);
+    assert.deepEqual(slotsFor(3, 1000), [1000, 1001, 1002]);
+    const all = [0, 1, 2].flatMap(given => slotsFor(10, given));
+    assert.equal(new Set(all).size, 30);
+    assert.ok(Math.min(...all) >= 10);
+});
+
+// ---- moments ----
+
+/** Ticks from [keys, blocks along x in a tick, how many, what else] */
+function walked(...parts) {
+    let x = 0;
+    return parts.flatMap(([keys, step, count, more = {}]) => Array.from({ length: count }, () => ({ at: [x += step, 1, 0], yaw: -90, pitch: 10, flags: 0, keys, health: 20, drop: 0, ground: true, items: 0, ...more })))
+        .map((tick, i) => ({ ...tick, tick: 1000 + i, ms: i * 50 }));
+}
+const kinds = (ticks) => findMoments(ticks).map(({ kind }) => kind);
+
+test('a plain walk has nothing odd in it, and digging is no stop', () => {
+    assert.deepEqual(kinds(walked([KEY.W, 0.2, 60])), []);
+    assert.deepEqual(kinds(walked([KEY.W, 0.2, 20], [KEY.attack, 0, 40, { flags: ACTING }], [KEY.W, 0.2, 20])), []);
+});
+
+test('a stop, a late start and a key let go are found', () => {
+    assert.deepEqual(kinds(walked([KEY.W, 0.2, 20], [0, 0, 20], [KEY.W, 0.2, 20])), ['stop']);
+    assert.deepEqual(kinds(walked([0, 0, 20], [KEY.W, 0.2, 20])), ['slow_start']);
+    assert.deepEqual(kinds(walked([KEY.W, 0.2, 20], [0, 0.1, 4], [KEY.W, 0.2, 20])), ['let_go']);
+    assert.deepEqual(kinds(walked([KEY.attack, 0.05, 20, { flags: ACTING }], [0, 0.05, 4], [KEY.attack, 0.05, 20, { flags: ACTING }])), ['let_go']);
+});
+
+test('going back to the same place, harm, and hanging over a drop are found', () => {
+    assert.deepEqual(kinds(walked([KEY.W, 0.2, 20], [KEY.S, -0.2, 20], [KEY.W, 0.2, 5])).filter(kind => kind === 'back'), ['back']);
+    assert.deepEqual(kinds(walked([KEY.W, 0.2, 20], [KEY.W, 0.2, 20, { health: 17 }])), ['hurt']);
+    assert.deepEqual(kinds(walked([KEY.W, 0.2, 20], [KEY.W, 0.2, 2, { drop: 9 }], [KEY.W, 0.2, 20])), ['near_fall']);
+    // meant: a jump from the edge, a small step down, and sneaking
+    assert.deepEqual(kinds(walked([KEY.W, 0.2, 20], [KEY.W, 0.2, 2, { drop: 9 }], [KEY.W | KEY.jump, 0.2, 2, { ground: false }], [KEY.W, 0.2, 20])), []);
+    assert.deepEqual(kinds(walked([KEY.W, 0.2, 20], [KEY.W, 0.2, 2, { drop: 2 }], [KEY.W, 0.2, 20])), []);
+    assert.deepEqual(kinds(walked([KEY.W, 0.2, 20], [KEY.W | KEY.sneak, 0.1, 9, { drop: 9 }], [KEY.W, 0.2, 20])), []);
+});
+
+test('a turn in steps and a look away and back are jerks, one turn is not', () => {
+    const turn = (...parts) => walked([KEY.W, 0.2, parts.reduce((sum, [, count]) => sum + count, 0)]).map((tick, i, all) => {
+        let yaw = 0, n = i;
+        for (const [speed, count] of parts) { yaw += speed * Math.min(Math.max(n, 0), count); n -= count; }
+        return { ...all[i], yaw };
+    });
+    assert.deepEqual(kinds(turn([0, 10], [9, 10], [0, 20])), []);
+    assert.deepEqual(kinds(turn([0, 10], [9, 5], [0, 5], [9, 5], [0, 10])), ['head']);
+    assert.deepEqual(kinds(turn([0, 10], [9, 5], [0, 3], [-9, 5], [0, 10])), ['head']);
+    assert.deepEqual(kinds(turn([0, 10], [9, 5], [0, 30], [9, 5], [0, 10])), []);
+});
+
+test('time lost is found on the stretch where it was lost', () => {
+    const best = walked([KEY.W, 0.2, 100]);
+    const slow = walked([KEY.W, 0.2, 50], [0, 0, 30], [KEY.W, 0.2, 50]);
+    const [lost, ...others] = timeLost(slow, best);
+    assert.ok(Math.abs(lost.lost - 1.5) < 0.2, `${lost.lost}`);
+    assert.ok(lost.from <= 50 && lost.to >= 79, `${lost.from} to ${lost.to}`);
+    assert.deepEqual([others, timeLost(best, best), timeLost(best.map(tick => ({ ...tick })), best)], [[], [], []]);
+});
+
+test('the same moment of several runs is told once', () => {
+    const runs = Array.from({ length: 4 }, (_, repeat) => {
+        const ticks = walked([KEY.W, 0.2, 20 + repeat], [0, 0, 20], [KEY.W, 0.2, 30]);
+        return { ticks, repeat, moments: repeat === 3 ? [] : findMoments(ticks) };
+    });
+    const groups = groupMoments(runs);
+    assert.deepEqual(groups.map(({ kind, runs, times }) => [kind, runs, times]), [['stop', 3, 3]]);
+});
+
+test('ticks are read as the test client writes them', () => {
+    const samples = [-90, 5, 0, -80, 6, ACTING];
+    const body = [1000, 104, 64, 200.5, 1, 20, 0, 1, 0, 7001, 1, -1, 0.6, 1, 20, 1, -1, 1050, 104.25, 64, 200.5, 129, 19, 3, 0, 6, 7002, 129, 2, 0.98, 0.4, 18, 0.5, 2.5];
+    const ticks = readTicks({ samples, body }, [100, 63, 200]);
+    assert.deepEqual(ticks[1], { tick: 7002, ms: 50, at: [4.25, 1, 0.5], yaw: -80, pitch: 6, flags: ACTING, keys: KEY.W | KEY.attack, health: 19, drop: 3, ground: false, items: 6,
+        state: STATE.sprinting | STATE.digging, free: 2, friction: 0.98, slowness: 0.4, food: 18, charge: 0.5, foe: 2.5 });
+    assert.deepEqual(readHappenings([{ kind: 'broke', tick: 7002, at: [105, 64, 200] }], [100, 63, 200]), [{ kind: 'broke', tick: 7002, at: [5, 1, 0] }]);
+    assert.equal(arrivedAt(ticks, { goal: { item: 'oak_log', count: 6 } }), 1);
+    assert.equal(arrivedAt(ticks, { goal: { reach: [9, 1, 0] } }), -1);
+    assert.equal(arrivedAt(ticks, { goal: { block: {} } }), null);
+});
+
+test('what a person can do is measured over some ticks', () => {
+    const turning = (speed) => walked([KEY.W, 0.2, 20]).map((tick, i) => ({ ...tick, pitch: 0, yaw: i * speed / 20 }));
+    assert.equal(mostDone(turning(300)).turn_speed, 300);
+    const limits = { turn_speed: 400, presses_per_second: 7 };
+    assert.equal(beyondHuman(mostDone(turning(380)), limits), null);
+    assert.match(beyondHuman(mostDone(turning(700)), limits), /turned at 700/);
+    const tapping = walked([0, 0.2, 40]).map((tick, i) => ({ ...tick, keys: i % 2 ? KEY.jump : 0 }));
+    assert.equal(mostDone(tapping).presses, 10);
+    assert.match(beyondHuman(mostDone(tapping), limits), /10 times/);
+});
+
+// ---- the numbers behind a run ----
+
+const RUNNING = { state: STATE.sprinting, free: -1, friction: 0.6, slowness: 1, food: 20, charge: 1, foe: -1 };
+/** As walked, with what the numbers are made from. change(tick, i) gives what is different in a tick. */
+const recorded = (parts, change = () => ({})) => walked(...parts).map((tick, i) => ({ ...tick, ...RUNNING, ...change(tick, i) }));
+const lost = (numbers) => Object.fromEntries(numbers.moving.losses.map(({ cause, lost }) => [cause, Math.round(lost * 10) / 10]));
+
+test('what a run lost has a cause, and all causes add up to its time', () => {
+    const ticks = recorded([[0, 0, 10], [KEY.W, 0.28, 40], [0, 0, 30], [KEY.W, 0.28, 40]]);
+    const numbers = numbersOf(ticks, [], { goal: [30, 1, 4] });
+    const { stand, start, run } = lost(numbers);
+    assert.ok(Math.abs(stand - 1.5) < 0.11 && Math.abs(start - 0.5) < 0.11, JSON.stringify(lost(numbers)));
+    assert.ok(run > 0.5 && run < 1.1, `${run}`);
+    const ideal = numbers.moving.length / 7.13;
+    const all = numbers.moving.losses.reduce((sum, one) => sum + one.lost, 0);
+    assert.ok(Math.abs(all + ideal - numbers.moving.time) < 0.01, `${all} and ${ideal} of ${numbers.moving.time}`);
+    assert.ok(numbers.moving.by_tick.to_goal.some(speed => speed > 5));
+    assert.equal(lossesOf([numbers])[0].cause, 'stand');
+    assert.match(say([numbers]).split('\n')[2], /1\.5 s\*\* lost: it stands still with no key down, 1 times/);
+});
+
+test('walking, digging, a wall and a screen are told from each other', () => {
+    const cause = (parts, change) => lossesOf([numbersOf(recorded(parts, change))])[0].cause;
+    assert.equal(cause([[KEY.W, 0.216, 60]], () => ({ state: 0 })), 'walk');
+    assert.equal(cause([[KEY.W, 0.216, 10], [KEY.attack, 0, 60]], (tick) => ({ state: tick.keys & KEY.attack ? STATE.digging : 0 })), 'dig');
+    assert.equal(cause([[KEY.W, 0.28, 10], [KEY.W, 0, 60]], () => ({ state: STATE.bump })), 'blocked');
+    assert.equal(cause([[KEY.W, 0.28, 10], [KEY.W, 0.05, 60]], () => ({ state: STATE.bump })), 'bump');
+    assert.equal(cause([[KEY.W, 0.28, 10], [0, 0, 60]], (_, i) => ({ state: i > 11 ? STATE.screen : STATE.sprinting })), 'screen');
+});
+
+test('under a low ceiling and on ice more is possible', () => {
+    const best = (change) => numbersOf(recorded([[KEY.W, 0.28, 60]], () => change)).moving.ways[0].best;
+    assert.deepEqual([best({}), best({ free: 2 }), best({ friction: 0.98 }), best({ slowness: 0.4 }), best({ food: 5 })].map(value => Math.round(value * 100) / 100), [7.13, 9.73, 9.24, 3.26, 4.32]);
+});
+
+test('the blows of a fight are compared with the least that would do', () => {
+    const ticks = recorded([[0, 0, 100]], () => ({ foe: 2.5, state: STATE.aimed }));
+    const [from] = ticks;
+    const blow = (after, more) => [{ kind: 'aim', tick: from.tick + after, id: 7, distance: 2.5, height: 0.6 },
+        { kind: 'blow', tick: from.tick + after + 1, id: 7, foe: 'zombie', weapon: 'iron_sword', strength: 6, speed: 1.6, charge: 1, critical: false, most_health: 20, killed: false, ...more }];
+    const { fighting } = numbersOf(ticks, [...blow(10, { health: 20, damage: 6 }), ...blow(30, { health: 14, damage: 6 }), ...blow(50, { health: 8, damage: 6 }), ...blow(70, { health: 2, damage: 2, killed: true }),
+        { kind: 'harm', tick: from.tick + 40, damage: 3, cause: 'mob', by: 'zombie' }]);
+    assert.deepEqual([fighting.blows.length, fighting.dealt, fighting.taken, fighting.foes[0].blows, fighting.foes[0].least], [4, 20, 3, 4, 3]);
+    assert.equal(fighting.blows[0].distance, 2.5);
+    assert.ok(fighting.possible > 90 && fighting.possible === fighting.possible_aimed);
+    const text = say([numbersOf(ticks, blow(10, { health: 20, damage: 6 }))]);
+    assert.match(text, /a blow was possible and none came/);
+});
+
+test('ticks between blocks are counted from one to the beginning of the next', () => {
+    const ticks = recorded([[KEY.attack, 0, 60]], (_, i) => ({ state: i > 20 && i < 31 ? 0 : STATE.digging }));
+    const { hands } = numbersOf(ticks, [20, 45].map(after => ({ kind: 'broke', tick: ticks[after].tick, block: 'stone', at: [0, 0, 0] })));
+    assert.deepEqual([hands.broken, hands.between, hands.waited, hands.attack_presses], [2, 11, 0.3, 1]);
+    assert.ok(tableOf([numbersOf(ticks)]).some(({ name }) => name === 'ticks between blocks') === false);
+});
+
+test('a view that goes left and right again is counted, and one turn round a corner is not', () => {
+    const view = (yawAt) => steadiness(walked([KEY.W, 0.25, 200]).map((tick, i) => ({ ...tick, pitch: 0, yaw: yawAt(i) })));
+    const still = view(() => -90);
+    assert.deepEqual([still.turns, still.taken_back, still.view_moves, still.still_share], [0, 0, 0, 1]);
+    const corner = view(i => Math.min(90, Math.max(0, i - 50) * 9));
+    assert.deepEqual([corner.turns, corner.taken_back], [2, 0]);
+    // ten degrees to the left and back, with ten ticks between, over 50 blocks
+    const wavers = view(i => { const at = i % 40; return at < 5 ? 2 * at : at < 20 ? 10 : at < 25 ? 10 - 2 * (at - 20) : 0; });
+    assert.ok(wavers.taken_back >= 16 && wavers.taken_back === wavers.taken_back_small, JSON.stringify(wavers));
+    assert.equal(steadiness(walked([KEY.W, 0.2, 5])), null);
+    // looking down is no fault where something is dug
+    const low = steadiness(walked([KEY.W, 0.25, 100]).map((tick, i) => ({ ...tick, yaw: 0, pitch: i <= 30 ? 60 : i <= 60 ? 28 : 8, flags: i <= 30 ? ACTING : 0 })));
+    assert.deepEqual([low.looks_down, low.looks_low], [8, 0.43]);
+});
+
+test('who takes more turns back does not win, however fast', () => {
+    const held = { taken_back: 4, taken_back_small: 2, turns: 10, view_moves: 0.4, view_still: 2, still_share: 0.4, looks_down: 8, looks_low: 0 };
+    const rows = (change) => Array.from({ length: 8 }, (_, i) => [result('a', i, held), result('b', i, { ...held, time: 3, ...change })]).flat();
+    assert.equal(compareAll(run_of(rows({})))[0].kind, 'better');
+    assert.match(compareAll(run_of(rows({ taken_back: 9 })))[0].verdict, /not better: it takes more turns back, \+5\.0 for 100/);
+    assert.match(compareAll(run_of(rows({ view_moves: 0.6 })))[0].verdict, /not better: its view moves more of the time, \+20 of 100/);
+    assert.match(compareAll(run_of(rows({ still_share: 0.2 })))[0].verdict, /not better: it holds its view still for less/);
+    assert.match(compareAll(run_of(rows({ looks_down: 28 })))[0].verdict, /not better: it looks further down/);
+});
+
+// ---- the courses of rounds ----
+
+test('the courses of rounds can be built, are the same for the same seed and differ between seeds', () => {
+    const seeds = Array.from({ length: 25 }, (_, i) => i * 7919);
+    for (const course of round.courses(seeds)) {
+        const { grid, problems } = voxelize(course);
+        assert.deepEqual(problems, [], course.name);
+        assert.ok(course.size.every((size, i) => size <= [56, 60, 56][i]), course.name);
+        const [x, y, z] = course.start;
+        assert.ok(grid.has(`${x},${y - 1},${z}`), `${course.name} has ground at the start`);
+        for (const up of [0, 1]) assert.ok(!grid.has(`${x},${y + up},${z}`) || /grass|fern|dandelion/.test(grid.get(`${x},${y + up},${z}`)), `${course.name} has room at the start`);
+        const count = (name) => [...grid.values()].filter(block => block === name).length;
+        if (course.family === 'trunk') assert.equal(count(course.goal.item), 6);
+        if (course.family === 'tunnel_dig') assert.equal(count('coal_ore'), 40, course.name);
+    }
+    const built = (seed) => round.courses([seed]).map(course => JSON.stringify([...voxelize(course).grid]));
+    assert.deepEqual(built(3), built(3));
+    built(3).forEach((grid, i) => assert.ok([4, 5, 6].some(seed => built(seed)[i] !== grid), Object.keys(round.families)[i]));
+});
+
+test('the open tunnel is two high and 20 long, and its goal can be walked to', () => {
+    for (const course of round.courses([1, 2, 3, 4, 5]).filter(({ family }) => family === 'tunnel_run')) {
+        const { grid } = voxelize(course);
+        const free = (x, z) => [1, 2].every(y => !grid.has(`${x},${y},${z}`));
+        const ground = Array.from({ length: course.size[0] }, (_, x) => Array.from({ length: course.size[2] }, (_, z) => free(x, z) ? 1 : 9));
+        assert.ok(round.walkable(ground, [course.start[0], course.start[2]], [course.goal.reach[0], course.goal.reach[2]]), course.name);
+    }
+});
+
+// ---- the record ----
+
+test('the record of a round says who tried what, without the folders of a PC', () => {
+    assert.deepEqual(readIdea('By: worker 3\nIdea: holds the button'), { by: 'worker 3', idea: 'holds the button' });
+    assert.deepEqual(readIdea('# Title\n\nHolds the\nbutton.\n\nMore.'), { by: null, idea: 'Holds the button.' });
+    const run = run_of(Array.from({ length: 8 }, (_, i) => [result('a', i), result('b', i, { time: 4 })]).flat());
+    Object.assign(run.candidates[1], { from: 'C:\\Users\\somebody\\ideas\\b', by: 'worker 3', idea: 'holds | the button' });
+    const text = roundText(2, { ...run, compared: compareAll(run) }, null);
+    assert.match(text, /## Round 2, 2026-12-25/);
+    assert.match(text, /\| b \| worker 3 \| holds \/ the button \| better, as safe and faster \| -1\.04 s \| - \| b, commit unknown/);
+    assert.doesNotMatch(text, /somebody/);
 });
