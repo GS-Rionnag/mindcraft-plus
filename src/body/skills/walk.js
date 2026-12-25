@@ -56,10 +56,17 @@ function groundOf({ body }, { block, entity, point }) {
  * @param {{name, point, block, entity}} target - as find in look.js gives it. An entity is followed when it moves.
  * @param {number} near - how close to get, in blocks. As close as one can stand when that is less.
  * @param {number} [search] - how many blocks to walk without getting nearer before it gives up. For what is not worth a long search.
- * @returns {Promise<string | null>} why it did not get there, in words, or null when it did.
+ * @param {function(): boolean} [no_use] - says on the way that there is nothing to go to any more, and it stops where it is.
+ * @returns {Promise<string | null>} why it did not get there, in words, or null when it did or there was no use.
  */
-export async function travelTo(ctx, target, near, search) {
-    return (await travel(ctx, goalAt(ctx, target, near), { stay: true, search })).reason;
+export async function travelTo(ctx, target, near, search, no_use) {
+    const there = goalAt(ctx, target, near);
+    const goal = () => {
+        if (!no_use?.()) return there();
+        const { x, y, z } = ctx.body.state;
+        return { x, y, z, radius: 1 };
+    };
+    return (await travel(ctx, goal, { stay: true, search })).reason;
 }
 
 function goalAt(ctx, target, near) {
