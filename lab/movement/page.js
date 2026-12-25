@@ -149,7 +149,6 @@ function main() {
         hands: hands(read('person')),
         natural: natural(read('natural_held_out')),
         ground_tapes: read('compare_ground_11')?.map(({ place, what, ticks, own, climbed }) => ({ place, what, ticks, own, climbed })) ?? [],
-        ice_tapes: read('compare_ground_7-3')?.filter(row => row.on_ice).map(({ place, what, own }) => ({ place, what, own })) ?? [],
         ground_races: groundRaces(),
         compare: compare?.map(row => ({ course: row.course, tape: row.tape, ticks: row.ticks, worst: row.worst, own: row.own, turned: row.turned })) ?? [],
         claims: claims.filter(row => row.seed === 1),
