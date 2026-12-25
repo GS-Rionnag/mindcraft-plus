@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { decide, serve } from '../client/courses/big/brain.js';
+import { Land as Survey, sites } from '../client/courses/big/search.js';
 import { strictFormat, stringifyTurns } from '../../src/utils/text.js';
 
 const GOAL = 'Get ready for your first night.';
@@ -143,4 +144,30 @@ test('the stand-in answers over HTTP as LM Studio does, and tells of each questi
     assert.equal(choice.finish_reason, 'stop');
     assert.deepEqual(told.map(({ kind }) => kind), ['question', 'answer']);
     assert.ok(told[1].data.made_up && told[1].wall >= told[0].wall);
+});
+
+/** 140 by 140 blocks: a stream from north to south at x = 0, trees and then a hill to the east of it. */
+function made(change = () => ({})) {
+    const map = { seed: 1, x: -50, z: -70, size: 140, names: ['grass_block'], height: [], water: [], tree: [], top: [] };
+    for (let z = -70; z < 70; z++) for (let x = -50; x < 90; x++) {
+        const stream = x >= 0 && x < 8;
+        const one = { height: stream ? 60 : 63 + Math.max(0, Math.min(14, x - 60)), water: stream ? 3 : 0, tree: x > 20 && x < 34 && x % 5 === 0 && z % 5 === 0 ? 5 : 0, ...change(x, z) };
+        for (const name of ['height', 'water', 'tree']) map[name].push(one[name]);
+        map.top.push(0);
+    }
+    return new Survey(map);
+}
+
+test('the search finds a house, a stream, trees and a hill in a row, and says how far it is to walk', () => {
+    const [site] = sites(made());
+    assert.ok(site.house[0] < 0 && site.near[0] === -1 && site.far[0] === 8 && site.over === 'east' && site.width === 8, JSON.stringify(site));
+    assert.ok(site.wood[0] > 8 && site.wood[0] < 40);
+    assert.ok(site.mine[0] >= 50 && site.mine[0] <= 60 && site.into === 'east' && site.seen);
+    assert.ok(site.walk.every(blocks => blocks > 5 && blocks < 70));
+});
+
+test('the search takes no land with a dry way round the stream, a cliff on the way, or no trees', () => {
+    assert.deepEqual(sites(made((x, z) => Math.abs(z) % 50 < 4 && x >= 0 && x < 8 ? { height: 63, water: 0 } : {})), []);
+    assert.deepEqual(sites(made(x => x > 40 && x < 60 ? { height: 72 } : {})).filter(({ mine }) => mine[0] > 40), []);
+    assert.deepEqual(sites(made(() => ({ tree: 0 }))), []);
 });
