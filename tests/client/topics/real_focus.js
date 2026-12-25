@@ -5,6 +5,7 @@ import { bot, driver, home, status, walking } from '../lib/game.js';
 export const about = 'The bot plays on while the real focus of this computer comes and goes';
 
 export const manual = true; // it takes the focus of this computer for a moment, so it runs only when named
+export const window = true;
 
 export async function run() {
     section('with the real focus of this computer, and without it again');

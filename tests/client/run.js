@@ -16,6 +16,7 @@
 //   scene    commands that build what it needs, after the world was put back to lib/scene.js
 //   order    a number: higher runs later, 50 if not given. Only for a topic that spoils something for the others
 //   manual   true if it runs only when named
+//   window   true if it needs a real window, and the focus of the computer for it
 //   shows_ore  true if the bot gets to see diamond ore in it. In all others the mod may not send a word of it, since the
 //            scene has some behind a wall
 // Each topic gets the scene anew, with the player at 0.5 -60 0.5 looking south, the bot stopped and the window focused.
@@ -26,7 +27,7 @@ import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { agent, connected, openPage, startAgent } from './lib/agent.js';
 import { check, count, killAll, seconds, sleep, until } from './lib/checks.js';
-import { driver, endGame, newWorld, removeWorld, startGame, status } from './lib/game.js';
+import { driver, endGame, newWorld, pace, removeWorld, startGame, status, took, windowless } from './lib/game.js';
 import { closeApps } from './lib/outside.js';
 import { game, removeTemp } from './lib/places.js';
 import { relay, startRelay } from './lib/relay.js';
@@ -39,7 +40,7 @@ async function topics(names) {
     const all = [];
     for (const file of readdirSync(folder).filter(file => file.endsWith('.js')).sort()) {
         const topic = await import(pathToFileURL(path.join(folder, file)).href);
-        all.push({ order: 50, rules: [], scene: [], manual: false, shows_ore: false, ...topic, name: file.slice(0, -3) });
+        all.push({ order: 50, rules: [], scene: [], manual: false, window: false, shows_ore: false, ...topic, name: file.slice(0, -3) });
     }
     if (process.argv.includes('--list')) {
         for (const { name, manual } of all) console.log(name + (manual ? '  (only when named)' : ''));
@@ -48,6 +49,11 @@ async function topics(names) {
     const unknown = names.filter(name => !all.some(topic => topic.name === name));
     if (unknown.length) {
         console.error(`No such topic: ${unknown.join(', ')}. There are: ${all.map(({ name }) => name).join(', ')}`);
+        process.exit(2);
+    }
+    const with_window = names.filter(name => all.find(topic => topic.name === name).window);
+    if (windowless && with_window.length) {
+        console.error(`Only with a window, which CLIENT_TEST_WINDOW=1 gives the game: ${with_window.join(', ')}`);
         process.exit(2);
     }
     return all.filter(({ name, manual }) => names.length ? names.includes(name) : !manual).sort((a, b) => a.order - b.order);
@@ -68,6 +74,8 @@ async function main(chosen) {
     await newWorld();
     await connected();
     await openPage();
+    console.log(`      started ${windowless ? 'without a window' : 'with a window'} in ${seconds()} s: ${Object.entries(took).map(([what, time]) => `${what} ${time.toFixed(1)}`).join(', ')}`);
+    await driver('pace'); // forgets the start
     const leaks = [];
     let from = 0;
     for (const [i, topic] of chosen.entries()) {
@@ -86,7 +94,8 @@ async function main(chosen) {
         console.log(`      ${topic.name} took ${Math.round((Date.now() - began) / 1000)} s`);
     }
     check('in no other topic did the mod send a word of the ore behind the wall', !leaks.length, leaks.join(', '));
-    if (relay.view_ms.length) console.log(`\n      a look over the view took ${Math.min(...relay.view_ms)} to ${Math.max(...relay.view_ms)} ms`);
+    console.log(`\n      ${await pace()}`);
+    if (relay.view_ms.length) console.log(`      a look over the view took ${Math.min(...relay.view_ms)} to ${Math.max(...relay.view_ms)} ms`);
     const { said, outside_focus } = await status();
     if (outside_focus.length) console.log(`      someone else changed the focus of the window: ${outside_focus.join(', ')}`);
     check('nothing was said to the server', said.length === 0, said.join(' | '));

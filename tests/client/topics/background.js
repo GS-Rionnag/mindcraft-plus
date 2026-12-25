@@ -1,6 +1,6 @@
 import { check, section, sleep, until } from '../lib/checks.js';
 import { ask } from '../lib/agent.js';
-import { bot, driver, home, status, walking } from '../lib/game.js';
+import { bot, driver, home, status, walking, windowless } from '../lib/game.js';
 
 export const about = 'The bot goes on with its work while the game is in the background or minimised';
 
@@ -18,6 +18,7 @@ export async function run() {
         background.really_focused ? 'but the window had the real focus' : 'and it had none');
     const arrived = await bot(false, 25);
     check('and walks there', Math.abs(arrived.z - 15.5) < 2.6, `z ${arrived.z.toFixed(2)}, ${arrived.fps} fps`);
+    if (windowless) return console.log('      a minimized window was not tested: that needs a window, with CLIENT_TEST_WINDOW=1');
     await driver('minimize');
     await home();
     await sleep(500);

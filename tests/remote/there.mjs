@@ -1,0 +1,364 @@
+// The part of remote.mjs that runs on the other machine (Linux). remote.mjs brings it there and starts it through ssh.
+//
+//   node there.mjs run     the first line of the input says what to run; each later line says that remote.mjs still lives
+//   node there.mjs take    the first line names a run. Its results go to the output as a tar, and the run is deleted
+//
+// Everything stays in one folder, ~/mindcraft-tests. Nothing here listens on a port. Exit codes of its own: 75 no room, 124 took too
+// long, 130 remote.mjs is gone.
+
+import { Buffer } from 'node:buffer';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, statfsSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import process from 'node:process';
+import { createInterface } from 'node:readline';
+
+const HOME = path.join(os.homedir(), 'mindcraft-tests');
+const at = (...parts) => path.join(HOME, ...parts);
+const REPO = at('repo.git');
+const ORIGIN = 'https://github.com/GS-Rionnag/mindcraft-plus.git';
+
+// The machine is somebody's own. Cores 14 and 15 stay free for them, whatever runs here
+const OWN_CORES = 2;
+const GAME_CORES = 6; // only test games get these, or they would wait behind long simulations. They get others too when those are free
+const SHARED = 2; // commands to a core, where no game is
+const FIRST_SLOT = 1000; // of the test games
+const LEAVE_MEMORY_GB = 12;
+const STOP_MEMORY_GB = 9; // the youngest run ends when others have used up what was left
+const LEAVE_DISK_GB = 40;
+const SILENCE_S = 60; // without a word from remote.mjs, which speaks every 5 s
+const KEEP_RUN_MS = 6 * 3600 * 1000; // of results nobody took
+const KEEP_MODULES_MS = 4 * 24 * 3600 * 1000;
+const MAX_BACK_MB = 300;
+
+const note = (text) => process.stderr.write(`there: ${text}\n`);
+const sleep = (ms) => new Promise(resolve => { setTimeout(resolve, ms); });
+const git = (args, options = {}) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 2 ** 28, ...options }).trim();
+
+const memoryFree = () => Number(readFileSync('/proc/meminfo', 'utf8').match(/MemAvailable:\s+(\d+)/)[1]) / 2 ** 20;
+const diskFree = () => { const disk = statfsSync(HOME); return disk.bavail * disk.bsize / 2 ** 30; };
+
+/** The threads of the processor by core, without those that stay free. */
+function cores() {
+    const all = new Map();
+    for (const cpu of readdirSync('/sys/devices/system/cpu').filter(name => /^cpu\d+$/.test(name)).map(name => Number(name.slice(3)))) {
+        const core = Number(readFileSync(`/sys/devices/system/cpu/cpu${cpu}/topology/core_id`, 'utf8'));
+        all.set(core, [...all.get(core) ?? [], cpu].sort((a, b) => a - b));
+    }
+    return [...all].sort((a, b) => a[0] - b[0]).map(([, cpus]) => cpus).slice(0, -OWN_CORES);
+}
+
+// ---- one at a time ----
+
+const LOCK = at('state', 'lock');
+
+function alive(pid) {
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch (error) {
+        return error.code === 'EPERM';
+    }
+}
+
+async function locked(work) {
+    for (;;) {
+        try {
+            closeSync(openSync(LOCK, 'wx'));
+            break;
+        } catch (error) {
+            if (error.code !== 'EEXIST') throw error;
+            // held for milliseconds, so an old one was left by a process that was killed
+            try { if (Date.now() - statSync(LOCK).mtimeMs > 20000) rmSync(LOCK, { force: true }); } catch { /* gone */ }
+            await sleep(20 + Math.random() * 30);
+        }
+    }
+    try {
+        return work();
+    } finally {
+        rmSync(LOCK, { force: true });
+    }
+}
+
+// ---- places: which runs there are and which cores they have ----
+
+const PLACES = at('state', 'places');
+
+function places() {
+    const all = [];
+    for (const name of readdirSync(PLACES)) {
+        const file = path.join(PLACES, name);
+        try {
+            const place = JSON.parse(readFileSync(file, 'utf8'));
+            if (alive(place.pid)) all.push(place);
+            else rmSync(file, { force: true });
+        } catch { /* being written, or gone */ }
+    }
+    return all.sort((a, b) => a.since - b.since);
+}
+
+/** Waits until there is room, and returns the cores this run may use. The one that came first goes first. */
+async function takePlace(spec) {
+    const me = { id: spec.id, pid: process.pid, since: Date.now(), game: !!spec.games, games: spec.games, slot: 0, wants: spec.cores, memory: spec.memory, who: spec.who, what: spec.command.join(' ').slice(0, 200), cores: null };
+    const file = path.join(PLACES, `${spec.id}.json`);
+    const save = () => { writeFileSync(`${file}.new`, JSON.stringify(me)); renameSync(`${file}.new`, file); };
+    process.on('exit', () => rmSync(file, { force: true }));
+    await locked(save);
+    const all = cores();
+    // the first cores are for games, so a game begins to look there and everything else stays away from them
+    const mine = all.map((_, i) => i).filter(i => me.game || i >= GAME_CORES);
+    let said = '';
+    for (;;) {
+        const wait = await locked(() => {
+            const others = places().filter(place => place.id !== me.id);
+            const before = others.filter(place => !place.cores && place.since < me.since && !!place.game === me.game);
+            if (before.length) return `${before.length} before this one`;
+            // a game has its cores for itself, or its ticks get longer. Other commands ask for more than they use most of the time,
+            // so each core, which has two threads, goes to two of them
+            const taken = (i) => others.reduce((sum, place) => sum + (place.cores?.includes(i) ? place.game ? SHARED : 1 : 0), 0);
+            const free = mine.map(i => ({ i, taken: taken(i) })).filter(core => core.taken < (me.game ? 1 : SHARED)).sort((a, b) => a.taken - b.taken || a.i - b.i);
+            const wants = Math.min(me.wants, mine.length);
+            if (free.length < wants) return `${free.length} of ${mine.length} cores are free, it wants ${wants}`;
+            // those that have just begun do not use all of theirs yet
+            const coming = others.filter(place => place.cores && Date.now() - place.started < 60000).reduce((sum, place) => sum + place.memory, 0);
+            if (memoryFree() - coming < LEAVE_MEMORY_GB + me.memory) return `only ${memoryFree().toFixed(0)} GB of memory are free`;
+            if (diskFree() < LEAVE_DISK_GB) return `only ${diskFree().toFixed(0)} GB of disk are free`;
+            me.cores = free.slice(0, wants).map(({ i }) => i);
+            me.started = Date.now();
+            // each game has ten ports by the number of its slot, and these are far from those other programs use
+            const used = others.filter(place => place.cores && place.game).map(place => [place.slot, place.slot + place.games]);
+            me.slot = FIRST_SLOT;
+            while (used.some(([from, to]) => me.slot < to && from < me.slot + me.games)) me.slot++;
+            save();
+            return null;
+        });
+        if (!wait) return { cpus: me.cores.flatMap(i => all[i]), slot: me.slot };
+        if (wait !== said && !said) note(`waiting: ${wait}`);
+        said = wait;
+        await sleep(400 + Math.random() * 300);
+    }
+}
+
+// ---- the code ----
+
+function repository() {
+    if (existsSync(path.join(REPO, 'HEAD'))) return;
+    note('copying the repository from GitHub, once');
+    git(['clone', '--quiet', '--bare', ORIGIN, `${REPO}.new`]);
+    renameSync(`${REPO}.new`, REPO);
+}
+
+/** node_modules for this package.json and these patches: the same folder for all runs that have the same. */
+async function modules(dir) {
+    const hash = createHash('sha256').update(process.version);
+    const files = ['package.json', ...(existsSync(path.join(dir, 'patches')) ? readdirSync(path.join(dir, 'patches')).sort().map(name => `patches/${name}`) : [])];
+    for (const file of files) hash.update(`${file}\0`).update(readFileSync(path.join(dir, file)));
+    const home = at('modules', hash.digest('hex').slice(0, 16));
+    const done = path.join(home, 'done');
+    const claim = path.join(home, 'claim');
+    mkdirSync(home, { recursive: true });
+    while (!existsSync(done)) {
+        let mine = false;
+        await locked(() => {
+            let by = 0;
+            try { by = Number(readFileSync(claim, 'utf8')); } catch { /* nobody */ }
+            if (by && alive(by)) return;
+            writeFileSync(claim, String(process.pid));
+            mine = true;
+        });
+        if (!mine) {
+            await sleep(1000);
+            continue;
+        }
+        if (existsSync(done)) break;
+        note('installing the npm packages of this package.json, once');
+        rmSync(path.join(home, 'node_modules'), { recursive: true, force: true });
+        mkdirSync(path.join(home, 'patches'), { recursive: true });
+        for (const file of files) writeFileSync(path.join(home, file), readFileSync(path.join(dir, file)));
+        const npm = spawnSync('nice', ['-n', '10', 'npm', 'install', '--no-audit', '--no-fund'], { cwd: home, encoding: 'utf8', env: surroundings(home) });
+        if (npm.status) {
+            rmSync(claim, { force: true });
+            throw new Error(`npm install failed:\n${(npm.stdout + npm.stderr).slice(-3000)}`);
+        }
+        writeFileSync(done, '');
+    }
+    utimesSync(done, new Date(), new Date());
+    symlinkSync(path.join(home, 'node_modules'), path.join(dir, 'node_modules'));
+}
+
+/** Nothing a run writes to its home or to the folder for temporary files gets out of our folder. */
+function surroundings(temp, more = {}) {
+    const keep = Object.fromEntries(['PATH', 'LANG', 'USER', 'LOGNAME', 'SHELL', 'TERM'].filter(name => process.env[name]).map(name => [name, process.env[name]]));
+    mkdirSync(at('home'), { recursive: true });
+    return { ...keep, HOME: at('home'), TMPDIR: temp, npm_config_cache: at('npm'), GRADLE_USER_HOME: at('gradle'), MINDCRAFT_TESTS_HOME: HOME,
+        MINDCRAFT_TESTS_DIR: at('state', 'runs'), CLIENT_SLOT_DIR: at('state', 'slots'), ...more };
+}
+
+// ---- cleaning up ----
+
+const runDir = (id) => at('runs', id);
+
+function forget(id) {
+    try { git(['worktree', 'remove', '--force', path.join(runDir(id), 'code')], { cwd: REPO }); } catch { /* not that far, or gone */ }
+    try { git(['update-ref', '-d', `refs/runs/${id}`], { cwd: REPO }); } catch { /* gone */ }
+    rmSync(runDir(id), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
+
+function cleanUp() {
+    const now = Date.now();
+    const running = new Set(places().map(place => place.id));
+    for (const id of readdirSync(at('runs'))) {
+        try { if (!running.has(id) && now - statSync(runDir(id)).mtimeMs > KEEP_RUN_MS) forget(id); } catch { /* somebody else did */ }
+    }
+    const used = new Set();
+    for (const id of readdirSync(at('runs'))) {
+        try { used.add(path.basename(path.dirname(readlinkSync(path.join(runDir(id), 'code', 'node_modules'))))); } catch { /* has none */ }
+    }
+    for (const name of readdirSync(at('modules'))) {
+        try {
+            if (!used.has(name) && now - statSync(at('modules', name, 'done')).mtimeMs > KEEP_MODULES_MS) rmSync(at('modules', name), { recursive: true, force: true });
+        } catch { /* being installed */ }
+    }
+    // what was sent for a run that never began
+    for (const ref of git(['for-each-ref', '--format=%(refname)', 'refs/runs/'], { cwd: REPO }).split('\n').filter(ref => ref)) {
+        const id = path.basename(ref);
+        if (!running.has(id) && !existsSync(runDir(id)) && now - Number(id.split('-')[0]) > KEEP_RUN_MS) git(['update-ref', '-d', ref], { cwd: REPO });
+    }
+    for (const name of readdirSync(at('bin'))) {
+        try { if (now - statSync(at('bin', name)).mtimeMs > KEEP_MODULES_MS) rmSync(at('bin', name)); } catch { /* gone */ }
+    }
+}
+
+/** Ends whatever a run started, also what has left its process group. */
+function killRun(id, group) {
+    if (group) try { process.kill(-group, 'SIGKILL'); } catch { /* gone */ }
+    for (const pid of readdirSync('/proc').filter(name => /^\d+$/.test(name))) {
+        try {
+            // of other programs only the folder they run in is looked at, to pass them by
+            if (Number(pid) === process.pid || !readlinkSync(`/proc/${pid}/cwd`).startsWith(HOME)) continue;
+            if (readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`MINDCRAFT_TESTS_RUN=${id}`)) process.kill(Number(pid), 'SIGKILL');
+        } catch { /* gone, or another user's */ }
+    }
+}
+
+// ---- results ----
+
+// what a run leaves that is no result
+const NO_RESULTS = new Set(['node_modules', '.git', '.gradle', 'build', 'saves', '.fabric', 'candidates', '.cache', 'config']);
+
+/** What the run made: files that are new or changed since it began and that are not part of the code. */
+function results(dir, since) {
+    const code = new Set(git(['ls-files', '-z'], { cwd: dir }).split('\0'));
+    const found = [], changed = [];
+    const look = (folder) => {
+        for (const entry of readdirSync(path.join(dir, folder), { withFileTypes: true })) {
+            const name = path.posix.join(folder, entry.name);
+            if (entry.isDirectory()) {
+                if (!NO_RESULTS.has(entry.name)) look(name);
+            } else if (entry.isFile() && statSync(path.join(dir, name)).mtimeMs >= since) {
+                (code.has(name) ? changed : found).push(name);
+            }
+        }
+    };
+    look('');
+    return { found, changed };
+}
+
+// ---- running ----
+
+async function run(spec, lines) {
+    let over = null; // why it was ended, and the exit code for that
+    let child = null;
+    const end = (why, code) => {
+        if (over) return;
+        over = { why, code };
+        note(why);
+        killRun(spec.id, child?.pid);
+        if (!child) process.exit(code);
+    };
+    let heard = Date.now();
+    lines.on('line', () => { heard = Date.now(); });
+    lines.on('close', () => end('the other side is gone, so this run ends', 130));
+    process.stdout.on('error', () => end('nobody reads the output, so this run ends', 130));
+    process.stderr.on('error', () => {});
+    for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => end(`got ${signal}`, 130));
+    const watch = setInterval(() => {
+        if (Date.now() - heard > SILENCE_S * 1000) end('nothing heard from the other side, so this run ends', 130);
+        if (!child) return;
+        if (Date.now() - began > spec.minutes * 60000) end(`it took longer than ${spec.minutes} minutes (--minutes)`, 124);
+        if (memoryFree() < STOP_MEMORY_GB) {
+            const youngest = places().filter(place => place.cores).sort((a, b) => b.started - a.started)[0];
+            if (youngest?.id === spec.id) end(`only ${memoryFree().toFixed(1)} GB of memory were left on this machine, so the youngest run ends`, 75);
+        }
+    }, 2000);
+
+    const { cpus, slot } = await takePlace(spec);
+    await locked(cleanUp);
+    const dir = path.join(runDir(spec.id), 'code');
+    const temp = path.join(runDir(spec.id), 'tmp');
+    mkdirSync(temp, { recursive: true });
+    git(['worktree', 'add', '--quiet', '--detach', dir, spec.commit], { cwd: REPO });
+    if (existsSync(path.join(dir, 'package.json'))) await modules(dir);
+    for (const [name, text] of Object.entries(spec.files)) {
+        mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+        writeFileSync(path.join(dir, name), Buffer.from(text, 'base64'));
+    }
+    await sleep(20); // so that the results are younger than the code
+    const began = Date.now();
+    note(`running on ${cpus.length} threads of ${os.hostname()}`);
+    child = spawn('nice', ['-n', '10', 'taskset', '-c', cpus.join(','), ...spec.command], { cwd: path.join(dir, spec.folder), detached: true, stdio: ['ignore', 'inherit', 'inherit'],
+        env: surroundings(temp, { ...spec.env, ...(spec.games ? { CLIENT_TEST_SLOT: String(slot) } : {}), MINDCRAFT_TESTS_RUN: spec.id }) });
+    const code = await new Promise(resolve => {
+        child.on('error', error => { note(error.message); resolve(127); });
+        child.on('exit', (code, signal) => resolve(code ?? 128 + (os.constants.signals[signal] ?? 0)));
+    });
+    killRun(spec.id, child.pid); // what it left running
+    clearInterval(watch);
+    const { found, changed } = results(dir, began);
+    rmSync(temp, { recursive: true, force: true });
+    writeFileSync(path.join(runDir(spec.id), 'results'), found.join('\0'));
+    if (changed.length) note(`the run changed files that belong to the code; they stay here: ${changed.slice(0, 10).join(', ')}`);
+    note(`exit code ${over?.code ?? code} after ${((Date.now() - began) / 1000).toFixed(0)} s, ${found.length} files to bring back`);
+    process.exit(over?.code ?? code);
+}
+
+async function take(id) {
+    const list = path.join(runDir(id), 'results');
+    if (!existsSync(list)) return;
+    const dir = path.join(runDir(id), 'code');
+    const names = readFileSync(list, 'utf8').split('\0').filter(name => name);
+    let mb = 0;
+    const fits = names.map(name => ({ name, size: statSync(path.join(dir, name)).size })).sort((a, b) => a.size - b.size)
+        .filter(({ size }) => (mb += size / 2 ** 20) <= MAX_BACK_MB).map(({ name }) => name);
+    if (fits.length < names.length) note(`${names.length - fits.length} of the largest files were left behind: more than ${MAX_BACK_MB} MB`);
+    if (fits.length) {
+        writeFileSync(list, fits.join('\0'));
+        const tar = spawn('tar', ['-czf', '-', '--null', '--verbatim-files-from', '-T', list], { cwd: dir, stdio: ['ignore', 'inherit', 'inherit'] });
+        await new Promise(resolve => { tar.on('close', resolve); });
+    }
+    await locked(() => forget(id));
+}
+
+// ---- what was asked ----
+
+async function main() {
+    for (const folder of ['bin', 'runs', 'modules', 'state/places', 'state/runs', 'state/slots']) mkdirSync(at(folder), { recursive: true });
+    const lines = createInterface({ input: process.stdin });
+    const first = await new Promise(resolve => {
+        lines.once('line', resolve);
+        lines.once('close', () => resolve(null));
+    });
+    if (first === null) process.exit(130);
+    const asked = JSON.parse(first);
+    if (process.argv[2] === 'prepare') repository();
+    else if (process.argv[2] === 'take') await take(asked.id);
+    else await run(asked, lines);
+    process.exit(0);
+}
+
+main().catch(error => {
+    note(error.message);
+    process.exit(70);
+});
