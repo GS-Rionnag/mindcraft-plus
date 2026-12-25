@@ -278,6 +278,19 @@ public final class Sight {
             world -> Boolean.TRUE);
     }
 
+    /** The height of the ground close below the feet of the player, or minus infinity. With some room to the sides, for the next step. */
+    public double floor(AABB player) {
+        AABB below = new AABB(player.minX - 0.25, player.minY - 1, player.minZ - 0.25, player.maxX + 0.25, player.minY + 0.01, player.maxZ + 0.25);
+        double floor = Double.NEGATIVE_INFINITY;
+        for (BlockPos pos : BlockPos.betweenClosed(BlockPos.containing(below.minX, below.minY - 1, below.minZ), BlockPos.containing(below.maxX, below.maxY, below.maxZ))) {
+            for (AABB box : level.getBlockState(pos).getCollisionShape(level, pos).toAabbs()) {
+                AABB there = box.move(pos.getX(), pos.getY(), pos.getZ());
+                if (there.intersects(below) && there.maxY <= below.maxY) floor = Math.max(floor, there.maxY);
+            }
+        }
+        return floor;
+    }
+
     /** The eyes of the endermen in view, which one must not look into. */
     public List<Vec3> stares() {
         List<Vec3> eyes = new ArrayList<>();

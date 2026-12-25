@@ -43,16 +43,14 @@ public final class Motor {
     private static final double ALONG = 1; // degrees a direction may be off
     private static final int LOST = 10; // ticks a creature that is out of sight is still aimed at where it was
     private static final double CHARGED = 0.95; // of the weapon. A hit before that does little
-    // of a sword, for a blow that does not sweep: the game has it do so from 0.9 on, and the server may be two ticks ahead
-    private static final double SOFT = 0.55;
-    private static final double SOFT_MOST = 0.69;
     private static final double SWEEP = 1.4; // blocks around it that a sword reaches too, with some room
     private static final double LANDS = 0.55; // blocks over the ground under which a blow falls out of a jump
     private static final double LOOKS = 0.2; // blocks over the ground from where it looks in a jump
+    private static final double LOOKS_BESIDE = 0.5; // the same with one to spare beside, when the blow has to fall higher up
     private static final double SOON_CHARGED = 0.75; // of the weapon, from where the view gets ready
     private static final int RED = 7; // ticks after a blow. For 10 another does nothing
     private static final double HOP = 1.4; // blocks a jump goes up at most
-    private static final int PATIENCE = 4; // ticks
+    private static final int PATIENCE = 2; // ticks. With more a spider or a slime gets its own blow in first
     private static final double STARE = 12; // degrees kept from the eyes of an enderman
     private static final int DRAWN = 21; // ticks
     private static final double ARROW_ROOM = 1; // blocks between an arrow and what is to be spared
@@ -209,7 +207,7 @@ public final class Motor {
 
     public void tick() {
         Set<Key> now = wanted;
-        jump.tick(Minecraft.getInstance().player.getY(), Minecraft.getInstance().player.onGround());
+        jump.tick(Minecraft.getInstance().player.getY(), Minecraft.getInstance().player.onGround(), Minecraft.getInstance().options.keyJump.isDown());
         // after a screen the game ignores attack until it has seen the button up for a tick
         LocalPlayer player = Minecraft.getInstance().player;
         boolean pause = rested || screenOpens;
@@ -319,19 +317,19 @@ public final class Motor {
         if (unseen > 0 || creature == null || player.isUsingItem()) return false;
         double charge = player.getAttackStrengthScale(0);
         boolean beside = beside(orders);
-        // From the ground a sword does not sweep when it is hardly more than half charged. Node sees to that where one cannot jump
-        boolean soft = beside && player.onGround() && charge >= SOFT && charge <= SOFT_MOST;
-        if (!soft && charge < CHARGED) return false;
+        if (charge < CHARGED) return false;
         Sight sight = Sight.now();
         if (sight.stillHurt(orders.id)) return false;
         Vec3 eye = player.getEyePosition();
         Vec3 on = Heights.hit(creature, eye, view(player), player.entityInteractionRange()).filter(point -> sight.first(orders.id, point)).orElse(null);
         if (on == null) return false;
+        boolean air = !player.onGround() && !player.isInWater() && !player.onClimbable();
         // Out of a jump the blow comes late on the way down: that does half as much again, and the view need not go up and down with the jump. With one to spare beside it
-        // the blow must fall in the air, where a sword has no sweep
-        if (!player.onGround() && !player.isInWater() && !player.onClimbable() && (!jump.falls() || !beside && player.getY() > jump.ground() + LANDS)) return false;
-        if (beside) return soft || !player.onGround() && jump.full() && jump.falls() && !jump.lands();
-        if (!player.onGround() && jump.falls() && !jump.lands()) return true; // one tick later it is no longer a critical
+        // any tick of the way down will do, and the one in which the head meets a ceiling, since a sword has no sweep in the air
+        if (air && jump.own() && (beside ? !jump.falls() && !jump.stopped() : !jump.falls() || player.getY() > jump.ground() + LANDS)) return false;
+        boolean free = !player.onGround() && !jump.lands(sight.floor(player.getBoundingBox()));
+        if (beside) return free;
+        if (free && jump.falls()) return true; // one tick later it is no longer a critical
         // one that runs in is under the crosshair before the view is where it goes. Nobody hits that early, but nobody waits for long either
         return MiddlePart.isOn(creature, on) || Math.abs(player.getXRot() - toPitch) <= ALONG || ++waited > PATIENCE;
     }
@@ -502,8 +500,9 @@ public final class Motor {
         Vec3 eyes = player.getEyePosition();
         // in a jump it looks from about where the blow will fall, or the head would nod with every jump
         double above = player.getY() - jump.ground();
-        boolean jumps = !player.onGround() && above > 0 && above < HOP;
-        Vec3 eye = jumps ? eyes.subtract(0, Math.max(0, above - LOOKS), 0) : eyes;
+        boolean beside = aim instanceof Aim.Creature at && beside(at.orders);
+        boolean jumps = jump.own() && !player.onGround() && above > 0 && above < HOP;
+        Vec3 eye = jumps ? eyes.subtract(0, Math.max(0, above - (beside ? LOOKS_BESIDE : LOOKS)), 0) : eyes;
         double reach = player.entityInteractionRange();
         boolean near = Heights.near(creature, eye, reach);
         // sideways as far ahead as this turn is behind
@@ -513,8 +512,7 @@ public final class Motor {
         double yaw = part.yaw(creature, eye, ahead, player.getYRot());
         double aside = from + AimCurve.wrap(yaw - ahead); // as if it stood still
         // a blow throws it back and up, and it comes again. The view follows that only when the next blow is due
-        double soon = aim instanceof Aim.Creature at && beside(at.orders) ? SOFT - CHARGED + SOON_CHARGED : SOON_CHARGED;
-        boolean due = player.getAttackStrengthScale(0) >= soon && sinceClick >= RED && (!jumps || jump.falls() && above < LANDS);
+        boolean due = player.getAttackStrengthScale(0) >= SOON_CHARGED && sinceClick >= RED && (!jumps || beside || jump.falls() && above < LANDS);
         boolean waits = !near || !due;
         // up and down by where it is now: one that is knocked back and charges again would have the head nod
         double[] body = Heights.of(creature, eye, aside, 0.3, 0.85);
@@ -525,8 +523,9 @@ public final class Motor {
         if (near && waits && over) pitch = player.getXRot();
         if (!waits) {
             Sight sight = Sight.now();
-            double top = Math.min(body[0], pitch);
-            double bottom = Math.max(body[1], pitch);
+            double[] whole = Heights.whole(creature, eye, aside);
+            double top = Math.min(whole[0], pitch);
+            double bottom = Math.max(whole[1], pitch);
             double there = Heights.onto(creature, eye, aside, pitch, top, bottom, reach, sight::open, away);
             if (!Heights.hits(creature, eye, aside, there, reach, sight::open, away)) {
                 // a post before the one side of it

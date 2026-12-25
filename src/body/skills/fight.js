@@ -29,9 +29,6 @@ const DRAW_STATES = 80; // of a bow that finds no free way
 const SPARED_MS = 3000; // where one to spare was seen counts for so long
 const HELD_BACK = 6; // states a blow is held back for one to spare, before it jumps for it
 const BESIDE = 3; // blocks from the enemy at which one to spare can be what holds it back
-const SOFT = 0.56, SOFT_MOST = 0.69; // charge at which a sword does not sweep, as Motor.java has it
-const ASIDE = 3; // states another slot is in the hand, for the sword to charge anew
-const HELD_LONG = 40; // states after which it does that also where no ceiling is seen
 const BEHIND = 40; // states for which one that hit and was not seen is taken to be there yet
 const TURN = 14; // states to turn round to it
 const JUMP = 14; // states
@@ -115,8 +112,6 @@ export class Fight {
         this.ctx.check();
         this.against ??= this.target; // not another with each enemy: a change of weapon costs its charge
         this.kit = kitOf(items, selected, this.against);
-        const free = Array.from({ length: HOTBAR }, (_, slot) => ({ slot, name: items.find(item => item.slot === slot)?.name }));
-        this.other = (free.find(({ name }) => !name) ?? free.find(({ name }) => !/sword$|bow$/.test(name)))?.slot;
         this.selected = selected;
     }
 
@@ -277,7 +272,7 @@ export class Fight {
         }
         this.drawn_for = 0;
         this.friend = this._besideIt(foe);
-        this.take(this._recharges(foe, reach) ? this.other : this.kit.melee.slot);
+        this.take(this.kit.melee.slot);
         if (this._leavesLit()) {
             this.way = null;
             return undefined;
@@ -299,7 +294,7 @@ export class Fight {
         this.no_way.delete(foe.id);
         this.cut_for.delete(foe.id);
 
-        const ready = Math.max(((this.soft ? SOFT : 0.95) - (state.charge ?? 1)) * this.kit.melee.ticks, HURT_AGAIN - this.since_strike, 0);
+        const ready = Math.max((0.95 - (state.charge ?? 1)) * this.kit.melee.ticks, HURT_AGAIN - this.since_strike, 0);
         const shield = this._shields(foe, crowd, ready, reach);
         this.held_back = ready <= 0 && !shield ? this.held_back + (foe.away < reach + 0.2) : 0;
         if (ready <= 0 && !shield && foe.away < reach) this.no_blow++;
@@ -376,39 +371,13 @@ export class Fight {
 
     /** Where one to spare stays beside the enemy a sword would never be let go. A blow that falls out of a jump has no sweep. */
     _jumpsForIt() {
-        return this.held_back > HELD_BACK && !!this.friend && !this.soft;
+        return this.held_back > HELD_BACK && !!this.friend;
     }
 
     /** One to spare who is beside the enemy. */
     _besideIt(foe) {
         const fair = new Set(this.fair().map(({ id }) => id));
         return this.toSpare().find(entity => entity.id !== foe.id && !fair.has(entity.id) && flatDistance(entity, foe) < BESIDE);
-    }
-
-    /**
-     * Whether to have another slot in the hand for a moment. Under a ceiling no blow falls out of a jump, and one from the ground sweeps when the
-     * sword is charged. So it charges anew, and the mod hits before it is.
-     */
-    _recharges(foe, reach) {
-        const { state } = this;
-        if (!this.friend || this.other === undefined || !/sword$/.test(this.kit.melee.name ?? '')) return this.soft = false;
-        if (this.held_back > HELD_BACK && (this._isLow() || this.held_back > HELD_LONG)) this.soft = true;
-        if (!this.soft) return false;
-        const since = this.states - (this.recharged ?? -100);
-        if (since < ASIDE) return true;
-        // after a blow at once: until the red is gone it is ready again
-        if (since < 2 * ASIDE + 2 || foe.away > reach + 1 || !(this.since_strike === ASIDE || this.since_strike > ASIDE && state.charge > SOFT_MOST)) return false;
-        this.recharged = this.states;
-        return true;
-    }
-
-    /** Whether a ceiling was seen that cuts a jump short. */
-    _isLow() {
-        const { x, y, z } = this.state;
-        return [-0.3, 0.3].some(dx => [-0.3, 0.3].some(dz => [2, 3].some(up => {
-            const over = this.memory.get(Math.floor(x + dx), Math.floor(y + 0.01) + up, Math.floor(z + dz));
-            return over?.bottom !== undefined || over?.top !== undefined;
-        })));
     }
 
     /**

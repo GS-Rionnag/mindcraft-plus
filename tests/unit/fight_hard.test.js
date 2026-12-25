@@ -98,12 +98,9 @@ test('under a ceiling too it kills the enemy and not the one beside it', async (
     }
 });
 
-test('with nothing but the sword to hold it says whom it would hit', async () => {
-    const world = new SimWorld();
-    world.fill(-20, 66, -20, 20, 66, 20, 'stone');
-    const items = Array.from({ length: 9 }, (_, slot) => ({ slot, name: 'iron_sword', count: 1 }));
+test('when no blow can spare the one beside it says whom it would hit', async () => {
     const { body, log } = await among([at('zombie', 0.5, 7, { damage: 0 }), at('villager', 1.2, 6)], attack('zombie'), {
-        world, items, known: true, on_tick: ({ mobs }) => { if (mobs[0].type === 'zombie') Object.assign(mobs[1], { x: mobs[0].x + 0.9, z: mobs[0].z + 0.3 }); },
+        known: true, on_tick: (own) => { own._free = () => false; if (own.mobs[0].type === 'zombie') Object.assign(own.mobs[1], { x: own.mobs[0].x + 0.9, z: own.mobs[0].z + 0.3 }); },
     });
     assert.match(log, /cannot hit the zombie without hitting the villager/);
     assert.deepEqual(types(body), []);
