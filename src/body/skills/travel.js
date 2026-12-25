@@ -1134,7 +1134,9 @@ class Traveller {
         const wall = this._wall(on, move.to);
         if (!vertical) {
             // over it, but standing on its top still, it would walk on over the far side
-            const on_top = move.to[1] <= from[1] && (state.on_ground || !state.climbing && state.y > from[1] - 0.02);
+            const floor = this.world.get(move.to[0], move.to[1] - 1, move.to[2]);
+            const from_ground = move.to[1] === from[1] && floor?.top >= 0.9 && !floor.climbable;
+            const on_top = move.to[1] <= from[1] && !from_ground && (state.on_ground || !state.climbing && state.y > from[1] - 0.02);
             // and it still drifts off the edge it came over
             const drifts = this.phase === 'onto' && Math.hypot(this.velocity.x, this.velocity.z) > 0.03;
             if (left < 0.3 && !on_top && !drifts && Math.abs(state.y - move.to[1]) < 1.1) {

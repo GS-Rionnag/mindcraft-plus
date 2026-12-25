@@ -704,6 +704,18 @@ test('onto a ladder of which it has seen only the top', async () => {
     }
 });
 
+test('onto a ladder on the ground from beside it, along the wall', async () => {
+    const world = new SimWorld();
+    world.fill(-2, 64, 6, 2, 69, 10, 'stone');
+    world.fill(0, 64, 5, 0, 69, 5, 'ladder facing=north');
+    for (const [x, z, yaw] of [[-1.7, 5.3, -30], [-1.4, 5.65, 100], [2.6, 5.4, 60], [2.2, 5.65, -90]]) {
+        const { trace, reason } = await go(world, [0, 70, 8], { start: { x, z, yaw }, radius: 1, before: ({ memory }) => learnAll(memory, world, [-5, 62, 0], [5, 72, 11]) });
+        assert.equal(reason, null);
+        // it took the ladder for one to get down onto, and tried slowly for some ten seconds
+        assert.ok(trace.length < 130, `${trace.length} states, begun at ${x} ${z}`);
+    }
+});
+
 test('down a ladder from any place on the roof', async () => {
     const world = new SimWorld();
     world.fill(-3, 64, 8, 3, 69, 13, 'stone');
