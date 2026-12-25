@@ -36,6 +36,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.Container;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.SimpleMenuProvider;
@@ -124,6 +125,44 @@ public final class DevDriver implements ClientModInitializer {
         motion.add(Math.round(player.getXRot() * 100) / 100.0);
         motion.add((acting ? ACTING : 0) | (moved ? BREAK : 0));
         moved = false;
+        watchBody(minecraft, player);
+    }
+
+    // what the body did in the same ticks: milliseconds, x, y, z, keys, health, the drop under the middle of the feet, whether it
+    // stands, and how many it carries of the item that was asked for
+    private static final int DEEPEST = 9; // blocks. Lava counts as this deep
+    private static JsonArray body = new JsonArray();
+    private static String counted = "";
+
+    private static void watchBody(Minecraft minecraft, LocalPlayer player) {
+        var options = minecraft.options;
+        int keys = 0;
+        var watched_keys = List.of(options.keyUp, options.keyDown, options.keyLeft, options.keyRight, options.keyJump, options.keyShift,
+            options.keySprint, options.keyAttack, options.keyUse);
+        for (int i = 0; i < watched_keys.size(); i++) if (watched_keys.get(i).isDown()) keys |= 1 << i;
+        int carried = 0;
+        for (int i = 0; !counted.isEmpty() && i < player.getInventory().getContainerSize(); i++) {
+            ItemStack stack = player.getInventory().getItem(i);
+            if (BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath().equals(counted)) carried += stack.getCount();
+        }
+        body.add(System.nanoTime() / 1_000_000);
+        for (double at : new double[] {player.getX(), player.getY(), player.getZ()}) body.add(Math.round(at * 1000) / 1000.0);
+        body.add(keys);
+        body.add(Math.round(player.getHealth() * 10) / 10.0);
+        body.add(dropUnder(player));
+        body.add(player.onGround() ? 1 : 0);
+        body.add(carried);
+    }
+
+    private static int dropUnder(LocalPlayer player) {
+        BlockPos feet = BlockPos.containing(player.getX(), player.getY() - 0.01, player.getZ());
+        for (int down = 0; down < DEEPEST; down++) {
+            var at = feet.below(down);
+            var state = player.level().getBlockState(at);
+            if (state.getFluidState().is(FluidTags.LAVA)) return DEEPEST;
+            if (!state.getFluidState().isEmpty() || !state.getCollisionShape(player.level(), at).isEmpty()) return down;
+        }
+        return DEEPEST;
     }
 
     // the same for every frame: milliseconds, yaw, pitch. The mouse moves with the frames, so ticks would miss a jitter
@@ -255,12 +294,15 @@ public final class DevDriver implements ClientModInitializer {
                 MinecraftServer server = minecraft.getSingleplayerServer();
                 return server.submit(() -> items(server)).join();
             }
-            // how the head moved since this was last asked
+            // how the head and the body moved since this was last asked. item: what to count from now on
             case "motion" -> {
                 answer.add("samples", motion);
                 answer.add("frames", frames);
+                answer.add("body", body);
                 motion = new JsonArray();
                 frames = new JsonArray();
+                body = new JsonArray();
+                counted = request.has("item") ? request.get("item").getAsString() : "";
             }
             case "reload" -> minecraft.reloadResourcePacks(); // as when a server sends a resource pack
             case "toggles" -> {
