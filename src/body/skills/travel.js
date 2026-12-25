@@ -14,6 +14,8 @@ const REST_MS = 35; // and while it stands and waits for the plan, where nothing
 // Any pitch in here shows the ground ahead. How low the eyes rest on the way is in run_view.js
 const WALKING = [5, 35];
 const DOWN_FAR = 8; // blocks ahead in which a step down is a reason to look down
+const BELOW = 3; // blocks under the feet from which a goal is looked down to
+const AROUND = 5; // degrees that the view may be off it before the head follows
 const IN_VIEW = 28; // degrees up or down from the middle of the view that are surely in it
 const LOOK_FAR = 16; // blocks of a straight line judged ahead
 const SPARE = 0.08; // room kept from corners
@@ -1020,7 +1022,7 @@ class Traveller {
             const flat = flatDistance(look, state);
             if (flat < 12 && Math.abs(wrap(yawTo(state, look) - yaw)) < 40 && !this.memory.get(...blockOf(look))) {
                 // down only when the usual view does not show it: in a tunnel there is always more to see, and the head would stay down
-                const [low, high] = runView(this.view, false, this.states < this.low_until);
+                const [low, high] = this._towardsBelow(runView(this.view, false, this.states < this.low_until));
                 const down = this._down(look);
                 if (down - IN_VIEW <= high && down + IN_VIEW >= low) return this.keep([Math.max(low, down - IN_VIEW), Math.min(high, down + IN_VIEW)]);
                 const pitch = clamp(this.glimpse(look), -20, 50);
@@ -1029,12 +1031,20 @@ class Traveller {
                 return pitch;
             }
         }
-        const [low, high] = runView(this.view, line?.rises[0] < 4, this._looksDown());
+        const [low, high] = this._towardsBelow(runView(this.view, line?.rises[0] < 4, this._looksDown()));
         // a way to something high up, such as a ladder, shows only with the head up
         const goal = this.planned_goal;
         const up = goal.y - state.y > 2 && flatDistance(goal, state) < 20 ? Math.atan2(goal.y - state.eye, flatDistance(goal, state)) * 180 / Math.PI : -90;
         const most = Math.max(IN_VIEW - up, -15);
         return this.keep([Math.min(low, most), Math.min(high, most)]);
+    }
+
+    /** The same view, or lower for a goal far below that no way is known to: the hole or the water that leads there is easily run past. */
+    _towardsBelow([low, high]) {
+        const { state, plan, planned_goal: goal } = this;
+        if (plan.status !== 'partial' || state.y - goal.y < BELOW) return [low, high];
+        const down = Math.min(this._down(goal), runView(this.view, false, true)[1]);
+        return down > high ? [Math.max(low, down - AROUND), down] : [low, high];
     }
 
     /** Whether there is a reason to look down, or was one a moment ago. What is right behind an edge shows only from close by. */
