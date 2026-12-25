@@ -69,7 +69,7 @@ final class Survey {
         BlockPos from = corner(request, "from"), to = corner(request, "to");
         List<String> creatures = new ArrayList<>();
         JsonArray columns = new JsonArray(); // one number for each, to see where two worlds differ
-        JsonArray bare = new JsonArray(); // the same without trees and plants, whose places the game itself does not always give alike
+        JsonArray bare = new JsonArray(); // what is in each from where up, without trees and plants, whose places the game itself does not always give alike
         answer.addProperty("hash", server.submit(() -> {
             ServerLevel level = server.overworld();
             MessageDigest hash;
@@ -81,14 +81,17 @@ final class Survey {
             BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
             for (int z = from.getZ(); z <= to.getZ(); z++) for (int x = from.getX(); x <= to.getX(); x++) {
                 StringBuilder column = new StringBuilder(), ground = new StringBuilder();
+                String last = "";
                 for (int y = from.getY(); y <= to.getY(); y++) {
                     var state = level.getBlockState(at.set(x, y, z));
                     column.append(state);
                     boolean plant = state.is(BlockTags.LOGS) || state.is(BlockTags.LEAVES) || state.getFluidState().isEmpty() && state.canBeReplaced() || state.is(BlockTags.FLOWERS);
                     // under a tree grass is dirt
-                    ground.append(plant ? "air" : state.is(BlockTags.DIRT) || state.is(net.minecraft.world.level.block.Blocks.GRASS_BLOCK) ? "dirt" : state.toString());
+                    String name = plant ? "air" : state.is(BlockTags.DIRT) || state.is(net.minecraft.world.level.block.Blocks.GRASS_BLOCK) ? "dirt" : state.toString().replaceAll("Block\\{minecraft:|\\}", "");
+                    if (!name.equals(last)) ground.append(y).append(' ').append(name).append(';');
+                    last = name;
                 }
-                bare.add(ground.toString().hashCode());
+                bare.add(ground.toString());
                 hash.update(column.toString().getBytes(StandardCharsets.UTF_8));
                 columns.add(column.toString().hashCode());
             }

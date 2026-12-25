@@ -78,6 +78,7 @@ async function makeWorld() {
         const other = one[key].flatMap((column, i) => column === two[key][i] ? [] : [[x + i % (x2 - x + 1), z + Math.floor(i / (x2 - x + 1))]]);
         console.log(`${other.length} of ${one[key].length} ${what} differ${other.length ? `, such as ${other.filter((_, i) => i % Math.ceil(other.length / 8) === 0).join('; ')}` : ''}`);
     }
+    one.bare.flatMap((column, i) => column === two.bare[i] ? [] : [[column, two.bare[i]]]).filter((_, i) => i % 12 === 0).forEach(pair => console.log(`  ${pair.join('\n    or ')}`));
     console.log(`made twice: ${one.hash === two.hash ? 'the same blocks' : 'OTHER BLOCKS'}, ${JSON.stringify(one.creatures) === JSON.stringify(two.creatures) ? 'the same creatures' : `OTHER CREATURES ${one.creatures.length} ${two.creatures.length}`}`);
 }
 
