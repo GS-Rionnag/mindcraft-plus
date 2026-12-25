@@ -191,4 +191,4 @@ arrows, and does not look after itself while nothing is asked of it, because you
 - `node tests/client/screens.js --times 5` in the main folder does inventory work in a real client and counts the items.
 - `node tests/client/fights.js --times 5` in the main folder fights in a real client and counts wins and deaths.
 - `npm run test:client` in the main folder plays through all of this, outside agents too, in
-  a separate test client. It never touches your instances.
+  a separate test client that has no window. It never touches your instances. `CLIENT_TEST_WINDOW=1` gives it a window.
