@@ -86,11 +86,13 @@ whoever resolves the next sync knows what to keep.
   - `src/agent/mindserver_proxy.js`: uses the agent's own `getFullState` if it has one, passes on `switch-to-sight`, and
     `sendOutputToServer` has a third param, `logged`.
   - `src/mindcraft/mindserver.js`: `switch-to-sight`, and `bot-output` that is not to be logged. `sessions.js`: `syncDir` leaves out
-    `see_all` folders. `public/index.html`: the vision mode on an agent's card.
+    `see_all` folders, and `restoreSession` keeps `not_in_sight.json`. `public/index.html`: the vision mode on an agent's card.
   - `src/mindcraft/mindcraft.js`: no server lookup with `client`.
   - `settings.js` and `settings_spec.json`: the `body` setting. `package.json`: `ws`, `test:client`, and the
     MCP SDK (`@modelcontextprotocol/server`, and `client` for tests).
-  - `src/models/claude_code.js`: keeps what is wrong, for the owner, in `problem`, and knows an expired sign-in.
+  - `src/models/claude_code.js`: keeps what is wrong, for the owner, in `problem`, and knows an expired sign-in. Its prompt files
+    are deleted also when the process ends during an answer, and those of killed processes at the next start
+    (`tests/unit/claude_code.test.js`).
   - `eslint.config.js`: leaves out `client-mod/`, and the copies of the code in `tests/client/courses/candidates/`.
   - `tests/challenges/` is as upstream has it, but `tests/client/courses/` uses `lib/cell.js`, `lib/job.js`, `lib/suite.js`
     and `lib/parts.js` of it. After a sync that changes these, run `node tests/client/courses/run.js`.
