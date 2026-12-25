@@ -511,7 +511,7 @@ const SCENES = {
     order_ignore(round) {
         return ordered(round, 'enemy: ignore, leave never', ({ end, blows, alive }) => end === 'done' && !blows && alive);
     },
-    /** It walks on until it has 10 health, and then gets away. It starts with 12, and has to wait where they come. */
+    /** It walks on until it has 10 health, and then gets away. It starts with 12, and loses the rest on the way if they do not see to that. */
     async order_away(round) {
         await server('gamerule natural_health_regeneration false');
         try {
@@ -618,7 +618,12 @@ async function ordered(round, text, right, health = 20) {
     await summon(kind, near(-1, 1), 11);
     if (health < 20 && kind !== 'skeleton') await summon(kind, near(-1, 1), 13); // one arrow is enough to get there
     const { strikes } = body.state;
-    const { status: end, message } = await walkByOrder();
+    const walk = walkByOrder();
+    if (health < 20) {
+        await until('it to be among them', () => body.state.z > 5 || body.state.health <= 10, 10);
+        if (body.state.health > 10) await server(`damage @p ${Math.ceil(body.state.health - 10)}`);
+    }
+    const { status: end, message } = await walk;
     shown_by_then = [...shown];
     const about = { end, message, blows: body.state.strikes - strikes, alive: await left(kind) };
     const said = `${kind}, health ${Math.round(body.state.health)}, shown: ${shown.join(' | ')}. ${message.replaceAll('\n', ' ')}`;
