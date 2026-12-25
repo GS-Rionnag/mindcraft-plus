@@ -118,6 +118,10 @@ It goes to things in view and to things it saw earlier, and finds a way over wha
 blocks, over gaps, through water, up ladders and through wooden doors. Where it has not been it looks for a way as it goes.
 What is behind something it has not seen, and it does not pretend to know. When it cannot get somewhere it says why.
 
+It turns back for air while it still has enough, and does not stay in deep water: it swims to land when some is near, and
+stays afloat otherwise. **It sinks when it gives you the controls, or when you stop it**, since it then lets go of every key.
+Under water with no way up it says so and goes on trying to rise. It does not dig itself out.
+
 It remembers what it saw until mindcraft is closed, for each world and dimension by itself. On a server it forgets when you
 leave and come back, because it cannot tell whether that is the same world.
 

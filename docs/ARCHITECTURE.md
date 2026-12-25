@@ -217,6 +217,11 @@ OutsideAgents ─────┘                  src/body/skills/              
   what was seen can go on.
 - A long plan is spread over several states with `Planning`, while it walks on along the old one.
 - Travel does not wait for the answers to `hold` and `aim`: that would cost ticks. A refusal ends it at the next state.
+- `travel` watches the air in every state under water. When what is left is only just enough for the way to the nearest known
+  air (`skills/air.js`), it drops everything and swims there; when it knows none, it goes where it has not seen, upwards
+  first. When it ends by itself in deep water it gets to air, then to land within 32 blocks, or stays afloat. `travelTo` may
+  end in water when it got there, since the skill goes on from there: that skill has to mind the air.
+- After a task `TaskRunner` lets go of all keys, except in deep water, where it holds jump. After a stop it never does.
 - `skills/ground.js` judges a straight walk by the blocks seen. Unseen is a problem of its own, never air.
 - `path/plan.js` plans a way over the blocks that were seen, with `Planning`, which the caller holds and gives a little
   time in every state until it has an answer. It knows no body: it gets the blocks through `get(x, y, z)` and gives moves,
