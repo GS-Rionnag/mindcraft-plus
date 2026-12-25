@@ -44,7 +44,7 @@ class HeightsTest {
         AABB creature = new AABB(-width / 2, 0, away - width / 2, width / 2, height, away + width / 2);
         double top = Math.toDegrees(-Math.atan2(height * 0.85 - 1.62, away));
         double bottom = Math.toDegrees(-Math.atan2(height * 0.3 - 1.62, away));
-        double pitch = Heights.onto(creature, eye, Math.clamp(from, top, bottom), top, bottom, 3, point -> true, way -> true);
+        double pitch = Heights.onto(creature, eye, 0, Math.clamp(from, top, bottom), top, bottom, 3, point -> true, way -> true);
         double down = Math.toRadians(pitch);
         return Heights.hit(creature, eye, new Vec3(0, -Math.sin(down), Math.cos(down)), 3).isPresent();
     }
@@ -63,6 +63,6 @@ class HeightsTest {
     @Test
     void outOfReachItIsStillLookedAt() {
         AABB far = new AABB(-0.7, 0, 9.3, 0.7, 0.9, 10.7);
-        assertEquals(6, Heights.onto(far, new Vec3(0, 1.62, 0), 6, 4.9, 7.7, 3, point -> true, way -> true));
+        assertEquals(6, Heights.onto(far, new Vec3(0, 1.62, 0), 0, 6, 4.9, 7.7, 3, point -> true, way -> true));
     }
 }

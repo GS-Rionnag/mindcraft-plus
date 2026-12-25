@@ -1,0 +1,60 @@
+package mindcraftplus.client.motor;
+
+import java.util.Random;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * The part of a creature to aim at: the middle of its body, where a blow is sure to land. The view goes into it by the shortest way and stays
+ * where it is while it is inside, so the hand has little to do and the head does not nod.
+ * @param upper how much lower than HIGH it ends, as a part of the height
+ * @param lower how much higher than LOW it begins
+ * @param side how much narrower than SIDE it is, from 0 to 1. All three are others with each creature and each blow
+ */
+record MiddlePart(double upper, double lower, double side) {
+    static final double LOW = 0.4; // of its height
+    static final double HIGH = 0.65;
+    private static final double SIDE = 0.55; // of what a click counts on to each side of the middle
+    private static final double COMES = 2; // blocks off that one which was knocked back will be again
+    private static final double HOP = 1.25; // blocks
+
+    static MiddlePart any(Random random) {
+        return new MiddlePart(random.nextDouble() * 0.1, random.nextDouble() * 0.05, random.nextDouble() * 0.5);
+    }
+
+    /**
+     * The pitch to look at it with.
+     * @param yaw the direction to look at it in, now
+     * @param ground the height the player stands at
+     * @param now the pitch there is
+     * @param waits whether it is out of reach. A blow throws a creature back and into the air, and it comes again: a view that went along would
+     *     go up and down with each blow. So then it may stay where the creature will be too
+     */
+    double pitch(AABB creature, Vec3 eye, double yaw, double ground, double now, boolean waits) {
+        double[] part = Heights.of(creature, eye, yaw, LOW + lower, HIGH - upper);
+        if (waits) {
+            double up = creature.minY - ground;
+            AABB lands = up > 0 && up < HOP ? creature.move(0, -up, 0) : creature;
+            double[] there = Heights.of(lands, eye, yaw, LOW + lower, HIGH - upper);
+            double comes = Math.min(Heights.front(creature, eye, yaw), COMES);
+            part[0] = Math.min(part[0], there[0]);
+            part[1] = Math.max(Math.max(part[1], there[1]), Heights.pitch(lands.minY + lands.getYsize() * (LOW + lower) - eye.y, comes));
+        }
+        return Math.clamp(now, part[0], part[1]);
+    }
+
+    /** The direction to look at it in, when its middle is in that one. */
+    double yaw(AABB creature, Vec3 eye, double middle, double now) {
+        double from = Heights.yaw(eye, creature.getCenter(), middle);
+        double half = Math.max(creature.getXsize() / 2 - Heights.INSIDE, 0) * SIDE * (1 - side);
+        double most = Math.toDegrees(Math.atan2(half, Heights.front(creature, eye, from)));
+        double off = AimCurve.wrap(now - middle);
+        return now + Math.clamp(off, -most, most) - off;
+    }
+
+    /** How far off the view may come to rest, in degrees. */
+    static double size(AABB creature, Vec3 eye, boolean near) {
+        double blocks = near ? Math.min(creature.getXsize(), creature.getYsize()) / 10 : creature.getXsize() / 4;
+        return Math.toDegrees(Math.atan2(blocks, Heights.front(creature, eye, Heights.yaw(eye, creature.getCenter(), 0))));
+    }
+}

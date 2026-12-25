@@ -44,7 +44,6 @@ public final class Motor {
     private static final int LOST = 10; // ticks a creature that is out of sight is still aimed at where it was
     private static final double CHARGED = 0.95; // of the weapon. A hit before that does little
     private static final double SWEEP = 1.4; // blocks around it that a sword reaches too, with some room
-    private static final double[] BODY = {0.3, 0.85}; // of its height, between which it is aimed at
     private static final double STARE = 12; // degrees kept from the eyes of an enderman
     private static final int DRAWN = 21; // ticks
     private static final double ARROW_ROOM = 1; // blocks between an arrow and what is to be spared
@@ -68,6 +67,8 @@ public final class Motor {
     private Vec3 creatureMoves = Vec3.ZERO; // a tick, as seen from the eye
     private Vec3 creatureWalks = Vec3.ZERO; // a tick, over the ground
     private AABB creatureWas;
+    private final Random random = new Random();
+    private MiddlePart part = new MiddlePart(0, 0, 0); // of the creature to aim at, until the next blow
     private Vec3 eyeWas;
     private List<Vec3> stares = List.of();
     private int unseen;
@@ -105,6 +106,7 @@ public final class Motor {
             creature = creatureWas = null;
             creatureMoves = creatureWalks = Vec3.ZERO;
             unseen = seen = 0;
+            part = MiddlePart.any(random);
         }
         aim = new Aim.Creature(orders);
         aimed = false;
@@ -134,7 +136,7 @@ public final class Motor {
     /** The bot begins to play. */
     public void start(Human human) {
         this.human = human;
-        curve = new AimCurve(new Random(), human);
+        curve = new AimCurve(random, human);
         stop(); // also lets go of what the owner was holding
         leftovers.clear();
     }
@@ -242,6 +244,7 @@ public final class Motor {
         Options options = Minecraft.getInstance().options;
         if (strike && click(options.keyAttack)) {
             strikes++;
+            part = MiddlePart.any(random);
             sinceClick = 0;
         }
         if (shoot && click(options.keyUse)) {
@@ -468,30 +471,36 @@ public final class Motor {
         if (dx != 0 || dy != 0) InputOut.moveMouse(dx, dy);
     }
 
-    /** Where to look to have the view on its body: {yaw, pitch, size}. The pitch stays as it is while that is on it, so that the head does not nod. */
+    /** Where to look to have the view on the middle part of its body: {yaw, pitch, size}. It stays as it is while it is on that. */
     private double[] onBody(LocalPlayer player) {
         Vec3 eye = player.getEyePosition();
-        // as far ahead as this turn is behind
-        Vec3 middle = creature.getCenter().add(creatureMoves.scale(curve.lag() * 20));
-        double flat = Math.hypot(middle.x - eye.x, middle.z - eye.z);
-        double yaw = flat < 1e-3 ? player.getYRot() : Math.toDegrees(Math.atan2(eye.x - middle.x, middle.z - eye.z));
-        // up and down by where it is now: one that is knocked back and charges again would have the head nod
+        double reach = player.entityInteractionRange();
+        boolean near = Heights.near(creature, eye, reach);
+        // sideways as far ahead as this turn is behind
         Vec3 now = creature.getCenter();
-        double near = Math.max(Math.hypot(now.x - eye.x, now.z - eye.z), 0.3);
-        double low = Math.toDegrees(-Math.atan2(creature.minY + creature.getYsize() * BODY[0] - eye.y, near));
-        double high = Math.toDegrees(-Math.atan2(creature.minY + creature.getYsize() * BODY[1] - eye.y, near));
-        double pitch = Math.clamp(player.getXRot(), Math.min(high, low), Math.max(high, low));
-        for (Vec3 stare : stares) {
-            Vec3 to = stare.subtract(eye).normalize();
-            double down = Math.toRadians(pitch);
-            Vec3 look = new Vec3(-Math.sin(Math.toRadians(yaw)) * Math.cos(down), -Math.sin(down), Math.cos(Math.toRadians(yaw)) * Math.cos(down));
-            if (to.dot(look) > Math.cos(Math.toRadians(STARE))) pitch = Math.max(high, low);
-        }
+        double from = Heights.yaw(eye, now, player.getYRot());
+        double ahead = Heights.yaw(eye, now.add(creatureMoves.scale(curve.lag() * 20)), from);
+        double yaw = part.yaw(creature, eye, ahead, player.getYRot());
+        double aside = from + AimCurve.wrap(yaw - ahead); // as if it stood still
+        // up and down by where it is now: one that is knocked back and charges again would have the head nod
+        double[] body = Heights.of(creature, eye, aside, 0.3, 0.85);
+        double pitch = part.pitch(creature, eye, aside, player.getY(), player.getXRot(), !near);
+        Predicate<Vec3> away = way -> stares.stream().noneMatch(stare -> stare.subtract(eye).normalize().dot(way) > Math.cos(Math.toRadians(STARE)));
+        if (!away.test(Heights.way(aside, pitch))) pitch = body[1];
         // over the fence it stands behind, and not into it
-        Sight sight = Sight.now();
-        pitch = Heights.onto(creature, eye, pitch, Math.min(high, low), Math.max(high, low), player.entityInteractionRange(), sight::open,
-            way -> stares.stream().noneMatch(stare -> stare.subtract(eye).normalize().dot(way) > Math.cos(Math.toRadians(STARE))));
-        return new double[] {yaw, pitch, Math.toDegrees(Math.atan2(creature.getXsize() / 4, near))};
+        if (near) {
+            Sight sight = Sight.now();
+            double top = Math.min(body[0], pitch);
+            double bottom = Math.max(body[1], pitch);
+            double there = Heights.onto(creature, eye, aside, pitch, top, bottom, reach, sight::open, away);
+            if (!Heights.hits(creature, eye, aside, there, reach, sight::open, away)) {
+                // a post before the one side of it
+                there = Heights.onto(creature, eye, from, pitch, top, bottom, reach, sight::open, away);
+                if (Heights.hits(creature, eye, from, there, reach, sight::open, away)) yaw = ahead;
+            }
+            pitch = there;
+        }
+        return new double[] {yaw, pitch, MiddlePart.size(creature, eye, near)};
     }
 
     /** Where to look for an arrow to meet it: {yaw, pitch, size}. */
