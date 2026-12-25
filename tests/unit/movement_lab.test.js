@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import { PLAN, tryPlanner } from '../../lab/movement/corners.js';
 import { FLOOR, build } from '../../lab/movement/courses.js';
 import { learn, random } from '../../lab/movement/learn.js';
-import { LIMITS } from '../../lab/movement/limits.js';
-import { Blocks, FULL, KEYS, Player } from '../../lab/movement/physics.js';
-import { Fingers, Wrist } from '../../lab/movement/tape.js';
+import { LIMITS, PERSON } from '../../lab/movement/limits.js';
+import { GroundPlanner, SIGHT, planIt } from '../../lab/movement/natural.js';
+import { Blocks, FULL, KEYS, Player, UNKNOWN } from '../../lab/movement/physics.js';
+import { Fingers, Unsteady, Wrist } from '../../lab/movement/tape.js';
+import { Terrain, tunnel } from '../../lab/movement/terrain.js';
 import { Way } from '../../lab/movement/way.js';
 
 const RUN = KEYS.forward | KEYS.sprint;
@@ -84,4 +86,68 @@ test('the learner that plans on the way finds a low ceiling useful by itself', (
     assert.ok(free.arrived && no_jump.arrived);
     assert.ok(hits >= 5, `${hits} bumps`);
     assert.ok(free.ticks < 0.8 * no_jump.ticks);
+});
+
+test('unsteady fingers miss their tick now and then, by one, and with other luck by others', () => {
+    const wish = t => t % 6 < 2 ? KEYS.jump : 0;
+    const downs = (seed) => {
+        const hands = new Unsteady(random(seed)), at = [];
+        for (let t = 0, before = 0; t < 6000; t++) {
+            const now = hands.tick(wish(t));
+            if (now && !before) at.push(t % 6 > 3 ? t % 6 - 6 : t % 6);
+            before = now;
+        }
+        return at;
+    };
+    const off = downs(1), late = off.map(at => at - PERSON.later);
+    const right = late.filter(ticks => ticks === 0).length / late.length;
+    assert.ok(right > 0.55 && right < 0.75, `${right} on time`); // 25 ms is half a tick
+    assert.ok(late.filter(ticks => Math.abs(ticks) > 1).length < 0.05 * late.length);
+    assert.notDeepEqual(off, downs(2));
+});
+
+test('with the goal behind it the planner turns round and runs', () => {
+    const course = build('behind_a'), way = new Way(course), { yaw } = course.start;
+    let last;
+    const run = tryPlanner(course, way, { seed: 1, settings: { ...PLAN, tries: 100 } }, player => { last = player; });
+    const { start: { x, z }, goal } = course, to = Math.atan2(-((goal.x1 + goal.x2) / 2 - x), (goal.z1 + goal.z2) / 2 - z) * 180 / Math.PI;
+    const wrap = (angle) => Math.abs(((angle + 180) % 360 + 360) % 360 - 180);
+    assert.ok(run.arrived && wrap(yaw - to) > 120);
+    assert.ok(wrap(last.yaw - to) < 60, `it looks ${wrap(last.yaw - to)} degrees past the goal`);
+    assert.ok(run.ticks < way.left(course.start) / (4.317 / 20), `${run.ticks} ticks`); // no one that walks backwards is that fast
+});
+
+test('what the planner did not see stays unknown to it, neither air nor a ceiling', () => {
+    const { terrain, walks: [one] } = tunnel({ seed: 4 });
+    const { known, arrived } = planIt(terrain, one, { settings: { ...SIGHT, tries: 60 } });
+    assert.ok(arrived);
+    let unknown = 0;
+    known.cells.forEach((kind, i) => {
+        if (kind === UNKNOWN) unknown++;
+        else assert.equal(kind, terrain.blocks.cells[i]);
+    });
+    assert.ok(unknown > known.cells.length / 2);
+});
+
+test('the planner does not jump against a ceiling that nobody has seen', () => {
+    // the same tunnel twice: once the roof was seen, once nobody has looked up yet
+    const types = [{ name: 'air' }, { name: 'stone', bottom: 0, top: 1 }], cells = new Uint16Array(3 * 8 * 60);
+    for (let y = 0; y < 8; y++) if (y === 0 || y === 3) cells.fill(1, y * 180, (y + 1) * 180);
+    const terrain = new Terrain({ x: 0, y: 0, z: 0, width: 3, height: 8, length: 60, types, cells });
+    const known = terrain.blocks, unknown = terrain.unknown();
+    for (let i = 0; i < 540; i++) unknown.cells[i] = known.cells[i];
+    const bumps = (blocks) => {
+        const mind = new GroundPlanner(blocks, { start: { x: 1.5, y: 1, z: 1.5, yaw: 0 }, goal: { x: 1.5, y: 1, z: 55.5 } }, { settings: { ...SIGHT, tries: 60 } });
+        const me = new Player(blocks, { x: 1.5, y: 1, z: 1.5 });
+        let hits = 0;
+        for (let t = 0; t < 60; t++) {
+            const { keys } = mind.act(t, { x: me.x, y: me.y, z: me.z, yaw: me.yaw });
+            me.tick(keys, mind.wrist.yaw - me.yaw);
+            hits += me.hit_ceiling;
+        }
+        return hits;
+    };
+    assert.ok(bumps(known) >= 5);
+    const blind = bumps(unknown);
+    assert.ok(blind <= 1, `${blind} bumps`);
 });

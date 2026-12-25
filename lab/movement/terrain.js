@@ -50,10 +50,17 @@ export class Terrain {
     }
 }
 
+/** The seeds of the worlds the pieces come from. */
+export const PRACTICE = 11, HELD_OUT = 7;
+
 export function surveyed(name) {
     const file = path.join(RESULTS, 'ground', `${name}.json.gz`);
     if (!existsSync(file)) throw new Error(`${file} is not there. Make it with client/survey.js.`);
-    const { runs, ...piece } = JSON.parse(gunzipSync(readFileSync(file)));
+    return unpacked(JSON.parse(gunzipSync(readFileSync(file))));
+}
+
+/** A piece as the client gives it, with `runs` for its blocks. */
+export function unpacked({ runs, ...piece }) {
     const cells = new Uint16Array(piece.width * piece.height * piece.length);
     for (let i = 0, at = 0; i < runs.length; i += 2) cells.fill(runs[i], at, at += runs[i + 1]);
     return new Terrain({ ...piece, cells });

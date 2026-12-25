@@ -1,11 +1,11 @@
 // Copies pieces of natural ground out of a world the game made, for the lab to walk on without the game. Each piece holds
 // walks of about 60 blocks over dry land. Which walks is decided here, before anything has walked them.
 //
-// It also plays tapes on some of the places (three, or the third number), and compares the game with the simulator tick by tick:
+// In the practice world it also plays tapes on three of the places, and compares the game with the simulator tick by tick:
 // one tape that does anything at all, and one of the planner that is told every block, on its way over the place.
 //
-// node C:/Users/giris/.orca/bots/mindcraft/skills/client-slot/client-slot.mjs -- node lab/movement/client/survey.js 7 6 3
-//     the seed of the world, how many places, and on how many of them it plays tapes
+// node C:/Users/giris/.orca/bots/mindcraft/skills/client-slot/client-slot.mjs -- node lab/movement/client/survey.js 11 6
+//     the seed of the world, and how many places
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -15,7 +15,7 @@ import { sleep } from '../../../tests/client/lib/checks.js';
 import { driver, server, status } from '../../../tests/client/lib/game.js';
 import { planIt } from '../natural.js';
 import { touched } from '../physics.js';
-import { surveyed, walksOver } from '../terrain.js';
+import { PRACTICE, surveyed, unpacked, walksOver } from '../terrain.js';
 import { RESULTS } from '../train.js';
 import { anything, simulate } from './compare.js';
 import { Client } from './real.js';
@@ -48,26 +48,27 @@ async function prove(client, name, rows) {
 }
 
 async function main() {
-    const [seed, places, tapes = 3] = process.argv.slice(2).map(Number), rows = [], client = new Client();
+    const [seed, places] = process.argv.slice(2).map(Number), tapes = seed === PRACTICE ? 3 : 0, rows = [], client = new Client();
     mkdirSync(path.join(RESULTS, 'ground'), { recursive: true });
     try {
         await client.open(seed);
         const spawn = await status();
-        for (let i = 0, found = 0; found < places && i < places * 4; i++) {
+        for (let i = 0, found = 0; found < places && i < places * 10; i++) {
             const angle = i * 2.4, out = 160 * Math.sqrt(i);
             const x1 = Math.round((spawn.x + out * Math.cos(angle)) / 16) * 16 - SIZE / 2, z1 = Math.round((spawn.z + out * Math.sin(angle)) / 16) * 16 - SIZE / 2;
             await server(`forceload add ${x1} ${z1} ${x1 + SIZE - 1} ${z1 + SIZE - 1}`);
-            await sleep(2500);
+            await sleep(300);
             const { types, runs } = await driver('blocks', { x1, y1: LOW, z1, x2: x1 + SIZE - 1, y2: HIGH, z2: z1 + SIZE - 1 });
-            const water = runs.reduce((sum, id, j) => sum + (j % 2 === 0 && types[id].liquid ? runs[j + 1] : 0), 0);
-            console.log(`place ${i} at ${x1} ${z1}: ${types.length} kinds of block, ${water} of water, ${runs.length / 2} runs`);
+            const piece = { seed, x: x1, y: LOW, z: z1, width: SIZE, height: HIGH - LOW + 1, length: SIZE, types, runs };
+            const dry = walksOver(unpacked(piece), 100, 3).length;
+            console.log(`place ${i} at ${x1} ${z1}: ${types.length} kinds of block, ${dry} dry walks`);
             const leave = () => server(`forceload remove ${x1} ${z1} ${x1 + SIZE - 1} ${z1 + SIZE - 1}`);
-            if (water > 1500) {
+            if (dry < 3) {
                 await leave();
                 continue;
             }
             found++;
-            writeFileSync(path.join(RESULTS, 'ground', `${seed}-${found}.json.gz`), gzipSync(JSON.stringify({ seed, x: x1, y: LOW, z: z1, width: SIZE, height: HIGH - LOW + 1, length: SIZE, types, runs })));
+            writeFileSync(path.join(RESULTS, 'ground', `${seed}-${found}.json.gz`), gzipSync(JSON.stringify(piece)));
             if (found <= tapes) await prove(client, `${seed}-${found}`, rows);
             await leave();
         }

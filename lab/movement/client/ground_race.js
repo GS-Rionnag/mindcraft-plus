@@ -2,7 +2,7 @@
 // plays as the bot does, and the planner knows only what the mod reports as seen. Both look with their own eyes.
 //
 // node C:/Users/giris/.orca/bots/mindcraft/skills/client-slot/client-slot.mjs -- node lab/movement/client/ground_race.js [--times 2] 1 2
-//     the tunnels, by their seed: 1 to 4 practice, 21 to 24 kept apart
+//     the tunnels, by their seed: 1 to 8 practice, 21 to 28 kept apart
 
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';

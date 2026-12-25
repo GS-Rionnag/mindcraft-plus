@@ -2,7 +2,7 @@
 // with the bot's memory (blocks seen are known, the rest is unknown), and the planner that is told every block.
 // All three have the same body, which moves by the lab's simulator and sees as the mod lets the bot see.
 //
-// node lab/movement/natural.js                 practice: needs results/movement-lab/ground/7-*.json.gz (client/survey.js)
+// node lab/movement/natural.js                 practice: needs results/movement-lab/ground/11-*.json.gz (client/survey.js)
 // node lab/movement/natural.js --held-out      the ground kept apart, of another world, and other tunnels
 
 import { readdirSync, writeFileSync } from 'node:fs';
@@ -20,7 +20,7 @@ import { LIMITS } from './limits.js';
 import { AIR, FULL, KEYS, Player, UNKNOWN, touched } from './physics.js';
 import { arrival } from './play.js';
 import { Wrist } from './tape.js';
-import { kindOf, surveyed, tunnel, walksOver } from './terrain.js';
+import { HELD_OUT, PRACTICE, kindOf, surveyed, tunnel, walksOver } from './terrain.js';
 import { RESULTS } from './train.js';
 
 export const SIGHT = {
@@ -29,7 +29,7 @@ export const SIGHT = {
     pitch: 12, // degrees it looks down
     again: 5, // ticks after which it works out the way again, if it saw something new
     stare: 20, // ticks near something it wants to see, after which it gives that up
-    unseen: 4, // ticks that a plan costs which ends at something it has not seen
+    unseen: 12, // ticks that a plan costs which ends at something it has not seen
 };
 const HURT = 40, BAD = 200, LONGEST = 1200;
 
@@ -206,7 +206,7 @@ export async function walkIt(terrain, one) {
     return { ...result(body, one), reason };
 }
 
-/** @returns also the tape: the keys and mouse steps it chose, to play in the game */
+/** @returns also the tape, the keys and mouse steps it chose, to play in the game, and all it knew at the end */
 export function planIt(terrain, one, { told = false, ...options } = {}) {
     const body = new LabBody(terrain, one.start);
     body.stop();
@@ -226,17 +226,17 @@ export function planIt(terrain, one, { told = false, ...options } = {}) {
     }
     slow.sort((a, b) => a - b);
     const tape = { keys: body.trace.map(tick => tick.keys), mouse: body.trace.map((tick, t) => Math.round((tick.yaw - (body.trace[t - 1]?.yaw ?? one.start.yaw)) / LIMITS.degrees_per_step)) };
-    return { ...result(body, one), tape, ms: slow[slow.length >> 1], worst_ms: slow.at(-1) };
+    return { ...result(body, one), tape, known: planner.blocks, ms: slow[slow.length >> 1], worst_ms: slow.at(-1) };
 }
 
 export function groundCourses(held_out) {
-    const list = [], seed = held_out ? 11 : 7;
+    const list = [], seed = held_out ? HELD_OUT : PRACTICE;
     const files = readdirSync(path.join(RESULTS, 'ground')).filter(file => file.startsWith(`${seed}-`)).map(file => file.replace('.json.gz', ''));
     for (const name of files) {
         const terrain = surveyed(name);
         walksOver(terrain, 100 + Number(name.split('-')[1]), 3, one => new GroundWay(terrain.blocks, one.goal).left(one.start) < 200).forEach((one, i) => list.push({ name: `${name}/${i + 1}`, ground: name, one }));
     }
-    for (const at of held_out ? [21, 22, 23, 24] : [1, 2, 3, 4]) {
+    for (const at of held_out ? [21, 22, 23, 24, 25, 26, 27, 28] : [1, 2, 3, 4, 5, 6, 7, 8]) {
         const { walks } = tunnel({ seed: at });
         for (const one of walks) list.push({ name: `tunnel ${at}`, tunnel: at, one });
     }
@@ -252,6 +252,7 @@ async function runs({ course: { ground, tunnel: at, one, name }, style, settings
     else for (let seed = 1; seed <= SEEDS; seed++) {
         const run = planIt(terrain, one, { seed, told: style === 'told', settings: { ...SIGHT, ...settings } });
         delete run.tape;
+        delete run.known;
         list.push(run);
     }
     return { course: name, style, runs: list };
