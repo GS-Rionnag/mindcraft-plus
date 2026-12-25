@@ -17,6 +17,7 @@ export const MAX_BOTS = 5; // that there are ports for in a slot
 
 // of the agent. Several games can play the same candidate from one folder, where each bot keeps files under its name
 const NAME = `runner${SLOT || ''}`;
+const MIN_HEALTH = 6; // at which it backs off from a fight, where a course does not say
 
 /** What the player holds, how worn it is, and the harm it did to others, as the world tells it. */
 async function gained() {
@@ -124,13 +125,19 @@ export class Candidate {
         return new Promise(resolve => {
             if (!this.inGame()) return resolve({ error: 'agent is not in game' });
             if (name !== 'stop') this.running++;
-            this.socket.emit('run-command', NAME, { name, params, from: 'runner' }, async res => {
+            const send = (given) => this.socket.emit('run-command', NAME, { name, params: given, from: 'runner' }, async res => {
+                // the courses are older than this parameter, which a model has to choose
+                if (name === 'attack' && !('min_health' in given) && /missing param 'min_health'/.test(String(res?.error ?? res?.result))) {
+                    send({ ...given, min_health: MIN_HEALTH });
+                    return;
+                }
                 if (name !== 'stop') {
                     this._ended(String(res?.error ?? res?.result ?? ''), this.patience ? await gained() : '');
                     this.running--;
                 }
                 resolve(res ?? {});
             });
+            send(params);
         });
     }
 

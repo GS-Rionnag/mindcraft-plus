@@ -31,6 +31,8 @@ final class Happenings {
     private static JsonObject blow;
     private static LivingEntity struck;
     private static float health_before;
+    /** Of the player, before the harm that is being done. What the events give is the harm before armour. */
+    private static float own_health;
     /** The entity last struck, which counts as a foe whatever it is. */
     static volatile int struck_id = -1;
 
@@ -71,12 +73,17 @@ final class Happenings {
             else dealt(player, entity);
             return InteractionResult.PASS;
         });
+        ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
+            if (entity instanceof Player) own_health = entity.getHealth() + entity.getAbsorptionAmount();
+            return true;
+        });
         ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, base, taken, blocked) -> {
-            if (entity instanceof Player) harmed(entity, source, taken, blocked);
+            if (entity instanceof Player) harmed(entity, source, own_health - entity.getHealth() - entity.getAbsorptionAmount(), blocked);
             else landed(entity, source, false);
         });
         ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
-            if (!(entity instanceof Player)) landed(entity, source, true);
+            if (entity instanceof Player) harmed(entity, source, own_health, false);
+            else landed(entity, source, true);
         });
         PlayerBlockBreakEvents.AFTER.register((level, player, pos, state, block_entity) -> {
             JsonObject broke = one("broke", player);
@@ -143,9 +150,9 @@ final class Happenings {
         }
     }
 
-    private static void harmed(LivingEntity player, DamageSource source, float taken, boolean blocked) {
+    private static void harmed(LivingEntity player, DamageSource source, float lost, boolean blocked) {
         JsonObject harm = one("harm", player);
-        harm.addProperty("damage", round(taken, 10));
+        harm.addProperty("damage", round(Math.max(0, lost), 10));
         harm.addProperty("cause", source.getMsgId());
         if (source.getEntity() != null) harm.addProperty("by", name(source.getEntity()));
         if (blocked) harm.addProperty("blocked", true);

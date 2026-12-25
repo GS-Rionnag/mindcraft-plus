@@ -39,6 +39,7 @@ const TURN = 25; // degrees
 const MOST_AFTER = 40; // ticks that it can take to get back up to speed
 const AFTER_LANDING = 10;
 const RHYTHM = 6; // ticks on the ground at most, between two jumps of a row
+const THROWN = 10; // ticks after a blow
 const FALLING = 0.3; // blocks in a tick
 
 const REACH = 3; // blocks from the eye to the body
@@ -58,6 +59,7 @@ export const CAUSES = {
     step: 'a step up stops it',
     turn: 'a turn slows it',
     let_go: 'it lets go of W',
+    thrown: 'a blow or a shot throws it out of its way',
     landing: 'it lands and does not jump again',
     rhythm: 'its jumps do not follow each other at the best moment',
     run: 'it runs without jumping',
@@ -123,8 +125,8 @@ function turned(ticks, i) {
     return lengths > STANDING ** 2 && (a[0] * b[0] + a[1] * b[1]) / lengths < Math.cos(TURN * Math.PI / 180);
 }
 
-/** The cause of each tick in which it was slower than the best. */
-function causes(ticks, speed, chance) {
+/** The cause of each tick in which it was slower than the best. struck are the ticks in which it was hit. */
+function causes(ticks, speed, chance, struck) {
     const stays = landings(ticks);
     const justLanded = (i) => !!stays[i]?.landed && i - stays[i].from <= JUST;
     const found = [null];
@@ -142,6 +144,7 @@ function causes(ticks, speed, chance) {
         if (!stands || work) begun = true;
         if (tick.flags & BREAK) [after, since] = [null, i];
         else if (work) [after, since] = [work, i];
+        else if (!stands && struck.some(at => i >= at && i - at < THROWN)) [after, since] = ['thrown', i];
         else if (stands) {
             const is = !begun ? 'start' : ['W', 'A', 'S', 'D'].some(key => down(tick, key)) ? 'blocked' : justLanded(i) ? 'stand_landing' : 'stand';
             // as long as it stands it is the same standing, whatever it does with the keys
@@ -155,7 +158,7 @@ function causes(ticks, speed, chance) {
                 const higher = Math.max(...ticks.slice(i, i + AFTER_LANDING).map(({ at }) => at[1])) - tick.at[1] >= 0.4;
                 [after, since] = [higher ? 'step' : 'bump', i];
             } else if (!after && before * TICK_S > STANDING && speed[i] < DROP * before && speed[i] < NEAR_BEST * usual) {
-                const let_go = ticks.slice(Math.max(0, i - JUST), i + 1).some(one => !down(one, 'W'));
+                const let_go = ticks.slice(Math.max(0, i - JUST), i + 1).some((one, k, all) => k && !down(one, 'W') && down(all[k - 1], 'W'));
                 [after, since] = [turned(ticks, i) ? 'turn' : let_go ? 'let_go' : justLanded(i) ? 'landing' : 'unseen', i];
             }
         }
@@ -197,7 +200,7 @@ function peakOf(ticks, speed, chance) {
         keys: [...keys].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([text, count]) => `${text} ${fmt(seconds(count), 2)} s`) };
 }
 
-function moving(ticks, goal) {
+function moving(ticks, goal, struck) {
     const chance = chances(ticks);
     const speed = ticks.map((tick, i) => {
         if (!i || tick.flags & BREAK) return 0;
@@ -205,7 +208,7 @@ function moving(ticks, goal) {
         return (chance[i].way === 'ladder' ? upright : chance[i].way === 'water' ? Math.hypot(flat(ticks[i - 1], tick), upright) : flat(ticks[i - 1], tick)) / TICK_S;
     });
     for (let i = 1; i < ticks.length; i++) if (chance[i].way === 'ladder' && ticks[i].at[1] < ticks[i - 1].at[1]) chance[i].best = CLIMB_DOWN;
-    const cause = causes(ticks, speed, chance);
+    const cause = causes(ticks, speed, chance, struck);
     const toGoal = goal ? ticks.map(({ at }) => Math.hypot(at[0] - goal[0] - 0.5, at[1] - goal[1], at[2] - goal[2] - 0.5)) : null;
     const to_goal = toGoal?.map((off, i) => i && !(ticks[i].flags & BREAK) ? (toGoal[i - 1] - off) / TICK_S : 0) ?? null;
 
@@ -309,7 +312,7 @@ export function numbersOf(ticks, happenings = [], { goal = null } = {}) {
         return i < 0 ? ticks.length - 1 : i;
     };
     const inside = happenings.filter(({ tick }) => tick >= ticks[0].tick && tick <= ticks.at(-1).tick);
-    return { moving: moving(ticks, goal), view: steadiness(ticks), fighting: fighting(ticks, inside, indexOf), hands: hands(ticks, inside, indexOf) };
+    return { moving: moving(ticks, goal, inside.filter(({ kind, damage }) => kind === 'harm' && damage > 0).map(({ tick }) => indexOf(tick))), view: steadiness(ticks), fighting: fighting(ticks, inside, indexOf), hands: hands(ticks, inside, indexOf) };
 }
 
 const average = (runs, get) => mean(runs.map(get).filter(value => value !== null && value !== undefined));
