@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { decide, serve } from '../client/courses/big/brain.js';
+import { build } from '../client/courses/big/land.js';
 import { Land as Survey, sites } from '../client/courses/big/search.js';
 import { strictFormat, stringifyTurns } from '../../src/utils/text.js';
 
@@ -170,4 +171,36 @@ test('the search takes no land with a dry way round the stream, a cliff on the w
     assert.deepEqual(sites(made((x, z) => Math.abs(z) % 50 < 4 && x >= 0 && x < 8 ? { height: 63, water: 0 } : {})), []);
     assert.deepEqual(sites(made(x => x > 40 && x < 60 ? { height: 72 } : {})).filter(({ mine }) => mine[0] > 40), []);
     assert.deepEqual(sites(made(() => ({ tree: 0 }))), []);
+});
+
+test('the house, the bridge and the mine stand on the land, and their places can be stood at', () => {
+    const land = made();
+    const [site] = sites(land);
+    const { commands, creatures, places } = build(land, site);
+    // the commands carried out, over the ground
+    const blocks = new Map();
+    const at = (x, y, z) => blocks.get(`${x},${y},${z}`) ?? (y <= land.ground([x, z]) ? 'stone' : y <= land.ground([x, z]) + land.deep([x, z]) ? 'water' : 'air');
+    const soft = (name) => ['air', 'water'].includes(name);
+    for (const command of commands) {
+        const [word, ...rest] = command.split(' ');
+        if (word === 'item') { assert.match(at(...rest.slice(2, 5).map(Number)), /^chest/); continue; }
+        const n = word === 'fill' ? 6 : 3;
+        const spot = rest.slice(0, n).map(Number), block = rest[n], filter = rest[n + 2];
+        assert.ok(spot.every(Number.isInteger) && ['fill', 'setblock'].includes(word), command);
+        const [a, b] = [spot.slice(0, 3), spot.slice(-3)];
+        for (let x = Math.min(a[0], b[0]); x <= Math.max(a[0], b[0]); x++) for (let y = Math.min(a[1], b[1]); y <= Math.max(a[1], b[1]); y++) for (let z = Math.min(a[2], b[2]); z <= Math.max(a[2], b[2]); z++)
+            if (!filter || (filter.startsWith('#') ? soft(at(x, y, z)) : at(x, y, z) === filter)) blocks.set(`${x},${y},${z}`, block);
+    }
+    const open = (name) => /^(air|rail|water|.*_door|ladder)/.test(name);
+    for (const [name, [x, y, z]] of Object.entries(places)) {
+        if (name === 'chest' || name === 'gap') continue;
+        assert.ok(open(at(x, y, z)) && open(at(x, y + 1, z)), `${name}: ${at(x, y, z)} ${at(x, y + 1, z)}`);
+        assert.ok(!soft(at(x, y - 1, z)), `${name} on ${at(x, y - 1, z)}`);
+    }
+    const all = [...blocks.values()];
+    const count = (name) => all.filter(block => block.startsWith(name)).length;
+    assert.equal(count('iron_ore'), 2);
+    assert.ok(count('coal_ore') >= 6 && count('ladder') >= 6 && count('lantern') === 1);
+    assert.equal(count('cobblestone') + all.filter(block => /_log/.test(block)).length, 0, 'nothing a wish asks for');
+    assert.ok(creatures.length >= 1);
 });

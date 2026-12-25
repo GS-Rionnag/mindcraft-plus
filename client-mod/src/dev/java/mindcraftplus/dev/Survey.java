@@ -2,14 +2,20 @@ package mindcraftplus.dev;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.phys.AABB;
 
 /**
  * A map of the land, for choosing where a test is to be. It makes the chunks it looks at. Row after row from x and z on, size wide and deep:
@@ -55,5 +61,33 @@ final class Survey {
         JsonArray listed = new JsonArray();
         names.forEach(listed::add);
         answer.add("names", listed);
+    }
+
+    /** Whether a piece of the world is what it was: a hash of every block from one corner to the other, and the creatures and things in it. */
+    static void digest(MinecraftServer server, JsonObject request, JsonObject answer) {
+        if (server == null) throw new IllegalStateException("no world is open");
+        BlockPos from = corner(request, "from"), to = corner(request, "to");
+        List<String> creatures = new ArrayList<>();
+        answer.addProperty("hash", server.submit(() -> {
+            ServerLevel level = server.overworld();
+            MessageDigest hash;
+            try {
+                hash = MessageDigest.getInstance("SHA-256");
+            } catch (NoSuchAlgorithmException e) {
+                throw new IllegalStateException(e);
+            }
+            for (BlockPos at : BlockPos.betweenClosed(from, to)) hash.update(level.getBlockState(at).toString().getBytes(StandardCharsets.UTF_8));
+            for (var one : level.getEntities((net.minecraft.world.entity.Entity) null, AABB.encapsulatingFullBlocks(from, to), one -> !(one instanceof Player)))
+                creatures.add(BuiltInRegistries.ENTITY_TYPE.getKey(one.getType()).getPath() + " " + one.blockPosition().toShortString());
+            return HexFormat.of().formatHex(hash.digest());
+        }).join());
+        JsonArray listed = new JsonArray();
+        creatures.stream().sorted().forEach(listed::add);
+        answer.add("creatures", listed);
+    }
+
+    private static BlockPos corner(JsonObject request, String name) {
+        JsonArray at = request.getAsJsonArray(name);
+        return new BlockPos(at.get(0).getAsInt(), at.get(1).getAsInt(), at.get(2).getAsInt());
     }
 }

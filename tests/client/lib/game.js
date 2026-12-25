@@ -139,6 +139,20 @@ export async function newWorld(seed) {
     took.world = (Date.now() - began) / 1000;
 }
 
+/** Joins a world made before, by another run of the test client. */
+export async function oldWorld(name) {
+    world = name;
+    await driver('open_world', { name });
+    await until('the world', async () => (await status()).x !== undefined, 60);
+}
+
+/** The world is not deleted at the end, for a run that comes back to it. @returns its name */
+export function keepWorld() {
+    const name = world;
+    world = null;
+    return name;
+}
+
 export const status = () => driver('status');
 /** In words, how evenly the game ran since this was last asked. One that lags is no fair test of the bot. */
 export async function pace() {

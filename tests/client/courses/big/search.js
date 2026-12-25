@@ -8,7 +8,6 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
-import { createCanvas } from 'canvas';
 import yargs from 'yargs';
 import { hideBin } from 'yargs/helpers';
 
@@ -168,7 +167,7 @@ export function sites(land, best = 3) {
 const COLOURS = { grass_block: [96, 146, 66], sand: [219, 207, 163], stone: [128, 128, 128], snow_block: [240, 240, 240], gravel: [140, 130, 126], dirt: [134, 96, 67], podzol: [100, 75, 40] };
 
 /** The map from above around a site, north up, four pixels to a block, with its places marked. */
-function picture(land, site) {
+function picture(createCanvas, land, site) {
     const places = Object.entries({ house: site.house, near: site.near, far: site.far, wood: site.wood, mine: site.mine });
     const [x, z] = [0, 1].map(i => Math.min(...places.map(([, at]) => at[i])) - 24);
     const [width, height] = [0, 1].map(i => Math.max(...places.map(([, at]) => at[i])) + 24 - (i ? z : x));
@@ -194,14 +193,15 @@ function picture(land, site) {
     return canvas.toBuffer('image/png');
 }
 
-function main() {
+async function main() {
     const argv = yargs(hideBin(process.argv)).option('best', { type: 'number', default: 3, describe: 'Sites from each map' }).strict().parse();
     const folder = path.join(path.dirname(fileURLToPath(import.meta.url)), '../results/land');
     const all = [];
+    const draws = await import('canvas').catch(() => null); // which not every machine can have
     for (const file of readdirSync(folder).filter(name => name.endsWith('.json.gz'))) {
         const land = new Land(JSON.parse(gunzipSync(readFileSync(path.join(folder, file)))));
         const found = sites(land, argv.best);
-        for (const [i, site] of found.entries()) writeFileSync(path.join(folder, `${land.seed}-${i + 1}.png`), picture(land, site));
+        if (draws) for (const [i, site] of found.entries()) writeFileSync(path.join(folder, `${land.seed}-${i + 1}.png`), picture(draws.createCanvas, land, site));
         console.log(`seed ${land.seed}: ${found.length ? '' : 'nothing'}`);
         for (const site of found) console.log(' ', JSON.stringify(site));
         all.push(...found);
@@ -209,4 +209,7 @@ function main() {
     writeFileSync(path.join(folder, 'sites.json'), JSON.stringify(all.sort((a, b) => b.score - a.score), null, 2));
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) main();
+if (import.meta.url === pathToFileURL(process.argv[1]).href) main().catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+});

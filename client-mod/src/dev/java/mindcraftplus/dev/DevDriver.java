@@ -253,6 +253,7 @@ public final class DevDriver implements ClientModInitializer {
                     if (op.equals("console")) console(minecraft.getSingleplayerServer(), request, answer);
                     else if (op.equals("view")) Drawing.view(request, answer);
                     else if (op.equals("survey")) Survey.make(minecraft.getSingleplayerServer(), request, answer);
+                    else if (op.equals("digest")) Survey.digest(minecraft.getSingleplayerServer(), request, answer);
                     else if (op.equals("screenshot") && Drawing.WINDOWLESS) {
                         // it has to be drawn first. The answer comes when it is taken, and other requests go on meanwhile
                         minecraft.execute(() -> {
@@ -303,6 +304,8 @@ public final class DevDriver implements ClientModInitializer {
                 new WorldOptions(request.has("seed") ? request.get("seed").getAsLong() : 1, false, false),
                 // with a seed it has hills and rivers
                 request.has("seed") ? WorldPresets::createNormalWorldDimensions : WorldPresets::createFlatWorldDimensions, new TitleScreen());
+            case "open_world" -> minecraft.createWorldOpenFlows().openWorld(request.get("name").getAsString(), () -> minecraft.setScreen(new TitleScreen()));
+            case "leave" -> minecraft.disconnectFromWorld(net.minecraft.network.chat.Component.literal("test")); // saves it
             case "server" -> {
                 MinecraftServer server = minecraft.getSingleplayerServer();
                 server.execute(() -> server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), request.get("command").getAsString()));

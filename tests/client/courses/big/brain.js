@@ -165,7 +165,7 @@ function elsewhere(k, wish) {
     const known = (spot) => Math.min(...[...k.been, ...k.home ? [k.home] : []].map(old => away(old, spot))); // blocks from the nearest place it knows
     const fresh = (spot) => known(spot) >= NEAR;
     // people leave no trees and no cows
-    const left = !['wood', 'food'].includes(wish.id) && k.seen.filter(({ name, at }) => LEFT.includes(name) && fresh(at)).sort((a, b) => away(a.at, k.at) - away(b.at, k.at))[0];
+    const left = !['wood', 'food'].includes(wish.id) && k.seen.filter(({ name, at }) => LEFT.includes(name) && known(at) >= (k.home && away(at, k.home) < NEAR ? NEAR : 6)).sort((a, b) => away(a.at, k.at) - away(b.at, k.at))[0];
     if (left) return { say: `Somebody left a ${left.name.replaceAll('_', ' ')} there. I go and see.`, name: 'goTo', params: { target: { block_loc: left.at }, closeness: 3 } };
     // with nothing new in view, on past what is least known, and not to and fro
     const things = k.view.length ? k.view : k.seen;
