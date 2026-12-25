@@ -35,17 +35,20 @@ public final class Motor {
     private final AimCurve curve = new AimCurve(new Random());
     private final LookRound round = new LookRound(new Random());
     private final Leftovers<Key> leftovers = new Leftovers<>();
-    private BlockPos on; // the only block the mouse buttons are for, or null
+    private Set<BlockPos> on; // the only blocks the mouse buttons are for, or null
+    private final AttackHold<BlockPos> attack = new AttackHold<>();
     private Aim aim;
     private boolean aimed;
     private long lastFrame;
     private boolean rested;
+    private static boolean changing; // of the item in hand. The game does it in its next tick, before it looks at attack
 
     /**
-     * @param on when not null, the mouse buttons are down only while the crosshair is on this block. A block breaks between
-     *     two messages from Node, and what is behind it, or an animal that walks into the way, must not be hit.
+     * @param on when not null, the mouse buttons are only for these blocks. A block breaks between two messages from Node, and
+     *     what is behind it, or an animal that walks into the way, must not be hit. Use is down only while the crosshair is
+     *     on one of them, and for attack see AttackHold.
      */
-    public void hold(Set<Key> keys, BlockPos on) {
+    public void hold(Set<Key> keys, Set<BlockPos> on) {
         this.on = on;
         wanted.clear();
         wanted.addAll(keys);
@@ -94,6 +97,7 @@ public final class Motor {
         aim = null;
         aimed = false;
         round.stop();
+        attack.comesUp();
         rest();
     }
 
@@ -126,15 +130,32 @@ public final class Motor {
     }
 
     public void tick() {
-        Set<Key> now = wanted;
+        Set<Key> now = EnumSet.copyOf(CARRIED);
+        now.retainAll(wanted);
         // after a screen the game ignores attack until it has seen the button up for a tick
         boolean buttons_up = rested;
         rested = false;
-        if (buttons_up || on != null && !on.equals(Hands.targetBlock(Minecraft.getInstance()))) {
-            now = EnumSet.copyOf(CARRIED);
-            now.retainAll(wanted);
-        }
+        Minecraft minecraft = Minecraft.getInstance();
+        BlockPos target = Hands.targetBlock(minecraft);
+        if (!buttons_up && wanted.contains(Key.USE) && (on == null || on.contains(target))) now.add(Key.USE);
+        if (buttons_up || !wanted.contains(Key.ATTACK)) attack.comesUp();
+        else if (on == null || mayAttack(minecraft, target)) now.add(Key.ATTACK);
+        changing = false;
         matchKeys(now);
+    }
+
+    private boolean mayAttack(Minecraft minecraft, BlockPos seen) {
+        // the game works out the crosshair again before it looks at the button, from where the player is by then
+        BlockPos target = Hands.nextTarget(minecraft);
+        if (changing) {
+            // how fast the next item breaks what is to stay is not known yet, and a crack begins anew
+            attack.clear();
+            return target == null ? minecraft.options.keyAttack.isDown()
+                : on.contains(target) && (minecraft.options.keyAttack.isDown() || target.equals(seen));
+        }
+        BlockPos before = attack.under();
+        return attack.allows(minecraft.options.keyAttack.isDown(), target, on.contains(target), Hands.breakingSpeed(minecraft, target),
+            before != null && minecraft.level.getBlockState(before).isAir(), Hands.isCreative(minecraft), seen == null || !seen.equals(target));
     }
 
     /** Selects a slot of the hotbar with its key. @return whether there is a key for it */
@@ -143,6 +164,7 @@ public final class Motor {
         if (!InputOut.isBound(key)) return false;
         InputOut.press(key);
         InputOut.release(key);
+        changing = true;
         return true;
     }
 

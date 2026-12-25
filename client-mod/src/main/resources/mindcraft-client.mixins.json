@@ -2,6 +2,6 @@
     "required": true,
     "package": "mindcraftplus.client.mixin",
     "compatibilityLevel": "JAVA_25",
-    "client": ["KeyboardHandlerMixin", "MouseHandlerMixin", "MinecraftMixin", "WindowMixin"],
+    "client": ["KeyboardHandlerMixin", "MouseHandlerMixin", "MinecraftMixin", "WindowMixin", "ChatComponentMixin", "ChatScreenMixin"],
     "injectors": { "defaultRequire": 1 }
 }

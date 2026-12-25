@@ -52,6 +52,7 @@ import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
@@ -153,11 +154,31 @@ public final class DevDriver implements ClientModInitializer {
         Screenshot.grab(minecraft.gameDirectory, film + String.format("%05d.png", pictures++), minecraft.getMainRenderTarget(), 1, done -> { });
     }
 
+    // how it digs, for every tick: whether attack is down, how far the crack is (0 to 9, -1 without one), whether the block with
+    // the crack broke, yaw and pitch
+    private static final int MOST_DIGGING = 5 * 20 * 600;
+    private static JsonArray digging = new JsonArray();
+    private static BlockPos cracked;
+
+    private static void watchDigging(Minecraft minecraft) {
+        LocalPlayer player = minecraft.player;
+        if (player == null || digging.size() >= MOST_DIGGING) return;
+        int crack = minecraft.gameMode.getDestroyStage();
+        boolean broke = cracked != null && minecraft.level.getBlockState(cracked).isAir();
+        cracked = crack >= 0 && minecraft.hitResult instanceof BlockHitResult hit ? hit.getBlockPos().immutable() : null;
+        digging.add(minecraft.options.keyAttack.isDown() ? 1 : 0);
+        digging.add(crack);
+        digging.add(broke ? 1 : 0);
+        digging.add(Math.round(player.getYRot() * 100) / 100.0);
+        digging.add(Math.round(player.getXRot() * 100) / 100.0);
+    }
+
     @Override
     public void onInitializeClient() {
         String port = System.getenv("MINDCRAFT_DEV_PORT");
         if (port == null) return;
         ClientTickEvents.END_CLIENT_TICK.register(DevDriver::watchHead);
+        ClientTickEvents.END_CLIENT_TICK.register(DevDriver::watchDigging);
         ClientTickEvents.END_CLIENT_TICK.register(DevDriver::takePicture);
         ClientTickEvents.END_CLIENT_TICK.register(minecraft -> tick_pace.beat());
         ServerTickEvents.START_SERVER_TICK.register(server -> server_tick = System.nanoTime());
@@ -268,6 +289,14 @@ public final class DevDriver implements ClientModInitializer {
                 callback.invoke(window, request.get("focused").getAsBoolean());
                 asked_focus = false;
             }
+            // what a click on text in chat, a book or a dialog of the server runs
+            case "clicked_command" -> minecraft.player.connection.sendUnattendedCommand(request.get("command").getAsString(), minecraft.screen);
+            case "timing" -> {
+                double[] taken = MindcraftClient.timing().take();
+                answer.addProperty("mean", taken[0]);
+                answer.addProperty("worst", taken[1]);
+                answer.addProperty("ticks", taken[2]);
+            }
             case "resize" -> GLFW.glfwSetWindowSize(window, number(request, "width"), number(request, "height"));
             case "lag" -> lag = number(request, "ms");
             case "gui_scale" -> {
@@ -294,6 +323,15 @@ public final class DevDriver implements ClientModInitializer {
                 motion = new JsonArray();
                 frames = new JsonArray();
             }
+            case "digging" -> {
+                answer.add("ticks", digging);
+                digging = new JsonArray();
+            }
+            // a picture every tick, until it is asked again without a name
+            case "film" -> {
+                film = request.has("name") ? request.get("name").getAsString() : null;
+                pictures = 0;
+            }
             case "reload" -> minecraft.reloadResourcePacks(); // as when a server sends a resource pack
             case "toggles" -> {
                 minecraft.options.toggleAttack().set(request.get("on").getAsBoolean());
@@ -317,11 +355,6 @@ public final class DevDriver implements ClientModInitializer {
                 answer.add("frames", frame_pace.take());
                 answer.add("ticks", tick_pace.take());
                 answer.add("server", server_pace.take());
-            }
-            // a picture every tick, until it is asked again without a name
-            case "film" -> {
-                film = request.has("name") ? request.get("name").getAsString() : null;
-                pictures = 0;
             }
             case "screenshot" -> Screenshot.grab(minecraft.gameDirectory, request.get("name").getAsString(), minecraft.getMainRenderTarget(), 1, done -> { });
             default -> throw new IllegalArgumentException("unknown op");
