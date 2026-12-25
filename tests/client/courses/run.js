@@ -5,6 +5,7 @@
 //   node tests/client/courses/run.js --suite pathfinder --courses parkour --repeats 5
 //   node tests/client/courses/run.js --candidates base,idea=../my-worktree --repeats 10
 //   node tests/client/courses/run.js --suite round --candidates base,a=ideas/a,b=ideas/b --games 8 --repeats 8 --exam 3 --round stairs
+//   node tests/client/courses/run.js --suite big --courses day             the big run: a whole day, see big/index.js
 //   node tests/client/courses/run.js --list
 
 import { randomInt } from 'node:crypto';
@@ -49,6 +50,7 @@ const argv = yargs(hideBin(process.argv))
     .option('name', { type: 'string', describe: 'The folder in results/. The time if not given' })
     .option('add', { type: 'boolean', describe: 'Add to the runs that are in the folder of --name already. The candidates have to be the same' })
     .option('stand-in', { type: 'boolean', describe: 'To try the runner itself: no game opens, and what comes out is made up' })
+    .option('world', { type: 'string', default: 'a', describe: 'Of the big run: which one of results/land/worlds' })
     .option('list', { type: 'boolean', describe: 'Name the courses and stop' })
     .strict().help().parse();
 
@@ -128,6 +130,13 @@ async function race({ suite, courses, candidates, limits, repeats, out, seeds })
 }
 
 async function main() {
+    // whole days, and nothing that the other courses have
+    if (argv.suite === 'big') {
+        if (!['', 'day'].includes(argv.courses ?? '')) throw new Error('Of the big run only the whole day can be played yet: --courses day.');
+        const { playDays } = await import('./big/days.js');
+        await playDays({ repeats: argv.repeats, games: argv.games, world: argv.world, name: path.basename(argv.name ?? `day-${new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19)}`) });
+        return;
+    }
     const seeds = list(argv.seeds).map(Number);
     if (!seeds.length || !seeds.every(Number.isInteger)) throw new Error('--seeds has to be whole numbers, such as 1,2,3.');
     const suite = await suiteOf({ name: argv.suite, seeds });

@@ -1,0 +1,156 @@
+// Plays the big run once, as a process of its own: one game, one bot with the stand-in for its model, and one recording.
+// days.js starts it, with what to do as JSON in BIG_DAY: {world, recordings, commit, branch, command}. It tells how it went with process.send.
+
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import process from 'node:process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { finish, begin, readRunJson, writeEvents, writeRun } from '../../recording/store.js';
+import { kill, killAll, sleep, start, until } from '../../lib/checks.js';
+import { driver, endGame, focus, gameRuns, removeWorld, startGame, status, type } from '../../lib/game.js';
+import { AGENT_PORT, MINDSERVER_PORT, removeTemp, root, tempFile, token } from '../../lib/places.js';
+import { relay, relayOpen, startRelay } from '../../lib/relay.js';
+import { GAME_OPTIONS } from '../lib/one_game.js';
+import { serve } from './brain.js';
+import { GOAL, chaptersOf, isHome } from './index.js';
+import { open, run } from './world.js';
+
+const MOST_MINUTES = 15;
+const STUCK_S = 90; // with nothing gained
+const NEW_PLACE = 8; // blocks from everywhere it was, which is a gain
+const HUNGER = 6; // half drumsticks that it starts without
+const LOOK_S = 1;
+const NAME = `day${process.env.CLIENT_TEST_SLOT ?? ''}`; // of the bot, whose folder is its own in each game
+
+const { world, recordings, ...about } = JSON.parse(process.env.BIG_DAY);
+
+let bot = null;
+/** The bot as its owner would have it, but for who thinks for it. */
+function startBot(url, orders) {
+    rmSync(path.join(root, 'bots', NAME), { recursive: true, force: true }); // it remembers nothing of another day
+    const profile = tempFile('day.json', { name: NAME, cooldown: 0, model: { api: 'lmstudio', model: 'stand-in', url }, embedding: 'mock' });
+    const who_asked = pathToFileURL(path.join(root, 'tests/client/recording/who_asked.js')).href;
+    bot = start(process.execPath, ['main.js'], { cwd: root, env: { ...process.env, NODE_OPTIONS: `--import ${who_asked}`, MINDCRAFT_ORDERS: orders,
+        MINDCRAFT_CLIENT_FILE: tempFile('day.client.json', { port: AGENT_PORT, token }), MINDSERVER_PORT, PROFILES: JSON.stringify([profile]),
+        SETTINGS_JSON: JSON.stringify({ body: 'client', init_message: '', load_memory: false, chat_ingame: false, narrate_behavior: false, listen_cooldown: 50 }) } });
+}
+
+/** What happened since it was last asked, with the time of each. */
+async function happened(events) {
+    const { happenings } = await driver('motion');
+    for (const { kind, tick, wall, ...data } of happenings) events.push({ tick, wall, kind, text: data.block ?? data.cause ?? data.foe ?? '', data });
+}
+
+/** The questions, answers, tasks and reports, as the stand-in sees them. */
+function listen(events, state) {
+    return ({ kind, wall, text, data }) => {
+        events.push({ wall, kind, text, data });
+        if (kind !== 'answer') return;
+        const command = text.match(/(\{"name".*\})\s*$/)?.[1];
+        if (!command) return;
+        const { name, params } = JSON.parse(command);
+        events.push({ wall: wall + 1, kind: 'task', text: `${name}${params ? ` ${JSON.stringify(params)}` : ''}`, data: { name, params: params ?? {} } });
+        if (name === 'endGoal') state.ended = true;
+    };
+}
+
+/** Watches the day until it is over. @returns why it ended */
+async function watch(events, state, describes) {
+    const began = Date.now();
+    let last = '', gained = Date.now(), deaths = 0, was_dead = false, orders = 0;
+    const places = [];
+    while (true) {
+        await sleep(LOOK_S * 1000);
+        if (!gameRuns()) return 'the game went down';
+        if (bot.exitCode !== null) return 'the bot went down';
+        await happened(events);
+        const now = await status();
+        const [health, inventory] = [await run('data get entity TestOwner Health'), await run('data get entity TestOwner Inventory')];
+        const dead = / 0\.0f/.test(health);
+        if (dead && !was_dead) {
+            deaths++;
+            events.push({ wall: Date.now(), kind: 'died', text: '', data: { deaths } });
+        }
+        if (!dead && was_dead) {
+            if (deaths > 1) return 'died twice';
+            await sleep(1500); // a person sees first where they are
+            await type('/bot resume');
+        }
+        was_dead = dead;
+        const at = [now.x, now.y, now.z];
+        if (inventory !== last || !places.some(place => Math.hypot(...place.map((value, i) => value - at[i])) < NEW_PLACE)) {
+            gained = Date.now();
+            last = inventory;
+            places.push(at);
+        }
+        if (state.ended) {
+            await sleep(2000);
+            await happened(events);
+            return isHome(at, describes) ? 'home' : 'ended away from home';
+        }
+        // to go home and think is no gain, and takes less than this
+        if (Date.now() - gained > STUCK_S * 1000) {
+            events.push({ wall: gained, kind: 'stuck', text: `nothing gained for ${STUCK_S} s`, data: { from_wall: gained } });
+            return 'stuck';
+        }
+        if (Date.now() - began > MOST_MINUTES * 60000) return 'too late';
+        orders++;
+        if (orders % 60 === 0) console.log(`${Math.round((Date.now() - began) / 60000)} min, at ${at.map(Math.round)}, ${events.findLast(({ kind }) => kind === 'task')?.text ?? 'nothing yet'}`);
+    }
+}
+
+async function main() {
+    const [events, state] = [[], { ended: false }];
+    const orders = tempFile('orders.jsonl', '');
+    writeFileSync(orders, '');
+    startRelay();
+    await startGame({ options: GAME_OPTIONS });
+    const describes = await open(world);
+    const brain = await serve(listen(events, state));
+    startBot(brain.url, orders);
+    await until('the bot to be in the game', () => relay.connections > 0 && relayOpen(), 60);
+    await focus();
+    // people are a little hungry when a day begins
+    await run('effect give @a hunger 30 200 true');
+    await until('it to be a little hungry', async () => Number((await run('data get entity TestOwner foodLevel')).match(/(\d+)$/)?.[1]) <= 20 - HUNGER, 30);
+    await run('effect clear @a');
+    await driver('motion'); // what was before does not belong to the day
+    const dir = begin({ scenario: 'The big run', world, agent: 'client-courses', stand_in: true, machine: process.platform === 'win32' ? 'this PC' : 'nzxt', ...about }, { folder: recordings });
+    await driver('tape', { folder: dir });
+    relay.from_mod.length = 0;
+    await type(`/bot !goal("${GOAL}")`);
+    let result = 'the runner failed';
+    try {
+        result = await watch(events, state, describes);
+    } catch (error) {
+        console.error(error);
+    }
+    const inventory = await run('data get entity TestOwner Inventory').catch(() => '');
+    const carried = [...inventory.matchAll(/count: (\d+)[^{}]*?id: "minecraft:(\w+)"/g)].map(([, count, id]) => `${count} ${id}`);
+    await driver('tape', { stop: true }).catch(() => {});
+    // in the recording's own folder, also when the game is gone
+    const asked = readFileSync(orders, 'utf8').split('\n').filter(line => line).map(line => JSON.parse(line));
+    writeEvents(dir, [...events, ...asked]);
+    writeFileSync(path.join(dir, 'seen.jsonl'), relay.from_mod.filter(({ message }) => message.event === 'seen').map(({ text }) => `${text}\n`).join(''));
+    const { rows, events: all } = finish(dir, { result, ended: Date.now(), carried });
+    const chapters = chaptersOf(rows, all, describes);
+    writeRun(dir, { ...readRunJson(dir), chapters });
+    writeEvents(dir, [...all, ...chapters.map(({ from, id, title }) => ({ n: from, tick: rows[from].tick, wall: rows[from].wall, kind: 'chapter', text: title, data: { id } }))].sort((a, b) => a.n - b.n || a.wall - b.wall));
+    writeFileSync(path.join(dir, 'bot.log'), bot.text.slice(-400000));
+    process.send?.({ day: { dir, result, carried, seconds: Math.round(rows.length / 20), chapters: chapters.map(({ id }) => id), questions: all.filter(({ kind }) => kind === 'question').length } });
+    await brain.close();
+}
+
+if (fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) main().catch(error => {
+    console.error(error);
+    if (bot) console.error(bot.text.slice(-2000));
+    process.exitCode = 1;
+}).finally(async () => {
+    endGame();
+    if (bot) kill(bot);
+    killAll();
+    await until('the game to be gone', () => !gameRuns(), 10).catch(() => {});
+    removeWorld();
+    removeTemp();
+    process.exit();
+});
