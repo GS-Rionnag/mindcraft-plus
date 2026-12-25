@@ -7,6 +7,7 @@ const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
 const KEYS = [[0, ['forward']], [45, ['forward', 'right']], [90, ['right']], [135, ['back', 'right']], [180, ['back']], [-135, ['back', 'left']], [-90, ['left']], [-45, ['forward', 'left']]];
 const AHEAD = 0.7; // blocks along the line to the point it heads for. Further on, it strays more
 const STAY = 4; // degrees another choice has to be better by
+const MOMENT = 6; // ticks W stays down although the way is across the view
 const LEAST = 3; // ticks a key stays as it is, or A and D flicker
 
 /** The point of the line between two points that is nearest to a third. */
@@ -26,6 +27,7 @@ export class Steer {
     reset() {
         this.choice = null;
         this.since = LEAST;
+        this.across = 0;
     }
 
     keys(state, from, to) {
@@ -35,8 +37,9 @@ export class Steer {
         const point = { x: near.x + (to.x - near.x) * part, z: near.z + (to.z - near.z) * part };
         const off = wrap(yawTo(state, point) - state.yaw);
         const cost = (choice) => Math.abs(wrap(off - choice[0])) - (choice === this.choice ? STAY : 0);
-        // W stays down while that gets it on at all
-        const choices = Math.abs(off) < 80 ? KEYS.filter(([, keys]) => keys.includes('forward')) : KEYS;
+        // W stays down while that gets it on at all, and through a moment in which it does not, as the end of a hit is
+        this.across = Math.abs(off) < 80 ? 0 : this.across + 1;
+        const choices = this.across <= MOMENT && Math.abs(off) < 125 ? KEYS.filter(([, keys]) => keys.includes('forward')) : KEYS;
         const best = choices.reduce((a, b) => cost(b) < cost(a) ? b : a, choices.includes(this.choice) ? this.choice : KEYS[0]);
         this.since++;
         if (best !== this.choice && (!this.choice || this.since >= LEAST)) {
@@ -61,7 +64,7 @@ function isWall(world, x, y, z) {
 
 /**
  * Whether the way ahead can be walked without looking: straight, and with one more block on both sides of the body seen,
- * level and harmless, or a wall. Without the view one strays by up to half a block, which on a narrow bridge is a fall.
+ * level and harmless, or a wall. Without the view one strays by less than a block, which on a narrow bridge is a fall.
  * @param {{x, z}} [past] - where it heads for first, when it passes something at a distance. From there on it is much the same way.
  * @returns {{spare: number, way: number, why: string}} as in the eyes of Limbs. spare is less the time to turn back.
  */
