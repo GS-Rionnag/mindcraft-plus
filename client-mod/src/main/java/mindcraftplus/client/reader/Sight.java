@@ -235,6 +235,18 @@ public final class Sight {
         return null;
     }
 
+    /** Whether nothing else is between the eye and a point on a creature: no block, not even grass, and no other creature or thing. */
+    public boolean first(int id, Vec3 point) {
+        for (Entity entity : level.entitiesForRendering()) {
+            if (entity == player || entity.getId() == id) continue;
+            AABB box = entity.getBoundingBox();
+            if (box.contains(eye) || box.clip(eye, point).isPresent()) return false;
+        }
+        return BlockGetter.traverseBlocks(eye, point, level,
+            (world, pos) -> world.getBlockState(pos).getShape(world, pos).clip(eye, point, pos) != null ? Boolean.FALSE : null,
+            world -> Boolean.TRUE);
+    }
+
     /** The entities in view, nearest first. */
     public JsonArray entities() {
         List<Entity> seen = new ArrayList<>();

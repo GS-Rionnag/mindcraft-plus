@@ -180,18 +180,20 @@ public final class Motor {
     }
 
     /**
-     * Whether a click now hits this creature: the weapon is ready, the game has the crosshair on it, and the view is well
-     * inside it and within reach. The game looks again before it takes the click, a part of a tick later.
+     * Whether a click now hits this creature: the weapon is ready, and the view is well inside it, within reach and with
+     * nothing before it. The game looks for itself, from the same places, right before it takes the click. What it has under
+     * the crosshair until then is of the last picture, in which a creature that comes past is still a part of a tick behind.
      */
     private boolean canStrike(int id) {
         Minecraft minecraft = Minecraft.getInstance();
         LocalPlayer player = minecraft.player;
-        if (unseen > 0 || creature == null || Hands.targetCreature(minecraft) != id || player.getAttackStrengthScale(0) < CHARGED) return false;
+        if (unseen > 0 || creature == null || player.getAttackStrengthScale(0) < CHARGED) return false;
         double yaw = Math.toRadians(player.getYRot());
         double pitch = Math.toRadians(player.getXRot());
         Vec3 eye = player.getEyePosition();
         Vec3 view = new Vec3(-Math.sin(yaw) * Math.cos(pitch), -Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
-        return creature.inflate(-INSIDE).clip(eye, eye.add(view.scale(player.entityInteractionRange() - INSIDE))).isPresent();
+        return creature.inflate(-INSIDE).clip(eye, eye.add(view.scale(player.entityInteractionRange() - INSIDE)))
+            .map(point -> Sight.now().first(id, point)).orElse(false);
     }
 
     /** Selects a slot of the hotbar with its key. @return whether there is a key for it */
