@@ -164,11 +164,11 @@ class Traveller {
         const back = this.trail ? needs(swimLength(this.trail)) : Infinity;
         if (back <= state.air - EARLY) return;
         const up = wayUp(this.waters, [x, y, z]);
-        if (up && !up.unseen && needs(up.length) <= state.air) return;
+        if (up && !up.unseen && needs(up.length) <= state.air && (!this.trail || this._isNew(up))) return;
         // the way it came is getting long. While there is time, for a shorter one
         this.search ??= new AirSearch(this.waters, [x, y, z], (state.air - SPARE_AIR) / SWIM_STATES);
         const { search } = this;
-        if (!search.done && search.advance(SEARCH_MS) && search.way) {
+        if (!search.done && search.advance(SEARCH_MS) && search.way && (!this.trail || this._isNew(search.way))) {
             // the places since the search began are on the way back to where it does
             const since = this.trail ? this.trail.slice(Math.max(0, this.trail.findIndex(cell => same(cell, search.from)))) : [[x, y, z]];
             this.trail = [...search.way.cells.toReversed(), ...since];
@@ -177,6 +177,12 @@ class Traveller {
             return;
         }
         this.short_of_air = this.trail ? back > state.air : search.done || this.states_under > 20;
+    }
+
+    /** Whether it saw the air at the end of a way since it set off. What is older may be gone, and the way it came by is sure. */
+    _isNew(way) {
+        const [x, y, z] = way.cells.at(-1) ?? blockOf(this.state);
+        return !(this.memory.get(x, y + 1, z)?.seen_at <= this.set_off);
     }
 
     /** The places it swam through since it had its head in the air last, without the loops: a way back that is there. */
@@ -218,6 +224,7 @@ class Traveller {
         this.memory.on('changed', changed);
         try {
             this.rescues = 0;
+            this.set_off = Date.now();
             await this.next();
             const { world, dimension } = this.began_in = this.state;
             this.learned = this.memory.learned;
@@ -621,14 +628,14 @@ class Traveller {
                 // whether it gets out by the way it knows with some air left. Decided once, for a roof has unseen bits everywhere
                 const doubtful = !known || !decided && left * QUICK_STATES + 30 > state.air;
                 decided ||= known;
-                if (up && !up.unseen && up.length < left) {
+                if (up && !up.unseen && up.length < left && (!known || this._isNew(up))) {
                     ({ cells } = up);
                     known = true;
                 } else {
                     search ??= new AirSearch(this.waters, from, known ? Math.min(left, at_most) : at_most * far);
                     const ended = !search.done && search.advance(SEARCH_MS);
                     if (ended && search.way) {
-                        if (search.way.length < left) {
+                        if (search.way.length < left && (!known || this._isNew(search.way))) {
                             // it may have moved on since the search began
                             cells = same(search.from, from) ? search.way.cells : [search.from, ...search.way.cells];
                             known = true;
@@ -745,7 +752,10 @@ class Traveller {
 
     /** Something on the way is not what it was when this was planned. */
     _changed(blocks) {
-        const ahead = this.moves.slice(this.index, this.index + 12);
+        // those that a straight line left out are still under its feet, but for the ones it has passed by now
+        const end = this.moves[this.index];
+        const left = end ? flatDistance(middle(end.to), this.state) + 1 : 0;
+        const ahead = this.moves.slice(this.sure, this.index + 12).filter(({ to }, i) => this.sure + i >= this.index || flatDistance(middle(to), middle(end.to)) <= left);
         if (blocks.some(([x, y, z]) => ahead.some(({ to }) => Math.abs(to[0] - x) <= 1 && Math.abs(to[2] - z) <= 1 && y >= to[1] - 2 && y <= to[1] + 2))) this.replan = true;
     }
 

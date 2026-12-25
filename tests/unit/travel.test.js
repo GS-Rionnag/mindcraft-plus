@@ -487,7 +487,7 @@ test('back out of a flooded room through an opening two blocks high', async () =
 /** What it saw before the water and the roof over it were there. */
 function oldAir(body) {
     const types = [], cells = [];
-    for (let x = -8; x <= 8; x++) for (let y = 55; y <= 63; y++) for (let z = -4; z <= 7; z++) cells.push(types.push({ name: 'air' }) - 1, x, y, z);
+    for (let x = -8; x <= 8; x++) for (let y = 55; y <= 63; y++) for (let z = -4; z <= 14; z++) cells.push(types.push({ name: 'air' }) - 1, x, y, z);
     body.memory.learn({ world: 'sim', dimension: 'overworld', types, cells });
 }
 
@@ -612,6 +612,55 @@ test('round the corner of steps a block wide, high over the ground', async () =>
             assert.ok(from - y < 2, `fell from ${from}, begun at ${x} ${z}`);
         }
     }
+});
+
+/** Teaches it everything there is around the way. */
+function learnAll(memory, world, [x1, y1, z1], [x2, y2, z2]) {
+    const types = [], cells = [];
+    for (let x = x1; x <= x2; x++) for (let y = y1; y <= y2; y++) for (let z = z1; z <= z2; z++) cells.push(types.push(world.kind(x, y, z).seen) - 1, x, y, z);
+    memory.learn({ world: 'sim', dimension: 'overworld', types, cells });
+}
+
+test('notices a hole in a bridge that it knew without one', async () => {
+    for (const side of [0, 1]) for (const [x, z] of [[0.5, 0.5], [0.3, 0.2], [0.7, -0.1], [0.4, -0.4]]) {
+        const world = new SimWorld(() => 40);
+        world.fill(-side, 63, -3, side, 63, 40, 'stone');
+        const before = ({ memory }) => {
+            learnAll(memory, world, [-3, 60, -4], [3, 66, 40]);
+            world.fill(-side, 63, 20, side, 63, 20, 'air');
+        };
+        const { trace } = await go(world, [0, 64, 36], { start: { x, z }, before });
+        assert.ok(Math.min(...trace.map(({ y }) => y)) > 63.5, `${2 * side + 1} wide, begun at ${x} ${z}: fell`);
+    }
+});
+
+test('does not plan again for changes behind it', async () => {
+    const world = new SimWorld(() => 40);
+    world.fill(-1, 63, -3, 1, 63, 40, 'stone');
+    const plans = async (behind) => {
+        let count = 0, name = 'stone';
+        const { advance } = Planning.prototype;
+        const seen = new Set();
+        Planning.prototype.advance = function (limits) {
+            if (!seen.has(this)) count++;
+            seen.add(this);
+            return advance.call(this, limits);
+        };
+        try {
+            const { reason } = await go(world, [0, 64, 36], { before: ({ memory }) => learnAll(memory, world, [-3, 60, -4], [3, 66, 40]), on_tick: ({ player, memory }) => {
+                if (!behind || player.pos.z < 6) return;
+                name = name === 'stone' ? 'dirt' : 'stone'; // the one or the other, every tick
+                memory.learn({ world: 'sim', dimension: 'overworld', types: [{ name, bottom: 0, top: 1 }], cells: [0, 0, 63, Math.floor(player.pos.z) - behind] });
+            } });
+            assert.equal(reason, null);
+        } finally {
+            Planning.prototype.advance = advance;
+        }
+        return count;
+    };
+    const usual = await plans(0);
+    assert.equal(await plans(3), usual);
+    assert.ok(await plans(-3) > usual, 'but for those ahead it does');
 });
 
 test('down a ladder from any place on the roof', async () => {
