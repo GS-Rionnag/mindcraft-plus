@@ -1,4 +1,5 @@
 import { EventEmitter } from 'events';
+import { HUMAN } from './human.js';
 import { WorldMemory } from './memory.js';
 
 // names of players come from the server, which can put anything in them: a line of its own, for instance
@@ -135,7 +136,7 @@ export class ClientBody extends EventEmitter {
 
     /** @param {string} driver - who plays now, which the owner sees on screen. */
     takeControl(driver = 'bot') {
-        return this.link.ask('take', { driver });
+        return this.link.ask('take', { driver, human: HUMAN });
     }
 
     /** Gives the owner control, with every key let go. */

@@ -30,8 +30,12 @@ export class SimFight extends SimBody {
         this.hurt = { count: 0 };
         this.orders = null;
         this.blocking = 0;
+        this.drawn = 0; // ticks of a bow
+        this.unasked = 0; // bolts that left without the check for whom they would hit
+        this.answers = []; // what the inventory was, on its way
         this.hits = []; // who was struck: {id, type, damage}
         this.arrows = [];
+        this.flying = []; // the player's
         this.ticks = 0;
         this.mobs = mobs.map(({ type, ...at }, i) => ({ id: 100 + i, type, y: 64, wait: 0, red: 0, vx: 0, vz: 0, swell: 0, draw: 0, ...KINDS[type], ...at }));
     }
@@ -49,6 +53,18 @@ export class SimFight extends SimBody {
         this._mobs();
         const shield = this.has_control && this.keys.includes('use') && this.items.some(({ slot, name }) => slot === 40 && name === 'shield') && !/bow$/.test(this.holding);
         this.blocking = shield ? this.blocking + 1 : 0;
+        const draws = this.has_control && this.keys.includes('use') && this.holding === 'bow' && !this.let_go;
+        if (!this.keys.includes('use')) this.let_go = false;
+        this.drawn = draws ? this.drawn + 1 : 0;
+        if (this.drawn >= 20 && this.orders?.speed && foe && this._sees(foe) && this.arrows_left !== 0) {
+            this.shots++;
+            this.drawn = 0;
+            this.let_go = true; // use counts again once it was up
+            this.flying.push({ foe, ticks: Math.round(Math.hypot(foe.x - this.player.pos.x, foe.z - this.player.pos.z) / 2.5) });
+        }
+        this._crossbow(foe);
+        for (const answer of this.answers) if (--answer.ticks === 0) answer.give();
+        for (const arrow of this.flying) if (--arrow.ticks === 0 && !arrow.foe.gone) this._reach(arrow.foe, 8);
         const [damage, period] = SWORDS[this.holding] ?? [1, 5];
         this.charge = Math.min(this.charge + 1, period);
         this.strength = this.charge / period;
@@ -56,21 +72,46 @@ export class SimFight extends SimBody {
         super.tick();
     }
 
+    /** Held for 25 ticks and let go it is loaded, and then the next press shoots. */
+    _crossbow(foe) {
+        const item = this.items.find(({ slot }) => slot === this.selected);
+        if (item?.name !== 'crossbow' || !this.has_control) return;
+        const use = this.keys.includes('use');
+        const fire = () => {
+            item.loaded = false;
+            this.pull = 0;
+            if (foe) this.flying.push({ foe, ticks: Math.max(1, Math.round(Math.hypot(foe.x - this.player.pos.x, foe.z - this.player.pos.z) / 3.15)) });
+        };
+        if (item.loaded && this.orders?.loaded && !use && foe && this._sees(foe)) {
+            this.shots++;
+            this.orders.loaded = false;
+            fire();
+        } else if (item.loaded && use && !this.used) {
+            this.unasked++;
+            fire();
+        } else if (!item.loaded) {
+            if (!use && this.pull >= 25) item.loaded = true;
+            this.pull = use ? (this.pull ?? 0) + 1 : 0;
+        }
+        this.used = use;
+    }
+
     _strike(foe, damage) {
         this.strikes++;
         this.charge = 0;
-        const { x, z } = this.player.pos;
         const reached = [foe, ...this.holding ? this.mobs.filter(mob => mob !== foe && !mob.gone && Math.hypot(mob.x - foe.x, mob.z - foe.z) < 1.4) : []];
-        for (const mob of reached) {
-            this.hits.push({ id: mob.id, type: mob.type });
-            mob.health -= mob === foe ? damage : 1;
-            mob.red = 10;
-            const away = Math.hypot(mob.x - x, mob.z - z) || 1;
-            const push = mob === foe && this.sprinting ? 0.9 : 0.4;
-            mob.vx = (mob.x - x) / away * push;
-            mob.vz = (mob.z - z) / away * push;
-            if (mob.health <= 0) mob.dying = mob.dying || 1;
-        }
+        for (const mob of reached) this._reach(mob, mob === foe ? damage : 1, mob === foe && this.sprinting ? 0.9 : 0.4);
+    }
+
+    _reach(mob, damage, push = 0.4) {
+        const { x, z } = this.player.pos;
+        this.hits.push({ id: mob.id, type: mob.type });
+        mob.health -= damage;
+        mob.red = 10;
+        const away = Math.hypot(mob.x - x, mob.z - z) || 1;
+        mob.vx = (mob.x - x) / away * push;
+        mob.vz = (mob.z - z) / away * push;
+        if (mob.health <= 0) mob.dying = mob.dying || 1;
     }
 
     _onIt(foe) {
@@ -152,7 +193,7 @@ export class SimFight extends SimBody {
 
     _state() {
         const seen = this.orders && this.mobs.find(mob => mob.id === this.orders.id && this._sees(mob));
-        return { ...super._state(), health: this.health, charge: this.strength, strikes: this.strikes, shots: this.shots, hurt: { ...this.hurt }, food: this.food, on_fire: this.on_fire, in_lava: this.in_lava, using: this.blocking || undefined,
+        return { ...super._state(), health: this.health, charge: this.strength, strikes: this.strikes, shots: this.shots, hurt: { ...this.hurt }, food: this.food, on_fire: this.on_fire, in_lava: this.in_lava, using: this.blocking || this.drawn || this.pull || undefined,
             creature: seen ? this._told(seen) : undefined, target: null };
     }
 
@@ -160,5 +201,10 @@ export class SimFight extends SimBody {
     aimAlong(yaw, pitch) { this.orders = null; return super.aimAlong(yaw, pitch); }
     aimAtCreature(id, orders = {}) { return this._act(() => { this.orders = { id, ...orders }; }); }
     select(slot) { return this._act(() => { this.selected = slot; this.charge = 0; }); }
-    inventory() { return Promise.resolve({ items: this.items, selected: this.selected }); }
+    view() { return Promise.resolve({ blocks: {}, entities: this.mobs.filter(mob => this._sees(mob)).map(mob => this._told(mob)) }); }
+    inventory() {
+        const now = { items: this.items.map(item => ({ ...item })), selected: this.selected };
+        // the answer takes a moment, and is then of a moment ago
+        return this.late ? new Promise(resolve => { this.answers.push({ ticks: 2, give: () => { resolve(now); } }); }) : Promise.resolve(now);
+    }
 }

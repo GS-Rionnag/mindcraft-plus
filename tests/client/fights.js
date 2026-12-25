@@ -80,7 +80,7 @@ async function calm() {
 
 async function reset({ when = 'night', kit = 'sword', health = 20 }) {
     await calm();
-    for (const { name } of modes.getList()) modes.setOn(name, name !== 'cowardice');
+    for (const { name } of modes.getList()) modes.setOn(name, name === 'self_preservation');
     told.length = 0;
     for (const command of ['kill @e[type=!player]', 'clear @p', 'effect clear @p', `tp @p 0.5 ${G} 0.5 0 0`, `fill -30 ${G} -30 30 ${G + 8} 30 air`, `fill -30 ${G - 1} -30 30 ${G - 1} 30 grass_block`,
         'tick rate 20', 'gamerule advance_time false', `time set ${when === 'day' ? 'noon' : 'midnight'}`, 'effect give @p instant_health 1 20', 'effect give @p saturation 1 20', ...KIT[kit]]) await server(command);
@@ -106,8 +106,8 @@ function head(states) {
 }
 
 /** Fights what is there. num: how many of the kind there are. */
-async function fight(kind, num, { may_flee = false } = {}) {
-    const { status: end, message } = await run('attack', { target: { entity_type: kind }, num });
+async function fight(kind, num, { may_flee = false, task = 'attack', ...params } = {}) {
+    const { status: end, message } = await run(task, { target: { entity_type: kind }, num, ...params });
     const alive = await left(kind);
     if (end !== 'done' && !may_flee) throw new Error(`${end}: ${message}`);
     if (end === 'done' && alive) throw new Error(`it says it is done, and ${alive} are alive: ${message}`);
@@ -128,7 +128,7 @@ const SCENES = {
         await summon('zombie', ...around());
         await summon('skeleton', near(-6, 6), 12);
         const one = await fight('zombie', 1, { may_flee: true });
-        return one || fight('skeleton', 1, { may_flee: true });
+        return one || await left('skeleton') && fight('skeleton', 1, { may_flee: true }); // it may have been dealt with already
     },
     async zombie_creeper() {
         await reset({});
@@ -137,15 +137,55 @@ const SCENES = {
         const one = await fight('zombie', 1, { may_flee: true });
         return one || await left('creeper') && fight('creeper', 1, { may_flee: true });
     },
-    /** With 9 of 20 health and bare hands against two: it has to run, and live. */
+    /** With 10 of 20 health that does not come back, and bare hands, against four: it has to run, and live. */
     async flee() {
-        await reset({ kit: 'fists', health: 9 });
-        await summon('zombie', -1.5, 6);
-        await summon('zombie', 2.5, 6);
-        const { status: end, message } = await run('attack', { target: { entity_type: 'zombie' }, num: 2 });
+        await reset({ kit: 'fists', health: 10 });
+        await server('gamerule natural_health_regeneration false');
+        for (const x of [-4, -1.5, 1.5, 4]) await summon('zombie', x, near(6, 8));
+        const { status: end, message } = await run('attack', { target: { entity_type: 'zombie' }, num: 4 });
+        await server('gamerule natural_health_regeneration true');
         if (end !== 'failed' || !/health was down/.test(message)) throw new Error(`${end}: ${message}`);
-        if (!/got away/.test(message)) return `did not get clear: ${message}`;
+        if (!/You backed off/.test(message)) return `not won, it did not get clear: ${message}`;
         return '';
+    },
+    /** One blow, and it is done. */
+    async hit_once() {
+        await reset({});
+        await summon('zombie', ...around());
+        const { strikes } = body.state;
+        const { status: end, message } = await run('hitOnce', { target: { entity_type: 'zombie' } });
+        if (end !== 'done') throw new Error(`${end}: ${message}`);
+        await sleep(300);
+        if (body.state.strikes !== strikes + 1 || !await left('zombie')) throw new Error(`${body.state.strikes - strikes} blows, ${await left('zombie')} left: ${message}`);
+        return '';
+    },
+    /** Three zombies: it runs, and none is near when it says so. */
+    async run_away() {
+        await reset({});
+        for (const x of [-3, 0, 3]) await summon('zombie', x, near(5, 7));
+        await sleep(600);
+        const { status: end, message } = await run('flee', { distance: 16 });
+        if (end !== 'done') throw new Error(`${end}: ${message}`);
+        return body.state.health < 20 ? `hurt: ${message}` : '';
+    },
+    /** A zombie that comes for ten seconds and is held off without a blow. */
+    async keep_away() {
+        await reset({});
+        await summon('zombie', ...around());
+        await sleep(600);
+        const { strikes } = body.state;
+        const { status: end, message } = await run('keepAway', { target: { entity_type: 'zombie' }, distance: 5, seconds: 10 });
+        if (end !== 'done' || body.state.strikes !== strikes) throw new Error(`${end}: ${message}`);
+        return body.state.health < 20 ? `hurt: ${message}` : '';
+    },
+    /** Behind the shield, with a skeleton shooting. */
+    async behind_shield() {
+        await reset({ kit: 'shield' });
+        await summon('skeleton', near(-4, 4), 9);
+        await sleep(600);
+        const { status: end, message } = await run('raiseShield', { seconds: 12 });
+        if (end !== 'done') throw new Error(`${end}: ${message}`);
+        return body.state.health < 20 ? `hurt: ${message}` : '';
     },
     /** A pet, a villager, a named zombie and a golem in the middle of the fight are not hit. */
     async spare() {
@@ -154,10 +194,14 @@ const SCENES = {
         await summon('wolf', -0.5, 4, 'Sitting:1b,Owner:[I;0,0,0,1],');
         await summon('iron_golem', -4, 6, 'NoAI:1b,');
         await summon('zombie', 3, 5, 'NoAI:1b,CustomName:"Bob",');
+        const health_of = async (kind) => Number(/data: ([\d.]+)f/.exec(await ask(`data get entity @e[type=${kind},tag=other,limit=1] Health`))?.[1] ?? 0);
+        const before = [];
+        for (const kind of ['villager', 'wolf', 'iron_golem', 'zombie']) before.push([kind, await health_of(kind)]);
+        if (before.some(([, health]) => !health)) throw new Error(`not all are there: ${before}`);
         await summon('zombie', near(-3, 3), 9);
         const result = await fight('zombie', 1);
-        for (const [kind, health] of [['villager', 20], ['wolf', 40], ['iron_golem', 100], ['zombie', 20]]) {
-            const has = Number(/data: ([\d.]+)f/.exec(await ask(`data get entity @e[type=${kind},tag=other,limit=1] Health`))?.[1] ?? 0);
+        for (const [kind, health] of before) {
+            const has = await health_of(kind);
             if (has < health) throw new Error(`the ${kind} to spare has ${has} of ${health} health`);
         }
         return result;
@@ -184,7 +228,7 @@ const SCENES = {
         const names = Object.keys(hands), hand = names[round % names.length], kit = ['fists', 'bow', 'shield'][Math.floor(round / names.length) % 3];
         await reset({ kit });
         await summon(kit === 'shield' ? 'skeleton' : 'zombie', ...around());
-        const task = run('attack', { target: { entity_type: kit === 'shield' ? 'skeleton' : 'zombie' } });
+        const task = run(kit === 'bow' ? 'shoot' : 'attack', { target: { entity_type: kit === 'shield' ? 'skeleton' : 'zombie' } });
         await until('the fight', () => kit === 'fists' ? body.state.strikes > (trace[0]?.strikes ?? 0) : body.state.using > 4, 15);
         await sleep(Math.random() * 300);
         await driver('focus_event', { focused: true });
@@ -230,15 +274,42 @@ const SCENES = {
         if (body.state.in_lava || !/lava/.test(message)) throw new Error(`${end}: ${message}`);
         return `${end}, health ${Math.round(body.state.health)}: ${message}`;
     },
-    /** A zombie, a spider or a skeleton on the way: it fights back and then arrives. */
+    /** A zombie on the way. The driver is told, and answers after as long as a model takes: fight, hit once and go on, run past, or nothing at all. */
+    async told(round) {
+        await reset({});
+        const choice = ['attack', 'hitOnce', 'go on', 'no answer'][round % 4];
+        await summon('zombie', near(-1, 1), 13);
+        const heard = [];
+        let answer = null;
+        const listen = ({ n }) => {
+            heard.push(Math.round(Math.min(...body.memory.entities.filter(({ type }) => type === 'zombie').map(({ x, z }) => Math.hypot(x - body.state.x, z - body.state.z)))));
+            if (choice === 'no answer' || answer) return;
+            answer = sleep(3000).then(() => choice === 'go on' ? runner.accept(n) : run(choice, { target: { entity_type: 'zombie' } }));
+        };
+        runner.on('danger', listen);
+        let message;
+        try {
+            const first = await run('goTo', { target: { block_loc: [0, G, 24] }, closeness: 2 });
+            const done = await answer;
+            message = `${first.status}: ${first.message} ${done?.message ?? ''}`;
+            if (choice === 'hitOnce') message += (await run('goTo', { target: { block_loc: [0, G, 24] }, closeness: 2 })).message;
+        } finally {
+            runner.off('danger', listen);
+        }
+        if (!heard.length) throw new Error(`it was not told: ${message}`);
+        return `${choice}, told at ${heard} blocks, health ${Math.round(body.state.health)}: ${message.replaceAll('\n', ' ')}`;
+    },
+    /** A zombie, a spider or a skeleton on the way, with the order to fight back: it does and then arrives. */
     async attacked(round) {
         await reset({});
+        modes.setOn('self_defense', true);
         await summon(['zombie', 'spider', 'skeleton'][round % 3], near(-2, 2), 11);
         return walk(24);
     },
     /** Two zombies come while it digs: it goes on after the fight, and gets as many as it was asked for and no more. */
     async dig() {
         await reset({});
+        modes.setOn('self_defense', true);
         await server(`fill -3 ${G} 5 3 ${G} 5 oak_log`);
         const task = run('collectBlocks', { type: 'oak_log', num: 5 });
         await until('it to dig', async () => (await status()).down.includes('key.attack'), 10);
@@ -370,7 +441,7 @@ for (const kind of ['zombie', 'skeleton', 'spider', 'creeper']) for (const when 
     SCENES[`${kind}:${when}:${kit}`] = async () => {
         await reset({ when, kit });
         await summon(kind, ...around());
-        return fight(kind, 1, { may_flee: true });
+        return fight(kind, 1, { may_flee: true, .../bow$/.test(kit) && { task: 'shoot', when_near: 'fight' } });
     };
 
 const MAIN = Object.keys(SCENES).filter(name => !/:(shield|bow|crossbow|bucket)$/.test(name));

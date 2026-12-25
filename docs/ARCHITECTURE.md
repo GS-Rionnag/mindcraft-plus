@@ -211,9 +211,13 @@ OutsideAgents ─────┘                  src/body/skills/              
   (`afterClick`), and after a misclick puts down what is on the cursor and looks again. `inScreen` closes the screen
   whatever happens. `container.js` gets to a chest, table or furnace and opens it, `items.js` equips, discards and uses
   chests, `craft.js` crafts and smelts. Counts in reports come from the player's inventory, not from what was clicked.
-- `skills/fight.js` is `attack` and `attackPlayer`. `Fight` decides in every state whom to face, with what, and where to step: in when
+- **The model makes the tactical choices**: whether to fight, hit once, shoot, block, keep away or flee, and down to what health. Each is a task,
+  and each ends with the facts in one line (`situation` in `skills/danger.js`). Only what is too fast for a model is decided in code.
+- `human.js` has what a person's hands can do: reaction time, turning speed, clicks and key changes a second. The mod gets it with `take`.
+- `skills/fight.js` is `attack`, `hitOnce`, `shoot` and `attackPlayer`. `Fight` decides in every state whom to face and where to step: in when
   the weapon is ready, out while it is not, away from a creeper that is lit. The mod does what a tick late would miss: it follows the
-  creature with the view, clicks when that hits, and lets an arrow go. `getAway` runs from what attacks.
+  creature with the view, clicks when that hits, and lets an arrow go. `skills/evade.js` has `flee`, `keepAway` and `raiseShield`.
+  `blowAt` in `foes.js` gives the orders for one blow, and can be used beside a walk.
   `skills/foes.js` says who is a threat, who is spared and what the best weapon is; `skills/footwork.js` which keys lead somewhere while the
   eyes are on something else, over ground that was seen. A player is attacked only through `attackPlayer`, and the brain gets to that only
   with a name the owner wrote (`ClientAgent.ownerNamed`), since what other players write reaches the brain too.
@@ -226,6 +230,9 @@ OutsideAgents ─────┘                  src/body/skills/              
   the skill had them and it goes on, knowing nothing of it. A skill must therefore judge by the state it gets, not by the one before it.
   Only something that matters more interrupts a reflex. It never takes control: without it nobody is asked. A task that fights itself
   is marked `fights` in `TASKS`.
+- What to do about an enemy is the model's choice. `Reflexes.notice` tells of one that comes, once, and again when it has cost health since.
+  `TaskRunner` emits that as `danger` while the task goes on. `ClientAgent` asks the model beside the task (`_inDanger`); for an outside agent it
+  ends the call that waits. Another task, or `accept(n)`, is the answer. Until then the bot only gets out of reach (`_least`).
 - `recipes.js` knows how to craft and smelt, from `recipes-26.1.2.json`. That is made from the game's own files by
   `tests/make_recipes.js`, because minecraft-data has only one of the possible ingredients for many recipes and nothing on
   smelting. For another version of the game, make the file again.

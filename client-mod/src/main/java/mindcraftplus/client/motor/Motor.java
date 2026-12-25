@@ -54,7 +54,8 @@ public final class Motor {
     private static final Set<Key> CARRIED = EnumSet.complementOf(EnumSet.of(Key.ATTACK, Key.USE));
 
     private final Set<Key> wanted = EnumSet.noneOf(Key.class);
-    private final AimCurve curve = new AimCurve(new Random());
+    private Human human;
+    private AimCurve curve; // both from when the bot first takes control
     private final Leftovers<Key> leftovers = new Leftovers<>();
     private BlockPos on; // the only block the mouse buttons are for, or null
     private Aim aim;
@@ -68,6 +69,8 @@ public final class Motor {
     private Vec3 eyeWas;
     private List<Vec3> stares = List.of();
     private int unseen;
+    private int seen; // for how many ticks on end
+    private int sinceClick = 1000;
     private int strikes;
     private int shots;
 
@@ -97,7 +100,7 @@ public final class Motor {
         if (!(aim instanceof Aim.Creature before) || before.orders.id != orders.id) {
             creature = creatureWas = null;
             creatureMoves = creatureWalks = Vec3.ZERO;
-            unseen = 0;
+            unseen = seen = 0;
         }
         aim = new Aim.Creature(orders);
         aimed = false;
@@ -125,7 +128,9 @@ public final class Motor {
     }
 
     /** The bot begins to play. */
-    public void start() {
+    public void start(Human human) {
+        this.human = human;
+        curve = new AimCurve(new Random(), human);
         stop(); // also lets go of what the owner was holding
         leftovers.clear();
     }
@@ -143,7 +148,7 @@ public final class Motor {
 
     /** Lets go of everything, but remembers what was asked, for when the owner closes chat. */
     public void rest() {
-        curve.stop();
+        if (curve != null) curve.stop();
         lastFrame = 0;
         rested = true;
         matchKeys(Set.of());
@@ -179,6 +184,7 @@ public final class Motor {
         }
         boolean strike = false;
         boolean shoot = false;
+        sinceClick++;
         if (aim instanceof Aim.Creature at) {
             follow(at.orders);
             strike = !buttons_up && at.orders.strike && canStrike(at.orders);
@@ -194,8 +200,14 @@ public final class Motor {
         }
         matchKeys(now);
         Options options = Minecraft.getInstance().options;
-        if (strike && click(options.keyAttack)) strikes++;
-        if (shoot && click(options.keyUse)) shots++;
+        if (strike && click(options.keyAttack)) {
+            strikes++;
+            sinceClick = 0;
+        }
+        if (shoot && click(options.keyUse)) {
+            shots++;
+            sinceClick = 0;
+        }
     }
 
     /** Both in one tick, which the game takes for one click. */
@@ -216,6 +228,7 @@ public final class Motor {
         if (now == null) {
             creatureWas = null;
             creatureMoves = creatureWalks = Vec3.ZERO;
+            seen = 0;
             if (++unseen > LOST) aim = null;
             return;
         }
@@ -229,6 +242,7 @@ public final class Motor {
         creatureWas = creature = now;
         eyeWas = eye;
         unseen = 0;
+        seen++;
     }
 
     private static Vec3 view(LocalPlayer player) {
@@ -244,6 +258,8 @@ public final class Motor {
      */
     private boolean canStrike(Orders orders) {
         LocalPlayer player = Minecraft.getInstance().player;
+        // nobody clicks on what came into view just now, or faster than a finger goes
+        if (seen < human.reactionTicks() || sinceClick < human.clickTicks()) return false;
         // with a shield up, or a bow drawn, the game throws the click away
         if (unseen > 0 || creature == null || player.isUsingItem() || player.getAttackStrengthScale(0) < CHARGED) return false;
         Sight sight = Sight.now();
@@ -265,7 +281,7 @@ public final class Motor {
     /** Whether an arrow let go of now flies free and hits the creature where it will be then, with nothing to spare near its way. */
     private boolean canShoot(Orders orders) {
         LocalPlayer player = Minecraft.getInstance().player;
-        if (unseen > 0 || creature == null || !orders.loaded && (!player.isUsingItem() || player.getTicksUsingItem() < DRAWN)) return false;
+        if (seen < human.reactionTicks() || unseen > 0 || creature == null || !orders.loaded && (!player.isUsingItem() || player.getTicksUsingItem() < DRAWN)) return false;
         Sight sight = Sight.now();
         List<AABB> spared = orders.spare.stream().map(sight::creature).filter(Objects::nonNull).map(box -> box.inflate(ARROW_ROOM)).toList();
         Vec3 from = player.getEyePosition().subtract(0, 0.1, 0);

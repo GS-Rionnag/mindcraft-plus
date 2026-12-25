@@ -1,4 +1,7 @@
-import { Fight, LOW_HEALTH, getAway } from './skills/fight.js';
+import { REACTION_TICKS } from './human.js';
+import { approachOf, facts } from './skills/danger.js';
+import { LEAST, getAway } from './skills/evade.js';
+import { Fight, LOW_HEALTH } from './skills/fight.js';
 import { isShooter, isThreat } from './skills/foes.js';
 import { HOTBAR, selectSlot } from './skills/hands.js';
 import { distance, flatDistance, settle, yawTo } from './skills/look.js';
@@ -6,22 +9,32 @@ import { travelTo } from './skills/walk.js';
 
 // What the bot does without being asked, only while it has control anyway. TaskRunner asks react() in every state a task
 // waits for. What that gives is done at once, and then the task goes on where it was, or ends with the reason.
+//
+// What to do about an enemy is not for the code to say. The model is told of it early, by notice(), while the task goes on. Until it has
+// answered, one that gets to the player is only backed off from. Fighting back or running by itself is a mode the model or the owner sets.
+
+/** What is asked with a danger. answer: how to say that the task is to go on. */
+export const decide = (answer) => `Decide what to do about it. Another task ends the one that is going on. ${answer} to leave things as they are. Until then you only back off when one gets to you.`;
 
 const FRESH_MS = 700;
 const AT_ONES_THROAT = 3.5; // blocks at which an enemy is dealt with before it has hit
 const HURT_MS = 2500; // for so long after being hurt the one who did it matters wherever it stands
 const HISSING = 6.5; // blocks from a lit creeper
+const TELL_AT = 16; // blocks
+const TELL_GAP_MS = 4000;
+const TELL_AGAIN = 4; // health lost since it was told of them
+const FORGET_MS = 60_000;
 const ENOUGH_TO_FIGHT = LOW_HEALTH + 3;
 const LET_BE_MS = 20_000; // for one that cannot be got at
 const WATER = 12; // blocks to go to put out a fire. It burns out by itself in the time a longer way takes
 const BAD_FOOD = /rotten|spider_eye|poison|pufferfish|chorus|suspicious|potion|ominous|raw|^(chicken|beef|porkchop|mutton)$/;
 
 const MODES = {
-    self_preservation: 'Get out of lava and fire, get away from a creeper that is about to blow up, from a player who hits you and, at low health, from whatever attacks, and eat when hungry or hurt. Interrupts all tasks.',
-    self_defense: 'Fight back when an enemy attacks or comes close. Interrupts all tasks.',
-    cowardice: 'Run away from enemies that attack or come close, and do not fight back. Interrupts all tasks.',
+    self_preservation: 'Get out of lava and fire, get away from a creeper that is about to blow up, from a player who hits you, and out of reach of an enemy until you have said what to do about it, and eat when hungry or hurt. Interrupts all tasks.',
+    self_defense: 'Standing order: fight back when an enemy attacks or comes close. Interrupts all tasks.',
+    cowardice: 'Standing order: run away from enemies that attack or come close, and do not fight back. Interrupts all tasks.',
 };
-const ON = { self_preservation: true, self_defense: true, cowardice: false };
+const ON = { self_preservation: true, self_defense: false, cowardice: false };
 
 /** The modes there are when playing through the owner's client, with the interface of the ModeController in modes.js. */
 export class ClientModes {
@@ -53,6 +66,11 @@ export class Reflexes {
         this.rest = {}; // name: until when
         this.hurts = null;
         this.hurt = null; // {at, by, kind, player}
+        this.told = new Map(); // id of an enemy the driver was told of: {n, at, accepted}
+        this.notices = 0;
+        this.told_at = 0;
+        this.told_health = 20;
+        approachOf(body);
         this.food = null; // the slot of something to eat, or null
         body.on('state', state => { this._notice(state); });
     }
@@ -68,8 +86,9 @@ export class Reflexes {
         if (state.on_ground && !state.in_lava && !state.on_fire) this.safe = { x: state.x, y: state.y, z: state.z };
         if (this.body.has_control && Date.now() > (this.looked ?? 0)) { // into the pockets, now and then
             this.looked = Date.now() + 2000;
-            this.body.inventory().then(({ items }) => {
+            this.body.inventory().then(({ items, selected }) => {
                 this.items = items;
+                this.selected = selected;
                 this.food = items.filter(({ slot, food, name }) => food && slot < HOTBAR && !BAD_FOOD.test(name))[0] ?? null;
             }).catch(() => {});
         }
@@ -97,15 +116,53 @@ export class Reflexes {
             if (state.in_lava) add(6, 'lava', ctx => this._leaveLava(ctx));
             else if (state.on_fire) add(5, 'fire', ctx => this._putOut(ctx));
             if (recent?.is_player && fights !== 'players') add(4, 'player', ctx => this._leavePlayer(ctx, recent));
-            if (!fights && recent && !recent.is_player && state.health <= LOW_HEALTH && enemies.length) add(3, 'flee', ctx => this._flee(ctx));
             if (!fights && !this.modes.isOn('self_defense') && enemies.some(({ swelling, away }) => swelling > 0 && away < HISSING)) add(3, 'creeper', ctx => this._backOff(ctx));
         }
         if (!fights && danger.length) {
-            if (this.modes.isOn('cowardice') || this.modes.isOn('self_defense') && state.health < ENOUGH_TO_FIGHT) add(2, 'flee', ctx => this._flee(ctx));
-            else if (this.modes.isOn('self_defense')) add(2, 'defend', ctx => this._defend(ctx));
+            if (this.modes.isOn('cowardice')) add(2, 'flee', ctx => this._flee(ctx));
+            else if (this.modes.isOn('self_defense') && state.health >= ENOUGH_TO_FIGHT) add(2, 'defend', ctx => this._defend(ctx));
+            else if (preserve && danger.some(({ id }) => !this.told.get(id)?.accepted)) add(2, 'least', ctx => this._least(ctx));
         }
         if (preserve && this.food && !enemies.some(({ away }) => away < 10) && !state.in_water && (state.food <= 6 || state.health <= 10 && state.food < 18)) add(1, 'eat', ctx => this._eat(ctx));
         return all.sort((a, b) => b.level - a.level)[0] ?? null;
+    }
+
+    /**
+     * What the driver has to be told of now, to decide about: an enemy that comes, once, and again when it has cost health since.
+     * @param {{name, params}} [task] - what the driver is doing.
+     * @param {boolean} [fights] - it deals with enemies already.
+     * @returns {{n: number, text: string} | null} n is for accept.
+     */
+    notice(state, task = null, fights = false) {
+        if (state.dead || state.gamemode === 'creative' || state.gamemode === 'spectator' || !this.items) return null;
+        const now = Date.now();
+        for (const [id, { at }] of this.told) if (now - at > FORGET_MS && now - (this.body.memory.entity(id)?.seen_at ?? 0) > FORGET_MS) this.told.delete(id);
+        const recent = this.hurt && now - this.hurt.at < HURT_MS ? this.hurt : null;
+        const enemies = this._enemies(state, now, recent).filter(({ away }) => away < TELL_AT);
+        const tell = (accepted) => {
+            this.told_health = state.health;
+            for (const { id } of enemies) this.told.set(id, { n: this.notices, at: now, accepted });
+        };
+        if (fights) { // it is told of them when that ends
+            tell(true);
+            return null;
+        }
+        if (now - this.told_at < TELL_GAP_MS) return null;
+        const approach = approachOf(this.body);
+        const matters = (entity) => approach.comes(entity.id) || isShooter(entity) && entity.using >= REACTION_TICKS || recent?.by === entity.id || entity.away < AT_ONES_THROAT;
+        const worse = this.told_health - state.health >= TELL_AGAIN;
+        this.told_health = Math.max(this.told_health, state.health);
+        if (!enemies.some(entity => matters(entity) && (worse || !this.told.has(entity.id)))) return null;
+        this.notices++;
+        this.told_at = now;
+        tell(false);
+        const doing = task ? ` You are busy with ${task.name} ${JSON.stringify(task.params ?? {})}, which goes on.` : '';
+        return { n: this.notices, text: `DANGER. ${facts(this.body, state, this)}${doing}` };
+    }
+
+    /** The driver has answered notice n: what it does now is what it wants done about those enemies. */
+    accept(n) {
+        for (const about of this.told.values()) if (about.n <= n) about.accepted = true;
     }
 
     _enemies(state, now, recent) {
@@ -139,6 +196,17 @@ export class Reflexes {
         else this.rest.defend = Date.now() + (killed ? 0 : 3000); // it went off
         if (!killed && health >= start.health) return {};
         return { text: `On the way you were attacked${killed ? ` and ${killed}` : name ? ` by a ${name}, which is not there any more` : ''}. ${now}` };
+    }
+
+    /** Out of reach of what got to it, and no more, since nobody has said yet what to do about it. */
+    async _least(ctx) {
+        const by = this.hurt?.by;
+        const names = new Set(this._enemies(await ctx.nextState(), Date.now(), this.hurt).map(({ type }) => type));
+        const { away, cornered } = await getAway(ctx, (entity, at) => isThreat(entity, at, by), LEAST);
+        if (cornered) return this._defend(ctx); // there is nothing else left
+        const { health } = await ctx.nextState();
+        this.rest.least = Date.now() + 1000;
+        return { end: health <= LOW_HEALTH, text: `A ${[...names].join(' and a ') || 'creature'} got to you before you said what to do about it, so you ${away ? 'backed off' : 'tried to back off'}. Your health is ${Math.round(health)} of 20.` };
     }
 
     _letBe(id) {

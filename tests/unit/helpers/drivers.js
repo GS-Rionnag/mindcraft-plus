@@ -76,6 +76,7 @@ export function brainAgent({ body, runner, outside, kept, brains }) {
     agent.self_prompter = new SelfPrompter(agent);
     agent.self_prompter.cooldown = 0;
     agent._startPeriods();
+    runner.on('danger', (notice, driver) => { if (driver === BRAIN) agent._inDanger(notice).catch(error => { agent.failed = error; }); });
     agent.end = () => {
         ended = true;
         for (const { answer } of agent.asked) answer('');

@@ -17,6 +17,7 @@ public final class AimCurve {
     private static final double MAX_FRAME = 0.1;
 
     private final Random random;
+    private final Human human;
     private double yawSpeed;
     private double pitchSpeed;
     private double yawRest; // the part of a pixel not moved yet
@@ -24,14 +25,16 @@ public final class AimCurve {
     private boolean yawStill;
     private boolean pitchStill;
     private boolean upright;
-    private double yawStiffness = 11;
-    private double pitchStiffness = 11;
-    private double topSpeed = 320;
+    private double yawStiffness;
+    private double pitchStiffness;
+    private double topSpeed;
     private double lastTargetYaw = Double.NaN;
     private double lastTargetPitch = Double.NaN;
 
-    public AimCurve(Random random) {
+    public AimCurve(Random random, Human human) {
         this.random = random;
+        this.human = human;
+        vary();
     }
 
     public void stop() {
@@ -112,9 +115,9 @@ public final class AimCurve {
     }
 
     private void vary() {
-        yawStiffness = 9 + 4 * random.nextDouble();
+        yawStiffness = human.softest() + (human.sharpest() - human.softest()) * random.nextDouble();
         pitchStiffness = yawStiffness * (0.75 + 0.4 * random.nextDouble());
-        topSpeed = 240 + 160 * random.nextDouble();
+        topSpeed = human.slowestTop() + (human.fastestTop() - human.slowestTop()) * random.nextDouble();
     }
 
     public static double wrap(double degrees) {

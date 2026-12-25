@@ -19,7 +19,8 @@ class Ended extends Error {} // by a reflex, with the reason in the log
  * owner stops it, whatever state it is in.
  *
  * With reflexes it does what those say before a task goes on, see TaskContext, and between tasks as long as the driver has the
- * body. Never without control. What was done in between is told in the message of the task, or emitted as 'reflex'.
+ * body. Never without control. What was done in between is told in the message of the task, or emitted as 'reflex'. An enemy the driver
+ * has to decide about is emitted as 'danger' with {n, text} and the driver, who answers with accept(n) or another task.
  *
  * One driver has the body at a time, from its first task until release() or a stop. A driver is an object with a name,
  * which the owner sees, and yields: true if it must wait for others and not take over from them.
@@ -30,7 +31,7 @@ export class TaskRunner extends EventEmitter {
      * @param {Object<string, {run: function(TaskContext, Object): Promise, fights, in_bed}>} tasks - by name. fights: true when it sees to
      *   enemies itself, and 'players' when it was asked to fight one of those.
      *   in_bed: it need not get up first.
-     * @param {{react: function(Object, number, boolean)}} [reflexes] - see reflexes.js.
+     * @param {{react: function(Object, number, boolean), notice: function(Object, Object, boolean), accept: function(number)}} [reflexes] - see reflexes.js.
      */
     constructor(body, tasks, reflexes = null) {
         super();
@@ -103,9 +104,18 @@ export class TaskRunner extends EventEmitter {
         return { status, message: run.log.join('\n'), by: run.by };
     }
 
+    /** The driver knows of the danger with this number, and has decided. */
+    accept(n) {
+        this.reflexes?.accept(n);
+    }
+
     /** Between two tasks the driver thinks, and the bot stands there with nobody to see to it. */
     _watch(state) {
-        if (this.current || this.stopped || !this.driver || !this.body.has_control || state.waiting_for) return;
+        if (this.stopped || !this.driver || !this.body.has_control || state.waiting_for) return;
+        const task = this.current?.reflex ? null : this.current;
+        const notice = this.reflexes.notice(state, task, !!this.tasks[task?.name]?.fights);
+        if (notice) this.emit('danger', notice, this.driver);
+        if (this.current) return;
         const reaction = this.reflexes.react(state);
         if (!reaction) return;
         const { driver } = this;
