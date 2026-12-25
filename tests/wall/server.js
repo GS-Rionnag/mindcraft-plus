@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { createCanvas, loadImage } from 'canvas';
 import { WebSocketServer } from 'ws';
 import { Feedback } from './feedback.js';
+import { Films, sendFilm } from './films.js';
 import { History } from './history.js';
 import { Far, Here } from './machines.js';
 import { workspaces } from './orca.js';
@@ -26,7 +27,10 @@ const LEFT_OPEN_MS = 20000; // a page that is loaded again finds everything stil
 const TILE = { fps: 1, now_ms: 1000 };
 const BIG = { fps: 12, now_ms: 250 };
 const SLOW_LINK = 512 * 1024; // bytes on the way to a page, above which it gets no more pictures
-const FILES = { '/': ['index.html', 'text/html'], '/page.js': ['page.js', 'text/javascript'], '/page.css': ['page.css', 'text/css'] };
+const FILES = { '/': ['index.html', 'text/html'], '/page.js': ['page.js', 'text/javascript'], '/page.css': ['page.css', 'text/css'],
+    '/film': ['film.html', 'text/html'], '/film.js': ['film.js', 'text/javascript'], '/film.css': ['film.css', 'text/css'], '/make.js': ['make.js', 'text/javascript'] };
+const MOST_BODY = 100000;
+const MOST_NOTE = 24 * 1024 * 1024; // with the pictures that were drawn on
 const HEADERS = { 'content-security-policy': "default-src 'self'; img-src 'self' blob: data:; frame-ancestors 'none'", 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' };
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -43,11 +47,13 @@ async function small(body, width) {
 }
 
 export class Wall {
-    constructor({ machines = [new Here()], feedback = new Feedback(), history = new History(), who = workspaces } = {}) {
+    constructor({ machines = [new Here()], feedback = new Feedback(), history = new History(), who = workspaces, films = new Films() } = {}) {
         this.machines = machines;
         this.feedback = feedback;
         this.history = history;
         this.who = who;
+        this.films = films;
+        this.mail_at = 0;
         this.runs = new Map(); // key: {machine, run, now, view, looking}
         this.order = [];
         this.pages = new Map(); // socket: {tiles: {key: width}, big: key, told: what it was told of each run}
@@ -83,7 +89,14 @@ export class Wall {
             if (local) local.root_of = whose => this.places.find(({ path: at }) => whoseName(path.basename(at)) === whose)?.path ?? null;
         });
         for (const machine of this.machines) every(SCAN_MS, () => this._scan(machine));
-        every(MAIL_MS, async () => { if (this.feedback.waits && await this.feedback.look()) this._tellFeedback(); });
+        every(MAIL_MS, () => this._mail());
+    }
+
+    /** Looks for answers, not more often than makes sense. */
+    async _mail() {
+        if (Date.now() - this.mail_at < MAIL_MS - 1000 || !this.feedback.waits) return;
+        this.mail_at = Date.now();
+        if (await this.feedback.look()) this._tellFeedback();
     }
 
     _sleepSoon() {
@@ -127,13 +140,16 @@ export class Wall {
     }
 
     _view({ key, machine, run, now }) {
-        const { about, parts, each } = commandWords(run.command ?? [], run.root);
+        const { about, parts, each, vague } = commandWords(run.command ?? [], run.root);
         const known = { ...run, parts, each };
         const ended = run.state === 'ended' ? { ended: run.ended, ...outcome(known) } : {};
         const told = run.test?.passed || run.test?.failed ? run.test : run.log;
+        const { why, ...whose } = this._whose(run);
+        // when the command says nothing, what the agent works on says more
+        const instead = vague && !run.test?.about ? why ?? (run.game === false ? 'Something is worked out without a game' : null) : null;
         return {
-            key, machine: machine.label, far: machine.name !== 'here', state: run.state, place: run.place, alone: run.alone, about: run.test?.about ?? about, part: partWords(known),
-            doing: run.state === 'runs' ? momentWords(known, now) : null, ...this._whose(run),
+            key, machine: run.where && run.where !== 'here' ? run.where : machine.label, far: machine.name !== 'here', state: run.state, place: run.place, alone: run.alone, about: run.test?.about ?? instead ?? about, part: partWords(known),
+            doing: run.state === 'runs' ? momentWords(known, now) : null, ...whose, why: instead ? null : why,
             queued: run.queued, started: run.started, first: run.kind === 0, last: run.kind === 3, passed: told?.passed ?? 0, failed: told?.failed ?? 0,
             game: run.game ?? !withoutGame(run.command), sees: run.live || machine.windows ? 'live' : run.shot_at ? 'shot' : null, told: !!(run.test || run.log?.lines.length), ...ended,
         };
@@ -142,7 +158,9 @@ export class Wall {
     // ---- what a page is told ----
 
     _tellRuns() {
-        const order = [...this.runs.values()].filter(({ view }) => view);
+        // the queue here sends some runs to another computer. There it can be seen, so that one is shown
+        const there = new Set([...this.runs.values()].map(({ run }) => run?.sent_by).filter(id => id));
+        const order = [...this.runs.values()].filter(({ view, run }) => view && !there.has(run.id));
         const problems = this.machines.filter(({ problem }) => problem).map(({ label, problem }) => ({ label, problem }));
         const keys = order.map(({ key }) => key);
         for (const [socket, page] of this.pages) {
@@ -328,6 +346,43 @@ export class Wall {
         }
         return entry;
     }
+
+    // ---- films ----
+
+    /** Everything about a film: when each frame shows, its notes and what came back. */
+    film(id) {
+        const film = this.films.get(id);
+        if (!film) return null;
+        this._mail().catch(() => {});
+        const { file: _, ...known } = film;
+        const letters = this.feedback.entries.filter(entry => entry.film?.id === id).map(({ id: letter, state, problem, answers, at }) => ({ id: letter, state, problem, answers, at }));
+        return { ...known, notes: this.films.notes(id), letters };
+    }
+
+    /** What a page does with the notes of a film. */
+    async noteFilm(id, what, { note, pictures, letter }) {
+        const film = this.films.get(id);
+        if (!film) throw new Error('This film is not there any more.');
+        if (what === 'keep') return { note: this.films.keep(film, note, pictures) };
+        if (what === 'drop') return this.films.drop(id, note.id) ?? {};
+        if (what === 'put-back') return this.films.putBack(id) ?? {};
+        if (what !== 'send') throw new Error('Not known');
+        if (!letter) {
+            const notes = this.films.notes(id).filter(entry => !entry.letter);
+            if (!notes.length) throw new Error('There is no new note to send.');
+            const files = this.films.pictures(id, notes);
+            const told = notes.map(({ from, to, from_s, to_s, text, lines }, i) => ({ from, to, from_s, to_s, text, lines, pictures: files.map(({ name }) => name).filter(name => name.startsWith(`note-${i + 1}-`)) }));
+            const text = notes.length === 1 ? notes[0].text : `${notes.length} notes to a film: ${notes.map(entry => entry.text).filter(words => words).join(' / ')}`;
+            const entry = this.feedback.keep({ at: Date.now(), text, test: { about: `Film: ${film.name}`, part: null }, film: { id, name: film.name, file: film.file, frames: film.times.length, notes: told }, files });
+            this.films.sent(id, notes.map(kept => kept.id), entry.id);
+            letter = entry.id;
+        }
+        const sending = this.feedback.send(letter);
+        this._tellFeedback();
+        const sent = await sending;
+        this._tellFeedback();
+        return { state: sent?.state, problem: sent?.problem };
+    }
 }
 
 /** Serves the page. Only for browsers on this computer that opened it from here. */
@@ -342,25 +397,38 @@ export function serve(wall, port) {
     // another page in the browser can send requests here, and a name that points to this computer would be in Host
     const ours = (req, must_say) => hosts().includes(req.headers.host) && (req.headers.origin ? hosts().some(host => req.headers.origin === `http://${host}`) : !must_say);
 
+    async function said(req, most) {
+        const parts = [];
+        let length = 0;
+        for await (const part of req) {
+            length += part.length;
+            if (length > most) throw new Error('too long');
+            parts.push(part);
+        }
+        return JSON.parse(Buffer.concat(parts).toString());
+    }
+
     async function answer(req, res) {
         const { pathname } = new URL(req.url, 'http://127.0.0.1');
+        const json = (value) => res.writeHead(200, { ...HEADERS, 'content-type': 'application/json' }).end(JSON.stringify(value));
         if (!ours(req, req.method !== 'GET')) return res.writeHead(403).end();
         if (req.method === 'POST' && pathname === '/feedback') {
-            let body = '';
-            for await (const part of req) {
-                body += part;
-                if (body.length > 100000) throw new Error('too long');
-            }
-            const { id, state, problem } = await wall.say(JSON.parse(body));
-            return res.writeHead(200, { ...HEADERS, 'content-type': 'application/json' }).end(JSON.stringify({ id, state, problem }));
+            const { id, state, problem } = await wall.say(await said(req, MOST_BODY));
+            return json({ id, state, problem });
         }
+        const [, what, one, two, three] = pathname.split('/').map(decodeURIComponent);
+        if (req.method === 'POST' && what === 'films') return json(await wall.noteFilm(one, two, await said(req, MOST_NOTE)));
         if (req.method !== 'GET') return res.writeHead(405).end();
         const jpeg = (body) => body ? res.writeHead(200, { ...HEADERS, 'content-type': 'image/jpeg' }).end(body) : res.writeHead(404, HEADERS).end();
         if (FILES[pathname]) {
             const [name, type] = FILES[pathname];
             return res.writeHead(200, { ...HEADERS, 'content-type': `${type}; charset=utf-8` }).end(readFileSync(path.join(here, 'page', name)));
         }
-        const [, what, one, two, three] = pathname.split('/').map(decodeURIComponent);
+        if (what === 'films') {
+            if (!one) return json(wall.films.list());
+            const film = two === 'video' ? wall.films.get(one) : wall.film(one);
+            if (film) return two === 'video' ? sendFilm(req, res, film, HEADERS) : json(film);
+        }
         if (what === 'moment') return jpeg(wall.history.at(`${one}/${two}`, Number(three))?.body);
         if (what === 'kept' && wall.feedback.entries.some(({ id, picture }) => id === one && picture)) return jpeg(readFileSync(path.join(wall.feedback.dir, one, 'picture.jpg')));
         return res.writeHead(404, HEADERS).end();

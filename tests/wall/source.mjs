@@ -250,8 +250,8 @@ export class Source {
     _places() {
         const places = this._folder(this.places_dir).filter(({ pid }) => alive(pid)).sort((a, b) => a.since - b.since);
         let waits = 0;
-        return places.map(({ id, pid, since, started, who, what, slot, game }) => ({
-            id: `place-${id}`, pid, command: String(what ?? '').split(' '), root: null, whose: null, by: null, for: who ?? null, why: null, alone: false, kind: 2, game: !!game, slot,
+        return places.map(({ id, pid, since, started, who, what, slot, game, run }) => ({
+            id: `place-${id}`, pid, command: String(what ?? '').split(' '), root: null, whose: null, by: null, for: who ?? null, why: null, alone: false, kind: 2, game: !!game, slot, sent_by: run ?? null,
             queued: since, started: started ?? null, ended: null, code: null, state: started ? 'runs' : 'waits', place: started ? null : ++waits }));
     }
 
@@ -269,7 +269,7 @@ export class Source {
             const here = !record.ended && alive(record.pid);
             // one without a record is found by the slot it runs in, and began after its run
             const test = tests.findLast(entry => entry.run ? entry.run === record.id
-                : record.started && record.slot !== undefined && String(record.slot) === String(entry.slot) && entry.began >= record.started - 2000 && entry.began <= (record.ended ?? Infinity)) ?? null;
+                : record.started && (record.slot ?? null) !== null && String(record.slot) === String(entry.slot) && entry.began >= record.started - 2000 && entry.began <= (record.ended ?? Infinity)) ?? null;
             if (test) used.add(test);
             // killed with no time to write its end
             const ended = record.ended ?? (here ? null : test?.ended ?? modified(path.join(this.runs_dir, `${record.id}.log`)) ?? null);
@@ -284,7 +284,7 @@ export class Source {
         for (const test of tests) {
             if (used.has(test)) continue; // started without the queue
             const here = !test.ended && alive(test.pid);
-            runs.push(this._run({ id: `test-${test.began}-${test.pid}`, pid: test.pid, root: test.root, command: ['node', ...test.args], whose: null, by: test.by, for: test.for, why: test.why, alone: false,
+            runs.push(this._run({ id: `test-${test.began}-${test.pid}`, pid: test.pid, root: test.root, command: ['node', ...test.args], whose: null, by: test.by, for: test.for, why: test.why, sent_by: test.sent_by ?? null, alone: false,
                 queued: null, started: test.began, ended: here ? null : test.ended ?? test.began, code: test.code, slot: test.slot, state: here ? 'runs' : 'ended', place: null }, test));
         }
         const ended = runs.filter(({ state }) => state === 'ended').sort((a, b) => b.ended - a.ended).slice(0, ENDED_KEPT);

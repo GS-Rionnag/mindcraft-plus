@@ -1,12 +1,14 @@
 // Whether the page slows a test: the same walks in one game, in turns with nobody looking, with a tile and with the big
-// view of the page. The page has to run (npm run wall), and should be open nowhere else.
+// view of the page. It uses the page that runs, which should be open nowhere else, or starts one for itself.
 //
 // Usage: node tests/wall/measure.js [rounds, 6]
 
 import process from 'node:process';
 import { WebSocket } from 'ws';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { connected, startAgent } from '../client/lib/agent.js';
-import { killAll, seconds, sleep, until } from '../client/lib/checks.js';
+import { killAll, seconds, sleep, start, until } from '../client/lib/checks.js';
 import { driver, endGame, focus, newWorld, removeWorld, startGame, status } from '../client/lib/game.js';
 import { connectApp } from '../client/lib/outside.js';
 import { removeTemp } from '../client/lib/places.js';
@@ -23,7 +25,7 @@ const at = (values, part_of) => [...values].sort((a, b) => a - b)[Math.floor(par
 /** Looks at this very test as a page does. */
 function openPage() {
     const page = { key: null, pictures: 0 };
-    const { host } = new URL(`http://127.0.0.1:${process.env.TEST_WALL_PORT ?? 8600}`);
+    const host = `127.0.0.1:${PORT}`;
     page.socket = new WebSocket(`ws://${host}/live`, { origin: `http://${host}` });
     page.socket.on('message', (data, binary) => {
         if (binary) return page.pictures++;
@@ -32,6 +34,9 @@ function openPage() {
     page.look = way => page.socket.send(JSON.stringify({ look: way ? { tiles: { [page.key]: way.width }, big: way.big ? page.key : null } : { tiles: {}, big: null } }));
     return page;
 }
+
+const PORT = process.env.TEST_WALL_PORT ?? 8600;
+const answers = () => fetch(`http://127.0.0.1:${PORT}/`).then(({ ok }) => ok, () => false);
 
 const ABOUT = 'Whether looking at a test slows it: the same walks with the page closed and open';
 
@@ -44,8 +49,11 @@ async function main() {
     await connected();
     await focus();
     const app = await connectApp();
+    if (!await answers()) {
+        start('node', [path.join(path.dirname(fileURLToPath(import.meta.url)), 'server.js')], { env: { ...process.env, TEST_WALL_FAR: '' } });
+        await until('the page to start', answers, 20);
+    }
     const page = openPage();
-    page.socket.on('error', () => { throw new Error('The page does not run. Start it with: npm run wall'); });
     await until('the page to know this test', () => page.key, 20);
     const found = Object.fromEntries(Object.keys(WAYS).map(name => [name, { frames: [], answers: [], walks: [], arrived: 0, pictures: 0 }]));
     const names = Object.keys(WAYS);

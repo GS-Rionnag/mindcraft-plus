@@ -12,8 +12,10 @@ import { after, test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WebSocket } from 'ws';
 import { Feedback } from '../wall/feedback.js';
+import { Films } from '../wall/films.js';
 import { History } from '../wall/history.js';
 import { Here } from '../wall/machines.js';
+import { frames } from '../wall/mp4.js';
 import { Wall, serve } from '../wall/server.js';
 import { Log, Source } from '../wall/source.mjs';
 import { commandWords, keyWords, momentWords, outcome, partWords } from '../wall/words.js';
@@ -276,4 +278,160 @@ test('a test that fails to feedback keeps the moment', async () => {
     const again = new Feedback(path.join(dir, 'feedback'), feedback.mailbox); // the page was started anew
     await again.send(id, 'now with words');
     assert.deepEqual([again.entries[0].state, again.entries[0].text], ['sent', 'now with words']);
+});
+
+// ---- films ----
+
+const box = (type, ...parts) => {
+    const data = Buffer.concat(parts);
+    const head = Buffer.alloc(8);
+    head.writeUInt32BE(data.length + 8);
+    head.write(type, 4, 'latin1');
+    return Buffer.concat([head, data]);
+};
+const numbers = (...values) => {
+    const data = Buffer.alloc(values.length * 4);
+    values.forEach((value, i) => data.writeInt32BE(value, i * 4));
+    return data;
+};
+
+/** The file of a film with an index and no pictures: ten frames of 512 in a second of 10240, as x264 writes them, with frames out of order. */
+function madeFilm(more = '') {
+    const later = [1024, 2560, 1024, 0, 512, 2560, 1024, 0, 512, 1024];
+    return Buffer.concat([box('ftyp', Buffer.from('isom')), box('mdat', Buffer.from(`pictures${more}`)), box('moov', box('trak',
+        box('tkhd', Buffer.alloc(76), numbers(1600 << 16, 450 << 16)), box('edts', box('elst', numbers(0, 1, 500, 1024, 65536))),
+        box('mdia', box('mdhd', numbers(0, 0, 0, 10240, 5120, 0)), box('hdlr', numbers(0, 0), Buffer.from('vide')),
+            box('minf', box('stbl', box('stts', numbers(0, 1, 10, 512)), box('ctts', numbers(0, later.length, ...later.flatMap(value => [1, value]))))))))]);
+}
+
+test('the time of each frame is read from a film, in the order they show', () => {
+    const { dir } = folders();
+    writeFileSync(path.join(dir, 'a.mp4'), madeFilm());
+    const { width, height, times, end } = frames(path.join(dir, 'a.mp4'));
+    assert.deepEqual([width, height], [1600, 450]);
+    assert.deepEqual(times.map(time => Math.round(time * 1000)), [0, 50, 100, 150, 200, 250, 300, 350, 400, 450]);
+    assert.equal(Math.round(end * 1000), 500);
+    for (const cut of [madeFilm().subarray(0, 60), madeFilm().subarray(0, -30), Buffer.from('no film at all')]) {
+        writeFileSync(path.join(dir, 'b.mp4'), cut);
+        assert.equal(frames(path.join(dir, 'b.mp4')), null);
+    }
+});
+
+test('notes stay with a film that is copied, and a note that makes no sense is not kept', () => {
+    const { dir } = folders();
+    const from = path.join(dir, 'films');
+    mkdirSync(from);
+    writeFileSync(path.join(from, 'first_run.mp4'), madeFilm());
+    writeFileSync(path.join(from, 'half.mp4'), madeFilm().subarray(0, 80));
+    const films = new Films({ from: [from, path.join(dir, 'not there')], dir: path.join(dir, 'notes') });
+    const [{ id, name, frames: count }, ...others] = films.list();
+    assert.deepEqual([name, count, others.length], ['first run', 10, 0]);
+    const film = films.get(id);
+    films.keep(film, { from: 5, to: 7, text: 'late' });
+    const early = films.keep(film, { from: 1, to: 2, text: ' too stiff ', lines: [{ frame: 2, points: [[0, 0.5], [1, 1]] }] }, { 2: `data:image/jpeg;base64,${Buffer.from('jpg').toString('base64')}`, 3: 'data:image/jpeg;base64,AAAA' });
+    assert.deepEqual(films.notes(id).map(({ text, from_s }) => [text, from_s]), [['too stiff', 0.05], ['late', 0.25]]);
+    assert.deepEqual(readdirSync(path.join(dir, 'notes', id)).sort(), [`${early.id}-frame-2.jpg`, 'notes.json'].sort());
+    for (const bad of [{ from: 3, to: 2, text: 'x' }, { from: 0, to: 10, text: 'x' }, { from: 0, to: 1 }, { from: 0.5, to: 1, text: 'x' }, { from: 0, to: 1, text: 'x', lines: [{ frame: '../2', points: [] }] },
+        { from: 0, to: 1, text: 'x', lines: [{ frame: 1, points: [[2, 0]] }] }, { id: '../../x', from: 0, to: 1, text: 'x' }]) assert.throws(() => films.keep(film, bad), /cannot be kept/);
+    // sent, and changed after that
+    films.sent(id, [early.id], 'letter-1');
+    assert.equal(films.notes(id)[0].letter, 'letter-1');
+    films.keep(film, { ...early, text: 'still too stiff' });
+    assert.deepEqual([films.notes(id).length, films.notes(id)[0].letter], [2, null]);
+    films.drop(id, early.id);
+    films.putBack(id);
+    assert.deepEqual([films.notes(id)[0].text, films.pictures(id, films.notes(id)).length], ['still too stiff', 1]);
+    assert.throws(() => films.putBack(id), /any more/);
+    films.drop(id, early.id);
+    films.drop(id, films.notes(id)[0].id);
+    assert.deepEqual(readdirSync(path.join(dir, 'notes', id)), ['notes.json']);
+    writeFileSync(path.join(from, 'copy.mp4'), madeFilm());
+    films.keep(film, { from: 0, to: 1, text: 'one' });
+    assert.equal(new Films({ from: [path.join(from, 'copy.mp4')], dir: path.join(dir, 'notes') }).list()[0].notes, 1);
+});
+
+test('a page gets a film in pieces, and its notes go out in one letter whose answer comes back', async () => {
+    const { dir, runs, slots } = folders();
+    const file = path.join(dir, 'run.mp4');
+    writeFileSync(file, madeFilm());
+    const sent = [];
+    const mailbox = { handle: null, answers: [], send: (to, subject, body) => { sent.push({ to, subject, body: readFileSync(body, 'utf8') }); return Promise.resolve('msg_1'); }, mail: () => Promise.resolve(mailbox.answers) };
+    const wall = new Wall({ machines: [new Here({ runs, slots })], feedback: new Feedback(path.join(dir, 'feedback'), mailbox), who: () => Promise.resolve([]), films: new Films({ from: [file], dir: path.join(dir, 'notes') }) });
+    const server = await serve(wall, 0);
+    const at = `http://127.0.0.1:${server.address().port}`;
+    try {
+        const [{ id }] = await (await fetch(`${at}/films`)).json();
+        const whole = madeFilm();
+        const piece = async (range) => {
+            const got = await fetch(`${at}/films/${id}/video`, { headers: range ? { range } : {} });
+            return [got.status, got.headers.get('content-range'), Buffer.from(await got.arrayBuffer())];
+        };
+        assert.deepEqual(await piece(null), [200, null, whole]);
+        assert.deepEqual(await piece('bytes=4-9'), [206, `bytes 4-9/${whole.length}`, whole.subarray(4, 10)]);
+        assert.deepEqual(await piece('bytes=100-'), [206, `bytes 100-${whole.length - 1}/${whole.length}`, whole.subarray(100)]);
+        assert.deepEqual(await piece('bytes=-5'), [206, `bytes ${whole.length - 5}-${whole.length - 1}/${whole.length}`, whole.subarray(-5)]);
+        assert.equal((await piece(`bytes=${whole.length}-`))[0], 416);
+        assert.equal((await fetch(`${at}/films/none/video`)).status, 404);
+
+        const say = (what, body) => fetch(`${at}/films/${id}/${what}`, { method: 'POST', headers: { origin: at }, body: JSON.stringify(body) });
+        assert.equal((await fetch(`${at}/films/${id}/keep`, { method: 'POST', body: '{}' })).status, 403);
+        assert.equal((await say('keep', { note: { from: 4, to: 2, text: 'x' } })).status, 400);
+        assert.equal((await say('send', {})).status, 400);
+        await say('keep', { note: { from: 2, to: 6, text: 'A person keeps running here', lines: [{ frame: 3, points: [[0.1, 0.2]] }] }, pictures: { 3: `data:image/jpeg;base64,${Buffer.from('jpg').toString('base64')}` } });
+        await say('keep', { note: { from: 8, to: 8, text: 'It looks down for nothing' } });
+        assert.deepEqual(await (await say('send', {})).json(), { state: 'sent', problem: null });
+        assert.equal(sent.length, 1);
+        assert.match(sent[0].body, /1\. From frame 2 to 6, 0:00\.10 to 0:00\.30:\n"A person keeps running here"\nThe owner drew on the picture: note-1-frame-3\.jpg/);
+        assert.match(sent[0].body, /2\. Frame 8, at 0:00\.40:\n"It looks down for nothing"/);
+        assert.ok(sent[0].body.includes(file));
+        const [entry] = wall.feedback.entries;
+        assert.equal(readFileSync(path.join(dir, 'feedback', entry.id, 'note-1-frame-3.jpg'), 'utf8'), 'jpg');
+        assert.equal((await say('send', {})).status, 400); // all of them are sent
+
+        mailbox.answers.push({ id: 'msg_2', thread: 'msg_1', text: 'It runs on now', at: 'today' });
+        const back = await until('the answer', async () => {
+            wall.mail_at = 0;
+            const film = await (await fetch(`${at}/films/${id}`)).json();
+            return film.letters[0].answers.length && film;
+        });
+        assert.equal(back.letters[0].answers[0].text, 'It runs on now');
+        assert.equal(back.file, undefined);
+        assert.deepEqual(back.notes.map(({ letter }) => letter), [entry.id, entry.id]);
+    } finally {
+        server.close();
+        server.closeAllConnections();
+        wall.machines[0].close();
+    }
+});
+
+test('a command that says nothing gives way to what the agent works on', () => {
+    const wall = new Wall({ machines: [], feedback: new Feedback(path.join(folders().dir, 'none'), {}), who: () => Promise.resolve([]) });
+    const view = (run) => wall._view({ key: 'here/1', machine: { name: 'here', label: 'this PC' }, run: { id: '1', state: 'waits', parts: [], ...run }, now: null });
+    const { about, why, game } = view({ command: ['node', 'scratch/all.mjs'], why: 'The bot trades with a villager' });
+    assert.deepEqual([about, why, game], ['The bot trades with a villager', null, true]);
+    assert.equal(view({ command: ['node', 'lab/all.js'], game: false }).about, 'Something is worked out without a game');
+    assert.equal(view({ command: ['npm', 'test'], why: 'Whether all is well' }).why, 'Whether all is well');
+    assert.equal(view({ command: ['npm', 'test'] }).game, false);
+});
+
+test('a run that the queue sends to another computer is shown once, from there as soon as it is known there', () => {
+    const [here, far] = [{ name: 'here', label: 'this PC' }, { name: 'nzxt', label: 'nzxt' }];
+    const wall = new Wall({ machines: [here, far], feedback: new Feedback(path.join(folders().dir, 'none'), {}), who: () => Promise.resolve([]) });
+    const known = (machine, run) => {
+        const entry = { key: `${machine.name}/${run.id}`, machine, run: { state: 'runs', parts: [], command: ['node', 'tests/client/run.js', 'walk'], ...run }, now: null };
+        entry.view = wall._view(entry);
+        wall.runs.set(entry.key, entry);
+    };
+    const shown = () => {
+        const said = [];
+        wall.pages.set({ readyState: 1, send: text => said.push(JSON.parse(text)) }, { tiles: {}, big: null, told: new Map() });
+        wall._tellRuns();
+        wall.pages.clear();
+        return said[0].runs.map(({ key, machine }) => [key, machine]);
+    };
+    known(here, { id: 'a', where: 'nzxt', slot: null });
+    known(here, { id: 'b', where: 'here' });
+    assert.deepEqual(shown(), [['here/a', 'nzxt'], ['here/b', 'this PC']]);
+    known(far, { id: 'place-1', sent_by: 'a' });
+    assert.deepEqual(shown(), [['here/b', 'this PC'], ['nzxt/place-1', 'nzxt']]);
 });

@@ -1,0 +1,169 @@
+// Films of the bot, and what the owner writes to stretches of them. A note belongs to what is in the film, not to where the file
+// lies, so a film that is copied keeps its notes.
+
+import { Buffer } from 'node:buffer';
+import { createHash } from 'node:crypto';
+import { closeSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import path from 'node:path';
+import process from 'node:process';
+import { frames } from './mp4.js';
+
+const places = () => process.env.TEST_WALL_FILMS?.split(path.delimiter).filter(place => place)
+    ?? [path.join(process.env.MINDCRAFT_TESTS_DIR || path.join(tmpdir(), 'mindcraft-plus-tests'), 'films')];
+const notes_folder = process.env.TEST_WALL_NOTES || path.join(process.env.LOCALAPPDATA || path.join(homedir(), '.local/share'), 'mindcraft-plus-tests', 'film-notes');
+const DEEP = 2; // folders below a named one
+const MOST = { text: 4000, lines: 300, points: 5000, pictures: 40 };
+const PART = 64 * 1024;
+
+const wrong = (what) => new Error(`This note cannot be kept: ${what}`);
+
+/** What a film is known by: its length, its beginning and its end. */
+function nameOf(file, size) {
+    const hash = createHash('sha1').update(String(size));
+    const open = openSync(file, 'r');
+    try {
+        for (const at of [0, Math.max(0, size - PART)]) {
+            const part = Buffer.alloc(Math.min(PART, size));
+            readSync(open, part, 0, part.length, at);
+            hash.update(part);
+        }
+    } finally {
+        closeSync(open);
+    }
+    return hash.digest('hex').slice(0, 16);
+}
+
+export class Films {
+    constructor({ from = places(), dir = notes_folder } = {}) {
+        this.from = from;
+        this.dir = dir;
+        this.known = new Map(); // file: {size, at, film}
+        this.films = new Map(); // id: film
+        this.dropped = null; // {id, note}, the last one that was deleted, which can be put back
+    }
+
+    * _files(place, deep = DEEP) {
+        let entry;
+        try { entry = statSync(place); } catch { return; }
+        if (entry.isFile()) {
+            if (/\.(mp4|m4v)$/i.test(place)) yield { file: place, size: entry.size, at: entry.mtimeMs };
+        } else if (deep >= 0) {
+            for (const name of readdirSync(place)) if (name !== 'node_modules' && !name.startsWith('.')) yield* this._files(path.join(place, name), deep - 1);
+        }
+    }
+
+    /** All films, the newest first. One that is still being written is not there yet. */
+    list() {
+        const found = new Map();
+        for (const place of this.from) {
+            for (const { file, size, at } of this._files(place)) {
+                let known = this.known.get(file);
+                if (known?.size !== size || known.at !== at) {
+                    const about = size ? frames(file) : null;
+                    known = { size, at, film: about && { id: nameOf(file, size), file, size, at, name: path.basename(file).replace(/\.\w+$/, '').replaceAll(/[_-]+/g, ' '), ...about } };
+                    this.known.set(file, known);
+                }
+                // two copies are one film
+                if (known.film && !(found.get(known.film.id)?.at <= at)) found.set(known.film.id, known.film);
+            }
+        }
+        this.films = new Map([...found].sort(([, a], [, b]) => b.at - a.at));
+        return [...this.films.values()].map(({ id, name, at, end, times }) => ({ id, name, at, seconds: end, frames: times.length, notes: this.notes(id).length }));
+    }
+
+    get(id) {
+        if (!this.films.has(id)) this.list();
+        return this.films.get(id) ?? null;
+    }
+
+    notes(id) {
+        try { return JSON.parse(readFileSync(path.join(this.dir, id, 'notes.json'), 'utf8')); } catch { return []; }
+    }
+
+    _write(id, notes) {
+        const file = path.join(this.dir, id, 'notes.json');
+        mkdirSync(path.dirname(file), { recursive: true });
+        writeFileSync(`${file}.new`, JSON.stringify(notes, null, 1));
+        renameSync(`${file}.new`, file); // so that a crash leaves the old notes
+        return notes;
+    }
+
+    /**
+     * Keeps a note, or a changed one, which then counts as not sent.
+     * @param {Object} note - {id, from, to, text, lines: [{frame, points: [[x, y]]}]}, frames counted from 0, points from 0 to 1.
+     * @param {Object<string, string>} pictures - frames that were drawn on, as data URLs of JPEGs.
+     */
+    keep(film, { id = null, from, to, text = '', lines = [] }, pictures = {}) {
+        const last = film.times.length - 1;
+        const frame = (value) => Number.isInteger(value) && value >= 0 && value <= last;
+        if (!frame(from) || !frame(to) || to < from) throw wrong('its stretch is not in the film');
+        if (typeof text !== 'string' || text.length > MOST.text) throw wrong('its text is too long');
+        const good = ({ frame: at, points }) => frame(at) && Array.isArray(points) && points.length <= MOST.points
+            && points.every(point => Array.isArray(point) && point.length === 2 && point.every(value => value >= 0 && value <= 1));
+        if (!Array.isArray(lines) || lines.length > MOST.lines || !lines.every(good)) throw wrong('its drawing is not right');
+        if (!text.trim() && !lines.length) throw wrong('it says nothing');
+        const notes = this.notes(film.id);
+        const before = notes.find(note => note.id === id);
+        if (id && !before) throw wrong('it is gone');
+        const note = { id: before?.id ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, from, to, from_s: film.times[from], to_s: film.times[to],
+            text: text.trim(), lines: lines.map(({ frame: at, points }) => ({ frame: at, points })), at: Date.now(), letter: null };
+        for (const at of [...new Set(lines.map(line => line.frame))].slice(0, MOST.pictures)) {
+            const [, data] = String(pictures[at] ?? '').match(/^data:image\/jpeg;base64,([\w+/=]+)$/) ?? [];
+            if (!data) continue;
+            mkdirSync(path.join(this.dir, film.id), { recursive: true });
+            writeFileSync(this.picture(film.id, note.id, at), Buffer.from(data, 'base64'));
+        }
+        this._write(film.id, [...notes.filter(other => other !== before), note].sort((a, b) => a.from - b.from || a.to - b.to));
+        return note;
+    }
+
+    picture(id, note, frame) { return path.join(this.dir, id, `${note}-frame-${frame}.jpg`); }
+
+    drop(id, note_id) {
+        // its pictures go when the next one is deleted
+        for (const { frame } of this.dropped?.note.lines ?? []) rmSync(this.picture(this.dropped.id, this.dropped.note.id, frame), { force: true });
+        this.dropped = null;
+        const notes = this.notes(id);
+        const note = notes.find(entry => entry.id === note_id);
+        if (!note) return;
+        this._write(id, notes.filter(entry => entry !== note));
+        this.dropped = { id, note };
+    }
+
+    putBack(id) {
+        if (this.dropped?.id !== id) throw new Error('This note cannot be put back any more.');
+        const { note } = this.dropped;
+        this.dropped = null;
+        this._write(id, [...this.notes(id), note].sort((a, b) => a.from - b.from || a.to - b.to));
+    }
+
+    /** Notes go in one letter; which one is written to each. */
+    sent(id, note_ids, letter) {
+        this._write(id, this.notes(id).map(note => note_ids.includes(note.id) ? { ...note, letter } : note));
+    }
+
+    /** The pictures of notes that are there: [{name, file}]. */
+    pictures(id, notes) {
+        return notes.flatMap(note => [...new Set(note.lines.map(({ frame }) => frame))].map(frame => ({ name: `note-${notes.indexOf(note) + 1}-frame-${frame}.jpg`, file: this.picture(id, note.id, frame) })))
+            .filter(({ file }) => existsSync(file));
+    }
+}
+
+/** Answers a request for a film, or for the piece of it that a browser asks for when it goes to another time. */
+export function sendFilm(req, res, { file, size }, headers) {
+    const known = { ...headers, 'content-type': 'video/mp4', 'accept-ranges': 'bytes' };
+    const [, first, last] = req.headers.range?.match(/^bytes=(\d*)-(\d*)$/) ?? [];
+    let from = 0, to = size - 1;
+    const part = !!(first || last);
+    if (part) {
+        if (first) [from, to] = [Number(first), last ? Math.min(Number(last), size - 1) : size - 1];
+        else from = Math.max(0, size - Number(last));
+        if (from > to) return res.writeHead(416, { ...known, 'content-range': `bytes */${size}` }).end();
+    }
+    res.writeHead(part ? 206 : 200, { ...known, 'content-length': to - from + 1, ...part ? { 'content-range': `bytes ${from}-${to}/${size}` } : {} });
+    const stream = createReadStream(file, { start: from, end: to });
+    stream.on('error', () => res.destroy());
+    res.on('close', () => stream.destroy()); // the browser breaks off most of them
+    stream.pipe(res);
+}

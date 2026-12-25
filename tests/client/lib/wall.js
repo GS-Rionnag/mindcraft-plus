@@ -24,7 +24,7 @@ const KEPT_MESSAGES = 40;
 const FRESH_MS = 250; // a state of the game the test asked for itself is not asked for again
 
 const test = {
-    pid: process.pid, run: process.env.CLIENT_TEST_RUN ?? null, slot: process.env.CLIENT_TEST_SLOT ?? null, root, args: process.argv.slice(1),
+    pid: process.pid, run: process.env.CLIENT_TEST_RUN ?? null, sent_by: process.env.TEST_RUN_ID || null, slot: process.env.CLIENT_TEST_SLOT ?? null, root, args: process.argv.slice(1),
     by: process.env.TEST_RUN_BY || process.env.ORCA_AGENT_SESSION_ID || null, for: process.env.TEST_RUN_FOR || null, why: process.env.TEST_RUN_WHY || null,
     began: Date.now(), ended: null, code: null, port: null, token,
     about: null, part: null, section: null, doing: null, passed: 0, failed: 0, checks: [],

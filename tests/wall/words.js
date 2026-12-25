@@ -73,7 +73,7 @@ function topicWords(name, root) {
 }
 
 /** What a command tests: {about, parts, each}, parts being the names of what it goes through, if that can be
- * told, and each what puts such a name in words when there is one check for each. */
+ * told, and each what puts such a name in words when there is one check for each. vague is set when the command says nothing. */
 export function commandWords(command = [], root = null) {
     const words = command.join(' ').split(/\s+/).filter(word => word);
     const at = words.findIndex(word => /\.m?js$/.test(word) && !/node_modules/.test(word));
@@ -98,13 +98,15 @@ export function commandWords(command = [], root = null) {
     if (base === 'fights.js') return { about: names.length && names.length < 4 ? `The bot fights: ${list(names.map(fightWords))}` : SCRIPTS[base], parts: names, each: fightWords };
     if (base === 'screens.js') return { about: SCRIPTS[base], parts: names, each: spaced };
     if (SCRIPTS[base]) return { about: SCRIPTS[base], parts: names };
-    return { about: base ? `Runs "${spaced(base.replace(/\.m?js$/, ''))}"` : words.length ? 'Runs a command of its own' : 'What it runs is not known yet', parts: [] };
+    return { about: base ? `Runs "${spaced(base.replace(/\.m?js$/, ''))}"` : words.length ? 'Runs a command of its own' : 'What it runs is not known yet', parts: [], vague: true };
 }
 
 /** Whether a command starts no game, so that there is nothing to see. */
 export function withoutGame(command = []) {
-    const text = command.join(' ');
-    return /\bnpm (run )?test\b(?!:)|--test\b|\beslint\b/.test(text) && !/test:client|tests\/client/.test(text);
+    const text = command.join(' ').replaceAll('\\', '/');
+    if (/test:client|tests\/client|client-mod|gradlew/.test(text)) return false;
+    if (/\bnpm (run )?test\b(?!:)|--test\b|\beslint\b|tests\/(unit|sim)/.test(text)) return true;
+    return false;
 }
 
 const thing = (target) => typeof target === 'string' ? spaced(target) : !target ? 'something'

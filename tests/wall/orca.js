@@ -1,6 +1,7 @@
 // Orca's command line: who works in which workspace on what, and mail to the Home chat that looks after the project.
 
 import { execFile } from 'node:child_process';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -46,7 +47,11 @@ export async function workspaces() {
  * a small one made for it.
  */
 export class Mailbox {
-    constructor(remembered = null) {
+    /** @param {string} file - where it remembers its terminal, since answers go there long after the page was closed. */
+    constructor(file) {
+        this.file = file;
+        let remembered = null;
+        try { remembered = JSON.parse(readFileSync(file, 'utf8')).handle; } catch { /* none yet */ }
         this.handle = own_terminal ?? remembered;
     }
 
@@ -63,6 +68,8 @@ export class Mailbox {
     /** Sends a question, which the bot answers. Returns the id of the message. */
     async send(to, subject, body_file) {
         await this._open();
+        mkdirSync(path.dirname(this.file), { recursive: true });
+        writeFileSync(this.file, JSON.stringify({ handle: this.handle }));
         const { messageId } = await orca(['orchestration', 'send', '--from', this.handle, '--to', to, '--type', 'question', '--subject', subject, '--body-file', body_file]);
         return messageId;
     }

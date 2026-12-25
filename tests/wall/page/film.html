@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Films of the bot</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath fill='%23388e5a' d='M1 0l6 4-6 4z'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/page.css">
+<link rel="stylesheet" href="/film.css">
+<script type="module" src="/film.js"></script>
+</head>
+<body>
+<header>
+    <nav><a href="/film" aria-current="page">Films</a><a href="/">Live tests</a></nav>
+    <label id="which_label">Film <select id="which"></select></label>
+    <p id="trouble" role="status"></p>
+</header>
+<p id="nothing" hidden>There is no film yet. A film that is put in the films folder shows up here.</p>
+<main id="film" hidden>
+    <section id="watch">
+        <div id="stage"><video id="video" preload="auto" muted playsinline></video><canvas id="drawing"></canvas></div>
+        <div id="controls">
+            <button id="back" type="button" title="One frame back (Left)" aria-label="One frame back">&#8249; Frame</button>
+            <button id="play" type="button" title="Space">Play</button>
+            <button id="next" type="button" title="One frame on (Right)" aria-label="One frame on">Frame &#8250;</button>
+            <label>Speed <select id="speed" title="Up and Down">
+                <option value="0.1">a tenth</option><option value="0.25">a quarter</option><option value="0.5">half</option>
+                <option value="1" selected>normal</option><option value="2">2 times</option><option value="4">4 times</option>
+            </select></label>
+            <output id="clock"></output>
+            <span class="gap"></span>
+            <button id="draw" type="button" aria-pressed="false" title="D">Draw</button>
+            <button id="undo" type="button" title="Ctrl+Z">Take back</button>
+        </div>
+        <canvas id="whole" role="slider" tabindex="0" aria-label="The whole film" aria-valuemin="0"></canvas>
+        <canvas id="near" aria-label="The frames around this one. Drag to mark a stretch"></canvas>
+        <p id="hint">Drag over the frames to mark a stretch, or press <kbd>I</kbd> where it begins and <kbd>O</kbd> where it ends. The wheel shows more or fewer frames.</p>
+    </section>
+    <aside>
+        <form id="note">
+            <h2 id="note_title"></h2>
+            <p id="stretch"></p>
+            <div class="note_row" id="stretch_tools">
+                <button id="again" type="button" aria-pressed="false" title="R">Repeat it</button>
+                <button id="clear" type="button" >Unmark</button>
+            </div>
+            <label for="text">What is wrong here, and what would a person do?</label>
+            <textarea id="text" rows="4" maxlength="4000" title="N"></textarea>
+            <div class="note_row"><button id="keep" type="submit" title="Ctrl+Enter">Keep note</button><p id="state" role="status"></p></div>
+        </form>
+        <section>
+            <div class="notes_head"><h2>Notes</h2><button id="send" type="button"></button></div>
+            <ol id="notes"></ol>
+        </section>
+        <section id="letters_box"><h2>What came back</h2><ol id="letters"></ol></section>
+        <details>
+            <summary>Keys</summary>
+            <dl>
+                <dt><kbd>Space</kbd></dt><dd>play and stop</dd>
+                <dt><kbd>Left</kbd> <kbd>Right</kbd></dt><dd>one frame, with Shift one second</dd>
+                <dt><kbd>Up</kbd> <kbd>Down</kbd></dt><dd>faster and slower</dd>
+                <dt><kbd>I</kbd> <kbd>O</kbd></dt><dd>the stretch begins, ends here</dd>
+                <dt><kbd>R</kbd></dt><dd>repeat the stretch</dd>
+                <dt><kbd>D</kbd></dt><dd>draw on the picture</dd>
+                <dt><kbd>N</kbd></dt><dd>write the note</dd>
+                <dt><kbd>Ctrl</kbd> <kbd>Enter</kbd></dt><dd>keep the note</dd>
+                <dt><kbd>Ctrl</kbd> <kbd>Z</kbd></dt><dd>take back what was drawn last</dd>
+                <dt><kbd>Esc</kbd></dt><dd>leave the text, stop drawing, unmark</dd>
+            </dl>
+        </details>
+    </aside>
+</main>
+</body>
+</html>

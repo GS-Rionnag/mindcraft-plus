@@ -1,7 +1,8 @@
 // The page: a tile for each test that runs, and one of them big. The server says what is, and sends pictures only of what
 // this page says it shows.
 
-const $ = (id) => document.getElementById(id);
+import { $, make, put } from '/make.js';
+
 const runs = new Map(); // key: what the server says of it
 let keys = [];
 let notes = [];
@@ -12,19 +13,6 @@ const tiles = new Map(); // key: {box, ...its parts}
 const pictures = new Map(); // key: {url, at, old}, the newest
 const nows = new Map(); // key: {doing, keys, health, food, ...}
 const in_view = new Set();
-
-/** An element: make('p', 'name of class', 'text or', children). */
-function make(tag, name = '', ...inside) {
-    const element = document.createElement(tag);
-    if (name) element.className = name;
-    element.append(...inside.filter(part => part !== null && part !== undefined));
-    return element;
-}
-
-/** Writes only what is different, so that nothing flickers and marked text stays marked. */
-function put(element, text) {
-    if (element.textContent !== text) element.textContent = text;
-}
 
 const two = (n) => String(n).padStart(2, '0');
 function length(ms) {

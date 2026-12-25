@@ -24,6 +24,10 @@ h2 { font-size: 1rem; font-weight: 600; }
 h3 { font-size: .85rem; font-weight: 600; color: var(--quiet); }
 
 header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; padding: 8px 16px; min-height: 48px; }
+nav { display: flex; gap: 2px; }
+nav a { color: var(--quiet); text-decoration: none; padding: 4px 10px; border-radius: 6px; }
+nav a:hover { color: var(--ink); }
+nav a[aria-current] { background: var(--card); color: var(--ink); font-weight: 600; }
 #trouble { color: var(--warm); font-size: .85rem; flex: 1; min-width: 0; }
 #sieve { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--quiet); font-size: .9rem; }
 select { background: var(--card); color: var(--ink); border: 1px solid var(--edge); border-radius: 6px; padding: 3px 6px; max-width: 14em; }
