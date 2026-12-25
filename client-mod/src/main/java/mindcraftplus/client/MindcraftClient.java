@@ -17,6 +17,7 @@ import java.util.function.Predicate;
 import mindcraftplus.client.control.Guard;
 import mindcraftplus.client.input.InputOut;
 import mindcraftplus.client.link.Link;
+import mindcraftplus.client.motor.Human;
 import mindcraftplus.client.motor.Motor;
 import mindcraftplus.client.reader.Hands;
 import mindcraftplus.client.reader.Hurt;
@@ -104,7 +105,7 @@ public final class MindcraftClient implements ClientModInitializer {
         return botHasControl;
     }
 
-    private static String takeControl(Minecraft minecraft, String by) {
+    private static String takeControl(Minecraft minecraft, String by, Human human) {
         if (minecraft.player == null) return "The game is not in a world.";
         if (minecraft.player.isDeadOrDying()) return "The player is dead. The owner has to respawn first.";
         String name = plain(by).trim();
@@ -112,10 +113,21 @@ public final class MindcraftClient implements ClientModInitializer {
         if (!botHasControl) {
             botHasControl = true;
             settle = SETTLE_TICKS;
-            motor.start();
+            motor.start(human);
             sendControl("taken");
         }
         return null;
+    }
+
+    /** What the hands may do, as src/body/human.js has it. */
+    private static Human human(JsonObject given) {
+        return Human.of(given.get("reaction_ms").getAsDouble(), pair(given, "turn_speed"), pair(given, "turn_sharpness"),
+            given.get("clicks_per_second").getAsDouble());
+    }
+
+    private static double[] pair(JsonObject given, String name) {
+        JsonArray values = given.getAsJsonArray(name);
+        return new double[] {values.get(0).getAsDouble(), values.get(1).getAsDouble()};
     }
 
     /** @return whether a screen of the bot was open. It is closed now, unless that would have dropped something */
@@ -309,7 +321,7 @@ public final class MindcraftClient implements ClientModInitializer {
                 return new JsonObject();
             }
             case "take" -> {
-                String refused = takeControl(minecraft, request.get("driver").getAsString());
+                String refused = takeControl(minecraft, request.get("driver").getAsString(), human(request.getAsJsonObject("human")));
                 return refused == null ? new JsonObject() : error(refused);
             }
             case "release" -> {

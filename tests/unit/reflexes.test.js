@@ -10,6 +10,7 @@ const SWORD = [{ slot: 0, name: 'iron_sword', count: 1 }];
 const at = (type, x, z, more) => ({ type, x, z, ...more });
 const goal = (z) => ({ target: { block_loc: [0, 64, z] }, closeness: 1 });
 const me = { name: 'tester' };
+const DEFEND = { modes: { self_defense: true } };
 
 function seeded(seed = 7) {
     return () => (seed = seed * 16807 % 2147483647) / 2147483647;
@@ -33,12 +34,49 @@ async function among(mobs, fn, { modes = {}, items = SWORD, health } = {}) {
     }
 }
 
-test('attacked on the way it fights back, and then arrives', () => among([at('zombie', 0.5, 12)], async ({ body, runner }) => {
+test('with self_defense on it fights back on the way, and then arrives', () => among([at('zombie', 0.5, 12)], async ({ body, runner }) => {
     const { status, message } = await runner.run('goTo', goal(25), me);
     assert.equal(status, 'done', message);
     assert.match(message, /attacked and killed a zombie/);
     assert.ok(body.state.z > 23, `z ${body.state.z}`);
     assert.deepEqual(body.keys, []);
+}, DEFEND));
+
+const slow = [at('zombie', 0.5, 14)];
+test('the driver is told of an enemy early, once, while the task goes on', () => among(slow, async ({ body, runner }) => {
+    const told = [];
+    runner.on('danger', ({ n, text }, driver) => {
+        told.push({ text, away: Math.hypot(body.mobs[0].x - body.state.x, body.mobs[0].z - body.state.z), driver });
+        runner.accept(n);
+    });
+    const { status, message } = await runner.run('goTo', goal(25), me);
+    assert.equal(status, 'done', message);
+    assert.match(told[0].text, /^DANGER\. Enemies in view: zombie \(entity 100\) \d+ blocks away, coming\. You have 20 of 20 health, .*iron_sword\. You are busy with goTo .*which goes on\.$/);
+    assert.ok(told[0].away > 6, `${told[0].away} blocks`);
+    assert.equal(told[0].driver, me);
+    assert.ok(told.length <= 1 + Math.floor((20 - body.health) / 4), `${told.length} times`);
+    assert.equal(body.strikes, 0, 'nobody asked it to fight');
+    assert.doesNotMatch(message, /backed off/, 'it was told to go on');
+}));
+
+test('without an answer it only backs off, and says so', () => among([at('zombie', 0.5, 12)], async ({ body, runner }) => {
+    const { message } = await runner.run('goTo', goal(25), me);
+    assert.match(message, /A zombie got to you before you said what to do about it, so you backed off/);
+    assert.equal(body.strikes, 0);
+    assert.ok(!body.dead);
+}));
+
+test('a driver that answers with a fight is not told again of the same one', () => among(slow, async ({ body, runner }) => {
+    let told = 0, fight = null;
+    runner.on('danger', () => {
+        told++;
+        fight ??= runner.run('attack', { target: { entity_type: 'zombie' } }, me);
+    });
+    assert.equal((await runner.run('goTo', goal(25), me)).status, 'interrupted');
+    const { status, message } = await fight;
+    assert.equal(status, 'done', message);
+    assert.equal(told, 1);
+    assert.ok(body.strikes > 0);
 }));
 
 test('with cowardice it runs and does not hit', () => among([at('zombie', 0.5, 12)], async ({ body, runner }) => {
@@ -66,7 +104,7 @@ test('a player who hits it is named and never hit back', () => among([at('player
 test('at low health it gets away and the task ends with the reason', () => among([at('zombie', 0.5, 9)], async ({ body, runner }) => {
     const { status, message } = await runner.run('goTo', goal(25), me);
     assert.equal(status, 'failed');
-    assert.match(message, /ran away.*So you broke off goTo/s);
+    assert.match(message, /backed off.*So you broke off goTo/s);
     assert.ok(!body.dead);
 }, { health: 7 }));
 
@@ -76,7 +114,7 @@ test('the owner stops it in the middle of a reflex', () => among([at('zombie', 0
     assert.deepEqual([status, by], ['interrupted', 'owner']);
     assert.equal(body.has_control, false);
     assert.equal(body.strikes, 2);
-}, { items: [] }));
+}, { items: [], ...DEFEND }));
 
 test('while the owner plays nothing happens by itself', () => among([at('zombie', 0.5, 5)], async ({ body, runner }) => {
     const took = mock.method(body, 'takeControl');
@@ -96,7 +134,7 @@ test('between two tasks it defends itself too, and the next task waits for that'
     assert.equal(told.length, 1);
     assert.match(told[0][0], /killed a zombie/);
     assert.equal(told[0][1], me);
-}));
+}, DEFEND));
 
 test('what matters most comes first', () => among([], async ({ body, reflexes, modes }) => {
     await body.nextState();
@@ -117,8 +155,8 @@ test('what matters most comes first', () => among([], async ({ body, reflexes, m
 }));
 
 test('the modes as the commands and the web page use them', () => {
-    const modes = new ClientModes({ self_defense: false, hunting: true });
-    assert.equal(modes.isOn('self_defense'), false);
+    const modes = new ClientModes({ hunting: true });
+    assert.equal(modes.isOn('self_defense'), false, 'fighting back is for the model to say');
     assert.equal(modes.isOn('self_preservation'), true);
     assert.equal(modes.exists('hunting'), false);
     modes.setOn('cowardice', true);
