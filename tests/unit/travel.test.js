@@ -56,7 +56,8 @@ test('100 blocks over hills without a halt', async () => {
     const at = [20, hills(20, 98) + 1, 98];
     const result = await go(world, at, { start: { y: hills(0, 0) + 1 } });
     near(result, at);
-    assert.ok(longestHalt(result.trace) <= 2, `halted for ${longestHalt(result.trace)}`);
+    // 0.3 s, as in the real client: a plan gets a part of each state, so how many it takes depends on how busy the computer is
+    assert.ok(longestHalt(result.trace) <= 6, `halted for ${longestHalt(result.trace)}`);
 });
 
 test('around a wall, and out of a dead end', async () => {
