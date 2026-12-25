@@ -1,0 +1,45 @@
+// A Claude or Codex of our own: the SDK's client, which starts the MCP server as their apps do.
+
+import path from 'node:path';
+import process from 'node:process';
+import { Client } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { agent } from './agent.js';
+import { root } from './places.js';
+
+const open = new Set();
+
+/** Connects an app: {call, to, heard, tools, close}. call gives {text, error}, and heard has every text it was given. */
+export async function connectApp(title = 'Test App') {
+    const mcp = new Client({ name: 'test-app', title, version: '1' });
+    await mcp.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(root, 'src/body/mcp.js')],
+        env: { ...process.env, MINDCRAFT_CLIENT_FILE: agent.file }, stderr: 'inherit' }));
+    const heard = [];
+    const call = async (name, args = {}) => {
+        const { content, isError } = await mcp.callTool({ name, arguments: args });
+        heard.push(content[0].text);
+        return { text: content[0].text, error: !!isError };
+    };
+    const app = {
+        call,
+        to: (block_type) => call('goTo', { target: { block_type }, closeness: 2 }),
+        heard,
+        tools: async () => (await mcp.listTools()).tools.map(tool => tool.name),
+        close: async () => {
+            open.delete(app);
+            await mcp.close();
+        },
+    };
+    open.add(app);
+    // the owner may have stopped the bot in the topic before, which also holds for outside agents
+    await call('resume', { restart_task: false });
+    heard.length = 0;
+    return app;
+}
+
+/** Closes what a topic left open. */
+export async function closeApps() {
+    for (const app of open) await app.close();
+}
+
+export const first = (text) => text.split('\n')[0].slice(0, 150);
