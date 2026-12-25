@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import { PLAN, tryPlanner } from '../../lab/movement/corners.js';
 import { FLOOR, build } from '../../lab/movement/courses.js';
 import { learn, random } from '../../lab/movement/learn.js';
-import { LIMITS, PERSON } from '../../lab/movement/limits.js';
-import { GroundPlanner, SIGHT, planIt } from '../../lab/movement/natural.js';
+import { CALM, LIMITS, PERSON } from '../../lab/movement/limits.js';
+import { clearAhead } from '../../lab/movement/hop.js';
+import { look, rates } from '../../lab/movement/look.js';
+import { EASY, GroundPlanner, SIGHT, planIt } from '../../lab/movement/natural.js';
 import { Blocks, FULL, ICE, KEYS, Player, UNKNOWN } from '../../lab/movement/physics.js';
 import { Fingers, Unsteady, Wrist } from '../../lab/movement/tape.js';
 import { Terrain, tunnel } from '../../lab/movement/terrain.js';
@@ -163,4 +165,38 @@ test('the planner does not jump against a ceiling that nobody has seen', () => {
     assert.ok(bumps(known) >= 5);
     const blind = bumps(unknown);
     assert.ok(blind <= 1, `${blind} bumps`);
+});
+
+test('the look of a run counts shaking, bursts, presses and falls', () => {
+    const at = (yaw, keys, y = 5, on_ground = true) => ({ yaw, keys, x: 0, z: 0, y, on_ground, pitch: 10 });
+    const sum = look([at(359, 0), at(2, 1), at(0, 1 | 4), at(12, 1 | 4), at(12, 16, 9, false), at(12, 0)]);
+    assert.equal(sum.degrees, 3 + 2 + 12);
+    assert.equal(sum.reversals, 2);
+    assert.equal(sum.bursts, 1); // 12 degrees in a tick are 240 a second
+    assert.equal(sum.presses, 3);
+    assert.equal(sum.diagonal, 2);
+    assert.equal(sum.falls, 1);
+    assert.equal(sum.nods, 0);
+});
+
+test('the calm planner gets there too, and shakes far less', () => {
+    const { terrain, walks: [one] } = tunnel({ seed: 4 });
+    const [before, after] = [[SIGHT, LIMITS], [EASY, CALM]].map(([settings, view]) => planIt(terrain, one, { view, settings: { ...settings, tries: 100 } }));
+    assert.ok(after.arrived);
+    assert.ok(rates(after.look).reversals < rates(before.look).reversals / 3, `${rates(after.look).reversals} against ${rates(before.look).reversals}`);
+    assert.ok(rates(after.look).presses < rates(before.look).presses / 1.5);
+    // it looks before it goes
+    assert.ok(after.tape.keys.slice(0, LIMITS.reaction_ticks + EASY.first).every(keys => keys === 0));
+});
+
+test('the walker jumps at a sprint only where it has seen that nothing is in the way', () => {
+    const memory = (change) => ({ get(x, y, z) {
+        const other = change(x, y, z);
+        return other !== undefined ? other : { x, y, z, name: y < 64 ? 'stone' : 'air', ...y < 64 && { bottom: 0, top: 1 } };
+    } });
+    const from = { x: 0.5, y: 64, z: 0.5, yaw: 0 }, wall = { name: 'stone', bottom: 0, top: 1 };
+    assert.ok(clearAhead(memory(() => undefined), from));
+    assert.ok(!clearAhead(memory((x, y, z) => z === 3 && y === 64 ? wall : undefined), from));
+    assert.ok(!clearAhead(memory((x, y, z) => z === 2 && y === 66 ? wall : undefined), from)); // a roof
+    assert.ok(!clearAhead(memory((x, y, z) => z === 4 && y === 63 ? null : undefined), from)); // not seen
 });
