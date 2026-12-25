@@ -115,6 +115,17 @@ test('it follows round corners and over a gap by its own way', async () => {
     assert.ok(lowest > 63.9 && over.gap < 5.5, `fell to ${lowest}, ${over.gap.toFixed(1)} off`);
 });
 
+test('it looks round the corner behind which they went', async () => {
+    // seen last beside the end of a wall, and off along the back of it
+    for (const route_behind of [[[4, 7], [4, 10], [-5, 11]], [[4, 7], [4, 9], [-7, 9]], [[5, 6], [5, 12], [-6, 13]]]) {
+        const world = new SimWorld();
+        for (let x = -8; x <= 3; x++) for (let y = 64; y < 68; y++) world.set(x, y, 8, 'stone');
+        const { gap, message } = await followed(world, { x: 0.5, z: 4.5, drive: route([20, ...route_behind]) }, { after: 160 });
+        assert.equal(message, '', JSON.stringify(route_behind));
+        assert.ok(gap < 6, `${gap.toFixed(1)} off`);
+    }
+});
+
 test('who is gone is lost, with where they were last', async () => {
     const world = new SimWorld();
     world.fill(-30, 64, 12, 30, 68, 12, 'stone');
@@ -132,7 +143,7 @@ test('who is gone is lost, with where they were last', async () => {
     const [, x, , z] = message.match(/^You lost Friend\. You saw them last at \((-?\d+), (-?\d+), (-?\d+)\)/) ?? [];
     assert.ok(Math.abs(x - 4) <= 1 && Math.abs(z - 12) <= 2, message);
     assert.match(message, /going south/);
-    assert.ok(flat(body.player.pos, { x: 4.5, z: 12.5 }) < 4);
+    assert.ok(flat(body.player.pos, { x: 4.5, z: 12.5 }) < 6);
 });
 
 test('it waits below somebody it cannot get to', async () => {

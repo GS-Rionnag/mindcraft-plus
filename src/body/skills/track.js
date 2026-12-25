@@ -7,10 +7,23 @@ const MOVING = 0.04; // blocks per state. Sneaking is 0.065
 const TRAIL_STEP = 0.5;
 const MAX_TRAIL = 200;
 const IN_AIR = 20; // states. A jump is over sooner
+const UP_DOWN = 12; // blocks to look for ground above and below
 const DEEP = 24; // blocks to look for the ground under somebody who is in the air
 
 /** How many states without a sighting mean that they are out of view. */
 export const OUT_OF_VIEW = 9;
+
+/** The height of the ground that was seen in a column where a body can stand, nearest to y, or null. */
+export function groundAt({ get }, x, y, z) {
+    [x, y, z] = [x, y + 0.01, z].map(Math.floor);
+    const open = (block) => block && block.top === undefined && !block.liquid;
+    for (let i = 0; i <= UP_DOWN * 2; i++) {
+        const feet = y + (i % 2 ? (i + 1) / 2 : -i / 2);
+        const ground = get(x, feet - 1, z), own = get(x, feet, z);
+        if (ground?.top === 1 && open(own) && open(get(x, feet + 1, z))) return feet;
+    }
+    return null;
+}
 
 export class Track {
     /** @param {Object} found - what find() in look.js gave for an entity. */

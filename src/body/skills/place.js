@@ -1,6 +1,7 @@
 import { flatDistance, yawTo } from './look.js';
 import { lineOver } from './ground.js';
 import { travelUntil } from './follow.js';
+import { groundAt } from './track.js';
 
 // Staying at a place, and getting away from one.
 
@@ -10,7 +11,6 @@ const APART = 40; // degrees between two that are tried
 const TURNING = 2; // blocks that turning right round is worth
 const PAST = 1.5; // blocks further than asked for, to come to a stand beyond it
 const SEARCH = 30; // blocks walked without getting nearer, on top of twice the distance
-const UP_DOWN = 12; // blocks to look for ground above and below
 
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
 const at = ({ x, y, z }) => `(${[x, y, z].map(n => n.toFixed(1)).join(', ')})`;
@@ -30,18 +30,6 @@ export async function stay(ctx, { seconds = -1 }) {
     await ctx.body.hold([]);
     const moved = flatDistance(state, start);
     ctx.log(`You stayed for ${seconds} seconds and are at ${at(state)}.${moved > 1 ? ` Something moved you ${moved.toFixed(0)} blocks meanwhile.` : ''}`);
-}
-
-/** The height of the ground that was seen in a column where a body can stand, nearest to y, or null. */
-export function groundAt({ get }, x, y, z) {
-    [x, y, z] = [x, y + 0.01, z].map(Math.floor);
-    const open = (block) => block && block.top === undefined && !block.liquid;
-    for (let i = 0; i <= UP_DOWN * 2; i++) {
-        const feet = y + (i % 2 ? (i + 1) / 2 : -i / 2);
-        const ground = get(x, feet - 1, z), own = get(x, feet, z);
-        if (ground?.top === 1 && open(own) && open(get(x, feet + 1, z))) return feet;
-    }
-    return null;
 }
 
 /** Task: go some way off. Params: distance. */

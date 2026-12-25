@@ -2,7 +2,7 @@ import { distance, find, flatDistance, settle, yawTo } from './look.js';
 import { Companion } from './follow.js';
 import { PICKED_UP_AFTER, entries, listed, throwOut } from './items.js';
 import { itemCounts } from './hands.js';
-import { groundAt } from './place.js';
+import { groundAt } from './track.js';
 import { OUT_OF_REACH, planToss } from './toss.js';
 
 // Giving things to another player: throwing them so that they land at their feet.
