@@ -17,7 +17,7 @@ In PowerShell, in this folder:
 ```
 
 This needs any Java 17 or newer. The first time it downloads Gradle, Minecraft and a Java 25 for itself into
-`%USERPROFILE%\.gradle`; nothing is installed on the system. The mod is `build\libs\mindcraft-client-0.3.0.jar`.
+`%USERPROFILE%\.gradle`; nothing is installed on the system. The mod is `build\libs\mindcraft-client-0.4.0.jar`.
 
 ## 2. Install it in Prism
 
@@ -25,7 +25,7 @@ This needs any Java 17 or newer. The first time it downloads Gradle, Minecraft a
 2. Edit the instance, Mods, Download mods: **Fabric API**.
 3. Same page, Add file: the jar from step 1.
 
-After a change to the mod, build again and replace the jar. If you have version 0.2.0 or older, replace it: mindcraft no longer talks
+After a change to the mod, build again and replace the jar. If you have version 0.3.0 or older, replace it: mindcraft no longer talks
 to it, and says so in its window.
 
 ## 3. Start mindcraft
@@ -90,6 +90,7 @@ Any other app that can start a local (stdio) MCP server works the same way: comm
 | `/bot walk to that tree` | Talk to the bot. Only you see this and the answers; the server gets neither |
 | `/bot stop` | Stop it |
 | `/bot resume` | Let it carry on with what it was doing |
+| `/bot see-all`, `/bot sight` | Let it know what is behind walls too, or only what you could see: see [See-all](#see-all) |
 | any key, click, scroll or mouse movement | You have control again, at once |
 | T or / | Chat: the bot waits, and goes on when you close it |
 | Alt, Alt+Tab, Windows key | Switch to another app. The bot plays on, also when the game is minimized |
@@ -99,7 +100,28 @@ Any other app that can start a local (stdio) MCP server works the same way: comm
 - The page on http://localhost:8080 works too, also while you are in another app.
 - "Stop the bot" under Options, Controls, Mindcraft is an extra stop key, not bound at first. It also stops the bot
   while it is thinking.
-- The label says who has control. "sight" means the bot knows only what is in view.
+- The label says who has control. "sight" means the bot knows only what is in view, and "SEE-ALL" that it
+  knows everything around, through walls.
+
+## See-all
+
+The bot starts in sight each time you start the game: it knows only what you could see. Type `/bot see-all` and it knows
+every block and creature your game has loaded, also behind walls and underground. `/bot sight` ends that. **Many servers
+forbid this and may ban you for it.** The server cannot see the switch itself, but it can see a player walk straight to
+hidden ore.
+
+- Only you can switch it on, by typing the command in the game. The bot, your own agent, other players, signs and links in
+  chat cannot. The web page shows the mode and can switch back to sight; for see-all it only tells you what to type.
+- The label shows "SEE-ALL" in orange as long as it is on. F1 hides the label with the rest of the screen.
+- See-all has a conversation, goal and memory of its own, which begin empty. When you go back to sight they are deleted, and
+  the bot goes on where it was before, with one note of which tasks it did meanwhile and no places.
+- Your own agent, such as Claude, is told of each switch. What it was told in see-all cannot be taken out of its
+  conversation, so afterwards it is refused the places and creatures it knows only from there. Start a new conversation in its app
+  to be sure that it has forgotten them.
+- A task that is running when you switch ends.
+- The bot still walks, digs and looks with your keyboard and mouse, knows nothing of what is in a chest, and does not dig its way to
+  ore that is closed in on all sides.
+- What you type yourself stays in the game's own list of commands (`command_history.txt`), as everything you type does.
 
 ## Digging, eating and placing
 
