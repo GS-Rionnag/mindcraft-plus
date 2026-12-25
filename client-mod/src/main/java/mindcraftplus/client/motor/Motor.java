@@ -407,7 +407,9 @@ public final class Motor {
         Vec3 middle = creature.getCenter().add(creatureMoves.scale(curve.lag() * 20));
         double flat = Math.hypot(middle.x - eye.x, middle.z - eye.z);
         double yaw = flat < 1e-3 ? player.getYRot() : Math.toDegrees(Math.atan2(eye.x - middle.x, middle.z - eye.z));
-        double near = Math.max(flat - creature.getXsize() / 2, 0.3);
+        // up and down by where it is now: one that is knocked back and charges again would have the head nod
+        Vec3 now = creature.getCenter();
+        double near = Math.max(Math.hypot(now.x - eye.x, now.z - eye.z), 0.3);
         double low = Math.toDegrees(-Math.atan2(creature.minY + creature.getYsize() * BODY[0] - eye.y, near));
         double high = Math.toDegrees(-Math.atan2(creature.minY + creature.getYsize() * BODY[1] - eye.y, near));
         double pitch = Math.clamp(player.getXRot(), Math.min(high, low), Math.max(high, low));
