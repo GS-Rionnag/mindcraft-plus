@@ -62,6 +62,7 @@ processResources {
 
 test {
     useJUnitPlatform()
+    workingDir = file('build') // the game's classes write a log where they run
 }
 
 // The mod may act on the game only through keyboard and mouse input. See buildSrc/src/main/java/InputOnly.java.

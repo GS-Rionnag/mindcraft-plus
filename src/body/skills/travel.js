@@ -1,6 +1,7 @@
 import { Planning } from '../path/plan.js';
 import { distance, flatDistance, yawTo } from './look.js';
 import { lineOver, swimOver } from './ground.js';
+import { Aside } from './aside.js';
 import { Steer, laneAhead, onLine } from './steer.js';
 import { person } from '../practice/limits.js';
 
@@ -70,6 +71,7 @@ class Traveller {
         this.sure = 0;
         this.phase = null; // how far a move that needs care has got
         this.replan = true;
+        this.aside = null; // for passing creatures at a distance
         this.own = new Map(); // what must be where the body is, seen or not. It counts more than an old look
         this.world = {
             get: (x, y, z) => {
@@ -572,7 +574,9 @@ class Traveller {
             this.replan = true;
             return;
         }
-        const yaw = left > 0.3 || !this.aimed ? yawTo(state, to) : this.aimed.yaw;
+        const past = this._past(to, line);
+        if (past) this.leg = { x: state.x, y: state.y, z: state.z }; // it is off the line on purpose
+        const yaw = left > 0.3 || !this.aimed ? yawTo(state, past ?? to) : this.aimed.yaw;
         const off = Math.abs(wrap(yaw - state.yaw));
         // a small drop on the way is just walked off. Below a higher one it has to come down on the right block
         const falling = move.type === 'drop' && !line && (this.leg.y - move.to[1] > 1.3 || !following || !ON_FOOT.has(following.type));
@@ -582,7 +586,7 @@ class Traveller {
         if (!this.airborne || left > 1.5 || falling) this.aim(yaw, this._pitch(yaw, line), left < 1.5 ? 8 : 2.5); // close to it, a small step turns the way to it a lot
 
         if (this._eyesAway(off) && !falling && !this.airborne_to && !state.in_water) {
-            const keys = this.steer.keys(state, this.leg, to);
+            const keys = this.steer.keys(state, this.leg, past ?? to);
             if (keys.includes('forward') && state.food > 6 && (line?.length ?? left) > 1) keys.push('sprint');
             this.held_running = [...keys];
             return this.hold(keys);
@@ -603,9 +607,16 @@ class Traveller {
         const keys = off > 45 ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : ['forward'];
         if (sprint) keys.push('sprint');
         this.held_running = [...keys];
-        if (this.eyes && line && sprint && !care && !this.thinking) Object.assign(this.eyes, laneAhead(this.world, state, moves, this.index, this.speed));
+        if (this.eyes && line && sprint && !care && !this.thinking) Object.assign(this.eyes, laneAhead(this.world, state, moves, this.index, this.speed, past));
         if (jump || state.in_water) keys.push('jump');
         this.hold(keys);
+    }
+
+    /** Where to head for so as to pass creatures at a distance, if another job asked for that and the ground lets it. */
+    _past(to, line) {
+        if (!this.eyes?.past?.length || !line || line.rises.length || !this.state.on_ground) return null;
+        this.aside ??= new Aside(this.world, this.memory);
+        return this.aside.point(this.state, to, this.speed, this.eyes.past);
     }
 
     /** Whether to steer without the view: while the eyes are lent, and until they are nearly back on the way. */

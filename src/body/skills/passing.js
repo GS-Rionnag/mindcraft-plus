@@ -1,32 +1,21 @@
+import { person } from '../practice/limits.js';
 import { distance, flatDistance, inMemory, yawTo } from './look.js';
 
 // What is done on the way past something, beside a walk that goes on.
 
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
-const LOOK_MS = 1000; // the longest a look takes
-const STATES = LOOK_MS / 50;
-const REST = 6; // states on the thing, and it was looked at
-const ON_IT = 5; // degrees
 const FAR = 18; // blocks
 const FRESH_MS = 500; // creatures in view are reported five times a second
-const TAKES = 14; // states until the view has been on it
-// the angle from the way at which it is then. A smaller one needs no turn of the head, and a wider one costs speed and has
-// the way out of the picture
-const ASIDE = [30, 48];
-const CLOSE = 1.5; // blocks from the line. What passes closer goes by faster than the view can turn
-const BESIDE = 75; // degrees from the way. Nobody looks after a thing for longer
-const LAG = 3.6; // states the view is behind something that goes past, by AimCurve.java. It aims that much ahead
+const TURN_STATES = 7; // which a small turn of the head takes
+const GLANCE_STATES = 20; // the longest a glance takes
+const BEGINS = [16, 36]; // degrees from the way at which it comes to mind to look. Anywhere between, another each time
+const BESIDE = 70; // degrees from the way. Nobody looks after a thing for longer
+const ARRIVED = 3; // degrees
+const NO_TURN = 4; // degrees. Less is no movement of the head but a twitch
 const STARES = 20; // degrees kept from an enderman's face, which makes it attack
 
-/** How far the view is off a point, as {yaw, pitch}. */
-function offBy(state, point) {
-    const pitch = Math.atan2(state.eye - point.y, flatDistance(point, state)) * 180 / Math.PI;
-    return { yaw: wrap(yawTo(state, point) - state.yaw), pitch: pitch - state.pitch };
-}
-
-/** Whether a turn from the way to a point would lead over the face of an enderman. */
-function meetsStare(memory, state, way, point) {
-    const turn = wrap(yawTo(state, point) - way);
+/** Whether a turn from the way by this many degrees would lead over the face of an enderman. */
+function meetsStare(memory, state, way, turn) {
     return memory.entities.some(({ type, seen_at, ...at }) => {
         if (type !== 'enderman' || Date.now() - seen_at > 5000 || distance(at, state) > 64) return false;
         const its = wrap(yawTo(state, at) - way);
@@ -34,56 +23,61 @@ function meetsStare(memory, state, way, point) {
     });
 }
 
+/**
+ * How far the head turns for a glance. To see what something is it only has to be on the screen, so the crosshair does not
+ * go to it: what is far to the side is brought comfortably onto the screen, and what is on it already gets a small turn or none.
+ * @param {number} aside - degrees from the way to the thing.
+ * @param {Object} hands - the person of human_limits.json.
+ * @param {function(): number} random - from 0 to 1.
+ * @returns {number} degrees from the way.
+ */
+export function glanceTurn(aside, hands, random) {
+    const screen = hands.glance_on_screen + (random() * 2 - 1) * hands.glance_on_screen_varies;
+    const small = random() * 100 < hands.glance_none_percent ? 0 : (0.5 + 0.5 * random()) * hands.glance_small_turn_percent / 100;
+    const turn = Math.max(Math.abs(aside) - screen, Math.abs(aside) * small);
+    return turn < NO_TURN ? 0 : Math.sign(aside) * turn;
+}
+
 /** Why now is no time to look at a thing, or null when it is. */
-function notNow(ctx, state, thing, moved) {
+function notNow(ctx, state, thing, { way, aside, begins, turn, states }) {
     const { eyes, body } = ctx;
     if (thing.entity && Date.now() - thing.entity.seen_at > FRESH_MS) return { why: 'it was out of view' };
     if (distance(thing.point, state) > FAR) return { why: 'it was too far away' };
     if (thing.entity?.type === 'enderman') return { why: 'one does not look at an enderman' };
-    const then = { x: state.x + moved.x * TAKES, z: state.z + moved.z * TAKES };
-    const way = eyes.spare > 0 ? eyes.way : yawTo({ x: 0, z: 0 }, moved);
-    const aside = Math.abs(wrap(yawTo(then, thing.point) - way));
-    if (flatDistance(thing.point, state) * Math.abs(Math.sin(wrap(yawTo(state, thing.point) - way) * Math.PI / 180)) < CLOSE) return { why: 'it was right beside the way' };
-    if (aside < ASIDE[0]) return { why: 'it was right ahead' };
-    if (aside > ASIDE[1]) return { why: 'it was too far to the side' };
-    if (eyes.spare < LOOK_MS) return { why: eyes.why || 'the way was busy', refused: true };
-    if (meetsStare(body.memory, state, way, thing.point)) return { why: 'an enderman was there', refused: true };
+    if (Math.abs(aside) < begins) return { why: 'it was right ahead' };
+    if (Math.abs(aside) > BESIDE) return { why: 'it was too far to the side' };
+    if (!turn) return null;
+    if (eyes.spare < states * 50) return { why: eyes.why || 'the way was busy', refused: true };
+    if (meetsStare(body.memory, state, way, turn)) return { why: 'an enderman was there', refused: true };
     return null;
 }
 
-/** Turns to a thing and stays on it for a moment. Once begun it is finished, or it would look like a twitch. */
-async function look(ctx, target, thing, state, moved) {
+/** Turns the head a little to the side, once, for as long as a glance takes. */
+async function glance(ctx, state, yaw, rest) {
     const { body, limbs } = ctx;
     limbs.borrow();
-    let aimed = null, on = 0;
     try {
-        for (let states = 0; states < STATES && on < REST; states++) {
-            const { point } = thing;
-            const ahead = { x: point.x - moved.x * LAG, y: point.y, z: point.z - moved.z * LAG };
-            if (!aimed || distance(aimed, ahead) > 0.15) {
-                aimed = ahead;
-                await body.aimAt(ahead);
-            }
-            const next = await ctx.nextState();
-            if (next.waiting_for) return false;
-            moved = { x: next.x - state.x, z: next.z - state.z };
-            state = next;
-            thing = inMemory(body.memory, target, state, FAR + 10) ?? thing;
-            const { yaw, pitch } = offBy(state, thing.point);
-            on = Math.hypot(yaw, pitch) < ON_IT ? on + 1 : 0;
-            if (Math.abs(wrap(yawTo(state, thing.point) - yawTo({ x: 0, z: 0 }, moved))) > BESIDE) break;
+        await body.aimAlong(yaw, state.pitch, 'glance');
+        for (let states = 0, on = 0; states < GLANCE_STATES && on < rest; states++) {
+            state = await ctx.nextState();
+            if (state.waiting_for) return false;
+            if (on || Math.abs(wrap(yaw - state.yaw)) < ARRIVED) on++;
         }
-        return on >= REST;
+        return true;
     } finally {
         limbs.giveBack();
     }
 }
 
-/** Job beside a walk: one look at something on the way past it, at a moment when the walk can spare the eyes. */
-export async function lookInPassing(ctx, target) {
+/** Job beside a walk: one glance at something on the way past it, at a moment when the walk can spare the eyes. */
+export async function lookInPassing(ctx, target, random = Math.random) {
     const { body, eyes } = ctx;
     const result = { begun: 0, finished: 0, refused: 0, why: 'it was not in view' };
     ctx.run.looks = result;
+    const hands = person();
+    const begins = BEGINS[0] + (BEGINS[1] - BEGINS[0]) * random();
+    const rest = Math.round((hands.glance_shortest_ms + (hands.glance_longest_ms - hands.glance_shortest_ms) * random()) / 50);
+    const seed = [random(), random(), random()]; // one mind for the whole way, or it would change with every state
     let before = null, name = null;
     try {
         for (;;) {
@@ -94,7 +88,14 @@ export async function lookInPassing(ctx, target) {
             const thing = inMemory(body.memory, target, state, FAR + 10);
             if (!thing) continue;
             ({ name } = thing);
-            const no = notNow(ctx, state, thing, moved);
+            const way = eyes.spare > 0 ? eyes.way : yawTo({ x: 0, z: 0 }, moved);
+            const states = TURN_STATES + rest;
+            // where it is in the middle of the glance
+            const then = { x: state.x + moved.x * (states - rest / 2), z: state.z + moved.z * (states - rest / 2) };
+            const aside = wrap(yawTo(then, thing.point) - way);
+            const picks = [...seed];
+            const turn = glanceTurn(aside, hands, () => picks.shift());
+            const no = notNow(ctx, state, thing, { way, aside, begins, turn, states });
             if (no) {
                 // the last reason before it was past, and that the walk was in the way counts for more than where the thing was
                 const ahead = (thing.point.x - state.x) * moved.x + (thing.point.z - state.z) * moved.z > 0;
@@ -102,23 +103,28 @@ export async function lookInPassing(ctx, target) {
                 if (no.refused) result.refused++;
                 continue;
             }
-            result.begun++;
             ctx.resumeWith({ watch: undefined });
-            if (await look(ctx, target, thing, state, moved)) result.finished++;
+            Object.assign(result, { turn, yaw: turn ? way + turn : undefined });
+            if (turn) result.begun++;
+            if (!turn || await glance(ctx, state, way + turn, rest)) result.finished++;
             return;
         }
     } finally {
-        if (result.begun) ctx.log(`You looked at ${name} on the way.`);
+        if (result.begun) ctx.log(`You glanced at ${name} on the way.`);
+        else if (result.finished) ctx.log(`You saw ${name} on the way, without turning to it.`);
         else ctx.log(`You did not get to look at ${name ?? 'what you were to look at'} on the way: ${result.why}.`);
     }
 }
 
 // whether it hits on its own account is for the owner to decide. These are always hostile, and do not blow up
 const MAY_HIT = new Set(['zombie', 'husk', 'drowned', 'zombie_villager']);
-const TURN_AT = 7; // blocks from it when the view goes over to it
+const TURN_AT = 6; // blocks from it when the view goes over to it, just in time for the click
 const REACH = 2.9;
 const PAST = 65; // degrees from the way. Further round it is as good as past
 const HIT_STATES = 22;
+// Blocks to pass it at. One that is hit straight ahead lands on the way, and hits back when the player comes by: from the side,
+// 28 degrees or more off the way, none did
+const HIT_ROOM = 3;
 const READY = 0.6; // of the weapon when it turns to one. The rest comes on the way
 
 /** Job beside a walk: hits each of these creatures once when it comes past, with the crosshair on it. */
@@ -127,6 +133,7 @@ export async function hitInPassing(ctx, ids) {
     const left = new Map(ids.map(id => [id, 'it did not come near enough']));
     ctx.run.hits = [];
     let before = null;
+    eyes.past.push(...ids.map(id => ({ id, room: HIT_ROOM })));
     try {
         while (left.size) {
             const state = await ctx.nextState();
@@ -148,7 +155,7 @@ export async function hitInPassing(ctx, ids) {
                 const takes = Math.max(entity.away - REACH, 0) / Math.hypot(moved.x, moved.z) * 50 + 150;
                 if (eyes.spare < takes) left.set(entity.id, eyes.why || 'the way was busy');
                 else if (state.charge < READY) left.set(entity.id, 'your weapon was not ready');
-                else if (meetsStare(body.memory, state, way, entity)) left.set(entity.id, 'an enderman was there');
+                else if (meetsStare(body.memory, state, way, wrap(yawTo(state, entity) - way))) left.set(entity.id, 'an enderman was there');
                 else {
                     // a click asked for before a stop must never come after it
                     const others = [...left.keys()].filter(id => id !== entity.id);
@@ -165,16 +172,18 @@ export async function hitInPassing(ctx, ids) {
         }
     } finally {
         limbs.giveBack();
+        eyes.past = eyes.past.filter(({ id }) => !ids.includes(id));
         for (const [id, why] of left) ctx.log(`You did not hit entity ${id} on the way: ${why}.`);
     }
 }
 
-/** Keeps the view on a creature until the click came, or it is past. @returns {Promise<boolean>} whether it clicked. */
+/** Goes to the nearest part of a creature and clicks on the way. The view goes straight back then, or when it is past. @returns {Promise<boolean>} whether it clicked. */
 async function strike(ctx, id, { strikes, x, z }) {
     const { body, limbs, eyes } = ctx;
     limbs.borrow();
     try {
-        await body.aimAtCreature(id, true);
+        const { hit_edge, hit_edge_varies, hit_edge_moving } = person();
+        await body.aimAtCreature(id, { strike: true, edge: Math.max(0, hit_edge + (Math.random() * 2 - 1) * hit_edge_varies), moving: hit_edge_moving });
         let before = { x, z };
         for (let states = 0; states < HIT_STATES; states++) {
             const state = await ctx.nextState();

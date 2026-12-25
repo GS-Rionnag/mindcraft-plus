@@ -3,10 +3,25 @@
         "What the bot can do of what a person's hands and eyes do. It goes as fast as it can within these.",
         "Change a number and save. It holds from the next time on, with nothing to restart.",
         "run_view_down: how many degrees below straight ahead it looks while it runs over level ground. 35 is the most, and shows only the next few blocks.",
-        "run_view_rest_ms: how long after a step down it keeps looking down, before it looks ahead again."
+        "run_view_rest_ms: how long after a step down it keeps looking down, before it looks ahead again.",
+        "glance_ is for a glance at something beside the way: the head turns until it is comfortably on the screen, and back. The crosshair does not go to it.",
+        "glance_on_screen: how many degrees from the middle of the screen that is. glance_on_screen_varies: how much more or less, at most.",
+        "glance_small_turn_percent: of the way to something that is on the screen already, how much the head turns at most. glance_none_percent: how often it does not turn at all for that.",
+        "glance_shortest_ms, glance_longest_ms: how long the head stays there. Any time between the two, another each time.",
+        "hit_edge: how far inside the edge of the hitbox a blow is aimed, in blocks. hit_edge_varies: how much more or less, at most. Less is lazier and misses more.",
+        "hit_edge_moving: how much further inside, for each block that the creature goes across the view in a tick of 50 ms."
     ],
     "person": {
         "run_view_down": 14,
-        "run_view_rest_ms": 1250
+        "run_view_rest_ms": 1250,
+        "glance_on_screen": 28,
+        "glance_on_screen_varies": 6,
+        "glance_small_turn_percent": 60,
+        "glance_none_percent": 20,
+        "glance_shortest_ms": 100,
+        "glance_longest_ms": 400,
+        "hit_edge": 0.1,
+        "hit_edge_varies": 0.05,
+        "hit_edge_moving": 0.4
     }
 }

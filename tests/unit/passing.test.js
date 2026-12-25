@@ -1,30 +1,64 @@
-import { test } from 'node:test';
+import { beforeEach, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import process from 'node:process';
 import { Limbs } from '../../src/body/limbs.js';
 import { ClientBody } from '../../src/body/client_body.js';
+import { person } from '../../src/body/practice/limits.js';
+import { glanceTurn } from '../../src/body/skills/passing.js';
 import { TOOLS } from '../../src/body/tools.js';
 import { SimWorld } from './helpers/sim_body.js';
 import { play, runnerOf, until } from './helpers/passing_body.js';
 
+// numbers of their own, or the owner could not tune the file without these failing, and the same chances every time
+const HANDS = { ...person(), glance_on_screen: 28, glance_on_screen_varies: 6, glance_small_turn_percent: 60, glance_none_percent: 0, glance_shortest_ms: 100, glance_longest_ms: 400,
+    hit_edge: 0.1, hit_edge_varies: 0.05, hit_edge_moving: 0.4 };
+process.env.MINDCRAFT_LIMITS = path.join(mkdtempSync(path.join(tmpdir(), 'mindcraft-limits-')), 'limits.json');
+writeFileSync(process.env.MINDCRAFT_LIMITS, JSON.stringify({ person: HANDS }));
+const seeded = (seed) => () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32;
+beforeEach(() => { mock.restoreAll(); mock.method(Math, 'random', seeded(5)); });
+
 const cow = (x, z, more) => ({ id: 7, type: 'cow', x, y: 64, z, height: 1.4, ...more });
 const LOOK = { target: { block_loc: [0, 64, 40] }, closeness: 1, watch: { entity_type: 'cow' } };
 const flat = () => new SimWorld();
-const looksOf = (body) => body.sent.filter(({ op }) => op === 'aimAt');
+/** What was sent for glances, which look away from the way. */
+const looksOf = (body, looks) => body.sent.filter(({ op, params }) => op === 'aimAlong' && looks?.yaw !== undefined && params.yaw === looks.yaw);
 /** The states in which W was up between setting off and the end. */
 const released = ({ trace }) => trace.slice(trace.findIndex(s => s.keys.includes('sprint')), trace.findLastIndex(s => s.keys.includes('forward'))).filter(s => !s.keys.includes('forward')).length;
 
-test('a look at a cow beside a straight way: begun once, finished, W never let go', async () => {
-    for (const [seed, x, z] of [[3, 2.5, 20], [2, -1.5, 21], [4, 3.5, 20], [5, -2.5, 20]]) {
+test('a glance at a cow beside a straight way: one small turn and back, never onto the cow, and W never let go', async () => {
+    const turns = [];
+    for (const [seed, x, z] of [[3, 2.5, 20], [2, -1.5, 21], [4, 3.5, 20], [5, -2.5, 20], [6, 6, 20], [7, -7, 22]]) {
         const { result, looks, body } = await play(flat(), { seed, entities: [cow(x, z)], params: LOOK });
         assert.equal(result.status, 'done', result.message);
         assert.deepEqual([looks.begun, looks.finished], [1, 1], `cow at ${x}: ${result.message}`);
-        assert.match(result.message, /You looked at cow/);
+        assert.match(result.message, /You glanced at cow/);
         assert.equal(released(body), 0);
-        const begin = looksOf(body)[0].tick;
+        assert.equal(looksOf(body, looks).length, 1);
+        const begin = looksOf(body, looks)[0].tick;
         const end = body.sent.find(({ tick, op }) => op === 'aimAlong' && tick > begin).tick;
         assert.ok(end - begin <= 20, `the look took ${end - begin} states`);
-        assert.ok(Math.max(...body.trace.slice(begin, end + 15).map(s => Math.abs(s.x - body.trace[begin].x))) < 0.9);
-        assert.ok(Math.min(...body.trace.slice(begin, end + 15).map(s => s.moved * 20)) > 5);
+        const during = body.trace.slice(begin, end + 15);
+        assert.ok(Math.max(...during.map(s => Math.abs(s.x - body.trace[begin].x))) < 0.9);
+        assert.ok(Math.min(...during.map(s => s.moved * 20)) > 5);
+        const aside = (s) => Math.abs(((Math.atan2(-(x - s.x), z - s.z) * 180 / Math.PI - s.yaw + 540) % 360) - 180);
+        assert.ok(body.trace.slice(begin, end).some(s => aside(s) < 40), 'it was not brought onto the screen');
+        assert.ok(body.trace.slice(begin + 4, end).every(s => aside(s) > 4), 'the crosshair went onto it');
+        turns.push(`${Math.round(looks.turn)} for ${end - begin}`);
+    }
+    assert.ok(new Set(turns).size >= 5, `the same each time: ${turns}`);
+});
+
+test('how far the head turns for a glance', () => {
+    const random = seeded(1);
+    for (let i = 0; i < 200; i++) {
+        assert.equal(glanceTurn(3, HANDS, random), 0); // a twitch
+        const [on, off] = [glanceTurn(20, HANDS, random), glanceTurn(-60, HANDS, random)];
+        assert.ok(on >= 4 && on <= 12 || on === 0, `${on} for one on the screen`);
+        assert.ok(off <= -26 && off >= -38, `${off} for one off the screen`);
+        assert.equal(glanceTurn(20, { ...HANDS, glance_none_percent: 100 }, random), 0);
     }
 });
 
@@ -32,22 +66,22 @@ test('without watch nothing is lent, and nothing aims at a cow', async () => {
     const { result, looks, body } = await play(flat(), { entities: [cow(3.5, 20)], params: { ...LOOK, watch: undefined } });
     assert.equal(result.status, 'done');
     assert.equal(looks, undefined);
-    assert.equal(looksOf(body).length, 0);
+    assert.ok(body.sent.every(({ op }) => op !== 'aimAt'));
 });
 
 const bridge = (from, to) => new SimWorld((x, z) => z < 6 || z > 34 || x >= from && x <= to ? 63 : 30);
 const lava = () => {
     const world = flat();
-    world.fill(1, 63, 4, 1, 63, 38, 'lava');
+    for (const [from, to] of [[-20, -2], [1, 20]]) world.fill(from, 63, 4, to, 63, 38, 'lava');
     return world;
 };
-for (const [where, world] of [['a bridge one wide', bridge(0, 0)], ['a bridge two wide', bridge(0, 1)], ['a path beside lava', lava()]]) {
+for (const [where, world] of [['a bridge one wide', bridge(0, 0)], ['a bridge two wide', bridge(0, 1)], ['a path between lava', lava()]]) {
     test(`on ${where} no look begins`, async () => {
         const { result, looks, body } = await play(world, { entities: [cow(-2.5, 20)], params: LOOK });
         assert.equal(result.status, 'done', result.message);
         assert.equal(looks.begun, 0);
-        assert.equal(looksOf(body).length, 0);
-        assert.match(result.message, /did not get to look at cow.*: the ground beside the way/);
+        assert.equal(looksOf(body, looks).length, 0);
+        assert.match(result.message, /did not get to look at cow/);
     });
 }
 
@@ -56,17 +90,18 @@ test('never at an enderman, nor past the face of one', async () => {
         [[cow(3.5, 20), { id: 8, type: 'enderman', x: 5, y: 64, z: 24, height: 2.9 }], { entity_type: 'cow' }]]) {
         const { looks, body } = await play(flat(), { entities, params: { ...LOOK, watch } });
         assert.equal(looks.begun, 0);
-        assert.equal(looksOf(body).length, 0);
+        assert.equal(looksOf(body, looks).length, 0);
     }
 });
 
 test('the owner stops it at any moment of the look: nothing more is sent, and a resume does not look again', async () => {
     for (let i = 0; i < 20; i++) {
-        let stopped_at = null, resumed = null;
+        let stopped_at = null, resumed = null, looks = null;
         const { runner, body, result } = await play(flat(), {
             seed: i + 1, entities: [cow(3.5, 20)], params: LOOK,
             on_tick(body) {
-                const begin = looksOf(body)[0]?.tick;
+                looks ??= runnerOf(body)?.current?.looks;
+                const begin = looksOf(body, looks)[0]?.tick;
                 if (begin === undefined || stopped_at !== null || body.ticks < begin + i) return;
                 stopped_at = body.ticks;
                 body.owner();
@@ -76,7 +111,7 @@ test('the owner stops it at any moment of the look: nothing more is sent, and a 
         assert.equal(result.status, 'interrupted');
         const again = await until(body, resumed);
         assert.equal(again.status, 'done', again.message);
-        assert.ok(looksOf(body).every(({ tick }) => tick <= stopped_at), 'an old look came back');
+        assert.ok(looksOf(body, looks).every(({ tick }) => tick <= stopped_at), 'an old look came back');
         assert.equal(runner.current, null);
     }
 });

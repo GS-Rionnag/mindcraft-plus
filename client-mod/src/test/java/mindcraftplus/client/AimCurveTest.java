@@ -45,6 +45,22 @@ class AimCurveTest {
     }
 
     @Test
+    void goesAlongWithWhatGoesPast() {
+        for (long seed = 0; seed < 50; seed++) {
+            AimCurve curve = new AimCurve(new Random(seed));
+            double yaw = 0;
+            double target = 25;
+            double furthest = 0;
+            for (int i = 0; i < 90; i++) { // 1.5 seconds, 80 degrees a second
+                yaw += curve.frame(yaw, 0, target, 0, 80, 0, 1 / 60.0, DEGREES_PER_PIXEL, SIZE)[0] * DEGREES_PER_PIXEL;
+                target += 80 / 60.0;
+                if (i > 45) furthest = Math.max(furthest, Math.abs(target - yaw));
+            }
+            assertTrue(furthest < 2, "off by " + furthest);
+        }
+    }
+
+    @Test
     void copesWithTenFramesASecond() {
         assertTrue(turn(1, 0, 90, 0.1)[0] < 3);
     }

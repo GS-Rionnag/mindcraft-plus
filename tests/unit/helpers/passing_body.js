@@ -5,6 +5,14 @@ import { SimBody } from './sim_body.js';
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
 const yawTo = (a, b) => Math.atan2(-(b.x - a.x), b.z - a.z) * 180 / Math.PI;
 
+/** As HitPoint.java, for a creature 0.6 wide: the yaw that is on it with the least turning. */
+function nearestYaw({ x, z }, yaw, inside) {
+    const half = 0.3 - inside, to = yawTo({ x: 0, z: 0 }, { x, z });
+    const corners = [-half, half].flatMap(dx => [-half, half].map(dz => wrap(yawTo({ x: 0, z: 0 }, { x: x + dx, z: z + dz }) - to)));
+    const off = wrap(yaw - to);
+    return yaw + Math.min(Math.max(off, Math.min(...corners)), Math.max(...corners)) - off;
+}
+
 /** The simulated player with creatures about it, and with turns that vary as those of the mod do. */
 export class PassingBody extends SimBody {
     /** @param {Object[]} entities - {id, type, x, y, z, height}, which on_move can move */
@@ -15,7 +23,9 @@ export class PassingBody extends SimBody {
         this.ticks = 0;
         this.sent = []; // {tick, op, params}, all that went to the client
         this.strikes = 0;
+        this.went = [0, 0]; // in the last tick
         this.charge = 1;
+        this.bitten = []; // {tick, id}, the blows of creatures
         this.struck = []; // {tick, id, away, off}
         this._vary();
     }
@@ -35,7 +45,9 @@ export class PassingBody extends SimBody {
         if (!this.creatures) return super.tick(); // the first is before the constructor is done
         this.ticks++;
         if (this.ticks % 4 === 0) this.report();
+        const { x, z } = this.player.pos;
         super.tick();
+        this.went = [this.player.pos.x - x, this.player.pos.z - z];
         this.charge = Math.min(1, this.charge + 0.08); // a sword takes 12.5 ticks
         for (const mob of this.creatures) this._walk(mob);
         this._strike();
@@ -54,7 +66,16 @@ export class PassingBody extends SimBody {
             mob.x += (pos.x - mob.x) / away * mob.speed / 20;
             mob.z += (pos.z - mob.z) / away * mob.speed / 20;
         }
+        this._bite(mob);
         mob.moves = [mob.x - before[0], mob.z - before[1]];
+    }
+
+    /** One that comes at the player hits from as near as husks did in the game, once a second. */
+    _bite(mob) {
+        if (!mob.speed || mob.flies > 0 || this.ticks < (mob.ready ?? 0)) return;
+        if (Math.hypot(this.player.pos.x - mob.x, this.player.pos.z - mob.z) > 1.6) return;
+        mob.ready = this.ticks + 20;
+        this.bitten.push({ tick: this.ticks, id: mob.id });
     }
 
     /** As canStrike in Motor.java: one click, with the view well inside the creature. */
@@ -65,7 +86,7 @@ export class PassingBody extends SimBody {
         const { pos } = this.player;
         const eye = [pos.x, pos.y + 1.62, pos.z], way = this._forward();
         let from = 0, to = 2.9;
-        [[mob.x - 0.2, mob.x + 0.2], [mob.y + 0.1, mob.y + mob.height - 0.1], [mob.z - 0.2, mob.z + 0.2]].forEach(([low, high], axis) => {
+        [[mob.x - 0.25, mob.x + 0.25], [mob.y + 0.05, mob.y + mob.height - 0.05], [mob.z - 0.25, mob.z + 0.25]].forEach(([low, high], axis) => {
             const ends = [(low - eye[axis]) / way[axis], (high - eye[axis]) / way[axis]].sort((a, b) => a - b);
             from = Math.max(from, ends[0]);
             to = Math.min(to, ends[1]);
@@ -75,7 +96,8 @@ export class PassingBody extends SimBody {
         this.strikes++;
         this.charge = 0;
         this.struck.push({ tick: this.ticks, id: mob.id, away: from });
-        Object.assign(mob, { flies: 8, push: [way[0] * 0.4, way[2] * 0.4] });
+        const flat = Math.hypot(way[0], way[2]);
+        Object.assign(mob, { flies: 8, push: [way[0] / flat * 0.28, way[2] / flat * 0.28] }); // 2.2 blocks, as measured in the game
     }
 
     _state() {
@@ -101,12 +123,12 @@ export class PassingBody extends SimBody {
     _turn() {
         this.aimed = false;
         if (!this.aim || !this.has_control) return;
-        const [yaw, pitch] = this._aimAngles();
+        const [yaw, pitch, rate = 0] = this._aimAngles();
         if (this.was === undefined || Math.hypot(wrap(yaw - this.was[0]), pitch - this.was[1]) > 8) this._vary();
         this.was = [yaw, pitch];
         for (let i = 0; i < 12; i++) {
-            const off = [wrap(yaw - this.yaw), pitch - this.pitch];
-            for (const a of [0, 1]) this.speed[a] += (this.stiff[a] ** 2 * off[a] - 2 * this.stiff[a] * this.speed[a]) * 0.05 / 12;
+            const off = [wrap(yaw - rate * 0.05 * (11 - i) / 12 - this.yaw), pitch - this.pitch];
+            for (const a of [0, 1]) this.speed[a] += (this.stiff[a] ** 2 * off[a] + 2 * this.stiff[a] * ((a ? 0 : rate) - this.speed[a])) * 0.05 / 12;
             const fast = Math.hypot(...this.speed);
             if (fast > this.top) this.speed = this.speed.map(v => v * this.top / fast);
             this.yaw += this.speed[0] * 0.05 / 12;
@@ -116,11 +138,16 @@ export class PassingBody extends SimBody {
     }
 
     _aimAngles() {
-        const { pos, vel } = this.player;
+        const { pos } = this.player;
         const mob = this.aim.id !== undefined && this.creatures.find(({ id }) => id === this.aim.id);
         if (mob) { // aimed ahead, as Motor.java does
             const [mx, mz] = mob.moves ?? [0, 0];
-            return [yawTo(pos, { x: mob.x + (mx - vel.x) * 3.6, z: mob.z + (mz - vel.z) * 3.6 }), 0];
+            const rel = { x: mob.x - pos.x, z: mob.z - pos.z }, moves = { x: mx - this.went[0], z: mz - this.went[1] };
+            const inside = this.aim.edge + this.aim.moving * Math.abs(rel.x * moves.z - rel.z * moves.x) / Math.hypot(rel.x, rel.z);
+            // where it is when the game looks at the click, and how fast it goes past
+            const at = (ticks) => nearestYaw({ x: rel.x + moves.x * ticks, z: rel.z + moves.z * ticks }, this.yaw, Math.min(inside, 0.28));
+            const yaw = at(1);
+            return [yaw, Math.min(Math.max(this.pitch, -5), 25), wrap(at(2) - yaw) * 20];
         }
         const { point } = this.aim;
         if (!point) return [this.aim.yaw, this.aim.pitch];
@@ -129,9 +156,9 @@ export class PassingBody extends SimBody {
 
     aimAt(point) { this.sent.push({ tick: this.ticks, op: 'aimAt', params: point }); return super.aimAt(point); }
     aimAlong(yaw, pitch) { this.sent.push({ tick: this.ticks, op: 'aimAlong', params: { yaw, pitch } }); return super.aimAlong(yaw, pitch); }
-    aimAtCreature(id, strike) {
+    aimAtCreature(id, { strike, edge, moving }) {
         this.sent.push({ tick: this.ticks, op: 'aimAtCreature', params: { id, strike } });
-        return this._act(() => { this.aim = { id, strike }; });
+        return this._act(() => { this.aim = { id, strike, edge, moving }; });
     }
     hold(keys) { this.sent.push({ tick: this.ticks, op: 'hold', params: keys }); return super.hold(keys); }
 

@@ -27,8 +27,15 @@ public final class Motor {
     private sealed interface Aim {
         record At(Vec3 point, double room) implements Aim {}
         record Along(double yaw, double pitch) implements Aim {}
-        /** @param strike to click once when the crosshair is on it. Being part of the aim, it is gone with the aim */
-        record Creature(int id, boolean strike) implements Aim {}
+        /**
+         * @param strike to click once when the crosshair is on it. Being part of the aim, it is gone with the aim
+         * @param edge how far inside its hitbox to aim, and moving how much further when it crosses the view. See HitPoint
+         */
+        record Creature(int id, boolean strike, double edge, double moving) implements Aim {
+            Creature quiet() {
+                return new Creature(id, false, edge, moving);
+            }
+        }
     }
 
     private static final double ALONG = 1; // degrees a direction may be off
@@ -36,6 +43,7 @@ public final class Motor {
     private static final double CHARGED = 0.95; // of the weapon. A hit before that does little
     private static final double INSIDE = 0.05; // blocks within the edge of a creature, for a click to count
     private static final double SHORT = 0.1; // blocks within reach
+    private static final double TICK_NANOS = 50e6;
     private static final Set<Key> CARRIED = EnumSet.complementOf(EnumSet.of(Key.ATTACK, Key.USE));
 
     private final Set<Key> wanted = EnumSet.noneOf(Key.class);
@@ -49,6 +57,7 @@ public final class Motor {
     private AABB creature; // where the creature aimed at was seen last
     private Vec3 creatureMoves = Vec3.ZERO; // a tick, as seen from the eye
     private Vec3 creatureWas;
+    private long creatureAt; // when, in nanoseconds
     private int unseen;
     private int strikes;
 
@@ -73,15 +82,19 @@ public final class Motor {
         aimed = false;
     }
 
-    /** Stays on a creature while it is seen. @param strike to click once, when the crosshair is on it and the weapon is ready */
-    public void aimAtCreature(int id, boolean strike) {
+    /**
+     * Goes to the nearest part of a creature and stays on that while it is seen.
+     * @param strike to click once, when the crosshair is on it and the weapon is ready
+     * @param edge and moving, as HitPoint.inside has them
+     */
+    public void aimAtCreature(int id, boolean strike, double edge, double moving) {
         if (!(aim instanceof Aim.Creature before) || before.id != id) {
             creature = null;
             creatureWas = null;
             creatureMoves = Vec3.ZERO;
             unseen = 0;
         }
-        aim = new Aim.Creature(id, strike);
+        aim = new Aim.Creature(id, strike, edge, moving);
         aimed = false;
         follow();
     }
@@ -114,7 +127,7 @@ public final class Motor {
 
     /** Lets go of everything, but remembers what was asked, for when the owner closes chat. */
     public void rest() {
-        if (aim instanceof Aim.Creature at) aim = new Aim.Creature(at.id, false); // a click must not come after a screen
+        if (aim instanceof Aim.Creature at) aim = at.quiet(); // a click must not come after a screen
         curve.stop();
         lastFrame = 0;
         rested = true;
@@ -154,7 +167,7 @@ public final class Motor {
             now = EnumSet.copyOf(CARRIED);
             now.retainAll(wanted);
             now.add(Key.ATTACK); // up again in the next tick
-            aim = new Aim.Creature(at.id, false);
+            aim = at.quiet();
             strikes++;
         }
         matchKeys(now);
@@ -173,6 +186,7 @@ public final class Motor {
         }
         Vec3 from = now.getCenter().subtract(player.getEyePosition());
         // half of the old, since the game moves creatures in uneven steps
+        creatureAt = System.nanoTime();
         if (creatureWas != null) creatureMoves = creatureMoves.add(from.subtract(creatureWas)).scale(0.5);
         creatureWas = from;
         creature = now;
@@ -269,6 +283,8 @@ public final class Motor {
         double yaw;
         double pitch;
         double size;
+        double yawRate = 0; // how fast what it aims at goes past, in degrees a second
+        double pitchRate = 0;
         switch (aim) {
             case Aim.Along along -> {
                 yaw = along.yaw;
@@ -278,16 +294,18 @@ public final class Motor {
             case Aim.Creature at -> {
                 if (creature == null) return;
                 Vec3 eye = player.getEyePosition();
-                // as far ahead as this turn is behind: one lead for all turns had the view beside a husk that came past close
-                Vec3 middle = creature.getCenter().add(creatureMoves.scale(curve.lag() * 20));
-                double dx = middle.x - eye.x;
-                double dz = middle.z - eye.z;
-                // at the height of the eyes when it is that tall, which takes the least turning
-                double dy = Math.clamp(eye.y, creature.minY + creature.getYsize() * 0.3, creature.maxY - creature.getYsize() * 0.15) - eye.y;
-                double flat = Math.sqrt(dx * dx + dz * dz);
-                yaw = flat < 1e-3 ? player.getYRot() : Math.toDegrees(Math.atan2(-dx, dz));
-                pitch = Math.toDegrees(-Math.atan2(dy, flat));
-                size = Math.toDegrees(Math.atan2(creature.getXsize() / 4, flat));
+                double inside = HitPoint.inside(at.edge, at.moving, creature.getCenter().subtract(eye), creatureMoves);
+                // where it is by now. The hand goes along as fast as it goes past: a lead for how far the view is behind was
+                // right only as long as nothing changed, and wrong when a husk came past close
+                double part = Math.min((now - creatureAt) / TICK_NANOS, 1);
+                AABB box = creature.move(creatureMoves.scale(part));
+                double[] to = HitPoint.nearest(box, eye, player.getYRot(), player.getXRot(), inside);
+                double[] next = HitPoint.nearest(box.move(creatureMoves), eye, to[0], to[1], inside);
+                yaw = to[0];
+                pitch = to[1];
+                yawRate = (next[0] - to[0]) * 20;
+                pitchRate = (next[1] - to[1]) * 20;
+                size = Math.toDegrees(Math.atan2(inside, Math.sqrt(box.distanceToSqr(eye))));
             }
             case Aim.At at -> {
                 Vec3 eye = player.getEyePosition();
@@ -306,7 +324,7 @@ public final class Motor {
         double sensitivity = options.sensitivity().get() * 0.6 + 0.2;
         // the game's own formula: pixels times this, times 0.15, are degrees
         double degreesPerPixel = sensitivity * sensitivity * sensitivity * 8 * 0.15;
-        int[] move = curve.frame(player.getYRot(), player.getXRot(), yaw, pitch, seconds, degreesPerPixel, size);
+        int[] move = curve.frame(player.getYRot(), player.getXRot(), yaw, pitch, yawRate, pitchRate, seconds, degreesPerPixel, size);
         int dx = options.invertMouseX().get() ? -move[0] : move[0];
         int dy = options.invertMouseY().get() ? -move[1] : move[1];
         aimed = curve.still();

@@ -55,7 +55,7 @@ async function take(app, [name, course, , what]) {
         await driver('film', { name: `passing-${name}-` });
         const { answer: { text } } = await goThere(app, { block_loc: to }, 40, 1, more);
         await driver('film');
-        const came_off = text.includes('DONE') && (what !== 'look' || text.includes('You looked at')) && (text.match(/You hit /g)?.length ?? 0) === (more.hit?.length ?? 0);
+        const came_off = text.includes('DONE') && (what !== 'look' || text.includes('You glanced at')) && (text.match(/You hit /g)?.length ?? 0) === (more.hit?.length ?? 0);
         console.log(`${name}, try ${i}: ${came_off ? 'as wanted' : 'NOT as wanted'}. ${text.replaceAll('\n', ' ')}`);
         if (came_off) return;
         await sleep(2000); // the last pictures are still being written

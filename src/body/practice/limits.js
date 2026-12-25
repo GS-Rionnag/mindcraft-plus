@@ -11,6 +11,15 @@ const FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../h
 const LIMITS = {
     run_view_down: [5, 35],
     run_view_rest_ms: [0, 10000],
+    glance_on_screen: [0, 45],
+    glance_on_screen_varies: [0, 20],
+    glance_small_turn_percent: [0, 100],
+    glance_none_percent: [0, 100],
+    glance_shortest_ms: [0, 1000],
+    glance_longest_ms: [0, 1000],
+    hit_edge: [0, 0.3],
+    hit_edge_varies: [0, 0.3],
+    hit_edge_moving: [0, 2],
 };
 
 /** @returns {{person: Object}} Throws with what is wrong with the file. */

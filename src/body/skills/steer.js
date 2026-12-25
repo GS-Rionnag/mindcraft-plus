@@ -62,10 +62,12 @@ function isWall(world, x, y, z) {
 /**
  * Whether the way ahead can be walked without looking: straight, and with one more block on both sides of the body seen,
  * level and harmless, or a wall. Without the view one strays by up to half a block, which on a narrow bridge is a fall.
+ * @param {{x, z}} [past] - where it heads for first, when it passes something at a distance. From there on it is much the same way.
  * @returns {{spare: number, way: number, why: string}} as in the eyes of Limbs. spare is less the time to turn back.
  */
-export function laneAhead(world, state, moves, index, speed) {
+export function laneAhead(world, state, moves, index, speed, past = null) {
     const none = (why) => ({ spare: 0, way: 0, why });
+    if (past) return shifted(world, state, past, moves[index], speed);
     const points = [];
     for (let i = index; i < moves.length && (!points.length || flatDistance(points.at(-1), state) < LANE); i++) {
         const { type, to: [x, y, z] } = moves[i];
@@ -78,7 +80,26 @@ export function laneAhead(world, state, moves, index, speed) {
     if (points.some(point => flatDistance(point, onLine(state, end, { ...point, y: 0 })) > ASIDE)) return none('the way had a bend');
     const way = yawTo(state, end);
     const lend = (blocks, why) => ({ spare: Math.max(0, blocks / Math.max(speed, SPRINT) * 50 - TURN_BACK_MS), way, why });
-    const far = Math.min(length, LANE);
+    return lend(...judge(world, state, end, Math.min(length, LANE)));
+}
+
+/** The same for a way that goes past something: to the side of it and then on. */
+function shifted(world, state, past, move, speed) {
+    const [first, on] = [flatDistance(past, state), flatDistance(past, middleOf(move))];
+    const beyond = Math.min(on, Math.max(LANE - first, 3)) / (on || 1);
+    let [far, why] = judge(world, state, past, first);
+    if (far >= first) {
+        const more = judge(world, { ...past, y: state.y }, { x: past.x + (move.to[0] + 0.5 - past.x) * beyond, z: past.z + (move.to[2] + 0.5 - past.z) * beyond }, on * beyond);
+        [far, why] = [far + more[0], more[1]];
+    }
+    return { spare: Math.max(0, far / Math.max(speed, SPRINT) * 50 - TURN_BACK_MS), way: yawTo(state, past), why };
+}
+
+const middleOf = ({ to: [x, , z] }) => ({ x: x + 0.5, z: z + 0.5 });
+
+/** How far a straight line can be walked without looking, up to far blocks, and what ends it: [blocks, why]. */
+function judge(world, state, end, far) {
+    const length = flatDistance(end, state) || 1;
     const judged = new Set();
     for (let d = 0; d <= far; d += 0.5) {
         const x = state.x + (end.x - state.x) * d / length, z = state.z + (end.z - state.z) * d / length;
@@ -92,10 +113,10 @@ export function laneAhead(world, state, moves, index, speed) {
                 if (beside && isWall(world, cx, Math.floor(state.y + 0.01), cz)) continue;
                 const found = column(world, cx, cz, state.y);
                 if (found.unseen && d < 1) continue; // beside its own feet, which are out of view. It came over that
-                if (found.unseen) return lend(d - 0.5, 'not all of the ground beside the way was seen');
-                if (found.problem || Math.abs(found.support - state.y) > LEVEL) return lend(d - 0.5, 'the ground beside the way was not level and free');
+                if (found.unseen) return [d - 0.5, 'not all of the ground beside the way was seen'];
+                if (found.problem || Math.abs(found.support - state.y) > LEVEL) return [d - 0.5, 'the ground beside the way was not level and free'];
             }
         }
     }
-    return lend(far, 'the way was nearly over');
+    return [far, 'the way was nearly over'];
 }

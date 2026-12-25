@@ -40,11 +40,6 @@ public final class AimCurve {
         lastTargetYaw = lastTargetPitch = Double.NaN;
     }
 
-    /** How long the view is behind something that goes past evenly, in seconds. It is another with every turn. */
-    public double lag() {
-        return 2 / yawStiffness;
-    }
-
     /** Whether it has arrived and rests. */
     public boolean still() {
         return yawStill && pitchStill;
@@ -58,6 +53,12 @@ public final class AimCurve {
      *     the exact middle, and starts again when the target has moved nearly that far off
      */
     public int[] frame(double yaw, double pitch, double targetYaw, double targetPitch, double seconds, double degreesPerPixel, double size) {
+        return frame(yaw, pitch, targetYaw, targetPitch, 0, 0, seconds, degreesPerPixel, size);
+    }
+
+    /** The same for a target that goes past at this rate, in degrees a second. The view goes along with it and does not trail behind. */
+    public int[] frame(double yaw, double pitch, double targetYaw, double targetPitch, double yawRate, double pitchRate, double seconds,
+        double degreesPerPixel, double size) {
         if (Double.isNaN(lastTargetYaw)
             || Math.hypot(wrap(targetYaw - lastTargetYaw), targetPitch - lastTargetPitch) > NEW_TURN) vary();
         lastTargetYaw = targetYaw;
@@ -81,14 +82,18 @@ public final class AimCurve {
         pitchStill = rests(pitchStill, pitchLeft, pitchSpeed, stop, start);
         if (yawStill) yawLeft = yawSpeed = yawRest = 0;
         if (pitchStill) pitchLeft = pitchSpeed = pitchRest = 0;
+        double alongYaw = yawStill || upright ? 0 : yawRate;
+        double alongPitch = pitchStill ? 0 : pitchRate;
         double turnYaw = 0;
         double turnPitch = 0;
         // small fixed steps, so that a slow frame (a minimized window draws 10 a second) does not overshoot
         for (double left = Math.min(seconds, MAX_FRAME); left > 0; left -= STEP) {
             double dt = Math.min(STEP, left);
             // a critically damped spring: gets there without swinging past
-            yawSpeed += (yawStiffness * yawStiffness * (yawLeft - turnYaw) - 2 * yawStiffness * yawSpeed) * dt;
-            pitchSpeed += (pitchStiffness * pitchStiffness * (pitchLeft - turnPitch) - 2 * pitchStiffness * pitchSpeed) * dt;
+            yawSpeed += (yawStiffness * yawStiffness * (yawLeft - turnYaw) + 2 * yawStiffness * (alongYaw - yawSpeed)) * dt;
+            pitchSpeed += (pitchStiffness * pitchStiffness * (pitchLeft - turnPitch) + 2 * pitchStiffness * (alongPitch - pitchSpeed)) * dt;
+            yawLeft += alongYaw * dt;
+            pitchLeft += alongPitch * dt;
             double speed = Math.hypot(yawSpeed, pitchSpeed);
             if (speed > topSpeed) {
                 yawSpeed *= topSpeed / speed;

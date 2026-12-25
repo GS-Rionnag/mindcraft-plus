@@ -1,6 +1,7 @@
 // Walks 100 blocks over natural terrain in a real client, from place to place it has never seen, and says how it went.
 //
 // Usage: node tests/client/terrain.js [walks] [seed]        5 walks if not given. One takes about half a minute.
+//   TERRAIN_PLACES='217,67,526>310,68,525;...'   these ways, to compare two versions on the same ones. It says each way it went
 //   TERRAIN_WATCH=1   cows stand beside the way, and it is to look at one in passing
 
 import { writeFileSync } from 'node:fs';
@@ -42,6 +43,15 @@ async function drop(x, z) {
     return null;
 }
 
+/** Puts the player at a place that was found before. */
+async function put([x, y, z]) {
+    await server(`forceload add ${x} ${z}`);
+    await sleep(700);
+    await server(`execute as @a run tp @s ${x + 0.5} ${y} ${z + 0.5} 0 -90`);
+    await sleep(700);
+    return status();
+}
+
 async function main() {
     startRelay();
     startAgent([]);
@@ -54,12 +64,13 @@ async function main() {
     const app = await connectApp();
     let went = 0;
     const spawn = await status(); // which is on land
-    for (let i = 0, place = 0; i < walks; place++) {
+    const places = process.env.TERRAIN_PLACES?.split(';').map(way => way.split('>').map(at => at.split(',').map(Number)));
+    for (let i = 0, place = 0; i < (places?.length ?? walks); place++) {
         if (place > walks * 6) throw new Error('This world is mostly water. Take another seed.');
         const angle = place * 2.4, out = 90 * Math.sqrt(place); // every way, from places spread evenly around there
         const x = Math.round(spawn.x + out * Math.cos(angle)), z = Math.round(spawn.z + out * Math.sin(angle));
-        const goal = await drop(Math.round(x + LENGTH * Math.cos(angle)), Math.round(z + LENGTH * Math.sin(angle)));
-        const start = goal && await drop(x, z);
+        const goal = places ? await put(places[i][1]) : await drop(Math.round(x + LENGTH * Math.cos(angle)), Math.round(z + LENGTH * Math.sin(angle)));
+        const start = places ? await put(places[i][0]) : goal && await drop(x, z);
         if (!start) continue;
         i++;
         const to = [goal.x, goal.y + 0.01, goal.z].map(Math.floor);
@@ -80,6 +91,8 @@ async function main() {
             const looks = relay.asked.filter(({ after, message }) => after >= from && message.op === 'aim' && message.x !== undefined).length;
             console.log(`      look ${i}: ${looks ? 'begun' : 'none'}. ${answer.text.split('\n').filter(line => /look/.test(line)).join(' ')}`);
         }
+        const on_leaves = await driver('console', { command: `execute if block ${to[0]} ${to[1] - 1} ${to[2]} #minecraft:leaves` });
+        console.log(`      way ${i}: ${[start.x, start.y, start.z].map(Math.floor)}>${to}${/passed/.test(on_leaves.text) ? ', which is on top of a tree' : ''}`);
         const now = await status();
         const how = movement(states);
         const there = Math.hypot(now.x - goal.x, now.z - goal.z) < 4.5;
