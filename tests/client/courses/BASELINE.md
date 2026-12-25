@@ -23,7 +23,12 @@ progress has to be looked for in `pathfinder`. Commit f048c4f (src 9155f0d97a, m
 | one_gap | 2/2, 99.3 ± 0.1, 4.5 s, turned 39°, 0.0 nods, jitter 0.0 |
 | doorway | 2/2, 99.3 ± 0.0, 4.0 s, turned 85°, 0.0 nods, jitter 0.0 |
 
-`pathfinder` was not played with it yet.
+## pathfinder, with the walking and digging of main
+
+10 of 35, score 28.9, no errors, on the second machine in three games. Every course once: **one run says little about a course**. Commit d8b8911d (src 8f65bfc576, mod 4221972e1b).
+
+Got there: parkour, thin (died 3 times), water_maze, weird_blocks, hazard_blocks, crowd, monsters, collect_logs, collect_obsidian and farm_house.
+Most others need what it does not do yet: to build, to dig its way, or to dig under water. Before the movement work it was 0 of 41.
 
 # The courses for rounds, on two machines
 
@@ -33,10 +38,12 @@ The branch dig-down, which digs with the button held. Seconds of each run, on Wi
 | course | this PC | nzxt |
 | --- | --- | --- |
 | stair_down.1 | 45.00, 45.95 | 45.7, 45.8 |
-| tunnel_dig.1 | 53.45, 53.20 | 51.6, 51.9 |
-| tunnel_run.1 | 4.65, 4.55 | 4.65, 4.65 |
+| tunnel_dig.1 (1) | 53.45, 53.20 | 51.6, 51.9 |
+| tunnel_run.1 (1) | 4.65, 4.55 | 4.65, 4.65 |
 | trunk.1 | 10.15 | 8.55, 8.60 |
 | ridge.1 | 8.95 | 9.55, 9.70 |
+
+(1) The tunnels have had other shapes since, with two bends, as there were only ten different ones. These times are of the old shape.
 
 # Before the movement work
 

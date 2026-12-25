@@ -1,7 +1,11 @@
 // The process of one game. run.js starts one for each (games.js) and tells it what to play. It ends with run.js.
 
 import process from 'node:process';
+import { whenStarted } from '../../lib/checks.js';
 import { suiteOf } from './suites.js';
+
+// the game and the bots are processes of their own, and go on when this one is killed
+whenStarted((pid, runs) => { if (process.connected) process.send({ [runs ? 'started' : 'gone']: pid }); });
 
 let game = null;
 let work = Promise.resolve();

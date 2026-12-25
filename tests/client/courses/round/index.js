@@ -54,6 +54,23 @@ export function walkable(ground, from, to) {
     return false;
 }
 
+/**
+ * A way of twenty steps with two bends in it: first along x, then to one side, then along x again, the lengths, the side and the room it begins in as the numbers have it.
+ * There have to be far more of them than anyone trains with, or the exam holds one that is known.
+ * @returns {{cells: Array<[number, number]>, size: [number, number], room: [number, number, number, number], start: [number, number]}} room is x and z of two corners.
+ */
+function bentWay(rng) {
+    const [side, deep, wide] = [rng.pick([-1, 1]), rng.int(3, 5), rng.int(1, 2)];
+    const [ahead, across] = [rng.int(6, 11), rng.int(4, 8)];
+    const [near, far] = [rng.int(0, 2), rng.int(0, 2)]; // more rock on the sides, which is seen from the room
+    const x = deep + 1;
+    const z = (side > 0 ? wide + 1 : across + 1 + Math.max(0, wide - 1)) + near;
+    const cells = Array.from({ length: 20 }, (_, i) => i < ahead ? [x + i, z] : i < ahead + across ? [x + ahead - 1, z + side * (i - ahead + 1)] : [x + i - across, z + side * across]);
+    const lowest = Math.min(z - wide, ...cells.map(([, at]) => at)), highest = Math.max(z + wide, ...cells.map(([, at]) => at));
+    if (lowest < 1) throw new Error('the way leaves the rock');
+    return { cells, size: [Math.max(...cells.map(([at]) => at)) + 3, highest + 2 + far], room: [1, z - wide, deep, z + wide], start: [Math.min(3, deep - 1), z] };
+}
+
 /** What each makes from a source of random numbers: a course without its name. */
 export const families = {
     // 20 steps from the room at the top to the gold. One block wide of play to each side leaves only one way to go
@@ -73,36 +90,29 @@ export const families = {
     },
     // a seam two high through stone, so that digging all of it leaves a tunnel. There is no command to dig a tunnel by itself
     tunnel_dig(rng) {
-        const [ahead, side] = [rng.int(8, 12), rng.pick([-1, 1])];
-        const z = side > 0 ? 3 : 16;
-        const [x1, x2] = [5, 4 + ahead];
-        const end = z + side * (20 - ahead);
+        const { cells, size: [sx, sz], room: [x1, z1, x2, z2], start: [x, z] } = bentWay(rng);
         return {
-            tags: ['dig'], timeout: 180, about: 'Dig out a seam of coal two high and 20 long with a bend in it, and pick all of it up',
-            size: [20, 8, 20], start: [3, 1, z], goal: { item: 'coal', count: 40, command: { name: 'collectBlocks', params: { type: 'coal_ore', num: 40 } } }, kit: TOOLS,
+            tags: ['dig'], timeout: 180, about: 'Dig out a seam of coal two high and 20 long with two bends in it, and pick all of it up',
+            size: [sx, 8, sz], start: [x, 1, z], goal: { item: 'coal', count: 40, command: { name: 'collectBlocks', params: { type: 'coal_ore', num: 40 } } }, kit: TOOLS,
             build(b) {
-                b.fill(0, 0, 0, 19, 0, 19, 'bedrock');
-                b.fill(0, 1, 0, 19, 7, 19, 'stone');
-                b.carve(1, 1, z - 2, 4, 3, z + 2);
-                b.fill(x1, 1, z, x2, 2, z, 'coal_ore');
-                b.fill(x2, 1, z + side, x2, 2, end, 'coal_ore');
+                b.fill(0, 0, 0, sx - 1, 0, sz - 1, 'bedrock');
+                b.fill(0, 1, 0, sx - 1, 7, sz - 1, 'stone');
+                b.carve(x1, 1, z1, x2, 3, z2);
+                for (const [cx, cz] of cells) b.fill(cx, 1, cz, cx, 2, cz, 'coal_ore');
             },
         };
     },
-    // the same shape, open: the roof is right over the head, and the goal behind the corner
+    // the same shape, open: the roof is right over the head, and the goal behind the corners
     tunnel_run(rng) {
-        const [ahead, side] = [rng.int(9, 13), rng.pick([-1, 1])];
-        const z = side > 0 ? 3 : 16;
-        const [x1, x2] = [6, 5 + ahead];
-        const end = z + side * (20 - ahead);
+        const { cells, size: [sx, sz], room: [x1, z1, x2, z2], start: [x, z] } = bentWay(rng);
+        const [ex, ez] = cells.at(-1);
         return {
-            tags: ['walk'], timeout: 40, about: 'Through a tunnel two high and 20 long with a bend in it',
-            size: [22, 6, 20], start: [2, 1, z], goal: { reach: [x2, 1, end], radius: 1 }, kit: [],
+            tags: ['walk'], timeout: 40, about: 'Through a tunnel two high and 20 long with two bends in it',
+            size: [sx, 6, sz], start: [x, 1, z], goal: { reach: [ex, 1, ez], radius: 1 }, kit: [],
             build(b) {
-                b.fill(0, 0, 0, 21, 5, 19, 'stone');
-                b.carve(1, 1, z - 2, 5, 3, z + 2);
-                b.carve(x1, 1, z, x2, 2, z);
-                b.carve(x2, 1, z, x2, 2, end);
+                b.fill(0, 0, 0, sx - 1, 5, sz - 1, 'stone');
+                b.carve(x1, 1, z1, x2, 3, z2);
+                for (const [cx, cz] of cells) b.carve(cx, 1, cz, cx, 2, cz);
             },
         };
     },
