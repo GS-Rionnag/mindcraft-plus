@@ -1,0 +1,202 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Planning } from '../../src/body/path/plan.js';
+import { SimWorld } from './helpers/sim_body.js';
+import { random } from './helpers/flooded.js';
+import { pits } from './helpers/pits.js';
+import { deepestFall, go, learnAll, near } from './helpers/travel.js';
+
+test('up steps, down steps and off a ledge', async () => {
+    const world = new SimWorld();
+    for (let i = 0; i < 5; i++) world.fill(-1, 64, 5 + i, 1, 64 + i, 5 + i, 'stone');
+    world.fill(-1, 64, 10, 1, 68, 14, 'stone');
+    near(await go(world, [0, 69, 13]), [0, 69, 13]);
+    near(await go(world, [0, 64, 0], { start: { z: 13.5, y: 69, yaw: 180 } }), [0, 64, 0]);
+    world.fill(-1, 64, 15, 1, 65, 15, 'stone');
+    near(await go(world, [0, 66, 15], { start: { z: 12.5, y: 69 } }), [0, 66, 15]);
+});
+
+test('not into a deep hole beside its feet that it has not looked into', async () => {
+    let falls = 0;
+    // with its middle over the hole already it has to know the block beside it, or cannot tell which of the two holds it
+    const before = ({ memory }) => memory.learn({ world: 'sim', dimension: 'overworld', types: [{ name: 'grass_block', bottom: 0, top: 1 }], cells: [0, 0, 63, 0] });
+    for (const x of [0.62, 0.7, 0.78, 0.86, 0.94, 1.02, 1.1, 1.18]) {
+        for (const yaw of [-90, 0, 90, 180]) {
+            const world = new SimWorld();
+            world.fill(1, 56, 0, 1, 63, 0, 'air');
+            const result = await go(world, [5, 64, 0], { start: { x, yaw }, before: x > 1 ? before : undefined });
+            if (Math.min(...result.trace.map(({ y }) => y)) < 63) falls++;
+            else near(result, [5, 64, 0]);
+        }
+    }
+    assert.equal(falls, 0);
+});
+
+test('sets off from ground under its feet that it has not seen', async () => {
+    const slabs = new SimWorld();
+    slabs.fill(-12, 64, -12, 12, 64, 12, 'smooth_stone_slab type=bottom');
+    for (const yaw of [-90, 90]) near(await go(slabs, [8, 64.5, 0], { start: { y: 64.5, yaw } }), [8, 64.5, 0]);
+    // landed with its middle past the edge of the block that holds it, over air that it saw
+    const ledge = new SimWorld((x) => x < 1 ? 63 : 62);
+    const before = ({ memory }) => memory.learn({ world: 'sim', dimension: 'overworld', types: [{ name: 'air' }], cells: [0, 1, 63, 0] });
+    for (const yaw of [-90, 90]) near(await go(ledge, [6, 63, 0], { start: { x: 1.2, yaw }, before }), [6, 63, 0]);
+    // at a corner more than one could hold it, which only a look at its feet tells
+    const corner = new SimWorld((x, z) => x < 1 || z < 1 ? 63 : 62);
+    const over = ({ memory }) => memory.learn({ world: 'sim', dimension: 'overworld', types: [{ name: 'air' }], cells: [0, 1, 63, 1] });
+    near(await go(corner, [6, 63, 6], { start: { x: 1.2, z: 1.2 }, before: over }), [6, 63, 6]);
+});
+
+test('up steps a block wide with nothing beside them, from any side', async () => {
+    const world = new SimWorld();
+    for (let i = 0; i < 6; i++) world.fill(0, 64, 4 + i, 0, 64 + i, 4 + i, 'stone');
+    world.fill(0, 64, 10, 0, 69, 14, 'stone');
+    for (const [x, z, yaw] of [[6.499, 0.585, 56.8], [-4.693, -2.505, 2.1], [-5.212, -1.337, -73.8], [4.12, 2.5, -110.5], [6.072, -1.726, -56.1], [6.5, 0.469, 97], [-3.98, -3.492, -108.2], [-5.5, 0.444, 20.7]]) {
+        const result = await go(world, [0, 70, 12], { start: { x, z, yaw } });
+        near(result, [0, 70, 12]);
+        let top = 0;
+        for (const { y, on_ground } of result.trace) {
+            assert.ok(y > top - 1.3, `fell from ${top} to ${y}, begun at ${x} ${z}`);
+            if (on_ground) top = Math.max(top, y);
+        }
+    }
+});
+
+test('round the corner of steps a block wide, high over the ground', async () => {
+    // from these places it used to come down beside the corner or past it
+    for (const [side, x, z, yaw, known] of [[-1, -2.148, -1.406, 21.8], [-1, -1.838, 1.176, -132.9], [-1, 2.799, 0.945, 177.4],
+        [1, 2.02, 0.542, -161.4], [1, -2.471, 0.902, 69.9], [-1, 2.807, 1.062, 138.7, true], [1, -2.114, 0.507, -127.3, true]]) {
+        const world = new SimWorld();
+        for (let i = 0; i < 5; i++) world.set(0, 64 + i, 4 + i, 'stone');
+        world.set(0, 68, 9, 'stone');
+        for (let i = 1; i < 5; i++) world.set(side * i, 68 + i, 9, 'stone');
+        world.fill(side * 6 - 1, 72, 8, side * 6 + 1, 72, 10, 'stone');
+        const before = (body) => { // it knows the way, and so runs
+            const types = [], cells = [];
+            for (let x = -8; x <= 8; x++) for (let y = 63; y <= 76; y++) for (let z = -1; z <= 12; z++) cells.push(types.push(world.kind(x, y, z).seen) - 1, x, y, z);
+            if (known) body.memory.learn({ world: 'sim', dimension: 'overworld', types, cells });
+        };
+        const result = await go(world, [side * 6, 73, 9], { start: { x, z, yaw }, before });
+        near(result, [side * 6, 73, 9]);
+        let from = 64;
+        for (const { y, on_ground } of result.trace) {
+            if (on_ground) from = y;
+            assert.ok(from - y < 2, `fell from ${from}, begun at ${x} ${z}`);
+        }
+    }
+});
+
+test('notices a hole in a bridge that it knew without one', async () => {
+    for (const side of [0, 1]) for (const [x, z] of [[0.5, 0.5], [0.3, 0.2], [0.7, -0.1], [0.4, -0.4]]) {
+        const world = new SimWorld(() => 40);
+        world.fill(-side, 63, -3, side, 63, 40, 'stone');
+        const before = ({ memory }) => {
+            learnAll(memory, world, [-3, 60, -4], [3, 66, 40]);
+            world.fill(-side, 63, 20, side, 63, 20, 'air');
+        };
+        const { trace } = await go(world, [0, 64, 36], { start: { x, z }, before });
+        assert.ok(Math.min(...trace.map(({ y }) => y)) > 63.5, `${2 * side + 1} wide, begun at ${x} ${z}: fell`);
+    }
+});
+
+test('does not plan again for changes behind it', async () => {
+    const world = new SimWorld(() => 40);
+    world.fill(-1, 63, -3, 1, 63, 40, 'stone');
+    const plans = async (behind) => {
+        let count = 0, name = 'stone';
+        const { advance } = Planning.prototype;
+        const seen = new Set();
+        Planning.prototype.advance = function (limits) {
+            if (!seen.has(this)) count++;
+            seen.add(this);
+            return advance.call(this, limits);
+        };
+        try {
+            const { reason } = await go(world, [0, 64, 36], { before: ({ memory }) => learnAll(memory, world, [-3, 60, -4], [3, 66, 40]), on_tick: ({ player, memory }) => {
+                if (!behind || player.pos.z < 6) return;
+                name = name === 'stone' ? 'dirt' : 'stone'; // the one or the other, every tick
+                memory.learn({ world: 'sim', dimension: 'overworld', types: [{ name, bottom: 0, top: 1 }], cells: [0, 0, 63, Math.floor(player.pos.z) - behind] });
+            } });
+            assert.equal(reason, null);
+        } finally {
+            Planning.prototype.advance = advance;
+        }
+        return count;
+    };
+    const usual = await plans(0);
+    assert.equal(await plans(3), usual);
+    assert.ok(await plans(-3) > usual, 'but for those ahead it does');
+});
+
+test('does not fall into pits while it searches on hills', async () => {
+    const { advance } = Planning.prototype;
+    // as quick as it is in the game, but the same on every computer: a plan that takes long comes when it is elsewhere
+    Planning.prototype.advance = function ({ ms }) {
+        return advance.call(this, { max_nodes: ms * 80 });
+    };
+    try {
+        for (const seed of [57, 48, 30]) {
+            const { world, start, goal } = pits(seed);
+            let trace;
+            const before = (body) => { ({ trace } = body); };
+            await go(world, goal, { start, radius: 1, states: 1100, before }).catch(() => {}); // it is still going then
+            const fell = deepestFall(trace);
+            assert.ok(fell < 3.4, `fell ${fell.toFixed(1)} on seed ${seed}`);
+        }
+    } finally {
+        Planning.prototype.advance = advance;
+    }
+});
+
+test('does not turn to and fro between pillars', async () => {
+    let flips = 0, ticks = 0;
+    for (const seed of [1, 7, 13, 25, 27, 30]) {
+        const { next, between } = random(seed);
+        const world = new SimWorld();
+        for (let i = 0; i < 70; i++) {
+            const x = between(-14, 14), z = between(3, 32);
+            world.fill(x, 64, z, x, 64 + between(1, 3), z, 'stone');
+        }
+        const aims = [];
+        const before = (body) => {
+            const aim = body.aimAlong.bind(body);
+            body.aimAlong = (yaw, pitch) => {
+                aims.push([body.trace.length, yaw]);
+                return aim(yaw, pitch);
+            };
+        };
+        const { trace, reason } = await go(world, [0, 64, 36], { start: { yaw: next() * 360 - 180 }, radius: 1, before });
+        assert.equal(reason, null);
+        ticks += trace.length;
+        for (let i = 2; i < aims.length; i++) {
+            const [there, back] = [i - 1, i].map(at => ((aims[at][1] - aims[at - 1][1] + 180) % 360 + 360) % 360 - 180);
+            if (aims[i][0] - aims[i - 2][0] <= 12 && there * back < 0 && Math.min(Math.abs(there), Math.abs(back)) > 8) flips++;
+        }
+    }
+    assert.ok(flips <= 8, `aimed one way and back ${flips} times in ${(ticks / 20).toFixed(0)} s`);
+});
+
+for (const gap of [1, 2, 3]) {
+    test(`over a gap of ${gap}, level and with a landing a block wide`, async () => {
+        const world = new SimWorld(() => 40);
+        world.fill(0, 63, -3, 0, 63, 3, 'stone');
+        // the longest jump needs a block to run from
+        world.fill(0, 63, 4 + gap, 0, 63, 4 + gap, 'stone');
+        if (gap === 3) world.set(0, 63, 6 + gap, 'stone');
+        if (gap === 3) world.set(0, 63, 5 + gap, 'stone');
+        world.fill(0, 63, 5 + gap * 2, 0, 63, 12 + gap * 2, 'stone');
+        near(await go(world, [0, 64, 10 + gap * 2]), [0, 64, 10 + gap * 2]);
+    });
+}
+
+for (const [name, bottom, below] of [['a pit', 52, 'air'], ['lava', 62, 'lava']]) {
+    test(`begun with its middle over the edge of ${name}`, async () => {
+        const world = new SimWorld();
+        world.fill(1, bottom, -3, 12, 63, 3, below);
+        // x, z and yaw of the start, and where to. The block that holds it is out of view
+        for (const [x, z, yaw, gx, gz] of [[1.13, -2.03, -51, 14, 0], [1.24, 0.12, 9, 14, 0], [1, -0.8, 68, 14, 0], [1.2, 2.24, 6, 4, 12], [1.24, -2.32, -113, 5, 12], [1, 2.46, -122, 8, 11]]) {
+            const { trace, reason } = await go(world, [gx, 64, gz], { start: { x, z, yaw }, radius: 1 });
+            assert.equal(reason, null);
+            assert.ok(trace.every(({ y }) => y > 63.9), `went over the edge from ${x} ${z}`);
+        }
+    });
+}

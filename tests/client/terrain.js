@@ -17,7 +17,7 @@ const walks = Number(process.argv[2] ?? 5);
 const seed = Number(process.argv[3] ?? 7);
 const LENGTH = 100;
 
-/** On the ground at x, z or close by, looking at the sky, so that nothing there is seen before the walk. Null in a lake. */
+/** On the ground at x, z or close by, looking at the sky, so that nothing there is seen before the walk. Null in a lake or a wood. */
 async function drop(x, z) {
     await server('execute as @a at @s run tp @s ~ ~ ~ 0 -90');
     // the game refuses a place that is all water or trees
@@ -30,13 +30,18 @@ async function drop(x, z) {
         if (!came) continue;
         await server('execute as @a at @s run tp @s ~ ~ ~ 0 -90');
         let last = await status();
-        return until('the player to stand', async () => {
+        const stood = await until('the player to stand', async () => {
             await sleep(200);
             const now = await status();
             const still = Math.abs(now.y - last.y) < 0.001;
             last = now;
             return still && now;
         });
+        // on top of a tree, where nobody can walk to. The server does not say what is there, but it can lift the player
+        await server('execute as @a at @s if block ~ ~-1 ~ #minecraft:leaves run tp @s ~ ~3 ~');
+        await sleep(150);
+        if ((await status()).y > stood.y + 1) continue;
+        return stood;
     }
     return null;
 }

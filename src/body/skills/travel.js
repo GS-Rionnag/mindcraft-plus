@@ -576,7 +576,10 @@ class Traveller {
         const ways = [() => this.aim(yawTo(this.state, point), this.glimpse(point), 0.1), ...[0, 0.4, -0.4].map(up => () => this.aimAt({ ...point, y: point.y + up }))];
         // what is right under an edge shows from the edge. Sneaking, one does not fall off it
         const home = this.state;
-        if (over_edge) ways.splice(-2, 2, () => this._sneakTo(point));
+        if (over_edge) ways.splice(0, 4, () => { // it looks down on the way there
+            this.aim(yawTo(this.state, point), this.glimpse(point), 0.1);
+            return this._sneakTo(point, () => this.memory.get(...at));
+        }, ways[1]);
         for (const look of ways) {
             if (this.memory.get(...at)) break;
             await look();
@@ -585,7 +588,8 @@ class Traveller {
                 if ((await this.next()).aimed) after++;
             }
         }
-        if (over_edge && this.held === 'sneak') await this._sneakTo(home);
+        const [x, y, z] = blockOf({ ...this.state, y: this.state.y - 0.1 });
+        if (over_edge && this.held === 'sneak' && this.memory.get(x, y, z)?.top === undefined) await this._sneakTo(home); // it hangs over the edge
         if (!this.memory.get(...at)) this._ignore(point); // it is hidden from here
         else if (this.memory.learned === learned) this.failures++;
     }
@@ -616,8 +620,8 @@ class Traveller {
         });
     }
 
-    async _sneakTo(point) {
-        for (let i = 0; i < 40; i++) {
+    async _sneakTo(point, seen = () => false) {
+        for (let i = 0; i < 40 && !seen(); i++) {
             // on a ladder it would sneak right off it
             if (!this.state.on_ground || flatDistance(point, this.state) < 0.3) break;
             this.hold([...keysTowards(this.state, { x: point.x - this.state.x, z: point.z - this.state.z }), 'sneak']);

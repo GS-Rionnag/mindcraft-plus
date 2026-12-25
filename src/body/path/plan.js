@@ -24,6 +24,8 @@ const UNSEEN = 2;
 const SHORTCUT = 10;
 /** For going to look somewhere down a drop that cannot be climbed again, which may be a trap. */
 const ONE_WAY = 15;
+/** For diving to look somewhere when the goal is higher up. Hardly any way there begins on the ground of a lake. */
+const DIVE = 30;
 /** Under what was not seen there is ground far more often than a hole. */
 const HOLE = 4;
 /** For each block crossed with nothing to stand on, which a jump may do. */
@@ -269,7 +271,7 @@ class Search {
         const { place } = node;
         const { previous } = this.options;
         const key = this.key(x, y, z);
-        let cost = node.g + Math.hypot(x - place.x, z - place.z) + more + (node.one_way ? ONE_WAY : 0);
+        let cost = node.g + Math.hypot(x - place.x, z - place.z) + more + (node.one_way ? ONE_WAY : 0) + (place.under && this.goal.y > place.y + 1 ? DIVE : 0);
         if (previous && Math.hypot(x + 0.5 - previous.x, y + 0.5 - previous.y, z + 0.5 - previous.z) <= STAY) cost -= STAY;
         if (this.edges.get(key)?.cost <= cost) return;
         const edge = { cost, node, at: [x, y, z], score: cost + this.left(x, y, z) };
