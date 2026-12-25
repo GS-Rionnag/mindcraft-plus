@@ -129,6 +129,7 @@ async function fight(kind, num, { may_flee = false, task = 'attack', ...params }
     const alive = await left(kind);
     if (end !== 'done' && !may_flee) throw new Error(`${end}: ${message}`);
     if (end === 'done' && alive) throw new Error(`it says it is done, and ${alive} are alive: ${message}`);
+    if (end === 'interrupted') return `not won, the owner or somebody at this PC stopped it: ${message}`;
     if (!alive !== (end === 'done')) return `not won: ${message}`;
     return end === 'done' ? '' : `not won: ${message}`;
 }
