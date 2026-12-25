@@ -62,6 +62,7 @@ net/minecraft/client/KeyMapping.isDown
 net/minecraft/client/KeyMapping.isUnbound
 net/minecraft/client/KeyMapping.matches
 net/minecraft/client/Minecraft.font
+net/minecraft/client/Minecraft.gameDirectory
 net/minecraft/client/Minecraft.gameMode
 net/minecraft/client/Minecraft.gameRenderer
 net/minecraft/client/Minecraft.getCurrentServer

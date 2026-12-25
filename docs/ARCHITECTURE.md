@@ -234,9 +234,14 @@ OutsideAgents ─────┘                  src/body/skills/              
   not dig it. The brain's commands take the words from the owner's own message, and work only in a turn that it began. What
   an outside agent says is marked as told by it, and it cannot lift what the owner said.
 - `remember/store.js` writes a file beside the old one, forces it to disk, and keeps the one before for when it is damaged.
-- A server is a new world at every visit, because another world may be behind the same address. The owner says which it
-  is (`nameServer`), and the notes under that name count then, together with those of the visit. Without a name they are dropped when the next visit
-  begins. Until it has a name, bans from all servers hold. The address is in the name the mod gives a world, so that name goes into no prompt, log or file: only a hash of it.
+- A server is a new world at every visit, because another world may be behind the same address. The mod names it
+  `server:<mark>#<visit>`. The mark is an HMAC of the address (`ServerMark`), with a random key that stays in the game's folder, so
+  the address is in no message, prompt, log or file. The owner names a server once (`nameServer`), and at the next visit with that
+  mark the name is taken by itself. It is a guess then, and so is a name the owner has just given: the notes under it are only
+  read, and new ones are kept in a folder of the visit. The first noted chest that is seen where it was makes it certain. The visit's notes
+  then go into those of the name, which are corrected from there on. Two that are not there, and none that is, set the name aside for the visit.
+  When neither happens, the visit's notes go under the name when the next visit begins, and replace nothing. Without a name they are
+  dropped then. Until the owner has said the name on this visit or a chest has confirmed it, bans from all servers hold.
 - `skills/look_around.js` is the one way to look around for something. `lookAround` has the mod turn the head round in one
   movement (`LookRound` there), asks a function in every state whether there is something, and a reaction time later has
   the head come to rest, which the mod does out of the speed it has, where the thing is well on the screen (`restingPlace`).

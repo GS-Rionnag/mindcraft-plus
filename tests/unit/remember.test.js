@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
@@ -12,7 +12,9 @@ import { brainAgent, until, use, withOutside } from './helpers/drivers.js';
 
 const HERE = { x: 0.5, y: 64, z: 0.5 };
 const OWN = 'single:New World#1700000000000';
-const SERVER = 'server:play.toms-place.net:25570#1766700000000';
+const TOMS = 'server:5d41402abc4b2a76b9719d911017c592'; // as the mod marks its address
+const OTHER = 'server:7d793037a0760186574b0282f2f435e7';
+const SERVER = `${TOMS}#1766700000000`;
 const BARREL = [5, 64, 5];
 const HOUR = 60 * 60 * 1000;
 
@@ -36,7 +38,6 @@ function open(dir, { world = OWN, dimension = 'overworld', blocks = {} } = {}) {
 
 const chestAt = (...at) => ({ name: 'chest', block: at });
 const seen = (at, name) => ({ types: [{ name }], cells: [0, ...at] });
-const allFiles = (dir) => readdirSync(dir, { recursive: true }).map(String).filter(name => statSync(path.join(dir, name)).isFile());
 
 // ---- chests ----
 
@@ -108,45 +109,171 @@ test('numbers and times are as a person remembers them', () => {
 
 // ---- servers ----
 
-test('a server is known by the name the owner gives it, and what was noted before that counts for it', async t => {
+const IRON = [3, 64, 4], COAL = [9, 64, 9], GOLD = [20, 64, 1];
+
+/** An earlier visit: three chests noted at Tom's server, which the owner named, and a ban. */
+async function toms(dir) {
+    const notes = open(dir, { world: SERVER, blocks: { [BARREL.join()]: { name: 'barrel' } } });
+    notes.noteChest(chestAt(...IRON), { iron_ingot: 34 }, false);
+    notes.forbid(BARREL, 'never take from my barrel');
+    assert.ok(notes.nameServer('Tom\'s server').done);
+    notes.noteChest(chestAt(...COAL), { coal: 5 }, false);
+    notes.noteChest(chestAt(...GOLD), { gold_ingot: 2 }, false);
+    await notes.saved();
+}
+const noted = (notes) => [IRON, COAL, GOLD].map(at => notes.chest(at) !== null);
+let visits = 0;
+const visit = (address = TOMS) => `${address}#${1766800000000 + ++visits}`;
+
+test('a server is named once: at the same address the bot takes that name by itself, and does not ask', async t => {
     const dir = folder(t);
-    const blocks = { [BARREL.join()]: { name: 'barrel' } };
-    const first = open(dir, { world: SERVER, blocks });
-    first.noteChest(chestAt(3, 64, 4), { iron_ingot: 34 }, false);
-    first.forbid(BARREL, 'never take from my barrel');
-    assert.ok(first.nameServer('Tom\'s server').done);
-    assert.ok(first.chest([3, 64, 4]));
-    await first.saved();
-    assert.ok(open(dir, { world: SERVER, blocks }).chest([3, 64, 4]), 'the same visit after a restart of the bot');
-
-    const next = open(dir, { world: 'server:play.toms-place.net:25570#1766800000000', blocks });
-    assert.equal(next.chest([3, 64, 4]), null, 'another world may be behind the address');
-    assert.ok(next.banOn(BARREL, 'barrel'), 'a ban holds until it is known which server it is');
-    assert.match(next.lines(HERE, ''), /You know "Tom's server"/);
-    next.noteChest(chestAt(9, 64, 9), { coal: 1 }, false);
-    assert.match(next.nameServer('toms server').text, /This is "Tom's server"\. You remember 2 chests/);
-    assert.ok(next.chest([3, 64, 4]) && next.chest([9, 64, 9]));
-
-    assert.ok(next.nameServer('Bob\'s server').done, 'the owner had it wrong');
-    assert.deepEqual([next.chest([3, 64, 4]), next.chest([9, 64, 9])?.items], [null, { coal: 1 }]);
-    assert.equal(next.banOn(BARREL, 'barrel'), null);
-    await next.saved();
-    const third = open(dir, { world: 'server:10.0.0.5#1766900000000', blocks });
-    third.nameServer('Tom\'s server');
-    assert.ok(third.chest([3, 64, 4]) && third.banOn(BARREL, 'barrel'));
-    assert.equal(third.chest([9, 64, 9]), null);
+    await toms(dir);
+    const again = open(dir, { world: SERVER });
+    assert.deepEqual(noted(again), [true, true, true], 'the same visit after a restart of the bot');
+    assert.deepEqual(again.news, []);
+    for (let i = 0; i < 2; i++) {
+        const next = open(dir, { world: visit() });
+        assert.deepEqual(next.news, ['I take this to be "Tom\'s server".']);
+        assert.deepEqual(noted(next), [true, true, true]);
+        assert.match(next.lines(HERE, 'iron'), /You take this to be "Tom's server"[^]*half a stack iron_ingot/);
+        assert.doesNotMatch(next.lines(HERE, ''), /has not said/);
+        next.noteChest(chestAt(30 + i, 64, 1), { dirt: 1 }, false);
+        await next.saved();
+    }
+    const last = open(dir, { world: visit() });
+    assert.equal(last.near(HERE).length, 5, 'also what was noted on visits on which nothing old was seen');
+    await last.saved();
+    assert.equal(readdirSync(dir).filter(name => name.startsWith('visit-')).length, 0);
+    const other = open(dir, { world: visit(OTHER) });
+    assert.deepEqual([other.server, other.near(HERE), other.news], [null, [], []]);
+    await other.saved();
+    const unmarked = open(dir, { world: visit('server:') });
+    assert.equal(unmarked.server, null);
 });
 
-test('without a name the notes of a visit end with it, and the address is nowhere', async t => {
+test('while the name is a guess nothing is dropped, and from the first chest that is where it was the notes are corrected', async t => {
+    const dir = folder(t);
+    await toms(dir);
+    let next = open(dir, { world: visit() });
+    next.see(seen(IRON, 'air'));
+    next.see(seen(IRON, 'air'));
+    next.forget(IRON);
+    assert.deepEqual(noted(next), [false, true, true], 'it does not go there again');
+    assert.equal(next.server, 'Tom\'s server', 'one place is one place, however often it is seen');
+    await next.saved();
+
+    next = open(dir, { world: visit() });
+    assert.deepEqual(noted(next), [true, true, true]);
+    next.noteChest(chestAt(30, 64, 1), { dirt: 1 }, false);
+    next.see(seen(IRON, 'air'));
+    next.see({ types: [{ name: 'air' }, { name: 'chest' }], cells: [0, ...GOLD, 1, ...COAL] }); // one that is right counts more
+    assert.deepEqual(noted(next), [false, true, false]);
+    assert.match(next.lines(HERE, ''), /the owner calls "Tom's server"/);
+    assert.equal(next.lines(HERE, '').match(/CHANGED/g).length, 2);
+    assert.ok(next.chest([30, 64, 1]));
+    await next.saved();
+    const last = open(dir, { world: visit() });
+    assert.deepEqual(noted(last), [false, true, false]);
+    assert.ok(last.chest([30, 64, 1]));
+});
+
+test('when two noted chests are not there and none was, the name is set aside for the visit, said once, and its notes stay', async t => {
+    const dir = folder(t);
+    await toms(dir);
+    const world = visit();
+    const next = open(dir, { world });
+    next.news.length = 0;
+    next.noteChest(chestAt(40, 64, 1), { dirt: 1 }, false);
+    next.see(seen(IRON, 'air'));
+    next.see(seen(COAL, 'stone'));
+    next.see(seen(GOLD, 'chest')); // too late
+    assert.equal(next.news.length, 1);
+    assert.match(next.news[0], /does not look like "Tom's server"/);
+    assert.deepEqual([next.server, ...noted(next)], [null, false, false, false]);
+    assert.ok(next.chest([40, 64, 1]), 'what was noted on this visit stays');
+    assert.match(next.lines(HERE, ''), /CHANGED: This does not look like/);
+    await next.saved();
+    const restarted = open(dir, { world });
+    assert.deepEqual([restarted.server, restarted.news, noted(restarted)], [null, [], [false, false, false]]);
+    await restarted.saved();
+    const last = open(dir, { world: visit() });
+    assert.deepEqual([...noted(last), last.chest([40, 64, 1])], [true, true, true, null]);
+});
+
+test('the owner may name the wrong server: it is set aside, and naming the right one brings everything back', async t => {
+    const dir = folder(t);
+    await toms(dir);
+    const blocks = { [IRON.join()]: { name: 'air' }, [COAL.join()]: { name: 'air' }, [BARREL.join()]: { name: 'barrel' } };
+    const other = open(dir, { world: visit(OTHER), blocks });
+    other.noteChest(chestAt(40, 64, 1), { dirt: 1 }, false);
+    assert.match(other.nameServer('toms server').text, /does not look like "Tom's server".*say it again/, 'by what was seen before it was named');
+    assert.deepEqual(other.news, [], 'the owner reads it in the answer');
+    assert.equal(other.server, null);
+    assert.ok(other.nameServer('Bob\'s server').done);
+    assert.equal(other.banOn(BARREL, 'barrel'), null);
+    assert.ok(other.chest([40, 64, 1]));
+    await other.saved();
+    const right = open(dir, { world: visit() });
+    assert.deepEqual([right.server, ...noted(right)], ['Tom\'s server', true, true, true]);
+    await right.saved();
+    assert.equal(open(dir, { world: visit(OTHER) }).server, 'Bob\'s server');
+});
+
+test('a name can be wrong although a chest was where it was noted, and what was noted meanwhile goes to the right one', async t => {
+    const dir = folder(t);
+    await toms(dir);
+    const next = open(dir, { world: visit(), blocks: { [IRON.join()]: { name: 'chest' }, '1,64,1': { name: 'barrel' } } });
+    next.noteChest(chestAt(40, 64, 1), { dirt: 1 }, false);
+    next.forbid([1, 64, 1], 'nor this one');
+    assert.match(next.nameServer('Bob\'s server').text, /You call this server "Bob's server"/);
+    assert.deepEqual([...noted(next), next.chest([40, 64, 1])?.items], [false, false, false, { dirt: 1 }]);
+    assert.ok(next.banOn([1, 64, 1], 'barrel'));
+    await next.saved();
+    const last = open(dir, { world: visit(OTHER) });
+    last.nameServer('Tom\'s server');
+    assert.deepEqual([...noted(last), last.chest([40, 64, 1])], [true, true, true, null]);
+});
+
+test('said again, the name holds although chests are gone, and only those are dropped', async t => {
+    const dir = folder(t);
+    await toms(dir);
+    const next = open(dir, { world: visit(), blocks: { [IRON.join()]: { name: 'air' }, [COAL.join()]: { name: 'air' } } });
+    assert.equal(next.server, null);
+    next.nameServer('Tom\'s server');
+    assert.deepEqual([next.server, ...noted(next)], ['Tom\'s server', false, false, true]);
+});
+
+test('until it is certain which server it is, the bans of all hold, and those of the visit go with it', async t => {
+    const dir = folder(t);
+    await toms(dir);
+    const blocks = { [BARREL.join()]: { name: 'barrel' }, '1,64,1': { name: 'barrel' } };
+    const bobs = open(dir, { world: visit(OTHER), blocks });
+    assert.ok(bobs.banOn(BARREL, 'barrel'));
+    bobs.nameServer('Bob\'s server');
+    assert.equal(bobs.banOn(BARREL, 'barrel'), null);
+    bobs.forbid([1, 64, 1], 'mine');
+    await bobs.saved();
+    const next = open(dir, { world: visit(), blocks });
+    assert.ok(next.banOn(BARREL, 'barrel') && next.banOn([1, 64, 1], 'barrel'), 'a guess');
+    next.see(seen(IRON, 'chest'));
+    assert.ok(next.banOn(BARREL, 'barrel'));
+    assert.equal(next.banOn([1, 64, 1], 'barrel'), null);
+    assert.ok(next.permit(BARREL, 'take from it').done);
+    await next.saved();
+    const last = open(dir, { world: visit(), blocks });
+    assert.equal(last.banOn(BARREL, 'barrel'), null, 'no line about an earlier visit still holds');
+    assert.match(last.banOn([1, 64, 1], 'barrel').world, /^server-bob/);
+});
+
+test('without a name the notes of a visit end with it, and an address is no name', async t => {
     const dir = folder(t);
     const notes = open(dir, { world: SERVER });
     notes.noteChest(chestAt(3, 64, 4), { iron_ingot: 34 }, false);
     await notes.saved();
     assert.ok(open(dir, { world: SERVER }).chest([3, 64, 4]), 'a restart of the bot does not end the visit');
     for (const name of ['play.toms-place.net', 'toms-place.net:25570', '192.168.1.7', 'localhost', '  ']) assert.equal(notes.nameServer(name).done, false, name);
-    const text = [notes.lines(HERE, 'iron'), notes.recall(HERE), ...allFiles(dir).map(name => name + readFileSync(path.join(dir, name), 'utf8'))].join('\n');
-    assert.doesNotMatch(text, /toms-place|25570/);
-    const next = open(dir, { world: 'server:play.toms-place.net:25570#1766800000000' });
+    const next = open(dir, { world: visit() });
+    assert.equal(next.chest([3, 64, 4]), null);
     await next.saved();
     assert.equal(readdirSync(dir).filter(name => name.startsWith('visit-')).length, 0);
     assert.match(open(null).nameServer('Home').text, /needs no name/);

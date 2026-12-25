@@ -153,12 +153,16 @@ leave and come back, because it cannot tell whether that is the same world.
 | `/bot where did we have coal?` | It answers from memory, without moving |
 | `/bot never take from my barrel` | That barrel stays shut, whoever asks, and it is not dug either. It reads your words back to you with the place, so check that it is the right one |
 | `/bot you can use my barrel again` | Lifts that |
-| `/bot this is Tom's server` | On a server it cannot tell where it is. Say it once each time you join, and it uses what it noted there before, and keeps what it notes now. Without that it forgets its notes when you leave |
+| `/bot this is Tom's server` | Say it once for each server. When you join it again, the bot says "I take this to be Tom's server" and uses what it noted there. Until a server has a name, it forgets its notes of it when you leave |
 
 - When a chest is gone, or no longer holds what it remembered, it says so once and corrects its notes.
 - Everything is in the folder `memories`, on this PC only. `yours.txt` there has what you told it to leave alone. You may edit
   it: a line that you take out no longer holds. The rest only the program writes.
-- The address of a server is not kept. Give it a name, not the address.
+- When two chests are not where it noted them on that server, and none is, it says once that this does not look like Tom's
+  server, and leaves those notes as they are. It does the same when you name the wrong one. If it is right after all, say it again.
+- The address of a server is not kept and does not leave the game. The mod makes a mark from it with a random key, which is in
+  `mindcraft-client.key` beside the game's `options.txt`. Do not give that file away. Without it you have to name your servers
+  again. Give a server a name, not its address.
 - It cannot see what you do in a chest yourself. If you were at one, it says that its note may be old.
 
 ## How it looks around
