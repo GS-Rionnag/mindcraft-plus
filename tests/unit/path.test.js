@@ -260,6 +260,25 @@ test('explores without swinging between two ways alike', () => {
     assert.ok(turns <= 1 && steps < 50, `turned back ${turns} times in ${steps} moves`);
 });
 
+test('does not go to look down a pit it cannot leave while there is another way on', () => {
+    // a pit three deep right across, that may be jumped or may go on at its bottom: the far side was not seen
+    const pit = draw(['#####????', '###  ????', '###  ????', '###  ????', 'S    ????', '     ????', '     ????', '     ????']);
+    const looked = plan({ ...pit, goal: { x: 8.5, y: 4, z: 0.5, radius: 0.4 } });
+    assert.equal(looked.status, 'partial');
+    assert.ok(looked.moves.every(({ to }) => to[1] === 4), JSON.stringify(looked));
+    // by sight, from the start, with a way round it or a jump over it
+    for (const side of ['###  ####', '#########']) {
+        const drawn = draw(['#########|#########', `###  ####|${side}`, `###  ####|${side}`, `###  ####|${side}`, 'S       G|         ', '         |         ', '         |         ', '         |         ']);
+        const { status, steps } = explore(drawn);
+        assert.equal(status, 'found');
+        assert.ok(steps < 16, `${steps} moves`);
+    }
+});
+
+test('a drop that cannot be undone is no trouble on a way that is known', () => {
+    found(draw([' ####', '#    ', '#    ', '#    ', 'S    ', '     '].map((l, y) => y === 1 ? '#   G' : l)));
+});
+
 test('exploring ends when there is no way', () => {
     const drawn = draw(['#######|#######|#######', '#######|#S  #G#|#######', '#######|#   # #|#######', '#######|#######|#######']);
     assert.equal(explore(drawn).status, 'none');
