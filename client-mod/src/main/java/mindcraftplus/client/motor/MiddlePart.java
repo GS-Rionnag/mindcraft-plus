@@ -31,7 +31,7 @@ record MiddlePart(double upper, double lower, double side) {
      * @param yaw the direction to look at it in, now
      * @param ground the height the player stands at
      * @param now the pitch there is
-     * @param waits whether it is out of reach. A blow throws a creature back and into the air, and it comes again: a view that went along would
+     * @param waits whether no blow is due, or it is out of reach. A blow throws a creature back and into the air, and it comes again: a view that went along would
      *     go up and down with each blow. So then it may stay where the creature will be too
      */
     double pitch(AABB creature, Vec3 eye, double yaw, double ground, double now, boolean waits) {
@@ -42,9 +42,9 @@ record MiddlePart(double upper, double lower, double side) {
             double[] there = Heights.of(lands, eye, yaw, LOW + lower, HIGH - upper);
             double comes = Math.min(Heights.front(creature, eye, yaw), COMES);
             double front = Heights.front(creature, eye, yaw);
-            part[0] = Math.min(part[0], there[0]);
             // a quick one is there before the view could sink to it, so that goes ahead of it
-            if (front < SOON) part[0] = Heights.pitch(lands.minY + lands.getYsize() * (HIGH - upper) - eye.y, Math.min(front, Math.max(HITS, SOON - (SOON - front) * (SOON - HITS) / (SOON - REACH))));
+            double ahead = front < SOON ? Math.max(HITS, SOON - (SOON - front) * (SOON - HITS) / (SOON - REACH)) : front;
+            part[0] = Heights.pitch(lands.minY + lands.getYsize() * (HIGH - upper) - eye.y, ahead);
             part[1] = Math.max(Math.max(part[1], there[1]), Heights.pitch(lands.minY + lands.getYsize() * (LOW + lower) - eye.y, comes));
             part[1] = Math.max(part[0], part[1]);
         }

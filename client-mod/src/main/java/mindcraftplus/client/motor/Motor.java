@@ -45,6 +45,9 @@ public final class Motor {
     private static final double CHARGED = 0.95; // of the weapon. A hit before that does little
     private static final double SWEEP = 1.4; // blocks around it that a sword reaches too, with some room
     private static final double LANDS = 0.55; // blocks over the ground under which a blow falls out of a jump
+    private static final double LOOKS = 0.2; // blocks over the ground from where it looks in a jump
+    private static final double SOON_CHARGED = 0.75; // of the weapon, from where the view gets ready
+    private static final int RED = 7; // ticks after a blow. For 10 another does nothing
     private static final double HOP = 1.4; // blocks a jump goes up at most
     private static final int PATIENCE = 4; // ticks
     private static final double STARE = 12; // degrees kept from the eyes of an enderman
@@ -80,6 +83,7 @@ public final class Motor {
     private double heightWas;
     private double ground; // the height it stood at last
     private double toPitch; // what the view is on its way to
+    private boolean over; // that is not the middle part, since something is in the way
     private int waited; // ticks a blow that would have hit waited for the view to be on the middle part
     private int sinceClick = 1000;
     private int strikes;
@@ -114,6 +118,7 @@ public final class Motor {
             unseen = seen = 0;
             part = MiddlePart.any(random);
             waited = 0;
+            over = false;
         }
         aim = new Aim.Creature(orders);
         aimed = false;
@@ -486,9 +491,10 @@ public final class Motor {
     /** Where to look to have the view on the middle part of its body: {yaw, pitch, size}. It stays as it is while it is on that. */
     private double[] onBody(LocalPlayer player) {
         Vec3 eyes = player.getEyePosition();
-        // in a jump it looks from where the blow will fall, or the head would nod with every jump
+        // in a jump it looks from about where the blow will fall, or the head would nod with every jump
         double above = player.getY() - ground;
-        Vec3 eye = !player.onGround() && above > LANDS && above < HOP ? eyes.subtract(0, above - LANDS, 0) : eyes;
+        boolean jumps = !player.onGround() && above > 0 && above < HOP;
+        Vec3 eye = jumps ? eyes.subtract(0, Math.max(0, above - LOOKS), 0) : eyes;
         double reach = player.entityInteractionRange();
         boolean near = Heights.near(creature, eye, reach);
         // sideways as far ahead as this turn is behind
@@ -497,13 +503,17 @@ public final class Motor {
         double ahead = Heights.yaw(eye, now.add(creatureMoves.scale(curve.lag() * 20)), from);
         double yaw = part.yaw(creature, eye, ahead, player.getYRot());
         double aside = from + AimCurve.wrap(yaw - ahead); // as if it stood still
+        // a blow throws it back and up, and it comes again. The view follows that only when the next blow is due
+        boolean due = player.getAttackStrengthScale(0) >= SOON_CHARGED && sinceClick >= RED && (!jumps || falls && above < LANDS);
+        boolean waits = !near || !due;
         // up and down by where it is now: one that is knocked back and charges again would have the head nod
         double[] body = Heights.of(creature, eye, aside, 0.3, 0.85);
-        double pitch = part.pitch(creature, eye, aside, above > 0 && above < HOP ? ground : player.getY(), player.getXRot(), !near);
+        double pitch = part.pitch(creature, eye, aside, jumps ? ground : player.getY(), player.getXRot(), waits);
         Predicate<Vec3> away = way -> stares.stream().noneMatch(stare -> stare.subtract(eye).normalize().dot(way) > Math.cos(Math.toRadians(STARE)));
         if (!away.test(Heights.way(aside, pitch))) pitch = body[1];
         // over the fence it stands behind, and not into it
-        if (near) {
+        if (near && waits && over) pitch = player.getXRot();
+        if (!waits) {
             Sight sight = Sight.now();
             double top = Math.min(body[0], pitch);
             double bottom = Math.max(body[1], pitch);
@@ -513,6 +523,7 @@ public final class Motor {
                 there = Heights.onto(creature, eye, from, pitch, top, bottom, reach, sight::open, away);
                 if (Heights.hits(creature, eye, from, there, reach, sight::open, away)) yaw = ahead;
             }
+            over = Math.abs(there - pitch) > ALONG;
             pitch = there;
         }
         toPitch = pitch;
