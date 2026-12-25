@@ -26,6 +26,10 @@ export class SimMiner extends SimBody {
         this.falling = []; // places whose block may come down
         this.buried = 0; // ticks with sand or gravel in the head
         this.turned = 0;
+        this.gives_back = null; // ticks after which a server that protects the place puts a block back
+        this.flows = false; // whether lava does
+        this.in_lava = 0; // ticks
+        this.back = [];
         this.full = false; // no room in the inventory
     }
 
@@ -39,22 +43,46 @@ export class SimMiner extends SimBody {
         super.tick();
         this.turned += Math.hypot((this.yaw - before[0]) * Math.cos(this.pitch * Math.PI / 180), this.pitch - before[1]);
         this._dig();
+        while (this.back[0]?.[0] <= this.trace.length) {
+            const [, at, text] = this.back.shift();
+            this.world.set(...at, text);
+        }
         this._fall();
+        this._flow();
         this._items();
     }
 
-    /** Sand and gravel over a place that was dug come down, a block in 7 ticks, and hurt whoever has them in the head. */
+    /** Sand and gravel over a place that was dug come down a block, 9 ticks after what they lay on is gone, and hurt whoever has them in the head. */
     _fall() {
-        if (this.trace.length % 7) return;
-        for (const [x, y, z] of this.falling.splice(0)) {
+        for (const [x, y, z, when = this.trace.length + 9] of this.falling.splice(0)) {
+            if (when > this.trace.length) {
+                this.falling.push([x, y, z, when]);
+                continue;
+            }
             const { name } = this.world.kind(x, y, z).seen;
             if (!/^(sand|gravel)$/.test(name) || this.world.kind(x, y - 1, z).boxes.length) continue;
             this.world.set(x, y, z, 'air');
             this.world.set(x, y - 1, z, name);
-            this.falling.push([x, y - 1, z], [x, y + 1, z]);
+            // what hangs beside it is told, too
+            this.falling.push([x, y - 1, z], ...FACES.map(([dx, dy, dz]) => [x + dx, y + dy, z + dz]));
         }
         const { x, y, z } = this.player.pos;
         if (/^(sand|gravel)$/.test(this.world.kind(Math.floor(x), Math.floor(y + 1.62), Math.floor(z)).seen.name)) this.buried++;
+    }
+
+    /** Lava goes down, or three blocks to the side, one block in 30 ticks. */
+    _flow() {
+        const { x, y, z } = this.player.pos;
+        if ([0, 1].some(up => this.world.kind(Math.floor(x), Math.floor(y + up), Math.floor(z)).seen.name === 'lava')) this.in_lava++;
+        if (!this.flows || this.trace.length % 30) return;
+        for (const [at, text] of [...this.world.blocks]) {
+            if (!text.startsWith('lava')) continue;
+            const far = Number(text.split('far=')[1] ?? 0);
+            const [lx, ly, lz] = at.split(',').map(Number);
+            const empty = (...to) => /^(air|(wall_)?torch)$/.test(this.world.kind(...to).seen.name);
+            if (empty(lx, ly - 1, lz)) this.world.set(lx, ly - 1, lz, 'lava far=0');
+            else if (far < 3 && !this.world.kind(lx, ly - 1, lz).seen.liquid) for (const [dx, , dz] of FACES.slice(2)) if (empty(lx + dx, ly, lz + dz)) this.world.set(lx + dx, ly, lz + dz, `lava far=${far + 1}`);
+        }
     }
 
     /** Whether attack may be down, as AttackHold.java. */
@@ -76,7 +104,7 @@ export class SimMiner extends SimBody {
             hold.under = null;
             return false;
         }
-        Object.assign(hold, { under: block.join(), crack: after });
+        Object.assign(hold, { under: block.join(), crack: after < 1 || speed < 1 ? after : 0 });
         return true;
     }
 
@@ -112,8 +140,9 @@ export class SimMiner extends SimBody {
         this.delay = speed < 1 ? 5 : 0;
         this.broke_at = this.trace.length;
         this.broken.push([...block, name].join());
+        if (this.gives_back) this.back.push([this.trace.length + this.gives_back, block, this.world.blocks.get(block.join()) ?? 'grass_block']);
         this.world.set(...block, 'air');
-        this.falling.push([block[0], block[1] + 1, block[2]]);
+        this.falling.push(...FACES.map(face => face.map((v, i) => v + block[i])));
         if (/_leaves$/.test(name)) return;
         const [x, y, z] = block;
         const off = () => 0.5 + (this.random() - 0.5) * 0.5;
@@ -135,7 +164,7 @@ export class SimMiner extends SimBody {
         const inBody = Math.abs(at[0] + 0.5 - x) < 0.8 && Math.abs(at[2] + 0.5 - z) < 0.8 && at[1] < y + 1.8 && at[1] + 1 > y;
         const before = this.world.kind(...at);
         if (before.boxes.length || inBody && !torch || torch && target.side[1] < 0) return;
-        this.world.set(...at, torch && target.side[1] === 0 ? 'wall_torch' : name);
+        this.world.set(...at, torch && target.side[1] === 0 ? `wall_torch facing=${SIDES[FACES.findIndex(face => face.join() === target.side.join())]}` : name);
         this.placed.push([...at, name].join());
         if (--this.items[name] === 0) delete this.items[name];
     }

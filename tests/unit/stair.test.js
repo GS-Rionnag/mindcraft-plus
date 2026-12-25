@@ -6,12 +6,13 @@ import { SimWorld } from './helpers/sim_body.js';
 import { SimMiner } from './helpers/sim_miner.js';
 
 /** Runs tasks one after another in a small world: [[name, params], ...]. */
-async function play(build, tasks, { start = {}, items = {}, watch = () => {} } = {}) {
+async function play(build, tasks, { start = {}, items = {}, gives_back = null, watch = () => {} } = {}) {
     const world = new SimWorld();
     build(world);
     let seed = 17;
     const body = new SimMiner(world, start, () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
     body.items = items;
+    body.gives_back = gives_back;
     let fell = 0;
     let top = body.state?.y ?? 64;
     const runner = new TaskRunner(body, TASKS);
@@ -152,5 +153,43 @@ test('goToSurface says so where there is no surface, and to a mod that does not 
         const { results: [result] } = await play(cave, [UP], { start: { y: 50 }, watch: ({ state }) => Object.assign(state, change) });
         assert.equal(result.status, 'failed');
         assert.match(result.message, text);
+    }
+});
+
+test('digDown leaves a block alone that holds a door, a torch, a rail or a ladder', async () => {
+    const all = (w, name, y) => { for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) w.set(x, y, z, name); };
+    for (const name of ['torch', 'rail', 'oak_door half=lower']) {
+        const { results: [result], body } = await play(w => {
+            for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) if (x || z) w.set(x, 63, z, 'stone');
+            all(w, name, 64);
+        }, [down(3)]);
+        assert.equal(result.status, 'failed', name);
+        assert.deepEqual(body.broken, [], name);
+    }
+});
+
+test('digDown begins on the block that carries it, not over the edge beside it', async () => {
+    const { results: [result], fell } = await play(w => w.fill(-8, 50, 1, 8, 63, 8, 'air'), [down(3)], { start: { x: 0.5, y: 64, z: 1.2 } });
+    assert.ok(fell < 1.2, `fell ${fell}`);
+    assert.ok(result.y > 60.9, result.message);
+});
+
+test('a block that comes back is not dug for ever', async () => {
+    for (const ticks of [2, 3, 5, 8]) for (const [task, start] of [[down(3), {}], [UP, { y: 50 }]]) {
+        const { results: [result], body } = await play(w => { if (task === UP) cave(w); }, [task], { gives_back: ticks, start });
+        assert.equal(result.status, 'failed');
+        assert.match(result.message, /comes back when you dig it/);
+        assert.ok(body.broken.length <= 4, `${body.broken.length}`);
+        assert.match(result.message, /You dug nothing/, `after ${ticks} ticks`);
+    }
+});
+
+test('lava that shows while it walks stops it and it goes back', async () => {
+    // beside the upper blocks of the third step
+    for (const y of [60, 61, 62]) for (const x of [-1, 1]) {
+        const { results: [result], body } = await play(w => w.set(x, y, 3, 'lava'), [down(8)]);
+        assert.equal(result.status, 'failed', result.message);
+        assert.match(result.message, /because of lava/);
+        assert.ok(body.trace.every(({ z }) => z < 2.7), `went on to ${Math.max(...body.trace.map(({ z }) => z))}`);
     }
 });
