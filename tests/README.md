@@ -27,9 +27,13 @@ Keep these minimal. A test that asks "can the bot get through this situation" is
 Plays through a real Minecraft client with the mod from `client-mod/`: a development client with its own folder
 (`client-mod/run/dev`), offline, in a new flat world, with the real agent and the mock model. A second mod plays the
 owner by calling the window's own input callbacks, so nothing is sent to the operating system. The window opens in the
-background. It takes two to three minutes, and leaves screenshots and `agent.log` in that folder. `-- --focus` runs only
-the check that needs the computer's real focus, and takes it for a few seconds. `-- --outside` plays milestone 2 instead:
-a real MCP client starts `src/body/mcp.js` and plays through it. Run these one after the other, as they share the folder.
+background. It takes about four minutes, and leaves screenshots and `agent.log` in that folder.
+
+`run.js` starts the game once and plays the files in `client/topics/`, one after the other. `npm run test:client -- walk
+owner` plays only those, and `-- --list` names them all. `real_focus` runs only when named: it takes the computer's real
+focus for a few seconds. To add a test, add a file there; the top of `run.js` says what it exports. `client/lib/` is what
+they share.
+
 To run test clients from two worktrees at once, give each another `CLIENT_TEST_SLOT` (0, 1, ...), which moves its ports.
 
 ## Challenges

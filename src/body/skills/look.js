@@ -19,56 +19,107 @@ export async function settle(ctx, states = 60) {
     return false;
 }
 
+/** How long ago, in words. */
+export function seenAgo(seen_at) {
+    const seconds = Math.round((Date.now() - seen_at) / 1000);
+    return seconds < 90 ? `${Math.max(seconds, 1)} seconds ago` : `${Math.round(seconds / 60)} minutes ago`;
+}
+
+const nearestOf = (list, position, state) => list.toSorted((a, b) => distance(position(a), state) - distance(position(b), state))[0];
+
+function matches(entity, target) {
+    if (target.player) return entity.player?.toLowerCase() === target.player.toLowerCase();
+    return target.entity_id !== undefined ? entity.id === target.entity_id : entity.type === target.entity_type;
+}
+
+const foundBlock = (name, at) => ({ name, block: at, point: middle(at) });
+const foundEntity = (entity) => ({ name: entity.player ?? `${entity.type} (entity ${entity.id})`, entity, point: { x: entity.x, y: entity.y + entity.height * 0.8, z: entity.z } });
+
 function pick(view, target, state) {
-    const near = (list, position) => list.toSorted((a, b) => distance(position(a), state) - distance(position(b), state))[0];
     if (target.block_type) {
         const found = view.blocks[target.block_type];
-        if (!found) return null;
-        const at = near(found.nearest, middle);
-        return { name: target.block_type, block: at, point: middle(at) };
+        return found ? foundBlock(target.block_type, nearestOf(found.nearest, middle, state)) : null;
     }
-    const entity = near(view.entities.filter(e => target.player ? e.player?.toLowerCase() === target.player.toLowerCase()
-        : target.entity_id !== undefined ? e.id === target.entity_id : e.type === target.entity_type), e => e);
-    if (!entity) return null;
-    return { name: entity.player ?? `${entity.type} (entity ${entity.id})`, entity, point: { x: entity.x, y: entity.y + entity.height * 0.8, z: entity.z } };
+    const entity = nearestOf(view.entities.filter(e => matches(e, target)), e => e, state);
+    return entity ? foundEntity(entity) : null;
+}
+
+/** The same, out of what was seen before. */
+function recall(memory, target, state, range) {
+    if (target.block_type) {
+        const block = memory.nearest(target.block_type, state, range);
+        return block ? foundBlock(block.name, [block.x, block.y, block.z]) : null;
+    }
+    const entity = nearestOf(memory.entities.filter(e => matches(e, target) && distance(e, state) <= range), e => e, state);
+    return entity ? foundEntity(entity) : null;
 }
 
 const describe = (target) => target.player ? `player ${target.player}` : target.entity_id !== undefined ? `entity ${target.entity_id}` : target.entity_type ?? target.block_type;
 
 /**
- * Turns to a target, looking around for it when it is not in view.
+ * Turns to a target. When it is not in view it goes by where it was seen before, and only then looks around.
  * @param {Object} target - one of block_loc, block_type, entity_type, entity_id, player, as commands take them.
- * @returns {Promise<{name, point, block, entity, seen} | null>} null when it was not found. The task has then failed, with the reason logged.
- *   seen is false for a position that was looked at but is hidden.
+ * @param {number} [range]
+ * @param {boolean} [to_go] - it is only to go there, so there is no need to turn to it first.
+ * @returns {Promise<{name, point, block, entity, seen, known, remembered} | null>} null when it was not found. The task has
+ *   then failed, with the reason logged. seen is false for a position that is hidden, and known when it was never seen
+ *   either. remembered is true when it is out of view and was seen before.
  */
-export async function find(ctx, target, range = 64) {
+export async function find(ctx, target, range = 64, to_go = false) {
     const { body } = ctx;
+    const { memory } = body;
     if (target.block_loc) {
-        const point = middle(target.block_loc);
-        await body.aimAt(point);
-        await settle(ctx);
         const [x, y, z] = target.block_loc;
+        const point = middle(target.block_loc);
+        if (!to_go) {
+            await body.aimAt(point);
+            await settle(ctx);
+        }
         // a spot to stand on is often given as the air above the ground
         const seen = await body.blocksAt([[x, y, z], [x, y - 1, z]]);
         ctx.check();
-        const block = seen.find(b => b.y === y);
-        return { name: block?.name ?? 'something you cannot see', point, block: target.block_loc, seen: seen.length > 0, known: !!block };
+        const block = seen.find(b => b.y === y) ?? memory.get(x, y, z);
+        return { name: block?.name ?? 'something you cannot see', point, block: target.block_loc, seen: seen.length > 0, known: !!block, remembered: !seen.length && !!block };
     }
-    for (let i = 0; i < LOOKS_AROUND; i++) {
+    let looked = 0;
+    const missed = new Set(); // what was not where it was remembered
+    for (;;) {
         const view = await body.view(range);
         ctx.check();
         const state = await ctx.nextState();
         const found = pick(view, target, state);
         if (found && distance(found.point, state) <= range) {
-            await body.aimAt(found.point);
-            await settle(ctx);
+            if (!to_go) {
+                await body.aimAt(found.point);
+                await settle(ctx);
+            }
             return { ...found, seen: true, known: true };
         }
-        if (i === LOOKS_AROUND - 1) break;
-        await body.aimAlong(state.yaw + 360 / LOOKS_AROUND, 10);
+        const known = recall(memory, target, state, range);
+        const key = known && String(known.block ?? known.entity.id);
+        if (known && !missed.has(key)) {
+            if (to_go) return { ...known, seen: false, known: true, remembered: true };
+            missed.add(key);
+            await body.aimAt(known.point);
+            await settle(ctx);
+            // it can still be there behind something else
+            const [hidden] = known.block ? await body.blocksAt([known.block]) : [];
+            if (known.block ? hidden?.name === known.name : false) return { ...known, seen: true, known: true };
+            continue;
+        }
+        if (++looked === LOOKS_AROUND) break;
+        // the head stays as it is, unless that is at the sky or its feet
+        await body.aimAlong(state.yaw + 360 / LOOKS_AROUND, Math.min(Math.max(state.pitch, -10), 25));
         await settle(ctx);
     }
-    ctx.fail(`You looked all around and do not see any ${describe(target)} within ${range} blocks. It may be hidden behind something.`);
+    const before = recall(memory, target, await ctx.nextState(), range);
+    if (before) {
+        const at = before.block ?? [before.entity.x, before.entity.y, before.entity.z].map(Math.floor);
+        const { seen_at } = before.block ? memory.get(...before.block) : before.entity;
+        ctx.fail(`You do not see any ${describe(target)} from here. You last saw one at ${atBlock(at)}, ${seenAgo(seen_at)}, and it is hidden or gone now.`);
+    } else {
+        ctx.fail(`You looked all around and do not see any ${describe(target)} within ${range} blocks, and have not seen one before. It may be hidden behind something.`);
+    }
     return null;
 }
 
@@ -86,7 +137,7 @@ export function entitiesText(view, state, range = Infinity) {
     const entities = view.entities.map(e => ({ ...e, away: distance(e, state) })).filter(e => e.away <= range);
     if (!entities.length) return ' none';
     return entities.slice(0, 20).map(e =>
-        `\n- ${e.player ? `player ${e.player}` : e.type}, id ${e.id}, at ${atBlock([e.x, e.y, e.z].map(Math.floor))}, ${round(e.away)} away`).join('');
+        `\n- ${e.player ? `player ${e.player}` : e.item ? `item ${e.item}` : e.type}, id ${e.id}, at ${atBlock([e.x, e.y, e.z].map(Math.floor))}, ${round(e.away)} away`).join('');
 }
 
 /** What the player has, in words. */

@@ -1,7 +1,9 @@
 import { EventEmitter } from 'events';
+import { WorldMemory } from './memory.js';
 
 // names of players come from the server, which can put anything in them: a line of its own, for instance
 const plainName = (name) => name.replace(/\p{C}+/gu, ' ').slice(0, 40);
+const named = (entity) => entity.player === undefined ? entity : { ...entity, player: plainName(entity.player) };
 
 /**
  * The bot's body in the owner's Minecraft client: what it can sense and do, and nothing about who decides. Skills use
@@ -21,6 +23,7 @@ export class ClientBody extends EventEmitter {
         this.player = null; // the name of the account being played
         this.state = null; // the player's own state, null when not in a world
         this.has_control = false;
+        this.memory = new WorldMemory(); // what was seen, also what is out of view now
         link.on('connected', hello => {
             this.player = hello.player;
             this.emit('connected');
@@ -33,8 +36,11 @@ export class ClientBody extends EventEmitter {
         });
         link.on('event', event => {
             if (event.event === 'state') {
+                this.memory.enter(event.world, event.dimension);
                 this.state = event;
                 this.emit('state', event);
+            } else if (event.event === 'seen') {
+                this.memory.learn({ ...event, entities: event.entities?.map(named) });
             } else if (event.event === 'control') {
                 this._control(event.bot, event.reason);
             } else if (['message', 'stop', 'resume'].includes(event.event)) {
@@ -74,7 +80,7 @@ export class ClientBody extends EventEmitter {
      */
     async view(range = 64) {
         const { blocks, entities } = await this.link.ask('view', { range });
-        return { blocks, entities: entities.map(e => e.player === undefined ? e : { ...e, player: plainName(e.player) }) };
+        return { blocks, entities: entities.map(named) };
     }
 
     /**
@@ -85,9 +91,27 @@ export class ClientBody extends EventEmitter {
         return (await this.link.ask('blocks', { at: positions })).blocks;
     }
 
-    /** {items: [{slot, name, count}], selected} */
+    /** {items: [{slot, name, count, block, food}], selected}. block: it can be placed. food: it can be eaten or drunk. */
     inventory() {
         return this.link.ask('inventory');
+    }
+
+    /**
+     * How a block in view breaks: {ticks, needs_tool, tools: [{slot, speed, correct, wears}]}. ticks is with what is held now,
+     * and missing when that never breaks it. Without a correct tool a block that needs one drops nothing. No tools when it is
+     * not seen.
+     */
+    digging(at) {
+        return this.link.ask('dig', { at });
+    }
+
+    /**
+     * Where to aim to have the crosshair on a block: {x, y, z, side, room}, or {behind, name} with the block in the way, such as
+     * tall grass. Neither when no part of it is in view and within reach.
+     * @param {string} [side] - the side it has to be: up, down, north, south, east or west.
+     */
+    partOf(at, side) {
+        return this.link.ask('part', { at, side });
     }
 
     // ---- acting ----
@@ -102,14 +126,27 @@ export class ClientBody extends EventEmitter {
         return this.link.ask('release');
     }
 
-    /** Holds exactly these keys until told otherwise: forward, back, left, right, jump, sneak, sprint. */
-    hold(keys) {
-        return this.link.ask('hold', { keys });
+    /**
+     * Holds exactly these until told otherwise: forward, back, left, right, jump, sneak, sprint, and the mouse buttons attack
+     * and use. state.target is what the buttons would act on: {block: [x, y, z], name}, {entity: id} or null.
+     * @param {number[]} [on] - a block. The mouse buttons are then down only while the crosshair is on it. Give it whenever
+     *   there is one: it stops by itself when the block is gone, which is sooner than a message can.
+     */
+    hold(keys, on) {
+        return this.link.ask('hold', { keys, on });
     }
 
-    /** Turns to a point and stays on it. state.aimed tells when it is there. */
-    aimAt({ x, y, z }) {
-        return this.link.ask('aim', { x, y, z });
+    /** Selects a slot of the hotbar, 0 to 8. */
+    select(slot) {
+        return this.link.ask('select', { slot });
+    }
+
+    /**
+     * Turns to a point and stays on it. state.aimed tells when it is there, and the mouse is still then.
+     * @param {{x, y, z, room}} point - room is how far from it, in blocks, is good enough, 0.1 if not given. partOf gives it.
+     */
+    aimAt({ x, y, z, room }) {
+        return this.link.ask('aim', { x, y, z, room });
     }
 
     /** Turns to a direction, in degrees as the game shows them. */

@@ -83,5 +83,20 @@ export function clientActions() {
             description: TASKS.lookAt.description,
             perform: (agent, target) => agent.runTask('lookAt', { target }),
         }),
+        // the types are plain strings, so that "wood" and "food" reach the skill, which knows what is meant
+        rebuilt(actionsList, '!collectBlocks', {
+            description: TASKS.collectBlocks.description,
+            params: { ...from(actionsList, '!collectBlocks').params, type: { type: 'string', description: TASKS.collectBlocks.params.type.description } },
+            perform: (agent, type, num) => agent.runTask('collectBlocks', { type, num }),
+        }),
+        rebuilt(actionsList, '!consume', {
+            description: TASKS.consume.description,
+            params: { item_name: { type: 'string', description: TASKS.consume.params.item_name.description } },
+            perform: (agent, item_name) => agent.runTask('consume', { item_name }),
+        }),
+        rebuilt(actionsList, '!placeHere', {
+            description: TASKS.placeHere.description,
+            perform: (agent, type) => agent.runTask('placeHere', { type }),
+        }),
     ];
 }
