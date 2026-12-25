@@ -1,0 +1,102 @@
+// Films the test client's own picture while the bot runs a tunnel without and with the trick, from its own eyes and from
+// behind, and puts the runs together with captions.
+//
+// node tests/client/film_tunnel.js out.mp4 [--again]     --again only cuts it anew from the pictures and film.json
+
+import { spawnSync } from 'node:child_process';
+import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import process from 'node:process';
+import { connected, openPage, startAgent } from './lib/agent.js';
+import { killAll, sleep } from './lib/checks.js';
+import { bot, driver, endGame, focus, newWorld, removeWorld, server, startGame, tap } from './lib/game.js';
+import { connectApp } from './lib/outside.js';
+import { game, temp } from './lib/places.js';
+import { startRelay } from './lib/relay.js';
+import { G, dig, putAt, record, tricks } from './lib/tricks.js';
+import { TUNNELS } from './lib/tunnels.js';
+import { goThere } from './topics/travel.js';
+
+const F5 = 294;
+const pictures = path.join(game, 'screenshots');
+const LIST = path.join(pictures, 'film.json');
+const SCENES = [['straight', 'eyes', 'Through its own eyes'], ['straight', 'behind', 'The same tunnel from behind'], ['bends', 'eyes', 'A low tunnel with two corners']];
+
+async function shoot() {
+    startRelay();
+    startAgent([]);
+    await startGame();
+    await newWorld();
+    await connected();
+    await openPage();
+    await focus();
+    for (const line of ['gamerule send_command_feedback false', 'gamerule advance_time false', 'time set noon']) await server(line);
+    const app = await connectApp();
+    const takes = [];
+    let view = 'eyes';
+    for (const [name, from, title] of SCENES) {
+        if (from !== view) for (let i = 0; i < (from === 'behind' ? 1 : 2); i++) await tap(F5);
+        view = from;
+        const [x, y, z] = TUNNELS[name].to;
+        for (const mode of ['off', 'on']) {
+            const place = await dig(name);
+            await putAt(place, name === 'bends' ? 1 : 0.5, 0.5);
+            await tricks(mode);
+            await sleep(takes.length ? 6000 : 11000); // until the chat has faded
+            const file = `tunnel-${takes.length}-`;
+            await driver('film', { name: file });
+            const { rows } = await record(() => goThere(app, { block_loc: [place[0] + x, G + y, place[1] + z] }, 40, 0.6));
+            await driver('film', {});
+            const begin = rows.findIndex(row => row.keys.includes('forward')), end = rows.findLastIndex(row => row.keys.includes('forward'));
+            takes.push({ file, title, mode, skip: Math.max(0, begin - 10), ticks: end - begin, rows });
+            console.log(name, from, mode, ((end - begin) / 20).toFixed(2), 's');
+            await app.call('stop'); // the owner's hands are needed for F5
+            await bot(false);
+        }
+    }
+    await sleep(3000); // the last pictures are still being written
+    writeFileSync(LIST, JSON.stringify(takes));
+}
+
+function cut(out) {
+    const takes = JSON.parse(readFileSync(LIST, 'utf8'));
+    const text = (words, y, size) => `drawtext=fontfile='C\\:/Windows/Fonts/arial.ttf':text='${words}':x=20:y=${y}:fontsize=${size}:fontcolor=white:box=1:boxcolor=black@0.65:boxborderw=8`;
+    const parts = [];
+    for (let i = 0; i < takes.length; i += 2) {
+        const pair = takes.slice(i, i + 2);
+        const longest = Math.max(...pair.map(take => take.ticks)) / 20 + 2;
+        const inputs = pair.flatMap(({ file, skip }) => ['-framerate', '20', '-start_number', String(skip), '-i', path.join(pictures, `${file}%05d.png`)]);
+        const side = ({ mode, ticks }, n) => `[${n}]scale=800:-2,${text(mode === 'off' ? 'BEFORE - trick off' : 'AFTER - taps jump under the low roof', 'h-50', 24)},` +
+            `${text(`there after ${(ticks / 20).toFixed(1)} s`, 'h-100', 24).replace('drawtext=', `drawtext=enable='gte(t,${(ticks / 20 + 0.5).toFixed(2)})':`)},trim=end=${(ticks / 20 + 0.6).toFixed(2)},tpad=stop_mode=clone:stop_duration=30[s${n}]`;
+        const part = path.join(pictures, `part-${i}.mp4`);
+        const made = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-threads', '3', ...inputs, '-filter_complex', `${side(pair[0], 0)};${side(pair[1], 1)};[s0][s1]hstack,${text(pair[0].title, 20, 28)}`,
+            '-t', longest.toFixed(2), '-r', '20', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '24', part], { encoding: 'utf8' });
+        if (made.status !== 0) throw new Error(made.stderr || String(made.error));
+        parts.push(part);
+    }
+    const list = path.join(pictures, 'parts.txt');
+    writeFileSync(list, parts.map(part => `file '${part.replaceAll('\\', '/')}'`).join('\n'));
+    const made = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', out], { encoding: 'utf8' });
+    if (made.status !== 0) throw new Error(made.stderr || String(made.error));
+    for (const part of parts) rmSync(part);
+    console.log('Made', out);
+}
+
+async function main() {
+    const out = path.resolve(process.argv[2]);
+    if (!process.argv.includes('--again')) {
+        for (const file of readdirSync(pictures, { withFileTypes: true })) if (/^tunnel-\d-\d+\.png$/.test(file.name)) rmSync(path.join(pictures, file.name)); // of the film before
+        try {
+            await shoot();
+        } finally {
+            endGame();
+            killAll();
+            await sleep(500);
+            removeWorld();
+            rmSync(temp, { recursive: true, force: true });
+        }
+    }
+    cut(out);
+}
+
+main().then(() => process.exit(0), error => { console.error(error); process.exit(1); });
