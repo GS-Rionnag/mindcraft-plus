@@ -7,7 +7,7 @@ import { TaskRunner } from '../../src/body/task_runner.js';
 import { nod } from '../client/lib/nod.js';
 import { goTo } from '../../src/body/skills/walk.js';
 import { SimBody, SimWorld } from './helpers/sim_body.js';
-import { cave, hall, roofed } from './helpers/flooded.js';
+import { cave, hall, random, roofed } from './helpers/flooded.js';
 import { pits } from './helpers/pits.js';
 
 /** Goes somewhere in a simulated world, and gives {reason, end, trace, body}. */
@@ -181,7 +181,7 @@ test('past the corner of a flight of steps is no straight line up it', () => {
     for (let i = 0; i < 5; i++) world.fill(-1, 64, 5 + i, 1, 64 + i, 5 + i, 'stone');
     const seen = { get: (x, y, z) => world.kind(x, y, z).seen };
     // beside the second step, which is two up from here
-    assert.match(lineOver(seen, { x: -1.3, y: 64, z: 6.3 }, { x: 0.5, z: 5.5 }).problem, /two steps up at once/);
+    assert.match(lineOver(seen, { x: -1.3, y: 64, z: 6.3 }, { x: 0.5, z: 5.5 }).problem, /two steps up at once|in the way/);
     assert.deepEqual(lineOver(seen, { x: 0.5, y: 64, z: 3.5 }, { x: 0.5, z: 7.5 }).rises.length, 3, 'from the front it is');
 });
 
@@ -774,3 +774,31 @@ for (const [name, bottom, below] of [['a pit', 52, 'air'], ['lava', 62, 'lava']]
         }
     });
 }
+
+test('does not turn to and fro between pillars', async () => {
+    let flips = 0, ticks = 0;
+    for (const seed of [1, 7, 13, 25, 27, 30]) {
+        const { next, between } = random(seed);
+        const world = new SimWorld();
+        for (let i = 0; i < 70; i++) {
+            const x = between(-14, 14), z = between(3, 32);
+            world.fill(x, 64, z, x, 64 + between(1, 3), z, 'stone');
+        }
+        const aims = [];
+        const before = (body) => {
+            const aim = body.aimAlong.bind(body);
+            body.aimAlong = (yaw, pitch) => {
+                aims.push([body.trace.length, yaw]);
+                return aim(yaw, pitch);
+            };
+        };
+        const { trace, reason } = await go(world, [0, 64, 36], { start: { yaw: next() * 360 - 180 }, radius: 1, before });
+        assert.equal(reason, null);
+        ticks += trace.length;
+        for (let i = 2; i < aims.length; i++) {
+            const [there, back] = [i - 1, i].map(at => ((aims[at][1] - aims[at - 1][1] + 180) % 360 + 360) % 360 - 180);
+            if (aims[i][0] - aims[i - 2][0] <= 12 && there * back < 0 && Math.min(Math.abs(there), Math.abs(back)) > 8) flips++;
+        }
+    }
+    assert.ok(flips <= 8, `aimed one way and back ${flips} times in ${(ticks / 20).toFixed(0)} s`);
+});

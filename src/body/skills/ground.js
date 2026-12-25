@@ -2,6 +2,7 @@
 
 const STEP = 0.25;
 const HALF_WIDTH = 0.3; // of the player
+const LEANS = HALF_WIDTH - 0.02;
 const HEIGHT = 1.8;
 const STEP_UP = 0.6; // higher than this needs a jump
 const JUMP_UP = 1.1; // and higher than this cannot be jumped with ease
@@ -77,6 +78,8 @@ export function lineOver(world, from, to, spare = 0) {
     const standing = columns(from.x, from.z, half).map(([x, z]) => key(x, 0, z));
     // a block it knows can hold it up at the side. Then what is under its middle may be a hole
     const held = columns(from.x, from.z).some(([x, z]) => Math.abs(column(world, x, z, from.y).support - from.y) < 0.1);
+    // the body fits where it is, and may lean against a wall. It runs into what is neither
+    const within = columns(from.x, from.z, LEANS).map(([x, z]) => key(x, 0, z));
     const rises = [];
     let floor = from.y;
     let before = [];
@@ -84,6 +87,7 @@ export function lineOver(world, from, to, spare = 0) {
         const supports = [];
         const [middle, ...sides] = columns(from.x + direction.x * d, from.z + direction.z * d, half);
         const body = columns(from.x + direction.x * d, from.z + direction.z * d);
+        const core = columns(from.x + direction.x * d, from.z + direction.z * d, LEANS).filter(([x, z]) => !within.includes(key(x, 0, z)));
         for (const [x, z] of [middle, ...sides]) {
             const found = column(world, x, z, floor);
             const own = standing.includes(key(x, 0, z));
@@ -96,7 +100,8 @@ export function lineOver(world, from, to, spare = 0) {
             // beside a drop is fine, over it is not
             if (found.drop && is_side) continue;
             // what only the spare room touches where it stands is no obstacle, but a step is one once the body gets to it
-            if (own && is_side && (found.problem || found.support - floor > STEP_UP && !body.some(([bx, bz]) => bx === x && bz === z)) && !HURTS.has(world.get(...(found.at ?? [x, Math.floor(floor + 0.01), z]))?.name)) continue;
+            const runs_into = (columns) => columns.some(([bx, bz]) => bx === x && bz === z);
+            if (own && is_side && (found.problem ? found.unseen || !runs_into(core) : found.support - floor > STEP_UP && !runs_into(body)) && !HURTS.has(world.get(...(found.at ?? [x, Math.floor(floor + 0.01), z]))?.name)) continue;
             if (found.problem) return { problem: found.problem, unseen: found.unseen, at: found.at, length: d - STEP, floor, rises };
             supports.push(found.support);
         }

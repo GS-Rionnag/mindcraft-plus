@@ -71,7 +71,7 @@ async function main() {
         check(`walk ${i}, ${Math.hypot(goal.x - start.x, goal.z - start.z).toFixed(0)} blocks`, there && how.longest <= 0.5 && how.shakes < 4,
             `${there ? 'got there' : 'did not get there'} in ${how.seconds.toFixed(1)} s, halted ${how.halted.toFixed(1)} s, at once ${how.longest.toFixed(1)}, turned at most ${how.fastest.toFixed(0)}/s, ` +
             `${how.shakes} shakes, health ${how.health}${there ? '' : `: ${answer.text.replaceAll('\n', ' ').slice(0, 400)}`}`);
-        writeFileSync(path.join(game, `terrain-${i}.json`), JSON.stringify({ to, answer, states: states.map(({ message }) => message), first: from }));
+        writeFileSync(path.join(game, `terrain-${i}.json`), JSON.stringify({ to, answer, states: states.map(({ message }) => message), first: from, seen: relay.from_mod.slice(from).filter(({ message }) => message?.event === 'seen').map(({ message }) => message) }));
     }
     console.log(`\n      got there ${went}/${walks}`);
     await app.close();

@@ -911,7 +911,11 @@ class Traveller {
         // what comes after the straight line needs a slow and exact start
         const care = following && !ON_FOOT.has(following.type) && following.type !== 'swim';
         // in a jump or a fall one keeps looking where one goes
-        if (!this.airborne || left > 1.5 || falling) this.aim(yaw, this._pitch(yaw, line), left < 1.5 ? 8 : 2.5); // close to it, a small step turns the way to it a lot
+        // close to it, a small step turns the way to it a lot. There it looks to where the way goes on, and gets to it with the keys
+        const passing = left < 1.5 && state.on_ground && following && !care && !falling && !line?.rises.length && move.to[1] === following.to[1] ? moves.slice(this.index + 1).find(({ type, to }) => ON_FOOT.has(type) && flatDistance(middle(to), state) > 1.5) : null;
+        const ahead = passing ? yawTo(state, middle(passing.to)) : yaw;
+        const look = passing && Math.abs(wrap(ahead - yaw)) < 100 ? ahead : yaw;
+        if (!this.airborne || left > 1.5 || falling) this.aim(look, this._pitch(look, line), left < 1.5 ? 8 : 2.5);
 
         if (!state.on_ground && !state.in_water) {
             if (falling || this.airborne_to) return this._steerInAir(this.airborne_to ?? to);
@@ -929,13 +933,15 @@ class Traveller {
         const jump = rise !== undefined && off < 30 && rise <= RISE_TICKS * (sprint ? 0.34 : Math.max(0.17, Math.min(this.speed, 0.22)));
         // still sliding to the side from a turn, it would come down beside a narrow step
         if (jump && !state.in_water && this._slidesOff(to, rise)) return this.hold(this._brake(to));
-        // passing close to a higher block is no reason to jump when that ends beside everything
-        const needless = jump && line && !state.in_water && this._comesDown(['forward', ...sprint ? ['sprint'] : []], JUMP_SPEED) && !lineOver(this.world, state, to, -0.1).rises.length;
+        // a jump at a run that comes down beside everything is not taken: at the step it can still jump from a stand. And
+        // passing close to a higher block is no reason for one
+        const needless = jump && line && !state.in_water && (this.speed > 0.05 || !lineOver(this.world, state, to, -0.1).rises.length)
+            && this._comesDown(['forward', ...sprint ? ['sprint'] : []], JUMP_SPEED, true);
         const slow = falling && left < 1.3 || care && left < (following.type === 'jump' ? 0.5 : 0.8);
         if (slow && this.speed > 0.13) return this.hold([]);
         // turning, it slides on as it went, and may slide over an edge
         if (off > 20 && this._brake(to).length) return this.hold(this._brake(to));
-        const keys = off > 45 ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : ['forward'];
+        const keys = off > (look === yaw ? 45 : 15) ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : ['forward'];
         if (sprint) keys.push('sprint');
         this.held_running = [...keys];
         if (jump && !needless || state.in_water) keys.push('jump');
@@ -1002,8 +1008,11 @@ class Traveller {
     _safeTo(to) {
         const { state } = this;
         const left = flatDistance(to, state);
+        const [ox, , oz] = blockOf(state);
+        const own = !this._overDrop(); // what is under its middle often is out of view, and holds it
         for (let d = 0.2; d < left; d += 0.2) {
             const x = state.x + (to.x - state.x) / left * d, z = state.z + (to.z - state.z) / left * d;
+            if (own && Math.floor(x) === ox && Math.floor(z) === oz) continue;
             const y = Math.max(state.y, to.y) + 0.3;
             if (!this._holdsUp({ x, y, z }, y - Math.min(state.y, to.y) + 3.1)) return false;
         }
@@ -1019,7 +1028,7 @@ class Traveller {
             return top !== undefined && Math.abs(y + top - state.y) < 0.06;
         });
         const [mx, , mz] = blockOf(state);
-        if (holds([mx, mz])) return null;
+        if (holds([mx, mz]) || !this._overDrop()) return null;
         const near = this._under().filter(holds);
         const away = ([x, z]) => Math.hypot(x + 0.5 - state.x, z + 0.5 - state.z);
         return near.sort((a, b) => away(a) - away(b))[0] ?? null;
@@ -1098,8 +1107,11 @@ class Traveller {
         return near.sort((a, b) => flatDistance(a, at) - flatDistance(b, at))[0] ?? null;
     }
 
-    /** Where it comes down in the air with these keys, going up at a speed now, when nothing there can hold it. Null when something does. */
-    _comesDown(keys, vy) {
+    /**
+     * Where it comes down in the air with these keys, going up at a speed now, when nothing there can hold it. Null when
+     * something does. @param {boolean} [sure] - to come down a little short of that has to do too, for a jump not begun yet.
+     */
+    _comesDown(keys, vy, sure = false) {
         const { state, velocity } = this;
         const force = !keys.includes('forward') ? 0 : keys.includes('sprint') ? 0.026 : 0.02;
         const yaw = state.yaw * Math.PI / 180;
@@ -1110,15 +1122,27 @@ class Traveller {
             vx = vx * 0.91 - Math.sin(yaw) * force;
             vz = vz * 0.91 + Math.cos(yaw) * force;
             y += vy;
+            if (this._inTheWay(x + vx, y, z)) vx = 0;
             x += vx;
+            if (this._inTheWay(x, y, z + vz)) vz = 0;
             z += vz;
             if (vy >= 0 || !this._holdsUp({ x, y: y - vy, z }, -vy)) continue;
             // an edge it only just reaches it may miss, and from the last bit of a block it slides on
             const slid = { x: x + vx * GROUND_SLIDE, y: y - vy, z: z + vz * GROUND_SLIDE };
-            if (this._holdsUp({ x, y: y - vy, z }, -vy, 0.05) && this._holdsUp(slid, 3.1)) return null;
+            if (this._holdsUp({ x, y: y - vy, z }, -vy, 0.05) && this._holdsUp(slid, 3.1)
+                && (!sure || this._holdsUp({ x: x - vx * 1.5, y: y - vy, z: z - vz * 1.5 }, 3.1, 0.05))) return null;
             break;
         }
         return { x, z };
+    }
+
+    /** Whether its body would be in a block it knows, with the feet at a height. */
+    _inTheWay(x, y, z) {
+        return [-0.29, 0.29].some(dx => [-0.29, 0.29].some(dz => [0, 1].some(up => {
+            const at = Math.floor(y + 0.01) + up;
+            const block = this.world.get(Math.floor(x + dx), at, Math.floor(z + dz));
+            return block?.top !== undefined && !block.climbable && block.open === undefined && at + block.top > y + 0.05 && at + (block.bottom ?? 0) < y + 1.8;
+        })));
     }
 
     /** How far the middle of the body is from the near side of a block. */
