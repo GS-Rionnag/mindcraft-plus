@@ -172,7 +172,7 @@ export class ClientAgent extends Agent {
         const stopped = this.kept.get('brain');
         this.period = stopped ? null : { turns: 0 }; // turns: the prompts, and commands the owner gave, being worked on. Null while stopped
         this.begun = new AsyncLocalStorage(); // the period in which the code that asks was begun
-        this.for_goal = new AsyncLocalStorage(); // whether a turn is one of the goal's own
+        this.for_goal = new AsyncLocalStorage(); // {goal, next}: the SelfPrompter a turn was begun by, null when it was not a goal, and the one after it when the turn itself ended the goal
         this.cut = { task: null, goal: null, turn: false, ...stopped }; // what a stop cut off, for /bot resume
         this.runner.on('stopped', (reason, driver) => this._stopped(reason, driver));
 
@@ -180,16 +180,26 @@ export class ClientAgent extends Agent {
         const { prompter } = this;
         const ask = prompter.promptConvo.bind(prompter);
         prompter.promptConvo = async (messages) => {
-            const goal = this.for_goal.getStore() && this.self_prompter;
             const answer = this.mayAct() ? await ask(messages) : '';
-            return this.mayAct() && (!goal || goal === this.self_prompter) ? answer : '';
+            return this.mayAct() ? answer : '';
         };
     }
 
-    /** Whether the code that asks was begun in the period that is going on. Timers too count from where they were set. */
+    /**
+     * Whether the code that asks was begun in the period that is going on, and if a goal began it, for the goal there is now.
+     * Timers too count from where they were set.
+     */
     mayAct() {
         const period = this.begun.getStore() ?? this.period;
-        return period !== null && period === this.period;
+        return period !== null && period === this.period && this._goalGoesOn();
+    }
+
+    /** Without this a turn of an old goal went on beside the new one, and the two cut off each other's tasks. */
+    _goalGoesOn() {
+        const { goal, next } = this.for_goal.getStore() ?? {};
+        if (!goal || goal === this.self_prompter) return true;
+        // a model that ends its own goal can still say so, until there is another goal or the owner ends it too
+        return next === this.self_prompter && !next.isActive();
     }
 
     /** The owner asked the brain for something, so it may act again. @returns {Object} the period that is for. */
@@ -268,12 +278,21 @@ export class ClientAgent extends Agent {
         // what was cut off with it was done for it
         if (this.cut.goal) this.cut = { task: null, goal: null, turn: false };
         this._dropGoal(true);
+        const turn = this.for_goal.getStore();
+        if (turn?.goal) turn.next = this.self_prompter;
+        this._saveWithoutGoal();
         return 'Self-prompting stopped.';
     }
 
     shutUp() {
         super.shutUp();
         this._dropGoal(false);
+        this._saveWithoutGoal();
+    }
+
+    /** So that the goal does not come back if the process crashes before the memory is saved again. */
+    _saveWithoutGoal() {
+        this.history.save().catch(err => console.error('Error saving the memory:', err));
     }
 
     /** The outside agent that has the body, if one has. */
@@ -351,7 +370,7 @@ export class ClientAgent extends Agent {
         // commands such as !stop need no model
         if (this.no_brain && (source === 'system' || !containsLegacyCommand(message))) return this._sayNoBrain();
         // only the goal's loop asks without a limit
-        return this.for_goal.run(max_responses === -1, () => this._turn(() => super.handleMessage(source, message, max_responses)));
+        return this.for_goal.run({ goal: max_responses === -1 ? this.self_prompter : null, next: null }, () => this._turn(() => super.handleMessage(source, message, max_responses)));
     }
 
     async _sayNoBrain() {
