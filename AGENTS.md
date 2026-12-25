@@ -32,7 +32,7 @@ Running bots needs a Minecraft server and, for real models, API keys in `keys.js
 | `gradlew build` in `client-mod/` | nothing: it downloads Minecraft and Java 25 the first time |
 | `npm run test:client` | nothing: the game has no window and draws nothing. `CLIENT_TEST_WINDOW=1` gives it one, which needs a desktop, and clicking it can fail the test. What differs: [tests/client/README.md](tests/client/README.md) |
 | `npm run test:client -- walk owner` | the same for only these topics, each a file in `tests/client/topics/`. `-- --list` names them |
-| `node tests/client/terrain.js 5` | the same. Five walks of 100 blocks over natural terrain. `TRAVEL_REPEAT=5 npm run test:client -- travel` repeats the obstacle courses |
+| `node tests/client/terrain.js 5` | the same. Five walks of 100 blocks over natural terrain. With `SEE_ALL=1` in see-all. `TRAVEL_REPEAT=5 npm run test:client -- travel` repeats the obstacle courses |
 | `npm run test:client -- tunnel` | the same. Tunnels with and without the trick for low roofs, some minutes; only when named |
 | `node tests/client/ten_trips.js low` | the same. There and back ten times, with a restart in between |
 | `node tests/client/courses/run.js` | the same. Scores the bot on practice courses: `tests/client/courses/README.md` |
