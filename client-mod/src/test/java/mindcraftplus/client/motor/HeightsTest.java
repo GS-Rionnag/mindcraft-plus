@@ -3,6 +3,8 @@ package mindcraftplus.client.motor;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
 class HeightsTest {
@@ -34,5 +36,33 @@ class HeightsTest {
     void withNoFreeWayItStays() {
         assertEquals(20, Heights.free(20, 10, 34, at -> false));
         assertEquals(20, Heights.free(20, 20, 20, at -> false));
+    }
+
+    /** How a creature this wide and high is looked at from this far, coming from a pitch: whether a click hits it. */
+    private static boolean hitsFrom(double away, double width, double height, double from) {
+        Vec3 eye = new Vec3(0, 1.62, 0);
+        AABB creature = new AABB(-width / 2, 0, away - width / 2, width / 2, height, away + width / 2);
+        double top = Math.toDegrees(-Math.atan2(height * 0.85 - 1.62, away));
+        double bottom = Math.toDegrees(-Math.atan2(height * 0.3 - 1.62, away));
+        double pitch = Heights.onto(creature, eye, Math.clamp(from, top, bottom), top, bottom, 3, point -> true, way -> true);
+        double down = Math.toRadians(pitch);
+        return Heights.hit(creature, eye, new Vec3(0, -Math.sin(down), Math.cos(down)), 3).isPresent();
+    }
+
+    @Test
+    void aFlatCreatureThatStandsStillIsHitFromWhereTheBotStops() {
+        // a spider by day, seen in the game: the view stayed on its upper edge, and no blow fell
+        for (double away = 1; away <= 3.25; away += 0.05) for (double from : new double[] {-20, 0, 16, 40}) {
+            assertTrue(hitsFrom(away, 1.4, 0.9, from), away + " blocks, from " + from);
+        }
+        for (double away = 1; away <= 2.9; away += 0.05) for (double from : new double[] {-20, 0, 16, 40}) {
+            assertTrue(hitsFrom(away, 0.6, 1.95, from), "a zombie, " + away + " blocks, from " + from);
+        }
+    }
+
+    @Test
+    void outOfReachItIsStillLookedAt() {
+        AABB far = new AABB(-0.7, 0, 9.3, 0.7, 0.9, 10.7);
+        assertEquals(6, Heights.onto(far, new Vec3(0, 1.62, 0), 6, 4.9, 7.7, 3, point -> true, way -> true));
     }
 }

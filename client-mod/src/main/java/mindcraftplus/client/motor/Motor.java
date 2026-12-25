@@ -43,7 +43,6 @@ public final class Motor {
     private static final double ALONG = 1; // degrees a direction may be off
     private static final int LOST = 10; // ticks a creature that is out of sight is still aimed at where it was
     private static final double CHARGED = 0.95; // of the weapon. A hit before that does little
-    private static final double INSIDE = 0.1; // blocks within the edge of a creature and of the reach, for a click to count
     private static final double SWEEP = 1.4; // blocks around it that a sword reaches too, with some room
     private static final double[] BODY = {0.3, 0.85}; // of its height, between which it is aimed at
     private static final double STARE = 12; // degrees kept from the eyes of an enderman
@@ -306,7 +305,7 @@ public final class Motor {
         Sight sight = Sight.now();
         if (sight.stillHurt(orders.id)) return false;
         Vec3 eye = player.getEyePosition();
-        boolean on_it = creature.inflate(-INSIDE).clip(eye, eye.add(view(player).scale(player.entityInteractionRange() - INSIDE)))
+        boolean on_it = Heights.hit(creature, eye, view(player), player.entityInteractionRange())
             .map(point -> sight.first(orders.id, point)).orElse(false);
         if (!on_it) return false;
         // only a sword has a sweep, and not in a blow that falls out of a jump
@@ -490,13 +489,8 @@ public final class Motor {
         }
         // over the fence it stands behind, and not into it
         Sight sight = Sight.now();
-        Vec3 flatWay = new Vec3(now.x - eye.x, 0, now.z - eye.z).normalize();
-        pitch = Heights.free(pitch, Math.min(high, low), Math.max(high, low), at -> {
-            double down = Math.toRadians(at);
-            Vec3 way = new Vec3(flatWay.x * Math.cos(down), -Math.sin(down), flatWay.z * Math.cos(down));
-            for (Vec3 stare : stares) if (stare.subtract(eye).normalize().dot(way) > Math.cos(Math.toRadians(STARE))) return false;
-            return creature.contains(eye) || creature.clip(eye, eye.add(way.scale(near + 2))).map(sight::open).orElse(false);
-        });
+        pitch = Heights.onto(creature, eye, pitch, Math.min(high, low), Math.max(high, low), player.entityInteractionRange(), sight::open,
+            way -> stares.stream().noneMatch(stare -> stare.subtract(eye).normalize().dot(way) > Math.cos(Math.toRadians(STARE))));
         return new double[] {yaw, pitch, Math.toDegrees(Math.atan2(creature.getXsize() / 4, near))};
     }
 
