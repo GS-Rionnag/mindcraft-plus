@@ -142,23 +142,15 @@ need the option Use Item/Place Block set to Hold, as it is by default.
 
 It leaves alone what has a name, an owner or a lead, and villagers and golems, unless you ask for exactly that one, and does not hit or
 shoot when one of them is in the way. It backs off from a creeper that hisses and does not look endermen in the eyes. With a shield in
-the off hand it blocks arrows. At 6 of 20 health, or another limit the model chose, it stops, backs off and tells the model.
+the off hand it blocks arrows. At the health the model chose for this fight it stops, backs off and tells the model.
 
 ## Staying alive
 
-When an enemy comes, the model is told how far it is, how the bot stands and what it is busy with, and decides: fight, hit once and go on, keep
-away, run, or carry on. Until it answers, the bot carries on too, and only backs off when the enemy gets to it.
+While the bot has the controls it gets out of lava, puts out fire in water it saw near by or with a water bucket from the hotbar, comes up for
+air, and gets away from a creeper that hisses within 7 blocks. Then it goes on with what it was doing, or tells you why not. `/bot turn off
+self_preservation`, the web page, or `modes` in the profile switches that off. While you play it does nothing by itself.
 
-While the bot has the controls it looks after itself in what cannot wait for that, and then goes on with what it was doing, or tells you why not. While you play it
-does nothing by itself. These modes are switched with `/bot turn off self_defense`, on the web page, or under `modes` in the profile:
-
-| Mode | At first | |
-| --- | --- | --- |
-| `self_preservation` | on | Gets out of lava, puts out fire in water it saw near by or with a water bucket from the hotbar, backs off from a creeper that hisses and from an enemy that gets to it before the model has decided, and eats from the hotbar when hungry or hurt |
-| `self_defense` | off | A standing order: fights back without asking the model when an enemy attacks or comes close |
-| `cowardice` | off | A standing order: runs away instead |
-
-It never hits a player for hitting it. It gets away, and tells you who it was if it saw them.
+It does not fight, run or eat unasked. If a player hits it, it does nothing about it and tells you who it was, if it saw them.
 
 When you take over while it draws a bow, it changes to another hotbar slot first, so that no arrow flies off.
 

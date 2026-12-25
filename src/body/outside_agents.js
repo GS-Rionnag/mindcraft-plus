@@ -1,7 +1,6 @@
 import { craftingPlan } from './skills/craft.js';
 import { KeptStops } from './kept_stops.js';
 import { entitiesText, inventoryText, viewText } from './skills/look.js';
-import { decide } from './reflexes.js';
 import { TASKS } from './skills/index.js';
 import { TOOLS, WAIT_MS } from './tools.js';
 
@@ -39,11 +38,6 @@ export class OutsideAgents {
     constructor(runner, targetProblem = () => undefined, { wait_ms = WAIT_MS, hold_ms = HOLD_MS, kept = new KeptStops() } = {}) {
         this.runner = runner;
         this.body = runner.body;
-        runner.on('danger', (notice, driver) => {
-            if (!this.drivers.has(driver)) return;
-            driver.danger = notice;
-            driver.wake?.();
-        });
         this.targetProblem = targetProblem;
         this.wait_ms = wait_ms;
         this.hold_ms = hold_ms;
@@ -90,16 +84,8 @@ export class OutsideAgents {
         if (!TOOLS.some(({ name }) => name === tool)) return error(`There is no tool ${tool}.`);
         clearTimeout(driver.timer);
         try {
-            if (driver.told && (TASKS[tool] || tool === 'wait')) {
-                this.runner.accept(driver.told); // it knew, and this is what it does about it
-                driver.told = null;
-            }
-            const answer = TASKS[tool] ? await this._start(driver, tool, params) : await this[`_${tool}`](driver, params);
-            if (!driver.danger) return answer;
-            const { n, text } = driver.danger;
-            driver.danger = null;
-            driver.told = n;
-            return { ...answer, text: `${answer.text}\n${gameData(text)}\n${decide('Call wait, or go on with what you were doing,')}` };
+            if (TASKS[tool]) return await this._start(driver, tool, params);
+            return await this[`_${tool}`](driver, params);
         } finally {
             this._holdOn(driver);
         }
@@ -148,13 +134,8 @@ export class OutsideAgents {
     /** How a task stands, once it has ended or the time a call may take is over. */
     async _report(task) {
         let timer;
-        await Promise.race([task.ended, new Promise(resolve => {
-            timer = setTimeout(resolve, this.wait_ms);
-            task.driver.wake = resolve; // a danger does not wait
-            if (task.driver.danger) resolve();
-        })]);
+        await Promise.race([task.ended, new Promise(resolve => { timer = setTimeout(resolve, this.wait_ms); })]);
         clearTimeout(timer);
-        task.driver.wake = null;
         return this._taskText(task);
     }
 

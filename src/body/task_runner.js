@@ -19,8 +19,7 @@ class Ended extends Error {} // by a reflex, with the reason in the log
  * owner stops it, whatever state it is in.
  *
  * With reflexes it does what those say before a task goes on, see TaskContext, and between tasks as long as the driver has the
- * body. Never without control. What was done in between is told in the message of the task, or emitted as 'reflex'. An enemy the driver
- * has to decide about is emitted as 'danger' with {n, text} and the driver, who answers with accept(n) or another task.
+ * body. Never without control. What was done in between is told in the message of the task, or emitted as 'reflex'.
  *
  * One driver has the body at a time, from its first task until release() or a stop. A driver is an object with a name,
  * which the owner sees, and yields: true if it must wait for others and not take over from them.
@@ -28,10 +27,9 @@ class Ended extends Error {} // by a reflex, with the reason in the log
 export class TaskRunner extends EventEmitter {
     /**
      * @param {ClientBody} body
-     * @param {Object<string, {run: function(TaskContext, Object): Promise, fights, in_bed}>} tasks - by name. fights: true when it sees to
-     *   enemies itself, and 'players' when it was asked to fight one of those.
-     *   in_bed: it need not get up first.
-     * @param {{react: function(Object, number, boolean), notice: function(Object, Object, boolean), accept: function(number)}} [reflexes] - see reflexes.js.
+     * @param {Object<string, {run: function(TaskContext, Object): Promise, fights, in_bed}>} tasks - by name. fights: true when it deals
+     *   with creatures itself. in_bed: it need not get up first.
+     * @param {{react: function(Object, number, boolean), choose: function(Object), note: function()}} [reflexes] - see reflexes.js.
      */
     constructor(body, tasks, reflexes = null) {
         super();
@@ -78,6 +76,7 @@ export class TaskRunner extends EventEmitter {
         this.current = run;
         this.driver = driver;
         this.unfinished = null;
+        if (this.chosen_by !== driver) this._forgetChoice();
         let status = 'done';
         try {
             await this.body.takeControl(driver?.name);
@@ -104,17 +103,29 @@ export class TaskRunner extends EventEmitter {
         return { status, message: run.log.join('\n'), by: run.by };
     }
 
-    /** The driver knows of the danger with this number, and has decided. */
-    accept(n) {
-        this.reflexes?.accept(n);
+    /**
+     * What the driver wants done about creatures, in its tasks and between them, see Reflexes.choose. It holds until the owner stops the
+     * bot or another driver plays.
+     * @returns {boolean} false when this driver does not have the body.
+     */
+    choose(choice, driver = null) {
+        if (!this.reflexes || this.stopped || this.driver !== driver) return false;
+        this.reflexes.choose(choice);
+        this.chosen_by = driver;
+        return true;
+    }
+
+    _forgetChoice() {
+        this.reflexes?.choose(null);
+        this.chosen_by = null;
     }
 
     /** Between two tasks the driver thinks, and the bot stands there with nobody to see to it. */
     _watch(state) {
         if (this.stopped || !this.driver || !this.body.has_control || state.waiting_for) return;
-        const task = this.current?.reflex ? null : this.current;
-        const notice = this.reflexes.notice(state, task, !!this.tasks[task?.name]?.fights);
-        if (notice) this.emit('danger', notice, this.driver);
+        const note = this.reflexes.note();
+        if (note && this.current) this.current.log.push(note);
+        else if (note) this.emit('reflex', note, this.driver);
         if (this.current) return;
         const reaction = this.reflexes.react(state);
         if (!reaction) return;
@@ -169,6 +180,7 @@ export class TaskRunner extends EventEmitter {
             this.unfinished = null; // what an earlier stop cut off is no longer what there is to resume
         }
         this.stops++;
+        this._forgetChoice();
         if (this.current) this.current.stopped = true; // no task comes after it, so it need not leave things ready for one
         if (BY_OWNER.includes(reason)) this.emit('owner_stop', reason);
         if (this.stopped) return;
@@ -191,6 +203,7 @@ export class TaskRunner extends EventEmitter {
     async release(driver = null) {
         if (this.current || this.driver !== driver) return;
         this.driver = null;
+        this._forgetChoice();
         await this._giveBack();
     }
 
@@ -275,7 +288,7 @@ class TaskContext {
         this.check();
         await body.hold([]);
         if (body.state.screen) await body.closeScreen().catch(() => {}); // what was going on in it cannot go on, and says so
-        const context = new TaskContext(body, run, { ...this.reflex, level: reaction.level, fights: this.reflex.fights || true });
+        const context = new TaskContext(body, run, { ...this.reflex, level: reaction.level, fights: true });
         const { text, end } = await reaction.run(context) ?? {};
         if (text && run.log.at(-1) !== text) run.log.push(text);
         run.reactions = [...run.reactions.filter(at => Date.now() - at < REACTIONS_MS), Date.now()];

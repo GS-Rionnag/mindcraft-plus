@@ -201,7 +201,13 @@ net/minecraft/world/entity/Entity.getY
 net/minecraft/world/entity/Entity.getZ
 net/minecraft/world/entity/Entity.hasCustomName
 net/minecraft/world/entity/Entity.isInvisibleTo
+net/minecraft/world/entity/EquipmentSlot.CHEST
+net/minecraft/world/entity/EquipmentSlot.FEET
+net/minecraft/world/entity/EquipmentSlot.HEAD
+net/minecraft/world/entity/EquipmentSlot.LEGS
 net/minecraft/world/entity/LivingEntity.deathTime
+net/minecraft/world/entity/LivingEntity.displayFireAnimation
+net/minecraft/world/entity/LivingEntity.getItemBySlot
 net/minecraft/world/entity/LivingEntity.getMainHandItem
 net/minecraft/world/entity/LivingEntity.getTicksUsingItem
 net/minecraft/world/entity/LivingEntity.hurtTime
@@ -240,8 +246,10 @@ net/minecraft/world/item/CrossbowItem.isCharged
 net/minecraft/world/item/ItemStack.getComponentsPatch
 net/minecraft/world/item/ItemStack.getCount
 net/minecraft/world/item/ItemStack.getCustomName
+net/minecraft/world/item/ItemStack.getDamageValue
 net/minecraft/world/item/ItemStack.getDestroySpeed
 net/minecraft/world/item/ItemStack.getItem
+net/minecraft/world/item/ItemStack.getMaxDamage
 net/minecraft/world/item/ItemStack.getMaxStackSize
 net/minecraft/world/item/ItemStack.has
 net/minecraft/world/item/ItemStack.hashItemAndComponents

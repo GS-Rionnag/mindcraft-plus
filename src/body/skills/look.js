@@ -133,12 +133,13 @@ export function viewText(view, state) {
     return blocks.length ? blocks.join('') : ' nothing but sky';
 }
 
-const STATE = ['tame', 'leashed', 'baby', 'angry', 'dying'];
+const STATE = ['tame', 'leashed', 'baby', 'angry', 'dying', 'burning'];
 /** What else shows of a creature, for a model that picks one: " (tame, named Rex)". */
 function marks(entity) {
     const list = STATE.filter(name => entity[name]);
     if (entity.name_tag !== undefined) list.push(`named ${entity.name_tag}`);
     if (entity.holds) list.push(`holds ${entity.holds}`);
+    if (entity.wears) list.push(`wears ${entity.wears.join(' and ')}`);
     return list.length ? ` (${list.join(', ')})` : '';
 }
 

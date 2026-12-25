@@ -53,7 +53,14 @@ export function threatsTo(body, state, { hurt_by, fresh = FRESH_MS, far = FAR } 
 function told(entity, approach) {
     const comes = approach.comes(entity.id);
     const does = isLit(entity) ? 'about to blow up' : isShooter(entity) && entity.using ? 'drawing its bow' : comes ? 'coming' : comes === false ? 'not coming' : null;
-    return `${entity.type} (entity ${entity.id}) ${Math.round(entity.away)} blocks away${does ? `, ${does}` : ''}`;
+    const looks = [does, entity.burning && 'burning', entity.holds && `holds ${entity.holds}`, entity.wears && `wears ${entity.wears.join(' and ')}`].filter(Boolean);
+    return `${entity.type} (entity ${entity.id}) ${[`${Math.round(entity.away)} blocks away`, ...looks].join(', ')}`;
+}
+
+/** How much a tool lasts yet. */
+function worn(items, slot) {
+    const { uses, uses_left } = items.find(item => item.slot === slot) ?? {};
+    return uses ? ` (${uses_left} of ${uses} uses left)` : '';
 }
 
 /** What the player has for a fight: "iron_sword, bow with 12 arrows, shield". */
@@ -61,7 +68,7 @@ function armed(items, selected) {
     const { melee, better, bow, shield, shield_at } = kitOf(items, selected);
     const arrows = items.filter(({ name }) => /^(arrow|spectral_arrow|tipped_arrow)$/.test(name)).reduce((sum, { count }) => sum + count, 0);
     return [
-        melee.name ?? 'bare hands',
+        melee.name ? `${melee.name}${worn(items, melee.slot)}` : 'bare hands',
         better && `a better ${better} outside your hotbar`,
         bow && `${bow.name} with ${arrows} arrows`,
         shield ? 'shield' : shield_at !== undefined && 'a shield that is not in your off hand',

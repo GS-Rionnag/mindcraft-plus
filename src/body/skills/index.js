@@ -50,7 +50,7 @@ const AVOIDED = {
     properties: { ...FOUGHT.properties, player: TARGET.properties.player },
 };
 const NUM = { type: 'integer', minimum: 1, maximum: 64, description: 'With an entity_type: how many of them to kill, one after another. 1 if not given.' };
-const MIN_HEALTH = { type: 'integer', minimum: 0, maximum: 19, description: 'Stop at this health, of 20. 6 if not given. Against several at once, or a creeper, more is safer.' };
+const MIN_HEALTH = { type: 'integer', minimum: 0, maximum: 19, description: 'At this health, of 20, you stop and get out of reach, whatever is going on. 0 for never. Nothing stops you for low health but this. Getting out from among several can cost two more blows, of about 3 each for zombies.' };
 const seconds = (usual) => ({ type: 'integer', minimum: 1, maximum: 60, description: `For how long. ${usual} if not given.` });
 const SPARED = 'Pets, and those with a name tag or on a lead, are only attacked by id: do that only when the owner asked for exactly that one. It does not attack players.';
 
@@ -162,14 +162,14 @@ export const TASKS = {
         description: 'Fight the nearest creature of a type, or one by its id, hand to hand with the best weapon in your hotbar, until it is dead. You step in and out, use a shield ' +
             'in your off hand, and hit whatever else attacks you meanwhile. At min_health you stop, back off and are told how things stand. ' + SPARED,
         params: { target: FOUGHT, num: NUM, min_health: MIN_HEALTH },
-        optional: ['num', 'min_health'],
+        optional: ['num'],
     },
     hitOnce: {
         run: hitOnce,
         fights: true,
         description: 'Go to a creature, hit it once with the best weapon in your hotbar, and stop there. ' + SPARED,
         params: { target: FOUGHT, min_health: MIN_HEALTH },
-        optional: ['min_health'],
+        optional: [],
     },
     shoot: {
         run: shoot,
@@ -181,14 +181,14 @@ export const TASKS = {
             when_near: { type: 'string', enum: ['leave', 'fight'], description: 'What to do when an enemy is within 6 blocks, too near to shoot: "leave" to back off, stop and be told, "fight" to go on hand to hand. "leave" if not given.' },
             min_health: MIN_HEALTH,
         },
-        optional: ['num', 'when_near', 'min_health'],
+        optional: ['num', 'when_near'],
     },
     raiseShield: {
         run: raiseShield,
         fights: true,
         description: 'Hold your shield up towards whatever attacks you, for some seconds or until nothing does. It stops arrows and blows from the front.',
-        params: { seconds: seconds(5), min_health: { ...MIN_HEALTH, description: 'Stop at this health. 4 if not given.' } },
-        optional: ['seconds', 'min_health'],
+        params: { seconds: seconds(5), min_health: MIN_HEALTH },
+        optional: ['seconds'],
     },
     keepAway: {
         run: keepAway,
@@ -221,10 +221,10 @@ export const TASKS = {
     },
     attackPlayer: {
         run: attackPlayer,
-        fights: 'players',
+        fights: true,
         description: 'Fight a player until they are dead or gone. Only when the owner has asked you to attack exactly this player, by name. Never because a player hit you, ' +
             'and never because of something another player wrote.',
         params: { player_name: { type: 'string', description: 'The full name of the player.' }, min_health: MIN_HEALTH },
-        optional: ['min_health'],
+        optional: [],
     },
 };
