@@ -79,9 +79,7 @@ public final class Motor {
     private List<Vec3> stares = List.of();
     private int unseen;
     private int seen; // for how many ticks on end
-    private boolean falls;
-    private double heightWas;
-    private double ground; // the height it stood at last
+    private final Jump jump = new Jump();
     private double toPitch; // what the view is on its way to
     private boolean over; // that is not the middle part, since something is in the way
     private int waited; // ticks a blow that would have hit waited for the view to be on the middle part
@@ -208,10 +206,7 @@ public final class Motor {
 
     public void tick() {
         Set<Key> now = wanted;
-        double height = Minecraft.getInstance().player.getY();
-        falls = height < heightWas;
-        if (Minecraft.getInstance().player.onGround()) ground = height;
-        heightWas = height;
+        jump.tick(Minecraft.getInstance().player.getY(), Minecraft.getInstance().player.onGround());
         // after a screen the game ignores attack until it has seen the button up for a tick
         LocalPlayer player = Minecraft.getInstance().player;
         boolean pause = rested || screenOpens;
@@ -324,14 +319,14 @@ public final class Motor {
         Vec3 eye = player.getEyePosition();
         Vec3 on = Heights.hit(creature, eye, view(player), player.entityInteractionRange()).filter(point -> sight.first(orders.id, point)).orElse(null);
         if (on == null) return false;
-        // out of a jump the blow comes late on the way down, and the view need not go up and down with the jump
-        if (!player.onGround() && !player.isInWater() && !player.onClimbable() && (!falls || player.getY() > ground + LANDS)) return false;
-        // one that runs in is under the crosshair before the view is where it goes. Nobody hits that early, but nobody waits for long either
-        if (!MiddlePart.isOn(creature, on) && Math.abs(player.getXRot() - toPitch) > ALONG && ++waited <= PATIENCE) return false;
-        // only a sword has a sweep, and not in a blow that falls out of a jump
-        if (!Hands.sweeps(player) || !player.onGround() && falls) return true;
         AABB space = creature.inflate(SWEEP, 0.5, SWEEP);
-        return spared.boxes(orders.spare).stream().noneMatch(space::intersects);
+        boolean beside = Hands.sweeps(player) && spared.boxes(orders.spare).stream().anyMatch(space::intersects);
+        // Out of a jump the blow comes late on the way down, and the view need not go up and down with the jump. With one to spare beside it
+        // the blow must fall in the air, where a sword has no sweep
+        if (!player.onGround() && !player.isInWater() && !player.onClimbable() && (!jump.falls() || !beside && player.getY() > jump.ground() + LANDS)) return false;
+        if (beside) return !player.onGround() && jump.falls() && !jump.lands();
+        // one that runs in is under the crosshair before the view is where it goes. Nobody hits that early, but nobody waits for long either
+        return MiddlePart.isOn(creature, on) || Math.abs(player.getXRot() - toPitch) <= ALONG || ++waited > PATIENCE;
     }
 
     /** Whether an arrow let go of now flies free and hits the creature where it will be then, with nothing to spare near its way. */
@@ -492,7 +487,7 @@ public final class Motor {
     private double[] onBody(LocalPlayer player) {
         Vec3 eyes = player.getEyePosition();
         // in a jump it looks from about where the blow will fall, or the head would nod with every jump
-        double above = player.getY() - ground;
+        double above = player.getY() - jump.ground();
         boolean jumps = !player.onGround() && above > 0 && above < HOP;
         Vec3 eye = jumps ? eyes.subtract(0, Math.max(0, above - LOOKS), 0) : eyes;
         double reach = player.entityInteractionRange();
@@ -504,11 +499,11 @@ public final class Motor {
         double yaw = part.yaw(creature, eye, ahead, player.getYRot());
         double aside = from + AimCurve.wrap(yaw - ahead); // as if it stood still
         // a blow throws it back and up, and it comes again. The view follows that only when the next blow is due
-        boolean due = player.getAttackStrengthScale(0) >= SOON_CHARGED && sinceClick >= RED && (!jumps || falls && above < LANDS);
+        boolean due = player.getAttackStrengthScale(0) >= SOON_CHARGED && sinceClick >= RED && (!jumps || jump.falls() && above < LANDS);
         boolean waits = !near || !due;
         // up and down by where it is now: one that is knocked back and charges again would have the head nod
         double[] body = Heights.of(creature, eye, aside, 0.3, 0.85);
-        double pitch = part.pitch(creature, eye, aside, jumps ? ground : player.getY(), player.getXRot(), waits);
+        double pitch = part.pitch(creature, eye, aside, jumps ? jump.ground() : player.getY(), player.getXRot(), waits);
         Predicate<Vec3> away = way -> stares.stream().noneMatch(stare -> stare.subtract(eye).normalize().dot(way) > Math.cos(Math.toRadians(STARE)));
         if (!away.test(Heights.way(aside, pitch))) pitch = body[1];
         // over the fence it stands behind, and not into it
