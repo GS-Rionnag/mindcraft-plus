@@ -154,6 +154,12 @@ test('ten zombies give one decision', () => among(Array.from({ length: 10 }, (_,
     assert.match(t.lines[0], /^\d+ zombies \d+ ahead: away \(order\)$/);
 }));
 
+test('another that comes a moment after the first is a decision of its own, with its line', () => among([at('zombie', 0.5, 12), at('zombie', 0.5, 40, { speed: 0 })], 'zombie: kill, leave at 6', async (t) => {
+    const { status, message } = await walks(t, 50);
+    assert.equal(status, 'done', message);
+    assert.equal(t.lines.length, 2, t.lines.join());
+}));
+
 test('the number counts: one is fought, and two are run from', async () => {
     const orders = '2 or more zombies: away, leave at 6\none zombie: kill, leave at 6';
     await among([at('zombie', 0.5, 14)], orders, async (t) => { await walks(t); assert.match(t.lines[0], /: kill/); });

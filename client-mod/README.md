@@ -154,7 +154,16 @@ While the bot has the controls it gets out of lava, puts out fire in water it sa
 air, and gets away from a creeper that hisses within 7 blocks. Then it goes on with what it was doing, or tells you why not. `/bot turn off
 self_preservation`, the web page, or `modes` in the profile switches that off. While you play it does nothing by itself.
 
-It does not fight, run or eat unasked. If a player hits it, it does nothing about it and tells you who it was, if it saw them.
+What it does about other creatures its model decides, with standing orders that it writes at its first job: for instance to kill a single
+zombie, to walk on past a skeleton, and to get away from three at 10 health. They hold until it writes others, also while it thinks. Until it
+has written any it goes on with its job, and tells the model what hit it. To have it otherwise, tell it so: `/bot leave the zombies alone`.
+`!stats` on the web page lists the orders.
+
+Each decision is a line that only you see, such as `zombie 11 ahead: kill (order)`. The setting `show_creature_choices` switches these lines off.
+Each meeting is written to `meetings.jsonl` in the bot's folder in `bots/`, with what was chosen and what it cost.
+
+The orders never take the controls from you, and after you stopped the bot they do nothing. Players, pets, villagers and creatures with a name are
+in them only if you wrote of them yourself. If a player hits it, it does nothing about it and tells you who it was, if it saw them.
 
 ## Getting around
 

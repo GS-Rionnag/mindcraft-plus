@@ -204,6 +204,8 @@ export class Meetings {
         const task = runner.current && !runner.current.reflex ? runner.tasks[runner.current.name] : null;
         if (task?.fights || state.dead || state.gamemode === 'creative' || state.gamemode === 'spectator') return this._rest();
         const now = Date.now();
+        // also after a time in which the owner had control, and nothing was looked at
+        if (this.meeting && !this.busy_since && now - this.meeting.last > OVER_MS) this._over('they were gone');
         const creatures = this._creatures(state, now);
         this.there = creatures.flatMap(({ id }) => id ?? []);
         this.first_seen = new Map(this.there.map(id => [id, this.first_seen.get(id) ?? now]));
@@ -220,7 +222,6 @@ export class Meetings {
         else if (lost > 0 && this.last_hit && now - this.last_hit.at < LATE_MS) this._cost(this.last_hit.about, lost);
         if (!this.meeting) return;
         if (creatures.some(({ id }) => this.meeting.ids.has(id)) || this.busy_since) this.meeting.last = now;
-        else if (now - this.meeting.last > OVER_MS) this._over('they were gone');
     }
 
     /** The task deals with creatures itself, by what the model has said for exactly that. */
@@ -373,8 +374,9 @@ export class Meetings {
         this.held.clear();
         if (due.do === 'kill') for (const { id } of due.creatures) this.held.set(id, due.row);
         this.now = { key, choice };
+        const known = due.creatures.some(({ id }) => this.meeting?.ids.has(id));
         this._meet(due.creatures, state);
-        choice.record = this._tell(due, state);
+        choice.record = this._tell(due, state, known);
     }
 
     /** What was chosen has been carried out, or could not be. */
@@ -388,7 +390,7 @@ export class Meetings {
         const got_away = why === 'away';
         const name = choice.do === 'kill' && !['killed', 'gone', 'changed', 'no way', 'no blow', 'too long'].includes(why) ? 'away' : choice.do; // a fight that was left
         // it ran from all that were there, and not only from those it is about
-        for (const id of got_away && this.body.state ? new Set([...choice.ids, ...this.there]) : []) {
+        for (const id of got_away && this.body.state ? new Set([...choice.ids, ...this.there, ...this.meeting?.ids ?? []]) : []) {
             const entity = this.body.memory.entity(id);
             if (entity) this.clear_of.set(id, distance(entity, this.body.state));
         }
@@ -419,12 +421,12 @@ export class Meetings {
         };
     }
 
-    /** One line for the owner, with who chose. Not for each creature, and not again for the same. */
-    _tell(due, state) {
+    /** One line for the owner, with who chose. Not for each creature, and not again for the same. known: some of them were met before. */
+    _tell(due, state, known) {
         const { meeting } = this;
         const what = due.low ? `away, health ${Math.round(state.health)}` : due.do;
         const last = meeting.choices.at(-1);
-        if (last?.what === due.do && last.order === orderText(due.row) && last.low === due.low) return last;
+        if (known && last?.what === due.do && last.order === orderText(due.row) && last.low === due.low) return last;
         meeting.choices.push({ what: due.do, low: due.low, who: 'order', order: orderText(due.row), after_s: Math.round((Date.now() - meeting.began) / 100) / 10 });
         const way = this._heading(state) ?? state.yaw;
         const nearest = due.creatures.toSorted((a, b) => a.away - b.away)[0];

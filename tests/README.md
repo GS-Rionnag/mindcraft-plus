@@ -41,8 +41,9 @@ server has must add up. `client/hands.js` does the same kind of thing for diggin
 
 `client/fights.js` fights zombies, skeletons, spiders and creepers by day and night, one and several, in survival on normal difficulty,
 is stopped by the owner halfway, and walks through fire, lava and enemies with the reflexes on: `node tests/client/fights.js [--times 5] [case ...]`, and `--list` names the cases. It says for each how
-often the bot won and died. `tests/unit/fight.test.js` plays the same decisions against simulated creatures in seconds, and `fight_hard.test.js` what went wrong once.
-`helpers/sim_fight.js` does what the mod and the game do with an order: keep it so when they change.
+often the bot won and died. The cases `order_*` go by standing orders for creatures. `tests/unit/fight.test.js` plays the same decisions against simulated creatures in seconds, and `fight_hard.test.js` what went wrong once.
+`helpers/sim_fight.js` does what the mod and the game do with an order: keep it so when they change. `meetings.test.js`
+has the scenes in which a model's orders decide, and `orders_asked.test.js` how it is asked for them, with scripted answers.
 
 To run test clients from two worktrees at once, give each another `CLIENT_TEST_SLOT` (0, 1, ...), which moves its ports.
 

@@ -232,7 +232,20 @@ OutsideAgents ─────┘                  src/body/skills/              
   is marked `fights` in `TASKS`.
 - By itself the bot only gets out of lava, fire and water without air, and away from a creeper that hisses. What to do about any other
   creature comes in at one place: `TaskRunner.choose({do, leave, ids, types}, driver)`, with `kill`, `away` or `ignore` and the health to get
-  away at. Nothing in the code calls it yet: until it does, a task goes on whatever comes, and creatures are dealt with by the task that was given.
+  away at. `meetings.js` calls it, by the orders the model wrote. Without a choice a task goes on whatever comes.
+- **What to do about creatures is the model's decision, written down before**: standing orders, one to a line, such as
+  `2 or more zombies, health up to 12: away, leave at 10 (no armour)`. `orders.js` reads and writes that text. A line that cannot be read
+  is refused with the reason, never guessed at. The code must not choose, rank or hide a choice, also not by the order or the words in
+  which it tells of them: `ordersHelp` shuffles them and gives numbers in place of advice. The order of the lines is the model's, and is the priority.
+- `meetings.js` finds in every state the first line that fits each creature, and passes on what it says to do. A creature that no line fits
+  is left alone, and the driver is told when it hits. An order counts for the driver who wrote it, in all its jobs and between them; it rests
+  in a task that is marked `fights`. Players, pets, villagers and creatures with a name need the owner's own word (`ownerNamed`).
+  Each decision is a line for the owner, and each meeting a line in `bots/<name>/meetings.jsonl`: what there was to see, what was chosen by
+  whom, and what it cost. The orders are in `orders.json` beside it, for a restart of the agent process.
+- A driver that has written none is asked once, beside its first job, which does not wait: the brain with `Prompter.promptBeside`, an outside
+  agent in the first answer to that job. It writes them with `!setOrders`, or the tool `setOrders`.
+- The choices `hit` and `round`, in passing, are carried out by the job itself. They are offered only when an entry in `TASKS` names them in
+  `passes`. That skill reads `ctx.choice`, `{do, ids, done}`, and calls `done({ok, why})` when it is past.
 - `recipes.js` knows how to craft and smelt, from `recipes-26.1.2.json`. That is made from the game's own files by
   `tests/make_recipes.js`, because minecraft-data has only one of the possible ingredients for many recipes and nothing on
   smelting. For another version of the game, make the file again.
