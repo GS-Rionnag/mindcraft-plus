@@ -20,9 +20,17 @@ import { goThere } from './topics/travel.js';
 const F5 = 294;
 const pictures = path.join(game, 'screenshots');
 const LIST = path.join(pictures, 'film.json');
-const SCENES = [['straight', 'eyes', 'Through its own eyes'], ['straight', 'behind', 'The same tunnel from behind'], ['bends', 'eyes', 'A low tunnel with two corners'],
+const SCENES = [['straight', 'eyes', 'Through its own eyes'], ['straight', 'behind', 'From behind, with a roof of glass to see it'], ['bends', 'eyes', 'A low tunnel with two corners'],
     ['straight', 'eyes', 'The race switch', ['person', 'race']]];
 const CAPTIONS = { off: 'BEFORE - trick off', on: 'AFTER - taps jump under the low roof', person: 'NORMAL - taps unevenly, like a person', race: 'RACE SWITCH ON - every tap exact' };
+
+/** The camera behind the player goes through glass. Under stone this low it ends up in the player's head. */
+async function glassRoof([ox, oz], rooms) {
+    for (const [x1, x2, z1, z2, high] of rooms) {
+        await server(`fill ${ox + x1} ${G + high} ${oz + z1} ${ox + x2} ${G + high} ${oz + z2} glass`);
+        await server(`fill ${ox + x1} ${G + high + 1} ${oz + z1} ${ox + x2} ${G + 9} ${oz + z2} air`);
+    }
+}
 
 async function shoot() {
     startRelay();
@@ -42,10 +50,11 @@ async function shoot() {
         const [x, y, z] = TUNNELS[name].to;
         for (const mode of modes) {
             const place = await dig(name);
+            if (from === 'behind') await glassRoof(place, TUNNELS[name].rooms);
             await putAt(place, name === 'bends' ? 1 : 0.5, 0.5);
             await tricks(mode === 'off' ? 'off' : 'on');
-            await race(mode === 'race');
-            await sleep(takes.length ? 6000 : 11000); // until the chat has faded
+            if (modes.includes('race')) await race(mode === 'race');
+            await sleep(11500); // until the chat has faded
             const file = `tunnel-${takes.length}-`;
             await driver('film', { name: file });
             const { rows } = await record(() => goThere(app, { block_loc: [place[0] + x, G + y, place[1] + z] }, 40, 0.6));
