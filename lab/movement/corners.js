@@ -66,7 +66,7 @@ export class Planner {
             const at = seen[last];
             known.tick(did[last - 1].really, at.yaw - known.yaw);
             // it went otherwise than reckoned
-            if (Math.abs(at.x - known.x) + Math.abs(at.y - known.y) + Math.abs(at.z - known.z) > 0.01) [known.x, known.y, known.z] = [at.x, at.y, at.z];
+            if (Math.abs(at.x - known.x) + Math.abs(at.y - known.y) + Math.abs(at.z - known.z) > 0.01) this._correct(at, seen[last - 1]);
         }
         Object.assign(now, known);
         for (let i = Math.max(0, last); i < t; i++) now.tick(did[i - this.later]?.keys ?? 0, did[i].yaw - now.yaw);
@@ -93,6 +93,10 @@ export class Planner {
             plan.yaw.copyWithin(0, 1);
         }
         return this.out;
+    }
+
+    _correct(at) {
+        [this.known.x, this.known.y, this.known.z] = [at.x, at.y, at.z];
     }
 
     /** Ticks to the goal if it did this. With fingers that slip, a plan that needs every key on time is no good plan. */

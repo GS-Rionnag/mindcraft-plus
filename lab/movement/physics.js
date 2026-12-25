@@ -33,7 +33,16 @@ const sin = (angle) => SINES[Math.trunc(angle * 10430.378350470453) & 65535];
 const cos = (angle) => SINES[Math.trunc(angle * 10430.378350470453 + 16384) & 65535];
 
 export const AIR = 0, FULL = 1, SLAB = 2;
-const TOPS = [0, 1, 0.5];
+/** Not seen yet: it stands in the way like a block, and `touched` says that it was met. It is never air. */
+export const UNKNOWN = 3;
+/** Water, lava, cactus and so on. The simulator does not have them, so it only says that they were met. */
+export const NOT_FOR_FEET = 4;
+/** The kind for a block that is solid up to a height in sixteenths, such as snow. */
+export const upTo = (sixteenths) => 8 + sixteenths;
+export const TOPS = Float64Array.from({ length: 33 }, (_, kind) => kind >= 8 ? (kind - 8) / 16 : [0, 1, 0.5, 1, 0][kind] ?? 1);
+
+/** What a player came upon since this was last cleared. */
+export const touched = { unknown: false, bad: false };
 
 /** A box of blocks. What is outside it is air. */
 export class Blocks {
@@ -58,6 +67,7 @@ export class Blocks {
     free(x1, y1, z1, x2, y2, z2) {
         for (let y = Math.floor(y1); y < y2; y++) for (let z = Math.floor(z1); z < z2; z++) for (let x = Math.floor(x1); x < x2; x++) {
             const kind = this.get(x, y, z);
+            if (kind === UNKNOWN) touched.unknown = true;
             if (kind !== AIR && y + TOPS[kind] > y1) return false;
         }
         return true;
@@ -73,6 +83,8 @@ function collect(blocks, x1, y1, z1, x2, y2, z2) {
     for (let y = Math.floor(y1 - TINY); y <= y2 + TINY; y++) for (let z = Math.floor(z1 - TINY); z <= z2 + TINY; z++) for (let x = Math.floor(x1 - TINY); x <= x2 + TINY; x++) {
         const kind = blocks.get(x, y, z);
         if (kind === AIR) continue;
+        if (kind === UNKNOWN) touched.unknown = true;
+        else if (kind === NOT_FOR_FEET) touched.bad = true;
         near[near_count++] = x;
         near[near_count++] = y;
         near[near_count++] = z;

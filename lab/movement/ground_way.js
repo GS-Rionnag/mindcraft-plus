@@ -1,0 +1,246 @@
+// The way over natural ground, by what is known of it. Where nobody has looked yet there may be a way or not: it is counted
+// as a straight line that costs a little more. It has the same methods as Way, so the planner can use either.
+
+import { AIR, NOT_FOR_FEET, TOPS, UNKNOWN } from './physics.js';
+
+const UP = 1.05, DOWN = 3.05; // blocks one can jump up, and drop without being hurt
+const HALF = 0.3;
+const AROUND = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2]];
+
+export const GROUND = {
+    doubt: 1.15, // what a block of way through the unknown costs against one that is known
+    climb: 0.6, // blocks of way that a step up costs on top
+};
+
+/** The smallest first. */
+class Heap {
+    constructor() { this.items = []; }
+    push(cost, node) {
+        const { items } = this;
+        let i = items.push([cost, node]) - 1;
+        while (i > 0) {
+            const up = (i - 1) >> 1;
+            if (items[up][0] <= items[i][0]) break;
+            [items[up], items[i]] = [items[i], items[up]];
+            i = up;
+        }
+    }
+    pop() {
+        const { items } = this, first = items[0], last = items.pop();
+        if (items.length) {
+            items[0] = last;
+            for (let i = 0; ;) {
+                let least = i;
+                for (const down of [2 * i + 1, 2 * i + 2]) if (down < items.length && items[down][0] < items[least][0]) least = down;
+                if (least === i) break;
+                [items[least], items[i]] = [items[i], items[least]];
+                i = least;
+            }
+        }
+        return first;
+    }
+}
+
+export class GroundWay {
+    /** @param {Blocks} blocks - what is known  @param {{x, y, z}} goal */
+    constructor(blocks, goal, settings = GROUND) {
+        Object.assign(this, { blocks, goal, settings });
+        this.end = { ...goal, left: 0, to: null, last: true };
+        this.useless = new Set(); // blocks that looking did not show
+        this.columns = new Array(blocks.width * blocks.length);
+        this.stale = new Set(this.columns.keys());
+        this.plan();
+    }
+
+    /** Something in this column became known or changed. */
+    changed(x, z) {
+        const { width, length } = this.blocks;
+        if (x >= 0 && z >= 0 && x < width && z < length) this.stale.add(z * width + x);
+    }
+
+    /** Where one can stand in a column, and whether something about it is not known. */
+    _column(x, z) {
+        const { blocks } = this, floors = [];
+        let unknown = false;
+        for (let y = 0; y < blocks.height - 2; y++) {
+            const kind = blocks.get(x, y, z);
+            if (kind === AIR || kind === NOT_FOR_FEET) continue;
+            const over = blocks.get(x, y + 1, z), above = blocks.get(x, y + 2, z);
+            if (kind === UNKNOWN) {
+                // something may be there to stand on, next to what is known to be free
+                if (over === AIR || above === AIR) unknown = true;
+                continue;
+            }
+            if (over === UNKNOWN || over === AIR && above === UNKNOWN) unknown = true;
+            if (over !== AIR || above !== AIR || TOPS[kind] > 1) continue;
+            floors.push({ x: x + 0.5, y: y + TOPS[kind], z: z + 0.5, left: Infinity, to: null, room: blocks.get(x, y + 3, z) === AIR });
+        }
+        let all = true;
+        for (let y = 0; y < blocks.height && all; y++) all = blocks.get(x, y, z) === UNKNOWN;
+        return { floors, unknown: unknown || all };
+    }
+
+    _at(x, z) {
+        const { width, length } = this.blocks;
+        return x < 0 || z < 0 || x >= width || z >= length ? null : this.columns[z * width + x];
+    }
+
+    /** The floor one comes to in a column from a height, or null. */
+    _step(x, z, y) {
+        const column = this._at(x, z);
+        if (!column) return null;
+        let best = null;
+        for (const floor of column.floors) if (floor.y - y <= UP && y - floor.y <= DOWN && (!best || floor.y > best.y)) best = floor;
+        return best;
+    }
+
+    /** Works out the way from everywhere, after more became known. */
+    plan() {
+        const { goal, settings, columns, blocks: { width } } = this;
+        for (const i of this.stale) columns[i] = this._column(i % width, Math.floor(i / width));
+        this.stale.clear();
+        const heap = new Heap(), done = new Set();
+        for (let i = 0; i < columns.length; i++) {
+            const x = i % width, z = Math.floor(i / width);
+            for (const floor of columns[i].floors) {
+                floor.left = Infinity;
+                floor.to = null;
+                const far = Math.hypot(goal.x - floor.x, goal.z - floor.z);
+                if (far < 0.8 && Math.abs(floor.y - goal.y) < 1.1) Object.assign(floor, { left: far, to: this.end });
+                else {
+                    const edge = this._edge(x, z, floor);
+                    if (!edge) continue;
+                    const to = { x: edge.x + 0.5, y: edge.y + 0.5, z: edge.z + 0.5, to: null, unknown: true };
+                    to.left = Math.hypot(goal.x - to.x, goal.z - to.z) * settings.doubt + 1;
+                    Object.assign(floor, { left: to.left + 1, to });
+                }
+                heap.push(floor.left, floor);
+            }
+        }
+        while (heap.items.length) {
+            const [cost, here] = heap.pop();
+            if (done.has(here) || cost > here.left) continue;
+            done.add(here);
+            const x = Math.floor(here.x), z = Math.floor(here.z);
+            for (const [dx, dz, far] of AROUND) {
+                const column = this._at(x + dx, z + dz);
+                if (!column) continue;
+                for (const floor of column.floors) {
+                    const up = here.y - floor.y;
+                    if (up > UP || up < -DOWN || up > 0.6 && !floor.room || done.has(floor)) continue;
+                    if (dx && dz && !(this._passes(x + dx, z, floor.y, here.y) && this._passes(x, z + dz, floor.y, here.y))) continue;
+                    // straight on to where this one goes, if one can walk there in a line
+                    const beyond = here.to, climb = Math.max(0, up) * settings.climb;
+                    let left = here.left + far + climb, to = here;
+                    if (beyond && !beyond.unknown) {
+                        const straight = beyond.left + Math.hypot(beyond.x - floor.x, beyond.z - floor.z) + (here.climbs ?? 0) + climb;
+                        if (straight < left + 0.3 && this.line(floor, beyond)) [left, to] = [Math.min(left, straight), beyond];
+                    }
+                    if (left < floor.left) {
+                        Object.assign(floor, { left, to, climbs: to === here ? climb : (here.climbs ?? 0) + climb });
+                        heap.push(left, floor);
+                    }
+                }
+            }
+        }
+    }
+
+    /** The block next to this floor that is not known, so that one would have to go and look, or null. */
+    _edge(x, z, floor) {
+        const { blocks } = this, y = Math.floor(floor.y);
+        for (const [dx, dz] of AROUND.slice(0, 4)) {
+            const column = this._at(x + dx, z + dz);
+            if (!column?.unknown || column.floors.some(other => Math.abs(other.y - floor.y) <= UP)) continue;
+            for (const at of [y + 1, y, y - 1]) {
+                const kind = blocks.get(x + dx, at, z + dz);
+                // at the height of the head a block that is known ends the question
+                if (at === y + 1 && kind !== AIR && kind !== UNKNOWN) break;
+                if (kind === UNKNOWN && !this.useless.has(this.key(x + dx, at, z + dz))) return { x: x + dx, y: at, z: z + dz };
+            }
+        }
+        return null;
+    }
+
+    key(x, y, z) {
+        return (y * this.blocks.length + z) * this.blocks.width + x;
+    }
+
+    /** What it would have to go and look at on its way from here, or null if the way is known or it is far off. */
+    question(from, within = 12) {
+        let to = this.floorUnder(from);
+        for (let i = 0; to && i < 200; i++) {
+            if (Math.hypot(to.x - from.x, to.z - from.z) > within) return null;
+            if (to.unknown) return to;
+            to = to.to;
+        }
+        return null;
+    }
+
+    /** It looked there from near by, and saw nothing: that is no reason to go there again. */
+    ignore(question) {
+        const [x, y, z] = [question.x, question.y, question.z].map(Math.floor);
+        this.useless.add(this.key(x, y, z));
+        this.changed(x, z);
+    }
+
+    /** Whether a shoulder can pass over a column between two heights. */
+    _passes(x, z, y1, y2) {
+        const high = Math.floor(Math.max(y1, y2) + 0.01), { blocks } = this;
+        return blocks.get(x, high, z) === AIR && blocks.get(x, high + 1, z) === AIR;
+    }
+
+    /** Whether one can walk in a straight line from a place to another, over ground that is known. */
+    line(from, to, longest = Infinity) {
+        const dx = to.x - from.x, dz = to.z - from.z, far = Math.hypot(dx, dz);
+        const steps = Math.ceil(Math.min(far, longest) / 0.4);
+        const sx = far ? -dz / far * HALF : 0, sz = far ? dx / far * HALF : 0;
+        let { y } = from, last_x = Math.floor(from.x), last_z = Math.floor(from.z);
+        for (let i = 1; i <= steps; i++) {
+            const s = i * 0.4 / far, x = from.x + dx * Math.min(1, s), z = from.z + dz * Math.min(1, s);
+            const cx = Math.floor(x), cz = Math.floor(z);
+            if (cx !== last_x || cz !== last_z) {
+                const floor = this._step(cx, cz, y);
+                if (!floor) return false;
+                y = floor.y;
+                last_x = cx;
+                last_z = cz;
+            }
+            for (const side of [-1, 1]) {
+                const ax = Math.floor(x + sx * side), az = Math.floor(z + sz * side);
+                if ((ax !== cx || az !== cz) && !this._passes(ax, az, y, y) && !this._step(ax, az, y)) return false;
+            }
+        }
+        return true;
+    }
+
+    /** The floor a body is on or over. */
+    floorUnder({ x, y, z }) {
+        let best = null;
+        for (const [dx, dz] of [[0, 0], [HALF, HALF], [HALF, -HALF], [-HALF, HALF], [-HALF, -HALF]]) {
+            const column = this._at(Math.floor(x + dx), Math.floor(z + dz));
+            for (const floor of column?.floors ?? []) if (floor.y <= y + 0.6 && floor.left < Infinity && (!best || floor.y > best.y + 0.01)) best = floor;
+            if (best && y - best.y < 1.3) break;
+        }
+        return best;
+    }
+
+    /** The place to head for from here, and how far it is to the goal that way. */
+    next(from) {
+        const { goal } = this, floor = this.floorUnder(from);
+        if (!floor) return { ...goal, left: 10 + 2 * Math.hypot(goal.x - from.x, goal.z - from.z), last: true };
+        const to = floor.to ?? this.end, far = Math.hypot(to.x - from.x, to.z - from.z);
+        if (to.unknown) return { x: to.x, z: to.z, left: to.left + far, last: true };
+        // along the line from its middle, one may be at the side of the block where a tree is in the way
+        if (!this.line({ x: from.x, y: floor.y, z: from.z }, to, 4)) return { x: floor.x, z: floor.z, left: floor.left + Math.hypot(floor.x - from.x, floor.z - from.z), node: floor };
+        return { x: to.x, z: to.z, left: to.left + far + (floor.climbs ?? 0), last: to.last, node: to };
+    }
+
+    following({ node }) {
+        const to = node?.to;
+        return to ? { x: to.x, z: to.z, left: to.left, last: to.last || to.unknown, node: to } : null;
+    }
+
+    left(from) {
+        return this.next(from).left;
+    }
+}
