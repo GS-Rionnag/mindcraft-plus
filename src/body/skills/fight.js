@@ -95,6 +95,8 @@ export class Fight {
         this.no_ways = 0;
         this.in_air = 0; // states
         this.hissing = new Set(); // ids of creepers
+        this.going_out = new Set(); // of these, whose fuse burns back
+        this.swollen = new Map(); // id: how far, when last looked at
         this.noticed = new Map(ctx.body.memory.entities.map(({ id }) => [id, -REACTION_TICKS])); // id: the state in which it was first seen
     }
 
@@ -226,6 +228,11 @@ export class Fight {
         this.all = all;
         this.lit = all.find(({ id }) => id === this.lit?.id) ?? this.lit; // the last that was seen of it
         // seen to hiss once, it does until it is over
+        this.going_out = new Set(all.filter(({ id, swelling = 0 }) => { // its fuse burns back: it does so only once the player is out of its reach
+            const before = this.swollen.get(id) ?? 0;
+            this.swollen.set(id, swelling);
+            return swelling < before || swelling === before && this.going_out.has(id);
+        }).map(({ id }) => id));
         this.hissing = new Set(all.filter(entity => isLit(entity) || entity.swelling > 0 && this.hissing.has(entity.id)).map(({ id }) => id));
         for (const { id } of all) if (!this.noticed.has(id)) this.noticed.set(id, this.states);
         const all_noticed = all.filter(({ id }) => this.states - this.noticed.get(id) >= REACTION_TICKS);
@@ -419,7 +426,7 @@ export class Fight {
         this.then = foe.away - this.closes * left;
         if (this.jumped) return state.on_ground;
         this.from = reachTo(foe, { ...state, eye: state.eye + OFF_GROUND });
-        this.critical = HABITS.criticals && state.on_ground && !state.in_water && !state.climbing && foe.fresh && foe.type !== 'creeper' && !foe.baby && !TOO_QUICK.test(foe.type) && !this.hissing.size
+        this.critical = HABITS.criticals && this.no_blow < NO_BLOW && state.on_ground && !state.in_water && !state.climbing && foe.fresh && foe.type !== 'creeper' && !foe.baby && !TOO_QUICK.test(foe.type) && !this.hissing.size
             && crowd.every(({ away }) => away > OTHERS) && this.threats.filter(({ id, away }) => id !== foe.id && away < 2 * OTHERS).length <= 1 && foe.away < this.from + 2 && this._hasRoom();
         if (!this.critical || this.runs || this.since_strike < COMES_BACK || ready > FALLS || this.then > this.from - 0.1 || this.then < hitsAt(foe) + 0.2 || foe.away < reachTo(foe, state) && ready <= 0) return false;
         this.jumped = this.states;
@@ -461,7 +468,7 @@ export class Fight {
         const { state, stance } = this;
         const lit = this.all.find(({ id }) => this.hissing.has(id));
         if (lit) this.lit = lit;
-        if (!lit || lit.away > CREEPER_OUT) {
+        if (!lit || lit.away > CREEPER_OUT || lit.away > BLAST && this.going_out.has(lit.id)) {
             this.running_to = undefined;
             return this.running = false;
         }
@@ -469,7 +476,13 @@ export class Fight {
         if (!this.running && step(this.memory, state, off, { least: 0.6 })) return false;
         const out = wayOut(this.memory, state, this.threats.filter(({ away }) => away < 10), this.running_to);
         const end = out?.ends && { x: state.x + along(out.yaw).x * out.room, z: state.z + along(out.yaw).z * out.room };
-        if (!this.running && end && lit.away > BLAST && flatDistance(end, lit) < CREEPER_OUT + 0.7) return false; // a corner that is hardly far enough is not worth turning round
+        // a corner that is hardly far enough, or hardly further off than here, is not worth turning round
+        const enough = lit.away > BLAST ? CREEPER_OUT + 0.7 : Math.min(CREEPER_OUT + 0.7, lit.away + (this.running ? 0.2 : 1.5));
+        const past = out && -(off.x * along(out.yaw).x + off.z * along(out.yaw).z) > lit.away * 0.4; // nor is a way that leads past it, right through the blast
+        if (past || end && flatDistance(end, lit) < enough && !(this.running && lit.away > BLAST)) {
+            this.running_to = undefined;
+            return this.running = false;
+        }
         this.running = true;
         // where nothing is known yet, a look there tells
         const yaw = out?.yaw ?? Math.atan2(-off.x, off.z) * 180 / Math.PI;

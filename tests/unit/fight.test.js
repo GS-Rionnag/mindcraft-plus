@@ -94,10 +94,10 @@ test('a crossbow never goes off before it is known who stands in the way', async
 });
 
 test('one that comes too near to shoot: the model has said what then', async () => {
-    const left = await among([at('zombie', 1, 9)], task('shoot', zombie), { items: BOW });
+    const left = await among([at('zombie', 1, 7)], task('shoot', zombie), { items: BOW });
     assert.match(left.log, /came too near to shoot\. You/);
     assert.equal(left.body.strikes, 0);
-    const fought = await among([at('zombie', 1, 9)], task('shoot', { ...zombie, when_near: 'fight' }), { items: BOW });
+    const fought = await among([at('zombie', 1, 7)], task('shoot', { ...zombie, when_near: 'fight' }), { items: BOW });
     assert.match(fought.log, /You killed 1 zombie/);
     assert.ok(fought.body.strikes > 0);
     assert.match((await among([at('zombie', 1, 12)], task('shoot', zombie))).log, /no bow or crossbow in your hotbar, or no arrows/);

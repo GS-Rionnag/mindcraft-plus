@@ -113,7 +113,8 @@ function added({ sharpness = 0, smite = 0, bane_of_arthropods = 0 } = {}, type =
 }
 
 /** What a full blow does to a creature, with the armour it is seen to wear. */
-function blowOf(item, { type, wears = [] } = {}, critical = false) {
+function blowOf(item, foe, critical = false) {
+    const { type, wears = [] } = foe ?? {};
     const damage = (weaponOf(item?.name) ?? FIST).damage * (critical ? 1.5 : 1) + added(item?.enchants, type);
     const armour = (HIDE[type] ?? 0) + wears.reduce((sum, name) => {
         const [, material, part] = name.match(/^(\w+?)_(\w+)$/) ?? [];
