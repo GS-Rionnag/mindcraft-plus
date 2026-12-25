@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { travel } from '../../src/body/skills/travel.js';
+import { person } from '../../src/body/practice/limits.js';
 import { Planning } from '../../src/body/path/plan.js';
 import { lineOver } from '../../src/body/skills/ground.js';
 import { nod } from '../client/lib/nod.js';
@@ -163,6 +164,8 @@ test('the head does not go down and up again around a walk, whatever it looked a
             for (const [x, z] of [[8, 8], [8, 20], [-3, 12], [0, 0]]) {
                 assert.equal(await travel(ctx, () => ({ x: x + 0.5, y: 64, z: z + 0.5, radius: 0.6 })), null);
                 for (let i = 0; i < 20; i++) await ctx.nextState();
+                // the first time it may look down at ground it has not seen, and then up ahead
+                if (z === 8) body.trace.length = 0;
             }
         } finally {
             body.stop();
@@ -170,6 +173,21 @@ test('the head does not go down and up again around a walk, whatever it looked a
         const went = nod(body.trace.map(state => state.pitch));
         assert.ok(went < 3, `from ${pitch} it went ${went.toFixed(1)} degrees back and forth`);
     }
+});
+
+test('it looks well ahead on level ground, whatever it looked at before, and down only at a step down', async () => {
+    const rest = person().run_view_down;
+    for (const pitch of [0, 40, 85]) {
+        const { trace } = await go(new SimWorld(), [6, 64, 50], { start: { pitch } });
+        const later = trace.slice(40).map(state => state.pitch);
+        assert.ok(Math.max(...later) < rest + 2 && Math.min(...later) > 3, `from ${pitch}: ${Math.min(...later).toFixed(0)} to ${Math.max(...later).toFixed(0)}`);
+    }
+    // three steps down on the way, then level again
+    const world = new SimWorld((x, z) => 66 - Math.min(3, Math.max(0, Math.floor((z - 16) / 3))));
+    const result = await go(world, [0, 64, 60], { start: { y: 67 } });
+    near(result, [0, 64, 60]);
+    assert.ok(result.trace.at(-1).pitch < rest + 2, `it still looks down ${result.trace.at(-1).pitch.toFixed(0)} long after the steps`);
+    assert.ok(nod(result.trace.map(state => state.pitch)) < 45);
 });
 
 test('past the corner of a flight of steps is no straight line up it', () => {

@@ -96,7 +96,8 @@ async function dig(ctx, at, name, cleared = 0) {
     let state = await ctx.nextState();
     let part = await body.partOf(at);
     ctx.check();
-    if (part.x === undefined && !part.behind) { // out of view, or hidden
+    // out of view, or hidden. Of one at the edge of the view only a hidden part may be in it
+    if (part.x === undefined && !SOFT.test(part.name)) {
         state = await aim(ctx, wholeOf(at));
         part = await body.partOf(at);
         ctx.check();
