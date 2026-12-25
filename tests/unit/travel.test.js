@@ -663,6 +663,35 @@ test('does not plan again for changes behind it', async () => {
     assert.ok(await plans(-3) > usual, 'but for those ahead it does');
 });
 
+test('onto a ladder of which it has seen only the top', async () => {
+    const world = new SimWorld();
+    world.fill(-3, 64, -6, 3, 69, 3, 'stone');
+    world.fill(0, 64, 4, 0, 69, 4, 'ladder facing=south');
+    for (const [x, z, yaw] of [[0.5, -2.8, 0], [0.4, -0.6, -177], [0.2, -3.7, -30], [0.7, -1.5, 90], [0.5, 0.5, 180]]) {
+        let below = false, ticks = 0; // what is under the edge comes into view only when it has hung there and looked down
+        const before = ({ memory }) => {
+            const learn = memory.learn.bind(memory);
+            memory.learn = (message) => {
+                const cells = [];
+                for (let i = 0; i < message.cells.length; i += 4) if (below || message.cells[i + 3] < 4 || message.cells[i + 2] >= 69) cells.push(...message.cells.slice(i, i + 4));
+                learn({ ...message, cells });
+            };
+            learnAll(memory, world, [-4, 62, -7], [4, 73, 11]);
+        };
+        const { trace, reason } = await go(world, [0, 64, 9], { start: { x, y: 70, z, yaw }, radius: 1, before, on_tick: ({ player, memory }) => {
+            if (below || player.pos.y > 69.95 || ++ticks < 20) return;
+            below = true;
+            learnAll(memory, world, [-4, 62, -7], [4, 73, 11]);
+        } });
+        assert.equal(reason, null);
+        let from = 70;
+        for (const { y, on_ground, climbing } of trace) {
+            if (on_ground || climbing) from = y;
+            assert.ok(from - y < 1.5, `fell from ${from}, begun at ${x} ${z}`);
+        }
+    }
+});
+
 test('down a ladder from any place on the roof', async () => {
     const world = new SimWorld();
     world.fill(-3, 64, 8, 3, 69, 13, 'stone');

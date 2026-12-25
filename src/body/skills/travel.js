@@ -560,7 +560,8 @@ class Traveller {
 
     async _sneakTo(point) {
         for (let i = 0; i < 40; i++) {
-            if (flatDistance(point, this.state) < 0.3) break;
+            // on a ladder it would sneak right off it
+            if (!this.state.on_ground || flatDistance(point, this.state) < 0.3) break;
             this.hold([...keysTowards(this.state, { x: point.x - this.state.x, z: point.z - this.state.z }), 'sneak']);
             await this.next();
             if (i > 4 && this.speed < 0.01) break; // the edge holds it
@@ -1126,17 +1127,34 @@ class Traveller {
         }
         const wall = this._wall(on, move.to);
         if (!vertical) {
-            if (left < 0.3 && Math.abs(state.y - move.to[1]) < 1.1) return this._done(move);
+            // over it, but standing on its top still, it would walk on over the far side
+            const on_top = move.to[1] <= from[1] && (state.on_ground || !state.climbing && state.y > from[1] - 0.02);
+            // and it still drifts off the edge it came over
+            const drifts = this.phase?.startsWith('onto') && Math.hypot(this.velocity.x, this.velocity.z) > 0.03;
+            if (left < 0.3 && !on_top && !drifts && Math.abs(state.y - move.to[1]) < 1.1) {
+                this.hold(['sneak']);
+                return this._done(move);
+            }
             // down onto a ladder from the top of it: in line and turned to it first, and then slowly, or it runs through it and falls
-            if (move.to[1] <= from[1] && state.on_ground) {
+            if (on_top) {
                 const yaw = yawTo(middle(from), to);
                 this.aim(yaw, this.keep([-20, 45]));
                 const side = Math.abs((state.x - from[0] - 0.5) * Math.cos(yaw * Math.PI / 180) + (state.z - from[2] - 0.5) * Math.sin(yaw * Math.PI / 180));
-                if (this.phase !== 'onto' && (Math.abs(wrap(yaw - state.yaw)) > 20 || side > 0.2)) return void this._stepOnto(middle(from), 0.2);
-                this.phase = 'onto';
-                return this.hold(keysTowards(state, { x: to.x - state.x, z: to.z - state.z }));
+                if (!this.phase?.startsWith('onto') && (Math.abs(wrap(yaw - state.yaw)) > 20 || side > 0.2)) return void this._stepOnto(middle(from), 0.2);
+                if (this.phase !== 'onto off') {
+                    if (this.phase !== 'onto') this.states_still = 0;
+                    this.phase = 'onto';
+                    // as far as sneaking gets it, and from standing there it steps off the edge
+                    const along = this.velocity.x * (to.x - from[0] - 0.5) + this.velocity.z * (to.z - from[2] - 0.5);
+                    this.states_still = Math.abs(along) < 0.02 ? this.states_still + 1 : 0;
+                    if (this.states_still > 4) this.phase = 'onto off';
+                }
+                return this.hold([...keysTowards(state, { x: to.x - from[0] - 0.5, z: to.z - from[2] - 0.5 }), ...this.phase === 'onto' ? ['sneak'] : []]);
             }
-            if (this.phase === 'onto') return this.hold([...keysTowards(state, { x: to.x - state.x, z: to.z - state.z }), 'sneak']);
+            if (this.phase?.startsWith('onto')) {
+                const soon = { x: state.x + this.velocity.x * 5, z: state.z + this.velocity.z * 5 };
+                return this.hold([...flatDistance(soon, to) > 0.15 ? keysTowards(state, { x: to.x - soon.x, z: to.z - soon.z }) : [], 'sneak']);
+            }
             this.aim(yawTo(state, to), this.keep([-20, 25]));
             return this.hold([...left > 0.2 ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : [], ...move.to[1] > from[1] ? ['jump'] : []]);
         }

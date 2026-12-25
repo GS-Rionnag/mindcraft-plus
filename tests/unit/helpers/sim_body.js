@@ -138,7 +138,9 @@ export class SimBody extends EventEmitter {
         player.yaw = Math.PI - this.yaw * Math.PI / 180;
         const before = player.pos.clone();
         if (player.isInWater && holds('sneak')) player.vel.y -= 0.04; // swims down, which the simulation leaves out
+        const held_back = holds('sneak') && player.onGround && this._supported(before);
         this.physics.simulatePlayer(player, this.world);
+        if (held_back) this._stayOnEdge(before);
         if (holds('use')) this._use();
         else this.used = false;
         this._breathe();
@@ -157,6 +159,30 @@ export class SimBody extends EventEmitter {
             climbing: /ladder|vine/.test(this.world.kind(...[x, y, z].map(Math.floor)).seen.name), air: this.air, health: this.health, food: 20,
             world: 'sim', dimension: 'overworld', aimed: this.aimed, target,
         };
+    }
+
+    /** Whether something is under the body, less than a step down. */
+    _supported({ x, y, z }) {
+        for (const bx of new Set([Math.floor(x - 0.3), Math.floor(x + 0.3)])) for (const bz of new Set([Math.floor(z - 0.3), Math.floor(z + 0.3)])) for (const by of [Math.floor(y), Math.floor(y) - 1]) {
+            if (this.world.kind(bx, by, bz).boxes.some(([x1, , z1, x2, y2, z2]) => bx + x1 < x + 0.3 && bx + x2 > x - 0.3 && bz + z1 < z + 0.3 && bz + z2 > z - 0.3 && by + y2 <= y + 0.01 && by + y2 > y - 0.6)) return true;
+        }
+        return false;
+    }
+
+    /** Sneaking one does not go over an edge. The simulation lets the body slip over it by a little, and then it falls. */
+    _stayOnEdge(before) {
+        const { pos, vel } = this.player;
+        if (pos.y > before.y) return;
+        if (this._supported({ x: pos.x, y: before.y, z: pos.z })) {
+            if (pos.y === before.y) this.player.onGround = true;
+            return;
+        }
+        const [x, z] = [[pos.x, before.z], [before.x, pos.z], [before.x, before.z]].find(([x, z]) => this._supported({ x, y: before.y, z }));
+        if (x !== pos.x) vel.x = 0;
+        if (z !== pos.z) vel.z = 0;
+        pos.set(x, before.y, z);
+        vel.y = 0;
+        this.player.onGround = true;
     }
 
     /** 15 seconds of air with the eyes under water, then a heart each second. It comes back four times as fast. */

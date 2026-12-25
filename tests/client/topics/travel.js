@@ -52,7 +52,7 @@ export const COURSES = {
     corner: { build: ['fill -3 7 -3 3 7 3 stone', ...[0, 1, 2, 3].map(i => `setblock 2 ${8 + i} ${4 + i} stone`), 'setblock 2 11 8 stone', ...[0, 1, 2].map(i => `setblock ${1 - i} ${12 + i} 8 stone`), 'fill -4 14 7 -2 14 9 stone'],
         start: 8, to: [-3, 15, 8], halt: 1, over: true },
     // from a roof, where walking on over the ladder is a fall
-    ladder_down: { build: ['fill -3 0 -3 3 5 3 stone', 'fill 0 0 4 0 5 4 ladder[facing=south]'], start: 6, to: [0, 0, 9], halt: 2 },
+    ladder_down: { build: ['fill -3 0 -3 3 5 3 stone', 'fill 0 0 4 0 5 4 ladder[facing=south]'], start: 6, to: [0, 0, 9], halt: 3 },
     // in the next ones it has to come out alive, whether it gets there or not. A place high over a deep lake
     lake: { build: ['fill -9 0 -4 9 12 24 stone', 'fill -8 1 4 8 12 23 water', 'fill -9 13 -4 9 16 -4 glass', 'fill -9 13 24 9 16 24 glass', 'fill -9 13 -4 -9 16 24 glass', 'fill 9 13 -4 9 16 24 glass'],
         start: 13, to: [0, 25, 12], alive: true, limit: 150 },
