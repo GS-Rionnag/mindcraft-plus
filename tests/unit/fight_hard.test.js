@@ -184,6 +184,16 @@ test('others of the kind that was asked for do not hold the blow back', async ()
     assert.match(by_hand.log, /You killed 1 cow/);
 });
 
+test('a chase that leads nowhere ends', async () => {
+    // a zombie on a pillar, which stands there and looks
+    const world = new SimWorld();
+    world.fill(0, 64, 8, 1, 68, 9, 'stone');
+    const { body, log, failed } = await among([at('zombie', 1, 9, { y: 69, speed: 0 })], attack('zombie'), { world, states: 1600 });
+    assert.equal(failed, true);
+    assert.match(log, /cannot get to the zombie|out of view/);
+    assert.ok(Math.hypot(body.player.pos.x, body.player.pos.z) < 60);
+});
+
 test('asked for more than there are, it looks for them and makes up no death', async () => {
     for (const [mobs, num, name, params] of [[[at('zombie', 1, 10)], 3, 'attack', {}], [[at('zombie', 1, 10), at('zombie', -2, 11)], 5, 'attack', {}], [[at('zombie', 1, 24)], 2, 'shoot', {}]]) {
         const { log } = await among(mobs, task(name, { ...zombie, num, ...params }), { items: BOW });

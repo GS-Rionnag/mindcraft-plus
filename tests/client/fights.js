@@ -163,7 +163,8 @@ const SCENES = {
         await server(`summon zombie 0.5 ${G} 6 {NoAI:1b,PersistenceRequired:1b,Tags:["foe"],Fire:400s,equipment:{head:{id:"minecraft:golden_helmet",count:1},feet:{id:"minecraft:iron_boots",count:1}}}`);
         await server(`summon husk 0.5 ${G} -5 {NoAI:1b,PersistenceRequired:1b,equipment:{chest:{id:"minecraft:iron_chestplate",count:1}}}`);
         await sleep(700);
-        const zombie = body.memory.entities.find(({ type: kind }) => kind === 'zombie');
+        // the newest: one of the round before may still be remembered
+        const zombie = body.memory.entities.findLast(({ type: kind }) => kind === 'zombie');
         const { uses, uses_left } = (await body.inventory()).items.find(({ name }) => name === 'iron_sword');
         const got = JSON.stringify([zombie?.burning, zombie?.wears, uses, uses_left, body.memory.entities.some(({ type: kind }) => kind === 'husk')]);
         if (got !== '[true,["golden_helmet","iron_boots"],250,150,false]') throw new Error(got);
@@ -291,7 +292,7 @@ const SCENES = {
         await reset({ when: 'day' });
         await summon('pig', 0.5, 9, 'NoAI:1b,CustomName:"Bob",');
         await sleep(700);
-        const pig = () => body.memory.entities.find(({ type: kind }) => kind === 'pig');
+        const pig = () => body.memory.entities.findLast(({ type: kind }) => kind === 'pig');
         const far = pig();
         await server('tp @p 0.5 ~ 7.2 0 38');
         await until('the name', () => pig()?.name_tag === 'Bob', 5);

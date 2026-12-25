@@ -32,6 +32,7 @@ const BESIDE = 3; // blocks from the enemy at which one to spare can be what hol
 const BEHIND = 40; // states for which one that hit and was not seen is taken to be there yet
 const TURN = 14; // states to turn round to it
 const JUMP = 14; // states
+const NO_NEARER = 20 * 8; // states of a journey that brings it no nearer
 const NO_WAY = 3; // journeys that led nowhere
 const LOSSES = 3; // times it goes out of view
 const MAX_STATES = 20 * 180;
@@ -66,6 +67,7 @@ export class Fight {
         this.since_strike = 100;
         this.states = 0;
         this.no_way = 0;
+        this.nearest = new Map(); // id: how near a journey to it got
         this.side = 1;
         this.left_alone = new Map(); // id: why
         this.held_back = 0; // states
@@ -225,7 +227,7 @@ export class Fight {
         if (!foe.fresh && foe.type === 'creeper') return this._lookFor(foe);
         const line = lineTo(this.memory, state, foe, 0.02, inShallows(this.memory, foe));
         const reach = reachTo(foe, state);
-        const free = foe.away - 1.2 < line.length || foe.away < reach;
+        const free = reach > 0 && (foe.away - 1.2 < line.length || foe.away < reach); // 0 for one that is too far up or down
         const crowd = this.threats.filter(({ id, away }) => id !== foe.id && away < 5);
         const behind = this._behind();
         if (behind) crowd.push(behind);
@@ -245,7 +247,13 @@ export class Fight {
         this.in_air = state.on_ground ? 0 : this.in_air + 1;
         if (!free) {
             if (this.in_air && this.in_air < JUMP) return undefined; // from up there the ground looks like a drop
-            if (this.no_way >= NO_WAY) return { ended: 'no way', name: this.name };
+            if (this.no_way >= NO_WAY) {
+                // another of them may stand where one can get to
+                if (!this.all.some(entity => entity.id !== foe.id && this.wanted(entity))) return { ended: 'no way', name: this.name };
+                this.left_alone.set(foe.id, 'cannot be got to');
+                this.no_way = 0;
+                return undefined;
+            }
             this.way = foe;
             return undefined;
         }
@@ -447,6 +455,9 @@ export class Fight {
         this.way = null;
         const before = await this.stance.next();
         const { hurt, health } = before;
+        // the nearest any journey got to it, or one that went astray would count its way back
+        const began = Math.min(foe.away, this.nearest.get(foe.id) ?? Infinity);
+        let nearest = began, since = 0, lost_way = false;
         const comesUp = (state) => {
             this.state = state;
             if (state.health <= this.low || state.hurt?.count !== hurt?.count) return true;
@@ -455,8 +466,13 @@ export class Fight {
             if (this.around().some(entity => entity.type === 'creeper' && isLit(entity) && entity.away < CREEPER_OUT)) return true;
             const others = this.around().some(entity => entity.id !== foe.id && this.also(entity, entity.away) && entity.away < 4 && !this.left_alone.has(entity.id));
             const away = flatDistance(at, state);
-            there = (state.on_ground || state.in_water) && away < 6 && Date.now() - at.seen_at < FRESH_MS && lineTo(this.memory, state, at, 0.02, inShallows(this.memory, at)).length > away - 1.2;
-            return others || there;
+            this.states++;
+            since++;
+            if (away < nearest - 0.5) [nearest, since] = [away, 0];
+            // it goes round and round, further and further away, when there is a way for a cow and not for a player
+            lost_way = since > NO_NEARER || this.states > MAX_STATES;
+            there = (state.on_ground || state.in_water) && away < 6 && reachTo(at, state) > 0 && Date.now() - at.seen_at < FRESH_MS && lineTo(this.memory, state, at, 0.02, inShallows(this.memory, at)).length > away - 1.2;
+            return others || there || lost_way;
         };
         let reason = null, there = false;
         try {
@@ -467,7 +483,8 @@ export class Fight {
         stance.forget();
         this.state = await stance.next();
         // hit on the way, or there at once, it is not that there is no way
-        if (reason || !there && distance(before, this.state) < 0.5 && this.state.health >= health) this.no_way++;
+        this.nearest.set(foe.id, nearest);
+        if (reason || !there && nearest > began - 1 && this.state.health >= health) this.no_way++;
         else this.no_way = 0;
         this.why = reason ?? this.why;
     }
@@ -553,7 +570,8 @@ async function fightThem(ctx, target, wanted, what, { num = 1, min_health, once 
             if (fight.fell_by_itself) return over(`The ${what} died, but not by your hand.`);
             if (fight.blown_up || fight.lit?.swelling > 0.6) return over('The creeper blew up.'); // the last that was seen of it
             last = fight.target && name; // one that was killed did not get away
-            if (++losses < LOSSES) continue;
+            losses += 1 + fight.no_way;
+            if (losses < LOSSES) continue;
             return over(`The ${name} keeps getting out of view, so you stopped.`);
         }
         if (ended === 'hurt') return over(`You stopped fighting the ${name}, because your health was down to ${Math.round(fight.state.health)}, and your limit is ${min_health}. ${await backOut(ctx, from)}`);
