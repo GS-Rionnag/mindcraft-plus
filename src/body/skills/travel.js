@@ -520,12 +520,6 @@ class Traveller {
                 this.replan = true;
                 return undefined;
             }
-            // short of breath from the last dive, no way through water looks long enough. A few seconds later one may
-            if (state.air < FULL_AIR && !this.under) {
-                this.rest();
-                this.replan = true;
-                return undefined;
-            }
             // that was about where the goal was when the planning began
             if (distance(this.goal(), goal) > 0.5 && this.failures < MAX_FAILURES) {
                 this.failures++;
