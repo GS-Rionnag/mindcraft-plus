@@ -132,6 +132,7 @@ function waitsBehind(me, other) {
 
 const PACE = at('state', 'pace');
 const MOST_TICK_MS = 58, MOST_FRAME_MS = 36; // 95% of them come within this in a game that runs evenly. They should take 50 and 16.7
+const SIMULATIONS_SHARE = 0.5; // of the cores, while a game waits. Games come first, and with simulations on all of them ten games had uneven ticks
 const APART_MS = 10000; // from one start to the next, so that what the last one did to the others can be seen
 const MOST_STARTING = 3; // a start takes three cores for half a minute
 
@@ -232,8 +233,10 @@ async function takePlace(spec) {
             const uneven = me.game && gamesLag(others);
             if (uneven) return uneven;
             const taken = (i) => others.reduce((sum, place) => sum + (place.cores?.includes(i) ? 1 : 0), 0);
-            const free = me.game ? [] : all.map((_, i) => ({ i, taken: taken(i) })).filter(core => core.taken < shared).sort((a, b) => a.taken - b.taken || a.i - b.i);
-            if (!me.game && !free.length) return 'all cores are busy';
+            // games wait for the machine to run evenly, and those that wait for the longest would see every core taken by simulations first
+            const most = others.some(place => place.game && !place.cores) ? Math.ceil(all.length * SIMULATIONS_SHARE) : all.length;
+            const free = me.game ? [] : all.slice(0, most).map((_, i) => ({ i, taken: taken(i) })).filter(core => core.taken < shared).sort((a, b) => a.taken - b.taken || a.i - b.i);
+            if (!me.game && !free.length) return most < all.length ? 'games wait, and leave the others only half of the cores' : 'all cores are busy';
             // those that have just begun do not use all of theirs yet
             const coming = others.filter(place => place.cores && Date.now() - place.started < 60000).reduce((sum, place) => sum + place.memory, 0);
             if (memoryFree() - coming < LEAVE_MEMORY_GB + me.memory) return `only ${memoryFree().toFixed(0)} GB of memory are free`;

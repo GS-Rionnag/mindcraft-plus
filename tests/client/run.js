@@ -72,13 +72,13 @@ async function main(chosen) {
     await connected();
     await openPage();
     console.log(`      started ${windowless ? 'without a window' : 'with a window'} in ${seconds()} s: ${Object.entries(took).map(([what, time]) => `${what} ${time.toFixed(1)}`).join(', ')}`);
-    await driver('pace'); // forgets the start
     const leaks = [];
     let from = 0;
     for (const topic of chosen) {
         await resetScene(topic.scene);
         from ??= relay.from_mod.length; // the ore is behind its wall again
         const began = Date.now();
+        await driver('pace'); // forgets what came before
         try {
             await topic.run();
         } catch (error) { // the other topics can still be played
@@ -87,10 +87,9 @@ async function main(chosen) {
         await closeApps();
         if (!topic.shows_ore && relay.from_mod.slice(from).some(({ text }) => text.includes('diamond_ore'))) leaks.push(topic.name);
         from = topic.shows_ore ? null : relay.from_mod.length;
-        console.log(`      ${topic.name} took ${Math.round((Date.now() - began) / 1000)} s`);
+        console.log(`      ${topic.name} took ${Math.round((Date.now() - began) / 1000)} s; ${await pace()}`);
     }
     check('in no other topic did the mod send a word of the ore behind the wall', !leaks.length, leaks.join(', '));
-    console.log(`\n      ${await pace()}`);
     if (relay.view_ms.length) console.log(`      a look over the view took ${Math.min(...relay.view_ms)} to ${Math.max(...relay.view_ms)} ms`);
     const { said, outside_focus } = await status();
     if (outside_focus.length) console.log(`      someone else changed the focus of the window: ${outside_focus.join(', ')}`);

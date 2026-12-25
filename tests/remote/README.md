@@ -17,7 +17,7 @@ names: Linux with Node 22 and git, and nothing else installed. All options are a
   twice that many, since each core has two threads. Commands share cores with each other. Commands wait for each other there when there is no room, first the
   workspace that has waited longest since its last run, and `--last` after all others.
 - **`--games <n>`** is for client tests: `node tests/remote/remote.mjs --games 1 -- npm run test:client -- walk`. Test games there have no
-  window. They go before everything else on all cores, and the simulations get what they leave. Another game starts as long as those that play
+  window. They go before everything else on all cores, and the simulations get what they leave: at most half of the cores while a game waits. Another game starts as long as those that play
   keep even ticks and frames, which each of them writes down, and there is memory for it.
 - **Stopping it** here, by Ctrl+C, by killing it or by losing the connection, ends everything the command started there.
 - The machine is somebody's own. One of its cores, 8 GB of memory and 40 GB of disk stay free, everything is in `~/mindcraft-tests` and

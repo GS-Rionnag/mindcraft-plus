@@ -30,12 +30,14 @@ A picture is drawn only when somebody asks for it, through `driver` in `lib/game
 
 - `screenshot` as before, a file in the game folder.
 - `view` with `width` and `fps` gives the latest picture as JPEG with the number of the game tick it shows. The game draws up to `fps` times a
-  second while it is asked again and again, and stops soon after nobody asks. Drawing gets at most a fifth of the time, so that watching a test
-  does not change it: 1280 wide that is about 12 pictures a second.
+  second while it is asked again and again, and stops soon after nobody asks. Drawing gets at most a fifth of the time. On this
+  PC that changes little. On nzxt the processor draws, and a test watched on a large picture (960 wide or more, several a second) has uneven
+  ticks, 95% within 68 to 95 ms: watch it small, or do not trust its times. `pace` tells how many pictures were drawn.
 
 ## Speed
 
-`pace` tells how long ticks and frames took. The runners print it at the end. A tick should take 50 ms: when 95% of them are not within
+`pace` tells how long ticks and frames took. The runners print it for each topic, and
+`courses/run.js` for each run as `ticks 52/71 ms`: 95% of the ticks, and the longest. A tick should take 50 ms: when 95% of them are not within
 about 60, the machine was too busy, and a failure may say nothing about the code.
 
 The game is built once for each state of `client-mod/` and then started directly, without Gradle. Where the time goes is in the line

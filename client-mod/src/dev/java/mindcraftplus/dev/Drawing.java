@@ -85,6 +85,15 @@ public final class Drawing {
 
     // ---- each frame ----
 
+    private static int drawn;
+
+    /** How many frames were drawn since this was last asked. They cost time, so a test that was watched ran less evenly. */
+    static int count() {
+        int count = drawn;
+        drawn = 0;
+        return count;
+    }
+
     private static boolean drawing = true;
     private static boolean shaping = true;
     private static boolean active;
@@ -100,8 +109,16 @@ public final class Drawing {
     /** A frame begins: decides whether it is drawn. */
     public static void frame() {
         long now = System.nanoTime();
+        boolean film = Film.due();
         if (!WINDOWLESS) return;
         drawing = shaping = false;
+        if (Film.on()) { // the chunks are shaped in every frame, and pictures may take what time they need
+            lastNeeded = now;
+            active = warm = shaping = true;
+            drawing = film;
+            began = 0;
+            return;
+        }
         boolean viewed = now - asked < ASKED;
         if (viewed || !waiting.isEmpty()) lastNeeded = now;
         if (now - lastNeeded > ASKED) {
@@ -149,7 +166,7 @@ public final class Drawing {
      */
     public static void size(WindowRenderState window) {
         if (!WINDOWLESS || !drawing) return;
-        int times = NO_DISPLAY || !warm || !waiting.isEmpty() ? 1 : Math.ceilDiv(width, window.width);
+        int times = NO_DISPLAY || !warm || !waiting.isEmpty() || Film.on() ? 1 : Math.ceilDiv(width, window.width);
         window.width *= times;
         window.height *= times;
         window.guiScale *= times;
@@ -166,6 +183,8 @@ public final class Drawing {
     public static void drawn() {
         Minecraft minecraft = Minecraft.getInstance();
         long now = System.nanoTime();
+        drawn++;
+        Film.drawn(minecraft.getMainRenderTarget());
         if (WINDOWLESS) {
             if (began != 0) cost += (now - began - cost) / 4;
             settled = minecraft.level != null && minecraft.levelRenderer.hasRenderedAllSections() ? settled + 1 : 0;
@@ -179,6 +198,10 @@ public final class Drawing {
                 } finally {
                     telling = false;
                 }
+            }
+            if (Film.on()) {
+                if (now - asked >= ASKED || now - lastDrawn < (long) (SECOND / fps) - SECOND / 120) return;
+                lastDrawn = now;
             }
             if (now - asked < ASKED) copy(minecraft.getMainRenderTarget());
         } else if (now - asked < ASKED && now - lastDrawn >= (long) (SECOND / fps) - SECOND / 120) {

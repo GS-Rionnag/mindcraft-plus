@@ -165,9 +165,9 @@ export function keepWorld() {
 export const status = () => driver('status');
 /** In words, how evenly the game ran since this was last asked. One that lags is no fair test of the bot. */
 export async function pace() {
-    const { frames, ticks, server } = await driver('pace');
+    const { frames, ticks, server, drawn } = await driver('pace');
     const says = ({ half, p95, p99, most }) => `half in ${half} ms, 95% in ${p95}, 99% in ${p99}, all in ${most}`;
-    return `ticks 50 ms apart: ${says(ticks)}; frames: ${says(frames)}; work of the world in a tick: ${says(server)}`;
+    return `ticks 50 ms apart: ${says(ticks)}; frames: ${says(frames)}; work of the world in a tick: ${says(server)}${windowless && drawn ? `; ${drawn} pictures were drawn, which cost time` : ''}`;
 }
 /** Runs a command as the server's console would. */
 export const server = (command) => driver('server', { command });

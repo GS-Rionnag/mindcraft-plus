@@ -151,6 +151,7 @@ export class Candidate {
         this.gave_up = false;
         this.started = false;
         this.motion = null; // how the head and body moved, once the run is over
+        this.pace = null; // and how evenly the game ran meanwhile
     }
 
     /** The first command of a run: from here on it is watched how the head moves. */
@@ -159,11 +160,14 @@ export class Candidate {
         this.started = true;
         // forgets what came before
         driver('motion', this.item ? { item: this.item } : {}).catch(() => {});
+        driver('pace').catch(() => {});
     }
 
     /** The run is over, and so is what the bot did after it got there. */
     stopped() {
-        if (this.started) this.motion ??= driver('motion').then(({ samples, frames, body, happenings }) => ({ ...headMotion(samples), jitter: jitter(frames), samples, body, happenings }), () => null);
+        if (!this.started) return;
+        this.pace ??= driver('pace').catch(() => null);
+        this.motion ??= driver('motion').then(({ samples, frames, body, happenings }) => ({ ...headMotion(samples), jitter: jitter(frames), samples, body, happenings }), () => null);
     }
 
     /**
