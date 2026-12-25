@@ -22,7 +22,7 @@ const ORIGIN = 'https://github.com/GS-Rionnag/mindcraft-plus.git';
 
 // The machine is somebody's own. Cores 14 and 15 stay free for them, whatever runs here
 const OWN_CORES = 2;
-const GAME_CORES = 6; // only test games get these, or they would wait behind long simulations. They get others too when those are free
+const GAME_CORES = 6; // only test games get these, or they would wait behind long simulations. They get others too when nothing waits for those
 const SHARED = 2; // commands to a core, where no game is
 const FIRST_SLOT = 1000; // of the test games
 const LEAVE_MEMORY_GB = 12;
@@ -99,22 +99,28 @@ function places() {
     return all.sort((a, b) => a.since - b.since);
 }
 
-/** Waits until there is room, and returns the cores this run may use. The one that came first goes first. */
+const began = (who) => { try { return statSync(at('state', 'began', who)).mtimeMs; } catch { return 0; } };
+
+/** Whether one waiting run goes before another: --last after all others, then the workspace whose last run began longest ago, then who came first. */
+const goesFirst = (a, b) => (!!a.last - !!b.last || began(a.who) - began(b.who) || a.since - b.since) < 0;
+
+/** Waits until there is room, and returns the cores this run may use. */
 async function takePlace(spec) {
-    const me = { id: spec.id, pid: process.pid, since: Date.now(), game: !!spec.games, games: spec.games, slot: 0, wants: spec.cores, memory: spec.memory, who: spec.who, what: spec.command.join(' ').slice(0, 200), cores: null };
+    const me = { id: spec.id, pid: process.pid, since: Date.now(), game: !!spec.games, games: spec.games, slot: 0, wants: spec.cores, memory: spec.memory, last: !!spec.last, who: spec.who.replace(/[^\w.-]/g, '_') || 'other', what: spec.command.join(' ').slice(0, 200), cores: null };
     const file = path.join(PLACES, `${spec.id}.json`);
     const save = () => { writeFileSync(`${file}.new`, JSON.stringify(me)); renameSync(`${file}.new`, file); };
     process.on('exit', () => rmSync(file, { force: true }));
     await locked(save);
     const all = cores();
-    // the first cores are for games, so a game begins to look there and everything else stays away from them
-    const mine = all.map((_, i) => i).filter(i => me.game || i >= GAME_CORES);
     let said = '';
     for (;;) {
         const wait = await locked(() => {
             const others = places().filter(place => place.id !== me.id);
-            const before = others.filter(place => !place.cores && place.since < me.since && !!place.game === me.game);
+            const before = others.filter(place => !place.cores && !!place.game === me.game && goesFirst(place, me));
             if (before.length) return `${before.length} before this one`;
+            // the first cores are for games. They get others too while nothing else waits for those
+            const wanted = others.some(place => !place.cores && !place.game);
+            const mine = all.map((_, i) => i).filter(i => me.game ? i < Math.max(GAME_CORES, me.wants) || !wanted : i >= GAME_CORES);
             // a game has its cores for itself, or its ticks get longer. Other commands ask for more than they use most of the time,
             // so each core, which has two threads, goes to two of them
             const taken = (i) => others.reduce((sum, place) => sum + (place.cores?.includes(i) ? place.game ? SHARED : 1 : 0), 0);
@@ -132,6 +138,7 @@ async function takePlace(spec) {
             me.slot = FIRST_SLOT;
             while (used.some(([from, to]) => me.slot < to && from < me.slot + me.games)) me.slot++;
             save();
+            writeFileSync(at('state', 'began', me.who), '');
             return null;
         });
         if (!wait) return { cpus: me.cores.flatMap(i => all[i]), slot: me.slot };
@@ -344,7 +351,7 @@ async function take(id) {
 // ---- what was asked ----
 
 async function main() {
-    for (const folder of ['bin', 'runs', 'modules', 'state/places', 'state/runs', 'state/slots']) mkdirSync(at(folder), { recursive: true });
+    for (const folder of ['bin', 'runs', 'modules', 'state/places', 'state/runs', 'state/slots', 'state/began']) mkdirSync(at(folder), { recursive: true });
     const lines = createInterface({ input: process.stdin });
     const first = await new Promise(resolve => {
         lines.once('line', resolve);

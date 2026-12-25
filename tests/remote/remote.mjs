@@ -11,6 +11,7 @@
 //   --games <n>                 it plays in so many test games at once: they have cores of their own there and do not wait behind simulations. The
 //                               command gets the number of the first in CLIENT_TEST_SLOT and may use the n - 1 after it too. --cores is 2 a game
 //                               and --memory 3 a game if not given
+//   --last                      let all others go first: for long series nobody waits for
 //   --memory <GB>               it needs at most, 4 if not given
 //   --minutes <n>               it is ended after so long, 120 if not given
 //   --with <file or folder>     something git ignores that the command needs. Can be given more than once
@@ -37,17 +38,18 @@ const MAX_WITH_MB = 100;
 
 const usage = (problem) => {
     console.error(problem);
-    console.error('Usage: remote.mjs [--from <folder or commit>] [--cores n] [--games n] [--memory GB] [--minutes n] [--with path] [--env NAME] [--no-back] [--host name] -- <command>');
+    console.error('Usage: remote.mjs [--from <folder or commit>] [--cores n] [--games n] [--last] [--memory GB] [--minutes n] [--with path] [--env NAME] [--no-back] [--host name] -- <command>');
     process.exit(2);
 };
 
 const split = process.argv.indexOf('--');
 const command = split < 0 ? [] : process.argv.slice(split + 1);
 if (!command.length) usage('There is no command after --.');
-const options = { from: null, cores: 0, memory: 0, minutes: 120, with: [], env: [], back: true, games: 0, host: process.env.MINDCRAFT_TEST_HOST ?? 'nzxt' };
+const options = { from: null, cores: 0, memory: 0, minutes: 120, with: [], env: [], back: true, games: 0, last: false, host: process.env.MINDCRAFT_TEST_HOST ?? 'nzxt' };
 for (let args = process.argv.slice(2, split); args.length;) {
     const name = args.shift().replace(/^--/, '');
     if (name === 'no-back') options.back = false;
+    else if (name === 'last') options.last = true;
     else if (!(name in options) || !args.length) usage(`Unknown option or no value: --${name}`);
     else if (Array.isArray(options[name])) options[name].push(args.shift());
     else if (typeof options[name] === 'number') options[name] = Number(args.shift());
@@ -155,7 +157,7 @@ if (pushed.status) {
 const child = spawn('ssh', [...SSH, options.host, `node ${script} run`], { stdio: ['pipe', 'inherit', 'inherit'] });
 child.stdin.on('error', () => {});
 const { cores, memory, minutes } = options;
-child.stdin.write(JSON.stringify({ id, commit, folder, command, games: options.games, cores, memory, minutes, env, files, who: env.TEST_RUN_FOR }) + '\n');
+child.stdin.write(JSON.stringify({ id, commit, folder, command, games: options.games, last: options.last, cores, memory, minutes, env, files, who: env.TEST_RUN_FOR }) + '\n');
 const alive = setInterval(() => child.stdin.write('\n'), 5000);
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => child.stdin.end()); // it ends the run there, and then ends itself
 child.on('exit', async code => {

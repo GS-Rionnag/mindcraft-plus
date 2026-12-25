@@ -14,8 +14,8 @@ names: Linux with Node 22 and git, and nothing else installed. All options are a
 - **What comes back** are the new files the command made, also those git ignores, up to 300 MB. A file that belongs to the code is not
   brought back when the command changes it; you are told.
 - **`--cores`** is what the command gets, 4 if not given, and it cannot use more. `npm test` needs 2: it waits for its longest file. A script that asks how many processors there are is told
-  twice that many, since each core has two threads. Two commands can share a core. Commands wait for each other there when there is no room, the first that came
-  first.
+  twice that many, since each core has two threads. Two commands can share a core. Commands wait for each other there when there is no room, first the
+  workspace that has waited longest since its last run, and `--last` after all others.
 - **`--games <n>`** is for client tests: `node tests/remote/remote.mjs --games 1 -- npm run test:client -- walk`. Test games there have no
   window and cores of their own that nothing else gets, so they neither wait behind simulations nor lag because of them.
 - **Stopping it** here, by Ctrl+C, by killing it or by losing the connection, ends everything the command started there.
