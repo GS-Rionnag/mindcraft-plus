@@ -193,7 +193,7 @@ async function focusTest(ask) {
 }
 
 /** A Claude or Codex of our own: the SDK's client, which starts the MCP server as their apps do. */
-async function outsideTest(agent_file, restartWithoutModel) {
+async function outsideTest(agent_file, restartAgent, restartWithoutModel) {
     section('an outside agent plays');
     const mcp = new Client({ name: 'test-app', title: 'Test App', version: '1' });
     await mcp.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(root, 'src/body/mcp.js')],
@@ -238,6 +238,15 @@ async function outsideTest(agent_file, restartWithoutModel) {
     let resumed = await call('wait');
     while (resumed.text.includes('STILL RUNNING')) resumed = await call('wait');
     check('/bot resume lets it finish', resumed.text.includes('DONE') && (await status()).z > 23, first(resumed.text));
+
+    await type('/bot stop');
+    await restartAgent();
+    const after = await to('gold_block');
+    check('a stop outlives a restart of the agent process', after.error && after.text.includes('owner told you to stop'), first(after.text));
+    await type('/bot resume');
+    await until('the answer', () => relay.said.some(text => text.includes('may act again')));
+    const allowed = await to('gold_block');
+    check('and /bot resume lifts it', !allowed.text.includes('told you to stop') && !allowed.error, first(allowed.text));
 
     section('it and the built-in brain');
     await home();
@@ -326,6 +335,12 @@ async function main() {
         return page.close();
     }
     if (only_outside) return outsideTest(agent_file, async () => {
+        const connections = () => agent.text.split('is connected to the Minecraft client').length;
+        const before = connections();
+        page.emit('restart-agent', AGENT);
+        await until('the mod to connect to the new process', () => connections() > before, 40);
+        await until('the state of the world', async () => (await status()).label !== '');
+    }, async () => {
         page.close();
         kill(agent);
         await until('mindcraft to be gone', () => agent.exitCode !== null || agent.signalCode !== null);
