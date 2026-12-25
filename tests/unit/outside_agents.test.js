@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
@@ -8,47 +8,22 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { WebSocket } from 'ws';
-import { ClientAgent, modelProblem } from '../../src/body/client_agent.js';
+import { modelProblem } from '../../src/body/client_agent.js';
 import { ClientBody } from '../../src/body/client_body.js';
 import { ClientLink } from '../../src/body/client_link.js';
-import { OutsideAgents, gameData } from '../../src/body/outside_agents.js';
+import { gameData } from '../../src/body/outside_agents.js';
 import { TASKS } from '../../src/body/skills/index.js';
-import { TaskRunner } from '../../src/body/task_runner.js';
 import { TOOLS } from '../../src/body/tools.js';
 import { ClaudeCode } from '../../src/models/claude_code.js';
 import { EventEmitter } from 'node:events';
-import { FakeBody } from './helpers/fake_body.js';
-
-const BRAIN = { name: 'andy' };
-const FAR = { target: { block_loc: [0, 64, 40] }, closeness: 1 };
-const NEAR = { target: { block_loc: [0, 64, 6] }, closeness: 1 };
-
-async function withOutside(fn, options = { wait_ms: 5000, hold_ms: 5000 }, blocks = {}) {
-    const body = new FakeBody({ blocks });
-    const runner = new TaskRunner(body, TASKS);
-    const outside = new OutsideAgents(runner, target => target.block_type === 'tree' ? 'Invalid block type: tree.' : undefined, options);
-    const join = (name) => {
-        const driver = { name, yields: true, timer: null };
-        outside.drivers.add(driver);
-        return driver;
-    };
-    try {
-        await fn({ body, runner, outside, claude: join('Claude'), join });
-    } finally {
-        for (const { timer } of outside.drivers) clearTimeout(timer);
-        clearInterval(body.timer);
-    }
-}
-
-const until = async (body, done) => { while (!done(await body.nextState())); };
-const sleep = (ms) => new Promise(resolve => { setTimeout(resolve, ms); });
+import { BRAIN, FAR, NEAR, brainAgent, sleep, until, withOutside } from './helpers/drivers.js';
 
 // ---- the tools ----
 
 test('every task is a tool, and there is none for keys, the mouse or the vision mode', () => {
     const names = TOOLS.map(tool => tool.name);
     for (const name of Object.keys(TASKS)) assert.ok(names.includes(name), name);
-    assert.deepEqual(names.toSorted(), [...Object.keys(TASKS), 'inventory', 'resume', 'status', 'stop', 'view', 'wait'].toSorted());
+    assert.deepEqual(names.toSorted(), [...Object.keys(TASKS), 'getCraftingPlan', 'inventory', 'resume', 'status', 'stop', 'view', 'wait'].toSorted());
     assert.deepEqual(TOOLS.find(tool => tool.name === 'goTo').inputSchema.required, ['target']);
 });
 
@@ -143,10 +118,10 @@ test('stop, and closing the app, also end a task that waits for the one before i
 });
 
 test('/bot resume while the brain plays leaves the outside agent stopped and says so, and works afterwards', async () => {
-    await withOutside(async ({ body, runner, outside, claude }) => {
-        const agent = { outside, runner, driver: BRAIN, last_stopped: null };
-        runner.on('stopped', (reason, driver) => { agent.last_stopped = driver; });
-        const resume = () => ClientAgent.prototype.resume.call(agent);
+    await withOutside(async (t) => {
+        const { body, runner, outside, claude } = t;
+        const agent = brainAgent(t);
+        const resume = () => agent.resume();
         const call = outside.call(claude, 'goTo', FAR);
         await until(body, state => state.z > 3);
         body.owner('input');
@@ -171,26 +146,6 @@ test('a task that was dropped does not come back after another stop', async () =
         runner.stop('command');
         assert.match((await outside.call(claude, 'resume', {})).text, /No task was started/);
     });
-});
-
-test('a stop outlives a restart of the agent process, until resume or a new start of mindcraft', async () => {
-    const folder = mkdtempSync(path.join(tmpdir(), 'mindcraft-stop-'));
-    const options = { wait_ms: 5000, hold_ms: 5000, stop_file: path.join(folder, 'stop.json') };
-    try {
-        await withOutside(({ runner }) => runner.stop('command'), options);
-        await withOutside(async ({ outside, claude }) => {
-            assert.match((await outside.call(claude, 'goTo', NEAR)).text, /owner told you to stop/);
-            const agent = { outside, runner: outside.runner, driver: BRAIN, last_stopped: null };
-            assert.match(await ClientAgent.prototype.resume.call(agent), /may act again/);
-            assert.ok(!existsSync(options.stop_file));
-            assert.equal((await outside.call(claude, 'goTo', NEAR)).error, false);
-        }, options);
-        await withOutside(({ outside }) => assert.equal(outside.stopped, null), options);
-        writeFileSync(options.stop_file, JSON.stringify({ reason: 'command', mindcraft: process.ppid + 1 }));
-        await withOutside(({ outside }) => assert.equal(outside.stopped, null, 'mindcraft was started anew'), options);
-    } finally {
-        rmSync(folder, { recursive: true });
-    }
 });
 
 test('the built-in brain takes over, and the outside agent is refused until it is done', async () => {

@@ -191,7 +191,14 @@ OutsideAgents ─────┘                  src/body/skills/              
   those of the mineflayer commands.
 - `TaskRunner` runs one task at a time: takes control, runs the skill, reports `{status, message}`. It knows drivers only as
   objects with a name, see [Outside agents](#outside-agents). After the owner stops it, it refuses tasks until `allow()` (a new request) or
-  `resume()`, which runs the unfinished task again.
+  `resume()`, which runs the unfinished task again. A task that was asked for before the stop never runs after it, and the
+  owner gets the controls back whichever way the bot was stopped.
+- A stop ends a period, and only the owner's next request or `/bot resume` begins another. A turn, command, goal or timer of
+  the brain belongs to the period it was begun in (`AsyncLocalStorage` in `ClientAgent`) and can do nothing after it, however
+  late the model answers. New ways for the brain to act need no code of their own for stops, as long as they begin in
+  `_turn` and act through commands. A goal that is stopped or ended gives up its `SelfPrompter`, and the next one gets a new
+  one, so that it does not wait for the model to answer for the old. `/bot resume` brings a stopped goal back, unless
+  `!endGoal` or a new goal came since. `tests/unit/owner_stops.test.js` plays stops and everything else in random orders.
 - Control goes back to the owner when a turn ends with no goal set.
 - When no model can be made from the profile (`"model": "none"`, no API key), `ClientAgent` puts the mock model in its place,
   never asks it anything, and answers `/bot` with the reason. When a model fails while in use, a provider may leave a text
@@ -200,6 +207,13 @@ OutsideAgents ─────┘                  src/body/skills/              
   (`MINDCRAFT_CLIENT_FILE` overrides the path). It refuses a wrong token, any browser (an Origin header, or a Host that is not this PC), and a second mod.
 - `skills/mine.js` finds, digs and picks up; `use.js` eats and places; `names.js` knows what "wood" and "grass" mean. They
   hold the buttons with `hold(keys, on)`, which ties them to one block. `digProblem` in `mine.js` decides what is not safe to dig.
+- `skills/screen.js` is the hands in an inventory screen. `Work` compares every click with what the game's rules make of it
+  (`afterClick`), and after a misclick puts down what is on the cursor and looks again. `inScreen` closes the screen
+  whatever happens. `container.js` gets to a chest, table or furnace and opens it, `items.js` equips, discards and uses
+  chests, `craft.js` crafts and smelts. Counts in reports come from the player's inventory, not from what was clicked.
+- `recipes.js` knows how to craft and smelt, from `recipes-26.1.2.json`. That is made from the game's own files by
+  `tests/make_recipes.js`, because minecraft-data has only one of the possible ingredients for many recipes and nothing on
+  smelting. For another version of the game, make the file again.
 - `memory.js` (`body.memory`) keeps what was seen: `get(x, y, z)` is the newest look at a block with `seen_at`, or
   undefined for never seen, which is never treated as air. It is filled by the mod's `seen` messages alone. Each world and
   dimension has its own; the sections looked at longest ago are dropped when it is full. It emits `changed`.
@@ -236,9 +250,10 @@ One driver has the body at a time:
 | `/bot` is only answered in words | The outside agent plays on |
 | An outside agent starts a task while the brain has the body (its turn or goal is not over) | Refused, with who is playing |
 | A second outside agent starts a task while the first has the body | Refused |
-| The owner's input, `/bot stop`, the stop key, or `!stop` on the web page | Stops whoever plays. Outside agents are refused until `resume` or `/bot resume` |
+| The owner's input, `/bot stop`, the stop key, or `!stop` on the web page | Stops whoever plays, gives the owner the controls, and holds for every driver in any state: idle, dead, stopped already, not connected to the game. Outside agents are refused until `resume` or `/bot resume`, the brain until it is asked for something |
 | `/bot resume` | Goes to the driver stopped last. Its task starts again. If that is an outside agent and the brain plays, it stays stopped and the owner is told |
-| The agent process restarts, by a crash or from the web page | Outside agents that were stopped stay so (`bots/<name>/outside_stop.json`). Starting `main.js` again forgets it |
+| The agent process restarts, by a crash or from the web page | Whoever was stopped stays so (`bots/<name>/stopped.json`). A file that cannot be read counts as a stop. Starting `main.js` again forgets it |
+| The model uses `!stop` | It ends only what it does itself. It cannot stop an outside agent |
 | `/bot <message>` after an outside agent was stopped | Is for the brain. The outside agent stays stopped |
 | An outside agent is quiet for 30 seconds, calls `stop`, has its call cancelled, or its app closes | The owner has control. Except for the quiet, its task ends |
 
@@ -254,18 +269,25 @@ that is all that holds it back.
 | `control/Guard` | For each physical event: let it pass, swallow it, or stop the bot. An event is physical unless `InputOut` is sending |
 | `motor/` | Per tick makes the held keys match what was asked; per frame moves the mouse along `AimCurve` |
 | `reader/` | `Reader`: the player's own state. `Sight`: what a ray from the eye reaches inside the field of view. `Seen`: looks along each tick, for 2 ms, and sends the blocks that are new, changed or not sent for 8 s. `Hands`: what the crosshair is on, where to aim at a block, how fast each tool breaks it |
+| `screen/` | `Screens`: which open screen is the bot's own, clicks in it, and closing it without a loss. `ScreenReader`: what it shows. `CursorPath`: the way of the cursor |
 | `link/Link` | Connects, retries every 2 s, and drops a connection that is silent for 5 s |
 | `buildSrc/` | `checkInputOnly`: reads the compiled mod and allows only members listed in `input-only-allowed.txt`. `checkInputOnlyCatches` runs it on `src/violations/`, which must all be caught |
-| `src/dev/` | A second mod for `npm run test:client`. Not in the jar |
+| `src/dev/` | A second mod for the tests in `tests/client/`: plays the owner, runs commands in the test world, watches the head move. Not in the jar |
 
 - While the bot has control, `MinecraftMixin` tells the game its window is active, or it would pause and ignore the mouse
   in the background. `Guard` reads the real focus.
 - Node gets the player's state every tick, and the world only on request: `view` (a grid of rays over the view),
   `blocks` (which of these positions are seen), and `dig` and `part` about one seen block. All answer from `Sight`, as does
   `target` in the state, so nothing else leaves the client.
+- A screen is the bot's own only when it opened just after the bot asked for one. Any other makes the bot wait. When the
+  owner takes over, `Screens.leave` closes the bot's screen in the same tick. The server gives back what is on the cursor
+  and in the crafting grid, and drops what has no room, so that is clicked into a slot that takes it first; if there is
+  none, the screen stays open and the owner is told.
+- Where a slot is on the screen is found by asking the screen which slot is under a point, so GUI scale, window size and an
+  open recipe book need no arithmetic of ours. Every click is made only while the cursor is over its slot.
 - `Motor` lets go of the mouse buttons in the tick the crosshair leaves the block they were asked for. Node would be late.
 
 ## Tests
 
 See [tests/README.md](../tests/README.md). `tests/unit/` needs nothing running. `tests/agent/` needs a live world, and
-`tests/challenges/` a Paper server. None of them calls an LLM.
+`tests/challenges/` a Paper server, and `tests/client/` a desktop. None of them calls an LLM.

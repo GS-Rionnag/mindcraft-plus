@@ -109,8 +109,27 @@ Any other app that can start a local (stdio) MCP server works the same way: comm
 | `/bot eat something` | Eats or drinks one thing from the hotbar |
 | `/bot put down a torch` | Places one block on the ground in front of it |
 
-It uses only what is in the hotbar. It does not dig what it stands on, blocks with lava or water against them, or what would
+It uses only what is in the hotbar; it can move things there, see below. It does not dig what it stands on, blocks with lava or water against them, or what would
 fall on it, and it leaves stone alone when it has no pickaxe.
+
+## Inventory, crafting, chests and furnaces
+
+| | |
+| --- | --- |
+| `/bot put on the iron helmet` | Wears armour, or takes something in hand and into the hotbar |
+| `/bot throw away the dirt` | Discards items in front of it |
+| `/bot craft a wooden pickaxe` | Crafts from what it carries, at a crafting table it sees if the recipe needs one |
+| `/bot what is in the chest?` | Looks into a chest or barrel. It also takes items out and puts them in |
+| `/bot smelt the iron` | Uses a furnace it sees, waits and takes out what is done |
+
+You see it open the screen and move the cursor. Touch anything and it stops: its screen closes and what was on the cursor or
+in the crafting grid goes back into the inventory. That key or click only stops the bot and does nothing in the game. If
+the inventory has no room for those items, the screen stays open so that nothing drops, and you are told.
+
+It uses only screens it opened itself. While you have one open it waits, but when it takes the controls it closes what is
+open first, unless that would drop something. Screens do not work while the game is minimized
+(behind other windows is fine), in creative mode, or with the touchscreen option on. Chests, crafting tables and furnaces also
+need the option Use Item/Place Block set to Hold, as it is by default.
 
 ## Getting around
 
@@ -123,11 +142,12 @@ leave and come back, because it cannot tell whether that is the same world.
 
 ## What it cannot do yet
 
-Dig or build its way, open menus, or fight. If you die you have to press Respawn. It does not defend itself.
+Dig or build its way, use an anvil, enchanting table or villager, or fight. If you die you have to press Respawn. It does not defend itself.
 
 ## For developers
 
 - `gradlew build` also runs the unit tests and the check that the mod acts only through input. The check's list is
   `input-only-allowed.txt`.
+- `node tests/client/screens.js --times 5` in the main folder does inventory work in a real client and counts the items.
 - `npm run test:client` in the main folder plays through all of this, outside agents too, in
   a separate test client. It never touches your instances.

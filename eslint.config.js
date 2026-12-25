@@ -5,8 +5,8 @@ import noFloatingPromise from "eslint-plugin-no-floating-promise";
 
 /** @type {import('eslint').Linter.Config[]} */
 export default [
-  // Java, and the pages its build generates
-  { ignores: ["client-mod/"] },
+  // Java, and the pages its build generates, and the copies of the code that courses are run with
+  { ignores: ["client-mod/", "tests/client/courses/candidates/"] },
 
   // First, import the recommended configuration
   pluginJs.configs.recommended,

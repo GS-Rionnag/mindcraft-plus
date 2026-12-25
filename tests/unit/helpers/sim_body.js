@@ -17,6 +17,10 @@ function shapes({ name, facing, open, half }) {
     if (/^(air|water|short_grass|vine)$/.test(name)) return [];
     if (name.endsWith('_slab')) return [half === 'top' ? [0, 0.5, 0, 1, 1, 1] : [0, 0, 0, 1, 0.5, 1]];
     if (name.endsWith('_fence')) return [[0.375, 0, 0.375, 0.625, 1.5, 0.625]];
+    if (name.endsWith('_stairs')) {
+        const [x, , z] = FACE[facing]; // the way up
+        return [[0, 0, 0, 1, 0.5, 1], [x > 0 ? 0.5 : 0, 0.5, z > 0 ? 0.5 : 0, x < 0 ? 0.5 : 1, 1, z < 0 ? 0.5 : 1]];
+    }
     const panel = ([x, , z]) => [[x < 0 ? 1 - THIN : 0, 0, z < 0 ? 1 - THIN : 0, x > 0 ? THIN : 1, 1, z > 0 ? THIN : 1]];
     if (name === 'ladder') return panel(FACE[facing]);
     if (name.endsWith('_door')) {
@@ -61,7 +65,7 @@ export class SimWorld {
             const properties = Object.fromEntries(rest.map(part => part.split('=')).map(([key, value]) => [key, value === 'true' || value !== 'false' && value]));
             const boxes = shapes({ name, ...properties });
             kind = { seen: { name, ...properties }, boxes, type: data.blocksByName[name].id, opaque: boxes.length === 1 && boxes[0].join() === '0,0,0,1,1,1' && name !== 'glass' };
-            if (boxes.length) Object.assign(kind.seen, { bottom: boxes[0][1], top: boxes[0][4] });
+            if (boxes.length) Object.assign(kind.seen, { bottom: boxes[0][1], top: Math.max(...boxes.map(box => box[4])) }); // as the mod, which tells the highest point
             if (name === 'water') kind.seen.liquid = true;
             if (name === 'ladder' || name === 'vine') kind.seen.climbable = true;
             this.kinds.set(text, kind);

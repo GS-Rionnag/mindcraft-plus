@@ -1,3 +1,5 @@
+import { clearFurnace, craftRecipe, smeltItem } from './craft.js';
+import { discard, equip, putInChest, takeFromChest, viewChest } from './items.js';
 import { lookAt } from './look.js';
 import { collectBlocks } from './mine.js';
 import { consume, placeHere } from './use.js';
@@ -17,6 +19,18 @@ const TARGET = {
     maxProperties: 1,
     additionalProperties: false,
 };
+
+const block = (description) => ({
+    type: 'object',
+    description,
+    properties: { block_loc: { type: 'array', items: { type: 'integer' }, minItems: 3, maxItems: 3, description: 'Its position, as [x, y, z].' } },
+    required: ['block_loc'],
+    additionalProperties: false,
+});
+const CHEST = block('Which chest or barrel. The nearest one you see if not given.');
+const FURNACE = block('Which furnace. The nearest one you see if not given.');
+const itemCounts = (description) => ({ type: 'object', description, minProperties: 1, additionalProperties: { type: 'integer', minimum: 1 } });
+const TIMES = { type: 'integer', minimum: 1, maximum: 2304 };
 
 /**
  * The tasks a driver can give a TaskRunner. Each one is also a tool for outside agents (tools.js) as it stands here:
@@ -63,5 +77,61 @@ export const TASKS = {
         description: 'Place one block from your hotbar on the ground in front of you.',
         params: { type: { type: 'string', description: 'The block or item, such as "dirt" or "torch".' } },
         optional: [],
+    },
+    equip: {
+        run: equip,
+        description: 'Take an item from your inventory in hand, or put on armour or a shield. An item that is not in your hotbar is moved there.',
+        params: { item_name: { type: 'string', description: 'The item, such as "iron_pickaxe" or "iron_helmet", or "hand" to hold nothing.' } },
+        optional: [],
+    },
+    discard: {
+        run: discard,
+        description: 'Throw items from your inventory away, in front of you.',
+        params: { items: itemCounts('The items to discard and how many of each, like {"dirt": 64, "rotten_flesh": 3}.') },
+        optional: [],
+    },
+    craftRecipe: {
+        run: craftRecipe,
+        description: 'Craft an item from what is in your inventory. What does not fit in the 2x2 grid of your inventory needs a crafting table in view, ' +
+            'which you walk to. It does not craft the ingredients for you: craft those first.',
+        params: {
+            recipe_name: { type: 'string', description: 'The item to craft, such as "stick".' },
+            num: { ...TIMES, description: 'How many times to craft the recipe, which can give several items each time. 1 if not given.' },
+        },
+        optional: ['num'],
+    },
+    viewChest: {
+        run: viewChest,
+        description: 'Open a chest or barrel in view and get a list of what is in it.',
+        params: { chest: CHEST },
+        optional: ['chest'],
+    },
+    takeFromChest: {
+        run: takeFromChest,
+        description: 'Take items out of a chest or barrel. With none given, those in view are looked into, the nearest first, until the items are found.',
+        params: { items: itemCounts('The items to take and how many of each, like {"iron_ingot": 3, "bread": 5}.'), chest: CHEST },
+        optional: ['chest'],
+    },
+    putInChest: {
+        run: putInChest,
+        description: 'Put items from your inventory into a chest or barrel.',
+        params: { items: itemCounts('The items to put in and how many of each, like {"cobblestone": 64, "coal": 12}.'), chest: CHEST },
+        optional: ['chest'],
+    },
+    smeltItem: {
+        run: smeltItem,
+        description: 'Smelt items in a furnace in view, with fuel from your inventory, wait until they are done and take them out. Each takes 10 seconds.',
+        params: {
+            item_name: { type: 'string', description: 'What to put in, such as "raw_iron".' },
+            num: { ...TIMES, description: 'How many to smelt. 1 if not given.' },
+            furnace: FURNACE,
+        },
+        optional: ['num', 'furnace'],
+    },
+    clearFurnace: {
+        run: clearFurnace,
+        description: 'Take everything out of a furnace: what is smelted, what is not, and the fuel.',
+        params: { furnace: FURNACE },
+        optional: ['furnace'],
     },
 };
