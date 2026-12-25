@@ -111,12 +111,13 @@ forbid this and may ban you for it.** The server cannot see the switch itself, b
 hidden ore.
 
 - Only you can switch it on, by typing the command in the game. The bot, your own agent, other players, signs and links in
-  chat cannot. The web page shows the mode and can switch back to sight; for see-all it only tells you what to type.
+  chat cannot. What a link wrote into the chat field does not count as typed: empty the field or open the chat anew. The web page shows the mode and can switch back to sight; for see-all it only tells you what to type.
 - The label shows "SEE-ALL" in orange as long as it is on. F1 hides the label with the rest of the screen.
 - See-all has a conversation, goal and memory of its own, which begin empty. When you go back to sight they are deleted, and
   the bot goes on where it was before, with one note of which tasks it did meanwhile and no places.
 - Your own agent, such as Claude, is told of each switch. What it was told in see-all cannot be taken out of its
-  conversation, so afterwards it is refused the places and creatures it knows only from there. Start a new conversation in its app
+  conversation, so afterwards it is refused the places and creatures it was told of there, and
+  what is within 3 blocks of them, unless you named them yourself or it saw them in sight. Start a new conversation in its app
   to be sure that it has forgotten them.
 - A task that is running when you switch ends.
 - The bot still walks, digs and looks with your keyboard and mouse, knows nothing of what is in a chest, and does not dig its way to

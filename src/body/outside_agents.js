@@ -1,5 +1,6 @@
 import { craftingPlan } from './skills/craft.js';
 import { KeptStops } from './kept_stops.js';
+import { WorldMemory } from './memory.js';
 import { entitiesText, inventoryText, viewText, whereSeen } from './skills/look.js';
 import { TASKS } from './skills/index.js';
 import { ToldPlaces } from './told_places.js';
@@ -25,7 +26,8 @@ export function gameData(text) {
 const SEE_ALL = 'The owner has switched on SEE-ALL: until they switch back you know every block and creature that is loaded around the player, also behind walls and underground.';
 const SIGHT = 'The owner has switched back to SIGHT: you know only what the player can see. Forget the places, blocks and creatures you were told of in see-all, and do not mention or use them: ' +
     'going to one by its position or id is refused until it has been seen.';
-const NOT_SEEN = 'REFUSED: you know this place or creature only from see-all, which is over. The owner chose sight. Do not try to get there another way: go by what is in view, or tell the owner.';
+const NOT_SEEN = 'REFUSED: you were told in see-all of this place or creature, or of something within 3 blocks of it, and as far as is known it was not seen in sight. See-all is over, and the owner chose sight. ' +
+    'Do not try to get there another way: go by what is in view, or tell the owner. Once it has been in view you may go there.';
 
 const ok = (text) => ({ text, error: false });
 const error = (text) => ({ text, error: true });
@@ -102,9 +104,10 @@ export class OutsideAgents {
             // use is refused by itself
             if (news && TASKS[tool] && !(is_new && !this.body.sees_all)) return error(`${news} Nothing was done now. Ask again if you still want it.`);
             const where = this._where();
+            const asked_before = this.task?.params; // status and wait repeat what was asked for
             const answer = TASKS[tool] ? await this._start(driver, tool, params) : await this[`_${tool}`](driver, params);
             if (mode !== this._mode()) return error(`${this._news(driver) ?? SIGHT} What you asked for ended with that.`);
-            if (this.body.sees_all) this.told.learn(where, answer.text + JSON.stringify(params));
+            if (this.body.sees_all) this.told.learn(where, answer.text, { own: [params, asked_before, this.task?.params], sight: this._sightMemory() });
             return news ? { ...answer, text: `${news}\n${answer.text}` } : answer;
         } finally {
             this._holdOn(driver);
@@ -126,9 +129,19 @@ export class OutsideAgents {
         return this.body.sees_all ? SEE_ALL : before === null ? 'The mode is SIGHT: you know only what the player can see. If you were told of anything in see-all before, do not use it.' : SIGHT;
     }
 
+    /**
+     * The world and dimension, for what was told there. The mod counts each visit to a server as a world of its own, because
+     * another can be behind the address. What an agent was told it still knows on the next visit, so here that does not count.
+     */
     _where() {
         const { world, dimension } = this.body.state ?? {};
-        return [world, dimension];
+        return [world?.replace(/^(server:.*)#\d+$/, '$1'), dimension];
+    }
+
+    /** What was seen in sight of where the player is, or null when it was not there in sight since the start. */
+    _sightMemory() {
+        const { state, sight_memory } = this.body;
+        return state && sight_memory?.place_name === WorldMemory.nameOf(state.world, state.dimension) ? sight_memory : null;
     }
 
     /** Gives the controls back when nothing comes from the agent for a while. */
@@ -161,7 +174,7 @@ export class OutsideAgents {
         const { runner } = this;
         // told here and not by the runner, so that the task that is going on stays the latest
         if (runner.driver && runner.driver !== driver) return error(this._busyText());
-        const task = { id: this.next_id++, name, driver, began: Date.now(), result: null };
+        const task = { id: this.next_id++, name, params, driver, began: Date.now(), result: null };
         this.task = task;
         console.log(`${driver.name} started ${name}:`, JSON.stringify(params));
         task.ended = runner.run(name, params, driver).then(result => {

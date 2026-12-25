@@ -3,12 +3,14 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { History } from '../../src/agent/history.js';
 import { ClientBody } from '../../src/body/client_body.js';
+import { WorldMemory } from '../../src/body/memory.js';
 import { SeeAllFolder } from '../../src/body/minds.js';
 import { TASKS } from '../../src/body/skills/index.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
@@ -181,7 +183,7 @@ test('what an outside agent knows only from see-all is refused in sight, until i
         const go = (target) => outside.call(claude, 'goTo', { target, closeness: 1 });
         for (const target of [{ block_loc: [7, 60, 9] }, { block_loc: [8, 60, 9] }, { entity_id: 41 }]) {
             const { text, error } = await go(target);
-            assert.match(text, /REFUSED: you know this place or creature only from see-all/);
+            assert.match(text, /REFUSED: you were told in see-all of this place/);
             assert.ok(error);
             assert.doesNotMatch(text, /60|41/, 'and it does not say again where that is');
         }
@@ -223,6 +225,87 @@ test('that holds over a restart, for each world by itself, and the file does not
     assert.ok(!names(['b', 'overworld'], { target: { block_loc: [7, 60, 9] } }));
     assert.ok(!names(['a', 'overworld'], { target: { block_type: 'diamond_ore' }, range: 60 }));
     assert.doesNotMatch(readFileSync(file, 'utf8'), /diamond|7, ?60|41,/);
+});
+
+/** What was seen in sight in the world the body is in now: every block that seen says. */
+function sightOf(body, seen) {
+    const { world, dimension } = body.state;
+    const sight = new WorldMemory();
+    sight.enter(world, dimension);
+    sight.learn({ world, dimension, types: [{ name: 'grass_block', bottom: 0, top: 1 }], cells: seen.flatMap(at => [0, ...at]) });
+    return sight;
+}
+const unseen = (...places) => Object.fromEntries(places.map(at => [at.join(), null]));
+const lists = (...nearest) => ({ blocks: { diamond_ore: { count: nearest.length, nearest } }, entities: [] });
+
+test('what see-all told of a server is refused after joining it again', async () => {
+    await withOutside(async ({ body, outside, claude }) => {
+        const goTo = async (at) => (await outside.call(claude, 'goTo', { target: { block_loc: at }, closeness: 1 })).text;
+        Object.assign(body.state, { world: 'server:x:25565#17', dimension: 'overworld' });
+        switchTo(body, true);
+        body.seen = lists([7, 60, 9]);
+        await outside.call(claude, 'status', {});
+        assert.ok((await outside.call(claude, 'view', {})).text.includes(ORE));
+        switchTo(body, false);
+        await outside.call(claude, 'status', {});
+        assert.match(await goTo([7, 60, 9]), /REFUSED/);
+        body.state.world = 'server:x:25565#18';
+        assert.match(await goTo([7, 60, 9]), /REFUSED/);
+        body.state.world = 'server:y:25565#18';
+        assert.doesNotMatch(await goTo([7, 60, 9]), /REFUSED/, 'another server is another world');
+    }, {}, unseen([7, 60, 9]));
+});
+
+test('places that sight knew or that the agent was given are not refused, also after a restart', async () => {
+    const file = path.join(folder, 'base', 'not_in_sight.json');
+    const [base, given, ore] = [[0, 63, 2], [6, 63, 6], [7, 60, 90]];
+    const names = (at) => new ToldPlaces(file).names(['single:w#1', 'overworld'], { target: { block_loc: at } }, new WorldMemory());
+    await withOutside(async ({ body, outside, claude }) => {
+        outside.told = new ToldPlaces(file);
+        body.learnRegion = () => Promise.resolve();
+        Object.assign(body.state, { world: 'single:w#1', dimension: 'overworld' });
+        const [x, y, z] = base;
+        body.sight_memory = sightOf(body, [base, [x, y + 1, z], [x + 1, y, z]]);
+        switchTo(body, true);
+        await outside.call(claude, 'status', {});
+        // the owner said where to go, and the reports say it again, also when asked later
+        const walked = await outside.call(claude, 'goTo', { target: { block_loc: given }, closeness: 1 });
+        assert.match(walked.text, /DONE/);
+        await outside.call(claude, 'wait', {});
+        // hidden blocks under the base, which are within reach of it, and the base itself
+        const at = (place) => ({ count: 1, nearest: [place] });
+        body.seen = { blocks: { grass_block: at(base), iron_ore: at([x, y - 2, z]), diamond_ore: at(ore) }, entities: [] };
+        await outside.call(claude, 'view', {});
+        await outside.call(claude, 'goTo', { target: { block_loc: ore }, closeness: 500 });
+    });
+    for (const at of [base, [0, 64, 2], [1, 63, 2], given]) assert.equal(names(at), false, `${at} is no secret`);
+    for (const at of [ore, [7, 61, 90], [0, 61, 2], [0, 60, 2]]) assert.equal(names(at), true, `${at} is known only from see-all`);
+    assert.doesNotMatch(readFileSync(file, 'utf8'), /63|60,/);
+});
+
+test('a place that was seen after it was told stays allowed after a restart', () => {
+    const file = path.join(folder, 'later', 'not_in_sight.json');
+    const params = { target: { block_loc: [7, 60, 9] } };
+    const now = { get: () => ({ name: 'stone' }), entity: () => undefined };
+    new ToldPlaces(file).learn(['a'], ORE);
+    assert.equal(new ToldPlaces(file).names(['a'], params, new WorldMemory()), true);
+    assert.equal(new ToldPlaces(file).names(['a'], params, now), false);
+    assert.equal(new ToldPlaces(file).names(['a'], params, new WorldMemory()), false);
+});
+
+test('what sight saw in another world or dimension says nothing of this one', async () => {
+    await withOutside(async ({ body, outside, claude }) => {
+        Object.assign(body.state, { world: 'single:w#1', dimension: 'the_nether' });
+        body.sight_memory = sightOf(body, [[7, 60, 9]]);
+        body.state.dimension = 'overworld';
+        switchTo(body, true);
+        body.seen = lists([7, 60, 9]);
+        await outside.call(claude, 'status', {});
+        await outside.call(claude, 'view', {});
+        switchTo(body, false);
+        await outside.call(claude, 'status', {});
+        assert.match((await outside.call(claude, 'goTo', { target: { block_loc: [7, 60, 9] } })).text, /REFUSED/);
+    }, {}, unseen([7, 60, 9]));
 });
 
 // ---- the brain ----
@@ -351,6 +434,71 @@ test('a restart in see-all takes it up again, and one after it was over leaves n
         assert.ok(!conversation(agent).includes(ORE));
         assert.ok(!existsSync('bots/di/see_all'));
     });
+});
+
+test('back to sight before a world is entered, the goal and timers of see-all are gone', async () => {
+    await withOutside(async (t) => {
+        const agent = brainWithMinds(t, 'flo');
+        switchTo(t.body, true);
+        await agent.begun.run(agent.period, async () => {
+            Object.assign(agent.self_prompter, { state: 1, prompt: `dig the ore at ${ORE}` }); // without a loop, which would outlast this process
+            agent.timers.push({ seconds: 9, message: ORE, at: Date.now() + 9000, handle: null });
+            await agent.history.save();
+        });
+    });
+    const id = next_id - 1;
+    for (const stopped of ['in see-all', '', 'in sight']) {
+        // the end of the process above was a stop in see-all
+        if (stopped !== 'in see-all') rmSync('bots/flo/see_all/stopped.json', { force: true });
+        const kept = readFileSync('bots/flo/see_all/memory.json', 'utf8');
+        assert.ok(kept.includes(ORE));
+        await withOutside(async (t) => {
+            const agent = brainWithMinds(t, 'flo');
+            agent.start_with = { save_data: { self_prompt: 'garden', self_prompting_state: 1, timers: [] }, init_message: null };
+            if (stopped === 'in sight') agent.stopByOwner();
+            Object.assign(t.body, { sees_all: true, vision_id: id });
+            t.body.emit('vision', { see_all: true, id });
+            assert.equal(agent.start_with.save_data.self_prompt, `dig the ore at ${ORE}`);
+            const files = readdirSync('bots/flo/see_all').filter(name => name.endsWith('.json')).map(name => [`bots/flo/see_all/${name}`, readFileSync(`bots/flo/see_all/${name}`)]);
+            switchTo(t.body, false);
+            const { save_data, init_message } = agent.start_with;
+            agent.start_with = null;
+            await agent._begin(save_data, init_message);
+            await sleep(20);
+            assert.deepEqual(agent.timers, []);
+            assert.deepEqual([agent.self_prompter.isActive(), stopped ? agent.cut.goal : agent.self_prompter.prompt], [!stopped, 'garden']);
+            assert.ok(!(conversation(agent) + written('bots/flo')).includes(ORE));
+            // for the next round
+            mkdirSync('bots/flo/see_all', { recursive: true });
+            for (const [file, content] of files) writeFileSync(file, content);
+        });
+    }
+});
+
+test('a program that holds the folder of see-all does not end the agent when it switches back', async () => {
+    let holder;
+    try {
+        await withOutside(async (t) => {
+            const agent = brainWithMinds(t, 'gus');
+            switchTo(t.body, true);
+            await agent.history.add('system', ORE);
+            await agent.history.save();
+            holder = spawn(process.execPath, ['-e', 'console.log(1); setInterval(() => {}, 1000)'], { cwd: 'bots/gus/see_all', stdio: ['ignore', 'pipe', 'ignore'] });
+            await new Promise(resolve => { holder.stdout.once('data', resolve); });
+            switchTo(t.body, false);
+            assert.equal(agent.mayAct(), true);
+            assert.match(conversation(agent), /see-all, another mode/);
+            assert.equal(written('bots/gus/see_all'), '', 'what can be deleted is');
+            switchTo(t.body, true);
+            switchTo(t.body, false);
+        });
+    } finally {
+        if (holder) {
+            const ended = new Promise(resolve => { holder.once('exit', resolve); });
+            holder.kill();
+            await ended;
+        }
+    }
 });
 
 test('a saved session leaves out what see-all wrote', () => {

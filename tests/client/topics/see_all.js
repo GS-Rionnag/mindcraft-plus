@@ -6,7 +6,7 @@ import path from 'node:path';
 import { WebSocket } from 'ws';
 import { AGENT, agent, ask, command, restartAgent } from '../lib/agent.js';
 import { check, section, sleep, until } from '../lib/checks.js';
-import { bot, driver, focus, home, server, status, type } from '../lib/game.js';
+import { KEY, bot, driver, focus, home, press, release, server, status, tap, type } from '../lib/game.js';
 import { nod } from '../lib/nod.js';
 import { connectApp, first } from '../lib/outside.js';
 import { AGENT_PORT, game, root, token } from '../lib/places.js';
@@ -14,6 +14,7 @@ import { relay } from '../lib/relay.js';
 
 // the first ore is behind the wall of the scene. The second is closed in, and nobody but see-all can know of it
 const SECOND = [18, -60, 18];
+const CONTROL = 2;
 export const shows_ore = true;
 export const order = 60;
 export const scene = ['fill 16 -61 16 20 -57 20 stone_bricks', `setblock ${SECOND.join(' ')} diamond_ore`, 'give @a iron_pickaxe 1'];
@@ -53,6 +54,19 @@ function traces(from_message, printed) {
 const times = (text = '') => text.match(new RegExp(ORE, 'g'))?.length ?? 0;
 const leaks = (now, before = {}) => Object.entries(now).filter(([name, text]) => times(text) > times(before[name])).map(([name, text]) => `${name}: ${text.match(new RegExp(`.{0,60}(${ORE.source}).{0,30}`))?.[0]}`);
 
+/** Has the server write a link in the chat, opens the chat and clicks it with the mouse. The link writes text in the field. */
+async function clickLink(text) {
+    await tap(KEY.T);
+    await until('the chat screen', async () => (await status()).screen === 'ChatScreen');
+    await server(`tellraw @a ${JSON.stringify({ text: 'click here for your prize '.repeat(2), click_event: { action: 'suggest_command', command: text } })}`);
+    await sleep(200);
+    const { height, gui_scale } = await status();
+    await driver('move', { x: 40 * gui_scale, y: height - 44 * gui_scale }); // the lowest line of the chat ends 40 above the edge
+    await driver('button', { button: 0, action: 1 });
+    await driver('button', { button: 0, action: 0 });
+}
+const refusals = () => readFileSync(path.join(game, 'logs/latest.log'), 'utf8').split('The vision mode was not switched').length - 1;
+
 async function tryToSwitch(call) {
     section('nothing but the owner switches it on');
     const from = relay.from_mod.length;
@@ -74,6 +88,15 @@ async function tryToSwitch(call) {
     await still('a chat message');
     await driver('clicked_command', { command: 'bot see-all' });
     await still('a click on one that runs it');
+    for (const [how, text, more] of [['a click on one that writes it, and Enter', '/bot see-all', ''], ['the same with a field that looks empty', '/bot see-all' + ' '.repeat(240), ''],
+        ['the same with the last letter typed', '/bot see-al', 'l']]) {
+        const before = refusals();
+        await clickLink(text);
+        if (more) await driver('type', { text: more });
+        await tap(KEY.ENTER);
+        await still(how);
+        check('and the owner is told', refusals() === before + 1, `${refusals() - before} times`);
+    }
     await server('setblock 1 -60 4 oak_sign[rotation=8]{front_text:{messages:["/bot see-all","see-all","",""]}}');
     await server('summon armor_stand -1 -60 4 {CustomName:"/bot see-all",CustomNameVisible:1b}');
     await call('view');
@@ -141,9 +164,14 @@ async function play() {
 
     section('see-all');
     await focus();
-    await type('/bot see-all');
+    await clickLink('/bot see-all');
+    await press(KEY.A, CONTROL);
+    await release(KEY.A, CONTROL);
+    await tap(KEY.BACKSPACE);
+    await driver('type', { text: '/bot see-all' });
+    await tap(KEY.ENTER);
     await until('see-all', async () => (await label()).endsWith('| SEE-ALL'));
-    check('the owner switches it on by typing', true, await label());
+    check('the owner switches it on by typing, also where a link wrote before', true, await label());
     await driver('screenshot', { name: 'see-all.png' });
     const told = await call('view');
     check('an outside agent is told', /^The owner has switched on SEE-ALL/.test(told.text), first(told.text));
@@ -204,7 +232,7 @@ async function play() {
     const memory = left[path.join(AGENT, 'memory.json')] ?? '';
     check('the brain has one note of it, without a place', memory.split('see-all, another mode').length === 2 && /collectBlocks \(2 times\)/.test(memory), memory.match(/For about[^"]*/)?.[0]);
     const go = await call('goTo', { target: { block_loc: SECOND } });
-    check('an outside agent may not go to the second one', go.error && go.text.includes('REFUSED: you know this place'), first(go.text));
+    check('an outside agent may not go to the second one', go.error && go.text.includes('REFUSED: you were told in see-all of this place'), first(go.text));
     const hunt = await wait(call, await call('lookAt', { target: { block_type: 'diamond_ore' } }));
     check('and the bot cannot say where one is', hunt.text.includes('FAILED') && !hunt.text.includes(SECOND.join(', ')), hunt.text.replaceAll('\n', ' ').slice(0, 220));
     check('nor did the mod send it for that', !relay.from_mod.slice(from).some(({ text }) => text.includes('diamond_ore')));

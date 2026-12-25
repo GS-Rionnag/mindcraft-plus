@@ -6,7 +6,8 @@ package mindcraftplus.client.control;
  *
  * Only the owner switches it, by typing the command in the game. A command can also come from text or a dialog that is
  * clicked, which a server can write, and which runs the same way. So see-all is switched on only within the key press of Enter
- * that sends the line in the chat window.
+ * that sends the line in the chat window. A click can also write a line there without sending it, even one that looks empty
+ * because it ends in many spaces. Enter does not count while anything of that may be left.
  */
 public final class Vision {
     public enum Answer { SWITCHED, ALREADY, NOT_TYPED }
@@ -16,6 +17,7 @@ public final class Vision {
 
     private boolean seeAll;
     private boolean sending; // the owner's Enter in the chat window is being worked on right now
+    private boolean clicked; // a click wrote into the chat field, which was not empty since
     private long id;
 
     public boolean seesAll() {
@@ -29,7 +31,18 @@ public final class Vision {
 
     /** A key of the owner's went down, before the game handles it. Never call it for one the mod pressed itself. */
     public void key(int key, boolean chatOpen) {
-        sending = chatOpen && (key == ENTER || key == KEYPAD_ENTER);
+        sending = chatOpen && !clicked && (key == ENTER || key == KEYPAD_ENTER);
+    }
+
+    /** A link in the chat, or a shift-click on a line of it, writes into the chat field. */
+    public void textClicked() {
+        clicked = true;
+        sending = false;
+    }
+
+    /** The chat field is empty, or new without a draft: what comes into it now is typed. */
+    public void textCleared() {
+        clicked = false;
     }
 
     /** Whatever else happens: from here on nothing is being typed. */

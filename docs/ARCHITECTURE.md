@@ -234,7 +234,8 @@ OutsideAgents ─────┘                  src/body/skills/              
 
 The mode is in the mod (`control/Vision`), which goes by it in everything it sends. Node only hears of it, in `hello` and as
 the event `vision`, and can ask for one thing: `sight`, for the web page. See-all needs the owner's own Enter key in the chat
-screen, because the game runs commands from clicked chat and from dialogs too. Never add a message that switches it on.
+screen, because the game runs commands from clicked chat and from dialogs too, and a line that a click wrote there does not count
+(`ChatScreenMixin`). Never add a message that switches it on.
 
 - Messages keep their order: all before a `vision` event is of the old mode. `ClientBody` gives up the questions that are
   still open, so that no late answer crosses over, and changes `memory`. `sees_all` says which mode it is.
@@ -248,7 +249,9 @@ screen, because the game runs commands from clicked chat and from dialogs too. N
   to the game's log. Sessions leave the folder out. A restart in see-all takes it up again.
 - `OutsideAgents` tells each driver of a switch before anything else, and replaces an answer that was begun in the other mode.
   `told_places.js` keeps hashes of the places and ids they were given in see-all, and in sight a task that names one, or a
-  place within 3 blocks, is refused until it was seen. An agent can still put its knowledge in words, which nothing can stop.
+  place within 3 blocks, is refused until it was seen. Places that sight knew or that the agent itself named are left out, and what sight
+  knew around a place is kept too, since the memory of sight does not outlast Node. Visits to a server count as one world there.
+  Loading a session never takes these refusals back. An agent can still put its knowledge in words, which nothing can stop.
 - Skills are the same in both. They ask for less than everything: `view(range, types, open)` for the nearest 24 of some types, `blocksAt`,
   and `learnRegion`, a box in the direction of a goal, for the planner. In see-all they do not turn the head to search.
   The mod spreads each question over ticks, at most 4 ms in each.

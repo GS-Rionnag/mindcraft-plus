@@ -72,6 +72,23 @@ test('saving again copies only what changed, and drops what is gone', () => {
     assert.ok(!existsSync('sessions/files/bots/bo'));
 });
 
+test('loading a session keeps what outside agents may not use from see-all', () => {
+    const TOLD = 'bots/hal/not_in_sight.json';
+    botFiles('hal');
+    const agents = [{ name: 'hal', settings: settingsFor('hal') }];
+    sessions.saveSession({ name: 'told-none', world: WORLD, agents });
+    write(TOLD, 'salt\nfirst\n');
+    sessions.saveSession({ name: 'told-first', world: WORLD, agents });
+    write(TOLD, 'salt\nfirst\nsecond\n');
+    sessions.restoreSession('told-none');
+    assert.equal(read(TOLD), 'salt\nfirst\nsecond\n');
+    sessions.restoreSession('told-first');
+    assert.equal(read(TOLD), 'salt\nfirst\nsecond\n', 'that is not only what the session knows');
+    write(TOLD, 'other\nthird\n');
+    sessions.restoreSession('told-first');
+    assert.equal(read(TOLD), 'salt\nfirst\n', 'hashes of another salt cannot be added');
+});
+
 test('an agent\'s output log is saved by adding what is new to its copy', () => {
     const agents = [{ name: 'log', settings: settingsFor('log') }];
     const big = 'x'.repeat(10000) + '\n';

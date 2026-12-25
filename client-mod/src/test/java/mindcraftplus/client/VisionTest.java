@@ -39,6 +39,20 @@ class VisionTest {
     }
 
     @Test
+    void textThatAClickWroteIsNotTyped() {
+        vision.textClicked();
+        vision.key(ENTER, true);
+        assertEquals(Vision.Answer.NOT_TYPED, vision.seeAll(1));
+        vision.key('L', true); // also with something typed after it
+        vision.key(ENTER, true);
+        assertEquals(Vision.Answer.NOT_TYPED, vision.seeAll(1));
+        vision.textCleared();
+        assertEquals(Vision.Answer.NOT_TYPED, vision.seeAll(1));
+        vision.key(ENTER, true);
+        assertEquals(Vision.Answer.SWITCHED, vision.seeAll(1));
+    }
+
+    @Test
     void eachSwitchHasANumberOfItsOwn() {
         assertEquals(0, vision.id());
         vision.key(ENTER, true);

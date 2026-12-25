@@ -18,6 +18,7 @@ import { ClientLink, clientConfig } from './client_link.js';
 import { KeptStops } from './kept_stops.js';
 import { Mind, SeeAllFolder, divertConsole } from './minds.js';
 import { MAY_ACT, OutsideAgents } from './outside_agents.js';
+import { TOLD_FILE } from './see_all_folder.js';
 import { TASKS } from './skills/index.js';
 import { TaskRunner } from './task_runner.js';
 import { ToldPlaces } from './told_places.js';
@@ -118,7 +119,7 @@ export class ClientAgent extends Agent {
         this.driver = { name: this.name };
         this.kept = new KeptStops(`./bots/${this.name}/stopped.json`);
         this.outside = new OutsideAgents(this.runner, target => convertTarget('this tool', 'target', ANY_TARGET, target).error,
-            { kept: this.kept, told: new ToldPlaces(`./bots/${this.name}/not_in_sight.json`) });
+            { kept: this.kept, told: new ToldPlaces(`./bots/${this.name}/${TOLD_FILE}`) });
         this._startPeriods();
         this._startMinds(new SeeAllFolder(`./bots/${this.name}`));
         this.start_with = { save_data, init_message };
@@ -376,10 +377,14 @@ export class ClientAgent extends Agent {
     _backToSight(goes_on) {
         const { mind: left, sight_mind: mind } = this;
         left.gone = true;
+        this.mind = mind; // first, so that the owner reads it when something could not be deleted
         const note = this.see_all.remove();
-        this.mind = mind;
         const { goal, goes_on: goal_goes_on, timers, stopped, turn } = mind.parked;
         mind.parked = null;
+        if (this.start_with) { // no world was entered yet, and what is in there to go on with is see-all's
+            this.start_with.save_data = null;
+            if (stopped) mind.cut.goal ??= goal;
+        }
         if (note) mind.history.add('system', note + (turn ? ' What you were doing for the owner before that was cut off by it, and is not finished.' : '')).catch(err => console.error('Error adding a note:', err));
         if (!stopped) mind.cut = { task: null, goal: null, turn };
         if (goes_on && !stopped) {

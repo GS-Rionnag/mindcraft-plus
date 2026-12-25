@@ -3,13 +3,32 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import path from 'path';
 
 const MOST = 20000; // the oldest are let go of
+const MOST_SEEN = 60000;
 const NEAR = 3; // blocks. Beside a place is as good as the place
 const PLACE = /(?<![\d.])(-?\d+), ?(-?\d+), ?(-?\d+)(?!\.?\d)/g; // whole numbers: where the player stands is told with decimals, and is no secret
 const ENTITY = /\b(?:id|entity) (\d+)/g;
+const SEEN = '+'; // in front of the hash of a place that sight knows
+
+/** Every position within NEAR blocks of a place. */
+function* around([x, y, z]) {
+    for (let dx = -NEAR; dx <= NEAR; dx++) for (let dy = -NEAR; dy <= NEAR; dy++) for (let dz = -NEAR; dz <= NEAR; dz++) yield [x + dx, y + dy, z + dz];
+}
+
+const isPlace = (value) => Array.isArray(value) && value.length === 3 && value.every(n => typeof n === 'number');
+
+/** The places in the params of a task, as texts. */
+function placesIn(params) {
+    if (!params || typeof params !== 'object') return [];
+    return isPlace(params) ? [params.join(), params.map(Math.floor).join()] : Object.values(params).flatMap(placesIn);
+}
 
 /**
  * The places and creatures that outside agents were told of in see-all. An agent remembers what it was told after the owner
  * has switched back, so in sight it is refused what it can only have from there.
+ *
+ * That is not all it was told. See-all also lists what was in sight before, such as the owner's base, and repeats the places an
+ * agent was given by its owner. Those are left out. What sight knows of the blocks near a place is noted beside it, because
+ * the memory of sight is empty after a restart and this is not.
  *
  * In the file they are hashes, so that it cannot be read as a list of what see-all found. Who tries every place around the
  * player could still work them out: it guards against reading it by chance, and no more.
@@ -19,13 +38,16 @@ export class ToldPlaces {
     constructor(file = null) {
         this.file = file;
         this.told = new Set();
+        this.seen = new Set();
         try {
-            const [salt, ...told] = file ? readFileSync(file, 'utf8').split('\n').filter(line => line) : [];
+            const [salt, ...hashes] = file ? readFileSync(file, 'utf8').split('\n').filter(line => line) : [];
             this.salt = salt;
-            this.told = new Set(told.slice(-MOST));
+            this.told = new Set(hashes.filter(hash => !hash.startsWith(SEEN)).slice(-MOST));
+            this.seen = new Set(hashes.filter(hash => hash.startsWith(SEEN)).slice(-MOST_SEEN));
         } catch (err) {
             if (err.code !== 'ENOENT') console.error('Could not read what outside agents know from see-all:', err.message);
         }
+        this.on_file = this.salt !== undefined;
         this.salt ??= randomBytes(16).toString('hex');
     }
 
@@ -37,21 +59,46 @@ export class ToldPlaces {
         return createHash('sha256').update(JSON.stringify([this.salt, where, what])).digest('base64').slice(0, 16);
     }
 
-    /** Takes in what an agent was told, or itself asked for, in see-all. where: the world and dimension. */
-    learn(where, text) {
-        const found = [...text.matchAll(PLACE)].map(([, ...at]) => at.map(Number).join());
-        found.push(...[...text.matchAll(ENTITY)].map(([, id]) => `entity ${id}`));
-        const fresh = [...new Set(found.map(what => this._hash(where, what)))].filter(hash => !this.told.has(hash));
-        if (!fresh.length) return;
-        const first = !this.told.size;
-        fresh.forEach(hash => this.told.add(hash));
-        const full = this.told.size > MOST;
-        if (full) this.told = new Set([...this.told].slice(-Math.floor(MOST * 0.9)));
-        if (!this.file) return;
+    _seenHash(where, at) {
+        return SEEN + this._hash(where, `seen ${at.join()}`);
+    }
+
+    /**
+     * Takes in what an agent was told in see-all.
+     * @param {Array} where - the world and dimension.
+     * @param {Object[]} own - params of tasks: the places in them came from the agent and not from see-all.
+     * @param {WorldMemory | null} sight - what was seen there in sight.
+     */
+    learn(where, text, { own = [], sight = null } = {}) {
+        const known = new Set(own.flatMap(placesIn));
+        const places = new Map([...text.matchAll(PLACE)].map(([, ...at]) => at.map(Number)).map(at => [at.join(), at]));
+        const secret = [...places.values()].filter(at => !known.has(at.join()) && !sight?.get(...at));
+        const entities = [...text.matchAll(ENTITY)].map(([, id]) => id).filter(id => !sight?.entity(Number(id)));
+        const seen = new Map(); // of the blocks around, once each
+        for (const at of sight ? secret : []) for (const beside of around(at)) if (sight.get(...beside)) seen.set(beside.join(), beside);
+        this._note([...secret.map(at => this._hash(where, at.join())), ...entities.map(id => this._hash(where, `entity ${id}`))],
+            [...seen.values()].map(at => this._seenHash(where, at)));
+    }
+
+    _note(told, seen) {
+        const fresh = [];
+        let full = false;
+        for (const [set, hashes, most] of [[this.told, told, MOST], [this.seen, seen, MOST_SEEN]]) {
+            for (const hash of hashes) {
+                if (set.has(hash)) continue;
+                set.add(hash);
+                fresh.push(hash);
+            }
+            if (set.size <= most) continue;
+            full = true;
+            for (const hash of [...set].slice(0, set.size - Math.floor(most * 0.9))) set.delete(hash);
+        }
+        if (!this.file || !fresh.length) return;
         try {
-            if (first || full) {
+            if (!this.on_file || full) {
                 mkdirSync(path.dirname(this.file), { recursive: true });
-                writeFileSync(this.file, [this.salt, ...this.told].join('\n') + '\n');
+                writeFileSync(this.file, [this.salt, ...this.told, ...this.seen].join('\n') + '\n');
+                this.on_file = true;
             } else {
                 appendFileSync(this.file, fresh.join('\n') + '\n');
             }
@@ -63,16 +110,20 @@ export class ToldPlaces {
     /** Whether params name a place or creature of see-all that was not seen in sight. memory: what was. */
     names(where, params, memory) {
         if (!this.any || !params || typeof params !== 'object') return false;
-        if (Array.isArray(params) && params.length === 3 && params.every(n => typeof n === 'number')) return this._isPlace(where, params.map(Math.floor), memory);
+        if (isPlace(params)) return this._isPlace(where, params.map(Math.floor), memory);
         return Object.entries(params).some(([name, value]) => name === 'entity_id'
             ? this.told.has(this._hash(where, `entity ${value}`)) && !memory.entity(value)
             : this.names(where, value, memory));
     }
 
-    _isPlace(where, [x, y, z], memory) {
-        if (memory.get(x, y, z)) return false;
-        for (let dx = -NEAR; dx <= NEAR; dx++) for (let dy = -NEAR; dy <= NEAR; dy++) for (let dz = -NEAR; dz <= NEAR; dz++) {
-            if (this.told.has(this._hash(where, [x + dx, y + dy, z + dz].join()))) return true;
+    _isPlace(where, at, memory) {
+        const in_sight = !!memory.get(...at);
+        const seen = this._seenHash(where, at);
+        if (this.seen.has(seen)) return false;
+        for (const beside of around(at)) {
+            if (!this.told.has(this._hash(where, beside.join()))) continue;
+            if (in_sight) this._note([], [seen]); // it was seen since, which holds after a restart too
+            return !in_sight;
         }
         return false;
     }

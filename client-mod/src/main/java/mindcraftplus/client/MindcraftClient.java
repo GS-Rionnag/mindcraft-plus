@@ -190,6 +190,14 @@ public final class MindcraftClient implements ClientModInitializer {
         return allowed;
     }
 
+    public static void chatClicked() {
+        vision.textClicked();
+    }
+
+    public static void chatCleared() {
+        vision.textCleared();
+    }
+
     public static boolean allowScroll() {
         return InputOut.emitting() || allow(guard.scroll(now()));
     }
@@ -491,7 +499,7 @@ public final class MindcraftClient implements ClientModInitializer {
     private static void vision(boolean all) {
         long now = System.currentTimeMillis();
         if (!vision.isTyped()) {
-            say("[bot] The vision mode was not switched: something you clicked asked for it. Type /bot " + (all ? "see-all" : "sight") + " yourself if you want it.");
+            say("[bot] The vision mode was not switched: something you clicked asked for it. Open the chat anew and type /bot " + (all ? "see-all" : "sight") + " yourself if you want it.");
         } else if (!all) {
             say(switchVision(vision.sight(now)) ? "[bot] Back to sight: it knows only what you could see, and nothing of what see-all told it."
                 : "[bot] It is in sight already.");

@@ -1,4 +1,5 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'fs';
+import path from 'path';
 import { format } from 'util';
 import { History } from '../agent/history.js';
 import { SelfPrompter } from '../agent/self_prompter.js';
@@ -45,6 +46,28 @@ export class Mind {
 }
 
 const readJson = (file) => { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; } };
+
+/**
+ * Deletes all that can be deleted. A program can hold a file or the folder, such as a terminal that was opened in it: that
+ * must not end the agent, nor save the other files.
+ */
+function removeAll(folder) {
+    const attempt = (work) => {
+        try {
+            work();
+        } catch (err) {
+            if (err.code !== 'ENOENT') console.error(`Could not delete all that see-all wrote: ${err.code}.`);
+        }
+    };
+    attempt(() => {
+        for (const entry of readdirSync(folder, { withFileTypes: true })) {
+            const file = path.join(folder, entry.name);
+            if (entry.isDirectory()) removeAll(file);
+            else attempt(() => rmSync(file, { force: true, recursive: true, maxRetries: 3, retryDelay: 50 })); // it retries only with recursive
+        }
+    });
+    attempt(() => rmSync(folder, { force: true, recursive: true, maxRetries: 3, retryDelay: 50 }));
+}
 
 /** What see-all has on disk: one folder for the see-all that is on, or was when the process ended. */
 export class SeeAllFolder {
@@ -100,7 +123,7 @@ export class SeeAllFolder {
     remove() {
         const { mode } = this;
         this.mode = null;
-        rmSync(this.path, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        removeAll(this.path);
         if (!mode) return null;
         const ran = Object.entries(mode.ran).map(([name, times]) => `${name} (${times} time${times === 1 ? '' : 's'})`).join(', ');
         const minutes = Math.max(1, Math.round((Date.now() - mode.since) / 60000));
