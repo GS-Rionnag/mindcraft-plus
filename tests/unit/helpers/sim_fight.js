@@ -20,6 +20,8 @@ const LEAD = 2 / 11 * 20; // ticks
 const SWEEP = 1.4, REMEMBERED = 60, LOST = 10; // as Motor.java and Spared.java have them
 const SWORDS = { iron_sword: [6, 12.5], stone_sword: [5, 12.5], wooden_sword: [4, 12.5] };
 const AXES = { iron_axe: [9, 22.2], stone_axe: [9, 25] };
+const SHOWS = 3; // ticks until the player sees what a blow did. Then it flies up and back for a dozen, as recorded in the real client
+const THROWN = 0.17, THROWN_RUNNING = 0.36; // blocks in the first tick of that
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
 
 export class SimFight extends SimBody {
@@ -217,17 +219,16 @@ export class SimFight extends SimBody {
             this.criticals = (this.criticals ?? 0) + 1;
         }
         const reached = [foe, ...SWORDS[this.holding] && !this.sprinting && !this._falls() ? this.mobs.filter(mob => mob !== foe && !mob.gone && Math.hypot(mob.x - foe.x, mob.z - foe.z) < 1.4) : []];
-        for (const mob of reached) this._reach(mob, mob === foe ? damage : 1, mob === foe && this.sprinting ? 0.9 : 0.4);
+        for (const mob of reached) this._reach(mob, mob === foe ? damage : 1, mob === foe && this.sprinting ? THROWN_RUNNING : THROWN);
     }
 
-    _reach(mob, damage, push = 0.4) {
+    _reach(mob, damage, push = THROWN) {
         const { x, z } = this.player.pos;
         this.hits.push({ id: mob.id, type: mob.type });
         mob.health -= damage;
         mob.red = 10;
         const away = Math.hypot(mob.x - x, mob.z - z) || 1;
-        mob.vx = (mob.x - x) / away * push;
-        mob.vz = (mob.z - z) / away * push;
+        mob.thrown = { in: SHOWS, x: (mob.x - x) / away * push, z: (mob.z - z) / away * push, up: 0.4, high: 0 };
         if (mob.health <= 0) mob.dying = mob.dying || 1;
     }
 
@@ -255,6 +256,20 @@ export class SimFight extends SimBody {
             if (mob.red) mob.red--;
             const dx = pos.x - mob.x, dz = pos.z - mob.z, away = Math.hypot(dx, dz) || 1e-3;
             mob.y = this._floor(mob);
+            if (mob.thrown && --mob.thrown.in < 0) {
+                const { thrown } = mob;
+                mob.x += thrown.x;
+                mob.z += thrown.z;
+                thrown.high += thrown.up;
+                thrown.up = (thrown.up - 0.08) * 0.98;
+                thrown.x *= 0.91;
+                thrown.z *= 0.91;
+                if (thrown.high > 0) {
+                    mob.y += thrown.high;
+                    continue;
+                }
+                mob.thrown = null;
+            }
             let speed = mob.speed * (this.world.kind(...[mob.x, mob.y, mob.z].map(Math.floor)).seen.liquid ? 0.5 : 1);
             if (!mob.enemy && !mob.damage) speed = mob.still || away < 2 ? 0 : speed;
             if (mob.type === 'skeleton') {

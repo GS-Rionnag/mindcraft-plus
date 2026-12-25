@@ -33,6 +33,7 @@ const BEHIND = 40; // states for which one that hit and was not seen is taken to
 const TURN = 14; // states to turn round to it
 const JUMP = 14; // states
 const FALLS = 10; // states from the jump key to the one in which the mod lets the blow fall, low on the way down
+const COMES_BACK = +(process.env.CB ?? 14); // states after a blow in which the enemy is thrown up and back, which shows only a moment later. A jump in between comes down out of reach
 const OFF_GROUND = 0.5; // blocks the eyes are higher then
 const EARLY = 2; // states before the jump in which it walks to where it is to be
 const OTHERS = 4; // blocks at which another enemy could hit it in the air. Within twice that there may be one: among more, a sweep and a push are worth more
@@ -384,7 +385,7 @@ export class Fight {
         this.from = reachTo(foe, { ...state, eye: state.eye + OFF_GROUND });
         this.critical = HABITS.criticals && state.on_ground && !state.in_water && !state.climbing && foe.fresh && foe.type !== 'creeper' && !foe.baby && !TOO_QUICK.test(foe.type) && !this.hissing.size
             && crowd.every(({ away }) => away > OTHERS) && this.threats.filter(({ id, away }) => id !== foe.id && away < 2 * OTHERS).length <= 1 && foe.away < this.from + 2 && this._hasRoom();
-        if (!this.critical || this.runs || ready > FALLS || this.then > this.from - 0.1 || this.then < hitsAt(foe) + 0.2 || foe.away < reachTo(foe, state) && ready <= 0) return false;
+        if (!this.critical || this.runs || this.since_strike < COMES_BACK || ready > FALLS || this.then > this.from - 0.1 || this.then < hitsAt(foe) + 0.2 || foe.away < reachTo(foe, state) && ready <= 0) return false;
         this.jumped = this.states;
         return true;
     }
@@ -497,11 +498,11 @@ export class Fight {
             if (foe.away > 6) return { wish: mix(to, across, 0.45), sprint: true };
             return { wish: foe.away > Math.min(reach, 2.2) ? to : across, sprint: foe.away > reach + 0.5 };
         }
-        if (foe.away > reach + 1.5) return { wish: pushed(to), sprint: line.length > 3 };
+        if (foe.away > reach + 1.5) return { wish: pushed(to), sprint: line.length > 3 && !this.critical };
         // a post, or one to spare, stands in the way, and not from every side: a few steps round it, and a moment for the view to settle
         if (this.no_blow >= NO_BLOW && this.no_blow % NO_BLOW < ROUND) return { wish: pushed(mix(across, to, foe.away > reach - 0.4 ? 0.5 : 0)) };
         // for a blow out of a jump it walks: one that runs hits no harder for falling
-        if (this.jumped || this.critical && ready <= FALLS + EARLY && ready > 0)
+        if (this.jumped || this.critical && ready <= FALLS + EARLY)
             return { wish: this.then > this.from - 0.3 ? to : this.then < hits + 0.6 ? pushed(back) : crowd.length ? pushed({ x: 0, z: 0 }) : null };
         // in to be there when the weapon is, and out of its reach until then
         if (ready <= 3) return { wish: foe.away > reach - 0.2 ? to : foe.away < hits ? pushed(back) : crowd.length ? pushed({ x: 0, z: 0 }) : null, sprint: true };
