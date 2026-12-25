@@ -120,7 +120,7 @@ function waitsBehind(me, other) {
 
 /** Waits until there is room, and returns the cores this run may use. */
 async function takePlace(spec) {
-    const me = { id: spec.id, pid: process.pid, since: Date.now(), rules: RULES, game: !!spec.games, games: spec.games, slot: 0, wants: spec.cores, memory: spec.memory, first: !!spec.first, last: !!spec.last, who: spec.who.replace(/[^\w.-]/g, '_') || 'other', what: spec.command.join(' ').slice(0, 200), cores: null };
+    const me = { id: spec.id, pid: process.pid, since: Date.now(), rules: RULES, game: !!spec.games, games: spec.games, slot: 0, wants: spec.cores, memory: spec.memory, first: !!spec.first, last: !!spec.last, who: spec.who.replace(/[^\w.-]/g, '_') || 'other', run: spec.env.TEST_RUN_ID, what: spec.command.join(' ').slice(0, 200), cores: null };
     const file = path.join(PLACES, `${spec.id}.json`);
     const save = () => { writeFileSync(`${file}.new`, JSON.stringify(me)); renameSync(`${file}.new`, file); };
     process.on('exit', () => rmSync(file, { force: true }));

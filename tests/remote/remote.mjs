@@ -163,7 +163,7 @@ function takeBack(id, root) {
 const { root, folder, commit } = code();
 const files = extra(root);
 const env = {};
-for (const entry of [...options.env, 'TEST_RUN_BY', 'TEST_RUN_FOR', 'TEST_RUN_WHY']) {
+for (const entry of [...options.env, 'TEST_RUN_BY', 'TEST_RUN_FOR', 'TEST_RUN_WHY', 'TEST_RUN_ID']) {
     const [name, ...value] = entry.split('=');
     const given = value.length ? value.join('=') : process.env[name];
     if (given !== undefined) env[name] = given;
