@@ -86,7 +86,7 @@ export function entitiesText(view, state, range = Infinity) {
     const entities = view.entities.map(e => ({ ...e, away: distance(e, state) })).filter(e => e.away <= range);
     if (!entities.length) return ' none';
     return entities.slice(0, 20).map(e =>
-        `\n- ${e.player ? `player ${e.player}` : e.type}, id ${e.id}, at ${atBlock([e.x, e.y, e.z].map(Math.floor))}, ${round(e.away)} away`).join('');
+        `\n- ${e.player ? `player ${e.player}` : e.item ? `item ${e.item}` : e.type}, id ${e.id}, at ${atBlock([e.x, e.y, e.z].map(Math.floor))}, ${round(e.away)} away`).join('');
 }
 
 /** What the player has, in words. */

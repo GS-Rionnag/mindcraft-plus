@@ -48,7 +48,7 @@ const sleep = (ms) => new Promise(resolve => { setTimeout(resolve, ms); });
 test('every task is a tool, and there is none for keys, the mouse or the vision mode', () => {
     const names = TOOLS.map(tool => tool.name);
     for (const name of Object.keys(TASKS)) assert.ok(names.includes(name), name);
-    assert.deepEqual(names.toSorted(), ['goTo', 'inventory', 'lookAt', 'resume', 'status', 'stop', 'view', 'wait']);
+    assert.deepEqual(names.toSorted(), [...Object.keys(TASKS), 'inventory', 'resume', 'status', 'stop', 'view', 'wait'].toSorted());
     assert.deepEqual(TOOLS.find(tool => tool.name === 'goTo').inputSchema.required, ['target']);
 });
 

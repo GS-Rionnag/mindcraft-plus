@@ -18,7 +18,7 @@ export async function goTo(ctx, { target, closeness = 3, range = 64 }) {
         ctx.fail(`You cannot see (${found.block.join(', ')}) from here, so you cannot walk there. You can only walk to places in sight for now.`);
         return;
     }
-    const problem = await walk(ctx, found, Math.max(closeness, 0.5));
+    const problem = await travelTo(ctx, found, Math.max(closeness, 0.5));
     await ctx.body.hold([]);
     let state = await ctx.nextState();
     for (let i = 0; i < 10; i++) { // comes to a stand
@@ -33,8 +33,11 @@ export async function goTo(ctx, { target, closeness = 3, range = 64 }) {
     else ctx.log(`You walked to ${found.name} and are at ${here}, ${left} blocks from it.`);
 }
 
-/** @returns {Promise<string | null>} why it ended early, or null when it got there. */
-async function walk(ctx, found, near) {
+/**
+ * Gets near a target, as find gives it.
+ * @returns {Promise<string | null>} why it ended early, or null when it got there.
+ */
+export async function travelTo(ctx, found, near) {
     const { body } = ctx;
     const to = found.point;
     const seen = new SeenBlocks();
