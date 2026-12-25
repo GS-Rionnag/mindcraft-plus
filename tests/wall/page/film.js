@@ -361,7 +361,7 @@ function drawLines(pen, lines, width, height) {
         for (const { points } of lines) {
             pen.beginPath();
             pen.moveTo(points[0][0] * width, points[0][1] * height);
-            for (const [x, y] of points.length > 1 ? points : [points[0]]) pen.lineTo(x * width, y * height);
+            for (const [x, y] of points) pen.lineTo(x * width + 0.1, y * height); // a line without any length would show no dot
             pen.stroke();
         }
     }
