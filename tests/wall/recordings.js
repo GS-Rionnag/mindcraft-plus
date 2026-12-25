@@ -160,13 +160,13 @@ export class Recordings {
         return one.rows[row] ? sameMoment(one, row, two) : null;
     }
 
-    /** Notes that can be looked at again: [{note, before: {id, from, to, clip}, after: {id, from, to, same}}]. */
-    changed() {
+    /** Notes that can be looked at again: [{note, before: {id, from, to, clip}, after: {id, from, to, same}}]. all: also those the owner has said something to. */
+    changed({ all: also_done = false } = {}) {
         const films = this.list();
         const all = [];
         for (const id of this._names()) {
             for (const note of notesOf(id, this.dir)) {
-                const last = note.states.at(-1);
+                const last = also_done ? note.states.findLast(({ state }) => state === 'look') : note.states.at(-1);
                 if (last?.state !== 'look') continue;
                 const [film, other] = [id, last.run].map(name => films.find(entry => entry.id === name));
                 if (!other) continue;

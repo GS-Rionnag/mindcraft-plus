@@ -1,0 +1,406 @@
+// The page for everyone: films, tests that run now, and what the owner asked for. To look at only.  http://127.0.0.1:8610
+//
+// Usage: npm run wall:public      TEST_PUBLIC_PORT=8610  TEST_WALL_PORT=8600, where the owner's page is
+//
+// It is a program of its own, and the only one that may ever be reached from the internet. README.md here says how it is kept safe.
+// Before adding anything: no address, header or word of a visitor goes anywhere but into the look-ups in answer().
+
+import { Buffer } from 'node:buffer';
+import { createHash, randomBytes } from 'node:crypto';
+import { createReadStream, readFileSync, realpathSync } from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import process from 'node:process';
+import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
+import { PublicFilms, cleanJpeg, pictureName } from './public_films.js';
+import { Limits } from './public_limits.js';
+import { OwnerPage, WIDTH } from './public_owner.js';
+import { PublicState } from './public_state.js';
+import { NOW, PAGE, askForAll, filmForAll, gate, isAsk, isShown, isSure, runForAll } from './public_view.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const TICK_MS = 500;
+const NOW_MS = 400; // for which the answer to "what is live" is given again
+const READ_MS = 30000; // between two looks at films, notes and wishes
+const LOOKS_MS = 8000; // after which one who has not asked again does not look at the live tests any more
+const STAYS_MS = 45000; // the same for the whole page
+const PICTURE_MS = 950;
+const HOPE_MS = 12000; // that a test is shown as one whose picture comes
+const PICTURES_KEPT = 4; // of each game, for those whose line is slow
+const MOST_LIVE = 200 * 1024;
+const MOST_STILL = 1024 * 1024;
+const MOST_GAMES = 24;
+const DAYS = 24 * 3600;
+
+const HEADERS = {
+    'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', 'cross-origin-opener-policy': 'same-origin', 'cross-origin-resource-policy': 'same-origin',
+    'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()', 'cache-control': 'no-store',
+};
+const forever = { 'cache-control': `public, max-age=${30 * DAYS}, immutable` };
+
+const made_up = () => randomBytes(8).toString('hex');
+const etagOf = (body) => `"${createHash('sha256').update(body).digest('hex').slice(0, 24)}"`;
+
+/** Something to give out, made ready once for all who ask. */
+function ready(body, type, headers = {}) {
+    const plain = Buffer.from(body);
+    return { plain, small: /^(?:text|application|image\/svg)/.test(type) ? gzipSync(plain) : null, headers: { 'content-type': type, etag: etagOf(plain), ...headers } };
+}
+
+/** The files of the page itself. Those with a hash in their name are kept by whoever has them. */
+function pageFiles() {
+    const read = (name) => readFileSync(path.join(here, 'public', name), 'utf8');
+    const files = new Map();
+    let html = read('index.html'), off = read('off.html');
+    for (const [name, type] of [['style.css', 'text/css'], ['app.js', 'text/javascript'], ['icon.svg', 'image/svg+xml']]) {
+        const body = read(name);
+        const address = `/${name.replace('.', `-${createHash('sha256').update(body).digest('hex').slice(0, 12)}.`)}`;
+        files.set(address, ready(body, `${type}; charset=utf-8`, forever));
+        html = html.replaceAll(`/${name}`, address);
+        off = off.replaceAll(`/${name}`, address);
+    }
+    files.set('/', ready(html, 'text/html; charset=utf-8', { 'cache-control': 'no-cache' }));
+    const say = (title, words) => ready(off.replaceAll('TITLE', title).replaceAll('WORDS', words), 'text/html; charset=utf-8');
+    return { files, off: say('This page is resting', 'It will be back later.'), busy: say('Many people are watching', 'Try again in a minute.') };
+}
+
+export class PublicPage {
+    constructor({ state = new PublicState(), limits = new Limits(), owner_port = 8600, films = null } = {}) {
+        this.state = state;
+        this.limits = limits;
+        this.films = films ?? new PublicFilms(path.join(state.dir, 'films'));
+        this.owner = new OwnerPage({ port: owner_port, told: () => { this.now_at = 0; }, picture: (key, picture) => this._picture(key, picture) });
+        this.page_files = pageFiles();
+        this.on = state.settings().on;
+        this.ids = new Map(); // inner name: the made-up one, the same as long as the program runs
+        this.live = new Map(); // key: {pictures: [names], at}
+        this.live_pictures = new Map(); // name: Buffer
+        this.stills = new Map(); // name: Buffer, those kept with a letter
+        this.still_of = new Map(); // id of a letter: name or null
+        this.asked = new Map(); // key: when pictures were asked for first
+        this.now_at = 0;
+        this.now = null;
+        this.page = this._ready(PAGE, { films: [], asks: [], wishes: {} });
+        this.inner = { listed: [], known: new Map(), changed: [], wishes: {} }; // the last that was read
+        this.read_at = 0;
+        this.reading = null;
+        this.watching = null;
+        this.timer = null;
+    }
+
+    _id(inner) {
+        if (!this.ids.has(inner)) this.ids.set(inner, made_up());
+        return this.ids.get(inner);
+    }
+
+    _ready(form, value) { return ready(JSON.stringify(gate(form, value, this.state.names())), 'application/json; charset=utf-8'); }
+
+    // ---- once in a while ----
+
+    start() {
+        this.state.tell({ pid: process.pid, port: this.port, watching: 0 });
+        this.watching = 0;
+        this.timer = setInterval(() => this._tick(), TICK_MS);
+        if (this.on) this._read(); // so that the first visitor finds everything there
+    }
+
+    stop() {
+        clearInterval(this.timer);
+        this.owner.close();
+    }
+
+    _tick() {
+        const settings = this.state.settings();
+        const hidden = settings.hidden.join();
+        if (settings.on !== this.on) {
+            this.on = settings.on;
+            if (!this.on) {
+                this.closeAll?.(); // also films that are on their way
+                this.owner.close();
+                this.live.clear();
+                this.live_pictures.clear();
+            }
+        }
+        if (this.hidden_known !== undefined && this.hidden_known !== hidden) this._build();
+        this.hidden_known = hidden;
+        const watching = this.on ? this.limits.count('seen', STAYS_MS) : 0;
+        if (watching !== this.watching) {
+            this.watching = watching;
+            try { this.state.tell({ pid: process.pid, port: this.port, watching }); } catch { /* the owner's page has the old number */ }
+        }
+        this.limits.forget();
+        if (!watching) {
+            if (!this.reading) this.owner.close();
+            return;
+        }
+        this.owner.open();
+        this._look();
+        if (Date.now() - this.read_at > READ_MS) this._read();
+    }
+
+    /** Asks for pictures of the games, if somebody sees them. */
+    _look() {
+        const seen = this.limits.count('looked', LOOKS_MS) > 0;
+        const shown = seen ? this._shownRuns().filter(isSure).map(view => view.key) : [];
+        this.owner.look(shown);
+        for (const key of shown) if (!this.asked.has(key)) this.asked.set(key, Date.now());
+        for (const key of this.asked.keys()) if (!shown.includes(key)) this.asked.delete(key);
+        for (const key of this.live.keys()) if (!shown.includes(key)) this._forgetPictures(key);
+    }
+
+    // ---- what is live ----
+
+    _shownRuns() { return [...this.owner.runs.values()].map(({ view }) => view).filter(isShown).sort((a, b) => (b.started ?? 0) - (a.started ?? 0)); }
+
+    _forgetPictures(key) {
+        for (const name of this.live.get(key)?.pictures ?? []) this.live_pictures.delete(name);
+        this.live.delete(key);
+    }
+
+    _picture(key, { old, body }) {
+        const view = this.owner.runs.get(key)?.view;
+        // an old one is a file that lay somewhere, and nobody knows surely what it shows
+        if (!this.on || old || !view || !isShown(view) || !isSure(view) || body.length > MOST_LIVE) return;
+        const known = this.live.get(key) ?? { pictures: [], at: 0 };
+        if (Date.now() - known.at < PICTURE_MS) return;
+        const clean = cleanJpeg(body, WIDTH);
+        if (!clean) return;
+        const name = made_up();
+        known.pictures.push(name);
+        known.at = Date.now();
+        this.live_pictures.set(name, ready(clean.body, 'image/jpeg', { 'cache-control': 'public, max-age=60, immutable' }));
+        if (known.pictures.length > PICTURES_KEPT) this.live_pictures.delete(known.pictures.shift());
+        this.live.set(key, known);
+        this.now_at = 0;
+    }
+
+    _now() {
+        if (this.now && Date.now() - this.now_at < NOW_MS) return this.now;
+        const all = this._shownRuns();
+        // one that gives no picture for some seconds has none
+        const hopes = ({ key, sees }) => sees === 'live' && Date.now() - (this.asked.get(key) ?? Infinity) < HOPE_MS;
+        const runs = all.filter(view => isSure(view) && (this.live.has(view.key) || !this.asked.has(view.key) && view.sees === 'live' || hopes(view))).slice(0, MOST_GAMES);
+        this.now = this._ready(NOW, { reached: this.owner.reached, more: all.length - runs.length,
+            runs: runs.map(view => runForAll({ id: this._id(view.key), view, now: this.owner.runs.get(view.key).now, picture: this.live.get(view.key)?.pictures.at(-1) ?? null })) });
+        this.now_at = Date.now();
+        return this.now;
+    }
+
+    // ---- films, notes, wishes ----
+
+    /** Reads them from the owner's page. What cannot be read stays as it was. */
+    _read() {
+        if (this.reading) return;
+        this.read_at = Date.now();
+        this.reading = this._readAll().catch(error => { if (process.env.TEST_WALL_DEBUG) console.error(error); }).finally(() => {
+            this.reading = null;
+            this._build();
+        });
+    }
+
+    async _readAll() {
+        const { owner, inner } = this;
+        owner.open();
+        const [listed, wishes, changed] = await Promise.all([owner.films(), owner.wishes().catch(() => inner.wishes), owner.changed().catch(() => inner.changed)]);
+        const known = new Map();
+        for (const { id } of listed) {
+            try { known.set(id, await owner.film(id)); } catch { /* it is gone, or an odd one */ }
+        }
+        Object.assign(inner, { listed, wishes, changed, known });
+        for (let tries = 0; !owner.letters && tries < 50; tries++) await new Promise(resolve => { setTimeout(resolve, 100); });
+        await this._readStills();
+        this._build();
+        const wanted = new Map(listed.filter(({ id }) => known.has(id)).map(({ id }) => [this._film(id), () => owner.video(id)]));
+        // of a note whose film is gone there is still a short piece
+        for (const { note, before } of changed) if (before?.clip) wanted.set(`clip ${note.number}`, () => owner.video(before.id, note.number));
+        const { hidden } = this.state.settings();
+        for (const [of, open] of wanted) {
+            if (hidden.includes(of.split(' ')[0])) continue;
+            await this.films.make(of, open);
+            this._build();
+        }
+        if (listed.length) this.films.keepOnly(new Set(wanted.keys()));
+    }
+
+    /** What the copy of a film is known by. */
+    _film(id) { return `${id} ${this.inner.known.get(id)?.size}`; }
+
+    async _readStills() {
+        for (const { id, picture, moment } of this._letters()) {
+            if (!picture || moment?.old || this.still_of.has(id)) continue;
+            const body = cleanJpeg(await this.owner.kept(id).catch(() => Buffer.alloc(0)))?.body;
+            const name = body && body.length < MOST_STILL ? pictureName(body) : null;
+            if (name) this.stills.set(name, ready(body, 'image/jpeg', forever));
+            this.still_of.set(id, name);
+        }
+    }
+
+    /** The letters that may be shown, the newest first. */
+    _letters() {
+        const { hidden } = this.state.settings();
+        const at = ({ at: when }) => when;
+        return (this.owner.letters ?? []).filter(entry => isAsk(entry) && !hidden.includes(entry.id) && !hidden.includes(entry.film?.id)).sort((a, b) => at(b) - at(a));
+    }
+
+    _build() {
+        const names = this.state.names();
+        const { hidden } = this.state.settings();
+        const { listed, known, changed, wishes } = this.inner;
+        const copy = (id) => hidden.includes(id) ? null : this.films.get(this._film(id));
+        const pairOf = ({ note, before, after }) => {
+            const [old, now] = [before.film ? copy(before.id) : hidden.includes(before.id) ? null : this.films.get(`clip ${note.number}`), copy(after.id)];
+            return old && now && { before: { film: old.id, from_s: before.film ? before.from_s : 0, to_s: before.film ? before.to_s : old.end }, now: { film: now.id, from_s: after.from_s, to_s: after.to_s } };
+        };
+        const asks = [], ask_ids = new Map();
+        for (const entry of this._letters()) {
+            const notes = known.get(entry.film?.id)?.notes ?? [];
+            const pairs = changed.filter(({ note }) => note.letter === entry.id).map(pairOf).filter(pair => pair);
+            const ask = askForAll({ id: this._id(entry.id), entry, notes, film: entry.film && copy(entry.film.id)?.id, picture: this.still_of.get(entry.id) ?? null, pairs, names });
+            if (!ask) continue;
+            asks.push(ask);
+            ask_ids.set(entry.id, ask.id);
+        }
+        const films = listed.filter(({ id }) => known.has(id) && copy(id)).map(film => filmForAll({ listed: film, known: known.get(film.id), kept: copy(film.id), asks: ask_ids }));
+        const page = gate(PAGE, { films, asks, wishes }, names);
+        for (const group of Object.values(page.wishes)) group.splice(0, group.length, ...group.filter(({ say }) => say));
+        this.page = ready(JSON.stringify(page), 'application/json; charset=utf-8');
+        // what is not on the page any more cannot be got either
+        this.shown_stills = new Set(asks.map(({ picture }) => picture).filter(name => name));
+        this.shown_films = new Set([...films.map(({ id }) => id), ...asks.flatMap(({ pairs }) => pairs.flatMap(({ before, now }) => [before.film, now.film]))]);
+        this.shown_posters = new Set(films.map(({ poster }) => poster));
+    }
+
+    // ---- a visitor ----
+
+    /** What there is at an address, looked up in lists of our own: something ready, {film}, or null. */
+    find(address, visitor) {
+        const now = Date.now();
+        if (address === '/now.json') {
+            visitor.seen = visitor.looked = now;
+            return this._now();
+        }
+        if (address === '/page.json') {
+            visitor.seen = now;
+            return this.page;
+        }
+        if (this.page_files.files.has(address)) return this.page_files.files.get(address);
+        const [, kind, name] = address.match(/^\/(live|picture|film)\/([0-9a-f]{16}|[0-9a-f]{32})\.(?:jpg|mp4)$/) ?? [];
+        if (kind === 'live' && address.endsWith('.jpg')) return this.live_pictures.get(name) ?? null;
+        if (kind === 'picture' && address.endsWith('.jpg')) {
+            if (this.shown_stills?.has(name)) return this.stills.get(name) ?? null;
+            const poster = this.shown_posters?.has(name) && this.films.posters.get(name);
+            return poster ? { plain: poster, small: null, headers: { 'content-type': 'image/jpeg', etag: `"${name}"`, ...forever } } : null;
+        }
+        if (kind === 'film' && address.endsWith('.mp4') && this.shown_films?.has(name) && this.films.files.has(name)) return { film: this.films.files.get(name), name };
+        return null;
+    }
+}
+
+/** Sends a film, or the piece of it that was asked for, no faster than all films together may go. */
+async function sendFilm(req, res, { film: { file, size }, name }, limits, visitor) {
+    const headers = { ...HEADERS, ...forever, 'content-type': 'video/mp4', 'accept-ranges': 'bytes', etag: `"${name}"` };
+    let from = 0, to = size - 1;
+    const range = req.headers.range?.match(/^bytes=(\d{0,15})-(\d{0,15})$/);
+    const part = !!(range && (range[1] || range[2]));
+    if (part) {
+        if (range[1]) [from, to] = [Number(range[1]), range[2] ? Math.min(Number(range[2]), size - 1) : size - 1];
+        else from = Math.max(0, size - Number(range[2]));
+        if (from > to) return res.writeHead(416, { ...HEADERS, 'content-range': `bytes */${size}` }).end();
+    }
+    const over = req.method === 'HEAD' ? () => {} : limits.film(visitor);
+    if (!over) return false;
+    let stream = null;
+    try {
+        res.writeHead(part ? 206 : 200, { ...headers, 'content-length': to - from + 1, ...part ? { 'content-range': `bytes ${from}-${to}/${size}` } : {} });
+        if (req.method === 'HEAD') return res.end();
+        stream = createReadStream(file, { start: from, end: to, highWaterMark: 64 * 1024 });
+        res.once('close', () => stream.destroy());
+        for await (const piece of stream) {
+            const wait = limits.film_bytes.borrow(piece.length);
+            if (wait > 0) await new Promise(resolve => { setTimeout(resolve, wait); });
+            if (res.destroyed) return;
+            if (!res.write(piece)) await new Promise(resolve => { // until it has gone out, or the visitor has
+                const done = () => { res.off('drain', done); res.off('close', done); resolve(); };
+                res.on('drain', done);
+                res.on('close', done);
+            });
+        }
+        res.end();
+    } catch {
+        res.destroy(); // most break off films in the middle
+    } finally {
+        stream?.destroy();
+        over();
+    }
+}
+
+export function servePublic(page, port, { hosts = (process.env.TEST_PUBLIC_HOSTS ?? 'mindcraft.rionnag.net').split(',') } = {}) {
+    const { limits } = page;
+
+    function send(req, res, status, { plain, small, headers }, more = {}) {
+        if (status === 200 && req.headers['if-none-match'] === headers.etag) return res.writeHead(304, { ...HEADERS, ...headers }).end();
+        const squeezed = small && /\bgzip\b/.test(req.headers['accept-encoding'] ?? '');
+        const body = squeezed ? small : plain;
+        res.writeHead(status, { ...HEADERS, ...headers, ...squeezed && { 'content-encoding': 'gzip' }, ...small && { vary: 'accept-encoding' }, 'content-length': body.length, ...more });
+        res.end(req.method === 'HEAD' ? undefined : body);
+    }
+
+    const said = { nothing: ready('There is nothing here.', 'text/plain'), busy: ready('Many people are watching, try again in a minute.', 'text/plain'), off: ready('This page is resting.', 'text/plain') };
+    const nothing = (req, res) => send(req, res, 404, said.nothing);
+    const later = (req, res, why) => send(req, res, 503, req.url === '/' ? page.page_files[why] : said[why], { 'retry-after': why === 'busy' ? 60 : 600, 'cache-control': 'no-store' });
+
+    async function answer(req, res) {
+        // nothing is read from what comes with a request
+        if (req.headers['content-length'] > 0 || req.headers['transfer-encoding']) res.setHeader('connection', 'close');
+        const visitor = limits.ask(req.headers);
+        if (!visitor) return later(req, res, 'busy');
+        if (!['GET', 'HEAD'].includes(req.method)) return nothing(req, res);
+        if (![...hosts, `127.0.0.1:${server.address()?.port}`, `localhost:${server.address()?.port}`].includes(req.headers.host)) return nothing(req, res);
+        if (!page.on) return /^\/(?:style|icon)-[0-9a-f]{12}\.(?:css|svg)$/.test(req.url) ? send(req, res, 200, page.page_files.files.get(req.url) ?? said.nothing) : later(req, res, 'off');
+        const found = page.find(req.url, visitor);
+        if (!found) return nothing(req, res);
+        if (found.film) return await sendFilm(req, res, found, limits, visitor) === false ? later(req, res, 'busy') : undefined;
+        if (found.headers['content-type'] === 'image/jpeg' && req.method === 'GET' && !limits.picture_bytes.take(found.plain.length)) return later(req, res, 'busy');
+        send(req, res, 200, found);
+    }
+
+    const server = http.createServer({ maxHeaderSize: 16 * 1024, headersTimeout: 5000, requestTimeout: 10000, keepAliveTimeout: 100000, connectionsCheckingInterval: 2000 }, (req, res) => {
+        req.on('error', () => {});
+        res.on('error', () => {});
+        answer(req, res).catch(() => { // what went wrong is nobody's business
+            if (res.headersSent) res.destroy();
+            else nothing(req, res);
+        });
+    });
+    server.maxConnections = 500;
+    server.setTimeout(120000, socket => socket.destroy());
+    server.on('clientError', (error, socket) => socket.destroy());
+    server.on('checkExpectation', nothing);
+    page.closeAll = () => server.closeAllConnections();
+    return new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(port, '127.0.0.1', () => {
+            page.port = server.address().port;
+            page.start();
+            server.on('close', () => page.stop());
+            resolve(server);
+        });
+    });
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+    const port = Number(process.env.TEST_PUBLIC_PORT ?? 8610);
+    // whatever comes from outside, the tests and the owner's page go first
+    try { os.setPriority(os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* then as all others */ }
+    const state = new PublicState();
+    state.begin();
+    servePublic(new PublicPage({ state, owner_port: Number(process.env.TEST_WALL_PORT ?? 8600) }), port).then(
+        () => console.log(`The page for everyone: http://127.0.0.1:${port}${state.settings().on ? '' : '   It is switched off.'}`),
+        error => {
+            console.error(error.code === 'EADDRINUSE' ? `It runs already: http://127.0.0.1:${port}` : error.message);
+            process.exit(1);
+        });
+}

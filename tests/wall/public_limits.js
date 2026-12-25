@@ -1,0 +1,110 @@
+// How much the public page gives out, by visitor and to all together, so that many visitors, or one who means harm, cost no more
+// than this. What is over the limit is told to come back later.
+
+import { isIP } from 'node:net';
+
+/** A measure that fills up again by itself: per_s each second, up to most. */
+export class Measure {
+    constructor(per_s, most = per_s, clock = Date.now) {
+        Object.assign(this, { per_s, most, clock, left: most, at: clock() });
+    }
+
+    _fill() {
+        const now = this.clock();
+        this.left = Math.min(this.most, this.left + Math.max(0, now - this.at) / 1000 * this.per_s);
+        this.at = now;
+    }
+
+    take(many = 1) {
+        this._fill();
+        if (this.left < many) return false;
+        this.left -= many;
+        return true;
+    }
+
+    /** Takes it in any case, and says how many milliseconds to wait until it is made up for. */
+    borrow(many) {
+        this._fill();
+        this.left -= many;
+        return this.left >= 0 ? 0 : -this.left / this.per_s * 1000;
+    }
+}
+
+/**
+ * Who asks, by the address Cloudflare gives. With IPv6 one household has a whole network of addresses, so its first half counts.
+ * Without that header it is somebody on this PC.
+ */
+export function visitorOf(headers) {
+    const address = headers['cf-connecting-ip'];
+    const kind = typeof address === 'string' ? isIP(address) : 0;
+    if (kind === 4) return address;
+    if (kind !== 6 || address.includes('.')) return 'here';
+    const [front, back] = address.toLowerCase().split('::');
+    const parts = (text) => text ? text.split(':') : [];
+    const all = back === undefined ? parts(front) : [...parts(front), ...Array(8 - parts(front).length - parts(back).length).fill('0'), ...parts(back)];
+    return all.slice(0, 4).map(part => part.replace(/^0+(?=.)/, '')).join(':');
+}
+
+const LIMITS = {
+    visitor: { per_s: 15, most: 90 }, // a page that is opened asks for some dozens at once
+    all: { per_s: 900, most: 1800 },
+    films: { visitor: 4, all: 24 }, // that are sent at the same time
+    picture_bytes: { per_s: 3e6, most: 6e6 },
+    film_bytes: { per_s: 3e6, most: 3e6 },
+    visitors: 20000, // that are remembered. All above share one measure
+};
+const FORGET_MS = 120000;
+
+export class Limits {
+    constructor(limits = {}, clock = Date.now) {
+        this.limits = { ...LIMITS, ...limits };
+        this.clock = clock;
+        const measure = ({ per_s, most }) => new Measure(per_s, most, clock);
+        this.all = measure(this.limits.all);
+        this.picture_bytes = measure(this.limits.picture_bytes);
+        this.film_bytes = measure(this.limits.film_bytes);
+        this.visitors = new Map(); // address: {measure, films, asked, looked}
+        this.films = 0;
+    }
+
+    /** The visitor who asks, or null when there is too much of it. */
+    ask(headers) {
+        if (!this.all.take()) return null;
+        let who = visitorOf(headers);
+        if (!this.visitors.has(who)) {
+            if (this.visitors.size >= this.limits.visitors) who = 'others';
+            const { per_s, most } = this.limits.visitor;
+            if (!this.visitors.has(who)) this.visitors.set(who, { measure: new Measure(per_s, most, this.clock), films: 0, seen: 0, looked: 0, asked: 0 });
+        }
+        const visitor = this.visitors.get(who);
+        visitor.asked = this.clock();
+        return visitor.measure.take() ? visitor : null;
+    }
+
+    /** Begins to send a film. Returns what to call at its end, or null when too many are under way. */
+    film(visitor) {
+        if (this.films >= this.limits.films.all || visitor.films >= this.limits.films.visitor) return null;
+        this.films++;
+        visitor.films++;
+        let over = false;
+        return () => {
+            if (over) return;
+            over = true;
+            this.films--;
+            visitor.films--;
+        };
+    }
+
+    /** How many have asked for the page (what: "seen") or for what is live ("looked") in the last ms. */
+    count(what, ms) {
+        const since = this.clock() - ms;
+        let many = 0;
+        for (const visitor of this.visitors.values()) if (visitor[what] > since) many++;
+        return many;
+    }
+
+    forget() {
+        const before = this.clock() - FORGET_MS;
+        for (const [who, visitor] of this.visitors) if (visitor.asked < before && !visitor.films) this.visitors.delete(who);
+    }
+}

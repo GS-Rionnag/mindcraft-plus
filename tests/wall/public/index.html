@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="An AI plays Minecraft in the real game, with only a keyboard and a mouse and only what it can see. Watch its tests live.">
+<title>An AI that plays Minecraft like a person</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<header>
+    <nav aria-label="On this page"><a href="#live" id="to_live">Live now</a><a href="#films">Films</a><a href="#asked">What I asked for</a><a href="https://github.com/GS-Rionnag/mindcraft-plus" rel="noopener noreferrer">Code</a></nav>
+    <p id="trouble" role="status"></p>
+</header>
+<main>
+    <section id="top">
+        <div id="intro">
+            <h1>An AI that plays Minecraft like a person</h1>
+            <p>It plays in the real game, with only a keyboard and a mouse, and knows only what it can see on its screen. It trains until nobody can tell that it is not a person.</p>
+        </div>
+        <button id="first" type="button" hidden>
+            <video id="first_video" muted loop playsinline preload="metadata"></video>
+            <span id="first_words"></span>
+        </button>
+    </section>
+
+    <section id="live">
+        <h2>Live now <span id="live_count"></span></h2>
+        <p id="live_none" class="none" hidden></p>
+        <div id="tiles"></div>
+        <p id="more" class="none" hidden></p>
+    </section>
+
+    <section id="films">
+        <h2>Films</h2>
+        <p class="lead">Open one to go through it frame by frame. Marks on the time line are places where I said what should be better.</p>
+        <div id="film_list"></div>
+    </section>
+
+    <section id="asked">
+        <h2>What I asked for</h2>
+        <p class="lead">I watch the bot and say what a person would do. These are my words as I spoke them, and what came of each.</p>
+        <ol id="asks"></ol>
+        <button id="all_asks" type="button" hidden></button>
+        <div id="wishes" hidden>
+            <div><h3>In the bot now <span id="there_count"></span></h3><ol id="there"></ol></div>
+            <div><h3>Being checked <span id="checked_count"></span></h3><ol id="checked"></ol></div>
+            <div><h3>Being built <span id="built_count"></span></h3><ol id="built"></ol></div>
+        </div>
+    </section>
+</main>
+<footer><a href="https://github.com/GS-Rionnag/mindcraft-plus" rel="noopener noreferrer">The code is on GitHub</a><span>Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.</span></footer>
+
+<dialog id="game" aria-labelledby="game_about">
+    <div class="head"><h2 id="game_about"></h2><button class="close" type="button">Close</button></div>
+    <div class="sides">
+        <div>
+            <figure><img id="game_picture" alt="What the bot sees now"><p id="game_none"></p></figure>
+            <p id="game_doing"></p>
+        </div>
+        <div class="facts">
+            <p id="game_part"></p>
+            <div><h3>Its hands</h3><div id="keys"></div></div>
+            <div class="gauges"><div>Health <b id="health"></b><progress id="health_bar" max="20" value="0"></progress></div><div>Food <b id="food"></b><progress id="food_bar" max="20" value="0"></progress></div></div>
+            <p id="game_time"></p>
+        </div>
+    </div>
+</dialog>
+
+<dialog id="player" aria-labelledby="film_name">
+    <div class="head"><h2 id="film_name"></h2><button class="close" type="button">Close</button></div>
+    <p id="film_summary"></p>
+    <div class="sides">
+        <div>
+            <figure id="stage"><video id="video" muted playsinline preload="auto"></video><p id="skipped" role="status" hidden></p></figure>
+            <div id="line"><input id="time" type="range" min="0" max="1" value="0" step="1" aria-label="Where in the film"><canvas id="marks" aria-hidden="true"></canvas></div>
+            <div id="controls">
+                <button id="back" type="button" aria-label="One frame back">&#8249; Frame</button>
+                <button id="play" type="button">Play</button>
+                <button id="next" type="button" aria-label="One frame on">Frame &#8250;</button>
+                <label>Speed <select id="speed"><option value="0.1">a tenth</option><option value="0.25">a quarter</option><option value="0.5">half</option><option value="1" selected>normal</option><option value="2">2 times</option></select></label>
+                <output id="clock"></output>
+            </div>
+            <ol id="chapters"></ol>
+        </div>
+        <div class="facts">
+            <div id="notes_box"><h3>What I said about it</h3><ol id="notes"></ol></div>
+            <p id="no_notes" class="none">I have said nothing about this film yet.</p>
+        </div>
+    </div>
+</dialog>
+</body>
+</html>

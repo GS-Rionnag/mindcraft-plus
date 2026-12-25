@@ -19,6 +19,7 @@ import { Far, Here } from './machines.js';
 import { workspaces } from './orca.js';
 import { Recordings } from './recordings.js';
 import { Wishes, commitAt } from './wishes.js';
+import { PublicSwitch } from './public_switch.js';
 import { commandWords, keyWords, withoutGame, momentWords, outcome, partWords } from './words.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -28,6 +29,7 @@ const MAIL_MS = 15000;
 const LEFT_OPEN_MS = 20000; // a page that is loaded again finds everything still there
 const TILE = { fps: 1, now_ms: 1000 };
 const BIG = { fps: 12, now_ms: 250 };
+const SMALL = { width: 640, ms: 950 }; // for the public page, whatever the owner looks at
 const SLOW_LINK = 512 * 1024; // bytes on the way to a page, above which it gets no more pictures
 const FILES = { '/live': ['index.html', 'text/html'], '/page.js': ['page.js', 'text/javascript'], '/page.css': ['page.css', 'text/css'],
     '/': ['film.html', 'text/html'], '/film.js': ['film.js', 'text/javascript'], '/film.css': ['film.css', 'text/css'], '/make.js': ['make.js', 'text/javascript'],
@@ -52,7 +54,7 @@ async function small(body, width) {
 }
 
 export class Wall {
-    constructor({ machines = [new Here()], feedback = new Feedback(), history = new History(), who = workspaces, films = new Films(), recordings = new Recordings(), wishes = new Wishes() } = {}) {
+    constructor({ machines = [new Here()], feedback = new Feedback(), history = new History(), who = workspaces, films = new Films(), recordings = new Recordings(), wishes = new Wishes(), for_all = new PublicSwitch() } = {}) {
         this.machines = machines;
         this.feedback = feedback;
         this.history = history;
@@ -60,6 +62,7 @@ export class Wall {
         this.films = films;
         this.recordings = recordings;
         this.wishes = wishes;
+        this.for_all = for_all; // what of it the public page may show
         this.mail_at = 0;
         this.runs = new Map(); // key: {machine, run, now, view, looking}
         this.order = [];
@@ -93,6 +96,7 @@ export class Wall {
         every(WHO_MS, async () => {
             this.places = await this.who();
             const local = this.machines[0].source;
+            this.for_all.places(this.places);
             if (local) local.root_of = whose => this.places.find(({ path: at }) => whoseName(path.basename(at)) === whose)?.path ?? null;
         });
         for (const machine of this.machines) every(SCAN_MS, () => this._scan(machine));
@@ -178,6 +182,8 @@ export class Wall {
             tool: run.test?.tool ?? (!!tool || TOOL_MAKERS.some(name => whose.whose === name.replaceAll(/[_-]+/g, ' '))),
             queued: run.queued, started: run.started, first: run.kind === 0, last: run.kind === 3, passed: told?.passed ?? 0, failed: told?.failed ?? 0,
             game: run.game ?? !withoutGame(run.command), sees: run.live || machine.windows ? 'live' : run.shot_at ? 'shot' : null, told: !!(run.test || run.log?.lines.length), version, ...ended,
+            // for the public page: whether the queue started it, and whether about is said by the test or its command, not by the agent
+            by_queue: run.placed === true || /^\d{13}-\d+$/.test(run.id), about_told: !!run.test?.about || !vague,
         };
     }
 
@@ -302,7 +308,12 @@ export class Wall {
             const size = Buffer.alloc(4);
             size.writeUInt32BE(head.length);
             entry.last = Buffer.concat([size, head, body]);
-            for (const [socket, { tiles }] of this.pages) if (tiles[entry.key] && socket.readyState === 1 && socket.bufferedAmount < SLOW_LINK) socket.send(entry.last);
+            for (const [socket, page] of this.pages) if (page.tiles[entry.key] && !page.small && socket.readyState === 1 && socket.bufferedAmount < SLOW_LINK) socket.send(entry.last);
+            if ([...this.pages.values()].some(page => page.small && page.tiles[entry.key]) && Date.now() - (entry.small_at ?? 0) >= SMALL.ms) {
+                entry.small_at = Date.now();
+                const picture = width > SMALL.width ? Buffer.concat([size, head, await small(body, SMALL.width)]) : entry.last;
+                for (const [socket, page] of this.pages) if (page.small && page.tiles[entry.key] && socket.readyState === 1 && socket.bufferedAmount < SLOW_LINK) socket.send(picture);
+            }
             // without the small pictures of the game, each costs it a whole one
             return got.type === 'image/jpeg' ? rest : Math.max(rest, 500);
         });
@@ -328,13 +339,14 @@ export class Wall {
         socket.on('error', () => {});
     }
 
-    /** @param {{tiles: Object<string, number>, big}} look - the runs in view with the width of their pictures, and the open one. */
-    _pageLooks(socket, page, { tiles = {}, big = null }) {
+    /** @param {{tiles: Object<string, number>, big, small}} look - the runs in view with the width of their pictures, and the open one. small: one a second is enough. */
+    _pageLooks(socket, page, { tiles = {}, big = null, small: only_small = false }) {
         const before = page.tiles;
+        page.small = only_small === true;
         page.tiles = {};
         for (const [key, width] of Object.entries(tiles)) if (this.runs.has(key)) page.tiles[key] = Math.min(1920, Math.max(160, Math.round(width) || 320));
         // the last picture, so that nothing is black for a second
-        for (const key of Object.keys(page.tiles)) if (!before[key] && this.runs.get(key).last && socket.readyState === 1) socket.send(this.runs.get(key).last);
+        for (const key of Object.keys(page.tiles)) if (!before[key] && !page.small && this.runs.get(key).last && socket.readyState === 1) socket.send(this.runs.get(key).last);
         if (page.big !== big) {
             page.big = big;
             page.big_told = null;
@@ -490,6 +502,10 @@ export function serve(wall, port) {
             return json({ id, state, problem });
         }
         const [, what, one, two, three, name] = pathname.split('/').map(decodeURIComponent);
+        if (pathname === '/public') {
+            if (req.method === 'POST') wall.for_all.change(await said(req, MOST_BODY));
+            return json(wall.for_all.told(wall));
+        }
         if (req.method === 'POST' && what === 'films') return json(await wall.noteFilm(one, two, await said(req, MOST_NOTE)));
         if (req.method !== 'GET') return res.writeHead(405).end();
         const jpeg = (body) => body ? res.writeHead(200, { ...HEADERS, 'content-type': 'image/jpeg' }).end(body) : res.writeHead(404, HEADERS).end();
@@ -499,7 +515,7 @@ export function serve(wall, port) {
         }
         if (pathname === '/film') return res.writeHead(302, { location: '/' }).end(); // where the films were first
         if (pathname === '/wishes') return json(wall.wishes.groups());
-        if (what === 'changed') return json(wall.recordings.changed());
+        if (what === 'changed') return json(wall.recordings.changed({ all: one === 'all' }));
         if (what === 'films') {
             if (!one) return json(wall.filmList());
             if (two === 'video') {

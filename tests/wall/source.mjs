@@ -260,7 +260,7 @@ export class Source {
         const places = this._folder(this.places_dir).filter(({ pid }) => alive(pid)).sort((a, b) => a.since - b.since);
         let waits = 0;
         return places.map(({ id, pid, since, started, who, what, slot, game, run }) => ({
-            id: `place-${id}`, pid, command: String(what ?? '').split(' '), root: null, made_in: path.join(this.places_dir, '../../runs', String(id), 'code'), whose: null, by: null, for: who ?? null, why: null, alone: false, kind: 2, game: !!game, slot, sent_by: run ?? null,
+            id: `place-${id}`, pid, command: String(what ?? '').split(' '), root: null, made_in: path.join(this.places_dir, '../../runs', String(id), 'code'), whose: null, by: null, for: who ?? null, why: null, alone: false, kind: 2, game: !!game, slot, placed: true, sent_by: run ?? null,
             queued: since, started: started ?? null, ended: null, code: null, state: started ? 'runs' : 'waits', place: started ? null : ++waits }));
     }
 
