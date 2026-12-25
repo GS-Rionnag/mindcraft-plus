@@ -1,12 +1,10 @@
-import { readFileSync, rmSync, writeFileSync } from 'fs';
-import process from 'process';
+import { KeptStops } from './kept_stops.js';
 import { entitiesText, inventoryText, viewText } from './skills/look.js';
 import { TASKS } from './skills/index.js';
 import { TOOLS, WAIT_MS } from './tools.js';
 
 const HOLD_MS = 30000; // an agent thinks between two tasks, and keeps the controls for this long
 const NAME_CHARS = 24;
-const RETRY_MS = 1000;
 const STOPS = {
     input: 'The owner took the controls with their keyboard or mouse',
     command: 'The owner told you to stop',
@@ -30,21 +28,21 @@ const error = (text) => ({ text, error: true });
  * its own (mcp.js), and is a driver of the TaskRunner that waits its turn.
  *
  * After the owner stopped it no task runs for any of them until one calls resume, or the owner types /bot resume.
- * That is kept in stop_file for when the agent process restarts, and forgotten when the owner starts mindcraft anew.
+ * That is in kept too, for when the agent process restarts.
  */
 export class OutsideAgents {
     /**
      * @param {function(Object): string | undefined} targetProblem - what is wrong with a target param, if anything.
      */
-    constructor(runner, targetProblem = () => undefined, { wait_ms = WAIT_MS, hold_ms = HOLD_MS, stop_file = null } = {}) {
+    constructor(runner, targetProblem = () => undefined, { wait_ms = WAIT_MS, hold_ms = HOLD_MS, kept = new KeptStops() } = {}) {
         this.runner = runner;
         this.body = runner.body;
         this.targetProblem = targetProblem;
         this.wait_ms = wait_ms;
         this.hold_ms = hold_ms;
         this.drivers = new Set(); // {name, yields, timer}, one per connection
-        this.stop_file = stop_file;
-        this.stopped = this._keptStop(); // why, a key of STOPS
+        this.kept = kept;
+        this.stopped = kept.get('outside'); // why, a key of STOPS
         this.unfinished = null; // the task that was cut off by that, as {name, params, driver}
         this.task = null; // the latest: {id, name, driver, began, result, ended}
         this.next_id = 1;
@@ -231,32 +229,8 @@ export class OutsideAgents {
     }
 
     _setStopped(reason) {
-        if (this.stopped === reason) return;
         this.stopped = reason;
-        this._keepStop();
-    }
-
-    /** Makes the file say what stopped says. While another program holds it open that fails, and is tried again. */
-    _keepStop(again = false) {
-        if (!this.stop_file) return;
-        clearTimeout(this.keeping);
-        try {
-            // the parent process is mindcraft itself, which restarts this one. Another parent means that the owner started it anew
-            if (this.stopped) writeFileSync(this.stop_file, JSON.stringify({ reason: this.stopped, mindcraft: process.ppid }));
-            else rmSync(this.stop_file, { force: true });
-        } catch (err) {
-            if (!again) console.error('Could not write down whether outside agents are stopped, trying again:', err.message);
-            this.keeping = setTimeout(() => this._keepStop(true), RETRY_MS).unref();
-        }
-    }
-
-    _keptStop() {
-        try {
-            const { reason, mindcraft } = JSON.parse(readFileSync(this.stop_file, 'utf8'));
-            return mindcraft === process.ppid ? reason : null;
-        } catch {
-            return null; // there is none
-        }
+        this.kept.set('outside', reason);
     }
 
     /** The owner typed /bot resume, and it was an outside agent they had stopped. @returns {string} what to tell them. */

@@ -9,8 +9,9 @@ class Interrupted extends Error {}
  * Runs tasks such as "walk to this" on a body, one at a time, for whoever drives it. It knows nothing of the driver:
  * the LLM agent is one, and others can use it the same way.
  *
- * It takes control when a task starts. When the owner takes control back, or stops the bot, the task ends and no other
- * runs until the driver calls allow(), for a new request by the owner, or resume(). Emits 'stopped' with the reason and
+ * It takes control when a task starts. When the owner takes control back, or stops the bot, the task ends, the owner has
+ * the controls, and no other task runs until the driver calls allow(), for a new request by the owner, or resume(). What
+ * was asked for before a stop does not run after it, even when it only waited. Emits 'stopped' with the reason and
  * the driver who had the body, when it was not stopped yet, and before that 'owner_stop' with the reason each time the
  * owner stops it, whatever state it is in.
  *
@@ -30,7 +31,7 @@ export class TaskRunner extends EventEmitter {
         this.current = null; // {name, params, driver, interrupted, failed, log, done}
         this.unfinished = null; // the task the owner stopped, as {name, params, driver}
         this.stopped = false;
-        this.stops = 0;
+        this.stops = 0; // how often it was stopped. A task belongs to the count it was asked for in
         body.on('control', ({ bot, reason }) => {
             if (!bot && reason !== 'released') this.stop(reason);
         });
@@ -51,7 +52,6 @@ export class TaskRunner extends EventEmitter {
         const task = this.tasks[name];
         if (!task) throw new Error(`There is no task ${name}.`);
         const busy = () => driver?.yields && this.driver && this.driver !== driver;
-        // a stop also counts for a task that waits here, even if the owner has asked for something new since
         const { stops } = this;
         const stopped = () => this.stopped || this.stops !== stops;
         while (this.current && !stopped() && !busy()) {
@@ -69,7 +69,9 @@ export class TaskRunner extends EventEmitter {
         let status = 'done';
         try {
             await this.body.takeControl(driver?.name);
-            await task.run(new TaskContext(this.body, run), params);
+            const context = new TaskContext(this.body, run);
+            context.check();
+            await task.run(context, params);
             if (run.failed) status = 'failed';
         } catch (error) {
             status = 'failed';
@@ -78,6 +80,9 @@ export class TaskRunner extends EventEmitter {
         }
         // the owner has the keys when the bot no longer has control, and the mod refuses this
         if (this.body.has_control) await this.body.hold([]).catch(() => {});
+        // the mod lets go by itself when it is stopped in the game, but not when that is done elsewhere, such as on the web
+        // page, or when it gave control only after the stop
+        if (stopped()) await this._giveBack();
         if (run.interrupted) status = 'interrupted';
         this.current = null;
         finished();
@@ -100,6 +105,8 @@ export class TaskRunner extends EventEmitter {
         if (this.current && !this.current.interrupted) {
             this.unfinished = { name: this.current.name, params: this.current.params, driver: this.current.driver };
             this._cut('owner');
+        } else if (!this.stopped) {
+            this.unfinished = null; // what an earlier stop cut off is no longer what there is to resume
         }
         this.stops++;
         if (BY_OWNER.includes(reason)) this.emit('owner_stop', reason);
@@ -107,6 +114,7 @@ export class TaskRunner extends EventEmitter {
         this.stopped = true;
         const { driver } = this;
         this.driver = null;
+        if (!this.current) this._giveBack().catch(err => console.error('Error giving control back:', err));
         this.emit('stopped', reason, driver);
     }
 
@@ -122,6 +130,10 @@ export class TaskRunner extends EventEmitter {
     async release(driver = null) {
         if (this.current || this.driver !== driver) return;
         this.driver = null;
+        await this._giveBack();
+    }
+
+    async _giveBack() {
         if (this.body.has_control) await this.body.releaseControl().catch(() => {});
     }
 }

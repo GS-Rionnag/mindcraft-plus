@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
@@ -8,40 +8,15 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { WebSocket } from 'ws';
-import { ClientAgent, modelProblem } from '../../src/body/client_agent.js';
+import { modelProblem } from '../../src/body/client_agent.js';
 import { ClientBody } from '../../src/body/client_body.js';
 import { ClientLink } from '../../src/body/client_link.js';
-import { OutsideAgents, gameData } from '../../src/body/outside_agents.js';
+import { gameData } from '../../src/body/outside_agents.js';
 import { TASKS } from '../../src/body/skills/index.js';
-import { TaskRunner } from '../../src/body/task_runner.js';
 import { TOOLS } from '../../src/body/tools.js';
 import { ClaudeCode } from '../../src/models/claude_code.js';
 import { EventEmitter } from 'node:events';
-import { FakeBody } from './helpers/fake_body.js';
-
-const BRAIN = { name: 'andy' };
-const FAR = { target: { block_loc: [0, 64, 40] }, closeness: 1 };
-const NEAR = { target: { block_loc: [0, 64, 6] }, closeness: 1 };
-
-async function withOutside(fn, options = { wait_ms: 5000, hold_ms: 5000 }, blocks = {}) {
-    const body = new FakeBody({ blocks });
-    const runner = new TaskRunner(body, TASKS);
-    const outside = new OutsideAgents(runner, target => target.block_type === 'tree' ? 'Invalid block type: tree.' : undefined, options);
-    const join = (name) => {
-        const driver = { name, yields: true, timer: null };
-        outside.drivers.add(driver);
-        return driver;
-    };
-    try {
-        await fn({ body, runner, outside, claude: join('Claude'), join });
-    } finally {
-        for (const { timer } of outside.drivers) clearTimeout(timer);
-        clearInterval(body.timer);
-    }
-}
-
-const until = async (body, done) => { while (!done(await body.nextState())); };
-const sleep = (ms) => new Promise(resolve => { setTimeout(resolve, ms); });
+import { BRAIN, FAR, NEAR, brainAgent, sleep, until, withOutside } from './helpers/drivers.js';
 
 // ---- the tools ----
 
@@ -143,8 +118,9 @@ test('stop, and closing the app, also end a task that waits for the one before i
 });
 
 test('/bot resume while the brain plays leaves the outside agent stopped and says so, and works afterwards', async () => {
-    await withOutside(async ({ body, runner, outside, claude }) => {
-        const agent = brainAgent({ body, outside, runner });
+    await withOutside(async (t) => {
+        const { body, runner, outside, claude } = t;
+        const agent = brainAgent(t);
         const resume = () => agent.resume();
         const call = outside.call(claude, 'goTo', FAR);
         await until(body, state => state.z > 3);
@@ -169,146 +145,6 @@ test('a task that was dropped does not come back after another stop', async () =
         await outside.call(claude, 'resume', { restart_task: false });
         runner.stop('command');
         assert.match((await outside.call(claude, 'resume', {})).text, /No task was started/);
-    });
-});
-
-test('a stop outlives a restart of the agent process, until resume or a new start of mindcraft', async () => {
-    const folder = mkdtempSync(path.join(tmpdir(), 'mindcraft-stop-'));
-    const options = { wait_ms: 5000, hold_ms: 5000, stop_file: path.join(folder, 'stop.json') };
-    try {
-        await withOutside(({ runner }) => runner.stop('command'), options);
-        await withOutside(async ({ body, runner, outside, claude }) => {
-            assert.match((await outside.call(claude, 'goTo', NEAR)).text, /owner told you to stop/);
-            const agent = brainAgent({ body, outside, runner });
-            assert.match(await agent.resume(), /may act again/);
-            assert.ok(!existsSync(options.stop_file));
-            assert.equal((await outside.call(claude, 'goTo', NEAR)).error, false);
-        }, options);
-        await withOutside(({ outside }) => assert.equal(outside.stopped, null), options);
-        writeFileSync(options.stop_file, JSON.stringify({ reason: 'command', mindcraft: process.ppid + 1 }));
-        await withOutside(({ outside }) => assert.equal(outside.stopped, null, 'mindcraft was started anew'), options);
-    } finally {
-        rmSync(folder, { recursive: true });
-    }
-});
-
-/** The built-in agent, without a model: what it does about stops, on the runner of the test. */
-function brainAgent({ body, runner, outside }) {
-    const agent = Object.assign(Object.create(ClientAgent.prototype), {
-        name: 'andy', driver: BRAIN, body, runner, outside, turns: 0, last_stopped: null, halted: false, heard: [], said: [],
-        bot: { modes: { behavior_log: '' } },
-        self_prompter: { isActive: () => false },
-        actions: { runAction: (label, act) => act() },
-        gatherMessage: (from, message) => agent.heard.push(message),
-        openChat: text => Promise.resolve(agent.said.push(text)),
-    });
-    runner.on('stopped', (reason, driver) => agent._stopped(reason, driver));
-    return agent;
-}
-
-const walk = async ({ body, runner }, start) => {
-    start();
-    const { z } = body.state;
-    await until(body, state => state.z > z + 0.5 && runner.current);
-};
-const claudeWalks = (t) => walk(t, () => t.outside.call(t.claude, 'goTo', FAR));
-const brainWalks = (t) => walk(t, () => t.agent.runTask('goTo', FAR));
-const STATES = {
-    'idle': () => {},
-    'Claude plays': claudeWalks,
-    'Claude plays and has asked for another task': async (t) => { await claudeWalks(t); t.outside.call(t.claude, 'goTo', FAR); },
-    'Claude is between two tasks': (t) => t.outside.call(t.claude, 'lookAt', NEAR),
-    'the brain plays': brainWalks,
-    'the brain is between two tasks': (t) => t.agent.runTask('lookAt', NEAR),
-    'the brain waits for Claude to end': async (t) => { await claudeWalks(t); t.agent.runTask('goTo', FAR); },
-    'dead, while the brain played': async (t) => { await brainWalks(t); t.body.owner('died'); },
-    'dead, while Claude played': async (t) => { await claudeWalks(t); t.body.owner('died'); },
-    'out of the world': async (t) => { await brainWalks(t); t.body.owner('left'); },
-    'disconnected from the game': async (t) => { await brainWalks(t); t.body.owner('disconnected'); },
-    'stopped already': async (t) => { await brainWalks(t); t.body.owner('input'); },
-    'stopped already, and Claude let go on': async (t) => {
-        await claudeWalks(t);
-        t.body.owner('input');
-        await t.outside.call(t.claude, 'resume', { restart_task: false });
-    },
-};
-const STOPS = {
-    '/bot stop': ({ body, agent }) => {
-        if (body.has_control) body.owner('command'); // the mod lets go first
-        agent.stopByOwner();
-    },
-    '!stop on the web page': ({ agent }) => agent.runUserCommand('ADMIN', { commandName: '!stop' }),
-    '!stop as a message': ({ agent }) => agent.hear('ADMIN', '!stop'),
-};
-
-for (const [state, enter] of Object.entries(STATES)) {
-    test(`a stop by the owner holds for every driver: ${state}`, async () => {
-        for (const [how, stop] of Object.entries(STOPS)) {
-            await withOutside(async (t) => {
-                t.agent = brainAgent(t);
-                await enter(t);
-                await stop(t);
-                assert.ok(t.outside.stopped, how);
-                assert.equal(await t.agent.runTask('goTo', NEAR), undefined, `${how}: the brain, in a turn that went on`);
-
-                // a message is for the brain only, also when it comes before the task that was cut off has ended
-                t.agent.hear('owner', 'hello');
-                assert.deepEqual(t.agent.heard, ['hello']);
-                await until(t.body, () => !t.runner.current);
-                await sleep(5);
-                assert.equal(t.runner.current, null, `${how}: nothing that waited starts`);
-                const refused = await t.outside.call(t.claude, 'goTo', NEAR);
-                assert.match(refused.text, /call resume/, how);
-                assert.match(await t.agent.runTask('lookAt', NEAR), /You look at/, `${how}: the brain does what it was asked`);
-            });
-        }
-    });
-}
-
-test('an outside agent that may go on does not let the brain go on', async () => {
-    await withOutside(async (t) => {
-        const agent = brainAgent(t);
-        agent.stopByOwner();
-        await t.outside.call(t.claude, 'resume', {});
-        assert.equal(await agent.runTask('goTo', NEAR), undefined);
-        assert.equal((await t.outside.call(t.claude, 'lookAt', NEAR)).error, false);
-    });
-});
-
-test('a stop file that cannot be removed at first does not keep the agent from resuming, and is removed later', async () => {
-    const folder = mkdtempSync(path.join(tmpdir(), 'mindcraft-stop-'));
-    const stop_file = path.join(folder, 'stop.json');
-    try {
-        await withOutside(async (t) => {
-            const agent = brainAgent(t);
-            await claudeWalks(t);
-            t.body.owner('input');
-            // a folder in its place cannot be removed as a file, on any system
-            rmSync(stop_file);
-            mkdirSync(stop_file);
-            assert.match(await agent.resume(), /Claude carries on/);
-            assert.match((await t.outside.call(t.claude, 'wait', {})).text, /DONE/);
-            rmdirSync(stop_file);
-            writeFileSync(stop_file, JSON.stringify({ reason: 'input', mindcraft: process.ppid }));
-            await sleep(1200);
-            assert.ok(!existsSync(stop_file));
-        }, { wait_ms: 5000, hold_ms: 5000, stop_file });
-    } finally {
-        rmSync(folder, { recursive: true });
-    }
-});
-
-test('a cut-off task is forgotten once the owner lets everyone go on', async () => {
-    await withOutside(async (t) => {
-        const agent = brainAgent(t);
-        await claudeWalks(t);
-        t.body.owner('input');
-        await until(t.body, () => !t.runner.current);
-        agent.hear('owner', 'hello');
-        agent.stopByOwner();
-        assert.match(await agent.resume(), /may act again/);
-        agent.stopByOwner();
-        assert.match((await t.outside.call(t.claude, 'resume', {})).text, /No task was started/);
     });
 });
 
