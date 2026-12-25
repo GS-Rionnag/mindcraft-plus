@@ -80,6 +80,8 @@ function drawing() {
     // sound goes nowhere, by the sound library's own way for that
     const env = { MINDCRAFT_DEV_WINDOWLESS: '1', ALSOFT_DRIVERS: 'null' };
     if (!no_display) return env;
+    // for films, where the owner of the machine allows it
+    if (process.env.CLIENT_TEST_GPU === '1') return { ...env, MINDCRAFT_DEV_NO_DISPLAY: '1', __EGL_VENDOR_LIBRARY_FILENAMES: '/usr/share/glvnd/egl_vendor.d/10_nvidia.json' };
     // the processor does what is left to draw, even if the machine has a graphics card: that may be busy with something else
     return { ...env, MINDCRAFT_DEV_NO_DISPLAY: '1', LIBGL_ALWAYS_SOFTWARE: '1', GALLIUM_DRIVER: 'llvmpipe', LP_NUM_THREADS: '2', EGL_PLATFORM: 'surfaceless',
         __EGL_VENDOR_LIBRARY_FILENAMES: '/usr/share/glvnd/egl_vendor.d/50_mesa.json' };

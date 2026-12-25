@@ -125,6 +125,21 @@ const MOST_TICK_MS = 58, MOST_FRAME_MS = 36; // 95% of them come within this in 
 const APART_MS = 10000; // from one start to the next, so that what the last one did to the others can be seen
 const MOST_STARTING = 3; // a start takes three cores for half a minute
 
+// Of the time, how much of it nothing in a game could go on, since others had the processor. The system measures it, so it also tells of
+// games whose code is too old to write down how they run
+const MOST_STALLED = 10; // percent, in the last ten seconds
+
+function stalled() {
+    const slice = `/sys/fs/cgroup/user.slice/user-${process.getuid()}.slice/user@${process.getuid()}.service/mindcrafttests.slice/mindcrafttests-games.slice`;
+    const all = [];
+    for (const name of existsSync(slice) ? readdirSync(slice).filter(name => name.endsWith('.scope')) : []) {
+        try {
+            all.push(Number(readFileSync(path.join(slice, name, 'cpu.pressure'), 'utf8').match(/full avg10=([\d.]+)/)[1]));
+        } catch { /* it ended */ }
+    }
+    return all.sort((a, b) => a - b)[all.length >> 1] ?? 0;
+}
+
 /** Why no other game can start now, or null. Every game writes down how it runs, see tellPace in client-mod/src/dev. */
 function gamesLag(others) {
     const games = others.filter(place => place.cores && place.game);
@@ -147,6 +162,7 @@ function gamesLag(others) {
         if (Date.now() - place.started < 60000) starting += Math.max(0, place.games - playing);
     }
     if (starting >= MOST_STARTING) return `${starting} games are starting`;
+    if (stalled() > MOST_STALLED) return `${games.length} games run and wait for the processor for ${stalled().toFixed(0)}% of the time`;
     const middle = (what) => running.map(pace => pace[what]).sort((a, b) => a - b)[running.length >> 1] ?? 0;
     if (middle('ticks') > MOST_TICK_MS || middle('frames') > MOST_FRAME_MS) return `${games.length} games run and are no longer even: 95% of their ticks within ${middle('ticks')} ms, of their frames within ${middle('frames')}`;
     return null;
