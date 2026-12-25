@@ -221,6 +221,46 @@ const SCENES = {
         if (shot) throw new Error(`${shot} arrows left (${way}): ${end} ${message}`);
         return `${way}: no arrow`;
     },
+    /** With a bow in water three deep, and a skeleton on the bank. */
+    async lake_bow() {
+        await reset({ kit: 'bow' });
+        await server(`fill -30 ${G - 3} -4 30 ${G - 1} 5 water`);
+        await summon('skeleton', near(-3, 3), 14);
+        await sleep(1500); // it sinks
+        const from = trace.length;
+        const result = await fight('skeleton', 1, { may_flee: true, task: 'shoot' });
+        const under = trace.slice(from).filter(({ air }) => air < 200).length;
+        if (under) throw new Error(`${under} states with little air: ${result}`);
+        return result;
+    },
+    /** One with a name is no enemy by its kind. It hits from behind, and the bot gets away from it and tells of it. */
+    async from_behind() {
+        await reset({});
+        await summon('zombie', 0.5, -2.5, 'CustomName:"Bob",');
+        const { count = 0 } = body.state.hurt ?? {};
+        await until('the blow', () => (body.state.hurt?.count ?? 0) > count, 15);
+        const { message } = await run('flee', {});
+        if (!/did not see who hit you|hit you/.test(message)) throw new Error(message);
+        return message;
+    },
+    /** The owner takes over with the key of a slot while a bow is drawn: that slot it is, and no arrow leaves. */
+    async own_slot() {
+        await reset({ kit: 'bow' });
+        await summon('villager', 0.5, 5, 'NoAI:1b,');
+        await summon('zombie', 0.5, 16, 'NoAI:1b,Tags:["foe"],');
+        const before = await arrowsShot();
+        const task = run('shoot', { target: { entity_type: 'zombie' } }).catch(() => {});
+        await until('the bow', () => body.state.using > 22, 15);
+        await driver('focus_event', { focused: true });
+        await press(KEY.ONE);
+        await release(KEY.ONE);
+        await sleep(700);
+        await task;
+        const { selected } = await body.inventory();
+        const shot = await arrowsShot() - before;
+        if (selected !== 0 || shot || body.has_control) throw new Error(`slot ${selected}, ${shot} arrows, control ${body.has_control}`);
+        return '';
+    },
     /** A villager at the shoulder and a zombie that comes close: the sweep must not reach it. */
     async beside() {
         await reset({});

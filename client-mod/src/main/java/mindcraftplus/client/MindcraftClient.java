@@ -19,6 +19,7 @@ import mindcraftplus.client.input.InputOut;
 import mindcraftplus.client.link.Link;
 import mindcraftplus.client.motor.Human;
 import mindcraftplus.client.motor.Motor;
+import mindcraftplus.client.motor.OwnSlot;
 import mindcraftplus.client.reader.Hands;
 import mindcraftplus.client.reader.Hurt;
 import mindcraftplus.client.reader.Reader;
@@ -132,12 +133,16 @@ public final class MindcraftClient implements ClientModInitializer {
 
     /** @return whether a screen of the bot was open. It is closed now, unless that would have dropped something */
     private static boolean dropControl(String reason) {
+        return dropControl(reason, OwnSlot.NONE);
+    }
+
+    private static boolean dropControl(String reason, OwnSlot own) {
         if (!botHasControl) return false;
         Minecraft minecraft = Minecraft.getInstance();
         boolean had_screen = screens.owns(minecraft);
         // while the bot still counts as in control, or a game in the background would not take the cursor back
         if (!screens.leave(minecraft)) say("[bot] Your inventory is full, so this screen is still open: closing it drops what is on the cursor or in the grid.");
-        motor.stop();
+        motor.stop(own);
         InputOut.forgetCursor();
         botHasControl = false;
         waitingFor = null;
@@ -160,9 +165,17 @@ public final class MindcraftClient implements ClientModInitializer {
     }
 
     private static boolean allow(Guard.Verdict verdict) {
+        return allow(verdict, OwnSlot.NONE);
+    }
+
+    private static boolean allow(Guard.Verdict verdict, OwnSlot own) {
         // a key or click meant for the bot's screen must not reach the world, now that the screen is closed
-        if (verdict == Guard.Verdict.STOP) return !dropControl("input");
+        if (verdict == Guard.Verdict.STOP) return !dropControl("input", own);
         return verdict != Guard.Verdict.SWALLOW;
+    }
+
+    private static OwnSlot ownSlot(Predicate<KeyMapping> isEventKey) {
+        return Motor.takesSlot(isEventKey) ? OwnSlot.KEY : OwnSlot.NONE;
     }
 
     private static boolean opensChat(Predicate<KeyMapping> isEventKey) {
@@ -174,7 +187,7 @@ public final class MindcraftClient implements ClientModInitializer {
         if (InputOut.emitting()) return true;
         Predicate<KeyMapping> isEventKey = mapping -> mapping.matches(event);
         boolean opens_chat = opensChat(isEventKey);
-        boolean allowed = allow(guard.key(now(), action, event.key(), event.modifiers(), motor.holds(isEventKey), opens_chat));
+        boolean allowed = allow(guard.key(now(), action, event.key(), event.modifiers(), motor.holds(isEventKey), opens_chat), ownSlot(isEventKey));
         if (allowed && opens_chat && action == Guard.PRESS && botHasControl) motor.screenOpens();
         if (action != Guard.RELEASE && !botHasControl) motor.owned(isEventKey);
         return allowed;
@@ -185,14 +198,14 @@ public final class MindcraftClient implements ClientModInitializer {
         InputConstants.Key key = InputConstants.Type.MOUSE.getOrCreate(button.button());
         Predicate<KeyMapping> isEventKey = mapping -> KeyMappingHelper.getBoundKeyOf(mapping).equals(key);
         boolean opens_chat = opensChat(isEventKey);
-        boolean allowed = allow(guard.button(now(), action, motor.holds(isEventKey), opens_chat));
+        boolean allowed = allow(guard.button(now(), action, motor.holds(isEventKey), opens_chat), ownSlot(isEventKey));
         if (allowed && opens_chat && action == Guard.PRESS && botHasControl) motor.screenOpens();
         if (action != Guard.RELEASE && !botHasControl) motor.owned(isEventKey);
         return allowed;
     }
 
     public static boolean allowScroll() {
-        return InputOut.emitting() || allow(guard.scroll(now()));
+        return InputOut.emitting() || allow(guard.scroll(now()), OwnSlot.SCROLL);
     }
 
     public static boolean allowMove() {

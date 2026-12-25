@@ -2,7 +2,7 @@ import { REACTION_TICKS } from '../human.js';
 import { approachOf, hurters, situation } from './danger.js';
 import { backOut, unseenAt } from './evade.js';
 import { attacks, blowAt, hitsAt, isBlow, isLit, isShooter, isThreat, kitOf, reachTo, spared, toSpare, wouldUse } from './foes.js';
-import { along, inShallows, lineTo, step, wayOut } from './footwork.js';
+import { along, inShallows, inWater, lineTo, step, wayOut } from './footwork.js';
 import { HOTBAR } from './hands.js';
 import { distance, find, flatDistance, yawTo } from './look.js';
 import { CutShort, Stance, cutShort, wrap } from './stance.js';
@@ -40,6 +40,8 @@ const ROUND = 8; // states of going round, of every so many
 const GIVES_UP = 100; // of the same, after which it is let be
 const LOSSES = 3; // times it goes out of view
 const MAX_STATES = 20 * 180;
+const MOVED = 1; // blocks
+const DEAD = 'is dead', UNREACHED = 'cannot be got to', UNHIT = 'cannot be hit'; // why one is let be
 
 const nameOf = (entity) => entity.player ?? entity.type;
 
@@ -51,7 +53,7 @@ export class Fight {
      * @param {boolean} [options.once] - it ends with the first blow at one that is wanted.
      * @param {'leave' | 'fight'} [options.shoot] - with the bow or crossbow, and what to do once one is too near for that.
      * @param {number} [options.hurt_from] - the yaw from which it was hurt just now.
-     * @param {Map<number, string>} [options.left_alone] - ids of those that are let be, and why. It is added to.
+     * @param {Map<number, {why, x, z}>} [options.left_alone] - ids of those that are let be, why, and where they stood. It is added to.
      * @param {function(Object, number): boolean} [options.also] - who else is fought when it comes near, by entity and distance.
      */
     constructor(ctx, wanted, { low, also, left_alone = new Map(), once = false, shoot = null, hurt_from }) {
@@ -71,10 +73,11 @@ export class Fight {
         this.target = null;
         this.since_strike = 100;
         this.states = 0;
-        this.no_way = 0;
+        this.no_way = new Map(); // id: journeys
+        this.cut_for = new Map(); // id: states of journeys to it that something else cut short
         this.nearest = new Map(); // id: how near a journey to it got
         this.side = 1;
-        this.left_alone = left_alone;
+        this.left_alone = left_alone; // only for the choice of whom to face. One of them that comes is got out of the way of like any other
         this.held_back = 0; // states
         this.no_blow = 0; // states
         this.no_ways = 0;
@@ -178,7 +181,7 @@ export class Fight {
             this.hurts = state.hurt.count;
             this.hurt_from = state.hurt.from;
             this.hurt_by = state.hurt.by ?? this.hurt_by;
-            if (this.left_alone.get(state.hurt.by) !== 'is dead') this.left_alone.delete(state.hurt.by); // it has come to where it can be fought
+            if (!this._isDead(state.hurt.by)) this.left_alone.delete(state.hurt.by); // it has come to where it can be fought
             this.hurt_ago = 0;
             if (state.hurt.kind?.startsWith('explosion')) this.blown_up = true;
             this.behind = state.hurt.by === undefined && state.hurt.from !== undefined && isBlow(state.hurt) ? { from: state.hurt.from, since: this.states } : null;
@@ -195,7 +198,7 @@ export class Fight {
             }
             this.fought.delete(entity.id);
             this.memory.forgetEntity(entity.id);
-            this.left_alone.set(entity.id, 'is dead');
+            this.left_alone.set(entity.id, { why: DEAD });
             if (entity.id === this.target?.id) this.target = null;
         }
     }
@@ -203,7 +206,8 @@ export class Fight {
     /** Whom to face: the nearest of those that matter, but not another one every moment. */
     _choose() {
         // one that lies dying is no enemy any more, also when it fell before this fight
-        const all = this.around().filter(({ id, dying }) => !dying && !this.left_alone.has(id));
+        const all = this.around().filter(({ id, dying }) => !dying && !this._isDead(id));
+        this._takeBack(all);
         this.all = all;
         this.lit = all.find(({ id }) => id === this.lit?.id) ?? this.lit; // the last that was seen of it
         // seen to hiss once, it does until it is over
@@ -212,11 +216,12 @@ export class Fight {
         const all_noticed = all.filter(({ id }) => this.states - this.noticed.get(id) >= REACTION_TICKS);
         this.unnoticed = all_noticed.length < all.length;
         const threats = this.threats = all_noticed.filter(entity => this.also(entity, entity.away) && !entity.player);
-        const wanted = all_noticed.filter(entity => this.wanted(entity));
+        const wanted = all_noticed.filter(entity => this.wanted(entity) && !this.left_alone.has(entity.id));
         const cost = (entity) => entity.away - (entity.id === this.target?.id ? 1.2 : 0) - (entity.type === 'creeper' ? entity.swelling ? 4 : 2 : 0) + (entity.fresh ? 0 : 3);
-        const near = threats.filter(({ away, type }) => away < (type === 'creeper' ? 7 : 5));
+        const open = ({ id }) => !this.left_alone.has(id);
+        const near = threats.filter(entity => open(entity) && entity.away < (entity.type === 'creeper' ? 7 : 5));
         // the one that was asked for, unless another is at one's throat
-        const from = near.length ? [...near, ...wanted.filter(({ away }) => away < 5)] : wanted.length ? wanted : threats.filter(({ away }) => away < 10);
+        const from = near.length ? [...near, ...wanted.filter(({ away }) => away < 5)] : wanted.length ? wanted : threats.filter(entity => open(entity) && entity.away < 10);
         const chosen = from.sort((a, b) => cost(a) - cost(b))[0];
         if (chosen) {
             if (chosen.id !== this.target?.id) this.no_blow = 0;
@@ -257,16 +262,18 @@ export class Fight {
         this.in_air = state.on_ground ? 0 : this.in_air + 1;
         if (!free) {
             if (this.in_air && this.in_air < JUMP) return undefined; // from up there the ground looks like a drop
-            if (this.no_way >= NO_WAY || this.no_ways >= NO_WAYS) {
+            if (this.no_way.get(foe.id) >= NO_WAY || this.no_ways >= NO_WAYS) {
                 // another of them may stand where one can get to
-                if (this.no_ways >= NO_WAYS || !this._leaves(foe, 'cannot be got to')) return { ended: 'no way', name: this.name };
-                this.no_way = 0;
+                if (this.no_ways >= NO_WAYS || !this._leaves(foe, UNREACHED)) return { ended: 'no way', name: this.name };
+                this.no_way.delete(foe.id);
                 return undefined;
             }
             this.way = foe;
             return undefined;
         }
         this.way = null;
+        this.no_way.delete(foe.id);
+        this.cut_for.delete(foe.id);
 
         const ready = Math.max((0.95 - (state.charge ?? 1)) * this.kit.melee.ticks, HURT_AGAIN - this.since_strike, 0);
         const shield = this._shields(foe, crowd, ready, reach);
@@ -274,7 +281,7 @@ export class Fight {
         if (ready <= 0 && !shield && foe.away < reach) this.no_blow++;
         if (this.no_blow > GIVES_UP) {
             this.no_blow = 0;
-            return this._leaves(foe, 'cannot be hit') ? undefined : { ended: 'no blow', name: this.name };
+            return this._leaves(foe, UNHIT) ? undefined : { ended: 'no blow', name: this.name };
         }
         // the mod lets go of one it did not see for half a second, and has to be asked again
         if (foe.fresh && state.creature?.id !== foe.id && this.states % 4 === 0) stance.aimed = null;
@@ -294,8 +301,26 @@ export class Fight {
     _leaves(foe, why) {
         const other = ({ id, living, dying, seen_at }) => id !== foe.id && living && !dying && Date.now() - seen_at < KNOWN_MS && !this.left_alone.has(id);
         if (!this.memory.entities.some(entity => other(entity) && this.wanted(entity))) return false;
-        this.left_alone.set(foe.id, why);
+        this.left_alone.set(foe.id, { why, x: foe.x, z: foe.z });
         return true;
+    }
+
+    _isDead(id) {
+        return this.left_alone.get(id)?.why === DEAD;
+    }
+
+    /** One that was let be is no longer, once it is in view with a free line to it, or has moved from where it could not be hit. */
+    _takeBack(all) {
+        for (const entity of all) {
+            const left = this.left_alone.get(entity.id);
+            if (!left || !entity.fresh) continue;
+            if (left.why === UNHIT ? flatDistance(entity, left) > MOVED : this._isOpen(entity, this.state)) this.left_alone.delete(entity.id);
+        }
+    }
+
+    /** Whether the line to one is known to be free, and it is not too far up or down. */
+    _isOpen(entity, state) {
+        return reachTo(entity, state) > 0 && lineTo(this.memory, state, entity, 0.02, inShallows(this.memory, entity)).length > flatDistance(entity, state) - 1.2;
     }
 
     /** One that hit just now and is not seen, as one of those that are there: a step aside brings it into view. Null when there is none. */
@@ -347,13 +372,17 @@ export class Fight {
         const { state, stance } = this;
         const lit = this.all.find(({ id }) => this.hissing.has(id));
         if (lit) this.lit = lit;
-        if (!lit || lit.away > CREEPER_OUT) return this.running = false;
+        if (!lit || lit.away > CREEPER_OUT) {
+            this.running_to = undefined;
+            return this.running = false;
+        }
         const off = { x: state.x - lit.x, z: state.z - lit.z };
         if (!this.running && step(this.memory, state, off, { least: 0.6 })) return false;
         this.running = true;
-        const out = wayOut(this.memory, state, this.threats.filter(({ away }) => away < 10));
+        const out = wayOut(this.memory, state, this.threats.filter(({ away }) => away < 10), this.running_to);
         // where nothing is known yet, a look there tells
         const yaw = out?.yaw ?? Math.atan2(-off.x, off.z) * 180 / Math.PI;
+        this.running_to = yaw;
         stance.along(yaw, 20);
         const steps = step(this.memory, state, along(yaw), { last: stance.keys });
         const keys = steps ? [...steps.keys] : [];
@@ -455,6 +484,8 @@ export class Fight {
         const wish = isShooter(foe) ? { x: -to.z * this.side, z: to.x * this.side } : foe.away < 9 ? { x: -to.x, z: -to.z } : null;
         if (this.states % 20 === 0) this.side = -this.side;
         const keys = wish && step(this.memory, state, wish, { last: stance.keys })?.keys || [];
+        // under water an arrow gets nowhere, and there is no air
+        const up = inWater(this.memory, state).deep ? ['jump'] : [];
         const clickable = !state.using && wouldUse(state);
         // a crossbow is let go of when it is loaded, and the mod shoots it
         // Until it is known whether it is loaded, use stays up: with a bolt in it that would shoot, whoever stands in the way
@@ -467,7 +498,7 @@ export class Fight {
         // letting go of the button and pressing it again are two states
         const again = this.shots_held !== state.shots;
         this.shots_held = state.shots;
-        stance.hold([...keys, ...press && !clickable && !again ? ['use'] : []]);
+        stance.hold([...keys, ...up, ...press && !clickable && !again ? ['use'] : []]);
         return undefined;
     }
 
@@ -481,13 +512,14 @@ export class Fight {
         const { hurt, health } = before;
         // the nearest any journey got to it, or one that went astray would count its way back
         const began = Math.min(foe.away, this.nearest.get(foe.id) ?? Infinity);
-        let nearest = began, since = 0, lost_way = false;
+        let nearest = began, since = 0, lost_way = false, cut = false;
         const comesUp = (state) => {
             this.state = state;
             if (state.health <= this.low || state.hurt?.count !== hurt?.count) return true;
             const at = this.memory.entity(foe.id);
             if (!at || Date.now() - at.seen_at > LOST_MS + 4000) return true;
-            if (this.around().some(entity => entity.type === 'creeper' && isLit(entity) && entity.away < CREEPER_OUT)) return true;
+            if (this.around().some(entity => entity.type === 'creeper' && isLit(entity) && entity.away < CREEPER_OUT)) return cut = true;
+            this._takeBack(this.around());
             const others = this.around().some(entity => entity.id !== foe.id && this.also(entity, entity.away) && entity.away < 4 && !this.left_alone.has(entity.id));
             const away = flatDistance(at, state);
             this.states++;
@@ -496,6 +528,7 @@ export class Fight {
             // it goes round and round, further and further away, when there is a way for a cow and not for a player
             lost_way = since > NO_NEARER || this.states > MAX_STATES;
             there = (state.on_ground || state.in_water) && away < 6 && reachTo(at, state) > 0 && Date.now() - at.seen_at < FRESH_MS && lineTo(this.memory, state, at, 0.02, inShallows(this.memory, at)).length > away - 1.2;
+            cut = others && !there && !lost_way;
             return others || there || lost_way;
         };
         let reason = null, there = false;
@@ -508,8 +541,16 @@ export class Fight {
         this.state = await stance.next();
         // hit on the way, or there at once, it is not that there is no way
         this.nearest.set(foe.id, nearest);
-        if (reason || !there && nearest > began - 1 && this.state.health >= health) this.no_way++, this.no_ways++;
-        else this.no_way = 0;
+        const nearer = nearest <= began - 1;
+        // that something else came up says nothing of the way, unless it goes on so
+        const cut_for = cut && !nearer ? (this.cut_for.get(foe.id) ?? 0) + since : 0;
+        this.cut_for.set(foe.id, cut_for >= NO_NEARER ? 0 : cut_for);
+        if (reason || !there && !nearer && this.state.health >= health && (!cut || cut_for >= NO_NEARER)) {
+            this.no_way.set(foe.id, (this.no_way.get(foe.id) ?? 0) + 1);
+            this.no_ways++;
+        } else if (!cut) {
+            this.no_way.delete(foe.id);
+        }
         this.why = reason ?? this.why;
     }
 
@@ -556,8 +597,8 @@ async function findOne(ctx, target, asked, range, left_alone) {
     }
     const known = nearest(await ctx.nextState(), KNOWN_MS);
     if (known) return (await find(ctx, { entity_id: known.id }, range))?.entity ?? null;
-    const why = left_alone.get(found.entity.id);
-    if (why && why !== 'is dead') {
+    const why = left_alone.get(found.entity.id)?.why;
+    if (why && why !== DEAD) {
         ctx.fail(`The only ${nameOf(found.entity)} you see is entity ${found.entity.id}, which ${why}.`);
         return null;
     }
@@ -601,7 +642,7 @@ async function fightThem(ctx, target, wanted, what, { num = 1, min_health, once 
             if (fight.fell_by_itself) return over(`The ${what} died, but not by your hand.`);
             if (fight.blown_up || fight.lit?.swelling > 0.6) return over('The creeper blew up.'); // the last that was seen of it
             last = fight.target && name; // one that was killed did not get away
-            losses += 1 + fight.no_way;
+            losses += 1 + Math.max(0, ...fight.no_way.values());
             if (losses < LOSSES) continue;
             return over(`The ${name} keeps getting out of view, so you stopped.`);
         }

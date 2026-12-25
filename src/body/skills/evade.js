@@ -1,8 +1,8 @@
 import { approachOf, hurters, situation, threatsTo } from './danger.js';
-import { attacks, isBlow, isShooter, kitOf, spared, wouldUse } from './foes.js';
+import { attacks, isBlow, isShooter, isThreat, kitOf, spared, wouldUse } from './foes.js';
 import { along, inWater, step, wayOut } from './footwork.js';
 import { distance, settle, yawTo } from './look.js';
-import { Stance } from './stance.js';
+import { Stance, wrap } from './stance.js';
 
 // Keeping out of a fight: away from it, or behind a shield. When to do which is for the model to say.
 
@@ -10,8 +10,14 @@ const RUN_FRESH_MS = 6000; // where one who chases was seen counts for so long
 const SAFE = 18; // blocks
 const BLIND = 20; // states for a look the other way
 const CAUGHT = 6; // blocks it has to gain between two blows, or it is not getting away
-const LOOK = 12; // states
+const LOOK = 22; // states at most, for half a turn
+const TELLS = 5; // states in which all that is in view has been told of
+const SIDE = 45; // degrees
+const REACHES = 5; // blocks at which one may be by now that hit
+const LATELY_MS = 5000;
+const ROOM = 12; // blocks
 const BLOWS = 3; // after which it is not either
+const SURE_MS = 2500; // for so long one is about where it was seen
 const HIDDEN_MS = 500; // out of view for longer than this, one is looked for where it was
 const UNSEEN = 1.3; // blocks at which one is that hits and was not seen
 
@@ -21,12 +27,29 @@ export function unseenAt(state, from) {
     return { x: state.x + way.x * UNSEEN, z: state.z + way.z * UNSEEN };
 }
 
-/** A look at who hit it, so that one can tell. */
-async function lookAtBlow(stance, state) {
-    if (state.hurt.from === undefined) return;
+/** Whether it was hurt by somebody, near or far, and not by poison, hunger or fire. */
+const isAttack = (hurt) => !!hurt && (isBlow(hurt) || hurt.from !== undefined);
+
+/** A look at who hit it, so that one can tell. When it was not seen, whoever stands there is taken for it. */
+async function lookAtBlow(stance, state, from = state.hurt.from) {
+    if (from === undefined) return state;
     stance.hold([]);
-    stance.along(state.hurt.from, 15);
-    for (let i = 0; i < LOOK; i++) await stance.next();
+    stance.along(from, 15);
+    for (let i = 0, there = 0; i < LOOK && there < TELLS; i++) {
+        state = await stance.next();
+        if (Math.abs(wrap(state.yaw - from)) < 10) there++;
+    }
+    const approach = approachOf(stance.body);
+    approach.sawHurt(state);
+    const blow = approach.unseenBlow();
+    if (!blow) return state;
+    const there = stance.body.memory.entities.filter(entity => entity.living && !entity.dying && Date.now() - entity.seen_at < HIDDEN_MS)
+        .map(entity => ({ ...entity, away: distance(entity, state) }))
+        .filter(entity => entity.away < REACHES && Math.abs(wrap(yawTo(state, entity) - blow.from)) < SIDE).sort((a, b) => a.away - b.away);
+    // an enemy by its kind, before a friend who stands beside it
+    const it = there.find(entity => isThreat(entity, entity.away)) ?? there[0];
+    if (it) approach.guess(it.id);
+    return state;
 }
 
 /**
@@ -42,12 +65,22 @@ export async function getAway(ctx, from, { far = SAFE, states = 400, till_hurt =
     const { memory } = ctx.body;
     const stance = new Stance(ctx);
     const start = await stance.next();
-    let state = start, heading, hurts = state.hurt?.count, side_from = null, quiet = 0, looks = 0, blind = 0, hit_at = null, blows = 0;
+    let state = start, heading, hurts = state.hurt?.count, side_from = null, quiet = 0, looks = 0, last = null, blind = 0, hit_at = null, blows = 0;
     from ??= (entity, away) => attacks(entity, away, hurters(ctx.body, state));
     const others = () => memory.entities.filter(entity => entity.living && !entity.dying && Date.now() - entity.seen_at < RUN_FRESH_MS && from(entity, distance(entity, state)));
     const nearest = () => Math.min(Infinity, ...others().map(entity => distance(entity, state)));
+    // with nobody known to run from, first a look at who hit it, or it might run right into that one
+    const lookFirst = async () => {
+        const blow = approachOf(ctx.body).unseenBlow(LATELY_MS);
+        if (!blow || blow.stood !== undefined || others().length) return;
+        state = await lookAtBlow(stance, state, blow.from);
+        if (!others().length) side_from = unseenAt(state, blow.from);
+    };
     try {
+        hurters(ctx.body, state);
+        await lookFirst();
         for (let i = 0; i < states; i++) {
+            if (state.hurt?.count !== hurts && !isAttack(state.hurt)) hurts = state.hurt?.count;
             if (state.hurt && state.hurt.count !== hurts) {
                 hurts = state.hurt.count;
                 quiet = 0;
@@ -58,16 +91,21 @@ export async function getAway(ctx, from, { far = SAFE, states = 400, till_hurt =
                 }
                 if (isBlow(state.hurt)) hit_at = state;
                 side_from = state.hurt.from === undefined || state.hurt.by !== undefined ? null : unseenAt(state, state.hurt.from); // by one not seen
+                hurters(ctx.body, state);
+                await lookFirst();
             }
             quiet++;
             const list = others();
+            last = list[0] ?? last;
             if (side_from && (!list.length || quiet < 40)) list.push(side_from);
             const ran = distance(start, state);
             if ((!list.length || nearest() > far) && quiet > 40 && (ran > 8 || !list.length)) {
-                if (looks >= 2 || !list.length && ran < 1) return { away: true, nearest: nearest() };
+                // one that was seen some time ago may be right behind by now
+                const sure = last && looks >= 2 && Date.now() - last.seen_at < SURE_MS;
+                if (sure || !list.length && ran < 1) return { away: true, nearest: nearest() };
                 looks++; // a look back, where they would come from
                 stance.hold([]);
-                await ctx.body.aimAlong(list.length ? yawTo(state, list[0]) : heading === undefined ? yawTo(state, start) : heading + 180, 5);
+                await ctx.body.aimAlong(last ? yawTo(state, last) : heading === undefined ? yawTo(state, start) : heading + 180, 5);
                 stance.forget();
                 await settle(ctx, 25);
                 for (let n = 0; n < 5; n++) state = await stance.next();
@@ -102,8 +140,8 @@ export async function getAway(ctx, from, { far = SAFE, states = 400, till_hurt =
 const LEAST = { far: 10, states: 160 };
 
 /** The least that keeps the player alive when something ended a fight: out of reach, and no further. In words. */
-export async function backOut(ctx, from) {
-    const { away, cornered, caught, nearest } = await getAway(ctx, from, LEAST);
+export async function backOut(ctx, from, { till_hurt } = {}) {
+    const { away, cornered, caught, nearest } = await getAway(ctx, from, { ...LEAST, till_hurt });
     if (away) return 'You backed off.';
     if (cornered) return 'You tried to back off, but know no way out.';
     if (caught) return 'You tried to back off, but were hit on the way and did not get clear of it.';
@@ -140,16 +178,27 @@ export async function keepAway(ctx, { target, distance: far = 6, seconds = 10 })
     const stance = new Stance(ctx);
     let state = await stance.next(), quiet = 0, nearest = Infinity;
     hurters(body, state);
-    const hurts = state.hurt?.count;
-    // whoever asked has to choose anew, and there is little time for that
+    let hurts = state.hurt?.count;
+    const wasHit = () => {
+        if (state.hurt?.count === hurts) return false;
+        hurts = state.hurt?.count;
+        return isAttack(state.hurt);
+    };
+    // whoever asked has to choose anew, and there is little time for that. Meanwhile it is not to stand beside the enemy, if there is room to go
     const hit = async (look = true) => {
-        if (look) await lookAtBlow(stance, state);
+        let backed = '';
+        const yaw = state.hurt.from;
+        if (look && wayOut(body.memory, state, yaw === undefined ? knownOf(body, state, from) : [unseenAt(state, yaw)], undefined, ROOM)?.room >= ROOM - 0.5) {
+            backed = `${await backOut(ctx, (entity, away) => from(entity, away) || attacks(entity, away, hurters(body, state)), { till_hurt: true })} `;
+        } else if (look) {
+            await lookAtBlow(stance, state);
+        }
         await body.hold([]);
-        ctx.fail(`You could not keep away: you were hit. ${await situation(ctx)}`);
+        ctx.fail(`You could not keep away: you were hit. ${backed}${await situation(ctx)}`);
     };
     const until = Date.now() + seconds * 1000;
     while (Date.now() < until) {
-        if (state.hurt?.count !== hurts) return hit();
+        if (wasHit()) return hit();
         const near = knownOf(body, state, from);
         const [foe] = near;
         if (foe) nearest = Math.min(nearest, foe.away);
@@ -178,7 +227,7 @@ export async function keepAway(ctx, { target, distance: far = 6, seconds = 10 })
         }
         state = await stance.next();
     }
-    if (state.hurt?.count !== hurts) return hit();
+    if (wasHit()) return hit();
     await body.hold([]);
     if (!Number.isFinite(nearest)) return ctx.fail(`You have not seen anything to keep away from. ${await situation(ctx)}`);
     ctx.log(`You kept away${quiet > 40 ? ' until it was out of view' : ''}. The nearest came to ${Math.round(nearest)} blocks. ${await situation(ctx)}`);

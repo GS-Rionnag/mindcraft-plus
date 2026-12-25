@@ -142,8 +142,13 @@ public final class Motor {
 
     /** Lets go of everything and forgets what was asked. */
     public void stop() {
+        stop(OwnSlot.NONE);
+    }
+
+    /** @param own what the owner did to the hotbar with what stopped it */
+    public void stop(OwnSlot own) {
         LocalPlayer player = Minecraft.getInstance().player;
-        if (bow.stop(player != null && Hands.drawsBow(player))) putBowAway(player);
+        if (bow.stop(player != null && Hands.drawsBow(player), own, slot(player))) putBowAway(player);
         screenOpens = false;
         spared.forget();
         leftovers.add(EnumSet.allOf(Key.class)); // whatever it held of these at some time. The owner's own are taken out
@@ -177,7 +182,7 @@ public final class Motor {
         });
         boolean listening = minecraft.screen == null && minecraft.getOverlay() == null;
         LocalPlayer player = minecraft.player;
-        if (bow.idle(player != null && Hands.drawsBow(player), !listening)) putBowAway(player);
+        if (bow.idle(player != null && Hands.drawsBow(player), !listening, slot(player))) putBowAway(player);
         for (Key key : leftovers.tick(down, listening)) match(keys.get(key), false, toggles(minecraft.options, key));
     }
 
@@ -201,6 +206,11 @@ public final class Motor {
         if (buttons_up || on != null && !on.equals(Hands.targetBlock(Minecraft.getInstance()))) {
             now = EnumSet.copyOf(CARRIED);
             now.retainAll(wanted);
+        }
+        // a click shoots a loaded crossbow, and only the one below looks who is there. On a block the button does something else
+        if (on == null && now.contains(Key.USE) && Hands.holdsLoadedCrossbow(player)) {
+            now = EnumSet.copyOf(now);
+            now.remove(Key.USE);
         }
         boolean strike = false;
         boolean shoot = false;
@@ -327,6 +337,18 @@ public final class Motor {
         return hits;
     }
 
+    private static int slot(LocalPlayer player) {
+        return player == null ? 0 : player.getInventory().getSelectedSlot();
+    }
+
+    /** Whether a physical event is the key of a slot that is not in hand. */
+    public static boolean takesSlot(Predicate<KeyMapping> isEventKey) {
+        KeyMapping[] slots = Minecraft.getInstance().options.keyHotbarSlots;
+        LocalPlayer player = Minecraft.getInstance().player;
+        for (int i = 0; i < slots.length; i++) if (player != null && i != slot(player) && isEventKey.test(slots[i])) return true;
+        return false;
+    }
+
     /** With another thing in hand the arrow goes back. */
     private static void putBowAway(LocalPlayer player) {
         int slot = player.getInventory().getSelectedSlot();
@@ -335,8 +357,9 @@ public final class Motor {
 
     /** Node asks for a slot of the hotbar. @return whether there is a key for it */
     public boolean choose(int slot) {
-        selected = true;
-        return select(slot);
+        boolean done = select(slot);
+        selected |= done; // or the bow would be taken to be away
+        return done;
     }
 
     /** Selects a slot of the hotbar with its key. */

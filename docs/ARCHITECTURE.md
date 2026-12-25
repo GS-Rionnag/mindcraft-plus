@@ -217,6 +217,7 @@ OutsideAgents ─────┘                  src/body/skills/              
 - `skills/fight.js` is `attack`, `hitOnce`, `shoot` and `attackPlayer`. `Fight` decides in every state whom to face and where to step: in when
   the weapon is ready, out while it is not, away from a creeper that is lit. The mod does what a tick late would miss: it follows the
   creature with the view, clicks when that hits, and lets an arrow go. `skills/evade.js` has `flee`, `keepAway` and `raiseShield`.
+  Who hit from out of view is only guessed, from who stands there after a look. The guess is told as one and used to get away, never to hit.
   `blowAt` in `foes.js` gives the orders for one blow, and can be used beside a walk. The mod keeps an order to hit until it gets another, so
   whoever gives one ends with `Stance.rest`. Letting go of `use` with a drawn bow shoots, so take another slot first (`Fight.putBowAway`).
   `foes.js` tells `isThreat`, who may be hit back, from `attacks`, who is told of and got away from: also a player, a wolf or a golem.

@@ -56,8 +56,9 @@ export class Stance {
      * another, so without this it would go on hitting while whoever drives thinks of what is next.
      */
     async rest() {
-        if (typeof this.aimed === 'string') {
-            const [id] = JSON.parse(this.aimed);
+        // after a journey that was cut short before it looked anywhere, only the mod knows whom it is still to hit
+        const id = typeof this.aimed === 'string' ? JSON.parse(this.aimed)[0] : this.aimed ? undefined : this.body.state?.creature?.id;
+        if (id !== undefined) {
             this.aimed = null;
             await this.body.aimAtCreature(id).catch(() => {});
         }

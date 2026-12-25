@@ -48,24 +48,47 @@ class BowInHandTest {
     @Test
     void escapeUndoesTheChangeOfTheSlotSoItIsMadeAgain() {
         draw();
-        assertTrue(bow.stop(true));
-        for (int i = 0; i < 50; i++) assertFalse(bow.idle(true, true), "the game hears no key");
-        assertTrue(bow.idle(true, false));
-        assertFalse(bow.idle(true, false), "later it is the owner who draws it");
+        assertTrue(bow.stop(true, OwnSlot.NONE, 1));
+        for (int i = 0; i < 50; i++) assertFalse(bow.idle(true, true, 1), "the game hears no key");
+        assertTrue(bow.idle(true, false, 1));
+        assertFalse(bow.idle(true, false, 1), "later it is the owner who draws it");
     }
 
     @Test
     void afterAnyOtherKeyTheOwnersSlotIsLeftAlone() {
         draw();
-        assertTrue(bow.stop(true));
-        assertFalse(bow.idle(true, false));
-        assertFalse(bow.idle(true, true));
-        assertFalse(bow.idle(true, false));
+        assertTrue(bow.stop(true, OwnSlot.NONE, 1));
+        assertFalse(bow.idle(true, false, 1));
+        assertFalse(bow.idle(true, true, 1));
+        assertFalse(bow.idle(true, false, 1));
     }
 
     @Test
     void theOwnersBowIsTheirs() {
-        assertFalse(bow.stop(true));
-        assertFalse(bow.idle(true, false));
+        assertFalse(bow.stop(true, OwnSlot.NONE, 1));
+        assertFalse(bow.idle(true, false, 1));
+    }
+
+    @Test
+    void anOwnersSlotKeyIsNotOvertaken() {
+        draw();
+        assertFalse(bow.stop(true, OwnSlot.KEY, 1));
+        assertFalse(bow.idle(true, false, 1), "the game takes the slot only after this");
+        assertFalse(bow.idle(false, false, 0));
+    }
+
+    @Test
+    void aWheelThatChangedTheSlotIsNotOvertaken() {
+        draw();
+        assertFalse(bow.stop(true, OwnSlot.SCROLL, 1));
+        assertFalse(bow.idle(true, false, 2));
+    }
+
+    @Test
+    void aWheelThatDidNotStillPutsTheArrowBack() {
+        draw();
+        assertFalse(bow.stop(true, OwnSlot.SCROLL, 1));
+        assertTrue(bow.idle(true, false, 1));
+        assertFalse(bow.idle(true, false, 1));
     }
 }

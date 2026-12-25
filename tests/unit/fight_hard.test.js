@@ -266,3 +266,160 @@ test('one that lies dying is no enemy that comes too near', async () => {
     const { log } = await among([at('zombie', 0.5, 5, { dying: 1, health: 0 }), at('zombie', 0.5, 20, { speed: 0 })], task('shoot', zombie), { items: BOW });
     assert.match(log, /^You killed 1 zombie/);
 });
+
+// ---- what the second review found ----
+
+test('an enemy behind a trunk is not struck off because others come up', async () => {
+    const world = new SimWorld();
+    world.fill(0, 64, 3, 0, 67, 3, 'oak_log');
+    for (const seed of [1, 2, 3, 4]) {
+        const { body, log } = await among([at('creeper', 0.5, 7), at('zombie', 4, 9), at('zombie', 5.2, 11)], attack('zombie', 2), { world, known: true, seed });
+        assert.ok(body.health >= 15, `health ${body.health}: ${log}`);
+        assert.doesNotMatch(log, /cannot get to/);
+    }
+});
+
+/** The first blow, from behind, and then a task. */
+const struck = (name, params = {}) => async (ctx) => {
+    while (!ctx.body.hurt.count) await ctx.nextState();
+    await TASKS[name].run(ctx, params);
+};
+const apart = ({ mobs: [mob], player: { pos } }) => Math.hypot(mob.x - pos.x, mob.z - pos.z);
+
+test('after a blow from behind it looks who is there, gets away from that one and says that it did not see who hit', async () => {
+    const kinds = [['player Steve', 'player', { damage: 2, speed: 0.13 }], ['player Steve', 'player', { damage: 2, speed: 0.2 }], ['iron_golem', 'iron_golem', { damage: 2 }], ['wolf', 'wolf', { damage: 2, speed: 0.13 }]];
+    let guesses = 0;
+    for (const [name, type, more] of kinds) for (const x of [-1.5, 0.5, 2.5]) {
+        for (const task_name of ['flee', 'keepAway']) {
+            const { body, log } = await among([at(type, x, -2.5, more)], struck(task_name), { known: true, health: 60 });
+            const what = `${task_name} from ${name} at ${x}, ${apart(body).toFixed(1)} blocks: ${log}`;
+            if (apart(body) > 12) continue; // it did get away
+            // seen at the next blow it is no guess any more
+            if (!/entity 100\)[^;.]*hit you/.test(log)) {
+                assert.match(log, /You did not see who hit you.*stood where the blow came from/, what);
+                guesses++;
+            }
+            assert.ok(log.includes(`${name} (entity 100)`), what);
+        }
+    }
+    assert.ok(guesses > 0);
+});
+
+test('it does not run towards the one that hit from behind', async () => {
+    for (const x of [-1.5, 0.5, 2.5]) {
+        let nearest = Infinity;
+        await among([at('player', x, -2.5, { damage: 2, speed: 0 })], async (ctx) => {
+            ctx.body._hurt(2, ctx.body.mobs[0]);
+            await ctx.nextState();
+            const before = apart(ctx.body);
+            ctx.body.on_tick = (own) => { nearest = Math.min(nearest, apart(own) - before); };
+            await TASKS.flee.run(ctx, {});
+        }, { known: true });
+        assert.ok(nearest > -0.6, `${x}: came ${-nearest} nearer`);
+    }
+});
+
+test('nobody is hit because of a guess who hit from behind', async () => {
+    for (const seed of [1, 2, 3]) {
+        const { body } = await among([at('zombie', 0.5, 8), at('player', 0.5, -2, { damage: 2, speed: 0.13 }), at('iron_golem', 2, -2, { damage: 2 })], attack('zombie'), { known: true, health: 100, seed });
+        assert.ok(!types(body).some(type => type !== 'zombie'), types(body).join());
+    }
+    // a friend beside the zombie that bit is not the one who did it
+    const { log } = await among([at('zombie', 0.5, -2), at('player', 1.6, -1.5)], struck('keepAway'), { known: true });
+    assert.doesNotMatch(log, /player Steve/);
+});
+
+test('one that hit and still comes is an enemy for longer than ten seconds', async () => {
+    for (const [name, type, more] of [['player Steve', 'player', { damage: 2, speed: 0.13 }], ['iron_golem', 'iron_golem', { damage: 2 }], ['wolf', 'wolf', { damage: 2, speed: 0.13 }]]) for (const seconds of [10, 20]) {
+        const { body, log } = await among([at(type, 0.5, 3, more)], struck('keepAway', { seconds }), { known: true });
+        assert.ok(log.includes(`${name} (entity 100)`), log);
+        if (/You kept away/.test(log)) assert.ok(body.ticks > seconds * 20 && !/out of view/.test(log), log);
+    }
+});
+
+test('with a bow in deep water it stays up, breathes and hits', async () => {
+    const lake = LAKE();
+    lake.fill(-40, 60, -4, 40, 60, 4, 'water');
+    for (const world of [LAKE(), lake]) for (const items of [BOW, [...SWORD, { slot: 1, name: 'crossbow', count: 1 }, { slot: 9, name: 'arrow', count: 20 }]]) {
+        for (const mob of [at('skeleton', 0.5, 16), at('zombie', 0.5, 16, { speed: 0 })]) {
+            const { body, log } = await among([mob], task('shoot', { target: { entity_type: mob.type } }), { world, items, start: { y: 62 }, known: true });
+            assert.equal(body.drowned, 0);
+            assert.match(log, new RegExp(`You killed 1 ${mob.type}`));
+        }
+    }
+});
+
+test('hit while it keeps away it backs off first where there is room', async () => {
+    let hit = 0;
+    for (let seed = 1; seed <= 8; seed++) {
+        const { body, log } = await among([at('zombie', 0.5, 2), at('zombie', -2 - seed / 4, -2), at('zombie', 3, -2)], task('keepAway', { seconds: 10 }), { known: true, seed });
+        if (!/could not keep away: you were hit/.test(log)) continue;
+        hit++;
+        assert.match(log, /backed off|back off|You ran/);
+        if (/You backed off/.test(log)) assert.ok(body.mobs.every(mob => Math.hypot(mob.x - body.player.pos.x, mob.z - body.player.pos.z) > 4), log);
+    }
+    assert.ok(hit > 0);
+});
+
+test('poison, hunger and fire are no blows to one that keeps away or flees', async () => {
+    for (const kind of ['magic', 'starve', 'onFire']) {
+        const on_tick = (own) => { if (own.ticks % 25 === 0) own.harm(0.1, kind); };
+        const kept = await among([at('zombie', 0.5, 9, { speed: 0.02 })], task('keepAway', { seconds: 10 }), { known: true, on_tick });
+        assert.match(kept.log, /You kept away/, kind);
+        assert.ok(kept.body.ticks > 190, `${kind}: ${kept.body.ticks}`);
+        const fled = await among([at('zombie', 0.5, 5, { speed: 0.02 })], task('flee', {}), { known: true, on_tick });
+        assert.match(fled.log, /got away/, kind);
+        assert.ok(fled.body.ticks < 400, `${kind}: ${fled.body.ticks}`);
+    }
+});
+
+test('it runs from a creeper in a narrow place without turning to and fro', async () => {
+    let swings = 0, ticks = 0;
+    for (let seed = 1; seed <= 8; seed++) {
+        const { body } = await among([at('creeper', 2.5 + (seed % 3 - 1) * 0.6, 7)], attack('creeper'), { world: ROOM(5, 9), start: { x: 2.5 + (seed % 4 - 1.5) * 0.3, z: 2 }, seed, known: true });
+        const yaws = body.trace.map(({ yaw }) => yaw);
+        const turns = []; // {at, by} of each swing one way
+        let from = yaws[0], way = 0;
+        for (let i = 1; i < yaws.length; i++) {
+            const by = Math.sign(yaws[i] - yaws[i - 1]);
+            if (!by || by === way) continue;
+            if (Math.abs(yaws[i - 1] - from) >= 30) turns.push(i);
+            [from, way] = [yaws[i - 1], by];
+        }
+        for (let i = 1; i < turns.length; i++) if (turns[i] - turns[i - 1] < 14) swings++;
+        ticks += body.ticks;
+    }
+    assert.ok(swings / ticks * 1200 < 8, `${(swings / ticks * 1200).toFixed(1)} a minute`);
+});
+
+test('no order to hit outlives a fight that ended on the way', async () => {
+    for (let cut = 20; cut <= 120; cut += 2) {
+        const world = LAKE();
+        world.fill(-40, 60, -4, 40, 60, 4, 'water');
+        const { body, strikes } = await among([at('zombie', 1, 8)], attack('zombie'), { world, start: { y: 62 }, after: 60, health: 100, cut });
+        assert.equal(body.strikes, strikes, `cut at ${cut}`);
+    }
+});
+
+test('a baby is told of as one', () => {
+    const memory = [{ id: 5, type: 'zombie', enemy: true, baby: true, living: true, seen_at: Date.now(), x: 0, y: 64, z: 8 }];
+    const body = { on() {}, memory: { entities: memory, entity: () => memory[0] } };
+    assert.match(facts(body, { x: 0, y: 64, z: 0, health: 20, food: 20 }, { items: [], selected: 0 }), /zombie \(entity 5\) 8 blocks away, baby/);
+});
+
+test('it does not hop or stand before one whose view is blocked', async () => {
+    for (const items of [SWORD, []]) {
+        const { body, log } = await among([at('cow', 0.5, 5, { still: true }), at('villager', 0.5, 4, { still: true })], attack('cow'), { items, known: true });
+        assert.ok(body.ticks < 600, `${body.ticks} ticks: ${log}`);
+        assert.ok(!types(body).includes('villager'));
+        const hops = body.trace.filter(({ keys }, i, all) => /jump/.test(keys) && !/jump/.test(all[i - 1]?.keys ?? '')).length;
+        assert.ok(hops < 10, `${hops} hops`);
+    }
+    for (let seed = 1; seed <= 6; seed++) {
+        const cows = [];
+        for (let i = 0; i < 8; i++) cows.push(at('cow', -1.3 + (i % 3) * 1.4 + (seed * i * 7 % 5) / 20, 3 + Math.floor(i / 3) * 1.4, { still: true }));
+        const { body, log } = await among(cows, attack('cow', 3), { known: true, seed });
+        assert.match(log, /You killed 3 cow/);
+        assert.ok(body.ticks < 600, `${body.ticks} ticks`);
+    }
+});
