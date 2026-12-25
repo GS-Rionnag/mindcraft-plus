@@ -450,6 +450,44 @@ test('a task that cuts another off finds what was on the cursor back in the inve
     }
 });
 
+test('a stop gives control back at once, also with something on the cursor or in the grid', async () => {
+    const chest = { chests: { [NEAR]: [] }, blocks: { [NEAR]: 'chest' }, items: [{ slot: 0, name: 'coal', count: 20 }] };
+    const crafting = { items: [{ slot: 0, name: 'oak_planks', count: 8 }] };
+    for (const [options, name, params, held] of [
+        [chest, 'putInChest', { items: { coal: 14 } }, body => body.cursor.count],
+        [crafting, 'craftRecipe', { recipe_name: 'crafting_table' }, body => body.open?.grid?.some(({ count }) => count)],
+    ]) {
+        await withBody({ pace: 4, back: 4, ...options }, async (body) => {
+            const runner = new TaskRunner(body, TASKS);
+            const task = runner.run(name, params);
+            while (!held(body)) await body.nextState();
+            runner.stop('stopped');
+            let states = 0;
+            for (; body.has_control && states < 100; states++) await body.nextState();
+            assert.ok(states <= 12, `${name}: ${states} states until the owner had control`);
+            assert.equal((await task).status, 'interrupted');
+            while (body.coming_back.length) await body.nextState();
+            assert.deepEqual(body.thrown, {});
+        });
+    }
+});
+
+test('a hopper that keeps feeding a furnace is not a server that refuses', async () => {
+    await withBody({ furnaces: { [NEAR]: [{ slot: 0, name: 'raw_iron', count: 5 }] }, blocks: { [NEAR]: 'furnace' } }, async (body, run) => {
+        const tick = body.tick.bind(body);
+        let ticks = 0;
+        body.tick = () => {
+            const [input] = body.boxes[NEAR];
+            if (++ticks % 8 === 0) body.boxes[NEAR][0] = { name: 'raw_iron', count: (input.count ?? 0) + 1 };
+            tick();
+        };
+        const result = await run('clearFurnace', {});
+        assert.equal(result.success, false);
+        assert.match(result.message, /You took \d+ raw_iron[^]*More came in meanwhile: \d+ raw_iron/);
+        assert.doesNotMatch(result.message, /server|full/);
+    });
+});
+
 test('a hopper or another player that empties the chest does not make the inventory full', async () => {
     const withChest = (fn) => withBody({ pace: 4, chests: { [NEAR]: [{ slot: 0, name: 'coal', count: 64 }] }, blocks: { [NEAR]: 'chest' } }, async (body, run) => {
         const task = run('takeFromChest', { items: { coal: 64 } });

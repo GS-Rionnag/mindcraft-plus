@@ -28,7 +28,7 @@ export class TaskRunner extends EventEmitter {
         this.body = body;
         this.tasks = tasks;
         this.driver = null; // who has the body
-        this.current = null; // {name, params, driver, interrupted, failed, log, done}
+        this.current = null; // {name, params, driver, interrupted, stopped, failed, log, done}
         this.unfinished = null; // the task the owner stopped, as {name, params, driver}
         this.stopped = false;
         this.stops = 0; // how often it was stopped. A task belongs to the count it was asked for in
@@ -119,6 +119,7 @@ export class TaskRunner extends EventEmitter {
             this.unfinished = null; // what an earlier stop cut off is no longer what there is to resume
         }
         this.stops++;
+        if (this.current) this.current.stopped = true; // no task comes after it, so it need not leave things ready for one
         if (BY_OWNER.includes(reason)) this.emit('owner_stop', reason);
         if (this.stopped) return;
         this.stopped = true;

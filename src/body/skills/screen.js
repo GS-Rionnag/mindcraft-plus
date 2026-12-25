@@ -291,8 +291,9 @@ export async function inScreen(ctx, open, fn) {
             else await closing.catch(() => {});
         }
         if (done) for (let i = 0; i < 40 && (await ctx.nextState()).screen; i++);
-        // the next task reads the inventory, and the server has yet to put back there what was on the cursor
-        else if (held) for (let i = 0; i < SERVER_STATES && body.has_control; i++) await body.nextState().catch(() => {});
+        // the next task reads the inventory, and the server has yet to put back there what was on the cursor. After a stop there
+        // is no next task, and the owner waits for the controls
+        else if (held) for (let i = 0; i < SERVER_STATES && body.has_control && !ctx.run.stopped; i++) await body.nextState().catch(() => {});
     }
 }
 

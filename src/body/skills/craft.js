@@ -335,12 +335,17 @@ export async function clearFurnace(ctx, { furnace }) {
             await work.settle();
         }
         const taken = Object.fromEntries([...names].filter(name => name).map(name => [name, work.count(PLAYER, name) - (before[name] ?? 0)]));
-        return { taken, refused: fits(), left: left().map(({ name, count }) => `${count} ${name}`) };
+        return { taken, left: left().map(stack => ({ ...stack, fits: work.room(PLAYER, stack) > 0 })) };
     });
     if (problem) return ctx.fail(problem);
     const where = `the ${place.name} at ${placeText(place.block)}`;
     const what = Object.entries(result.taken).filter(([, count]) => count > 0).map(([name, count]) => `${count} ${name}`).join(', ');
     ctx.log(what ? `You took ${what} out of ${where}.` : `There was nothing ${result.left.length ? 'taken out of' : 'in'} ${where}.`);
-    if (result.refused) ctx.fail(`${REFUSED} ${result.left.join(', ')} stayed in the furnace.`);
-    else if (result.left.length) ctx.fail(`Your inventory is full: ${result.left.join(', ')} stayed in the furnace.`);
+    const rest = (some) => result.left.filter(some).map(({ name, count }) => `${count} ${name}`).join(', ');
+    const refused = rest(({ name, fits }) => fits && result.taken[name] <= 0);
+    const more = rest(({ name, fits }) => fits && !(result.taken[name] <= 0)); // from a hopper, or it got done after the last look
+    const full = rest(({ fits }) => !fits);
+    if (refused) ctx.fail(`${REFUSED} ${refused} stayed in the furnace.`);
+    if (more) ctx.fail(`More came in meanwhile: ${more} is in the furnace.`);
+    if (full) ctx.fail(`Your inventory is full: ${full} stayed in the furnace.`);
 }
