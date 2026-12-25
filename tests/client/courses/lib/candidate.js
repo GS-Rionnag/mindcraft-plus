@@ -112,6 +112,7 @@ export class Candidate {
             PROFILES: JSON.stringify([profile]),
             SETTINGS_JSON: JSON.stringify({ body: 'client', init_message: '', load_memory: false, listen_cooldown: 0, chat_ingame: false, narrate_behavior: false }) } });
         this.in_game = false;
+        this.running = 0; // commands that have not ended
         this.socket = io(`http://localhost:${this.mindserver_port}`, { reconnectionDelay: 300, reconnectionDelayMax: 1000 });
         this.socket.on('agents-status', agents => { this.in_game = agents.some(agent => agent.name === NAME && agent.in_game); });
     }
@@ -136,6 +137,14 @@ export class Candidate {
                 await this.stop();
             }
         }
+    }
+
+    /**
+     * Waits until it does nothing any more, after it was told to stop. A walk that went on would go on in the next course.
+     * One that does not end is ended with its process.
+     */
+    async rest() {
+        await until('its last command to end', () => !this.running || !this.inGame(), 15).catch(() => this.stop());
     }
 
     async stop() {
@@ -164,8 +173,12 @@ export class Candidate {
         else this.stopped();
         return new Promise(resolve => {
             if (!this.inGame()) return resolve({ error: 'agent is not in game' });
+            if (name !== 'stop') this.running++;
             this.socket.emit('run-command', NAME, { name, params, from: 'runner' }, res => {
-                if (name !== 'stop') this._ended(String(res?.error ?? res?.result ?? ''));
+                if (name !== 'stop') {
+                    this.running--;
+                    this._ended(String(res?.error ?? res?.result ?? ''));
+                }
                 resolve(res ?? {});
             });
         });

@@ -3,8 +3,7 @@ import { test } from 'node:test';
 import { voxelize } from '../challenges/lib/cell.js';
 import { courses } from '../client/courses/basic/index.js';
 import { ACTING, BREAK, headMotion, jitter } from '../client/courses/lib/motion.js';
-import { errorOf } from '../client/courses/lib/play.js';
-import { summarize } from '../client/courses/lib/report.js';
+import { errorOf, summarize } from '../client/courses/lib/report.js';
 import { compareScores } from '../client/courses/lib/stats.js';
 
 test('a clear difference is told from luck', () => {

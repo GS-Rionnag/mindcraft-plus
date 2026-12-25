@@ -44,7 +44,9 @@ before it if you like. The others are compared with the first, at most four of t
 - The verdict comes from a permutation test on the score, within each course. `better` and `worse` mean that luck alone
   gives such a difference in fewer than 1 of 20 comparisons, or fewer still with several candidates. `too few runs` means that no
   result could have shown anything: one course needs at least 4 runs of each candidate.
-- The score hardly notices speed. The last column compares the time of the successes.
+- The score hardly notices speed, so the time of the successes is compared beside it.
+- **A candidate that jerks its head about is not better.** The owner wants the head to move only for a reason a person would
+  have. Whoever nods more, or turns or jitters clearly more on the courses both pass, does not get `better`, whatever it scores.
 
 ## Read the results
 
@@ -55,7 +57,15 @@ each candidate's log. `minutes` and `seconds` are the PC's time, the rest is the
 The score is that of `scoreRun` in `tests/challenges/lib/job.js`: 50 for reaching the goal, up to 25 for not being hurt, 15 for
 not standing still and 10 for speed. A failure gets at most 15, for how near it got.
 
-**An error is not a failure.** A crash, a lost connection, a bot that does not start, someone touching the window, or a PC too
+How the head moved, measured by the test client itself from the first command until the bot has stopped:
+
+| | |
+| --- | --- |
+| `turned` | Degrees the view moved in all |
+| `nods` | How often the pitch went down and up again, or up and down, by 15° or more, with nothing dug, placed, used or hit where it turned round. There and back is one |
+| `jitter` | How often in a second the yaw or pitch turned back, with less than 2° both before and after. Taken from every frame: the 20 states a second hide about a third of it |
+
+**An error is not a failure.** A crash, a lost connection, a bot that does not start, someone at the keys of the window, or a PC too
 slow for the game says nothing about how well the bot plays. Such a run is tried once more, is in no mean, and is listed by
 itself. A bot that crashes more than the one it is compared with is never called better.
 

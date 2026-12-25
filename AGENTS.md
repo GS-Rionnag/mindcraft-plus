@@ -32,6 +32,7 @@ Running bots needs a Minecraft server and, for real models, API keys in `keys.js
 | `gradlew build` in `client-mod/` | nothing: it downloads Minecraft and Java 25 the first time |
 | `npm run test:client` | a desktop. Opens a game window in the background for about four minutes; clicking it can fail the test |
 | `npm run test:client -- walk owner` | the same for only these topics, each a file in `tests/client/topics/`. `-- --list` names them |
+| `node tests/client/courses/run.js` | a desktop, like the client test. Scores the bot on practice courses: `tests/client/courses/README.md` |
 | `npm run challenge` | a Paper server with RCON |
 
 There is no CI, so run lint and unit tests yourself and put the results in the PR.

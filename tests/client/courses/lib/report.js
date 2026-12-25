@@ -3,11 +3,29 @@
 import { compareScores, deviation, mean } from './stats.js';
 
 const fmt = (value, digits = 1) => value === null || value === undefined ? '-' : Number(value).toFixed(digits);
+export const NORMAL_RATE = 20; // ticks in a second
+const LEAST_FPS = 20;
 const CRASH = /^the bot /;
 const MORE_NODS = 0.5; // a run
 const MORE_JITTER = 0.5; // a second
 const MORE_TURNING = 0.1; // of what the first turns
 const signed = (value) => (value > 0 ? '+' : '') + fmt(value);
+
+/**
+ * Why a run says nothing about the candidate's playing, or null when it does.
+ * @param {Object} row - the result of runJob.
+ * @param {Object} seen - what else happened: connections (lost and made again), touched (by someone at the computer),
+ *   fps, mspt (how long the world took for a tick) and rate (ticks a second it should do).
+ */
+export function errorOf(row, { connections = 0, touched = null, fps = 60, mspt = 0, rate = NORMAL_RATE }) {
+    if (/agent process restarted|agent not in game/.test(row.note)) return 'the bot crashed';
+    if (connections > 0) return 'the bot lost its connection';
+    if (/build problems/.test(row.note)) return row.note.slice(0, 200);
+    if (touched) return `someone used the game's window (${touched})`;
+    if (mspt > 0.9 * 1000 / rate) return `the PC was too slow: ${mspt.toFixed(0)} ms for a tick`;
+    if (fps < LEAST_FPS) return `the PC was too slow: ${fps.toFixed(0)} frames a second`;
+    return null;
+}
 
 /** The mean of what the rows have under a key. */
 function average(rows, key, digits = 1) {
@@ -70,7 +88,7 @@ export function summarize({ when, suite, courses, candidates, options, minutes, 
     const text = [`# ${suite}, ${when}`, ''];
     for (const { name, from, commit, changed, src, mod } of candidates)
         text.push(`- **${name}**: ${from}, commit ${commit ?? 'unknown'}${changed?.length ? ` with ${changed.length} changed files` : ''} (src ${src}, mod ${mod})`);
-    text.push('', `${rows.length} runs in ${fmt(minutes)} minutes, ${fmt(rows.length / minutes * 60, 0)} an hour. Tick rate ${options.tick_rate}${options.tick_rate === 20 ? '' : ', so not to be compared with runs at 20'}, ` +
+    text.push('', `${rows.length} runs in ${fmt(minutes)} minutes, ${fmt(rows.length / minutes * 60, 0)} an hour. Tick rate ${options.tick_rate}${options.tick_rate === NORMAL_RATE ? '' : ', so not to be compared with runs at 20'}, ` +
         `${options.patience ? `giving up after ${options.patience} tries that ended alike` : 'never giving up'}.`, '');
 
     text.push(table(['candidate', 'runs', 'errors', 'success', 'score', 'deaths', 'damage/run', 'still s/run', 'time s of successes', 'turned °/run', 'nods/run', 'jitter/s'], names.map(name => {

@@ -3,14 +3,13 @@
 
 import { Cell } from '../../../challenges/lib/cell.js';
 import { runJob, scoreRun } from '../../../challenges/lib/job.js';
+import { NORMAL_RATE, errorOf } from './report.js';
 import { mean } from './stats.js';
 import { sleep } from '../../lib/checks.js';
 import { driver, status } from '../../lib/game.js';
 import { relay } from '../../lib/relay.js';
 
 export const PLAYER = 'TestOwner';
-const NORMAL_RATE = 20; // ticks in a second
-const LEAST_FPS = 20;
 
 /** The console of the test client's world, with the one function of tests/challenges/lib/rcon.js that courses need. */
 export const world_console = {
@@ -23,22 +22,6 @@ export const world_console = {
 // second time, or believe in blocks of the one before
 let places = 0;
 const nextPlace = () => [4000 + 256 * places++, 230, 4000];
-
-/**
- * Why a run says nothing about the candidate's playing, or null when it does.
- * @param {Object} row - the result of runJob.
- * @param {Object} seen - what else happened: connections (lost and made again), touched (by someone at the computer),
- *   fps, mspt (how long the world took for a tick) and rate (ticks a second it should do).
- */
-export function errorOf(row, { connections = 0, touched = null, fps = 60, mspt = 0, rate = NORMAL_RATE }) {
-    if (/agent process restarted|agent not in game/.test(row.note)) return 'the bot crashed';
-    if (connections > 0) return 'the bot lost its connection';
-    if (/build problems/.test(row.note)) return row.note.slice(0, 200);
-    if (touched) return `someone used the game's window (${touched})`;
-    if (mspt > 0.9 * 1000 / rate) return `the PC was too slow: ${mspt.toFixed(0)} ms for a tick`;
-    if (fps < LEAST_FPS) return `the PC was too slow: ${fps.toFixed(0)} frames a second`;
-    return null;
-}
 
 /** The course as runJob is to see it: shorter in seconds when the world runs faster, and over when the bot gives up. */
 function courseFor(course, candidate, speed) {
@@ -82,6 +65,7 @@ export async function play({ course, candidate, repeat, template, tick_rate = NO
         await cell.prepare();
         const job = await runJob({ course: courseFor(course, candidate, speed), repeat, solution: candidate, agent: PLAYER, cell, template });
         const motion = await candidate.motion;
+        await candidate.rest();
         const mspt = await tickTime();
         // the focus coming and going does not disturb the bot. It does so by itself when another game closes
         const stopped = relay.from_mod.find(({ message }) => message.event === 'control' && !message.bot && ['input', 'key', 'command'].includes(message.reason));
@@ -100,6 +84,7 @@ export async function play({ course, candidate, repeat, template, tick_rate = NO
             reports,
         };
     } catch (error) {
+        await candidate.stop(); // whatever it is doing, it is not to do it in the next course
         return failed(`the runner failed: ${error.message}`);
     } finally {
         playing = false;
