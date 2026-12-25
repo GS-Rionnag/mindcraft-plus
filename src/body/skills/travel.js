@@ -98,8 +98,8 @@ class Traveller {
     hold(keys, on) {
         // it cannot tell which block holds it. Sneaking it does not go over the edge of that
         if (this.guess && keys.some(key => WALK_KEYS.has(key))) keys = [...keys.filter(key => WALK_KEYS.has(key)), 'sneak'];
-        // let go of on an edge while it still slides, it would go over
-        if (!keys.length && this.held.includes('sneak') && this.state?.on_ground && this.speed > 0.01) keys = ['sneak'];
+        // let go of on an edge it would slide over, also when it seems to stand still: the edge holds it, not its speed
+        if (!keys.length && this.held.includes('sneak') && this.state?.on_ground && (this.speed > 0.01 || this.guess || this._overDrop())) keys = ['sneak'];
         const text = keys.join() + (on ?? '');
         if (text === this.held) return;
         this.held = text;

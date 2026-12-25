@@ -8,6 +8,7 @@ import { nod } from '../client/lib/nod.js';
 import { goTo } from '../../src/body/skills/walk.js';
 import { SimBody, SimWorld } from './helpers/sim_body.js';
 import { cave, hall, roofed } from './helpers/flooded.js';
+import { pits } from './helpers/pits.js';
 
 /** Goes somewhere in a simulated world, and gives {reason, end, trace, body}. */
 async function go(world, [x, y, z], { radius = 0.6, start, states = 1200, on_tick, before } = {}) {
@@ -730,3 +731,46 @@ test('down a ladder from any place on the roof', async () => {
         }
     }
 });
+
+/** How far it fell at most, from what it last stood on. */
+function deepestFall(trace) {
+    let from = trace[0].y, most = 0;
+    for (const { y, on_ground, climbing, in_water } of trace) {
+        if (on_ground || climbing || in_water) from = y;
+        most = Math.max(most, from - y);
+    }
+    return most;
+}
+
+test('does not fall into pits while it searches on hills', async () => {
+    const { advance } = Planning.prototype;
+    // as quick as it is in the game, but the same on every computer: a plan that takes long comes when it is elsewhere
+    Planning.prototype.advance = function ({ ms }) {
+        return advance.call(this, { max_nodes: ms * 80 });
+    };
+    try {
+        for (const seed of [57, 48, 30]) {
+            const { world, start, goal } = pits(seed);
+            let trace;
+            const before = (body) => { ({ trace } = body); };
+            await go(world, goal, { start, radius: 1, states: 1100, before }).catch(() => {}); // it is still going then
+            const fell = deepestFall(trace);
+            assert.ok(fell < 3.4, `fell ${fell.toFixed(1)} on seed ${seed}`);
+        }
+    } finally {
+        Planning.prototype.advance = advance;
+    }
+});
+
+for (const [name, bottom, below] of [['a pit', 52, 'air'], ['lava', 62, 'lava']]) {
+    test(`begun with its middle over the edge of ${name}`, async () => {
+        const world = new SimWorld();
+        world.fill(1, bottom, -3, 12, 63, 3, below);
+        // x, z and yaw of the start, and where to. The block that holds it is out of view
+        for (const [x, z, yaw, gx, gz] of [[1.13, -2.03, -51, 14, 0], [1.24, 0.12, 9, 14, 0], [1, -0.8, 68, 14, 0], [1.2, 2.24, 6, 4, 12], [1.24, -2.32, -113, 5, 12], [1, 2.46, -122, 8, 11]]) {
+            const { trace, reason } = await go(world, [gx, 64, gz], { start: { x, z, yaw }, radius: 1 });
+            assert.equal(reason, null);
+            assert.ok(trace.every(({ y }) => y > 63.9), `went over the edge from ${x} ${z}`);
+        }
+    });
+}
