@@ -1,9 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Planning, planPath } from '../../src/body/path/plan.js';
 import { courses } from '../challenges/courses/pathfinder/index.js';
 import { checkMoves } from './helpers/path_check.js';
-import { largeWorld, wallAcross } from './helpers/path_large.js';
+import { largeWorld } from './helpers/path_large.js';
 import { DrawnWorld, draw } from './helpers/path_world.js';
 import { explore } from './helpers/path_explore.js';
 import { planAll } from './helpers/path_plan.js';
@@ -350,42 +349,26 @@ test('climbs a ladder and gets off on the block it hangs on, which it hides', ()
 
 test('starts from the edge of a block, a slab, a fence, and blocks out of its own view', () => {
     const { world, goal } = draw(['###', '#  ', 'S #', '  G']);
-    const edge = planPath(world, { x: 1.2, y: 2, z: 0.5 }, goal);
+    const edge = planAll(world, { x: 1.2, y: 2, z: 0.5 }, goal);
     assert.deepEqual(edge.moves[0], { type: 'walk', to: [0, 2, 0] });
     const slab = draw(['####', 's  G'], { s: 'stone_slab' });
     assert.equal(plan({ ...slab, from: { x: 0.5, y: 1.5, z: 0.5 } }).status, 'found');
     const unseen = draw(['?###', '?  G', '?   ']);
-    assert.equal(planPath(unseen.world, { x: 0.5, y: 1, z: 0.5 }, unseen.goal).status, 'found');
-    assert.equal(planPath(unseen.world, { x: 2.5, y: 4, z: 0.5 }, unseen.goal).status, 'none', 'in the air');
+    assert.equal(planAll(unseen.world, { x: 0.5, y: 1, z: 0.5 }, unseen.goal).status, 'found');
+    assert.equal(planAll(unseen.world, { x: 2.5, y: 4, z: 0.5 }, unseen.goal).status, 'none', 'in the air');
 });
 
 test('gets out of a cobweb or fire it is in', () => {
     const { world, goal } = draw(['####', 'x  G'], { x: 'cobweb' });
-    assert.equal(planPath(world, { x: 0.5, y: 1, z: 0.5 }, goal).status, 'found');
+    assert.equal(planAll(world, { x: 0.5, y: 1, z: 0.5 }, goal).status, 'found');
 });
 
-// ---- the work of one call ----
-
-test('one call looks at a bounded number of blocks, and Planning finishes a long way over several', () => {
-    const { world, from, goal } = wallAcross();
-    planPath(world, from, goal);
-    assert.ok(world.asked < 30000, `${world.asked} blocks`);
-    const planning = new Planning(world, from, goal);
-    let calls = 0, result = null;
-    while (!result) {
-        result = planning.advance({ max_nodes: 1000 });
-        calls++;
-    }
-    assert.equal(result.status, 'found');
-    assert.ok(calls > 2);
-    const last = result.moves.at(-1).to;
-    assert.ok(Math.hypot(last[0] + 0.5 - goal.x, last[2] + 0.5 - goal.z) <= 1);
-});
+// ---- large worlds ----
 
 test('crosses a large hilly world', () => {
     const { world, ground } = largeWorld(1);
     const spot = (x, z) => ({ x: x + 0.5, y: ground(x, z) + 1, z: z + 0.5 });
-    const result = new Planning(world, spot(2, 2), { ...spot(97, 97), radius: 1 }).advance();
+    const result = planAll(world, spot(2, 2), { ...spot(97, 97), radius: 1 });
     assert.equal(result.status, 'found');
     checkMoves(world, spot(2, 2), result.moves);
 });

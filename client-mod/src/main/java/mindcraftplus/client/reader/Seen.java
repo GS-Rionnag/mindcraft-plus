@@ -2,6 +2,10 @@ package mindcraftplus.client.reader;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Arrays;
 import java.util.IdentityHashMap;
 import java.util.Map;
@@ -9,6 +13,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -41,9 +46,8 @@ public final class Seen {
     private final Map<BlockState, Integer> ids = new IdentityHashMap<>();
     private ClientLevel level;
     private String world;
-    private String base;
     private String dimension;
-    private int visits;
+    private long visit;
     private int tick;
     private int nextNear;
     private int nextFar;
@@ -65,23 +69,40 @@ public final class Seen {
         clearMessage();
     }
 
+    /** The player came into a server, also from another one behind the same address. The level that follows is a new world. */
+    public void joined() {
+        visit = Math.max(visit + 1, System.currentTimeMillis()); // the time, as Node may outlive this game
+        level = null;
+    }
+
     /**
-     * Which world this is. A server can move the player to another of its worlds without a word, and the only sign is that
-     * the game makes the level anew. That then counts as a new world, also when it was the same one after all.
+     * Which world this is. An address does not tell: another world may be there the next time, or be behind it, so each
+     * visit to a server counts as a world of its own. A server can also move the player to another of its worlds without a
+     * word, and the only sign is that the game makes the level anew. That counts too, also when it was the same one after all.
      */
     public String world(Minecraft minecraft) {
         if (minecraft.level == level) return world;
-        String now = minecraft.getSingleplayerServer() != null
-            ? "single:" + minecraft.getSingleplayerServer().getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).normalize().getFileName()
-            : "server:" + (minecraft.getCurrentServer() == null ? "" : minecraft.getCurrentServer().ip);
         String place = Sight.name(minecraft.level.dimension().identifier());
-        if (now.startsWith("server:") && now.equals(base) && place.equals(dimension)) visits++;
+        if (minecraft.getSingleplayerServer() != null) {
+            world = single(minecraft.getSingleplayerServer().getWorldPath(LevelResource.ROOT).normalize());
+        } else {
+            if (level != null && place.equals(dimension)) visit++;
+            world = "server:" + (minecraft.getCurrentServer() == null ? "" : minecraft.getCurrentServer().ip) + "#" + visit;
+        }
         level = minecraft.level;
-        base = now;
         dimension = place;
-        world = visits > 0 && now.startsWith("server:") ? now + "#" + visits : now;
         forget();
         return world;
+    }
+
+    /** By its folder, and by when that was made: a world can be deleted and another made under its name. */
+    private static String single(Path folder) {
+        String name = "single:" + folder.getFileName();
+        try {
+            return name + "#" + Files.readAttributes(folder, BasicFileAttributes.class).creationTime().toMillis();
+        } catch (IOException e) {
+            return name;
+        }
     }
 
     private static int[] offsets() {

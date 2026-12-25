@@ -116,7 +116,9 @@ export async function run() {
             const ok = there && answer.text.includes('DONE') && wet && straight && nods <= (course.nods ?? 90) && !leaked && how.longest <= course.halt && how.fastest < 450 && how.shakes < 4;
             if (ok) worked++;
             await driver('screenshot', { name: `travel-${name}.png` });
-            writeFileSync(path.join(game, `travel-${name}-${i + 1}.json`), JSON.stringify({ answer, states: states.map(({ message }) => message) }));
+            // whether it did not see something, or saw it and did not use it
+            const seen = ok ? undefined : relay.from_mod.slice(from).filter(({ message }) => message.event === 'seen').map(({ message }) => message);
+            writeFileSync(path.join(game, `travel-${name}-${i + 1}.json`), JSON.stringify({ answer, states: states.map(({ message }) => message), seen }));
             check(`${name} ${i + 1}`, ok, `${there ? 'got there' : `at ${now.x.toFixed(1)} ${now.y.toFixed(1)} ${now.z.toFixed(1)}`} in ${how.seconds.toFixed(1)} s, halted ${how.halted.toFixed(1)} s, at once ${how.longest.toFixed(1)}, ` +
                 `turned at most ${how.fastest.toFixed(0)}/s, ${how.shakes} shakes, nodded ${nods.toFixed(0)}${wet ? '' : ', fell in'}${straight ? '' : `, went ${aside.toFixed(0)} blocks round`}${leaked ? ', LEAKED' : ''}, ${now.fps} fps${there ? '' : `: ${first(answer.text)} ${answer.text.split('\n').slice(1).join(' ').slice(0, 300)}`}`);
         }

@@ -6,6 +6,7 @@ const HEIGHT = 1.8;
 const STEP_UP = 0.6; // higher than this needs a jump
 const JUMP_UP = 1.1; // and higher than this cannot be jumped with ease
 const MAX_DROP = 1.01;
+const STAND = 0.5; // blocks from one jump up to the next, at least
 const HURTS = new Set(['lava', 'fire', 'soul_fire', 'campfire', 'soul_campfire', 'magma_block', 'cactus', 'sweet_berry_bush', 'wither_rose',
     'pointed_dripstone', 'powder_snow', 'cobweb', 'nether_portal', 'end_portal']);
 
@@ -74,6 +75,8 @@ export function lineOver(world, from, to, spare = 0) {
     const direction = whole > 0 ? { x: (to.x - from.x) / whole, z: (to.z - from.z) / whole } : { x: 0, z: 0 };
     const half = HALF_WIDTH + spare;
     const standing = columns(from.x, from.z, half).map(([x, z]) => key(x, 0, z));
+    // a block it knows can hold it up at the side. Then what is under its middle may be a hole
+    const held = columns(from.x, from.z).some(([x, z]) => Math.abs(column(world, x, z, from.y).support - from.y) < 0.1);
     const rises = [];
     let floor = from.y;
     let before = [];
@@ -84,12 +87,12 @@ export function lineOver(world, from, to, spare = 0) {
         for (const [x, z] of [middle, ...sides]) {
             const found = column(world, x, z, floor);
             const own = standing.includes(key(x, 0, z));
-            // the player fits where it stands, and stands on something, seen or not
-            if (found.unseen && own) {
+            const is_side = x !== middle[0] || z !== middle[1];
+            // the player fits where it stands, and stands on something, seen or not. Beside its middle that may be a hole
+            if (found.unseen && !is_side && !held && standing[0] === key(x, 0, z)) {
                 supports.push(floor);
                 continue;
             }
-            const is_side = x !== middle[0] || z !== middle[1];
             // beside a drop is fine, over it is not
             if (found.drop && is_side) continue;
             // what only the spare room touches where it stands is no obstacle, but a step is one once the body gets to it
@@ -107,6 +110,8 @@ export function lineOver(world, from, to, spare = 0) {
                         return { problem: `${block ? block.name : 'space you have not seen'} over your head at ${at([x, y, z])}`, unseen: !block, at: [x, y, z], length: d - STEP, floor, rises };
                 }
             }
+            // it has to stand on the one before to jump again, or the two are a wall
+            if (d - rises.at(-1) < STAND) return { problem: `two steps up at once at ${at([middle[0], Math.floor(next - 0.01), middle[1]])}`, at: [middle[0], Math.floor(next - 0.01), middle[1]], length: d - STEP, floor, rises };
             rises.push(d);
         }
         floor = next;

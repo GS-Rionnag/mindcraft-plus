@@ -23,6 +23,7 @@ public final class AimCurve {
     private double pitchRest;
     private boolean yawStill;
     private boolean pitchStill;
+    private boolean upright;
     private double yawStiffness = 11;
     private double pitchStiffness = 11;
     private double topSpeed = 320;
@@ -35,7 +36,7 @@ public final class AimCurve {
 
     public void stop() {
         yawSpeed = pitchSpeed = yawRest = pitchRest = 0;
-        yawStill = pitchStill = false;
+        yawStill = pitchStill = upright = false;
         lastTargetYaw = lastTargetPitch = Double.NaN;
     }
 
@@ -61,7 +62,17 @@ public final class AimCurve {
         double pitchLeft = targetPitch - pitch;
         double stop = Math.max(Math.min(size * 0.3, WIDEST_STOP), degreesPerPixel * 0.75);
         double start = Math.max(Math.max(size * 0.7, stop * 1.5), degreesPerPixel * 1.5);
-        yawStill = rests(yawStill, yawLeft, yawSpeed, stop, start);
+        // near straight up or down yaw hardly matters, though its number can be half a turn off and jump about as the player
+        // moves. When looking straight up is good enough, that is what one does
+        upright = 90 - Math.abs(targetPitch) <= (upright ? size * 0.9 : size * 0.8);
+        double flat = Math.cos(Math.toRadians(targetPitch)); // what a degree of yaw is worth
+        if (upright) {
+            stop = Math.max(Math.min(stop, size * 0.1), degreesPerPixel * 0.75);
+            yawLeft = 0;
+            pitchLeft = Math.copySign(90, targetPitch) - pitch;
+        }
+        double yawOff = 2 * Math.toDegrees(Math.asin(Math.sin(Math.toRadians(Math.abs(yawLeft) / 2)) * flat));
+        yawStill = rests(yawStill, yawOff, yawSpeed * flat, stop, start);
         pitchStill = rests(pitchStill, pitchLeft, pitchSpeed, stop, start);
         if (yawStill) yawLeft = yawSpeed = yawRest = 0;
         if (pitchStill) pitchLeft = pitchSpeed = pitchRest = 0;

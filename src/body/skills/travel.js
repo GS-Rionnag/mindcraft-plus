@@ -16,6 +16,8 @@ const SPARE = 0.08; // room kept from corners
 const SPRINT_FROM = 5; // blocks of straight line
 const STUCK_STATES = 25;
 const MAX_FAILURES = 12;
+const MAX_HOVER = 40; // states in the air at one height
+const MAX_FALL = 600; // states in the air at all, which slow falling can make long
 const MAX_SEARCH = 150; // blocks walked, on top of twice the way there, without getting nearer than before
 const RISE_TICKS = 3.2; // a jump needs these to get a block up
 const ON_FOOT = new Set(['walk', 'step', 'drop']);
@@ -172,6 +174,7 @@ class Traveller {
             this.hold([]);
             return null;
         }
+        if (this._hanging()) return 'you are in the air and do not come down. You may be flying, or sitting on something';
         // what is walked to has moved
         if (this.plan && distance(goal, this.planned_goal) > 1.5) this.replan = true;
         if (this.plan?.status === 'partial' && this.memory.learned !== this.learned && this._careless()) {
@@ -210,6 +213,15 @@ class Traveller {
         if (this.index >= this.moves.length) return this._end(goal);
         this._move();
         return undefined;
+    }
+
+    /** Whether it has been in the air without falling for longer than a jump has it, or for longer than any fall takes. */
+    _hanging() {
+        const { y } = this.state;
+        this.in_air = this._settled() ? 0 : (this.in_air ?? 0) + 1;
+        this.level = this.in_air > 0 && Math.abs(y - this.level_at) < 0.01 ? this.level + 1 : 0;
+        this.level_at = y;
+        return this.level > MAX_HOVER || this.in_air > MAX_FALL;
     }
 
     /** Standing, swimming or on a ladder, and not in the middle of a jump. */
@@ -256,11 +268,10 @@ class Traveller {
         if (under.some(block => block?.top >= 1)) return;
         // none of the blocks it knows can be what it stands on: it is one it does not, or one that changed out of view
         const wrong = under.every(block => block);
-        for (const [cx, cz] of columns) {
-            const ground = { name: 'ground', bottom: 0, top: 1 };
-            if (wrong) this.own.set(`${cx},${feet - 1},${cz}`, { x: cx, y: feet - 1, z: cz, ...ground });
-            else put(cx, feet - 1, cz, ground);
-        }
+        // under its middle only: beside that may be a hole it has not looked into
+        const ground = { name: 'ground', bottom: 0, top: 1 };
+        if (wrong) this.own.set(`${x},${feet - 1},${z}`, { x, y: feet - 1, z, ...ground });
+        else put(x, feet - 1, z, ground);
     }
 
     /** Stays where it is, which takes a key in water and on a ladder. */
@@ -294,6 +305,13 @@ class Traveller {
         this.leg = null;
         if (plan.status === 'none') {
             this.hold([]);
+            this.plan = null;
+            // that was about where the goal was when the planning began
+            if (distance(this.goal(), goal) > 0.5 && this.failures < MAX_FAILURES) {
+                this.failures++;
+                this.replan = true;
+                return undefined;
+            }
             // what was hidden from one place may show from another
             if (this.ignore.length && this.memory.learned !== this.ignored_at && this.failures < MAX_FAILURES) {
                 this.ignore = [];
@@ -574,7 +592,12 @@ class Traveller {
             const flat = flatDistance(look, state);
             if (flat < 12 && Math.abs(wrap(yawTo(state, look) - yaw)) < 40 && !this.memory.get(...blockOf(look))) return clamp(this.glimpse(look), -20, 50);
         }
-        return this.keep(line?.rises[0] < 4 ? UPHILL : WALKING);
+        const [low, high] = line?.rises[0] < 4 ? UPHILL : WALKING;
+        // a way to something high up, such as a ladder, shows only with the head up
+        const goal = this.planned_goal;
+        const up = goal.y - state.y > 2 && flatDistance(goal, state) < 20 ? Math.atan2(goal.y - state.eye, flatDistance(goal, state)) * 180 / Math.PI : -90;
+        const most = Math.max(IN_VIEW - up, -15);
+        return this.keep([Math.min(low, most), Math.min(high, most)]);
     }
 
     /** In the air: forwards, back or sideways, whatever brings it down on a point. */

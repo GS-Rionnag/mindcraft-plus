@@ -28,6 +28,7 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -70,6 +71,8 @@ public final class MindcraftClient implements ClientModInitializer {
             new KeyMapping("key.mindcraft-client.stop", InputConstants.UNKNOWN.getValue(), category));
         ClientTickEvents.START_CLIENT_TICK.register(MindcraftClient::startTick);
         ClientTickEvents.END_CLIENT_TICK.register(MindcraftClient::endTick);
+        // not for a change of dimension, after which what was seen still holds
+        ClientPlayConnectionEvents.JOIN.register((connection, sender, minecraft) -> seen.joined());
         HudElementRegistry.addLast(id("label"), (graphics, delta) -> label(graphics));
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, context) -> dispatcher.register(
             ClientCommands.literal("bot")
@@ -106,7 +109,7 @@ public final class MindcraftClient implements ClientModInitializer {
         if (!botHasControl) {
             botHasControl = true;
             settle = SETTLE_TICKS;
-            motor.stop(); // also lets go of what the owner was holding
+            motor.start();
             sendControl("taken");
         }
         return null;
@@ -155,14 +158,18 @@ public final class MindcraftClient implements ClientModInitializer {
     public static boolean allowKey(int action, KeyEvent event) {
         if (InputOut.emitting()) return true;
         Predicate<KeyMapping> isEventKey = mapping -> mapping.matches(event);
-        return allow(guard.key(now(), action, event.key(), event.modifiers(), motor.holds(isEventKey), opensChat(isEventKey)));
+        boolean allowed = allow(guard.key(now(), action, event.key(), event.modifiers(), motor.holds(isEventKey), opensChat(isEventKey)));
+        if (action != Guard.RELEASE && !botHasControl) motor.owned(isEventKey);
+        return allowed;
     }
 
     public static boolean allowButton(int action, MouseButtonInfo button) {
         if (InputOut.emitting()) return true;
         InputConstants.Key key = InputConstants.Type.MOUSE.getOrCreate(button.button());
         Predicate<KeyMapping> isEventKey = mapping -> KeyMappingHelper.getBoundKeyOf(mapping).equals(key);
-        return allow(guard.button(now(), action, motor.holds(isEventKey), opensChat(isEventKey)));
+        boolean allowed = allow(guard.button(now(), action, motor.holds(isEventKey), opensChat(isEventKey)));
+        if (action != Guard.RELEASE && !botHasControl) motor.owned(isEventKey);
+        return allowed;
     }
 
     public static boolean allowScroll() {
@@ -182,7 +189,10 @@ public final class MindcraftClient implements ClientModInitializer {
     private static void startTick(Minecraft minecraft) {
         while (stopKey.consumeClick()) stopBot("key");
         receive(minecraft);
-        if (!botHasControl) return;
+        if (!botHasControl) {
+            motor.tickIdle();
+            return;
+        }
         // what opened it is still held down, and would open it again
         if (screens.opened(minecraft)) motor.hold(Set.of(), null);
         if (minecraft.player == null) {

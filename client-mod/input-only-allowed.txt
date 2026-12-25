@@ -51,6 +51,7 @@ net/fabricmc/fabric/api/client/event/lifecycle/v1/ClientTickEvents.START_CLIENT_
 net/fabricmc/fabric/api/client/keymapping/v1/KeyMappingHelper.getBoundKeyOf
 net/fabricmc/fabric/api/client/keymapping/v1/KeyMappingHelper.registerKeyMapping
 net/fabricmc/fabric/api/client/message/v1/ClientSendMessageEvents.ALLOW_COMMAND
+net/fabricmc/fabric/api/client/networking/v1/ClientPlayConnectionEvents.JOIN
 net/fabricmc/fabric/api/client/rendering/v1/hud/HudElementRegistry.addLast
 net/fabricmc/fabric/api/event/Event.register
 net/minecraft/client/Camera.getFov
@@ -66,6 +67,7 @@ net/minecraft/client/Minecraft.gameRenderer
 net/minecraft/client/Minecraft.getCurrentServer
 net/minecraft/client/Minecraft.getInstance
 net/minecraft/client/Minecraft.getSingleplayerServer
+net/minecraft/client/Minecraft.getOverlay
 net/minecraft/client/Minecraft.getUser
 net/minecraft/client/Minecraft.getWindow
 net/minecraft/client/Minecraft.gui

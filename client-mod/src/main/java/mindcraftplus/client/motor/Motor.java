@@ -32,6 +32,7 @@ public final class Motor {
 
     private final Set<Key> wanted = EnumSet.noneOf(Key.class);
     private final AimCurve curve = new AimCurve(new Random());
+    private final Leftovers<Key> leftovers = new Leftovers<>();
     private BlockPos on; // the only block the mouse buttons are for, or null
     private Aim aim;
     private boolean aimed;
@@ -64,8 +65,15 @@ public final class Motor {
         return aimed;
     }
 
+    /** The bot begins to play. */
+    public void start() {
+        stop(); // also lets go of what the owner was holding
+        leftovers.clear();
+    }
+
     /** Lets go of everything and forgets what was asked. */
     public void stop() {
+        leftovers.add(EnumSet.allOf(Key.class)); // whatever it held of these at some time. The owner's own are taken out
         wanted.clear();
         on = null;
         aim = null;
@@ -81,16 +89,35 @@ public final class Motor {
         matchKeys(Set.of());
     }
 
+    /** To be called every tick while the owner has control. */
+    public void tickIdle() {
+        Minecraft minecraft = Minecraft.getInstance();
+        Map<Key, KeyMapping> keys = mappings(minecraft.options);
+        Set<Key> down = EnumSet.noneOf(Key.class);
+        keys.forEach((key, mapping) -> {
+            if (mapping.isDown()) down.add(key);
+        });
+        boolean listening = minecraft.screen == null && minecraft.getOverlay() == null;
+        for (Key key : leftovers.tick(down, listening)) match(keys.get(key), false, toggles(minecraft.options, key));
+    }
+
+    /** The owner pressed a key while they have control. */
+    public void owned(Predicate<KeyMapping> isEventKey) {
+        mappings(Minecraft.getInstance().options).forEach((key, mapping) -> {
+            if (isEventKey.test(mapping)) leftovers.owned(key);
+        });
+    }
+
     public void tick() {
-        Set<Key> held = wanted;
+        Set<Key> now = wanted;
         // after a screen the game ignores attack until it has seen the button up for a tick
         boolean buttons_up = rested;
         rested = false;
         if (buttons_up || on != null && !on.equals(Hands.targetBlock(Minecraft.getInstance()))) {
-            held = EnumSet.copyOf(CARRIED);
-            held.retainAll(wanted);
+            now = EnumSet.copyOf(CARRIED);
+            now.retainAll(wanted);
         }
-        matchKeys(held);
+        matchKeys(now);
     }
 
     /** Selects a slot of the hotbar with its key. @return whether there is a key for it */
@@ -103,20 +130,23 @@ public final class Motor {
     }
 
     /** Presses and lets go of keys until the game sees exactly these held. */
-    private void matchKeys(Set<Key> held) {
+    private void matchKeys(Set<Key> now) {
         Options options = Minecraft.getInstance().options;
         // the mouse buttons too when nobody asked for them: one the owner was holding when the bot took over must not go on
         // breaking or placing
         for (Map.Entry<Key, KeyMapping> entry : mappings(options).entrySet()) {
-            boolean toggles = switch (entry.getKey()) {
-                case SNEAK -> options.toggleCrouch().get();
-                case SPRINT -> options.toggleSprint().get();
-                case ATTACK -> options.toggleAttack().get();
-                case USE -> options.toggleUse().get();
-                default -> false;
-            };
-            match(entry.getValue(), held.contains(entry.getKey()), toggles);
+            match(entry.getValue(), now.contains(entry.getKey()), toggles(options, entry.getKey()));
         }
+    }
+
+    private static boolean toggles(Options options, Key key) {
+        return switch (key) {
+            case SNEAK -> options.toggleCrouch().get();
+            case SPRINT -> options.toggleSprint().get();
+            case ATTACK -> options.toggleAttack().get();
+            case USE -> options.toggleUse().get();
+            default -> false;
+        };
     }
 
     private static void match(KeyMapping mapping, boolean down, boolean toggles) {
