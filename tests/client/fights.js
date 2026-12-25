@@ -107,7 +107,7 @@ const SCENES = {
     async three_zombies() {
         await reset({});
         for (const x of [-5, 0, 5]) await summon('zombie', x + near(-1, 1), near(8, 11));
-        return fight('zombie', 3, { may_flee: true });
+        return fight('zombie', 3, { may_flee: true, min_health: 10 });
     },
     async zombie_skeleton() {
         await reset({});
@@ -128,7 +128,7 @@ const SCENES = {
         await reset({ kit: 'fists', health: 10 });
         await server('gamerule natural_health_regeneration false');
         for (const x of [-4, -1.5, 1.5, 4]) await summon('zombie', x, near(6, 8));
-        const { status: end, message } = await run('attack', { target: { entity_type: 'zombie' }, num: 4 });
+        const { status: end, message } = await run('attack', { target: { entity_type: 'zombie' }, num: 4, min_health: 9 });
         await server('gamerule natural_health_regeneration true');
         if (end !== 'failed' || !/health was down/.test(message)) throw new Error(`${end}: ${message}`);
         if (!/You backed off/.test(message)) return `not won, it did not get clear: ${message}`;

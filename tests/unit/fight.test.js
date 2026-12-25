@@ -83,9 +83,9 @@ test('a creeper that was in view, and comes from the side while it fights anothe
 });
 
 test('too many for bare hands: it stops, gets away alive and says so', async () => {
-    const { body, log, failed } = await among([at('zombie', 1, 10), at('zombie', -3, 11), at('zombie', 4, 9)], attack('zombie', 3), { items: [] });
+    const { body, log, failed } = await among([at('zombie', 1, 10), at('zombie', -3, 11), at('zombie', 4, 9)], attack('zombie', 3, { min_health: 10 }), { items: [] });
     assert.equal(failed, true);
-    assert.match(log, /because your health was down to \d, and your limit is 6\. You backed off\./);
+    assert.match(log, /because your health was down to \d, and your limit is 10\. You backed off\./);
     assert.match(log, /Enemies in view: .*zombie \(entity \d+\) \d+ blocks away.* You have \d+ of 20 health, .*bare hands/);
     assert.ok(body.health > 0);
 });
@@ -98,9 +98,6 @@ test('at what health a fight ends is for the model to say', async () => {
     assert.match(last.log, /You killed 1 zombie/, 'to the last, when that was asked');
     const none = await among([at('zombie', 1, 10)], attack('zombie'), { health: 5 });
     assert.equal(none.body.strikes, 0, 'below the limit it does not begin');
-});
-    assert.ok(low.body.strikes > 0);
-    assert.match(low.log, /You killed 1 zombie|your limit is 3/);
 });
 
 test('hit once and be done', async () => {

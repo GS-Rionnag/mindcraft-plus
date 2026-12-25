@@ -48,7 +48,7 @@ const AVOIDED = {
     properties: { ...FOUGHT.properties, player: TARGET.properties.player },
 };
 const NUM = { type: 'integer', minimum: 1, maximum: 64, description: 'With an entity_type: how many of them to kill, one after another. 1 if not given.' };
-const MIN_HEALTH = { type: 'integer', minimum: 0, maximum: 19, description: 'At this health, of 20, you stop and get out of reach, whatever is going on. 0 for never. Nothing stops you for low health but this.' };
+const MIN_HEALTH = { type: 'integer', minimum: 0, maximum: 19, description: 'At this health, of 20, you stop and get out of reach, whatever is going on. 0 for never. Nothing stops you for low health but this. Getting out from among several can cost two more blows, of about 3 each for zombies.' };
 const seconds = (usual) => ({ type: 'integer', minimum: 1, maximum: 60, description: `For how long. ${usual} if not given.` });
 const SPARED = 'Pets, and those with a name tag or on a lead, are only attacked by id: do that only when the owner asked for exactly that one. It does not attack players.';
 
