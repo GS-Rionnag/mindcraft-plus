@@ -1,5 +1,6 @@
+import { getAllBlocks } from '../../utils/mcdata.js';
 import { distance, flatDistance, settle, yawTo } from './look.js';
-import { lineOver } from './ground.js';
+import { isHidden, isOpaque, lineOver } from './ground.js';
 import { travelTo } from './walk.js';
 import { HOTBAR, aim, itemCounts, middleOf, sameBlock, selectSlot, wholeOf } from './hands.js';
 import { isLeaves, isLog, meant } from './names.js';
@@ -7,15 +8,19 @@ import { isLeaves, isLog, meant } from './names.js';
 const REACH = 4.2; // the game allows 4.5 from the eye to the side of a block
 const HALF_WIDTH = 0.3; // of the player
 const RANGE = 48; // how far to look for blocks
+const FAR_RANGE = 128; // with see-all, when there is none in that
+const IN_FRONT = 1.5; // from the middle of a block to that of the one beside it, where no wall is in between
 const LOOKS_AROUND = 5; // views that make a full circle
 const LONGEST = 1200; // ticks. What takes longer is not worth standing there for
 const NOTHING_CAME = 8; // blocks broken in a row with nothing to show for it
 const MAX_SKIPPED = 12;
+const MAX_TRIES = 40; // with see-all, which knows of many in caves with no way in. It takes about a second to find that out of a vein
 const SEARCH = 12; // blocks walked to find a way to one block or drop. There are others, and a longer search looks lost
 const NEAR_MISSED = 2.5; // blocks
 const BESIDE = 1.05; // from the middle of a block to that of the one in front of it, and a little
 const WAY_CLEARED = 12; // leaves taken out of one way
 const MAX_CLEARED = 5; // things taken away to get at one block, one behind the other
+const VEIN = 3; // blocks. Where one cannot be got to, those this near cannot either
 const AT_ONCE = 6; // blocks dug before their drops are fetched
 const SETTLED_MS = 150; // an answer about a block can have been on its way when it broke
 const FALLS = /^(sand|red_sand|suspicious_sand|gravel|suspicious_gravel|dragon_egg|.*_concrete_powder|(chipped_|damaged_)?anvil)$/;
@@ -167,6 +172,12 @@ async function dig(ctx, at, name, cleared = 0) {
 
 // ---- finding and collecting ----
 
+/**
+ * How near the feet have to come to a block for it to be within reach. However far below it is now: on the ground over a
+ * cave one is not near what is in it.
+ */
+const nearTo = (flat, at, state) => Math.hypot(flat, Math.min(Math.max(at[1] - state.y, -1.5), 3.5));
+
 /** The turn from where the player looks to a point, in degrees. */
 export function turnTo(state, point) {
     const [dx, dy, dz] = [point.x - state.x, point.y - state.eye, point.z - state.z];
@@ -219,6 +230,14 @@ class Collecting {
         if (this.wanted(name)) this.known.set(key(at), { at, name });
     }
 
+    /** Leaves one alone, and with see-all what is beside one that could not be got to. */
+    skip(at, why) {
+        this.skipped.set(key(at), why);
+        if (!this.ctx.body.sees_all || !why.startsWith('you could not get to it')) return;
+        for (const other of this.known.values())
+            if (distance(middleOf(at), middleOf(other.at)) <= VEIN && !this.skipped.has(key(other.at))) this.skipped.set(key(other.at), why);
+    }
+
     forget(at) {
         this.known.delete(key(at));
         this.gone.set(key(at), Date.now());
@@ -250,7 +269,32 @@ class Collecting {
             const roofed = !isLog(name) && at[1] <= state.y + 0.01 && this.ctx.body.memory.get(at[0], at[1] + 1, at[2])?.top !== undefined ? 3 : 0;
             return (away <= REACH ? away * 0.3 : away) + turnTo(state, point) / 30 + low + roofed;
         };
-        return [...this.known.values()].filter(({ at }) => !this.skipped.has(key(at))).map(block => ({ ...block, cost: cost(block) })).sort((a, b) => a.cost - b.cost);
+        const can = ({ at }) => !this.skipped.has(key(at)) && !this.isShut(at);
+        return [...this.known.values()].filter(can).map(block => ({ ...block, cost: cost(block) })).sort((a, b) => a.cost - b.cost);
+    }
+
+    /** Whether other blocks close it in on all sides, which only see-all can know of a block. There is no way to dig it from. */
+    isShut([x, y, z]) {
+        const { sees_all, memory } = this.ctx.body;
+        return sees_all && [[0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]].every(([dx, dy, dz]) => isOpaque(memory.get(x + dx, y + dy, z + dz)));
+    }
+
+    /** Looks for it in all that is loaded, without turning the head. */
+    async findAnywhere() {
+        const { body } = this.ctx;
+        const names = getAllBlocks().map(({ name }) => name).filter(this.wanted);
+        for (const range of [RANGE, FAR_RANGE]) {
+            const { blocks } = await body.view(range, names, true);
+            this.ctx.check();
+            this.shut = 0;
+            for (const [name, { count, nearest }] of Object.entries(blocks)) {
+                if (!nearest.length) this.shut += count;
+                for (const at of nearest) this.add(at, name);
+            }
+            const found = this.best(await this.ctx.nextState());
+            if (found) return found;
+        }
+        return this.again() ? this.best(await this.ctx.nextState()) : null;
     }
 
     /** The next one that can be dug from here. */
@@ -364,6 +408,7 @@ class Collecting {
         let state = await ctx.nextState();
         this.recallNear(state);
         if (this.best(state)) return this.best(state);
+        if (ctx.body.sees_all) return this.findAnywhere();
         await this.lookUpTrunk();
         state = await ctx.nextState();
         if (this.best(state)) return this.best(state);
@@ -391,9 +436,11 @@ class Collecting {
         const furthest = Math.max(0.6, Math.sqrt(Math.max(0, REACH ** 2 - up ** 2)) - 0.4);
         let problem = null;
         if (far) {
-            if (up > REACH + 0.4 && flatDistance(point, state) < 4) throw new CannotDig(at[1] > state.y ? 'it is too high up' : 'it is too far down');
+            // what is under the feet can be in view only from here. With see-all it may be in a cave with a way in elsewhere
+            const { sees_all } = ctx.body;
+            if (!sees_all && up > REACH + 0.4 && flatDistance(point, state) < 4) throw new CannotDig(at[1] > state.y ? 'it is too high up' : 'it is too far down');
             // this one may lie behind a long wall. The way around is longer the further it is
-            const goTo = (near) => travelTo(ctx, { name, point, block: at }, Math.hypot(near, at[1] - state.y), SEARCH + 2 * distance(point, state));
+            const goTo = (near) => travelTo(ctx, { name, point, block: at }, sees_all ? nearTo(near, at, state) : Math.hypot(near, at[1] - state.y), SEARCH + 2 * distance(point, state));
             // under a low tree nobody can stand. From further off its leaves can be reached
             let low = at[1];
             while (isLog(name) && isLog(ctx.body.memory.get(at[0], low - 1, at[2])?.name)) low--;
@@ -403,7 +450,14 @@ class Collecting {
             if (problem && !leaves && furthest > 2.5 && this.leavesOnWay(foot, await ctx.nextState())) problem = await goTo(furthest);
             await ctx.body.hold([]);
         }
-        const there = await ctx.nextState();
+        let there = await ctx.nextState();
+        const isBehind = () => ctx.body.sees_all && isHidden(ctx.body.memory, there, at);
+        if (isBehind() && !problem) {
+            problem = await travelTo(ctx, { name, point, block: at }, nearTo(IN_FRONT, at, there), SEARCH + 2 * distance(point, there));
+            await ctx.body.hold([]);
+            there = await ctx.nextState();
+        }
+        if (isBehind()) throw new CannotDig(problem ? `you could not get to it: ${problem}` : 'other blocks are in front of it');
         if (distance(point, { ...there, y: there.eye }) > REACH + 0.4) throw new CannotDig(problem ? `you could not get to it: ${problem}` : 'you cannot get within reach of it');
         const now = await blockAt(ctx, at);
         if (now && !this.wanted(now.name)) return this.forget(at); // it is gone, or something else by now
@@ -615,6 +669,7 @@ export async function collectBlocks(ctx, { type, num = 1 }) {
     await run.start();
     let without = 0; // broken since something last arrived
     let returned = 0;
+    let failed = 0; // tries. With see-all one can be the end of a whole vein
     let tried_again = false;
     let why = null;
     while (!why && (run.arrived < num || run.open.length)) {
@@ -638,16 +693,19 @@ export async function collectBlocks(ctx, { type, num = 1 }) {
             continue;
         }
         if (!next) {
-            why = `You looked around and see no ${run.broken || run.skipped.size ? 'more ' : ''}${type} that you can get.`;
+            const more = run.broken || run.skipped.size ? 'more ' : '';
+            why = ctx.body.sees_all ? `There is no ${more}${type} that you can get in what is loaded around you.${run.shut ? ` ${run.shut} are closed in by other blocks on all sides, and you do not dig a way to them.` : ''}`
+                : `You looked around and see no ${more}${type} that you can get.`;
             break;
         }
         try {
             await run.take(next);
         } catch (error) {
             if (!(error instanceof CannotDig)) throw error;
-            run.skipped.set(key(next.at), error.message);
+            run.skip(next.at, error.message);
+            failed++;
             if (error.passing) run.hidden.set(key(next.at), run.broken);
-            if (run.skipped.size >= MAX_SKIPPED) why = 'You gave up after trying many.';
+            if (ctx.body.sees_all ? failed >= MAX_TRIES : run.skipped.size >= MAX_SKIPPED) why = 'You gave up after trying many.';
         }
     }
     await run.count();

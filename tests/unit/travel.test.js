@@ -10,6 +10,11 @@ import { goTo } from '../../src/body/skills/walk.js';
 import { SimBody, SimWorld } from './helpers/sim_body.js';
 import { cave, hall, roofed } from './helpers/flooded.js';
 
+// The walker thinks for some milliseconds a state. On a busy machine it got little done in those, and then took other ways
+// than the ones a test is about. So here time goes by with what it does: as on the PC, about 80 places to a millisecond
+let clock = 0;
+performance.now = () => clock += 0.2;
+
 /** Goes somewhere in a simulated world, and gives {reason, end, trace, body}. */
 async function go(world, [x, y, z], { radius = 0.6, start, states = 1200, on_tick, before } = {}) {
     const body = new SimBody(world, start);
@@ -191,6 +196,20 @@ test('it looks well ahead on level ground, whatever it looked at before, and dow
     near(result, [0, 64, 60]);
     assert.ok(result.trace.at(-1).pitch < rest + 2, `it still looks down ${result.trace.at(-1).pitch.toFixed(0)} long after the steps`);
     assert.ok(nod(result.trace.map(state => state.pitch)) < 45);
+});
+
+test('with see-all the eyes rest at the same height', async () => {
+    const world = new SimWorld(), body = new SimBody(world, { pitch: 60 });
+    body.sees_all = true;
+    await body.takeControl();
+    try {
+        const ctx = { body, check() {}, nextState: () => body.nextState() };
+        assert.equal((await travel(ctx, () => ({ x: 0.5, y: 64, z: 30.5, radius: 1 }))).reason, null);
+    } finally {
+        body.stop();
+    }
+    const pitches = body.trace.slice(30).map(state => state.pitch);
+    assert.ok(Math.max(...pitches) < person().run_view_down + 2, `${Math.max(...pitches)}`);
 });
 
 test('in a tunnel with bends, where there is always more to see, it does not keep looking at the floor', async () => {
