@@ -56,6 +56,7 @@ const KIT = {
     bow: ['item replace entity @p hotbar.0 with iron_sword', 'item replace entity @p hotbar.1 with bow', 'item replace entity @p inventory.0 with arrow 64'],
     crossbow: ['item replace entity @p hotbar.0 with iron_sword', 'item replace entity @p hotbar.1 with crossbow', 'item replace entity @p inventory.0 with arrow 64'],
     fists: [],
+    miner: ['item replace entity @p hotbar.0 with iron_sword', 'item replace entity @p hotbar.1 with iron_pickaxe'],
 };
 
 async function calm() {
@@ -393,6 +394,36 @@ const SCENES = {
         const result = await fight('zombie', 1);
         const angry = body.memory.entities.some(entity => entity.type === 'enderman' && entity.angry);
         if (angry) throw new Error('the enderman is angry');
+        return result;
+    },
+    /** It digs, a zombie comes, it hits that, and digs on. The button it holds for digging is up during the fight, and no block breaks. */
+    async dig() {
+        await reset({ kit: 'miner' });
+        await server(`fill -3 ${G} 3 3 ${G + 2} 5 stone`);
+        await sleep(500);
+        const stones = async () => Number(/\d+/.exec(await ask(`execute if blocks -3 ${G} 3 3 ${G + 2} 5 -3 ${G} 3 masked`))?.[0] ?? 0);
+        const all = await stones();
+        const digs = run('collectBlocks', { type: 'stone', num: 30 });
+        await until('the first blocks to be gone', async () => await stones() < all - 1, 20);
+        await summon('zombie', near(-4, 4), -7);
+        await sleep(700 + Math.random() * 600); // somewhere in the middle of a block
+        await driver('digging');
+        const result = await fight('zombie', 1);
+        const { ticks } = await driver('digging');
+        const { status: end } = await digs;
+        if (end !== 'interrupted') throw new Error(`the digging was ${end}`);
+        const held = [], broke = [];
+        for (let i = 0; i < ticks.length; i += 5) {
+            held.push(ticks[i]);
+            broke.push(ticks[i + 2]);
+        }
+        const up = held.indexOf(0);
+        if (up < 0 || up > 10) throw new Error(`the button came up after ${up} ticks`);
+        if (held.includes(1, up) || broke.includes(1, up + 1)) throw new Error(`in the fight the button was held for ${held.slice(up).filter(Boolean).length} ticks, and ${broke.slice(up + 1).filter(Boolean).length} blocks broke`);
+        if (!trace.some(({ strikes }) => strikes > trace[0].strikes)) throw new Error('it did not hit');
+        const before = await stones();
+        const { status: after, message } = await run('collectBlocks', { type: 'stone', num: 5 });
+        if (after !== 'done' || before - await stones() < 5) throw new Error(`it did not dig on: ${after}, ${message}`);
         return result;
     },
     /** The owner's hand in the middle of a fight, each in turn. Every key and button must be let go at once. */

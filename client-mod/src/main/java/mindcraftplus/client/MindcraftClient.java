@@ -437,7 +437,12 @@ public final class MindcraftClient implements ClientModInitializer {
                 for (JsonElement key : request.getAsJsonArray("keys")) {
                     keys.add(Motor.Key.valueOf(key.getAsString().toUpperCase(Locale.ROOT)));
                 }
-                motor.hold(keys, request.has("on") ? position(request.get("on")) : null);
+                Set<BlockPos> on = null;
+                if (request.has("on")) {
+                    on = new HashSet<>();
+                    for (JsonElement at : request.getAsJsonArray("on")) on.add(position(at));
+                }
+                motor.hold(keys, on);
                 String reason = request.has("why") ? plain(request.get("why").getAsString()).trim() : "";
                 why = reason.length() > MAX_WHY ? reason.substring(0, MAX_WHY) : reason;
             }

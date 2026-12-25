@@ -67,7 +67,8 @@ public final class Motor {
     private final BowInHand bow = new BowInHand();
     private boolean screenOpens;
     private boolean selected; // a slot was asked for since the last tick
-    private BlockPos on; // the only block the mouse buttons are for, or null
+    private Set<BlockPos> on; // the only blocks the mouse buttons are for, or null
+    private final AttackHold<BlockPos> attack = new AttackHold<>();
     private Aim aim;
     private boolean aimed;
     private long lastFrame;
@@ -89,12 +90,14 @@ public final class Motor {
     private int sinceClick = 1000;
     private int strikes;
     private int shots;
+    private static boolean changing; // of the item in hand. The game does it in its next tick, before it looks at attack
 
     /**
-     * @param on when not null, the mouse buttons are down only while the crosshair is on this block. A block breaks between
-     *     two messages from Node, and what is behind it, or an animal that walks into the way, must not be hit.
+     * @param on when not null, the mouse buttons are only for these blocks. A block breaks between two messages from Node, and
+     *     what is behind it, or an animal that walks into the way, must not be hit. Use is down only while the crosshair is
+     *     on one of them, and for attack see AttackHold.
      */
-    public void hold(Set<Key> keys, BlockPos on) {
+    public void hold(Set<Key> keys, Set<BlockPos> on) {
         this.on = on;
         wanted.clear();
         wanted.addAll(keys);
@@ -170,6 +173,7 @@ public final class Motor {
         on = null;
         aim = null;
         aimed = false;
+        attack.comesUp();
         rest();
     }
 
@@ -208,22 +212,18 @@ public final class Motor {
     }
 
     public void tick() {
-        Set<Key> now = wanted;
+        Set<Key> now = EnumSet.copyOf(CARRIED);
+        now.retainAll(wanted);
         jump.tick(Minecraft.getInstance().player.getY(), Minecraft.getInstance().player.onGround());
         // after a screen the game ignores attack until it has seen the button up for a tick
-        LocalPlayer player = Minecraft.getInstance().player;
+        Minecraft minecraft = Minecraft.getInstance();
+        LocalPlayer player = minecraft.player;
         boolean pause = rested || screenOpens;
         boolean buttons_up = pause || bow.isAway();
         rested = screenOpens = false;
-        if (buttons_up || on != null && !on.equals(Hands.targetBlock(Minecraft.getInstance()))) {
-            now = EnumSet.copyOf(CARRIED);
-            now.retainAll(wanted);
-        }
+        BlockPos target = Hands.targetBlock(minecraft);
         // a click shoots a loaded crossbow, and only the one below looks who is there. On a block the button does something else
-        if (on == null && now.contains(Key.USE) && Hands.holdsLoadedCrossbow(player)) {
-            now = EnumSet.copyOf(now);
-            now.remove(Key.USE);
-        }
+        if (!buttons_up && wanted.contains(Key.USE) && (on == null ? !Hands.holdsLoadedCrossbow(player) : on.contains(target))) now.add(Key.USE);
         boolean strike = false;
         boolean shoot = false;
         boolean let_go = false;
@@ -239,7 +239,7 @@ public final class Motor {
                 shoot = true;
             } else if (!buttons_up && at.orders.speed > 0 && now.contains(Key.USE) && canShoot(at.orders)) {
                 wanted.remove(Key.USE); // until asked for again
-                now = EnumSet.copyOf(wanted);
+                now.remove(Key.USE);
                 shots++;
                 let_go = true;
             }
@@ -251,6 +251,10 @@ public final class Motor {
             default -> { }
         }
         selected = false;
+        // on a creature the button is not held but clicked. In a fight that begins while it digs it lets go of the block first
+        if (buttons_up || aim instanceof Aim.Creature || !wanted.contains(Key.ATTACK)) attack.comesUp();
+        else if (on == null || mayAttack(minecraft, target)) now.add(Key.ATTACK);
+        changing = false;
         matchKeys(now);
         Options options = Minecraft.getInstance().options;
         if (strike && click(options.keyAttack)) {
@@ -263,6 +267,20 @@ public final class Motor {
             shots++;
             sinceClick = 0;
         }
+    }
+
+    private boolean mayAttack(Minecraft minecraft, BlockPos seen) {
+        // the game works out the crosshair again before it looks at the button, from where the player is by then
+        BlockPos target = Hands.nextTarget(minecraft);
+        if (changing) {
+            // how fast the next item breaks what is to stay is not known yet, and a crack begins anew
+            attack.clear();
+            return target == null ? minecraft.options.keyAttack.isDown()
+                : on.contains(target) && (minecraft.options.keyAttack.isDown() || target.equals(seen));
+        }
+        BlockPos before = attack.under();
+        return attack.allows(minecraft.options.keyAttack.isDown(), target, on.contains(target), Hands.breakingSpeed(minecraft, target),
+            before != null && minecraft.level.getBlockState(before).isAir(), Hands.isCreative(minecraft), seen == null || !seen.equals(target));
     }
 
     /** Both in one tick, which the game takes for one click. */
@@ -391,8 +409,9 @@ public final class Motor {
 
     /** Selects a slot of the hotbar with its key. */
     private static boolean select(int slot) {
-        KeyMapping key = Minecraft.getInstance().options.keyHotbarSlots[slot];
-        return click(key);
+        boolean done = click(Minecraft.getInstance().options.keyHotbarSlots[slot]);
+        changing |= done;
+        return done;
     }
 
     /** Presses and lets go of keys until the game sees exactly these held. */
