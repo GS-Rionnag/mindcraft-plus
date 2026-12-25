@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { setImmediate } from 'node:timers';
 import minecraftData from 'minecraft-data';
 import prismarine_physics from 'prismarine-physics';
 import { Vec3 } from 'vec3';
@@ -25,16 +26,20 @@ function shapes({ name, facing, open, half }) {
     return [[0, 0, 0, 1, 1, 1]];
 }
 
+const placeKey = (x, y, z) => ((x + 4096) * 8192 + z + 4096) * 512 + y + 64;
+
 /** A world to fill: flat grass with its top at y 64, and what set() puts there. Names are like 'ladder facing=south'. */
 export class SimWorld {
     constructor(ground = () => 63) {
         this.blocks = new Map();
         this.ground = ground;
         this.kinds = new Map();
+        this.known = new Map(); // the kind at each place asked for
     }
 
     set(x, y, z, text) {
         this.blocks.set(`${x},${y},${z}`, text);
+        this.known.delete(placeKey(x, y, z));
     }
 
     fill(x1, y1, z1, x2, y2, z2, text) {
@@ -42,6 +47,13 @@ export class SimWorld {
     }
 
     kind(x, y, z) {
+        const key = placeKey(x, y, z);
+        let kind = this.known.get(key);
+        if (!kind) this.known.set(key, kind = this._kind(x, y, z));
+        return kind;
+    }
+
+    _kind(x, y, z) {
         const text = this.blocks.get(`${x},${y},${z}`) ?? (y <= this.ground(x, z) ? 'grass_block' : 'air');
         let kind = this.kinds.get(text);
         if (!kind) {
@@ -163,17 +175,25 @@ export class SimBody extends EventEmitter {
 
     /** What a ray along the view meets, up to a distance: calls each(x, y, z, kind) and ends when that returns true. */
     _ray(direction, length, each) {
-        const eye = this.player.pos.offset(0, 1.62, 0);
-        let last = '';
-        for (let d = 0; d <= length; d += 0.08) {
-            const at = [eye.x + direction[0] * d, eye.y + direction[1] * d, eye.z + direction[2] * d];
-            const cell = at.map(Math.floor);
-            const key = cell.join();
-            const kind = this.world.kind(...cell);
-            if (key === last && (kind.opaque || !kind.boxes.length)) continue;
-            last = key;
-            const hit = kind.boxes.some(box => at.every((v, i) => v - cell[i] >= box[i] && v - cell[i] <= box[i + 3]));
+        const { pos } = this.player;
+        const eye = [pos.x, pos.y + 1.62, pos.z];
+        const cell = eye.map(Math.floor);
+        const step = direction.map(Math.sign);
+        const next = direction.map((v, i) => v === 0 ? Infinity : ((v > 0 ? cell[i] + 1 : cell[i]) - eye[i]) / v); // where it leaves the cell on each axis
+        for (let d = 0; d <= length;) {
+            const kind = this.world.kind(cell[0], cell[1], cell[2]);
+            const out = Math.min(next[0], next[1], next[2]);
+            let hit = kind.opaque;
+            // thin shapes, by points a little apart
+            if (!hit && kind.boxes.length) {
+                for (let e = d; e <= out && e <= length && !hit; e += 0.04)
+                    hit = kind.boxes.some(box => [0, 1, 2].every(i => { const v = eye[i] + direction[i] * e - cell[i]; return v >= box[i] && v <= box[i + 3]; }));
+            }
             if (each(cell, kind, hit)) return;
+            const axis = next.indexOf(out);
+            cell[axis] += step[axis];
+            next[axis] += Math.abs(1 / direction[axis]);
+            d = out;
         }
     }
 
@@ -185,7 +205,7 @@ export class SimBody extends EventEmitter {
     _aimedBlock() {
         let target = null;
         this._ray(this._forward(), 4.5, (cell, kind, hit) => {
-            if (hit) target = { block: cell, name: kind.seen.name };
+            if (hit) target = { block: [...cell], name: kind.seen.name };
             return hit;
         });
         return target;
@@ -214,10 +234,14 @@ export class SimBody extends EventEmitter {
         const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
         const types = [], cells = [];
         const visit = (offset) => {
-            const cell = base.map((v, i) => v + offset[i]);
+            const cell = [base[0] + offset[0], base[1] + offset[1], base[2] + offset[2]];
+            const off = [cell[0] + 0.5 - eye.x, cell[1] + 0.5 - eye.y, cell[2] + 0.5 - eye.z];
+            const ahead = dot(off, forward) + 0.87;
+            if (ahead <= 0 || Math.abs(dot(off, right)) > ahead * 1.24 + 2 || Math.abs(dot(off, up)) > ahead * 0.7 + 1.5) return;
             const kind = this.world.kind(...cell);
             const known = this.memory.get(...cell);
             if (known && known.name === kind.seen.name && known.open === kind.seen.open) return;
+            if (kind.opaque && [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].every(([x, y, z]) => this.world.kind(cell[0] + x, cell[1] + y, cell[2] + z).opaque)) return;
             const points = kind.boxes.length ? [0, 1, 2].flatMap(axis => {
                 const point = cell.map((v, i) => v + (kind.boxes[0][i] + kind.boxes[0][i + 3]) / 2);
                 point[axis] = cell[axis] + (base[axis] > cell[axis] ? kind.boxes[0][axis + 3] : kind.boxes[0][axis]);
@@ -243,6 +267,20 @@ export class SimBody extends EventEmitter {
         for (let i = 0; i < 1500; i++) {
             visit(OFFSETS[this.next_far]);
             this.next_far = this.next_far + 1 >= OFFSETS.length ? NEAR : this.next_far + 1;
+        }
+        // rays over the view, which touch what has its middle out of view
+        for (let i = 0; i < 40; i++) {
+            this.next_ray = (this.next_ray ?? 0) + 1;
+            const across = (this.next_ray * 0.7548776662466927 % 1 * 2 - 1) * 1.24, upwards = (this.next_ray * 0.5698402909980532 % 1 * 2 - 1) * 0.7;
+            const way = forward.map((v, axis) => v + right[axis] * across + up[axis] * upwards);
+            const length = Math.hypot(...way);
+            this._ray(way.map(v => v / length), 30, (cell, kind, hit) => {
+                if ((hit || !kind.boxes.length) && this.memory.get(...cell)?.name !== kind.seen.name) {
+                    types.push(kind.seen);
+                    cells.push(types.length - 1, ...cell);
+                }
+                return hit && kind.opaque;
+            });
         }
         if (cells.length) this.memory.learn({ world: 'sim', dimension: 'overworld', types, cells });
     }

@@ -30,8 +30,9 @@ export const TASKS = {
     },
     goTo: {
         run: goTo,
-        description: 'Walk to a target you can see: a player, the nearest entity or block of a type, one entity by its id, or the block at a position. ' +
-            'You walk in a straight line and stop at walls, steps up, drops, water and ground you cannot see.',
+        description: 'Go to a player, the nearest entity or block of a type, one entity by its id, or a position. It can be in view, or something you saw before. ' +
+            'You find a way around what is in between: you walk, jump up blocks and over gaps, swim, climb ladders and open wooden doors, and look around for a way where you have not been. ' +
+            'You do not dig or build. If you cannot get there you are told why.',
         params: {
             target: TARGET,
             closeness: { type: 'number', minimum: 0, description: 'How close to get to it, in blocks. 3 if not given.' },

@@ -17,6 +17,8 @@ const MAX_NODES = 20000;
 /** A known way is taken when it costs no more than this much of what the way through the unknown might. */
 const DETOUR = 2;
 const DETOUR_MORE = 20;
+/** The way through what was not seen is seldom the straightest. Without this, every hole in what was seen nearby is as good as getting on. */
+const UNSEEN = 2;
 const STAY = 6; // how much better another frontier must be than the one being explored, and how near counts as the same
 
 // What a jump can cross, by the distance from the middle of one block to the middle of the other. See
@@ -236,7 +238,7 @@ class Search {
         if (node.breath > (this.options.breath ?? BREATH) / 2) return; // it must be able to come back
         const { place } = node;
         const { previous } = this.options;
-        let score = node.g + Math.hypot(x - place.x, z - place.z) + this.left(x, y, z) + more;
+        let score = node.g + Math.hypot(x - place.x, z - place.z) + this.left(x, y, z) * UNSEEN + more;
         if (previous && Math.hypot(x + 0.5 - previous.x, y + 0.5 - previous.y, z + 0.5 - previous.z) <= STAY) score -= STAY;
         if (!this.frontier || score < this.frontier.score - EPS) this.frontier = { score, node, at: [x, y, z] };
     }
@@ -526,7 +528,11 @@ class Search {
         const { x, y, z, height } = place;
         // over the middle of a jump the body is this high
         const top = height + (length > 2.3 ? JUMP_HEIGHT + HEIGHT : 3);
-        if (this.clear(x, z, height + HEIGHT, top) !== true) return null;
+        const over_head = this.clear(x, z, height + HEIGHT, top);
+        if (over_head !== true) {
+            if (over_head.unknown) this.unseen(node, over_head.unknown, 6);
+            return null;
+        }
         for (const [ox, oz] of over) {
             const room = this.clear(x + ox, z + oz, height, top);
             if (room === true) continue;

@@ -7,10 +7,11 @@ import path from 'node:path';
 import { WebSocket } from 'ws';
 import { ClientBody } from '../../src/body/client_body.js';
 import { ClientLink, clientConfig } from '../../src/body/client_link.js';
-import { SeenBlocks, stripPositions, walkProblem } from '../../src/body/skills/ground.js';
+import { WorldMemory } from '../../src/body/memory.js';
+import { lineOver } from '../../src/body/skills/ground.js';
 import { TASKS } from '../../src/body/skills/index.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
-import { FakeBody, SOUTH, START, world } from './helpers/fake_body.js';
+import { FakeBody, START, world } from './helpers/fake_body.js';
 
 // ---- the link ----
 
@@ -70,43 +71,108 @@ test('the token is made once and kept', () => {
     }
 });
 
-// ---- the ground ----
+// ---- memory ----
 
-function problem(changes, length = 5, from = START) {
-    const get = world(changes);
-    const seen = new SeenBlocks(stripPositions(from, SOUTH, length).map(at => get(...at)).filter(block => block));
-    return walkProblem(seen, from, SOUTH, length);
-}
+const GRASS = { name: 'grass_block', bottom: 0, top: 1 };
+const look = (cells, { world = 'a', dimension = 'overworld', types = [GRASS, { name: 'air' }], entities } = {}) => ({ world, dimension, types, cells, entities });
 
-test('open ground, plants, slabs and a drop of one block can be walked', () => {
-    assert.equal(problem(), null);
-    assert.equal(problem({ '0,64,3': 'short_grass' }), null);
-    assert.equal(problem({ '0,64,3': 'stone_slab' }), null);
-    const lower = {};
-    for (let z = 3; z < 9; z++) for (let x = -1; x < 2; x++) Object.assign(lower, { [`${x},63,${z}`]: 'air' });
-    assert.equal(problem(lower), null);
-    assert.equal(problem({ '1,63,3': 'air', '1,62,3': 'air' }, 5, { ...START, x: 0.8 }), null, 'beside a hole');
+test('memory keeps the newest look at a place, seen air too, and tells what changed', () => {
+    const memory = new WorldMemory();
+    memory.enter('a', 'overworld');
+    const changes = [];
+    memory.on('changed', blocks => changes.push(...blocks));
+    assert.equal(memory.get(3, 64, -5), undefined);
+    memory.learn(look([0, 3, 64, -5]));
+    const { seen_at, ...block } = memory.get(3, 64, -5);
+    assert.deepEqual(block, { x: 3, y: 64, z: -5, ...GRASS });
+    assert.ok(Math.abs(Date.now() - seen_at) < 100);
+    memory.learn(look([0, 3, 64, -5]));
+    assert.deepEqual(changes, [], 'the first look and the same again are no change');
+    memory.learn(look([1, 3, 64, -5]));
+    assert.equal(memory.get(3, 64, -5).name, 'air');
+    assert.deepEqual(changes, [[3, 64, -5]]);
+    assert.equal(memory.get(3, 65, -5), undefined, 'its neighbour is still unknown');
 });
 
-test('walls, steps up, holes, liquids and things that hurt are not walked into', () => {
-    assert.match(problem({ '0,64,3': 'stone' }).problem, /stone, a step up/);
-    assert.match(problem({ '0,64,3': 'stone', '0,65,3': 'stone' }).problem, /stone in the way at \(0, 64, 3\)/);
-    assert.match(problem({ '0,65,3': 'stone' }).problem, /stone in the way at \(0, 65, 3\)/);
-    assert.match(problem({ '0,64,3': 'oak_fence' }).problem, /oak_fence in the way/);
-    assert.match(problem({ '0,63,3': 'air', '0,62,3': 'air' }).problem, /a drop/);
-    assert.match(problem({ '0,63,3': 'water' }).problem, /water/);
-    assert.match(problem({ '0,63,3': 'lava' }).problem, /lava/);
-    assert.match(problem({ '0,63,3': 'magma_block' }).problem, /magma_block/);
-    assert.match(problem({ '1,64,3': 'cactus' }, 5, { ...START, x: 0.8 }).problem, /cactus/, 'brushed past');
+test('memory is kept for each world and dimension, and shared between none', () => {
+    const memory = new WorldMemory();
+    memory.enter('a', 'overworld');
+    memory.learn(look([0, 1, 64, 1]));
+    for (const [world, dimension] of [['a', 'the_nether'], ['b', 'overworld']]) {
+        memory.enter(world, dimension);
+        assert.equal(memory.get(1, 64, 1), undefined);
+        assert.equal(memory.nearest('grass_block', { x: 0, y: 64, z: 0 }), undefined);
+    }
+    memory.learn(look([0, 2, 64, 2])); // still on its way when the player had left
+    assert.equal(memory.get(2, 64, 2), undefined);
+    memory.enter('a', 'overworld');
+    assert.equal(memory.get(1, 64, 1).name, 'grass_block');
+    assert.equal(memory.get(2, 64, 2).name, 'grass_block');
+});
+
+test('memory has a bound, and lets go of what was looked at longest ago', () => {
+    const memory = new WorldMemory({ max_sections: 20 });
+    memory.enter('a', 'overworld');
+    for (let i = 0; i < 100; i++) {
+        memory.learn(look([0, i * 16, 64, 0]));
+        for (const section of memory.place.sections.values()) section.last -= 1; // time passes
+    }
+    assert.ok(memory.count <= 20 && memory.count === memory.place.sections.size, `${memory.count}`);
+    assert.equal(memory.get(0, 64, 0), undefined);
+    assert.ok(memory.get(99 * 16, 64, 0));
+});
+
+test('memory finds the nearest of a type, also far out and below zero, and where entities were last', () => {
+    const memory = new WorldMemory();
+    memory.enter('a', 'overworld');
+    memory.learn(look([0, -300, -60, 700, 0, -40, -60, 7, 1, 0, 64, 0], { types: [{ name: 'gold_block', bottom: 0, top: 1 }, { name: 'air' }] }));
+    const from = { x: 0, y: 64, z: 0 };
+    assert.deepEqual([memory.nearest('gold_block', from)].map(({ x, y, z }) => [x, y, z]), [[-40, -60, 7]]);
+    assert.equal(memory.nearest('gold_block', from, 50), undefined);
+    assert.equal(memory.nearest('diamond_ore', from), undefined);
+    memory.learn(look([], { entities: [{ id: 7, type: 'cow', x: 1, y: 64, z: 1 }] }));
+    memory.learn(look([], { entities: [{ id: 7, type: 'cow', x: 5, y: 64, z: 1 }] }));
+    assert.equal(memory.entity(7).x, 5);
+    assert.equal(memory.entities.length, 1);
+});
+
+// ---- the ground ----
+
+const line = (changes, length = 5, from = START) => {
+    const get = world(changes);
+    return lineOver({ get: (...at) => get(...at) ?? undefined }, from, { x: from.x, z: from.z + length });
+};
+
+test('open ground, plants, slabs, steps and a drop of one block can be walked', () => {
+    assert.equal(line().problem, undefined);
+    assert.equal(line({ '0,64,3': 'short_grass' }).problem, undefined);
+    assert.deepEqual(line({ '0,64,3': 'stone_slab' }).rises, []);
+    const step = line({ '0,64,3': 'stone' });
+    assert.equal(step.problem, undefined);
+    assert.ok(step.rises.length === 1 && step.rises[0] > 2 && step.rises[0] <= 2.5, 'where the body meets it');
+    const lower = {};
+    for (let z = 3; z < 9; z++) for (let x = -1; x < 2; x++) Object.assign(lower, { [`${x},63,${z}`]: 'air' });
+    assert.equal(line(lower).floor, 63);
+    assert.equal(line({ '1,63,3': 'air', '1,62,3': 'air' }, 5, { ...START, x: 0.8 }).problem, undefined, 'beside a hole');
+});
+
+test('walls, holes, liquids, low ceilings and things that hurt end a straight line', () => {
+    assert.match(line({ '0,64,3': 'stone', '0,65,3': 'stone' }).problem, /stone in the way at \(0, 65, 3\)/);
+    assert.match(line({ '0,65,3': 'stone' }).problem, /stone in the way at \(0, 65, 3\)/);
+    assert.match(line({ '0,64,3': 'oak_fence' }).problem, /oak_fence in the way/);
+    assert.match(line({ '0,63,3': 'air', '0,62,3': 'air' }).problem, /a drop/);
+    assert.match(line({ '0,63,3': 'water' }).problem, /water/);
+    assert.match(line({ '0,63,3': 'lava' }).problem, /lava/);
+    assert.match(line({ '0,63,3': 'magma_block' }).problem, /magma_block/);
+    assert.match(line({ '1,64,3': 'cactus' }, 5, { ...START, x: 0.8 }).problem, /cactus/, 'brushed past');
+    assert.match(line({ '0,64,3': 'stone', '0,66,2': 'stone' }).problem, /over your head/, 'no room to jump up');
 });
 
 test('what was not seen counts as unknown, and not as air or ground', () => {
-    for (const hidden of ['0,63,3', '0,64,3', '0,65,3']) {
-        const found = problem({ [hidden]: null });
-        assert.ok(found?.unseen, hidden);
-    }
-    assert.ok(problem({ '0,63,3': 'air', '0,62,3': null }).unseen, 'the bottom of a hole');
-    assert.equal(problem({ '0,63,0': null, '0,64,0': null, '0,65,0': null }), null, 'where one stands');
+    for (const hidden of ['0,63,3', '0,64,3', '0,65,3']) assert.ok(line({ [hidden]: null }).unseen, hidden);
+    assert.ok(line({ '0,63,3': 'air', '0,62,3': null }).unseen, 'the bottom of a hole');
+    assert.ok(line({ '0,64,3': 'stone', '0,66,2': null }).unseen, 'the room over a jump');
+    assert.equal(line({ '0,63,0': null, '0,64,0': null, '0,65,0': null }).problem, undefined, 'where one stands');
 });
 
 // ---- skills, on a body in a small simulated world ----
@@ -133,22 +199,27 @@ test('goTo walks to a spot in sight, lets go of the keys and reports', async () 
     });
 });
 
-test('goTo stops before a hole and before ground it cannot see', async () => {
-    for (const ground of ['air', null]) {
-        const blocks = {};
-        for (let z = 6; z < 9; z++) for (let x = -1; x < 2; x++) for (const y of [61, 62, 63]) blocks[`${x},${y},${z}`] = ground;
-        await withBody({ blocks }, async (body, runner) => {
-            const result = await runner.run('goTo', { target: { block_loc: [0, 64, 14] } });
-            assert.match(result.message, ground ? /a drop/ : /have not seen/);
-            assert.ok(body.state.z < 5.9, `ended at ${body.state.z}`);
-        });
-    }
+test('goTo says why it cannot get somewhere, and stays away from the hole', async () => {
+    const blocks = {};
+    for (let z = 6; z < 12; z++) for (let x = -90; x < 91; x++) for (const y of [57, 58, 59, 60, 61, 62, 63]) blocks[`${x},${y},${z}`] = 'air';
+    for (let z = -20; z < 6; z++) for (const x of [-9, 9]) for (const y of [64, 65, 66]) blocks[`${x},${y},${z}`] = 'stone';
+    for (let x = -9; x < 10; x++) for (const y of [64, 65, 66]) blocks[`${x},${y},-20`] = 'stone';
+    await withBody({ blocks }, async (body, runner) => {
+        const result = await runner.run('goTo', { target: { block_loc: [0, 64, 14] }, closeness: 1 });
+        assert.equal(result.status, 'failed');
+        assert.match(result.message, /could not get to .*no way there/);
+        assert.ok(body.state.z < 6.2, `ended at ${body.state.z}`);
+    });
 });
 
-test('goTo does not walk to a place it cannot see', async () => {
-    await withBody({ blocks: { '0,64,14': null, '0,63,14': null } }, async (body, runner) => {
-        assert.match((await runner.run('goTo', { target: { block_loc: [0, 64, 14] } })).message, /cannot see/);
-        assert.equal(body.state.z, START.z);
+test('goTo goes by what was seen before when it is out of view', async () => {
+    await withBody({}, async (body, runner) => {
+        body.blocksAt = () => Promise.resolve([]);
+        body.memory.nearest = (name) => ({ name, x: 0, y: 64, z: 14, seen_at: Date.now() - 60000 });
+        const result = await runner.run('goTo', { target: { block_type: 'gold_block' }, closeness: 1 });
+        assert.equal(result.status, 'done');
+        assert.ok(Math.abs(body.state.z - 14.5) < 1.3, `ended at ${body.state.z}`);
+        assert.match(result.message, /no longer there/, 'it is told that the gold is gone');
     });
 });
 
