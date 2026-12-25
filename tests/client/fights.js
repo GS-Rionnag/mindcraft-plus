@@ -229,6 +229,19 @@ const SCENES = {
         await summon(['zombie', 'spider', 'skeleton'][round % 3], near(-2, 2), 11);
         return walk(24);
     },
+    /** Two zombies come while it digs: it goes on after the fight, and gets as many as it was asked for and no more. */
+    async dig() {
+        await reset({});
+        await server(`fill -3 ${G} 5 3 ${G} 5 oak_log`);
+        const task = run('collectBlocks', { type: 'oak_log', num: 5 });
+        await until('it to dig', async () => (await status()).down.includes('key.attack'), 10);
+        await summon('zombie', 6, 9);
+        await summon('zombie', -6, 9);
+        const { status: end, message } = await task;
+        const got = (await body.inventory()).items.filter(({ name }) => name === 'oak_log').reduce((sum, { count }) => sum + count, 0);
+        if (end !== 'done' || got !== 5) throw new Error(`${end} with ${got} logs: ${message}`);
+        return `${2 - await left('zombie')} zombies killed. ${message.replaceAll('\n', ' ')}`;
+    },
     /** With self_defense off, the creeper is only backed off from. */
     async creeper(round) {
         await reset({});
