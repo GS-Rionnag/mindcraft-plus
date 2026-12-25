@@ -43,10 +43,11 @@ import net.minecraft.world.phys.Vec3;
 
 /** Puts the parts together: who has control, what Node asks for, and what the owner sees. Runs on the game's thread. */
 public final class MindcraftClient implements ClientModInitializer {
-    private static final int PROTOCOL = 5;
+    private static final int PROTOCOL = 6;
     private static final double AIM_ROOM = 0.1; // blocks
     private static final int MAX_POSITIONS = 512;
     private static final int MAX_STEPS = 2400; // two minutes
+    private static int ticks; // since the game began, to say for which one a step is meant
     private static final int MAX_NAME = 24;
     private static final int MAX_WHY = 40;
     // ticks in which Escape may be pressed to get from a menu back into the game when the bot takes over
@@ -248,6 +249,8 @@ public final class MindcraftClient implements ClientModInitializer {
         JsonObject state = Reader.self(minecraft);
         state.addProperty("event", "state");
         state.addProperty("world", seen.world(minecraft));
+        state.addProperty("tick", ++ticks);
+        state.addProperty("degrees_per_pixel", Motor.degreesPerPixel(minecraft.options));
         state.addProperty("bot", botHasControl);
         state.addProperty("aimed", motor.aimed());
         state.add("target", Hands.target(minecraft));
@@ -364,7 +367,10 @@ public final class MindcraftClient implements ClientModInitializer {
                     steps.add(new Motor.Step(keys(step), pixels(step, "right"), pixels(step, "down")));
                     if (steps.size() > MAX_STEPS) return error("Too many steps.");
                 }
-                motor.play(steps, request.has("instead") && request.get("instead").getAsBoolean());
+                // a step for a tick that is over is of no use any more
+                int late = request.has("from") ? ticks + 1 - request.get("from").getAsInt() : 0;
+                if (late > 0) steps = steps.subList(Math.min(late, steps.size()), steps.size());
+                if (late <= 0 || !steps.isEmpty()) motor.play(steps, request.has("instead") && request.get("instead").getAsBoolean());
             }
             case "screen" -> {
                 return screens.read();

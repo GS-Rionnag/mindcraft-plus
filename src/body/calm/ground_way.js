@@ -148,7 +148,7 @@ export class GroundWay {
             for (const floor of columns[i].floors) {
                 const next = floor.next = { left: Infinity, to: null, climbs: 0, ahead: Infinity, done: false }; // ahead: blocks of way that were seen from here on
                 const far = Math.hypot(goal.x - floor.x, goal.z - floor.z);
-                if (far < 0.8 && Math.abs(floor.y - goal.y) < 1.1) Object.assign(next, { left: far, to: this.end });
+                if (goal.radius > 0.8 ? Math.hypot(far, floor.y - goal.y) < goal.radius - 0.2 : far < 0.8 && Math.abs(floor.y - goal.y) < 1.1) Object.assign(next, { left: far, to: this.end });
                 else {
                     const edge = this._edge(x, z, floor);
                     if (!edge) continue;

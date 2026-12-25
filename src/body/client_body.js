@@ -140,6 +140,16 @@ export class ClientBody extends EventEmitter {
         return this.link.ask('hold', { keys, on, why });
     }
 
+    /**
+     * Does steps one a tick, in place of those still waiting: {keys, right, down}, the keys as for hold and the mouse in pixels.
+     * It goes on by itself when the next ones come late, so give a few more than are needed at once. The keys of the last
+     * one stay down. A hold or an aim ends it.
+     * @param {number} from - the tick of the first step, counted as state.tick is. What is over by then is left out.
+     */
+    play(steps, from) {
+        return this.link.ask('play', { steps, from, instead: true });
+    }
+
     /** Selects a slot of the hotbar, 0 to 8. */
     select(slot) {
         return this.link.ask('select', { slot });

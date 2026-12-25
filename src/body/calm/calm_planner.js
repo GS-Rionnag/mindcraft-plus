@@ -71,7 +71,8 @@ export class CalmPlanner extends Planner {
     }
 
     _aimFor(goal) {
-        this.course.goal = { x1: goal.x - 0.5, x2: goal.x + 0.5, z1: goal.z - 0.5, z2: goal.z + 0.5 };
+        const half = Math.max(0.5, (goal.radius ?? 0) * 0.6); // the biggest square in the circle, nearly
+        this.course.goal = { x1: goal.x - half, x2: goal.x + half, z1: goal.z - half, z2: goal.z + half };
         this.up = goal.y;
     }
 
@@ -300,7 +301,7 @@ export class CalmPlanner extends Planner {
                 if (stood - trial.y > LEVEL) toil += this._down(stood, before.fallen + before.y - trial.y, trial);
                 stood = trial.y;
             }
-            const part = Math.abs(trial.x - goal.x1) < 3 && Math.abs(trial.z - goal.z1) < 3 ? arrival(goal, before.x, before.z, trial) : -1;
+            const part = trial.x > goal.x1 - 1 && trial.x < goal.x2 + 1 && trial.z > goal.z1 - 1 && trial.z < goal.z2 + 1 ? arrival(goal, before.x, before.z, trial) : -1;
             if (part >= 0 && Math.abs(trial.y - this.up) < 1.3) return toil + t + part + HURT * (trial.damage - hurt);
         }
         const fall = trial.on_ground ? 0 : this._fall(trial);

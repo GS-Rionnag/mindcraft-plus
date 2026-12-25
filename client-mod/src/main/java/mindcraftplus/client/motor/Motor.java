@@ -240,6 +240,12 @@ public final class Motor {
         return wanted.stream().map(keys::get).anyMatch(isEventKey);
     }
 
+    /** How far the view turns for a pixel of the mouse, by the owner's settings. */
+    public static double degreesPerPixel(Options options) {
+        double sensitivity = options.sensitivity().get() * 0.6 + 0.2;
+        return sensitivity * sensitivity * sensitivity * 8 * 0.15;
+    }
+
     /** Moves the mouse for one frame. */
     public void frame() {
         long now = System.nanoTime();
@@ -274,9 +280,8 @@ public final class Motor {
         }
         pitch = Math.clamp(pitch, -90, 90);
         Options options = minecraft.options;
-        double sensitivity = options.sensitivity().get() * 0.6 + 0.2;
         // the game's own formula: pixels times this, times 0.15, are degrees
-        double degreesPerPixel = sensitivity * sensitivity * sensitivity * 8 * 0.15;
+        double degreesPerPixel = degreesPerPixel(options);
         int[] move = curve.frame(player.getYRot(), player.getXRot(), yaw, pitch, seconds, degreesPerPixel, size);
         int dx = options.invertMouseX().get() ? -move[0] : move[0];
         int dy = options.invertMouseY().get() ? -move[1] : move[1];

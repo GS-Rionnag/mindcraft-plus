@@ -1,4 +1,5 @@
 import { Planning } from '../path/plan.js';
+import { calmWalk, notByFoot } from '../calm/calm_walk.js';
 import { distance, flatDistance, yawTo } from './look.js';
 import { lineOver, swimOver } from './ground.js';
 import { AirSearch, SWIM_STATES, isDeep, swimLength, wayToLand, wayUp } from './air.js';
@@ -35,6 +36,8 @@ const EARLY = 60; // states of air before it has to go, for that search
 const MAX_RESCUE = 900; // states of looking for air, which is longer than anyone lives without
 const MAX_RESCUES = 3; // before it gives up a way that runs out of air
 const NEAR_LAND = 32; // blocks it swims to land when it ends in deep water
+const DRY_STATES = 30; // on land after water or a ladder, after which the calm planner goes on
+const MAX_TURNS = 20; // times it does so in one walk
 const ON_FOOT = new Set(['walk', 'step', 'drop']);
 
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
@@ -1271,6 +1274,37 @@ class Traveller {
  *   words, or null when it did. water: where it ended when that was in deep water at first.
  */
 export async function travel(ctx, goal, { stay = false, search } = {}) {
+    if (ctx.body.calm) await goCalmly(ctx, goal);
+    return walk(ctx, goal, { stay, search });
+}
+
+class BackOnLand extends Error {}
+
+/** As far as the calm planner brings it, with the walker for what that cannot do. Off unless body.calm is set. */
+async function goCalmly(ctx, goal) {
+    for (let turn = 0; turn < MAX_TURNS; turn++) {
+        const { there, stuck, why, thinking } = await calmWalk(ctx, goal);
+        ctx.body.emit('calm', { there, why, thinking });
+        if (there || stuck) return;
+        // the walker has it until it has been on dry ground for a while
+        const past = Object.create(ctx);
+        let dry = 0;
+        past.nextState = async () => {
+            const state = await ctx.nextState();
+            dry = state.on_ground && !notByFoot(state) ? dry + 1 : 0;
+            if (dry > DRY_STATES) throw new BackOnLand();
+            return state;
+        };
+        try {
+            await walk(past, goal, {});
+            return;
+        } catch (error) {
+            if (!(error instanceof BackOnLand)) throw error;
+        }
+    }
+}
+
+async function walk(ctx, goal, { stay = false, search }) {
     const traveller = new Traveller(ctx, goal, search);
     const reason = await traveller.run(stay);
     const { water } = traveller;
