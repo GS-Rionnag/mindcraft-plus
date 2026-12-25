@@ -1037,6 +1037,7 @@
                                     <dt>biome</dt><dd data-part="biome">–</dd>
                                     <dt>time</dt><dd data-part="time">–</dd>
                                     <dt>mode</dt><dd data-part="mode">–</dd>
+                                    <dt data-part="visionName" hidden>vision</dt><dd data-part="vision" hidden></dd>
                                 </dl>
                             </div>
                             <div class="view-ctl">
@@ -1653,6 +1654,7 @@
             }
 
             applyModes(name, st.modes?.list);
+            applyVision(name, st.vision);
 
             const counts = st.inventory?.counts;
             if (counts) {
@@ -1824,6 +1826,38 @@
                 // it did not take: put the box back as it was
                 if (box.isConnected) { box.disabled = false; box.checked = !box.checked; box.closest('.mode').title = res?.error || 'could not change it'; }
             });
+        }
+
+        // ---- vision mode ----
+        // only a bot in the owner's own client has one. See-all is switched on in the game and nowhere else: any program on
+        // this computer, a bot's too, can press a button on this page, so the button for it only says what to type
+        function applyVision(n, vision) {
+            const el = agentEl(n, 'vision');
+            const label = agentEl(n, 'visionName');
+            if (!el || !label) return;
+            el.hidden = label.hidden = !vision;
+            if (!vision || el.dataset.mode === vision) return;
+            if (el.dataset.mode === 'see-all') { // what it said then belongs to that
+                lastMessage[n] = '';
+                const last = agentEl(n, 'message');
+                if (last) last.textContent = last.title = '';
+                if (historyOpen[n]) loadHistory(n);
+            }
+            el.dataset.mode = vision;
+            const q = esc(JSON.stringify(n));
+            el.innerHTML = vision === 'see-all'
+                ? `<b>SEE-ALL</b> <button class="quiet" title="The bot then knows only what you can see" onclick='backToSight(${q}, this)'>Back to sight</button>`
+                : `sight <button class="quiet" title="Know what is behind walls too" onclick='howToSeeAll()'>See-all…</button>`;
+        }
+        function backToSight(n, btn) {
+            btn.disabled = true;
+            socket.emit('switch-to-sight', n, res => {
+                btn.disabled = false;
+                if (res?.error) alert(`Could not switch back: ${res.error} You can also type /bot sight in the game.`);
+            });
+        }
+        function howToSeeAll() {
+            alert('Type /bot see-all in the game to switch it on. It cannot be done from here, so that no program can do it for you. Many servers forbid it.');
         }
 
         // ---- commands ----
