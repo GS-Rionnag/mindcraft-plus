@@ -12,7 +12,7 @@ import { connected, startAgent } from './lib/agent.js';
 import { killAll, sleep } from './lib/checks.js';
 import { driver, endGame, focus, newWorld, removeWorld, server, startGame, tap } from './lib/game.js';
 import { connectApp } from './lib/outside.js';
-import { game, temp } from './lib/places.js';
+import { game, removeTemp } from './lib/places.js';
 import { startRelay } from './lib/relay.js';
 import { bringHusks, kill, summon } from './topics/passing.js';
 import { build, goThere } from './topics/travel.js';
@@ -93,7 +93,7 @@ async function play() {
         killAll();
         await sleep(500);
         removeWorld();
-        rmSync(temp, { recursive: true, force: true });
+        removeTemp();
     }
 }
 
