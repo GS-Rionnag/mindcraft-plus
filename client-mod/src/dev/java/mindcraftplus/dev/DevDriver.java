@@ -29,6 +29,7 @@ import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
@@ -39,11 +40,13 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.Container;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.inventory.AbstractCraftingMenu;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.RecipeBookType;
@@ -54,7 +57,10 @@ import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.VoxelShape;
 import org.lwjgl.glfw.GLFW;
 
 /**
@@ -106,12 +112,21 @@ public final class DevDriver implements ClientModInitializer {
     // how the head moved, a tick after the other: yaw, pitch and flags. Up to an hour, in case nobody asks for it
     private static final int MOST_MOTION = 3 * 20 * 3600;
     private static final int ACTING = 1;
-    private static final int BREAK = 2;
+    static final int BREAK = 2;
     private static final double MOVED_BY_SERVER = 8; // blocks in a tick, which no player walks or falls
     private static JsonArray motion = new JsonArray();
     private static LocalPlayer watched;
     private static Vec3 watchedAt = Vec3.ZERO;
     private static boolean moved;
+    // of the last tick in which the player lived
+    private static JsonArray last_head;
+    private static JsonArray last_body;
+
+    private static void watchTick(Minecraft minecraft) {
+        JsonArray before = last_body;
+        watchHead(minecraft);
+        Tape.tick(minecraft, last_head, last_body, last_body != before);
+    }
 
     private static void watchHead(Minecraft minecraft) {
         LocalPlayer player = minecraft.player;
@@ -121,12 +136,90 @@ public final class DevDriver implements ClientModInitializer {
         if (player == null) return;
         moved |= other || player.isDeadOrDying() || player.position().distanceTo(watchedAt) > MOVED_BY_SERVER;
         watchedAt = player.position();
-        if (player.isDeadOrDying() || motion.size() >= MOST_MOTION) return;
+        if (player.isDeadOrDying()) return;
         boolean acting = player.swinging || player.isUsingItem() || minecraft.options.keyAttack.isDown() || minecraft.options.keyUse.isDown();
-        motion.add(Math.round(player.getYRot() * 100) / 100.0);
-        motion.add(Math.round(player.getXRot() * 100) / 100.0);
-        motion.add((acting ? ACTING : 0) | (moved ? BREAK : 0));
+        last_head = new JsonArray();
+        last_head.add(Math.round(player.getYRot() * 100) / 100.0);
+        last_head.add(Math.round(player.getXRot() * 100) / 100.0);
+        last_head.add((acting ? ACTING : 0) | (moved ? BREAK : 0));
         moved = false;
+        last_body = new JsonArray();
+        watchBody(minecraft, player, last_body);
+        if (motion.size() >= MOST_MOTION) return;
+        motion.addAll(last_head);
+        body.addAll(last_body);
+    }
+
+    // what the body did in the same ticks: milliseconds, x, y, z, keys, health, the drop under the middle of the feet, whether it
+    // stands, how many it carries of the item that was asked for, and the tick of the world, which pictures have too. Then what tells how
+    // fast it could have been: see watchChances. lib/ticks.js reads them in this order
+    private static final int DEEPEST = 9; // blocks. Lava counts as this deep
+    private static JsonArray body = new JsonArray();
+    private static String counted = "";
+
+    private static void watchBody(Minecraft minecraft, LocalPlayer player, JsonArray body) {
+        var options = minecraft.options;
+        int keys = 0;
+        var watched_keys = List.of(options.keyUp, options.keyDown, options.keyLeft, options.keyRight, options.keyJump, options.keyShift,
+            options.keySprint, options.keyAttack, options.keyUse);
+        for (int i = 0; i < watched_keys.size(); i++) if (watched_keys.get(i).isDown()) keys |= 1 << i;
+        int carried = 0;
+        for (int i = 0; !counted.isEmpty() && i < player.getInventory().getContainerSize(); i++) {
+            ItemStack stack = player.getInventory().getItem(i);
+            if (BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath().equals(counted)) carried += stack.getCount();
+        }
+        body.add(System.nanoTime() / 1_000_000);
+        for (double at : new double[] {player.getX(), player.getY(), player.getZ()}) body.add(Math.round(at * 1000) / 1000.0);
+        body.add(keys);
+        body.add(Math.round(player.getHealth() * 10) / 10.0);
+        body.add(dropUnder(player));
+        body.add(player.onGround() ? 1 : 0);
+        body.add(carried);
+        body.add(player.level().getGameTime());
+        watchChances(minecraft, player, body);
+    }
+
+    private static final double FAR = 6; // blocks, beyond which no foe is looked for
+    private static final double HIGHEST = 4; // blocks above the feet, from which a ceiling no longer matters
+
+    /** State bits, the free height above the feet or -1, the slipperiness and the slowness of the ground, food, the charge of a blow, and how far off a foe is or -1. */
+    private static void watchChances(Minecraft minecraft, LocalPlayer player, JsonArray body) {
+        boolean[] states = {player.isSprinting(), player.isInWater(), player.onClimbable(), player.horizontalCollision && !player.minorHorizontalCollision,
+            player.verticalCollision && !player.verticalCollisionBelow, player.isUsingItem(), minecraft.screen != null, minecraft.gameMode.isDestroying(),
+            player.isSwimming(), player.isCrouching(), minecraft.hitResult instanceof EntityHitResult hit && isFoe(hit.getEntity())};
+        int state = 0;
+        for (int i = 0; i < states.length; i++) if (states[i]) state |= 1 << i;
+        body.add(state);
+        AABB box = player.getBoundingBox();
+        double free = HIGHEST;
+        for (VoxelShape shape : player.level().getBlockCollisions(player, box.setMinY(box.maxY - 0.01).setMaxY(player.getY() + HIGHEST)))
+            free = Math.min(free, shape.min(Direction.Axis.Y) - player.getY());
+        body.add(free < HIGHEST ? Math.round(free * 100) / 100.0 : -1);
+        var ground = player.level().getBlockState(player.getBlockPosBelowThatAffectsMyMovement()).getBlock();
+        body.add(ground.getFriction());
+        body.add(ground.getSpeedFactor());
+        body.add(player.getFoodData().getFoodLevel());
+        body.add(Math.round(player.getAttackStrengthScale(0.5F) * 100) / 100.0);
+        double nearest = FAR;
+        Vec3 eye = player.getEyePosition();
+        for (Entity entity : player.level().getEntities(player, box.inflate(FAR), entity -> isFoe(entity) && entity.isAlive()))
+            if (player.hasLineOfSight(entity)) nearest = Math.min(nearest, Math.sqrt(entity.getBoundingBox().distanceToSqr(eye)));
+        body.add(nearest < FAR ? Math.round(nearest * 100) / 100.0 : -1);
+    }
+
+    private static boolean isFoe(Entity entity) {
+        return entity instanceof Enemy || entity.getId() == Happenings.struck_id;
+    }
+
+    private static int dropUnder(LocalPlayer player) {
+        BlockPos feet = BlockPos.containing(player.getX(), player.getY() - 0.01, player.getZ());
+        for (int down = 0; down < DEEPEST; down++) {
+            var at = feet.below(down);
+            var state = player.level().getBlockState(at);
+            if (state.getFluidState().is(FluidTags.LAVA)) return DEEPEST;
+            if (!state.getFluidState().isEmpty() || !state.getCollisionShape(player.level(), at).isEmpty()) return down;
+        }
+        return DEEPEST;
     }
 
     // the same for every frame: milliseconds, yaw, pitch. The mouse moves with the frames, so ticks would miss a jitter
@@ -158,7 +251,9 @@ public final class DevDriver implements ClientModInitializer {
     private static void watchFrame() {
         LocalPlayer player = Minecraft.getInstance().player;
         frame_pace.beat();
-        if (player == null || frames.size() >= MOST_FRAMES) return;
+        if (player == null) return;
+        Tape.frame(player);
+        if (frames.size() >= MOST_FRAMES) return;
         frames.add(System.nanoTime() / 1_000_000);
         frames.add(Math.round(player.getYRot() * 1000) / 1000.0);
         frames.add(Math.round(player.getXRot() * 1000) / 1000.0);
@@ -169,7 +264,8 @@ public final class DevDriver implements ClientModInitializer {
         String port = System.getenv("MINDCRAFT_DEV_PORT");
         if (port == null) return;
         FineTimer.keep();
-        ClientTickEvents.END_CLIENT_TICK.register(DevDriver::watchHead);
+        ClientTickEvents.END_CLIENT_TICK.register(DevDriver::watchTick);
+        Happenings.watch();
         ClientTickEvents.END_CLIENT_TICK.register(minecraft -> tick_pace.beat());
         String pace_file = System.getenv("MINDCRAFT_DEV_PACE_FILE");
         if (pace_file != null) tellPace(Path.of(pace_file));
@@ -194,6 +290,8 @@ public final class DevDriver implements ClientModInitializer {
                     String op = request.get("op").getAsString();
                     if (op.equals("console")) console(minecraft.getSingleplayerServer(), request, answer);
                     else if (op.equals("view")) Drawing.view(request, answer);
+                    else if (op.equals("survey")) Survey.make(minecraft.getSingleplayerServer(), request, answer);
+                    else if (op.equals("digest")) Survey.digest(minecraft.getSingleplayerServer(), request, answer);
                     else if (op.equals("screenshot") && Drawing.WINDOWLESS) {
                         // it has to be drawn first. The answer comes when it is taken, and other requests go on meanwhile
                         minecraft.execute(() -> {
@@ -244,6 +342,8 @@ public final class DevDriver implements ClientModInitializer {
                 new WorldOptions(request.has("seed") ? request.get("seed").getAsLong() : 1, false, false),
                 // with a seed it has hills and rivers
                 request.has("seed") ? WorldPresets::createNormalWorldDimensions : WorldPresets::createFlatWorldDimensions, new TitleScreen());
+            case "open_world" -> minecraft.createWorldOpenFlows().openWorld(request.get("name").getAsString(), () -> minecraft.setScreen(new TitleScreen()));
+            case "leave" -> minecraft.disconnectFromWorld(net.minecraft.network.chat.Component.literal("test")); // saves it
             case "server" -> {
                 MinecraftServer server = minecraft.getSingleplayerServer();
                 server.execute(() -> server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), request.get("command").getAsString()));
@@ -300,12 +400,21 @@ public final class DevDriver implements ClientModInitializer {
                 MinecraftServer server = minecraft.getSingleplayerServer();
                 return server.submit(() -> items(server)).join();
             }
-            // how the head moved since this was last asked
+            // writes the run down in a folder while it is played, see Tape, until stop
+            case "tape" -> {
+                if (request.has("stop")) answer.addProperty("rows", Tape.stop());
+                else Tape.start(java.nio.file.Path.of(request.get("folder").getAsString()));
+            }
+            // how the head and the body moved since this was last asked. item: what to count from now on
             case "motion" -> {
                 answer.add("samples", motion);
                 answer.add("frames", frames);
+                answer.add("body", body);
+                answer.add("happenings", Happenings.take());
                 motion = new JsonArray();
                 frames = new JsonArray();
+                body = new JsonArray();
+                counted = request.has("item") ? request.get("item").getAsString() : "";
             }
             case "reload" -> minecraft.reloadResourcePacks(); // as when a server sends a resource pack
             case "toggles" -> {
