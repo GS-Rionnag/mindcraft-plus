@@ -11,9 +11,9 @@ import path from 'node:path';
 import process from 'node:process';
 import { connected, openPage, startAgent } from './lib/agent.js';
 import { killAll, sleep } from './lib/checks.js';
-import { bot, driver, endGame, focus, newWorld, removeWorld, server, startGame, status, tap } from './lib/game.js';
+import { bot, driver, endGame, focus, newWorld, removeWorld, server, startGame, status, tap, windowless } from './lib/game.js';
 import { connectApp } from './lib/outside.js';
-import { game, temp } from './lib/places.js';
+import { game, removeTemp } from './lib/places.js';
 import { startRelay } from './lib/relay.js';
 import { G, dig, putAt, race, record, tricks } from './lib/tricks.js';
 import { TUNNELS } from './lib/tunnels.js';
@@ -35,6 +35,7 @@ async function glassRoof([ox, oz], rooms) {
 }
 
 async function shoot(scenes, takes) {
+    if (windowless) throw new Error('CLIENT_TEST_WINDOW=1 is needed: without a window the game draws only single pictures.');
     startRelay();
     startAgent([]);
     await startGame();
@@ -111,7 +112,7 @@ async function main() {
             killAll();
             await sleep(500);
             removeWorld();
-            rmSync(temp, { recursive: true, force: true });
+            removeTemp();
         }
     }
     cut(out);

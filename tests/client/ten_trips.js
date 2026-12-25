@@ -6,16 +6,16 @@
 // One card it is given is planted: it promises to be quicker and is slower. Writes results/tunnel/trips-<place>.json.
 
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { Notes, settled } from '../../src/body/practice/notes.js';
 import { agent, connected, openPage, startAgent } from './lib/agent.js';
 import { check, count, killAll, section, seconds, sleep, until } from './lib/checks.js';
-import { KEY, driver, endGame, focus, keepWorld, newWorld, oldWorld, removeWorld, server, startGame, status, tap } from './lib/game.js';
+import { KEY, driver, endGame, focus, keepWorld, newWorld, oldWorld, pace, removeWorld, server, startGame, status, tap } from './lib/game.js';
 import { connectApp } from './lib/outside.js';
-import { game, root, temp } from './lib/places.js';
+import { game, removeTemp, root } from './lib/places.js';
 import { relay, startRelay } from './lib/relay.js';
 import { G, NOTES, dig, lastWalk, putAt, record } from './lib/tricks.js';
 import { TUNNELS } from './lib/tunnels.js';
@@ -103,6 +103,7 @@ async function play(names, again) {
         for (let n = now.trips.length + 1; n <= (again ? all : all + BEFORE_CLOSING); n++) now.trips.push({ ...await trip(app, name, now.place, n), again });
     }
     await app.call('stop');
+    console.log(`      ${await pace()}`);
     if (!again) state.world = keepWorld();
     writeFileSync(STATE, JSON.stringify(state));
     if (again) for (const name of names) judge(name, state);
@@ -145,7 +146,7 @@ async function half(names, again) {
     killAll();
     await sleep(800);
     removeWorld(); // unless it is kept for the second half
-    rmSync(temp, { recursive: true, force: true });
+    removeTemp();
     console.log(`${count.failures} failed in ${seconds()} s`);
     process.exit(count.failures ? 1 : 0);
 }
