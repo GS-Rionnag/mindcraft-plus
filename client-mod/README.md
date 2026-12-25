@@ -109,6 +109,7 @@ Any other app that can start a local (stdio) MCP server works the same way: comm
 | `/bot eat something` | Eats one food from the hotbar that does no harm: no rotten flesh, raw chicken or pufferfish unless you name it |
 | `/bot put down a torch` | Places one block on the ground in front of it |
 | `/bot dig down 20 blocks` | Digs a stair, so that it can walk back up, and ends about as far to the side. It stops before lava, water and a drop and tells you why. With torches in the hotbar it puts one on the wall where it gets dark |
+| `/bot build a wall of cobblestone from 10 64 5 to 14 66 5` | Fills the box between two corners by hand, from the bottom up, and walks around it as needed. It digs dirt, stone and other natural ground in the box away first, and leaves anything else standing. It builds no scaffolds, so it tells you what it could not reach. "Clear" instead of "build" digs away everything in the box |
 | `/bot get back to the surface` | Goes out the way it came in. When it does not know a way, it digs a stair up |
 
 It digs as you would: the button stays down from the first block to the last, and the crosshair goes where several blocks lie

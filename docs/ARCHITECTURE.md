@@ -214,7 +214,9 @@ OutsideAgents ─────┘                  src/body/skills/              
   after each block, and the view moves in those. `node tests/client/digging.js` measures the ticks from a break to the next crack.
 - `skills/stair.js` digs down and gets up to the surface, always by a stair: never what the player stands on, and each block
   comes into view before the next step. What it may dig is the list `NATURAL`; anything else may be somebody's build.
-  `skills/place.js` places one block against a side of another, for other skills to use.
+- `skills/place.js` places one block, against a side of another or in a jump, for other skills to use. `skills/fill.js` builds a
+  box with it, from the bottom up: it works out from what was seen where to stand and what to click on, and places nothing that
+  would leave the player without a way out, nor into a creature. It clears a box in the same way.
 - `outside.js` tells whether the player is out in the open, from `sky` in the state (the daylight where its eyes are) and what
   was seen around it. `body.way_out` is where it last was so, which is the way out of a cave or mine it went into.
 - `skills/screen.js` is the hands in an inventory screen. `Work` compares every click with what the game's rules make of it

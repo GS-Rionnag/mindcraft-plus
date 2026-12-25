@@ -101,6 +101,11 @@ export function clientActions() {
             description: TASKS.goToSurface.description,
             perform: (agent) => agent.runTask('goToSurface', {}),
         }),
+        rebuilt(actionsList, '!fillBlocks', {
+            description: TASKS.fillBlocks.description,
+            params: { ...from(actionsList, '!fillBlocks').params, type: { type: 'string', description: TASKS.fillBlocks.params.type.description } },
+            perform: (agent, type, x1, y1, z1, x2, y2, z2) => agent.runTask('fillBlocks', { type, x1, y1, z1, x2, y2, z2 }),
+        }),
         rebuilt(actionsList, '!consume', {
             description: TASKS.consume.description,
             params: { item_name: { type: 'string', description: TASKS.consume.params.item_name.description } },

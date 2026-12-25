@@ -4,7 +4,7 @@ import { turnTo } from './mine.js';
 import { meant } from './names.js';
 
 // Clicking these with something in hand opens or changes them, and does not place or eat
-const REACTS = new RegExp('chest|barrel|shulker|furnace|smoker|crafting|table|anvil|grindstone|stonecutter|loom|beacon|brewing|enchant|' +
+export const REACTS = new RegExp('chest|barrel|shulker|furnace|smoker|crafting|table|anvil|grindstone|stonecutter|loom|beacon|brewing|enchant|' +
     'hopper|dispenser|dropper|crafter|door|gate|button|lever|bed$|sign|cake|bell|jukebox|note_block|repeater|comparator|daylight|lectern|' +
     'respawn_anchor|command_block|structure_block|jigsaw|pot$|campfire|composter|cauldron|berry_bush|cave_vines|beehive|bee_nest|bookshelf|shelf$|dragon_egg|candle|redstone_wire|frame|spawner|vault');
 const SOIL = new RegExp('^(grass_block|dirt|coarse_dirt|rooted_dirt|podzol|mycelium|(pale_)?moss_block|mud|muddy_mangrove_roots|farmland|' +

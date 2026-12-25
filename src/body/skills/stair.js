@@ -42,6 +42,9 @@ const carries = (block) => block.top >= 0.8 && !HURTS.has(block.name);
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
 const headingOf = (direction) => yawTo({ x: 0, z: 0 }, { x: DIRECTIONS[direction][0], z: DIRECTIONS[direction][1] });
 
+/** Whether a block is one that lies in the ground by itself, or a plant, and not part of what somebody may have built. */
+export const mayDig = ({ name }) => NATURAL.test(name) || SOFT.test(name);
+
 /** Why a step cannot be dug. */
 class Blocked extends Error {
     /** @param {boolean} [final] - no other direction should be tried either. */
@@ -113,15 +116,11 @@ class Stair {
             const liquid = this.liquidAt(at);
             if (liquid) return `${liquid.name} at ${placeText([liquid.x, liquid.y, liquid.z])}`;
             const block = this.memory.get(...at);
-            if (block && !isFree(block) && !this.mayDig(block)) return this.notMine(block, at);
+            if (block && !isFree(block) && !mayDig(block)) return this.notMine(block, at);
         }
         const at = this.column(direction, floor);
         const ground = this.memory.get(...at);
         return ground && !carries(ground) ? this.noGround(ground, at) : null;
-    }
-
-    mayDig({ name }) {
-        return NATURAL.test(name) || SOFT.test(name);
     }
 
     notMine({ name }, at) {
@@ -173,7 +172,7 @@ class Stair {
                 this.count(at);
                 continue;
             }
-            if (!this.mayDig(block)) throw new Blocked(this.notMine(block, at));
+            if (!mayDig(block)) throw new Blocked(this.notMine(block, at));
             blocks.push({ at, name: block.name });
         }
         return blocks;
@@ -302,7 +301,7 @@ class Stair {
         const spot = this.column(direction, up);
         const walls = [1, 3].map(turn => (direction + turn) % 4)
             .map(way => ({ way, block: this.memory.get(spot[0] + DIRECTIONS[way][0], spot[1], spot[2] + DIRECTIONS[way][1]) }))
-            .filter(({ block }) => block?.top === 1 && block.bottom === 0 && this.mayDig(block) && !FALLS.test(block.name))
+            .filter(({ block }) => block?.top === 1 && block.bottom === 0 && mayDig(block) && !FALLS.test(block.name))
             .sort((a, b) => Math.abs(wrap(headingOf(a.way) - yaw)) - Math.abs(wrap(headingOf(b.way) - yaw)));
         for (const { way, block } of walls) {
             const { placed } = await placeAgainst(ctx, torch, [block.x, block.y, block.z], SIDES[(way + 2) % 4], spot);

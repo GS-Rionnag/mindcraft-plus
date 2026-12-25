@@ -3,6 +3,7 @@ import { discard, equip, putInChest, takeFromChest, viewChest } from './items.js
 import { lookAt } from './look.js';
 import { collectBlocks } from './mine.js';
 import { digDown, goToSurface } from './stair.js';
+import { fillBlocks } from './fill.js';
 import { consume, placeHere } from './use.js';
 import { goTo } from './walk.js';
 
@@ -90,6 +91,17 @@ export const TASKS = {
         run: placeHere,
         description: 'Place one block from your hotbar on the ground in front of you.',
         params: { type: { type: 'string', description: 'The block or item, such as "dirt" or "torch".' } },
+        optional: [],
+    },
+    fillBlocks: {
+        run: fillBlocks,
+        description: 'Fill a box between two corners with one block type by hand, such as a floor, a wall or a pillar, or clear it with "air". ' +
+            'You walk around it as needed, place from the bottom up and need the blocks in your inventory. Natural ground in the box is dug away first. Anything else that is ' +
+            'in there stays, and you are told. You place only what you can reach from where you can stand, and do not build scaffolds.',
+        params: {
+            type: { type: 'string', description: 'The block to fill with, such as "cobblestone", or "air" to dig away everything in the box.' },
+            ...Object.fromEntries(['x1', 'y1', 'z1', 'x2', 'y2', 'z2'].map(name => [name, { type: 'integer', description: `${name[0]} of ${name[1] === '1' ? 'one corner' : 'the opposite corner'}.` }])),
+        },
         optional: [],
     },
     equip: {
