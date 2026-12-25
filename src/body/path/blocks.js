@@ -8,7 +8,7 @@ export const HURTS = list('lava fire soul_fire campfire soul_campfire magma_bloc
     'powder_snow cobweb nether_portal end_portal end_gateway bubble_column lava_cauldron powder_snow_cauldron');
 const CLIMBABLE = list('ladder vine twisting_vines twisting_vines_plant weeping_vines weeping_vines_plant cave_vines cave_vines_plant');
 const NO_FOOTING = list('cauldron water_cauldron composter lantern soul_lantern chain iron_chain end_rod lightning_rod brewing_stand bell conduit cocoa ' +
-    'bamboo big_dripleaf flower_pot sea_pickle turtle_egg sniffer_egg decorated_pot scaffolding');
+    'bamboo big_dripleaf hopper flower_pot sea_pickle turtle_egg sniffer_egg decorated_pot scaffolding');
 const NO_FOOTING_ENDS = /(_lantern|_chain|_head|_skull|candle|_lightning_rod|_amethyst_bud|amethyst_cluster)$/;
 const SLIPPERY = list('ice packed_ice blue_ice frosted_ice');
 const HOLDS_BACK = list('soul_sand honey_block'); // jumps from these are short or slow
