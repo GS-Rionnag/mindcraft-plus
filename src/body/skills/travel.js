@@ -294,6 +294,12 @@ class Traveller {
         this.leg = null;
         if (plan.status === 'none') {
             this.hold([]);
+            // that was about where the goal was when the planning began
+            if (distance(this.goal(), goal) > 0.5 && this.failures < MAX_FAILURES) {
+                this.failures++;
+                this.replan = true;
+                return undefined;
+            }
             // what was hidden from one place may show from another
             if (this.ignore.length && this.memory.learned !== this.ignored_at && this.failures < MAX_FAILURES) {
                 this.ignore = [];
@@ -574,7 +580,12 @@ class Traveller {
             const flat = flatDistance(look, state);
             if (flat < 12 && Math.abs(wrap(yawTo(state, look) - yaw)) < 40 && !this.memory.get(...blockOf(look))) return clamp(this.glimpse(look), -20, 50);
         }
-        return this.keep(line?.rises[0] < 4 ? UPHILL : WALKING);
+        const [low, high] = line?.rises[0] < 4 ? UPHILL : WALKING;
+        // a way to something high up, such as a ladder, shows only with the head up
+        const goal = this.planned_goal;
+        const up = goal.y - state.y > 2 && flatDistance(goal, state) < 20 ? Math.atan2(goal.y - state.eye, flatDistance(goal, state)) * 180 / Math.PI : -90;
+        const most = Math.max(IN_VIEW - up, -15);
+        return this.keep([Math.min(low, most), Math.min(high, most)]);
     }
 
     /** In the air: forwards, back or sideways, whatever brings it down on a point. */
