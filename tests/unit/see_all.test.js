@@ -22,6 +22,10 @@ import { MiningBody } from './helpers/mining_body.js';
 import { SeeingBody as SeeingWalker } from './helpers/seeing_body.js';
 import { SimWorld } from './helpers/sim_body.js';
 
+// time to think goes by with what is done and not with how busy the machine is, as in travel.test.js
+let clock = 0;
+performance.now = () => clock += 0.2;
+
 const home = process.cwd();
 const folder = mkdtempSync(path.join(tmpdir(), 'mindcraft-see-all-'));
 process.chdir(folder); // the agents write to ./bots
