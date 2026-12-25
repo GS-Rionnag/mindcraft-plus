@@ -1,6 +1,7 @@
 import { Lookout, restingPlace } from './look_around.js';
 
 const HEIGHT = [-10, 25]; // the head stays as high as it is when it looks around, unless that is at the sky or its feet
+const STARE_HEIGHT = [10, 25]; // the same for an enderman: it gets angry when the crosshair stays near its eyes for a moment
 const EYE = 1.62;
 
 const round = (value) => Math.round(value);
@@ -48,7 +49,9 @@ function matches(entity, target) {
 }
 
 const foundBlock = (name, at) => ({ name, block: at, point: middle(at) });
-const foundEntity = (entity) => ({ name: entity.player ?? `${entity.type} (entity ${entity.id})`, entity, point: { x: entity.x, y: entity.y + entity.height * 0.8, z: entity.z } });
+// one looks a creature in the face, but an enderman at the legs
+const partOf = ({ type }) => type === 'enderman' ? 0.3 : 0.8;
+const foundEntity = (entity) => ({ name: entity.player ?? `${entity.type} (entity ${entity.id})`, entity, point: { x: entity.x, y: entity.y + entity.height * partOf(entity), z: entity.z } });
 
 /** The nearest there is of a target in what was seen before. */
 function recall(memory, target, state, range) {
@@ -87,6 +90,8 @@ export async function find(ctx, target, range = 64, to_go = false) {
         const block = seen.find(b => b.y === y) ?? memory.get(x, y, z);
         return { name: block?.name ?? 'something you cannot see', point, block: target.block_loc, seen: seen.length > 0, known: !!block, remembered: !seen.length && !!block };
     }
+    const kind = target.entity_type ?? memory.entity(target.entity_id)?.type;
+    const height = kind === 'enderman' ? STARE_HEIGHT : HEIGHT;
     const missed = new Set(); // what was not where it was remembered
     const eyes = new Lookout(ctx, target.block_type
         ? { block: (name, at) => name === target.block_type ? foundBlock(name, at) : null }
@@ -109,7 +114,7 @@ export async function find(ctx, target, range = 64, to_go = false) {
                     if (known.block ? hidden?.name === known.name : false) return { ...known, seen: true, known: true };
                     continue;
                 }
-                [found] = await eyes.around({ height: HEIGHT, exact: !to_go, last: known ? undefined : recall(memory, target, state, Infinity)?.point });
+                [found] = await eyes.around({ height, exact: !to_go, last: known ? undefined : recall(memory, target, state, Infinity)?.point });
             }
             if (!found) break;
             if (!to_go) await settle(ctx);

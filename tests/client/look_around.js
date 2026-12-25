@@ -7,6 +7,8 @@
 //   exact               the same for a block that it is asked to look at, so that the crosshair goes onto it
 //   nothing             a whole circle for what is not there
 //   notice              how many of twelve blocks around it are noticed while the head goes round
+//   enderman_look       at night, 20 times asked to look at a living enderman: none gets angry
+//   enderman_go         and 20 times to go to one
 //   probe               three sounds, and what the mod tells of them. Only when named
 //   owner               the owner takes over at 20 random moments of a sweep, and lets it go on
 //   film                pictures for a film of block, chest and cow, with --film. Only when named, and only with a window
@@ -14,7 +16,7 @@
 // The numbers go to client-mod/run/dev/look_around/, a file for each scene.
 
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
@@ -31,7 +33,7 @@ const option = (name, value) => args.includes(name) ? args.splice(args.indexOf(n
 const against = option('--against', null);
 const rounds = Number(option('--rounds', 1));
 const film = option('--film', null);
-const chosen = args.length ? args : ['block', 'chest', 'cow', 'exact', 'nothing', 'notice', 'owner'];
+const chosen = args.length ? args : ['block', 'chest', 'cow', 'exact', 'nothing', 'notice', 'enderman_look', 'enderman_go', 'owner'];
 const results = path.join(game, 'look_around');
 
 const HOME = [0.5, -60, 0.5];
@@ -40,15 +42,17 @@ const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
 
 // ---- the skills, of this worktree and of another commit ----
 
-async function skillsIn(folder, now = false) {
+async function skillsIn(folder) {
+    const now = existsSync(path.join(folder, 'src/body/skills/look_around.js'));
     const skill = async (name) => await import(pathToFileURL(path.join(folder, 'src/body/skills', name)).href);
-    const [{ find, settle }, { search }, { aim }] = [await skill('look.js'), await skill('container.js'), await skill('hands.js')];
+    const [{ find, settle }, { search }, { aim }, { goTo }] = [await skill('look.js'), await skill('container.js'), await skill('hands.js'), await skill('walk.js')];
     // before, a search ended with the crosshair on the thing. Now it ends when the thing is well on the screen
     return {
         async find(ctx, { target, range }) {
             ctx.run.found = await find(ctx, target, range, now);
             if (now) await settle(ctx);
         },
+        go: goTo,
         async exact(ctx, { target, range }) { ctx.run.found = await find(ctx, target, range); },
         async search(ctx, { name }) {
             const [place] = await search(ctx, [name]);
@@ -64,7 +68,8 @@ function otherSkills() {
     const folder = path.join(mod, 'run/look_around_against');
     rmSync(folder, { recursive: true, force: true });
     mkdirSync(folder, { recursive: true });
-    const packed = spawnSync('git', ['archive', against, 'src', 'package.json'], { cwd: root, maxBuffer: 1e9 });
+    const has = spawnSync('git', ['ls-tree', '--name-only', against, 'src', 'package.json', 'human_limits.json'], { cwd: root, encoding: 'utf8' }).stdout.trim().split('\n');
+    const packed = spawnSync('git', ['archive', against, ...has], { cwd: root, maxBuffer: 1e9 });
     const tar = spawnSync('tar', ['-x'], { cwd: folder, input: packed.stdout });
     if (packed.status || tar.status) throw new Error(`Cannot get ${against}: ${packed.stderr}${tar.stderr}`);
     return skillsIn(folder);
@@ -158,6 +163,7 @@ const THINGS = {
     cow: { put: ([x, y, z]) => `summon cow ${x + 0.5} ${y} ${z + 0.5} {NoAI:1b,Silent:1b}`, away: () => 'tp @e[type=cow] 0 -200 0', task: 'find', params: { target: { entity_type: 'cow' }, range: 64 } },
 };
 
+THINGS.enderman = { ...THINGS.cow, put: ([x, y, z]) => `summon enderman ${x + 0.5} ${y} ${z + 0.5} {NoAI:1b,Silent:1b}`, away: () => 'tp @e[type=enderman] 0 -200 0', params: { target: { entity_type: 'enderman' }, range: 64 } };
 THINGS.exact = { ...THINGS.block, task: 'exact' };
 
 const middleOf = (list) => list.toSorted((a, b) => a - b)[Math.floor(list.length / 2)];
@@ -215,7 +221,38 @@ async function around(name) {
     check(`${name}: no stop on the way`, now.every(row => !row.stops));
 }
 
+/** Living endermen at night, 5 to 24 blocks away, and none may be angry afterwards. */
+async function endermen(task) {
+    await server('difficulty easy');
+    await server('time set midnight');
+    await server('effect give @a resistance infinite 255 true'); // an angry one hits
+    const angry = Object.fromEntries(WAYS.map(way => [way, []]));
+    const times = 20;
+    for (let i = 0; i < times * WAYS.length; i++) {
+        const way = WAYS[i % WAYS.length], n = Math.floor(i / WAYS.length);
+        const angle = n * 137.5, far = 5 + n;
+        const [x, y, z] = placeAt(angle, far);
+        await home();
+        forget();
+        await server(`summon enderman ${x} ${y} ${z} {PersistenceRequired:1b}`);
+        await sleep(350);
+        await play(`${way} ${task}`, { target: { entity_type: 'enderman' }, range: 64 });
+        await sleep(500);
+        const { text } = await driver('console', { command: 'data get entity @e[type=enderman,limit=1] angry_at' });
+        if (/following entity data/.test(text)) angry[way].push(`${Math.round(wrap(angle))} degrees, ${far} away`);
+        else if (!/no elements/i.test(text)) throw new Error(`Cannot tell whether it is angry: ${text}`);
+        await server('tp @e[type=enderman] 0 -200 0');
+        await server('kill @e[type=enderman]');
+    }
+    await server('time set noon');
+    for (const way of WAYS) console.log(`      ${way.padEnd(6)} angry: ${angry[way].length} of ${times}. ${angry[way].join('; ')}`);
+    check(`none of ${times} endermen is angry after ${task === 'go' ? 'it went to them' : 'it looked at them'}`, !angry.now.length);
+}
+
 const SCENES = {
+    enderman_look: () => endermen('exact'),
+    enderman_go: () => endermen('go'),
+
     block: () => around('block'),
     chest: () => around('chest'),
     cow: () => around('cow'),
@@ -371,7 +408,7 @@ const SCENES = {
 };
 
 async function main() {
-    for (const way of WAYS) for (const [name, run] of Object.entries(way === 'now' ? await skillsIn(root, true) : await otherSkills())) tasks[`${way} ${name}`] = { run };
+    for (const way of WAYS) for (const [name, run] of Object.entries(way === 'now' ? await skillsIn(root) : await otherSkills())) tasks[`${way} ${name}`] = { run };
     await link.listen();
     await startGame();
     await newWorld();
