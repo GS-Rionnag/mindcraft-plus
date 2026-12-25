@@ -374,8 +374,9 @@ class Follower extends Companion {
     /** Where to go: along the way they took, and to them when they stand. Their name tag stays on the screen on the way. */
     _goal(state) {
         const { track } = this;
-        // but steps down show only with the head down
-        const shows = track.found && track.ground.y > state.y - 1 ? track.tag_at : undefined;
+        // only while something may come in between: the head goes down for the ground at its feet, to make room for who comes, and for steps down
+        const leaves = !track.in_view || track.moving && !track.comesAt(state, Infinity, 3);
+        const shows = track.found && leaves && track.ground.y > state.y - 1 ? track.tag_at : undefined;
         return { ...this._place(state), shows };
     }
 

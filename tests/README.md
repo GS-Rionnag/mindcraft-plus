@@ -42,6 +42,10 @@ server has must add up. `client/hands.js` does the same kind of thing for diggin
 `client/topics/players.js` has a second player in the world, played by mineflayer (`client/lib/friend.js`). The world is opened for it
 on loopback alone. `PLAYERS_TIMES=5 PLAYERS_SCENES=walk,give npm run test:client -- players` does two of its scenes five times each.
 
+`client/topics/tags.js` compares the name tags that the mod tells of with a picture of the game, and follows a friend whose tag shows through walls.
+`TAGS_SCENES=all TAGS_TIMES=10 TAGS_BEFORE=1 npm run test:client -- tags` does every scene ten times without the tags and with them. The same scenes in
+the simulator, in a few minutes: `node tests/unit/tag_numbers.js`.
+
 To run test clients from two worktrees at once, give each another `CLIENT_TEST_SLOT` (0, 1, ...), which moves its ports.
 
 ## Practice courses

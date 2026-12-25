@@ -41,33 +41,39 @@ function told(from) {
 
 // ---- the rules ----
 
-const NAME = 'custom_name:{text:"Tag",color:"#ff00ff"},CustomNameVisible:1b';
+const NAME = 'CustomName:{text:"Tag",color:"#ff00ff"},CustomNameVisible:1b';
 const STAND = `NoGravity:1b,${NAME}`;
 const WALL = 'fill -6 -60 5 6 -50 5 stone';
+const DARK = 'fill -8 -60 70 12 -46 70 black_concrete'; // letters of one or two dots are lost before the sky
 const stand = (x, y, z, nbt = STAND) => `summon armor_stand ${x} ${y} ${z} {${nbt}}`;
+const villager = (x, name = NAME.replace('1b', '0b')) => `summon villager ${x} -60 3 {NoAI:1b,Silent:1b,${name}}`;
 const sign = (z, nbt = '') => `summon text_display 0.5 -58.5 ${z} {text:{text:"Tag",color:"#ff00ff"},billboard:"center"${nbt}}`;
 const put = (z, ...more) => [`tp ${FRIEND} 0.5 -60 ${z}`, ...more];
+const far = (z) => [`tp ${FRIEND} 4.5 -60 ${z}`, DARK]; // not on the crosshair, which would cover the tag
 const SNEAKS = { sneak: true };
 
 /** Each: whether a tag shows, what is there, and more: {sneak, hidden_gui}. */
 const RULES = {
     'a creature whose name always shows': [true, [stand(0.5, -60, 8.5)]],
     'behind a wall': [true, [stand(0.5, -60, 8.5), WALL]],
-    'one whose name does not': [false, [stand(3.5, -60, 5.5, NAME.replace('1b', '0b'))]],
-    'one whose name does not, with the crosshair on them': [true, [stand(0.5, -60, 3, NAME.replace('1b', '0b'))]],
+    'one whose name does not': [false, [villager(3.5)]],
+    'one whose name does not, with the crosshair on them': [true, [villager(0.5)]],
     'beside the screen': [false, [stand(12.5, -60, 2.5)]],
     'a player': [true, put(8.5)],
     'a player behind a wall': [true, put(8.5, WALL)],
     'a player who sneaks': [true, put(8.5), SNEAKS],
     'a player who sneaks behind a wall': [false, put(8.5, WALL), SNEAKS],
-    'a player 62 blocks away': [true, put(62.5)],
-    'a player 67 blocks away': [false, put(67.5)],
-    'a player who sneaks 30 blocks away': [true, put(30.5), SNEAKS],
-    'a player who sneaks 35 blocks away': [false, put(35.5), SNEAKS],
+    'a player 62 blocks away': [true, far(62.5)],
+    'a player 67 blocks away': [false, far(67.5)],
+    'a player who sneaks 30 blocks away': [true, far(30.5), SNEAKS],
+    'a player who sneaks 35 blocks away': [false, far(35.5), SNEAKS],
     'an invisible player': [false, put(8.5, `effect give ${FRIEND} invisibility infinite 0 true`)],
     'a team that shows no names': [false, put(8.5, 'team modify tags nametagVisibility never')],
-    'a team that hides them from others': [false, put(8.5, 'team modify tags nametagVisibility hideForOtherTeams')],
-    'a player, after F1': [false, put(8.5), { hidden_gui: true }],
+    'a team that hides them from other teams, for one in none': [true, put(8.5, 'team modify tags nametagVisibility hideForOtherTeams')],
+    'a team that hides them from other teams, for one in such': [false, put(8.5, 'team modify tags nametagVisibility hideForOtherTeams', `team join others ${ME}`)],
+    'a creature, after F1': [false, [villager(1.5, NAME)], { hidden_gui: true }],
+    'an armour stand, after F1': [true, [stand(0.5, -60, 8.5)], { hidden_gui: true }],
+    'a player in a team, after F1': [true, put(8.5), { hidden_gui: true }], // the game asks the team first, and then no more. Of armour stands it asks neither
     'a sign in the air': [true, [sign(6.5)]],
     'a sign behind a wall': [false, [sign(8.5), WALL]],
     'a sign behind a wall that shows through': [true, [sign(8.5, ',see_through:1b'), WALL]],
@@ -78,11 +84,11 @@ const RULES = {
     'a sign as faint as glass': [false, [sign(6.5, ',text_opacity:10b')]],
 };
 
-/** Whether the picture shows letters in the colour of the tags, which nothing else here has. */
+/** Whether the picture shows letters in the colour of the tags. Only the bar at the bottom has it too, where other players are dots. */
 async function drawnTag() {
     let first = null;
     const picture = await until('a new picture', async () => {
-        const now = await driver('view', { width: 960, fps: 10 });
+        const now = await driver('view', { width: 1920, fps: 10 });
         if (now.wait) return false;
         first ??= now.n;
         return now.n >= first + 2 && now;
@@ -91,15 +97,15 @@ async function drawnTag() {
     const canvas = createCanvas(image.width, image.height);
     const context = canvas.getContext('2d');
     context.drawImage(image, 0, 0);
-    const { data } = context.getImageData(0, 0, image.width, image.height);
+    const { data } = context.getImageData(0, 0, image.width, Math.floor(image.height * 0.85));
     let count = 0;
     for (let i = 0; i < data.length; i += 4) if (Math.min(data[i], data[i + 2]) - data[i + 1] > 35) count++;
-    return { count, jpeg: picture.jpeg };
+    return { count: count < 4 ? 0 : count, jpeg: picture.jpeg };
 }
 
 async function setRule([, commands, { sneak = false } = {}]) {
-    for (const line of [`tp ${ME} 0.5 -60 0.5 0 0`, `tp ${FRIEND} 30.5 -60 -20.5`, 'kill @e[type=!player]', 'fill -6 -60 5 6 -50 5 air',
-        `effect clear ${FRIEND}`, 'team modify tags nametagVisibility always', ...commands]) await server(line);
+    for (const line of [`tp ${ME} 0.5 -60 0.5 0 0`, `tp ${FRIEND} 30.5 -60 -20.5`, 'kill @e[type=!player]', 'fill -6 -60 5 6 -50 5 air', DARK.replace('black_concrete', 'air'),
+        `effect clear ${FRIEND}`, `team leave ${ME}`, 'team modify tags nametagVisibility always', ...commands]) await server(line);
     friend.bot.setControlState('sneak', sneak);
     await sleep(700); // until all of it has reached the game
 }
@@ -107,6 +113,7 @@ async function setRule([, commands, { sneak = false } = {}]) {
 async function rules() {
     section('name tags: those the game draws, and no other');
     await server('team add tags');
+    await server('team add others');
     await server('team modify tags color light_purple');
     await server(`team join tags ${FRIEND}`);
     const said = {};
@@ -161,7 +168,7 @@ async function cave() {
     for (const [from, to] of [[-60, -54], [-53, -47], [-46, -40]]) await server(`fill ${x - 33} ${from} ${z - 33} ${x + 33} ${to} ${z + 33} stone`);
     await server(`fill ${x - 3} -60 ${z + 5} ${x + 3} -57 ${z + 11} air`);
     await server(`summon armor_stand ${x} -60 ${z + 8} {${STAND}}`);
-    await server(`tp ${ME} ${x} -39 ${z - 2} 0 60`);
+    await server(`tp ${ME} ${x} -39 ${z - 2} 0 40`);
     const shows = async () => {
         await sleep(2500);
         const from = relay.from_mod.length;
@@ -172,7 +179,9 @@ async function cave() {
     const closed_picture = (await drawnTag()).count;
     await server(`fill ${x - 3} -56 ${z + 5} ${x + 3} -39 ${z + 11} air`);
     const open = await shows();
-    const open_picture = (await drawnTag()).count;
+    const picture = await drawnTag();
+    const open_picture = picture.count;
+    if (film) writeFileSync(path.join(film, 'cave.jpg'), Buffer.from(picture.jpeg, 'base64'));
     check('a tag in a closed cave below does not show, and does once one looks into it', !closed && !closed_picture && open === 1 && open_picture > 0,
         `told of ${closed} and ${open}, ${closed_picture} and ${open_picture} coloured dots`);
     await server('kill @e[type=!player]');
@@ -241,11 +250,13 @@ async function followed(name, tags, i) {
     const walk = walks(scene.points(times < 2 ? 0 : i / (times - 1) - 0.5));
     const entity = Object.values(friend.bot.players).find(({ username }) => username === FRIEND).entity.id;
     let stops = 0, still = 0, stood = null, behind = null, was = null, seen_from = relay.from_mod.length, seen_at = 0;
+    const way = []; // ms, where the bot is and looks, and where the friend is
     const began = Date.now();
     while (ended === null) {
         const [me, picture] = await Promise.all([status(), folder ? driver('view', { width: 640, fps: 20 }) : null]);
         if (picture?.jpeg) writeFileSync(path.join(folder, `${picture.tick}.jpg`), Buffer.from(picture.jpeg, 'base64'));
         const now = Date.now(), them = friend.position();
+        way.push([now - began, me.x - X, me.z - Z, me.yaw, me.pitch, them.x - X, them.z - Z].map(n => Math.round(n * 100) / 100));
         const gap = Math.hypot(me.x - them.x, me.y - them.y, me.z - them.z);
         if (told(seen_from).entities.has(entity)) seen_at = now;
         seen_from = relay.from_mod.length;
@@ -265,12 +276,15 @@ async function followed(name, tags, i) {
     }
     walk.stop();
     friend.bot.clearControlStates();
-    const { motion } = await driver('motion');
+    const early = ended;
+    const { samples: motion } = await driver('motion');
     let turned = 0;
+    const yaws = motion.filter((_, j) => j % 3 === 0);
     for (let j = 3; j < motion.length; j += 3) if (!(motion[j + 2] & 2)) turned += Math.abs(((motion[j] - motion[j - 3] + 180) % 360 + 360) % 360 - 180);
     await app.call('stop');
     relay.tags = true;
-    return { behind, stops, turned: Math.round(turned), ended };
+    if (folder) writeFileSync(`${folder}.json`, JSON.stringify({ yaws, path: way }));
+    return { behind, stops, turned: Math.round(turned), ended: early, yaws };
 }
 
 const mean = (list) => list.length ? (list.reduce((a, b) => a + b, 0) / list.length).toFixed(1) : '-';
@@ -306,6 +320,7 @@ export async function run() {
     friend = await friendJoins();
     if (film) mkdirSync(film, { recursive: true });
     try {
+        await server('gamerule send_command_feedback false'); // it would cover the picture
         await server('gamemode creative @a'); // nothing hurts, and nobody flies: only a key pressed twice does that
         if (process.env.TAGS_RULES !== '0') {
             await rules();

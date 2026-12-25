@@ -91,23 +91,24 @@ test('it steps aside for somebody who walks at it', async () => {
     assert.equal(body.pushed, 0);
 });
 
-test('it is out of the way in time, also when both walk at each other', async () => {
+// their name tag is no reason to keep the head up when they come
+for (const tag of [null, () => 'Friend']) test(`it is out of the way in time, also when both walk at each other${tag ? ', with a name tag' : ''}`, async () => {
     // From further away than it keeps, so that it sets out towards them, and at once, when it has not seen the ground beside its feet.
     // What they do is seen late, as in the game. Who runs at it from less than 8 blocks as it begins, or from 4 later, still touches
     // it: that is over in a second.
     const wrong = [];
     const ways = [6.5, 7.5, 9.5].flatMap(z => [1, 4, 8, 12, 16].map(begins => [['forward'], z, begins]));
     for (const [keys, z, begins] of [...ways, [['forward', 'sprint'], 9.5, 1], [['forward', 'sprint'], 9.5, 4]]) {
-        const { body, gaps } = await followed(new SimWorld(), { x: 0.5, z, late: 4, drive: route([begins, [0, -8]], keys) }, { after: 20 });
+        const { body, gaps } = await followed(new SimWorld(), { x: 0.5, z, late: 4, tag, drive: route([begins, [0, -8]], keys) }, { after: 20 });
         if (body.pushed) wrong.push(`${keys.at(-1)} from ${z} after ${begins}: ${Math.min(...gaps).toFixed(2)}`);
     }
     assert.deepEqual(wrong, []);
 });
 
-test('in a passage one wide it backs off for them', async () => {
+for (const tag of [null, () => 'Friend']) test(`in a passage one wide it backs off for them${tag ? ', with a name tag' : ''}`, async () => {
     const world = new SimWorld();
     for (const x of [-1, 1]) world.fill(x, 64, -14, x, 66, 14, 'stone');
-    const { body } = await followed(world, { x: 0.5, z: 9.5, drive: route([40, [0, 0]]) }, { after: 40 });
+    const { body } = await followed(world, { x: 0.5, z: 9.5, tag, drive: route([40, [0, 0]]) }, { after: 40 });
     assert.ok(body.pushed <= 2, `${body.pushed} ticks in each other`);
 });
 

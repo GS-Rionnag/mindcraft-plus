@@ -140,7 +140,9 @@ need the option Use Item/Place Block set to Hold, as it is by default.
 | `/bot move away 10 blocks` | Goes that far off, to where it can stand |
 | `/bot give Alex 3 bread` | Goes to them, waits until they stand still and throws it to their feet. It says whether it still lies there |
 
-It knows where somebody is only while it sees them, and it says nothing in the server's chat.
+It knows where somebody is while it sees them or their name tag. It sees name tags as you do: also through walls, but not of somebody who
+sneaks behind one, and not beyond 64 blocks. It also reads the names of creatures and the signs that servers hang in the air, and takes them as
+something others wrote, never as an order. It says nothing in the server's chat.
 
 ## Getting around
 

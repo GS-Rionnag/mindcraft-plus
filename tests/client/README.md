@@ -11,7 +11,7 @@ The game has no window, unless `CLIENT_TEST_WINDOW=1` asks for one. It is the sa
 | --- | --- |
 | As always | Ticks, 60 frames a second, the mouse curve of each frame, keys and clicks through the game's own callbacks, screens and their layout, what the crosshair is on, chunks, entities, the world's server |
 | Left out | Drawing the world and the screens, the meshes of chunks, moving textures, showing the frame. Sound goes nowhere |
-| Different | A frame takes less work, so a game that would be too slow for 60 frames with a window may reach them without. Whether a chunk "is drawn yet", which the game asks before it lets you walk after joining or changing worlds, is answered by whether it and its neighbours are loaded |
+| Different | A frame takes less work, so a game that would be too slow for 60 frames with a window may reach them without. A part of the world gets no shapes, only the answer from where to where one can see through it, which the game makes along with them. So what "is drawn", which decides which name tags show, is the same |
 
 On a machine with a desktop it is a hidden window that never gets the focus. On Linux without a screen there is no window system at all, and
 pictures are drawn by the processor.

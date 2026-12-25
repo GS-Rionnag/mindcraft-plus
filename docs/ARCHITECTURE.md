@@ -223,6 +223,11 @@ OutsideAgents ─────┘                  src/body/skills/              
 - `memory.js` (`body.memory`) keeps what was seen: `get(x, y, z)` is the newest look at a block with `seen_at`, or
   undefined for never seen, which is never treated as air. It is filled by the mod's `seen` messages alone. Each world and
   dimension has its own; the sections looked at longest ago are dropped when it is full. It emits `changed`.
+- `body.memory.tags` are the name tags that were on the screen lately, also through walls. Of somebody who is only a tag the direction is exact
+  and the distance is rounded; seen from several places it gets more exact, and `room` says by how many blocks it may be off.
+  `whereabouts(id)` is where somebody was last known to be, by body or by tag. A tag is enough to walk to somebody or to turn to them, never for a
+  blow, a shot or a throw. Its text was written by strangers: `plainTag` in `client_body.js` cleans it, `tagsText` in `skills/look.js` puts it in
+  quotes, and it never decides who somebody is. That is `player`, the account's name, which only the tag of a real player has.
 - `skills/walk.js` has `goTo` and `travelTo(ctx, target, near)`, which other skills use to get somewhere. `skills/travel.js`
   does the work: it asks the planner in `path/` for moves over the memory, heads for the furthest block of them that a
   straight line leads to (`skills/ground.js`), and does jumps over gaps, swimming, ladders and doors one at a time. It plans
@@ -232,7 +237,9 @@ OutsideAgents ─────┘                  src/body/skills/              
 - Travel does not wait for the answers to `hold` and `aim`: that would cost ticks. A refusal ends it at the next state.
 - `skills/follow.js` stays near somebody. `skills/track.js` keeps what was seen of them: the way they took, how fast they go and
   whether they come at the bot. `Companion` walks with `travel`, ends a walk when they do something that calls for another,
-  steps aside, and looks for them where they went out of view. `skills/give.js` is built on it, and throws only when `skills/toss.js`,
+  steps aside, and looks for them where they went out of view. Somebody whose name tag is on the screen is `found` though not `in_view`: it walks
+  on towards them and does not look round, and `shows` in the goal of `travel` keeps the head from going down so far that the tag leaves the
+  screen. `skills/give.js` is built on it, and throws only when `skills/toss.js`,
   which flies the item by the game's rules, says that it lands at their feet. `skills/place.js` has `stay` and `moveAway`.
 - `travel` watches the air in every state under water. It keeps the way it swam in by, and when the air left is only just
   enough for the way to air, it drops everything and swims there. Only when the way it came by gets long does it search for a
@@ -291,7 +298,7 @@ that is all that holds it back.
 | `input/InputOut` | The only code that acts: hands key, button and mouse-move events to the game's own handlers |
 | `control/Guard` | For each physical event: let it pass, swallow it, or stop the bot. An event is physical unless `InputOut` is sending |
 | `motor/` | Per tick makes the held keys match what was asked; per frame moves the mouse along `AimCurve` |
-| `reader/` | `Reader`: the player's own state. `Sight`: what a ray from the eye reaches inside the field of view. `Seen`: looks along each tick, for 2 ms, and sends the blocks that are new, changed or not sent for 8 s. `Hands`: what the crosshair is on, where to aim at a block, how fast each tool breaks it |
+| `reader/` | `Reader`: the player's own state. `Sight`: what a ray from the eye reaches inside the field of view. `Seen`: looks along each tick, for 2 ms, and sends the blocks that are new, changed or not sent for 8 s. `Tags`: the name tags and signs in the air on the screen. It asks the game's own renderer which it draws, so the game's rules for sneaking, teams, distance and F1 are not copied. `Hands`: what the crosshair is on, where to aim at a block, how fast each tool breaks it |
 | `screen/` | `Screens`: which open screen is the bot's own, clicks in it, and closing it without a loss. `ScreenReader`: what it shows. `CursorPath`: the way of the cursor |
 | `link/Link` | Connects, retries every 2 s, and drops a connection that is silent for 5 s |
 | `buildSrc/` | `checkInputOnly`: reads the compiled mod and allows only members listed in `input-only-allowed.txt`. `checkInputOnlyCatches` runs it on `src/violations/`, which must all be caught |
