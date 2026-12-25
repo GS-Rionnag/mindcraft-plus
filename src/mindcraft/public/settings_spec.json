@@ -97,6 +97,11 @@
         "description": "Maximum number of commands allowed in consecutive responses. -1 for no limit",
         "default": -1
     },
+    "show_creature_choices": {
+        "type": "boolean",
+        "description": "With body \"client\": whether to show you a line in the game for each decision about creatures, such as \"zombie 24 ahead: kill (order)\"",
+        "default": true
+    },
     "narrate_behavior": {
         "type": "boolean",
         "description": "Whether to openly chat automatic behavior like 'Picking up item!'",

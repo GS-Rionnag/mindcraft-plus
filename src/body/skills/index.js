@@ -55,7 +55,8 @@ const SPARED = 'Pets, and those with a name tag or on a lead, are only attacked 
 /**
  * The tasks a driver can give a TaskRunner. Each one is also a tool for outside agents (tools.js) as it stands here:
  * description is written for a model, params is a JSON schema per param, and those not in optional must be given. A
- * param named target is checked for names the game does not have.
+ * param named target is checked for names the game does not have. fights: it deals with creatures itself, so the orders for them rest.
+ * passes: the choices about creatures it can carry out beside itself, 'hit' and 'round'. It finds them in ctx.choice.
  */
 export const TASKS = {
     lookAt: {
@@ -211,3 +212,7 @@ export const TASKS = {
         optional: [],
     },
 };
+
+/** The choices about creatures that can be offered: those possible anywhere, and those one of the tasks takes beside it. */
+export const offeredBy = (tasks) => ['kill', 'away', 'ignore', ...['hit', 'round'].filter(name => Object.values(tasks).some(({ passes }) => passes?.includes(name)))];
+export const OFFERED = offeredBy(TASKS);

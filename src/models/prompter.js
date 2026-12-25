@@ -229,6 +229,17 @@ export class Prompter {
         return '';
     }
 
+    /**
+     * A question of its own beside whatever else is asked: promptConvo drops the older of two that run at the same time, and here neither
+     * is. It does not wait for the cooldown, which would hold up the conversation after it.
+     */
+    async promptBeside(prompt, question, tag) {
+        const messages = [{ role: 'user', content: question }];
+        const answer = await this.chat_model.sendRequest(messages, prompt);
+        await this._saveLog(prompt, messages, answer, tag);
+        return typeof answer === 'string' ? answer.split('</think>').at(-1).trim() : '';
+    }
+
     async promptCoding(messages) {
         if (this.awaiting_coding) {
             console.warn('Already awaiting coding response, returning no response.');

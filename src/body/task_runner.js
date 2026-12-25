@@ -19,7 +19,8 @@ class Ended extends Error {} // by a reflex, with the reason in the log
  * owner stops it, whatever state it is in.
  *
  * With reflexes it does what those say before a task goes on, see TaskContext, and between tasks as long as the driver has the
- * body. Never without control. What was done in between is told in the message of the task, or emitted as 'reflex'.
+ * body. Never without control. What was done in between is told in the message of the task, or emitted as 'reflex'. Just before a task
+ * that ran gives its message it emits 'ending' with it, so that whoever watches can add to its log.
  *
  * One driver has the body at a time, from its first task until release() or a stop. A driver is an object with a name,
  * which the owner sees, and yields: true if it must wait for others and not take over from them.
@@ -80,7 +81,7 @@ export class TaskRunner extends EventEmitter {
         let status = 'done';
         try {
             await this.body.takeControl(driver?.name);
-            const context = new TaskContext(this.body, run, this.reflexes && { ...REFLEX, react: (...args) => this.reflexes.react(...args), fights: task.fights });
+            const context = new TaskContext(this.body, run, this.reflexes && { ...REFLEX, react: (...args) => this.reflexes.react(...args), chosen: () => this.reflexes.choice, fights: task.fights });
             context.check();
             await this._closeLeft();
             context.check();
@@ -97,6 +98,7 @@ export class TaskRunner extends EventEmitter {
         // page, or when it gave control only after the stop
         if (stopped()) await this._giveBack();
         if (run.interrupted) status = 'interrupted';
+        this.emit('ending', run);
         this.current = null;
         finished();
         return { status, message: run.log.join('\n'), by: run.by };
@@ -143,9 +145,13 @@ export class TaskRunner extends EventEmitter {
 
     async _reactAlone(run, reaction) {
         await this._closeLeft();
-        const context = new TaskContext(this.body, run, { ...REFLEX, react: (...args) => this.reflexes.react(...args), level: reaction.level, fights: true });
-        const { text } = await reaction.run(context) ?? {};
-        if (text) run.log.push(text);
+        const context = new TaskContext(this.body, run, { ...REFLEX, react: (...args) => this.reflexes.react(...args), level: reaction.level, fights: reaction.name === 'kill' ? 'chosen' : true });
+        try {
+            const { text } = await reaction.run(context) ?? {};
+            if (text) run.log.push(text);
+        } catch (error) {
+            if (!(error instanceof Ended)) throw error;
+        }
     }
 
     /** Closes a screen of the bot that is open from before. The mod neither moves nor turns while there is one. */
@@ -246,6 +252,12 @@ class TaskContext {
         this.disturbed = 0;
     }
 
+    /** What the driver chose about creatures that this task is to carry out beside itself, as {do: 'hit' | 'round', ids, done}, or null. */
+    get choice() {
+        const choice = this.reflex?.chosen?.();
+        return choice?.do === 'hit' || choice?.do === 'round' ? choice : null;
+    }
+
     /** Tells the driver something, in words meant for a model. */
     log(text) {
         this.run.log.push(text);
@@ -287,13 +299,14 @@ class TaskContext {
         this.check();
         await body.hold([]);
         if (body.state.screen) await body.closeScreen().catch(() => {}); // what was going on in it cannot go on, and says so
-        const context = new TaskContext(body, run, { ...this.reflex, level: reaction.level, fights: true });
+        const context = new TaskContext(body, run, { ...this.reflex, level: reaction.level, fights: reaction.name === 'kill' ? 'chosen' : true });
         const { text, end } = await reaction.run(context) ?? {};
         if (text && run.log.at(-1) !== text) run.log.push(text);
-        run.reactions = [...run.reactions.filter(at => Date.now() - at < REACTIONS_MS), Date.now()];
+        // what a driver has chosen it may have done as often as it is due
+        if (!reaction.chosen) run.reactions = [...run.reactions.filter(at => Date.now() - at < REACTIONS_MS), Date.now()];
         if (end || run.reactions.length >= MOST_REACTIONS) {
             run.failed = true;
-            run.log.push(end ? `So you broke off ${run.name}.` : `That happened too often, so you gave up ${run.name}.`);
+            if (!run.reflex) run.log.push(end ? `So you broke off ${run.name}.` : `That happened too often, so you gave up ${run.name}.`);
             throw new Ended('ended');
         }
         await body.select(asked.slot ?? selected);

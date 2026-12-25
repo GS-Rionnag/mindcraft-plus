@@ -1,8 +1,9 @@
 import { isLit, isThreat, spared } from './skills/foes.js';
 import { getAway } from './skills/evade.js';
-import { Fight } from './skills/fight.js';
+import { Fight, NOTICE } from './skills/fight.js';
 import { HOTBAR, selectSlot } from './skills/hands.js';
 import { distance, flatDistance, settle, yawTo } from './skills/look.js';
+import { CutShort, cutShort } from './skills/stance.js';
 import { travelTo } from './skills/walk.js';
 
 // What the bot does without being asked, only while it has control anyway. TaskRunner asks react() in every state a task
@@ -13,6 +14,7 @@ import { travelTo } from './skills/walk.js';
 
 const FRESH_MS = 700;
 const HURT_MS = 2500; // for so long after being hurt the one who did it counts as an enemy wherever it stands
+const KNOWN_MS = 3000; // one that was seen then is there yet, when it was chosen what to do about it
 const HISSING = 7; // blocks from a lit creeper, which goes out beyond that
 const NEAR = 16; // blocks at which an enemy counts for the health to get away at
 const TELL_PLAYER_MS = 10_000;
@@ -25,7 +27,7 @@ const MODES = {
     self_preservation: 'Get out of lava and fire, up for air, and away from a creeper that is about to blow up. Interrupts all tasks.',
 };
 const ON = { self_preservation: true };
-const CHOICES = ['kill', 'away', 'ignore'];
+const CHOICES = ['kill', 'away', 'ignore', 'hit', 'round']; // the last two are carried out by the job itself, which reads choice
 
 /** The modes there are when playing through the owner's client, with the interface of the ModeController in modes.js. */
 export class ClientModes {
@@ -54,6 +56,7 @@ export class Reflexes {
         this.body = body;
         this.modes = modes;
         this.choice = null;
+        this.overruled = new Set(); // ids of creepers that the driver has said what to do about when they hiss
         this.rest = {}; // name: until when
         this.hurts = null;
         this.hurt = null; // {at, by, kind}
@@ -86,8 +89,17 @@ export class Reflexes {
      * @param {'kill' | 'away' | 'ignore'} choice.do - kill: the task waits for the fight and then goes on. away: it gets clear, and the task
      *   ends. ignore: the task goes on.
      * @param {number} [choice.leave] - the health at which it gets away whatever was chosen. Never if not given.
-     * @param {number[]} [choice.ids] - whom it is about. Those with a name or a master only count when they are in here.
+     * @param {number[]} [choice.ids] - whom it is about. Those with a name or a master only count when they are in here. It may be changed
+     *   while it holds, as leave may.
      * @param {string[]} [choice.types] - or all of these kinds. With neither, every enemy. Never a player.
+     * @param {boolean} [choice.named] - the owner has named whoever of ids is a player, who counts then as well.
+     * @param {{from: number}} [choice.unseen] - it is about one that hit and was not seen, from this yaw.
+     * @param {boolean} [choice.low] - whether the health is down to leave. Judged here when not given.
+     * @param {number[]} [choice.spare] - those to leave alone, which a fight then does not take in, unless they hit.
+     * @param {boolean} [choice.more] - something else comes when there is no way to get away, so the task does not end with that.
+     * @param {function()} [choice.begun] - called when it begins to be carried out.
+     * @param {function({ok: boolean, why: string})} [choice.done] - called when it was. why: 'killed', 'away', or what was in the way. Only the
+     *   first call counts.
      */
     choose(choice) {
         if (choice && !CHOICES.includes(choice.do)) throw new Error(`"${choice.do}" is none of ${CHOICES.join(', ')}.`);
@@ -98,26 +110,34 @@ export class Reflexes {
      * What to do about the state now, or null. Cheap, since it is asked every tick.
      * @param {Object} state
      * @param {number} [above] - only what matters more than this, the level of what is being done about another thing.
-     * @param {boolean} [fights] - the task deals with creatures itself.
+     * @param {boolean | 'chosen'} [fights] - the task deals with creatures itself, or this is a fight that was chosen, which only getting away ends.
      * @returns {{level: number, name: string, run: function(Object): Promise<{text, end}>} | null} run takes a context as a skill does.
      *   text says what happened, and end is true when the task should not go on.
      */
     react(state, above = 0, fights = false) {
         if (state.dead || state.gamemode === 'creative' || state.gamemode === 'spectator') return null;
         const all = [];
-        const add = (level, name, run) => { if (level > above && Date.now() > (this.rest[name] ?? 0)) all.push({ level, name, run }); };
+        const add = (level, name, run) => { if (level > above && Date.now() > (this.rest[name] ?? 0)) all.push({ level, name, run, chosen: name === 'kill' || name === 'away' }); };
         if (this.modes.isOn('self_preservation')) {
             if (state.in_lava) add(6, 'lava', ctx => this._leaveLava(ctx));
             else if (state.on_fire) add(5, 'fire', ctx => this._putOut(ctx));
             if (this.sinks && state.air <= this._airNeeded(state)) add(6, 'air', ctx => this._breathe(ctx));
-            if (!fights && this._around(state).some(entity => isLit(entity) && entity.away < HISSING)) add(3, 'creeper', ctx => this._backOff(ctx));
+            if (!fights && this._around(state).some(entity => isLit(entity) && !this.overruled.has(entity.id) && entity.away < HISSING)) add(3, 'creeper', ctx => this._backOff(ctx));
         }
         const { choice } = this;
-        if (choice && !fights) {
+        if (choice && (!fights || fights === 'chosen')) {
             const covered = this._covered(state);
-            const low = choice.leave !== undefined && state.health <= choice.leave && [...covered, ...this._enemies(state)].some(({ away }) => away < NEAR);
-            if (low || choice.do === 'away' && covered.length) add(2, 'away', ctx => this._getAway(ctx, low));
-            else if (choice.do === 'kill' && covered.length) add(2, 'kill', ctx => this._kill(ctx));
+            const there = covered.length > 0 || !!choice.unseen || !!choice.ids?.some(id => this._isKnown(id));
+            const low = choice.low ?? (choice.leave !== undefined && state.health <= choice.leave && [...covered, ...this._enemies(state)].some(({ away }) => away < NEAR));
+            const carryOut = (what) => async (ctx) => {
+                try {
+                    return await what(ctx);
+                } finally {
+                    choice.done?.({ ok: true, why: 'cut short' }); // unless it has told how it ended
+                }
+            };
+            if (low || choice.do === 'away' && there) add(2.5, 'away', carryOut(ctx => this._getAway(ctx, low)));
+            else if (choice.do === 'kill' && there && !fights) add(2, 'kill', carryOut(ctx => this._kill(ctx)));
         }
         return all.sort((a, b) => b.level - a.level)[0] ?? null;
     }
@@ -126,6 +146,7 @@ export class Reflexes {
     note() {
         const { hit_by } = this;
         this.hit_by = undefined;
+        if (this.choice?.named && this.choice.do !== 'ignore') return null; // the owner has said what to do about it
         if (hit_by === undefined || Date.now() - (this.players.get(hit_by) ?? 0) < TELL_PLAYER_MS) return null;
         this.players.set(hit_by, Date.now());
         return `${hit_by === null ? 'A player you did not see' : `The player ${hit_by}`} hit you. You did nothing about it. Tell the owner who it was.`;
@@ -143,8 +164,8 @@ export class Reflexes {
 
     /** Whether the choice is about a creature. */
     _isCovered(entity, state) {
-        const { ids, types } = this.choice ?? {};
-        if (entity.player !== undefined) return false;
+        const { ids, types, named } = this.choice ?? {};
+        if (entity.player !== undefined && !named) return false;
         if (ids) return ids.includes(entity.id);
         if (spared(entity)) return false;
         return types ? types.includes(entity.type) : isThreat(entity, flatDistance(entity, state), this.hurt?.by);
@@ -154,20 +175,46 @@ export class Reflexes {
         return this._around(state).filter(entity => entity.away < 24 && this._isCovered(entity, state));
     }
 
+    _isKnown(id) {
+        const entity = this.body.memory.entity(id);
+        return !!entity?.living && !entity.dying && Date.now() - entity.seen_at < KNOWN_MS;
+    }
+
     // ---- what was chosen ----
 
     async _kill(ctx) {
         const { choice } = this;
         const meant = new Set(); // one that falls over is no threat any more, and is still one of them
         const wanted = (entity) => {
-            if (this.choice === choice && this._isCovered(entity, this.body.state)) meant.add(entity.id);
+            const is_it = this._isCovered(entity, this.body.state) || !!choice.unseen && isThreat(entity, flatDistance(entity, this.body.state), this.hurt?.by);
+            if (this.choice === choice && is_it) meant.add(entity.id);
             return this.choice === choice && meant.has(entity.id);
         };
-        const fight = new Fight(ctx, wanted, { low: choice.leave ?? 0 });
-        const { ended, name } = await fight.run(this._covered(await ctx.nextState()).length);
+        choice.begun?.();
+        // the health to leave at can change with whoever comes, and the choice as well
+        const own = cutShort(ctx, () => {
+            fight.low = choice.leave ?? 0;
+            return this.choice !== choice;
+        });
+        // one that is out of view is looked for where it was
+        const start = await ctx.nextState();
+        const hidden = !this._covered(start).length && choice.ids?.find(id => this._isKnown(id));
+        const fight = new Fight(own, wanted, {
+            low: choice.leave ?? 0,
+            hurt_from: choice.unseen?.from ?? (typeof hidden === 'number' ? yawTo(start, this.body.memory.entity(hidden)) : undefined),
+            also: choice.spare && ((entity, away) => away < NOTICE && isThreat(entity, away, fight.hurt_by) && (!choice.spare.includes(entity.id) || entity.id === fight.hurt_by)),
+        });
+        let ended, name;
+        try {
+            ({ ended, name } = await fight.run(Math.max(this._covered(await ctx.nextState()).length, 1)));
+        } catch (error) {
+            if (!(error instanceof CutShort)) throw error;
+            choice.done?.({ ok: true, why: 'changed' });
+            return { text: `${fight.killed.length ? `You killed ${tell(fight.killed)}. ` : ''}You stopped fighting, because something else was to be done now.` };
+        }
         if (ended === 'hurt') return this._getAway(ctx, true, fight);
         // what cannot be got at, or was lost sight of, would be begun with again and again
-        if (ended !== 'killed' || choice.ids) this._done(choice);
+        if (ended !== 'killed' || choice.ids) this._done(choice, { ok: ended === 'killed', why: ended });
         const killed = fight.killed.length ? `You killed ${tell(fight.killed)} on the way.` : '';
         const left = ended === 'killed' ? '' : ended === 'gone' ? `The ${name} was out of view then.` : `You did not get the ${name}${fight.why ? `: ${fight.why}` : ''}.`;
         return { text: `${[killed, left].filter(Boolean).join(' ')} ${healthOf(await ctx.nextState())}` };
@@ -175,18 +222,20 @@ export class Reflexes {
 
     async _getAway(ctx, low, fight = null) {
         const { choice } = this;
+        if (!fight) choice.begun?.();
         const state = await ctx.nextState();
         const names = [...new Set([...this._covered(state), ...this._enemies(state)].map(({ type }) => type))];
-        const { away, cornered } = await getAway(ctx, (entity) => fight?.fought.has(entity.id) || this._isCovered(entity, this.body.state) || isThreat(entity, distance(entity, this.body.state), this.hurt?.by));
-        this._done(choice);
+        const { away, cornered, caught } = await getAway(ctx, (entity) => fight?.fought.has(entity.id) || this._isCovered(entity, this.body.state) || isThreat(entity, distance(entity, this.body.state), this.hurt?.by));
+        this._done(choice, { ok: away, why: away ? 'away' : cornered ? 'you know no way out' : caught ? 'you were hit on the way' : 'they followed' });
         const killed = fight?.killed.length ? `You killed ${tell(fight.killed)}. ` : '';
         const why = low ? `Your health was down to ${choice.leave}, so you` : 'You';
-        return { end: true, text: `${killed}${why} ${away ? 'got away' : cornered ? 'tried to get away, but know no way out,' : 'ran, but are not clear yet,'} from ${names.length ? `a ${names.join(' and a ')}` : 'what was there'}. ${healthOf(await ctx.nextState())}` };
+        return { end: away || !choice.more, text: `${killed}${why} ${away ? 'got away' : cornered ? 'tried to get away, but know no way out,' : caught ? 'tried to get away, but were hit on the way and did not get clear,' : 'ran, but are not clear yet,'} from ${names.length ? `a ${names.join(' and a ')}` : 'what was there'}. ${healthOf(await ctx.nextState())}` };
     }
 
     /** It is carried out, unless another has come in its place meanwhile. */
-    _done(choice) {
+    _done(choice, result) {
         if (this.choice === choice) this.choice = null;
+        choice.done?.(result);
     }
 
     // ---- what it does by itself ----

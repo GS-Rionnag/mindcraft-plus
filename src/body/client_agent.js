@@ -9,7 +9,7 @@ import { SelfPrompter } from '../agent/self_prompter.js';
 import settings from '../agent/settings.js';
 import { speak } from '../agent/speak.js';
 import { createModel, selectAPI } from '../models/_model_map.js';
-import { useVersion } from '../utils/mcdata.js';
+import { isCreature, useVersion } from '../utils/mcdata.js';
 import { profileDefaults } from '../utils/profiles.js';
 import { handleTranslation } from '../utils/translator.js';
 import { ClientBody } from './client_body.js';
@@ -17,6 +17,8 @@ import { clientActions, clientQueries, endedByStop } from './client_commands.js'
 import { ClientLink, clientConfig } from './client_link.js';
 import { ClientModes, Reflexes } from './reflexes.js';
 import { KeptStops } from './kept_stops.js';
+import { Meetings } from './meetings.js';
+import { ordersHelp } from './orders.js';
 import { MAY_ACT, OutsideAgents } from './outside_agents.js';
 import { TASKS } from './skills/index.js';
 import { TaskRunner } from './task_runner.js';
@@ -28,11 +30,19 @@ const ABOUT_BODY = `You play through the owner's own Minecraft client, with thei
 Messages come from the owner, and your replies are shown only to them. They can take the controls back at any time, and then you stop until they ask for something.
 You know only what is in view and what you saw before, which may have changed since. What is behind other blocks you have not seen, so never claim to know it.
 For now you can only look around, go to places, dig and collect blocks, eat or place what is in your hotbar, equip and discard items, craft, use chests and furnaces, and fight. If asked for more, say that you cannot do it yet.
+What is done about creatures that come while you do something else goes by your orders, which you write with setOrders: they are too fast to wait for you.
 `;
 
 const OWNER_LINES = 10; // of what the owner wrote last, in which a player to attack has to be named
+const ORDERS_ASKED = 2; // times, when the first answer cannot be read
 const BRAIN_FAILED = 'My brain disconnected, try again.'; // what every provider in src/models answers when it fails
 const ANY_TARGET = targetParam({ accepts: TARGET_FIELDS, description: '' });
+
+const ORDERS_PROMPT = (offered) => `You play Minecraft in survival through somebody's own game. Creatures come while you do a job, too fast for you to be asked each time.
+So write down now what is to be done about them. It is yours to weigh: time, health, what the owner wants, and what comes after.
+${ordersHelp(offered)}
+
+Answer with the orders and nothing else, or with "none" if you want none.`;
 
 /** Why no model can be made from a profile, or null when one can. */
 export function modelProblem({ model }) {
@@ -99,8 +109,16 @@ export class ClientAgent extends Agent {
             if (driver === this.driver) this.bot.modes.behavior_log += text + '\n';
         });
         this.driver = { name: this.name };
+        this.meetings = new Meetings(this.runner, {
+            isKind: isCreature,
+            folder: `./bots/${this.name}`,
+            keep: settings.load_memory,
+            show: line => {
+                if (settings.show_creature_choices) this.body.say(line).catch(err => console.error('Could not show a choice:', err.message));
+            },
+        });
         this.kept = new KeptStops(`./bots/${this.name}/stopped.json`);
-        this.outside = new OutsideAgents(this.runner, target => convertTarget('this tool', 'target', ANY_TARGET, target).error, { kept: this.kept });
+        this.outside = new OutsideAgents(this.runner, target => convertTarget('this tool', 'target', ANY_TARGET, target).error, { kept: this.kept, meetings: this.meetings, ownerSaid: word => this.ownerNamed(word) });
         this._startPeriods();
         link.on('agent', socket => this.outside.connect(socket));
         this.respondFunc = (from, message) => this.hear(from, message);
@@ -342,9 +360,56 @@ export class ClientAgent extends Agent {
         await this.actions.runAction(`action:${name}`, async () => {
             if (!this.mayAct()) return;
             this.cut.task = null; // it does something else now
+            this._askForOrders(name, params);
             result = await this.runner.run(name, params, this.driver);
         });
         if (result?.status === 'done' || result?.status === 'failed') return `Action output:\n${result.message}`;
+    }
+
+    // ---- orders for creatures ----
+
+    /** @returns {string} what to tell whoever wrote them. */
+    writeOrders(text) {
+        return this.meetings.write(this.name, text, word => this.ownerNamed(word)).text;
+    }
+
+    /** Asks the model once for its orders, beside what it does, which does not wait for that. Until it has answered there are none. */
+    _askForOrders(name, params) {
+        const { meetings, period } = this;
+        if (!meetings?.mayAsk(this.name) || this.no_brain) return;
+        meetings.asked(this.name);
+        const again = () => meetings.asked(this.name, false); // no answer came of it, so the next task asks
+        this._ordersOf(`${name} ${JSON.stringify(params)}`, period).then(answered => answered || again()).catch(err => {
+            console.error('Error asking for orders:', err.message);
+            again();
+        });
+    }
+
+    /** @returns {Promise<boolean>} false when the question got no answer that counts. */
+    async _ordersOf(job, period) {
+        const { meetings } = this;
+        const { items } = await this.body.inventory();
+        const { health, food } = this.body.state;
+        const has = (slots) => items.filter(({ slot }) => slots(slot)).map(({ name, count }) => count > 1 ? `${count} ${name}` : name).join(', ') || 'nothing';
+        const before = meetings.book.orders.get(this.name);
+        let question = `You have just begun with: ${job}. It goes on while you answer.\n${this.self_prompter?.isActive?.() ? `Your goal: "${this.self_prompter.prompt}".\n` : ''}` +
+            `The owner wrote last: ${(this.owner_wrote ?? []).slice(-3).map(line => JSON.stringify(line)).join(', ') || 'nothing'}.\n` +
+            `You have ${Math.round(health)} of 20 health and ${food} of 20 hunger. You wear: ${has(slot => slot >= 36 && slot < 40)}. In your off hand: ${has(slot => slot === 40)}. In your hotbar: ${has(slot => slot < 9)}.\n` +
+            'Write your orders.';
+        for (let i = 0; i < ORDERS_ASKED; i++) {
+            const answer = await this.prompter.promptBeside(ORDERS_PROMPT(meetings.offered), question, 'orders');
+            if (!answer || answer === BRAIN_FAILED || this.period !== period) return false;
+            if (meetings.book.orders.get(this.name) !== before) return true; // it has written some itself meanwhile
+            const { ok, text } = meetings.write(this.name, answer, word => this.ownerNamed(word));
+            console.log(`Orders for creatures from the model:\n${answer}\n${text}`);
+            if (ok) {
+                this.bot.modes.behavior_log += `${text}\n`;
+                return true;
+            }
+            question += `\n\nYou wrote:\n${answer}\n\n${text}\nWrite all of them again.`;
+        }
+        this.bot.modes.behavior_log += 'The orders for creatures you wrote could not be read, so there are none. Write them with setOrders.\n';
+        return true;
     }
 
     // ---- talking ----

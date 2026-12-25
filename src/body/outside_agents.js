@@ -5,6 +5,7 @@ import { TASKS } from './skills/index.js';
 import { TOOLS, WAIT_MS } from './tools.js';
 
 const HOLD_MS = 30000; // an agent thinks between two tasks, and keeps the controls for this long
+const FIRST_MS = 1500; // the first task of an agent without orders is waited for no longer, so that it can write them meanwhile
 const NAME_CHARS = 24;
 const STOPS = {
     input: 'The owner took the controls with their keyboard or mouse',
@@ -34,8 +35,11 @@ const error = (text) => ({ text, error: true });
 export class OutsideAgents {
     /**
      * @param {function(Object): string | undefined} targetProblem - what is wrong with a target param, if anything.
+     * @param {Object} [options]
+     * @param {Meetings} [options.meetings] - which goes by the orders for creatures.
+     * @param {function(string): boolean} [options.ownerSaid] - whether the owner wrote a word in the game.
      */
-    constructor(runner, targetProblem = () => undefined, { wait_ms = WAIT_MS, hold_ms = HOLD_MS, kept = new KeptStops() } = {}) {
+    constructor(runner, targetProblem = () => undefined, { wait_ms = WAIT_MS, hold_ms = HOLD_MS, kept = new KeptStops(), meetings = null, ownerSaid = () => false } = {}) {
         this.runner = runner;
         this.body = runner.body;
         this.targetProblem = targetProblem;
@@ -43,6 +47,10 @@ export class OutsideAgents {
         this.hold_ms = hold_ms;
         this.drivers = new Set(); // {name, yields, timer}, one per connection
         this.kept = kept;
+        this.meetings = meetings;
+        this.ownerSaid = ownerSaid;
+        // between two tasks nobody asks for the result
+        runner.on('reflex', (text, driver) => { if (this.drivers.has(driver)) driver.news = [...driver.news ?? [], text].slice(-10); });
         this.stopped = kept.get('outside'); // why, a key of STOPS
         this.unfinished = null; // the task that was cut off by that, as {name, params, driver}
         this.task = null; // the latest: {id, name, driver, began, result, ended}
@@ -84,11 +92,18 @@ export class OutsideAgents {
         if (!TOOLS.some(({ name }) => name === tool)) return error(`There is no tool ${tool}.`);
         clearTimeout(driver.timer);
         try {
-            if (TASKS[tool]) return await this._start(driver, tool, params);
-            return await this[`_${tool}`](driver, params);
+            if (TASKS[tool]) return this._withNews(driver, await this._start(driver, tool, params));
+            return this._withNews(driver, await this[`_${tool}`](driver, params));
         } finally {
             this._holdOn(driver);
         }
+    }
+
+    _withNews(driver, answer) {
+        const { news } = driver;
+        if (!news?.length) return answer;
+        driver.news = [];
+        return { ...answer, text: `${answer.text}\nBetween your tasks:\n${gameData(news.join('\n'))}` };
     }
 
     /** Gives the controls back when nothing comes from the agent for a while. */
@@ -128,15 +143,31 @@ export class OutsideAgents {
             console.log(`${name} of ${driver.name}: ${result.status}`);
             this._holdOn(driver);
         });
-        return this._report(task);
+        return this._report(task, this._asksForOrders(driver));
     }
 
-    /** How a task stands, once it has ended or the time a call may take is over. */
-    async _report(task) {
-        let timer;
-        await Promise.race([task.ended, new Promise(resolve => { timer = setTimeout(resolve, this.wait_ms); })]);
+    /** Whether an agent has never written orders for creatures, which it is asked for once. */
+    _asksForOrders({ name }) {
+        if (!this.meetings?.mayAsk(name)) return false;
+        this.meetings.asked(name);
+        return true;
+    }
+
+    /**
+     * How a task stands, once it has ended, the time a call may take is over, or something hit the player that the agent has no order for.
+     * @param {boolean} [ask] - for its orders too, soon, while the task goes on.
+     */
+    async _report(task, ask = false) {
+        let timer, onNews;
+        await Promise.race([task.ended, new Promise(resolve => {
+            timer = setTimeout(resolve, ask ? Math.min(FIRST_MS, this.wait_ms) : this.wait_ms);
+            onNews = (text, driver) => { if (driver === task.driver) resolve(); };
+            this.runner.on('news', onNews);
+        })]);
         clearTimeout(timer);
-        return this._taskText(task);
+        this.runner.off('news', onNews);
+        const answer = this._taskText(task);
+        return ask ? { ...answer, text: `${answer.text}\n${ASK_ORDERS}` } : answer;
     }
 
     _taskText(task) {
@@ -177,9 +208,15 @@ export class OutsideAgents {
         const lines = [`Has the controls: ${playing}.`];
         if ((this.stopped || this.runner.stopped) && this.task?.result?.by !== 'owner') lines.push(`You are STOPPED. ${this._stopText()}`);
         lines.push(this.task ? this._taskText(this.task).text : 'No task has been started yet.');
+        if (this.meetings) lines.push(`Your orders for creatures: ${this.meetings.text(driver.name) ?? 'none'}`);
         lines.push(state ? gameData(`Playing as: ${this.body.player}\nPosition: ${place(state)}\nFacing: yaw ${Math.round(state.yaw)}, pitch ${Math.round(state.pitch)}\n` +
             `Dimension: ${state.dimension}\nGamemode: ${state.gamemode}\nHealth: ${Math.round(state.health)} / 20\nHunger: ${state.food} / 20`) : NO_WORLD);
         return ok(lines.join('\n'));
+    }
+
+    _setOrders(driver, { orders }) {
+        const { ok: taken, text } = this.meetings.write(driver.name, orders, this.ownerSaid);
+        return taken ? ok(text) : error(text);
     }
 
     async _inventory() {
@@ -255,6 +292,8 @@ export class OutsideAgents {
     }
 }
 
+const ASK_ORDERS = 'You have written no orders for creatures yet. Write them now with setOrders, or "none", while your task goes on. You are asked for them only this once. ' +
+    'Until there are some, the task goes on whatever creatures do, and you are told.';
 export const MAY_ACT = 'The outside agent may act again. Tell it there what to do.';
 const NO_WORLD = 'The Minecraft client is not connected, or not in a world. The owner has to start it.';
 const place = ({ x, y, z }) => `(${[x, y, z].map(n => n.toFixed(1)).join(', ')})`;
