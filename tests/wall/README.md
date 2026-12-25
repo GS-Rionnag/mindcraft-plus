@@ -1,7 +1,7 @@
 # The page with every running test
 
 ```
-npm run wall          then open http://127.0.0.1:8600
+npm run wall          then open http://127.0.0.1:8600, or http://127.0.0.1:8600/film for the films
 ```
 
 For whoever watches the client tests rather than reads their output. It shows each test that runs, who waits, what ended and why,
@@ -13,6 +13,17 @@ of the bot mindcraft+, which passes it on. The answer shows under "What you said
 `%LOCALAPPDATA%\mindcraft-plus-tests\feedback`, with the picture, up to five from the seconds before, and what was known of the test.
 They stay until someone deletes them. Orca takes mail only from one of its own terminals, so the page uses the terminal it was started
 in, or makes one named "Test wall (mail)". Close that one only if you no longer wait for an answer.
+
+## Films
+
+`/film` plays films of the bot frame by frame. Drag over the frames to mark a stretch, draw on the picture, write what a person would
+do, and keep as many notes as you like; "Send" mails the new ones together to the same Home chat. The keys are listed on the page.
+
+- `TEST_WALL_FILMS` names films and folders of them, separated by `;` (`:` on Linux). If it is not set, that is
+  `%TEMP%\mindcraft-plus-tests\films`. Only MP4: its index tells when each frame shows, which a browser does not.
+- Notes are in `%LOCALAPPDATA%\mindcraft-plus-tests\film-notes` (`TEST_WALL_NOTES`), by what is in the film, so that a copy or a new
+  name keeps them. A note has frames counted from 0 and seconds, lines from 0 to 1 across the picture, and the pictures drawn on.
+- A key frame every second or two (`-g 20` in ffmpeg for a film with a frame a tick) keeps going backwards quick in a long film.
 
 ## What a test has to do
 
@@ -40,11 +51,13 @@ agent works on.
   127.0.0.1 that only answers to the token in the test's file.
 - `server.js` asks only for what a page has on the screen: a tile once a second, the open test up to 12 times. With no page open it
   does nothing. Pictures to go back to are in memory only, 30 MB a test and 240 MB in all, and gone when it ends.
-- **Pictures** come from the op `view` of the test mod, or, where the mod has none, from its screenshots, at most two a second.
-- **Branches without `lib/wall.js`** show the last screenshot they made, with its age. Part, checks and reason are read from their
+- **Pictures** come from the window of the game, if it has one: `window.ps1` has Windows draw it into a picture (`PrintWindow`), read only,
+  without focus and also when it is covered. It takes the window that belongs to the processes of the run, so every branch shows, and no
+  other window ever. A game without a window gives them by the op `view` of the test mod, or, where that is missing, as screenshots.
+- **Branches without `lib/wall.js`** have a picture on this PC, and none on the other. Part, checks and reason are read from their
   output, if they ran through a queue that writes it down. Otherwise the page knows who runs, the command and for how long.
 - **The other machine**, `ssh nzxt`: the page copies `source.mjs` to `~/mindcraft-tests/wall` and talks to it through the input and
-  output of ssh. Nothing listens there for it, and it ends with the page. `TEST_WALL_FAR` names other machines, or none if empty. ssh
+  output of ssh. What runs and waits there is in `~/mindcraft-tests/state` (`tests/remote`). Nothing listens there for it, and it ends with the page. `TEST_WALL_FAR` names other machines, or none if empty. ssh
   carries no environment over, so what starts a test there sets `TEST_RUN_BY` (the agent's Orca session), `TEST_RUN_FOR` (its workspace)
   and `TEST_RUN_WHY`.
 

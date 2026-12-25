@@ -34,7 +34,7 @@ Running bots needs a Minecraft server and, for real models, API keys in `keys.js
 | `npm run test:client -- walk owner` | the same for only these topics, each a file in `tests/client/topics/`. `-- --list` names them |
 | `node tests/client/terrain.js 5` | the same. Five walks of 100 blocks over natural terrain. `TRAVEL_REPEAT=5 npm run test:client -- travel` repeats the obstacle courses |
 | `node tests/client/courses/run.js` | a desktop, like the client test. Scores the bot on practice courses: `tests/client/courses/README.md` |
-| `npm run wall` | nothing. Opens no window: the page with every running test, live, is http://127.0.0.1:8600. `tests/wall/README.md` |
+| `npm run wall` | nothing. Opens no window: the page with every running test, live, is http://127.0.0.1:8600, and `/film` there plays films. `tests/wall/README.md` |
 | `npm run challenge` | a Paper server with RCON |
 
 There is no CI, so run lint and unit tests yourself and put the results in the PR.
