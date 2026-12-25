@@ -651,6 +651,7 @@ class Traveller {
             const back = () => this.trail?.slice(0, -1).toReversed() ?? null;
             let cells = back(), known = !!cells;
             let search = null, still = 0, far = 1, decided = false;
+            let mark = this.state;
             for (let i = 0; i < MAX_RESCUE; i++) {
                 const { state } = this;
                 if (!this.under) {
@@ -658,13 +659,14 @@ class Traveller {
                     cells = this.trail?.length > 1 ? back() : null;
                     known = !!cells;
                     search = null;
+                    still = 0;
                     this.rest();
                     await this.next();
                     continue;
                 }
                 const from = blockOf(state);
                 while (cells?.length && flatDistance(middle(cells[0]), state) < 0.4 && Math.abs(state.y - cells[0][1] - 0.2) < 0.6) cells.shift();
-                if (still > 15) {
+                if (still > 25) {
                     // something is there that it does not know of, or there is no air where it remembers some
                     const [x, y, z] = cells?.[0] ?? [from[0], from[1] + 1, from[2]];
                     this.felt.set(`${x},${y},${z}`, cells?.length ? { name: 'barrier', bottom: 0, top: 1 } : { name: 'water', liquid: true });
@@ -672,7 +674,9 @@ class Traveller {
                     still = 0;
                 }
                 const lost = cells?.length && distance(middle(cells[0]), state) > 2.5;
-                const shown = cells?.length && !known && [0, 1].every(up => this.waters.get(cells.at(-1)[0], cells.at(-1)[1] + up, cells.at(-1)[2]));
+                // the lower block of a wall right before it is out of view, so one that is solid is enough
+                const target = cells?.length && !known ? [0, 1].map(up => this.waters.get(cells.at(-1)[0], cells.at(-1)[1] + up, cells.at(-1)[2])) : null;
+                const shown = target && (target.every(Boolean) || target.some(block => block?.top !== undefined));
                 if (lost || shown || cells && !cells.length && !known) {
                     // nothing there, so the way it came by after all
                     cells = lost ? null : back();
@@ -714,7 +718,11 @@ class Traveller {
                 }
                 this._swimTo(cells ?? [], cells !== null && !known);
                 await this.next();
-                still = Math.hypot(this.velocity.x, this.velocity.y, this.velocity.z) < 0.02 && (cells || i > 60) ? still + 1 : 0;
+                // by the way it made and not by its speed, since it bobs up and down before a wall too
+                if (distance(mark, this.state) > 0.3 || !cells && i <= 60) {
+                    mark = this.state;
+                    still = 0;
+                } else still++;
             }
             return false;
         } finally {
@@ -770,11 +778,11 @@ class Traveller {
             swimmer.aimed = this.aimed;
             swimmer.only_known = true;
             const reason = await swimmer.go();
-            swam = true;
+            swam ||= way.cells.length > 0;
             for (const key of ['state', 'held', 'aimed', 'under', 'airborne', 'trail', 'states_out', 'velocity']) this[key] = swimmer[key];
             // what it remembered as land can be water by now, and in low water it takes a moment to come down on the ground
             for (let j = 0; reason === null && j < 20 && !this.under; j++) {
-                if (this.state.on_ground) return 'land';
+                if (this.state.on_ground) return swam ? 'land' : undefined;
                 await this.next();
             }
             this.felt.set(`${x},${y},${z}`, { name: 'barrier', bottom: 0, top: 1 });
@@ -787,7 +795,7 @@ class Traveller {
     /** Lets go in water that may be low, to see whether it comes down on the ground with its head out. */
     async _stands() {
         if (isDeep(this.waters, this.state.x, this.state.y, this.state.z)) return false;
-        for (let i = 0; i < 25 && !this.under; i++) {
+        for (let i = 0; i < 50 && !this.under; i++) { // from the top of a hop it takes up to 48
             if (this.state.on_ground) return true;
             this.hold([]);
             await this.next();
@@ -1318,7 +1326,8 @@ class Traveller {
             // over it, but standing on its top still, it would walk on over the far side
             const floor = this.world.get(move.to[0], move.to[1] - 1, move.to[2]);
             const from_ground = move.to[1] === from[1] && floor?.top >= 0.9 && !floor.climbable;
-            const on_top = move.to[1] <= from[1] && !from_ground && (state.on_ground || !state.climbing && state.y > from[1] - 0.02);
+            // in water it would sneak down to the ground beside the ladder
+            const on_top = move.to[1] <= from[1] && !from_ground && !state.in_water && (state.on_ground || !state.climbing && state.y > from[1] - 0.02);
             // and it still drifts off the edge it came over
             const drifts = this.phase === 'onto' && Math.hypot(this.velocity.x, this.velocity.z) > 0.03;
             if (left < 0.3 && !on_top && !drifts && Math.abs(state.y - move.to[1]) < 1.1) {

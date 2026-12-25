@@ -550,13 +550,15 @@ test('with little air left it goes straight up, though it knows air further away
 });
 
 test('wading is no swim, and it stays where it got to', async () => {
-    const world = new SimWorld();
-    world.fill(-10, 63, 5, 10, 63, 14, 'water');
-    for (const x of [0, 1, 2, 3, 4]) {
-        await withRunner(world, { x: x + 0.4 }, { goTo: { run: goTo } }, async ({ runner, body }) => {
-            const { message } = await runner.run('goTo', { target: { block_loc: [x, 62, 13] }, closeness: 3 });
+    for (const [wide, at, closeness, start] of [[10, [0, 62, 13], 3, { x: 0.4 }], [10, [3, 62, 13], 3, { x: 3.4 }],
+        [11, [4, 62, 14], 2, { x: 0.617, z: 2.506, yaw: 128.9 }], [4, [4, 62, 7], 1, { x: 2.284, z: 1.24, yaw: 161.1 }],
+        [15, [2, 62, 19], 2, { x: 2.569, z: 1.639, yaw: -143.7 }], [7, [1, 62, 7], 2, { x: -0.482, z: 1.57, yaw: -153.1 }]]) {
+        const world = new SimWorld();
+        world.fill(-25, 63, 5, 25, 63, 4 + wide, 'water');
+        await withRunner(world, start, { goTo: { run: goTo } }, async ({ runner, body }) => {
+            const { message } = await runner.run('goTo', { target: { block_loc: at }, closeness });
             assert.match(message, /^You walked to/);
-            assert.ok(Math.hypot(body.state.x - x - 0.5, body.state.z - 13.5) < 3.3);
+            assert.ok(Math.hypot(body.state.x - at[0] - 0.5, body.state.z - at[2] - 0.5) < closeness + 0.3);
         });
     }
 });
@@ -588,6 +590,45 @@ test('whenever it lets go in deep water it is kept afloat, and in low water it g
         await runner.release();
         for (let j = 0; j < 80 && body.has_control; j++) await body.nextState();
         assert.equal(body.has_control, false);
+    });
+});
+
+test('let go while it walks off the bank it is kept afloat, and on land the controls go back', async () => {
+    const world = new SimWorld();
+    world.fill(-20, 62, 5, 20, 63, 30, 'water');
+    const swim = { swim: { run: ctx => travel(ctx, () => ({ x: 0.5, y: 63, z: 20.5, radius: 1 })) } };
+    for (let states = 14; states < 34; states++) await withRunner(world, {}, swim, async ({ runner, body }) => {
+        const swims = runner.run('swim');
+        while (body.trace.length < states) await body.nextState();
+        runner.interrupt();
+        await swims;
+        await runner.release();
+        for (let i = 0; i < 100; i++) await body.nextState();
+        const { in_water, on_ground, z } = body.state;
+        assert.equal(body.has_control, in_water, `let go after ${states} states: at z ${z}`);
+        assert.ok(in_water || on_ground);
+    });
+});
+
+test('under a roof it says how much air is left, and does not say that it keeps the player afloat', async () => {
+    const world = new SimWorld();
+    world.fill(-1, 57, 3, 1, 63, 5, 'water');
+    world.fill(0, 57, 6, 0, 58, 22, 'water');
+    const labels = [];
+    await withRunner(world, {}, { swim: { run: ctx => travel(ctx, () => ({ x: 0.5, y: 57, z: 18.5, radius: 1 })) } }, async ({ runner, body }) => {
+        const { hold } = body;
+        body.hold = (keys, on, why) => { labels.push(why); return hold.call(body, keys); };
+        const swims = runner.run('swim');
+        while (body.state.z < 13) await body.nextState();
+        runner.interrupt();
+        await swims;
+        await runner.release();
+        const left = runner.airUnderRoof();
+        assert.ok(left > 0 && left < 15, `${left} s`);
+        assert.equal(labels.at(-1), `Under a roof, ${left} s of air: swim out!`);
+        for (let i = 0; i < 45; i++) await body.nextState();
+        assert.equal(labels.at(-1), `Under a roof, ${runner.airUnderRoof()} s of air: swim out!`);
+        assert.ok(runner.airUnderRoof() < left && body.keys.join() === 'jump');
     });
 });
 
@@ -714,6 +755,29 @@ test('onto a ladder on the ground from beside it, along the wall', async () => {
         assert.equal(reason, null);
         // it took the ladder for one to get down onto, and tried slowly for some ten seconds
         assert.ok(trace.length < 130, `${trace.length} states, begun at ${x} ${z}`);
+    }
+});
+
+test('begun under water without having seen anything, it does not swim against a wall until it drowns', async () => {
+    const world = new SimWorld();
+    world.fill(-1, 55, 4, 1, 63, 6, 'water');
+    world.fill(0, 55, 7, 0, 56, 11, 'water');
+    world.fill(-1, 55, 12, 1, 57, 15, 'water');
+    for (const [x, z] of [[-0.5, 12.5], [0.5, 13.5], [1.5, 15.5]]) for (const yaw of [-120, -60, 0, 60, 120, 180]) {
+        const { end } = await go(world, [0, 64, 0], { start: { x, y: 55, z, yaw }, radius: 1, states: 3000 });
+        assert.ok(end.health > 0 && end.on_ground && end.y > 63, `from ${x} ${z} yaw ${yaw}: health ${end.health}, at ${end.x} ${end.y} ${end.z}`);
+    }
+});
+
+test('out of a pool by the ladder at its side, without sneaking down beside it', async () => {
+    for (const [deep, top, foot, x, y, z, yaw] of [[3, 66, 61, 2.81, 64, 7.377, 30.1], [2, 66, 63, 2.528, 63, 8.313, 171.6]]) {
+        const world = new SimWorld();
+        world.fill(-4, 64 - deep, 3, 4, 63, 9, 'water');
+        world.fill(-4, 64, 10, 4, top - 1, 14, 'stone');
+        world.fill(0, foot, 9, 0, top - 1, 9, 'ladder facing=north');
+        const { trace, reason } = await go(world, [0, top, 12], { start: { x, y, z, yaw }, radius: 1, before: ({ memory }) => learnAll(memory, world, [-6, 56, -2], [6, 71, 15]) });
+        assert.equal(reason, null);
+        assert.ok(trace.length < 400 && trace.at(-1).health === 20, `${trace.length} states, begun at ${x} ${y} ${z}`);
     }
 });
 

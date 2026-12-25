@@ -201,8 +201,10 @@ OutsideAgents ─────┘                  src/body/skills/              
   `!endGoal` or a new goal came since. `tests/unit/owner_stops.test.js` plays stops and everything else in random orders.
 - Control goes back to the owner when a turn ends with no goal set. The one exception is a player in deep water, who would
   drown with the owner away: `TaskRunner.release` then keeps the controls for no driver, holds jump and does nothing else,
-  and the label says "Keeping you afloat". Where it never saw the ground below, it
-  lets go once for a second to feel whether the player can stand there. It ends when the player stands on something or the
+  and the label says "Keeping you afloat". Under a roof that does not help, so the label and the outside agents' `status`
+  and `stop` then say how many seconds of air are left. Let go in the air, such as off a bank, it waits until the player
+  has come down before it decides. Where it never saw the ground below, it
+  lets go once for up to 2.5 seconds to feel whether the player can stand there. It ends when the player stands on something or the
   water is known to be low, another task begins, or the owner touches a key or the mouse or stops the bot in any other way, which gives the controls back at once as always.
 - When no model can be made from the profile (`"model": "none"`, no API key), `ClientAgent` puts the mock model in its place,
   never asks it anything, and answers `/bot` with the reason. When a model fails while in use, a provider may leave a text

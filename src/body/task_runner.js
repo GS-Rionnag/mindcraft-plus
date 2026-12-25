@@ -1,10 +1,12 @@
 import { EventEmitter } from 'events';
-import { isDeep } from './skills/air.js';
+import { isDeep, wayUp } from './skills/air.js';
 
 const MENU_MS = 10000;
 const AFLOAT = 'Keeping you afloat'; // which the owner sees
 const BOB_STATES = 20; // in which a swimmer who holds jump is in the water again
 const PROBE = 20;
+const COMES_DOWN = 50; // the most states from the top of a hop to the ground in low water
+const TOUCHES = 40; // the most it waits for a player in the air to come down
 const BY_OWNER = ['input', 'command', 'key']; // and not by a death, leaving the world or a lost connection
 
 class Interrupted extends Error {}
@@ -150,8 +152,26 @@ export class TaskRunner extends EventEmitter {
     async release(driver = null) {
         if (this.current || this.driver !== driver || this.floating) return;
         this.driver = null;
+        if (!await this._landed()) return;
         if (this.body.has_control && this._sinks()) return this._keepAfloat();
         await this._giveBack();
+    }
+
+    /**
+     * Cut off on its way off a bank, the player is not in the water yet. So this waits until it shows where they come down.
+     * @returns {Promise<boolean>} false when somebody else has the body since, or the owner stopped it.
+     */
+    async _landed() {
+        const { body, stops } = this;
+        let before = null;
+        for (let i = 0; i < TOUCHES && body.has_control && body.state && !this._sinks(); i++) {
+            const { x, y, z, in_water, climbing, on_ground } = body.state;
+            if (in_water || climbing || on_ground && before && Math.hypot(x - before.x, y - before.y, z - before.z) < 0.03) break;
+            before = { x, y, z };
+            await body.nextState().catch(() => {});
+            if (this.current || this.driver || this.floating || this.stops !== stops) return false;
+        }
+        return true;
     }
 
     /** Whether the player goes under when all keys are let go. */
@@ -168,6 +188,13 @@ export class TaskRunner extends EventEmitter {
         return isDeep(this.body.memory, x, y, z);
     }
 
+    /** Seconds of air left when the player is under water and a roof keeps them from coming up, or else null. */
+    airUnderRoof() {
+        const { x, y, z, air } = this.body.state ?? {};
+        if (!(air < 300) || wayUp(this.body.memory, [x, y + 0.2, z].map(Math.floor))) return null;
+        return Math.max(0, Math.round(air / 20));
+    }
+
     /**
      * The owner may be away, and would drown. So the bot keeps the controls and only holds jump, until the player stands on
      * something, another task begins, or the owner takes the controls or stops it, which works as always.
@@ -180,7 +207,16 @@ export class TaskRunner extends EventEmitter {
             body.off('state', watch);
             body.off('control', end);
         };
-        const hold = (keys) => body.hold(keys, undefined, AFLOAT).catch(() => {});
+        const label = () => {
+            const seconds = this.airUnderRoof();
+            return seconds === null ? AFLOAT : `Under a roof, ${seconds} s of air: swim out!`; // the mod shows 40 characters
+        };
+        let held, shown;
+        const hold = (keys) => {
+            held = keys;
+            shown = label();
+            return body.hold(keys, undefined, shown).catch(() => {});
+        };
         let states = 0, tries = false;
         const watch = ({ on_ground, air }) => {
             if (this.current || this.driver || this.stopped || !body.has_control) return end();
@@ -190,11 +226,14 @@ export class TaskRunner extends EventEmitter {
                 tries = true;
                 hold([]);
             }
-            if (tries && (air < 295 || states > PROBE + BOB_STATES)) {
+            if (tries && (air < 295 || states > PROBE + COMES_DOWN)) {
                 tries = false;
                 hold(['jump']);
             }
-            if ((!on_ground || air < 300) && (this._deep() !== false || air < 300)) return;
+            if ((!on_ground || air < 300) && (this._deep() !== false || air < 300)) {
+                if (label() !== shown) hold(held);
+                return;
+            }
             end();
             this._giveBack().catch(err => console.error('Error giving control back:', err));
         };
