@@ -81,7 +81,7 @@ export class ClientBody extends EventEmitter {
     /**
      * Everything in view: {blocks: {type: {count, nearest: [[x, y, z], ...]}}, entities: [{id, type, player, x, y, z, height}]}.
      * Small and distant things can be missed, as a person would. A creature also has living, width and, where that shows: enemy,
-     * baby, tame, leashed, name_tag, angry, dying, holds (an item), using (for how many ticks it has drawn a bow), swelling (0 to 1).
+     * baby, tame, leashed, name_tag, angry, dying, burning, wears (items, from head to feet), holds (an item), using (for how many ticks it has drawn a bow), swelling (0 to 1).
      */
     async view(range = 64) {
         const { blocks, entities } = await this.link.ask('view', { range });

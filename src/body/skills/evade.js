@@ -144,7 +144,7 @@ export async function keepAway(ctx, { target, distance: far = 6, seconds = 10 })
 }
 
 /** Task: stand behind the shield, towards whatever attacks. Params: seconds, min_health. */
-export async function raiseShield(ctx, { seconds = 5, min_health = 4 }) {
+export async function raiseShield(ctx, { seconds = 5, min_health }) {
     const { body } = ctx;
     approachOf(body);
     const { items, selected } = await body.inventory();

@@ -30,7 +30,7 @@ const FOUGHT = targetParam({ accepts: ['entity_type', 'entity_id'], bare: ['enti
 const AVOIDED = targetParam({ accepts: ['entity_type', 'entity_id', 'player'], optional: true, bare: ['entity_type'], description: 'Whom to keep away from.' });
 const NUM = { type: 'int', domain: [1, 64, '[]'], optional: true };
 const SECONDS = { type: 'int', domain: [1, 60, '[]'], optional: true };
-const MIN_HEALTH = { type: 'int', domain: [0, 19, '[]'], optional: true, description: TASKS.attack.params.min_health.description };
+const MIN_HEALTH = { type: 'int', domain: [0, 19, '[]'], description: TASKS.attack.params.min_health.description };
 const playerOf = (agent, target) => target.player ?? (target.entity_id !== undefined ? agent.body.memory.entity(target.entity_id)?.player : undefined);
 
 /** A command mineflayer has no like of: a task by its own name. The descriptions are the task's. */
@@ -158,7 +158,7 @@ export function clientActions() {
         }),
         rebuilt(actionsList, '!attack', {
             description: `${TASKS.attack.description.replace(NO_PLAYERS, '')} ${BY_NAME}`,
-            params: { ...from(actionsList, '!attack').params, num: { ...NUM, description: TASKS.attack.params.num.description }, min_health: MIN_HEALTH },
+            params: { target: from(actionsList, '!attack').params.target, num: { ...NUM, description: TASKS.attack.params.num.description }, min_health: MIN_HEALTH },
             perform: (agent, target, num, min_health) => {
                 const player = playerOf(agent, target);
                 if (player === undefined) return agent.runTask('attack', { target, num, min_health });
@@ -167,8 +167,8 @@ export function clientActions() {
             },
         }),
         task('hitOnce', { target: FOUGHT, min_health: MIN_HEALTH }),
-        task('shoot', { target: FOUGHT, num: NUM, when_near: { type: 'string', optional: true }, min_health: MIN_HEALTH }),
-        task('raiseShield', { seconds: SECONDS, min_health: MIN_HEALTH }),
+        task('shoot', { target: FOUGHT, num: NUM, min_health: MIN_HEALTH, when_near: { type: 'string', optional: true } }),
+        task('raiseShield', { min_health: MIN_HEALTH, seconds: SECONDS }),
         task('keepAway', { target: AVOIDED, distance: { type: 'float', domain: [2, 24, '[]'], optional: true }, seconds: SECONDS }),
         task('flee', { target: AVOIDED, distance: { type: 'float', domain: [6, 48, '[]'], optional: true } }),
     ];

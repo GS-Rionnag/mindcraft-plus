@@ -42,7 +42,7 @@ public final class Reader {
         return state;
     }
 
-    /** [{slot, name, count, block, food, loaded}], the last three when it can be placed, eaten or drunk, and is a loaded crossbow. 0-8 hotbar, 9-35 inventory, 36-39 boots to helmet, 40 off hand. */
+    /** [{slot, name, count, block, food, loaded, uses, uses_left}]. block, food and loaded when it can be placed, eaten or drunk, and is a loaded crossbow. uses for what wears out. 0-8 hotbar, 9-35 inventory, 36-39 boots to helmet, 40 off hand. */
     public static JsonObject inventory(Minecraft minecraft) {
         Inventory inventory = minecraft.player.getInventory();
         JsonArray items = new JsonArray();
@@ -56,6 +56,10 @@ public final class Reader {
             if (stack.getItem() instanceof BlockItem) item.addProperty("block", true);
             if (stack.has(DataComponents.CONSUMABLE)) item.addProperty("food", true);
             if (stack.getItem() instanceof CrossbowItem && CrossbowItem.isCharged(stack)) item.addProperty("loaded", true);
+            if (stack.isDamageableItem()) {
+                item.addProperty("uses", stack.getMaxDamage());
+                item.addProperty("uses_left", stack.getMaxDamage() - stack.getDamageValue());
+            }
             items.add(item);
         }
         JsonObject result = new JsonObject();

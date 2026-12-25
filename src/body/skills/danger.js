@@ -53,7 +53,14 @@ export function threatsTo(body, state, { hurt_by, fresh = FRESH_MS, far = FAR } 
 function told(entity, approach) {
     const comes = approach.comes(entity.id);
     const does = isLit(entity) ? 'about to blow up' : isShooter(entity) && entity.using ? 'drawing its bow' : comes ? 'coming' : comes === false ? 'not coming' : null;
-    return `${entity.type} (entity ${entity.id}) ${Math.round(entity.away)} blocks away${does ? `, ${does}` : ''}`;
+    const looks = [does, entity.burning && 'burning', entity.holds && `holds ${entity.holds}`, entity.wears && `wears ${entity.wears.join(' and ')}`].filter(Boolean);
+    return `${entity.type} (entity ${entity.id}) ${[`${Math.round(entity.away)} blocks away`, ...looks].join(', ')}`;
+}
+
+/** How much a tool lasts yet. */
+function worn(items, slot) {
+    const { uses, uses_left } = items.find(item => item.slot === slot) ?? {};
+    return uses ? ` (${uses_left} of ${uses} uses left)` : '';
 }
 
 /** What the player has for a fight: "iron_sword, bow with 12 arrows, shield". */
@@ -61,7 +68,7 @@ function armed(items, selected) {
     const { melee, better, bow, shield, shield_at } = kitOf(items, selected);
     const arrows = items.filter(({ name }) => /^(arrow|spectral_arrow|tipped_arrow)$/.test(name)).reduce((sum, { count }) => sum + count, 0);
     return [
-        melee.name ?? 'bare hands',
+        melee.name ? `${melee.name}${worn(items, melee.slot)}` : 'bare hands',
         better && `a better ${better} outside your hotbar`,
         bow && `${bow.name} with ${arrows} arrows`,
         shield ? 'shield' : shield_at !== undefined && 'a shield that is not in your off hand',
@@ -70,10 +77,14 @@ function armed(items, selected) {
 
 /** The facts in one line. */
 export async function situation(ctx) {
-    const { items, selected } = await ctx.body.inventory();
-    const state = await ctx.nextState();
-    const threats = threatsTo(ctx.body, state);
-    const approach = approachOf(ctx.body);
+    const inventory = await ctx.body.inventory();
+    return facts(ctx.body, await ctx.nextState(), inventory);
+}
+
+/** The same at once, with the inventory as it was last seen. */
+export function facts(body, state, { items, selected }) {
+    const threats = threatsTo(body, state, { hurt_by: state.hurt?.by });
+    const approach = approachOf(body);
     const more = threats.length - LISTED;
     return `Enemies in view: ${threats.slice(0, LISTED).map(entity => told(entity, approach)).join('; ') || 'none'}${more > 0 ? `; ${more} more` : ''}. ` +
         `You have ${Math.round(state.health)} of 20 health, ${state.food} of 20 hunger, ${armed(items, selected)}.`;
