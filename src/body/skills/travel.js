@@ -814,9 +814,9 @@ class Traveller {
     // ---- moving ----
 
     _move() {
+        this._checkLanding();
         const move = this.moves[this.index];
         this.waiting = false;
-        this._checkLanding();
         if (ON_FOOT.has(move.type)) return this._onFoot();
         const from = this.index > 0 ? this.moves[this.index - 1].to : this.start ?? blockOf(this.state);
         // missed what it was to land on or get off to. From here it is another way. A run-up goes back a little over a block
@@ -845,7 +845,8 @@ class Traveller {
         const own = this.memory.get(...to);
         const cells = own?.top !== undefined || own?.liquid ? [to] : [to, [to[0], to[1] - 1, to[2]]];
         const known = cells.map(at => this.memory.get(...at));
-        if (known.every(block => Date.now() - block?.seen_at < MOMENT_MS)) this.landing_seen = { to, at: Date.now() };
+        const at = Math.min(...known.map(block => block?.seen_at ?? 0));
+        if (Date.now() - at < MOMENT_MS) this.landing_seen = { to, at };
         else this._ask(this.body.blocksAt(cells).then(seen => {
             if (known.every(block => seen.some(({ x, y, z, name }) => same([x, y, z], [block?.x, block?.y, block?.z]) && name === block.name))) this.landing_seen = { to, at: Date.now() };
         }));
@@ -862,7 +863,8 @@ class Traveller {
         if (this.landing?.near && this._unsure()) {
             const { to: [x, y, z], type } = this.landing;
             const before = this.pitch_before ?? this.aimed?.pitch ?? this.state.pitch;
-            const flat = type === 'drop' ? AT_EDGE : flatDistance(middle([x, y, z]), this.state);
+            // under a drop it shows only from the edge, so the eyes go at once to where it will be then
+            const flat = Math.min(flatDistance(middle([x, y, z]), this.state), type === 'drop' ? AT_EDGE : Infinity);
             this.pitch_before = before;
             return Math.max(before, Math.atan2(this.state.eye - y, flat) * 180 / Math.PI - IN_VIEW);
         }

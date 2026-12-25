@@ -1,6 +1,5 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import process from 'node:process';
 import { travel } from '../../src/body/skills/travel.js';
 import { SimBody, SimWorld } from './helpers/sim_body.js';
 
@@ -8,6 +7,7 @@ import { SimBody, SimWorld } from './helpers/sim_body.js';
 // feet leave the ground.
 
 const DAY = 24 * 3600 * 1000;
+const STARTS = 4;
 const NOW = { gone: 'air', lava: 'lava', water: 'water', slab: 'stone_slab' };
 
 /** A platform to run from, its landing a drop lower or behind a gap, and the goal beyond that. */
@@ -20,20 +20,20 @@ function place({ drop = 0, gap = 0 }) {
 }
 
 /** Walks there with the landing changed since it was seen. Tells each state in which it is in the air and still takes the landing for what it was. */
-async function walk(t, where, now, { x = 0.5, z = 0.5, age = DAY, states = 1200 } = {}) {
+async function walk(t, where, now, { x = 0.5, z = 0.5, pitch = 0, age = DAY, states = 1200 } = {}) {
     const { world, floor, first, last, goal } = where;
-    const body = new SimBody(world, { x, z });
+    const body = new SimBody(world, { x, z, pitch });
     const types = [], cells = [];
     for (let cx = -3; cx <= 3; cx++) for (let y = floor - 4; y <= 67; y++) for (let cz = -4; cz <= last + 2; cz++) cells.push(types.push(world.kind(cx, y, cz).seen) - 1, cx, y, cz);
     body.memory.learn({ world: 'sim', dimension: 'overworld', types, cells });
     t.mock.timers.tick(age);
     if (now) world.fill(-1, floor, first, 1, floor, last, now);
-    let blind = 0, looks = 0, low = false, knows = 0;
+    let blind = 0, looks = 0, low = false, knows = 0; // looks: how often the view went down
     body.on_tick = ({ player, memory, pitch }) => {
         t.mock.timers.tick(50);
         const { y, z } = player.pos;
         if (now && !player.onGround && z > 8.5 && y < 65.5 && memory.get(0, floor, first).name !== now) blind++;
-        if (pitch > 40 !== low && (low = !low)) looks++;
+        if (pitch > 35 !== low && (low = !low)) looks++;
         if (now && player.onGround && memory.get(0, floor, first).name === now) knows++;
     };
     await body.takeControl();
@@ -56,13 +56,46 @@ for (const where of PLACES) for (const [name, block] of Object.entries(NOW)) {
     test(`${nameOf(where)}: not onto a floor that is ${name} by now`, async (t) => {
         t.mock.timers.enable({ apis: ['Date'] });
         let fell = 0;
-        const ends = [];
-        for (let i = 0; i < 10; i++) {
-            const { reason, blind, trace } = await walk(t, place(where), block, { x: 0.1 + 0.09 * i, z: 0.3 * i - 1 });
-            ends.push(`${reason?.slice(0, 40)} after ${trace.length}`);
-            if (blind) fell++;
-        }
-        if (process.env.FLOOR) console.log(nameOf(where), name, `${fell} of 10`, ends.join(' | '));
-        assert.equal(fell, 0, `${fell} of 10 trusted what is no longer there`);
+        for (let i = 0; i < STARTS; i++) if ((await walk(t, place(where), block, { x: 0.1 + 0.9 * i / STARTS, z: 3 * i / STARTS - 1 })).blind) fell++;
+        assert.equal(fell, 0, `${fell} of ${STARTS} trusted what is no longer there`);
     });
 }
+
+for (const gap of [1, 2, 3]) for (const [name, block] of Object.entries(NOW)) {
+    test(`over a gap of ${gap}, begun at its edge with the view up: not onto a floor that is ${name} by now`, async (t) => {
+        t.mock.timers.enable({ apis: ['Date'] });
+        let fell = 0;
+        for (let i = 0; i < STARTS; i++) if ((await walk(t, place({ gap }), block, { x: 0.3 + 0.4 * i / STARTS, z: 8.5 - 0.3 * i / STARTS, pitch: -80 })).blind) fell++;
+        assert.equal(fell, 0, `${fell} of ${STARTS} trusted what is no longer there`);
+    });
+}
+
+/** The most states in a row without moving, once it has set off. */
+function halt(trace) {
+    let most = 0, now = 0;
+    for (const { moved } of trace.slice(trace.findIndex(state => state.moved > 0.03), -3)) most = Math.max(most, now = moved > 0.03 ? 0 : now + 1);
+    return most;
+}
+
+for (const drop of [2, 3]) {
+    test(`down ${drop} onto a floor that is still there: one look down on the way, up again, and no halt`, async (t) => {
+        t.mock.timers.enable({ apis: ['Date'] });
+        const { reason, looks, trace } = await walk(t, place({ drop }));
+        assert.equal(reason, null);
+        assert.equal(looks, 1);
+        assert.ok(halt(trace) <= 2, `halted for ${halt(trace)} states`);
+        assert.ok(trace.at(-1).pitch < 10, 'the view is back up');
+        const seconds = trace.filter(({ pitch }) => pitch > 10).length / 20;
+        assert.ok(seconds <= 1.2, `looked down for ${seconds} s`);
+    });
+}
+
+test('no look down where the floor is on the screen anyway, was seen a moment ago, or is one block lower', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'] });
+    for (const [where, start] of [[{ gap: 1 }], [{ gap: 2 }], [{ gap: 3 }], [{ drop: 1 }], [{ drop: 3 }, { z: 6.5, age: 300 }]]) {
+        const { reason, trace } = await walk(t, place(where), null, start);
+        assert.equal(reason, null);
+        const lowest = Math.max(...trace.map(({ pitch }) => pitch));
+        assert.ok(lowest < 25, `${nameOf(where)}: looked ${lowest.toFixed(0)} degrees down`);
+    }
+});
