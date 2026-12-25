@@ -702,7 +702,7 @@ class Collecting {
         };
         watch().catch(() => { /* the walk ends with the same */ });
         try {
-            return await travel(ctx, () => came ? { ...ctx.body.state, radius: 1 } : { ...point, radius: Math.max(radius, 0.5) }, SEARCH);
+            return (await travel(ctx, () => came ? { ...ctx.body.state, radius: 1 } : { ...point, radius: Math.max(radius, 0.5) }, { stay: true, search: SEARCH })).reason;
         } finally {
             ended = true;
         }
