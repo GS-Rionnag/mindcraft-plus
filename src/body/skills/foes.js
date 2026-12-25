@@ -1,3 +1,4 @@
+import { REACTION_TICKS } from '../human.js';
 import { HOTBAR } from './hands.js';
 
 // Whom one fights, and with what. Judged by what a look at a creature tells, see Looks.java.
@@ -27,8 +28,31 @@ export function isThreat(entity, away, hurt_by) {
     return !!entity.angry || entity.type.endsWith('spider') && away < NOTICED_AT;
 }
 
+const FUSE = 30; // ticks
+/** Whether a creeper is about to blow up, and has been for as long as it takes to see that. */
+export const isLit = ({ swelling }) => swelling * FUSE >= REACTION_TICKS;
+
+// what the right button opens, strips, rings or turns
+const REACTS = /chest|barrel|shulker|furnace|smoker|table|anvil|door|gate|button|lever|bed$|sign|cake|bell|jukebox|note_block|repeater|comparator|hopper|dispenser|dropper|pot$|beacon|lectern|candle|frame|log$|wood$|stem$|hyphae$|copper/;
+/** Whether the button that puts the shield up or draws the bow would do something to what is under the crosshair. */
+export const wouldUse = ({ target }, foe, held) => !!target && (target.block ? REACTS.test(target.name) || /axe$/.test(held ?? '') : target.entity !== foe?.id);
+
 /** The ids of what a blow at one creature must not reach: all that lives and is no threat. */
-export const toSpare = (entities, id, threats) => entities.filter(entity => entity.living && entity.id !== id && !threats.has(entity.id)).map(entity => entity.id);
+export function toSpare(entities, id, threats) {
+    const fair = new Set([id, ...threats.map(threat => threat.id)]);
+    return entities.filter(entity => entity.living && !fair.has(entity.id)).map(entity => entity.id);
+}
+
+/**
+ * The orders for body.aimAtCreature that hit this one: the mod then clicks by itself, in the tick in which that hits and nothing to spare is
+ * near. It needs neither the feet nor a wait, so it can also be asked for beside a walk, in every state.
+ * @param {Object} foe - an entity with away, how far it is over the ground.
+ * @param {Object[]} entities - all that are there.
+ * @param {Object[]} threats - those of them that may be hit as well.
+ */
+export const blowAt = (foe, state, entities, threats, strike = true) =>
+    // the click waits for the crosshair in any case
+    ({ strike: strike && foe.away < reachTo(foe, state) + 1.5, spare: toSpare(entities, foe.id, threats) });
 
 /** How far from its middle a creature hits, on level ground: its own width, the reach the game gives it, and the player's half. */
 export const hitsAt = (entity) => (entity.width ?? 0.6) / 2 + 0.83 + 0.3;

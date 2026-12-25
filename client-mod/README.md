@@ -135,12 +135,14 @@ need the option Use Item/Place Block set to Hold, as it is by default.
 
 | | |
 | --- | --- |
-| `/bot kill the zombie` | Fights the nearest of a kind with the best sword or axe in the hotbar, else with its fists. It steps in to hit and back out, and shoots from further off when it has a bow or a crossbow with arrows in the hotbar |
+| `/bot kill the zombie` | Fights the nearest of a kind with the best sword or axe in the hotbar, else with its fists. It steps in to hit and back out |
+| `/bot shoot the skeleton` | Shoots with the bow or crossbow in the hotbar |
+| `/bot hit it once`, `keep away from it`, `run`, `hold up your shield` | Does just that. What to do about an enemy is the model's choice when you do not say |
 | `/bot attack Steve` | Attacks a player. It does so only when you write the name yourself |
 
 It leaves alone what has a name, an owner or a lead, and villagers and golems, unless you ask for exactly that one, and does not hit or
 shoot when one of them is in the way. It backs off from a creeper that hisses and does not look endermen in the eyes. With a shield in
-the off hand it blocks arrows. At 6 of 20 health, or more when several are near, it stops, runs and tells you.
+the off hand it blocks arrows. At 6 of 20 health, or another limit the model chose, it stops, backs off and tells the model.
 
 When you take over while it draws a bow, it changes to another hotbar slot first, so that no arrow flies off.
 

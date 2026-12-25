@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { TASKS } from '../../src/body/skills/index.js';
-import { getAway } from '../../src/body/skills/fight.js';
-import { isShooter, isThreat, kitOf, spared, toSpare } from '../../src/body/skills/foes.js';
+import { Approach } from '../../src/body/skills/danger.js';
+import { getAway } from '../../src/body/skills/evade.js';
+import { isLit, isShooter, isThreat, kitOf, spared, toSpare } from '../../src/body/skills/foes.js';
+import { KEY_TICKS } from '../../src/body/human.js';
 import { step, wayOut } from '../../src/body/skills/footwork.js';
 import { ClientAgent } from '../../src/body/client_agent.js';
 import { SimWorld } from './helpers/sim_body.js';
@@ -36,6 +39,7 @@ async function among(mobs, act, { items = SWORD, health, world = new SimWorld(),
         fail: text => { log.push(text); failed = true; },
         nextState: () => left-- < 0 ? Promise.reject(new Error(`still at it after ${states} states`)) : body.nextState(),
     };
+    for (let i = 0; i < 5; i++) await ctx.nextState(); // what is in view was seen before anything is asked for
     try {
         const result = await act(ctx);
         return { body, result, log: log.join(' '), failed };
@@ -43,7 +47,9 @@ async function among(mobs, act, { items = SWORD, health, world = new SimWorld(),
         body.stop();
     }
 }
-const attack = (entity_type, num = 1) => (ctx) => TASKS.attack.run(ctx, { target: { entity_type }, num });
+const attack = (entity_type, num = 1, more) => (ctx) => TASKS.attack.run(ctx, { target: { entity_type }, num, ...more });
+const task = (name, params) => (ctx) => TASKS[name].run(ctx, params);
+const zombie = { target: { entity_type: 'zombie' } };
 
 for (const [name, kind, mobs, items, least] of [
     ['a zombie, with a sword', 'zombie', [at('zombie', 1, 10)], SWORD, 17],
@@ -79,14 +85,103 @@ test('a creeper that was in view, and comes from the side while it fights anothe
 test('too many for bare hands: it stops, gets away alive and says so', async () => {
     const { body, log, failed } = await among([at('zombie', 1, 10), at('zombie', -3, 11), at('zombie', 4, 9)], attack('zombie', 3), { items: [] });
     assert.equal(failed, true);
-    assert.match(log, /because your health was down to .* and got away/);
+    assert.match(log, /because your health was down to \d, and your limit is 6\. You backed off\./);
+    assert.match(log, /Enemies in view: .*zombie \(entity \d+\) \d+ blocks away.* You have \d+ of 20 health, .*bare hands/);
     assert.ok(body.health > 0);
 });
 
-test('a fight is not begun with low health', async () => {
-    const { body, log } = await among([at('zombie', 1, 10)], attack('zombie'), { health: 5 });
-    assert.match(log, /too low to start/);
-    assert.equal(body.strikes, 0);
+test('at what health a fight ends is for the model to say', async () => {
+    const early = await among([at('zombie', 1, 10), at('zombie', -3, 11), at('zombie', 4, 9)], attack('zombie', 3, { min_health: 17 }), { items: [] });
+    assert.match(early.log, /your limit is 17/);
+    assert.ok(early.body.health >= 11, `health ${early.body.health}`);
+    // one asked to fight with little health does, and is not told off for it
+    const low = await among([at('zombie', 1, 10)], attack('zombie'), { health: 5 });
+    assert.ok(low.body.strikes > 0);
+    assert.match(low.log, /You killed 1 zombie|your limit is 3/);
+});
+
+test('hit once and be done', async () => {
+    const { body, log, failed } = await among([at('zombie', 1, 10)], task('hitOnce', zombie));
+    assert.equal(failed, false, log);
+    assert.equal(body.strikes, 1);
+    assert.match(log, /You hit the zombie once\. Enemies in view: zombie/);
+    assert.deepEqual(body.keys, []);
+});
+
+const BOW = [{ slot: 0, name: 'iron_sword', count: 1 }, { slot: 1, name: 'bow', count: 1 }, { slot: 9, name: 'arrow', count: 20 }];
+test('it shoots when told to, and only then', async () => {
+    const shot = await among([at('zombie', 1, 24)], task('shoot', zombie), { items: BOW });
+    assert.equal(shot.failed, false, shot.log);
+    assert.equal(shot.body.shots, 3);
+    assert.equal(shot.body.strikes, 0);
+    const hit = await among([at('zombie', 1, 14)], attack('zombie'), { items: BOW });
+    assert.equal(hit.body.shots, 0);
+    assert.equal(hit.failed, false, hit.log);
+});
+
+test('one that comes too near to shoot: the model has said what then', async () => {
+    const left = await among([at('zombie', 1, 9)], task('shoot', zombie), { items: BOW });
+    assert.match(left.log, /came too near to shoot\. You/);
+    assert.equal(left.body.strikes, 0);
+    const fought = await among([at('zombie', 1, 9)], task('shoot', { ...zombie, when_near: 'fight' }), { items: BOW });
+    assert.match(fought.log, /You killed 1 zombie/);
+    assert.ok(fought.body.strikes > 0);
+    assert.match((await among([at('zombie', 1, 12)], task('shoot', zombie))).log, /no bow or crossbow in your hotbar, or no arrows/);
+});
+
+test('behind the shield no arrow hurts', async () => {
+    const items = [...SWORD, { slot: 40, name: 'shield', count: 1 }];
+    const { body, log } = await among([at('skeleton', 1, 12)], task('raiseShield', { seconds: 10 }), { items });
+    assert.match(log, /You held your shield up and were not hurt/);
+    assert.equal(body.health, 20);
+    assert.deepEqual(body.keys, []);
+    assert.match((await among([at('skeleton', 1, 12)], task('raiseShield', {}))).log, /You have no shield/);
+});
+
+test('it keeps away from a zombie, and flees from several', async () => {
+    const kept = await among([at('zombie', 1, 7)], task('keepAway', { ...zombie, distance: 5, seconds: 8 }));
+    assert.equal(kept.failed, false, kept.log);
+    assert.equal(kept.body.health, 20);
+    assert.equal(kept.body.strikes, 0);
+    const fled = await among([at('zombie', 1, 6), at('zombie', -2, 6)], task('flee', {}));
+    assert.equal(fled.failed, false, fled.log);
+    assert.match(fled.log, /You ran \d+ blocks and got away/);
+    assert.ok(fled.body.health >= 17, `health ${fled.body.health}`);
+    assert.match((await among([], task('flee', {}))).log, /not seen anything to flee from/);
+});
+
+test('who comes nearer by itself is told from who is walked up to', () => {
+    const body = new EventEmitter();
+    const zombie_at = (z, seen_at) => ({ id: 1, living: true, seen_at, x: 0, z });
+    body.memory = { entities: [zombie_at(10, 1000)] };
+    const approach = new Approach(body);
+    body.emit('state', { x: 0, z: 0 });
+    assert.equal(approach.comes(1), undefined);
+    body.memory.entities = [zombie_at(10, 1500)];
+    body.emit('state', { x: 0, z: 3 });
+    assert.equal(approach.comes(1), false);
+    body.memory.entities = [zombie_at(9, 2000)];
+    body.emit('state', { x: 0, z: 3 });
+    assert.equal(approach.comes(1), true);
+});
+
+test('the hands are no faster than a person\'s', async () => {
+    const { body } = await among([at('zombie', 1, 10), at('zombie', -3, 11), at('creeper', 4, 9)], async (ctx) => {
+        ctx.body.changes = [];
+        const { hold } = ctx.body;
+        ctx.body.hold = function(keys, ...more) {
+            this.changes.push({ tick: this.ticks, pressed: keys.filter(key => !this.keys.includes(key)) });
+            return hold.call(this, keys, ...more);
+        };
+        await attack('zombie', 2)(ctx);
+    });
+    const presses = body.changes.filter(({ pressed }) => pressed.length);
+    assert.ok(presses.length > 10);
+    const gaps = presses.slice(1).map(({ tick }, i) => tick - presses[i].tick);
+    assert.ok(Math.min(...gaps) >= KEY_TICKS, `${Math.min(...gaps)}`);
+    assert.equal(isLit({ swelling: 0.1 }), false, 'nobody sees that at once');
+    assert.equal(isLit({ swelling: 0.2 }), true);
+    assert.equal(isLit({}), false);
 });
 
 test('nothing but what attacks is hit, also right beside it', async () => {
@@ -158,7 +253,7 @@ test('whom it takes for a threat', () => {
     assert.equal(isThreat({ id: 3, type: 'iron_golem', living: true }, 2, 3), false);
     assert.equal(spared({ type: 'wolf', tame: true }), 'is a pet');
     assert.equal(isShooter({ type: 'skeleton', holds: 'iron_sword' }), false);
-    assert.deepEqual(toSpare([{ id: 1, living: true }, { id: 2, living: true }, { id: 3, living: true }, { id: 4 }], 1, new Set([2])), [3]);
+    assert.deepEqual(toSpare([{ id: 1, living: true }, { id: 2, living: true }, { id: 3, living: true }, { id: 4 }], 1, [{ id: 2 }]), [3]);
 });
 
 test('what it fights with', () => {

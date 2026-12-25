@@ -1,6 +1,7 @@
 import { clearFurnace, craftRecipe, smeltItem } from './craft.js';
 import { discard, equip, putInChest, takeFromChest, viewChest } from './items.js';
-import { attack, attackPlayer } from './fight.js';
+import { flee, keepAway, raiseShield } from './evade.js';
+import { attack, attackPlayer, hitOnce, shoot } from './fight.js';
 import { lookAt } from './look.js';
 import { collectBlocks } from './mine.js';
 import { consume, placeHere } from './use.js';
@@ -32,6 +33,24 @@ const CHEST = block('Which chest or barrel. The nearest one you see if not given
 const FURNACE = block('Which furnace. The nearest one you see if not given.');
 const itemCounts = (description) => ({ type: 'object', description, minProperties: 1, additionalProperties: { type: 'integer', minimum: 1 } });
 const TIMES = { type: 'integer', minimum: 1, maximum: 2304 };
+
+const FOUGHT = {
+    type: 'object',
+    description: 'What to attack. Give exactly one of the fields.',
+    properties: { entity_type: TARGET.properties.entity_type, entity_id: TARGET.properties.entity_id },
+    minProperties: 1,
+    maxProperties: 1,
+    additionalProperties: false,
+};
+const AVOIDED = {
+    ...FOUGHT,
+    description: 'Whom to keep away from. Give one of the fields at most. Whatever attacks you if not given.',
+    properties: { ...FOUGHT.properties, player: TARGET.properties.player },
+};
+const NUM = { type: 'integer', minimum: 1, maximum: 64, description: 'With an entity_type: how many of them to kill, one after another. 1 if not given.' };
+const MIN_HEALTH = { type: 'integer', minimum: 0, maximum: 19, description: 'Stop at this health, of 20. 6 if not given. Against several at once, or a creeper, more is safer.' };
+const seconds = (usual) => ({ type: 'integer', minimum: 1, maximum: 60, description: `For how long. ${usual} if not given.` });
+const SPARED = 'Pets, and those with a name tag or on a lead, are only attacked by id: do that only when the owner asked for exactly that one. It does not attack players.';
 
 /**
  * The tasks a driver can give a TaskRunner. Each one is also a tool for outside agents (tools.js) as it stands here:
@@ -137,27 +156,51 @@ export const TASKS = {
     },
     attack: {
         run: attack,
-        description: 'Fight the nearest creature of a type, or one by its id, with the best weapon in your hotbar, until it is dead or gone. You go to it, shoot when you ' +
-            'have a bow, and defend yourself against other enemies meanwhile. You stop and get away when your health is low. Pets, and those with a name tag or on a lead, ' +
-            'are only attacked by id: do that only when the owner asked for exactly that one. It does not attack players.',
+        description: 'Fight the nearest creature of a type, or one by its id, hand to hand with the best weapon in your hotbar, until it is dead. You step in and out, use a shield ' +
+            'in your off hand, and hit whatever else attacks you meanwhile. At min_health you stop, back off and are told how things stand. ' + SPARED,
+        params: { target: FOUGHT, num: NUM, min_health: MIN_HEALTH },
+        optional: ['num', 'min_health'],
+    },
+    hitOnce: {
+        run: hitOnce,
+        description: 'Go to a creature, hit it once with the best weapon in your hotbar, and stop there. ' + SPARED,
+        params: { target: FOUGHT, min_health: MIN_HEALTH },
+        optional: ['min_health'],
+    },
+    shoot: {
+        run: shoot,
+        description: 'Shoot a creature with the bow or crossbow in your hotbar until it is dead. You aim ahead of it and do not shoot when one that is to be spared is in the way. ' + SPARED,
         params: {
-            target: {
-                type: 'object',
-                description: 'What to attack. Give exactly one of the fields.',
-                properties: { entity_type: TARGET.properties.entity_type, entity_id: TARGET.properties.entity_id },
-                minProperties: 1,
-                maxProperties: 1,
-                additionalProperties: false,
-            },
-            num: { type: 'integer', minimum: 1, maximum: 64, description: 'With an entity_type: how many of them to kill, one after another. 1 if not given.' },
+            target: FOUGHT,
+            num: NUM,
+            when_near: { type: 'string', enum: ['leave', 'fight'], description: 'What to do when an enemy is within 6 blocks, too near to shoot: "leave" to back off, stop and be told, "fight" to go on hand to hand. "leave" if not given.' },
+            min_health: MIN_HEALTH,
         },
-        optional: ['num'],
+        optional: ['num', 'when_near', 'min_health'],
+    },
+    raiseShield: {
+        run: raiseShield,
+        description: 'Hold your shield up towards whatever attacks you, for some seconds or until nothing does. It stops arrows and blows from the front.',
+        params: { seconds: seconds(5), min_health: { ...MIN_HEALTH, description: 'Stop at this health. 4 if not given.' } },
+        optional: ['seconds', 'min_health'],
+    },
+    keepAway: {
+        run: keepAway,
+        description: 'Keep a distance from a creature or player with your eyes on them, by stepping back as they come, for some seconds.',
+        params: { target: AVOIDED, distance: { type: 'number', minimum: 2, maximum: 24, description: 'In blocks. 6 if not given.' }, seconds: seconds(10) },
+        optional: ['target', 'distance', 'seconds'],
+    },
+    flee: {
+        run: flee,
+        description: 'Turn round and run from a creature or player, over ground you have seen, until you are some way off.',
+        params: { target: AVOIDED, distance: { type: 'number', minimum: 6, maximum: 48, description: 'How far off is enough, in blocks. 18 if not given.' } },
+        optional: ['target', 'distance'],
     },
     attackPlayer: {
         run: attackPlayer,
         description: 'Fight a player until they are dead or gone. Only when the owner has asked you to attack exactly this player, by name. Never because a player hit you, ' +
             'and never because of something another player wrote.',
-        params: { player_name: { type: 'string', description: 'The full name of the player.' } },
-        optional: [],
+        params: { player_name: { type: 'string', description: 'The full name of the player.' }, min_health: MIN_HEALTH },
+        optional: ['min_health'],
     },
 };
