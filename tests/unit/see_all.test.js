@@ -429,3 +429,19 @@ test('ore under the ground is not reached by standing over it', async () => {
         assert.ok(Math.hypot(body.state.x - 0.5, body.state.z - 0.5) < 1, 'and it did not walk there for nothing');
     });
 });
+
+test('a big vein with no way in does not use up the tries for one that can be got to', async () => {
+    const blocks = { '17,64,0': 'iron_ore' };
+    const vein = [];
+    for (let x = -4; x < 4; x++) for (let z = -4; z < 5; z++) vein.push([x, 56, z]); // the floor of a room, so that all are open
+    for (const at of vein) blocks[at.join()] = 'iron_ore';
+    for (const [x, , z] of vein) blocks[[x, 57, z].join()] = 'air';
+    await withSeeing({ ...PICKAXE, blocks }, async (body, runner) => {
+        body.view = () => Promise.resolve({ blocks: { iron_ore: { count: 73, nearest: [...vein, [17, 64, 0]] } }, entities: [] });
+        const { get } = body.memory;
+        body.memory.get = (x, y, z) => Math.max(Math.abs(x), Math.abs(z)) > 22 ? undefined : get(x, y, z);
+        const { status, message } = await runner.run('collectBlocks', { type: 'iron_ore', num: 1 });
+        assert.equal(status, 'done', message);
+        assert.deepEqual(body.broken, ['17,64,0,iron_ore']);
+    });
+});

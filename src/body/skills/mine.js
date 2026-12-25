@@ -14,7 +14,7 @@ const LOOKS_AROUND = 5; // views that make a full circle
 const LONGEST = 1200; // ticks. What takes longer is not worth standing there for
 const NOTHING_CAME = 8; // blocks broken in a row with nothing to show for it
 const MAX_SKIPPED = 12;
-const MAX_SKIPPED_ALL = 60; // with see-all, which knows of many in caves with no way in, and finds that out without going there
+const MAX_TRIES = 40; // with see-all, which knows of many in caves with no way in. It takes about a second to find that out of a vein
 const SEARCH = 12; // blocks walked to find a way to one block or drop. There are others, and a longer search looks lost
 const VEIN = 3; // blocks. Where one cannot be got to, those this near cannot either
 const AT_ONCE = 6; // blocks dug before their drops are fetched
@@ -468,6 +468,7 @@ export async function collectBlocks(ctx, { type, num = 1 }) {
     await run.start();
     let without = 0; // broken since something last arrived
     let returned = 0;
+    let failed = 0; // tries. With see-all one can be the end of a whole vein
     let tried_again = false;
     let why = null;
     while (!why && (run.arrived < num || run.open.length)) {
@@ -501,7 +502,8 @@ export async function collectBlocks(ctx, { type, num = 1 }) {
         } catch (error) {
             if (!(error instanceof CannotDig)) throw error;
             run.skip(next.at, error.message);
-            if (run.skipped.size >= (ctx.body.sees_all ? MAX_SKIPPED_ALL : MAX_SKIPPED)) why = 'You gave up after trying many.';
+            failed++;
+            if (ctx.body.sees_all ? failed >= MAX_TRIES : run.skipped.size >= MAX_SKIPPED) why = 'You gave up after trying many.';
         }
     }
     await run.count();
