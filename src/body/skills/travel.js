@@ -177,7 +177,7 @@ class Traveller {
         if (this.plan?.status === 'partial' && this.memory.learned !== this.learned && this._careless()) {
             // what it goes to look at came into view, or it has seen more by now and is nearly at the end of what it knew
             const end = this.moves.at(-1);
-            const wait = this.memory.get(...blockOf(this.plan.look)) ? 2 : end && flatDistance(middle(end.to), state) < 4 ? 5 : 20;
+            const wait = this.memory.get(...blockOf(this.plan.look)) ? 2 : end && flatDistance(middle(end.to), state) < 7 ? 5 : 20;
             if (this.states_since_plan >= wait) this.replan = true;
         }
         const left = distance(state, goal);
