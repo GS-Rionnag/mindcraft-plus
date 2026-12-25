@@ -17,6 +17,7 @@ import { CORNERS, CORNERS_HELD_OUT, HELD_OUT, build } from './courses.js';
 import { readRule, shifted, tryRule } from './distil.js';
 import { random } from './learn.js';
 import { LIMITS } from './limits.js';
+import { judged, readJudge } from './judge.js';
 import { KEYS } from './physics.js';
 import { arrival, newPlayer, play } from './play.js';
 import { Fingers, Wrist } from './tape.js';
@@ -27,18 +28,24 @@ export const PLAN = {
     ahead: 22, // ticks it plans
     tries: 300, // plans it tries in a tick
     keeps: 8, // plans it keeps from tick to tick
+    judge: true, // ends of plans by what the learner found out (judge.js), and not by the way that is left alone
+    widest: 90, // degrees it may turn the view by in one change
+    slips: 6, // times it tries a plan before it keeps it with fingers that slip, if it has such fingers
     pace: 0.3, // blocks a tick it reckons with for the way that is left after the plan
 };
 const HURT = 40, FALL = 200;
 const NO_JUMP = 127 & ~KEYS.jump;
 const ALL = Object.values(KEYS);
 
+const told = new Uint8Array(200);
+
 export class Planner {
-    constructor(course, way, { seed = 1, allowed = 127, settings = PLAN, delay = LIMITS.reaction_ticks } = {}) {
-        Object.assign(this, { course, way, settings, delay });
+    constructor(course, way, { seed = 1, allowed = 127, settings = PLAN, delay = LIMITS.reaction_ticks, limits = LIMITS, later = 0, unsteady = null } = {}) {
+        Object.assign(this, { course, way, settings, delay, later, unsteady });
         this.chance = random(seed);
+        this.table = settings.table ?? (settings.judge ? readJudge() : null);
         this.bits = ALL.filter(bit => bit & allowed);
-        this.fingers = new Fingers();
+        this.fingers = new Fingers(limits);
         this.wrist = new Wrist(course.start.yaw);
         this.known = newPlayer(course); // as it was when it was last seen, which is `delay` ticks ago
         this.now = newPlayer(course); // as it must be by now
@@ -57,26 +64,29 @@ export class Planner {
         const last = t - this.delay; // the newest it can know about
         if (last > 0) {
             const at = seen[last];
-            known.tick(did[last - 1].keys, at.yaw - known.yaw);
+            known.tick(did[last - 1].really, at.yaw - known.yaw);
             // it went otherwise than reckoned
             if (Math.abs(at.x - known.x) + Math.abs(at.y - known.y) + Math.abs(at.z - known.z) > 0.01) [known.x, known.y, known.z] = [at.x, at.y, at.z];
         }
         Object.assign(now, known);
-        for (let i = Math.max(0, last); i < t; i++) now.tick(did[i].keys, did[i].yaw - now.yaw);
+        for (let i = Math.max(0, last); i < t; i++) now.tick(did[i - this.later]?.keys ?? 0, did[i].yaw - now.yaw);
 
-        for (const plan of group) plan.score = this._try(plan);
+        for (const plan of group) plan.score = this._rate(plan, Infinity);
         for (let i = group.length; i < settings.tries; i++) {
             const [a, b] = [group[Math.floor(chance() * group.length)], group[Math.floor(chance() * group.length)]];
             const plan = this._change(a.score < b.score ? a : b);
-            plan.score = this._try(plan);
             let worst = 0;
             for (let j = 1; j < group.length; j++) if (group[j].score > group[worst].score) worst = j;
+            plan.score = this._rate(plan, group[worst].score);
             if (plan.score <= group[worst].score) group[worst] = plan;
         }
         const best = group.reduce((a, b) => b.score < a.score ? b : a);
         this.out.mouse = this.wrist.tick(best.yaw[0]);
         this.out.keys = this.fingers.tick(best.keys[0]);
-        did.push({ keys: this.out.keys, yaw: this.wrist.yaw });
+        this.told = this.out.keys;
+        if (this.unsteady) this.out.keys = this.unsteady.tick(this.told);
+        // it feels what its fingers really did, but as late as everything else
+        did.push({ keys: this.told, really: this.out.keys, yaw: this.wrist.yaw });
         for (const plan of group) {
             // the end of a plan stays as it was for one more tick
             plan.keys.copyWithin(0, 1);
@@ -85,20 +95,32 @@ export class Planner {
         return this.out;
     }
 
-    /** Ticks to the goal if it did this. */
-    _try(plan) {
+    /** Ticks to the goal if it did this. With fingers that slip, a plan that needs every key on time is no good plan. */
+    _rate(plan, limit) {
+        const { slips } = this.settings, steady = this._try(plan);
+        if (!this.unsteady || !slips || steady > limit) return steady;
+        let sum = 0;
+        for (let i = 0; i < slips; i++) sum += this._try(plan, this.unsteady.copy(this.chance));
+        return sum / slips;
+    }
+
+    /** The same for one try, with steady fingers or with these. */
+    _try(plan, unsteady = null) {
         const { trial, way, course: { goal }, settings } = this;
         Object.assign(trial, this.now);
+        const { did, later } = this, n = did.length;
         const fingers = this.fingers.copy(), wrist = Object.assign(Object.create(Wrist.prototype), this.wrist), hurt = trial.damage;
         for (let t = 0; t < settings.ahead; t++) {
             const { x, z } = trial;
             const turn = wrist.tick(plan.yaw[t]) * LIMITS.degrees_per_step;
-            trial.tick(fingers.tick(plan.keys[t]), turn);
+            const keys = fingers.tick(plan.keys[t]);
+            if (later) told[t] = keys;
+            trial.tick(unsteady ? unsteady.tick(keys) : t < later ? did[n + t - later]?.keys ?? 0 : later ? told[t - later] : keys, turn);
             const part = arrival(goal, x, z, trial);
             if (part >= 0 && trial.y > 3.99) return t + part + HURT * (trial.damage - hurt);
             if (trial.y < 3) return FALL + settings.ahead - t + way.left(trial) / settings.pace;
         }
-        return settings.ahead + way.left(trial) / settings.pace + HURT * (trial.damage - hurt);
+        return settings.ahead + (this.table ? judged(this.table, way, trial, settings.pace) : way.left(trial) / settings.pace) + HURT * (trial.damage - hurt);
     }
 
     /** The same changes as in learn.js. */
@@ -113,7 +135,7 @@ export class Planner {
                 for (let t = from, to = Math.min(ahead, from + piece(ahead)); t < to; t++) keys[t] = down ? keys[t] | bit : keys[t] & ~bit;
             } else if (what < 0.8) {
                 const to = chance() < 0.5 ? ahead : Math.min(ahead, from + piece(ahead));
-                const by = (chance() < 0.5 ? -1 : 1) * 0.15 * Math.exp(chance() * Math.log(600));
+                const by = (chance() < 0.5 ? -1 : 1) * 0.15 * Math.exp(chance() * Math.log(this.settings.widest / 0.15));
                 for (let t = from; t < to; t++) yaw[t] += by;
             } else {
                 const by = piece(20), [to, start] = what < 0.9 ? [from + by, from] : [from, from + by];

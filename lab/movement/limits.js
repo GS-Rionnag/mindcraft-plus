@@ -23,3 +23,17 @@ export const LIMITS = {
     // Degrees for one step of the mouse at the game's default sensitivity. From the game.
     degrees_per_step: 0.15,
 };
+
+// How far off a person's presses and releases are. The limits above are the same for everyone; this comes on top.
+export const PERSON = {
+    // Spread (standard deviation) of the moment a key goes down or up, around the moment meant. The project's research
+    // reckons with 20 to 30 ms; typists' key holds vary by 24 ms (Dhakal et al., as above).
+    spread_ms: 25,
+    // Now and then one comes a whole tick late. How often is a guess.
+    slip: 0.05,
+    // The hand is told this many ticks ahead, as a person gets ready for a beat. Without it nothing could come too early.
+    later: 1,
+};
+
+/** The two limits for tapping that are shown side by side. Both are guesses. */
+export const TAPPING = { fast: LIMITS, slow: { ...LIMITS, max_presses_per_second: 5 } };

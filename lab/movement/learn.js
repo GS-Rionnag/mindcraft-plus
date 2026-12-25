@@ -29,9 +29,10 @@ export function tapeLength(way, course) {
  * @param {Object} options
  * @param {number} options.tries - how many tapes it may play
  * @param {number} [options.allowed] - bits of the keys it may use
+ * @param {number} [options.widest] - degrees it may turn the view by in one change
  * @param {{keys: Uint8Array, yaw: Float32Array}} [options.advice] - a tape to begin from instead of random ones
  */
-export function learn(course, { seed, tries, allowed = 127, limits = LIMITS, advice = null }) {
+export function learn(course, { seed, tries, allowed = 127, limits = LIMITS, advice = null, widest = 90 }) {
     const chance = random(seed);
     const way = new Way(course);
     const length = tapeLength(way, course);
@@ -67,7 +68,7 @@ export function learn(course, { seed, tries, allowed = 127, limits = LIMITS, adv
                 for (let t = from; t < to; t++) keys[t] = down ? keys[t] | bit : keys[t] & ~bit;
             } else if (what < 0.8) { // look elsewhere, for a while or from then on
                 const to = chance() < 0.5 ? length : Math.min(length, from + piece(length));
-                const by = (chance() < 0.5 ? -1 : 1) * 0.15 * Math.exp(chance() * Math.log(600));
+                const by = (chance() < 0.5 ? -1 : 1) * 0.15 * Math.exp(chance() * Math.log(widest / 0.15));
                 for (let t = from; t < to; t++) yaw[t] += by;
             } else if (what < 0.9) { // do the rest later
                 const by = piece(20);

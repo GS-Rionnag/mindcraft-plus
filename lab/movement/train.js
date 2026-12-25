@@ -1,6 +1,6 @@
 // Runs the learner many times over and keeps what it found.
 //
-// node lab/movement/train.js [set ...]     sets: free plain advice slow_fingers corners. All of them if none is named
+// node lab/movement/train.js [set ...]     sets: free plain advice slow_fingers ceilings corners. All of them if none is named
 //
 // Uses 6 threads at most, at low priority. Results: results/movement-lab/<set>.json
 
@@ -33,6 +33,8 @@ const SETS = {
     advice: seeds(20).flatMap(seed => [false, true].map(told => ({ course: 'low', seed: 100 + seed, tries: 40000, told }))),
     // fingers that manage 5 presses a second and not 7
     slow_fingers: seeds(6).map(seed => ({ course: 'low', seed, tries: 200000, limits: { ...LIMITS, max_presses_per_second: 5 } })),
+    // ceilings the first rule had never met, to read the rhythm from
+    ceilings: ['high_4', 'high_5'].flatMap(course => seeds(6).map(seed => ({ course, seed, tries: 100000 }))),
     // how much there is to win at corners: the same learner with four times as many tries, with and without jumping
     corners: ['zigzag', 'zigzag_b'].flatMap(course => [127, NO_JUMP].flatMap(allowed => seeds(3).map(seed => ({ course, seed: 200 + seed, tries: 800000, allowed })))),
 };

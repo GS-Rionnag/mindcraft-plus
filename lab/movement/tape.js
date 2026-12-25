@@ -1,7 +1,7 @@
 // A tape is what the hands do, tick by tick: the keys that are down and the steps the mouse moves. Wishes become a tape
 // only through `legal`, which keeps to what a human hand can do (limits.js).
 
-import { LIMITS, TICK_MS } from './limits.js';
+import { LIMITS, PERSON, TICK_MS } from './limits.js';
 
 const SECOND = 1000 / TICK_MS;
 const ALL_KEYS = 7;
@@ -48,6 +48,49 @@ export class Fingers {
             this.down ^= bit;
             since[key] = now;
         }
+        return this.down;
+    }
+}
+
+/**
+ * What the keys really do when a person means to press them so: each press and release comes a little early or late. It is
+ * between the hands of a rule and the game, in the simulator and in the real client alike.
+ */
+export class Unsteady {
+    /** @param {() => number} chance - random numbers from 0 to 1 */
+    constructor(chance, person = PERSON) {
+        this.chance = chance;
+        this.person = person;
+        this.meant = this.down = this.now = 0;
+        this.coming = []; // [the time in ticks, the key's bit, whether it goes down], in order for each key
+        this.last = new Float64Array(ALL_KEYS);
+    }
+
+    /** The same hands at this moment, with other luck from now on. */
+    copy(chance) {
+        const other = Object.create(Unsteady.prototype);
+        return Object.assign(other, this, { chance, coming: this.coming.slice(), last: this.last.slice() });
+    }
+
+    /** @param {number} keys - meant to be down `later` ticks from now. @returns {number} what is down in this tick */
+    tick(keys) {
+        const { chance, person, last } = this;
+        for (let key = 0; key < ALL_KEYS; key++) {
+            const bit = 1 << key;
+            if (((keys ^ this.meant) & bit) === 0) continue;
+            const normal = Math.sqrt(-2 * Math.log(1 - chance())) * Math.cos(2 * Math.PI * chance());
+            // it aims for the middle of the tick before the one in which the game should notice
+            const at = this.now + person.later - 0.5 + normal * person.spread_ms / TICK_MS + (chance() < person.slip ? 1 : 0);
+            last[key] = Math.max(at, last[key] + 0.01);
+            this.coming.push([last[key], bit, (keys & bit) !== 0]);
+        }
+        this.meant = keys;
+        this.coming = this.coming.filter(([at, bit, press]) => {
+            if (at > this.now) return true;
+            this.down = press ? this.down | bit : this.down & ~bit;
+            return false;
+        });
+        this.now++;
         return this.down;
     }
 }

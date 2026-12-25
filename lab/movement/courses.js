@@ -147,7 +147,31 @@ export const CORNERS_HELD_OUT = {
     bends_5: { kind: 'bends', legs: path('S9 E15 S8 W4 S7'), width: 3 },
 };
 
+/** For what came after the corners: goals that are not in front, and gaps with fingers that slip. To practise on. */
+export const TURNED = {
+    behind_a: { kind: 'open', distance: 24, angle: 150 },
+    behind_b: { kind: 'open', distance: 18, angle: -105 },
+    behind_c: { kind: 'bends', legs: path('S8 E6 S7'), width: 3, yaw: 165 },
+    gaps: COURSES.gaps,
+    gaps_b: COURSES.gaps_b,
+};
+
+/** Kept out of learning. */
+export const TURNED_HELD_OUT = {
+    open_behind: HELD_OUT.open_behind, // was looked at before: this is where it walked backwards
+    behind_1: { kind: 'open', distance: 26, angle: -170 },
+    behind_2: { kind: 'open', distance: 14, angle: 115 },
+    behind_3: { kind: 'bends', legs: path('S6 W7 S9'), width: 3, yaw: -150 },
+    behind_4: { kind: 'corridor', length: 22, ceiling: 3, width: 3, yaw: 180 },
+    gaps_1: { kind: 'gaps', sizes: [2, 3, 3], run: 6, width: 2 },
+    gaps_2: { kind: 'gaps', sizes: [3, 2, 2, 3], run: 8, width: 3 },
+};
+/** Corridors to learn the rhythm in for ceilings the first rule had never met, and to try it: 4 and 5 high, and one between. */
+export const CEILINGS = { high_4: { kind: 'corridor', ceiling: 4 }, high_5: { kind: 'corridor', ceiling: 5 } };
+export const CEILINGS_HELD_OUT = { high_4_long: { kind: 'corridor', ceiling: 4, length: 60, width: 2 }, high_5_askew: { kind: 'corridor', ceiling: 5, length: 35, width: 5, start_x: 0.8, yaw: -25 }, high_6: { kind: 'corridor', ceiling: 6, length: 45 } };
+const JUDGE = { judge: { kind: 'open', distance: 14, angle: 0 } };
+
 export function build(name) {
-    const settings = { ...CORNERS, ...CORNERS_HELD_OUT, ...COURSES, ...HELD_OUT }[name];
+    const settings = { ...JUDGE, ...CEILINGS, ...CEILINGS_HELD_OUT, ...TURNED, ...TURNED_HELD_OUT, ...CORNERS, ...CORNERS_HELD_OUT, ...COURSES, ...HELD_OUT }[name];
     return { name, kind: settings.kind, settings, ...KINDS[settings.kind](settings) };
 }

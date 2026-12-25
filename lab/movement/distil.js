@@ -35,6 +35,15 @@ export function shifted(course, chance) {
     return { ...course, start: at };
 }
 
+/** Puts a person's unsteady keys between a rule and the game, if there are any in `hands`. */
+export function handed(act, { unsteady }) {
+    if (!unsteady) return act;
+    return (t, player) => {
+        const now = act(t, player);
+        return { keys: unsteady.tick(now.keys), mouse: now.mouse };
+    };
+}
+
 /** The three ways to play that are compared. Each gets settings of its own, tuned alike. */
 export const STYLES = {
     plain: { hop: false }, // sprints, and jumps only over holes
@@ -42,10 +51,10 @@ export const STYLES = {
     learned: { hop: true }, // sprints and taps jump to the beat from the tapes
 };
 
-export function tryRule(course, way, settings, beats, style, each) {
+export function tryRule(course, way, settings, beats, style, each, hands = {}) {
     const { hop, held } = STYLES[style];
-    const rule = new Rule(course, settings, hop ? beats : {}, { held });
-    return play(course, way, Math.ceil(way.left(course.start) / 0.14) + 40, (t, player) => rule.act(t, player), each);
+    const rule = new Rule(course, settings, hop ? beats : {}, { held, ...hands });
+    return play(course, way, Math.ceil(way.left(course.start) / 0.14) + 40, handed((t, player) => rule.act(t, player), hands), each);
 }
 
 function tune({ beats, style, seed }) {
@@ -87,7 +96,7 @@ function inThread(job) {
     });
 }
 
-function jumpsOf(runs) {
+export function jumpsOf(runs) {
     const jumps = [];
     for (const run of runs) {
         const course = build(run.course);

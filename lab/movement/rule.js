@@ -54,6 +54,12 @@ function hole(blocks, { x, z }, yaw) {
     return { edge, end };
 }
 
+/** The rhythm for a height. One that was never met is like the nearest that was. */
+function beatFor(beats, high) {
+    const met = Object.keys(beats);
+    return beats[high] ?? (met.length ? beats[met.reduce((a, b) => Math.abs(b - high) < Math.abs(a - high) ? b : a)] : undefined);
+}
+
 export class Rule {
     /**
      * @param {Object} course
@@ -61,14 +67,17 @@ export class Rule {
      * @param {Object<number, number>} beats - ticks from jump to jump, by headroom. Without any it jumps only over holes
      * @param {boolean} [held] - keeps the jump key down instead of tapping it
      */
-    constructor(course, settings, beats, { held = false, delay = LIMITS.reaction_ticks } = {}) {
+    constructor(course, settings, beats, { held = false, delay = LIMITS.reaction_ticks, limits = LIMITS, later = 0, press = {} } = {}) {
         this.course = course;
         this.settings = settings;
         this.beats = beats;
         this.held = held;
         this.way = new Way(course, settings.room);
         this.free = new Way(course);
-        this.fingers = new Fingers();
+        this.fingers = new Fingers(limits);
+        this.lengths = press; // ticks it holds the jump key, by headroom. As short as can be if it is not there
+        this.length = this.shortest = limits.min_press_ticks;
+        this.later = later; // ticks from what the hands are told to what they do
         this.wrist = new Wrist(course.start.yaw);
         this.delay = delay;
         this.seen = [];
@@ -103,10 +112,10 @@ export class Rule {
         let jump = false;
         if (t >= this.due) {
             const { edge, end } = hole(course.blocks, here, wrist.yaw);
-            const beat = beats[headroom(course.blocks, here.x, here.z)];
+            const high = headroom(course.blocks, here.x, here.z), beat = beatFor(beats, high);
             const flight = beat ?? 12;
             const lands = Math.max(speed, 0.28) * flight;
-            if (edge - speed <= settings.edge && edge < FAR) jump = true;
+            if (edge - speed * (1 + this.later) <= settings.edge && edge < FAR) jump = true;
             else if (beat && speed >= settings.slowest) {
                 const straight = Math.abs(wrap(to.yaw - wrist.yaw)) < settings.askew && (to.corner > settings.corner * lands || to.bend < settings.askew);
                 const ground = lands < edge - settings.spare || lands > end + settings.spare;
@@ -114,11 +123,12 @@ export class Rule {
             }
             if (jump) {
                 this.press = t;
+                this.length = beatFor(this.lengths, high) ?? this.shortest;
                 this.due = t + flight;
             }
         }
         // the shortest press there is leaves the most time to let go before the next
-        const down = this.held ? jump || t < this.due : t < this.press + LIMITS.min_press_ticks;
+        const down = this.held ? jump || t < this.due : t < this.press + this.length;
         this.now.keys = this.fingers.tick(down ? RUN | KEYS.jump : RUN);
         return this.now;
     }

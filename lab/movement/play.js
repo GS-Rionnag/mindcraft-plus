@@ -7,7 +7,8 @@ import { Player } from './physics.js';
 const HURT = 40; // ticks a lost half heart counts for. Large: arriving hurt is no way to be fast
 
 export function newPlayer(course) {
-    return new Player(course.blocks, { ...course.start, y: FLOOR });
+    const { vx = 0, vz = 0, sprinting = false } = course.start; // a start in the middle of a run
+    return Object.assign(new Player(course.blocks, { y: FLOOR, ...course.start }), { vx, vz, sprinting });
 }
 
 /** The part of the last tick after which the middle of the body was in the goal, or -1. */
