@@ -18,7 +18,8 @@ const NEAR_MISSED = 2.5; // blocks
 const BESIDE = 1.05; // from the middle of a block to that of the one in front of it, and a little
 const WAY_CLEARED = 12; // leaves taken out of one way
 const MAX_CLEARED = 5; // things taken away to get at one block, one behind the other
-const AT_ONCE = 6; // blocks dug before their drops are fetched
+const FALL_STATES = 14; // until a drop has come down two blocks
+const AT_ONCE = 10; // blocks dug before their drops are fetched
 const LEANS_BEFORE = 8; // ticks before a block breaks, in which the view begins to go to the next
 const SETTLED_MS = 150; // an answer about a block can have been on its way when it broke
 export const FALLS = /^(sand|red_sand|suspicious_sand|gravel|suspicious_gravel|dragon_egg|.*_concrete_powder|(chipped_|damaged_)?anvil)$/;
@@ -328,6 +329,34 @@ class Collecting {
         return [...this.known.values()].filter(({ at }) => !this.skipped.has(key(at))).map(block => ({ ...block, cost: cost(block) })).sort((a, b) => a.cost - b.cost);
     }
 
+    /** Forgets the drops that came by themselves: they were the near ones. */
+    async settleOpen() {
+        const had = this.arrived;
+        const came = await this.count() - had;
+        const { state } = this.ctx.body;
+        if (came > 0) this.open = this.open.toSorted((a, b) => flatDistance(middleOf(b.at), state) - flatDistance(middleOf(a.at), state)).slice(0, -came);
+    }
+
+    /**
+     * The next one, when it is a few steps on and all drops lie on the way there: they come while one walks, so nobody stops
+     * for them.
+     */
+    beyond() {
+        const { state } = this.ctx.body;
+        this.recallNear(state);
+        const next = this.best(state);
+        if (!next) return null;
+        const to = middleOf(next.at);
+        const [dx, dz] = [to.x - state.x, to.z - state.z];
+        const way = Math.hypot(dx, dz);
+        if (way < 1 || way > REACH + 2.5 || Math.abs(next.at[1] - state.y) > 2) return null;
+        const onWay = ({ x, z }) => {
+            const along = ((x - state.x) * dx + (z - state.z) * dz) / way;
+            return along > -0.8 && along < way + 0.6 && Math.abs((x - state.x) * dz - (z - state.z) * dx) / way < 1.1;
+        };
+        return this.open.every(({ at }) => at[1] > state.y - 0.5 && onWay(middleOf(at))) && this.lying(state).every(onWay) ? next : null;
+    }
+
     /** The next one that can be dug from here. */
     async atHand() {
         const state = await this.ctx.nextState();
@@ -512,6 +541,7 @@ class Collecting {
             if (first) return [first, ...this.within(state_now).filter(other => !sameBlock(other.at, at)).slice(0, this.room - 1)];
             // what it uncovered is seen a tick later
             this.recallNear(await ctx.nextState());
+            if (!this.room) await this.settleOpen();
             return this.within(ctx.body.state).slice(0, this.room);
         }, { broke });
     }
@@ -534,6 +564,36 @@ class Collecting {
             this.open.some(({ at }) => flatDistance(e, middleOf(at)) < 3.5 && e.y < at[1] + 1.5));
         items.forEach(({ item }) => this.drops.add(item));
         return items.filter(({ id }) => !this.tried.has(id)).sort((a, b) => flatDistance(a, state) - flatDistance(b, state));
+    }
+
+    /**
+     * Which drop to go to so that others are picked up in passing: [that one, those]. Else it would stop at each in a row of them.
+     * @param {Object[]} items - the nearest first.
+     */
+    alongDrops(items, state) {
+        const level = (drop) => Math.abs(this.landing(drop).height - state.y) < 0.5;
+        const [first, ...others] = items;
+        if (!level(first)) return [first, []];
+        for (const drop of others.filter(level).reverse()) {
+            const [dx, dz] = [drop.x - state.x, drop.z - state.z];
+            const way = Math.hypot(dx, dz);
+            const passes = ({ x, z }) => Math.abs((x - state.x) * dz - (z - state.z) * dx) / way < 0.8;
+            const nearer = others.slice(0, others.indexOf(drop));
+            if (way < REACH + 1 && passes(first) && this.openTo(drop, state)) return [drop, [first, ...nearer.filter(it => level(it) && passes(it))]];
+        }
+        return [first, []];
+    }
+
+    /** Whether one can walk straight to a point on the same level, by what is known. */
+    openTo({ x, z }, state) {
+        const { memory } = this.ctx.body;
+        const way = flatDistance({ x, z }, state);
+        const feet = Math.floor(state.y + 0.01);
+        for (let along = 0; along < way; along += 0.3) {
+            const [px, pz] = [state.x + (x - state.x) * along / way, state.z + (z - state.z) * along / way].map(Math.floor);
+            if ([0, 1].some(up => memory.get(px, feet + up, pz)?.top !== undefined) || memory.get(px, feet - 1, pz)?.top === undefined) return false;
+        }
+        return true;
     }
 
     /**
@@ -655,7 +715,7 @@ class Collecting {
         const wanted = had + this.open.length;
         let problem = null;
         const guessed = new Set();
-        const flying = new Set(); // drops it set out for before they lay still
+        let falling = FALL_STATES;
         const missed = []; // places it could not get to. What lies beside them is out of reach too
         const near = (point) => missed.some(place => distance(place, point) < NEAR_MISSED);
         // a drop cannot be picked up for half a second, and those that are near come by themselves
@@ -668,11 +728,19 @@ class Collecting {
         for (let i = 0; i < 2 * this.open.length + 2 && await this.count() < wanted; i++) {
             const state = await ctx.nextState();
             const before = this.arrived;
-            const item = this.lying(state).find(drop => !near({ ...drop, y: this.landing(drop).height }));
-            if (item) {
-                // one still in the air may come down elsewhere, such as behind the wall it was dug from
-                if (item.y - this.landing(item).height < 0.4 || flying.has(item.id)) this.tried.add(item.id);
-                flying.add(item.id);
+            const seen = this.lying(state).filter(drop => !near({ ...drop, y: this.landing(drop).height }));
+            const still = seen.filter(drop => drop.y - this.landing(drop).height < 0.4);
+            // one in the air may come down elsewhere, such as behind the wall it was dug from
+            if (seen.length && !still.length && falling-- > 0) {
+                i--;
+                continue;
+            }
+            const items = still.length ? still : seen;
+            if (items.length) {
+                const [item, passed] = this.alongDrops(items, state);
+                const last = before + passed.length;
+                passed.forEach(({ id }) => this.tried.add(id));
+                this.tried.add(item.id);
                 // on the edge of a hole one stands right over a drop and does not reach it: step into the hole
                 const [x, z] = [Math.floor(item.x), Math.floor(item.z)];
                 let { height, unseen } = this.landing(item);
@@ -687,11 +755,11 @@ class Collecting {
                 const point = below ? { x: x + 0.5, y: Math.floor(height + 0.01), z: z + 0.5 } :
                     beside ? { x: x + 0.5, y: level, z: z + 0.5 } : { x: item.x, y: height, z: item.z };
                 await this.clearWay(point);
-                const failed = await this.goFor(point, below ? 0.5 : beside ? BESIDE : 0.9, before);
+                const failed = await this.goFor(point, below ? 0.5 : beside ? BESIDE : 0.9, last);
                 if (failed) missed.push(point);
                 problem = failed ?? problem;
                 await ctx.body.hold([]);
-                if (!await this.more(before, 9) && beside && !failed) await this.stepUp(point, before);
+                if (!await this.more(last, Date.now() > ready ? 6 : 9) && beside && !failed) await this.stepUp(point, before);
                 continue;
             }
             // none is in view. It may lie where the block was, out of sight
@@ -767,8 +835,9 @@ export async function collectBlocks(ctx, { type, num = 1 }) {
     let why = null;
     while (!why && (run.arrived < num || run.open.length)) {
         // first all that is at hand, then their drops together, as one would
+        if (run.open.length) await run.settleOpen();
         const enough = run.arrived + run.open.length >= num || run.open.length >= AT_ONCE;
-        let next = enough ? null : await run.atHand();
+        let next = enough ? null : await run.atHand() ?? run.beyond();
         if (!next && run.open.length) {
             const { came, spots } = await run.gather();
             without = came ? 0 : without + spots.length;
