@@ -48,11 +48,17 @@ async function getHungry() {
     await server('effect clear @a');
 }
 
+/** An oak as the game grows it. With 4 logs, as one in three has, its leaves hang at head height. */
+const oak = (x, z, logs) => [`fill ${x - 2} ${logs - 63} ${z - 2} ${x + 2} ${logs - 62} ${z + 2} oak_leaves`,
+    `fill ${x - 1} ${logs - 61} ${z - 1} ${x + 1} ${logs - 60} ${z + 1} oak_leaves`, `fill ${x} -60 ${z} ${x} ${logs - 61} ${z} oak_log`];
+
 /** What each builds, and what it does: null when it went well, else what went wrong. */
 const SCENES = {
     grass: [[], () => collected('grass', 3, 'dirt')],
     dirt: [['fill 2 -60 3 4 -60 3 dirt', 'setblock 3 -59 3 dirt'], () => collected('dirt', 4, 'dirt')],
-    tree: [['fill 2 -58 4 6 -57 8 oak_leaves', 'fill 3 -56 5 5 -55 7 oak_leaves', 'fill 4 -60 6 4 -56 6 oak_log'], () => collected('wood', 5, 'oak_log')],
+    tree: [oak(4, 6, 5), () => collected('wood', 5, 'oak_log')],
+    'low tree': [oak(4, 6, 4), () => collected('wood', 4, 'oak_log')],
+    'trees that touch': [[...oak(4, 6, 4), ...oak(8, 7, 5), ...oak(5, 10, 4)], () => collected('wood', 10, 'oak_log')],
     stone: [['fill -1 -60 4 1 -59 4 stone', 'give @a stick 1', 'give @a wooden_pickaxe 1'], () => collected('stone', 4, 'cobblestone')],
     sand: [['fill 0 -60 4 0 -58 4 sand'], () => collected('sand', 3, 'sand')],
     'stone without a pickaxe': [['fill -1 -60 4 1 -59 4 stone'], async () => {
@@ -76,6 +82,15 @@ const SCENES = {
         await server('difficulty peaceful');
         const alone = await has('bread') === 1 && await has('pufferfish') === 1 && await has('potion') === 1;
         return done && alone ? null : flat(text);
+    }],
+    'eat berries over grass': [['give @a sweet_berries 3', 'difficulty easy', 'effect give @a hunger 30 255 true'], async () => {
+        await getHungry();
+        await server('tp @a 0.5 -60 0.5 0 60'); // the crosshair on the grass, where a click plants them
+        await sleep(200);
+        const { done, text } = await task('consume', { item_name: 'sweet_berries' });
+        await server('difficulty peaceful');
+        const { text: view } = await app.call('view');
+        return done && await has('sweet_berries') === 2 && !view.includes('sweet_berry_bush') ? null : flat(text);
     }],
     place: [['give @a stick 1', 'give @a cobblestone 5'], async () => {
         const { done, text } = await task('placeHere', { type: 'cobblestone' });

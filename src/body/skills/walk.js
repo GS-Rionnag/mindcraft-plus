@@ -49,11 +49,12 @@ function groundOf({ body }, { block, entity, point }) {
  * Goes to a target by what was seen on the way.
  * @param {{name, point, block, entity}} target - as find in look.js gives it. An entity is followed when it moves.
  * @param {number} near - how close to get, in blocks. As close as one can stand when that is less.
+ * @param {number} [search] - how many blocks a way may be searched for, on top of twice the way there. For what is not worth a long search.
  * @returns {Promise<string | null>} why it did not get there, in words, or null when it did.
  */
-export function travelTo(ctx, target, near) {
+export function travelTo(ctx, target, near, search) {
     return travel(ctx, () => {
         const solid = target.block && ctx.body.memory.get(...target.block)?.top !== undefined;
         return { ...groundOf(ctx, target), radius: Math.max(near, solid ? REACH_BLOCK : 0.5) };
-    });
+    }, search);
 }

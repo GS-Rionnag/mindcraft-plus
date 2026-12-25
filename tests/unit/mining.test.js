@@ -6,6 +6,8 @@ import { meant } from '../../src/body/skills/names.js';
 import { pickFood } from '../../src/body/skills/use.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
 import { START, world } from './helpers/fake_body.js';
+import { SimWorld } from './helpers/sim_body.js';
+import { SimMiner } from './helpers/sim_miner.js';
 import { MiningBody } from './helpers/mining_body.js';
 
 async function withBody(options, fn) {
@@ -111,6 +113,51 @@ test('it looks up a trunk that leaves hide, also where it saw air long before th
     });
 });
 
+/** Collects in a world where things fall, collide and are hidden. @returns the result, the body, and how far it went and for how many states. */
+async function collectIn(build, type, num, seed = 1, start = {}) {
+    const sim = new SimWorld();
+    build(sim);
+    const random = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+    const body = new SimMiner(sim, start, random);
+    let far = 0;
+    body.on('state', ({ x, z }) => { far = Math.max(far, Math.hypot(x - 0.5, z - 0.5)); });
+    try {
+        const { status, message } = await collect(new TaskRunner(body, TASKS), type, num);
+        return { status, message, body, far, states: body.trace.length };
+    } finally {
+        body.stop();
+    }
+}
+
+/** An oak as the game grows it. With 4 logs its leaves hang at head height. */
+function oak(sim, x, z, logs) {
+    sim.fill(x - 2, 61 + logs, z - 2, x + 2, 62 + logs, z + 2, 'oak_leaves');
+    sim.fill(x - 1, 63 + logs, z - 1, x + 1, 64 + logs, z + 1, 'oak_leaves');
+    sim.fill(x, 64, z, x, 63 + logs, z, 'oak_log');
+}
+
+test('from in a hole it goes to a drop on the grass, and not far away in search of it', async () => {
+    const build = sim => { sim.set(0, 63, 0, 'air'); sim.set(0, 64, 3, 'oak_log'); };
+    const results = await Promise.all([1, 2, 3].map(seed => collectIn(build, 'wood', 1, seed, { y: 63 })));
+    for (const { status, message, far, states } of results) {
+        assert.equal(status, 'done', message);
+        assert.ok(far < 6 && states < 400, `went ${far.toFixed(0)} blocks away, ${states} states`);
+    }
+});
+
+test('a tree whose leaves hang at head height gives its wood', async () => {
+    const { status, message, far } = await collectIn(sim => oak(sim, 4, 6, 4), 'wood', 4);
+    assert.equal(status, 'done', message);
+    assert.ok(far < 16, `went ${far.toFixed(0)} blocks away`);
+});
+
+test('drops that came by themselves are not looked for again', async () => {
+    const { message, body } = await collectIn(sim => oak(sim, 4, 6, 5), 'wood', 10);
+    assert.match(message, /see no more wood.*5 oak_log arrived/);
+    assert.doesNotMatch(message, /Drops lie/);
+    assert.ok(body.turned < 1100, `turned ${body.turned.toFixed(0)} degrees`);
+});
+
 test('stone needs a pickaxe in the hotbar, and is left alone without one', async () => {
     const blocks = { '0,64,3': 'stone', '1,64,3': 'stone' };
     await withBody({ blocks, items: [{ slot: 4, name: 'wooden_pickaxe', count: 1 }] }, async (body, runner) => {
@@ -206,10 +253,27 @@ test('"food" is real food that does no harm, and there is a plain reason when th
     assert.match(pickFood([potion, puffer], 10).problem, /pufferfish, which can harm you/);
     assert.match(pickFood([potion, { ...bread, slot: 20 }], 10).problem, /bread is in your inventory and not in your hotbar/);
     assert.match(pickFood([potion], 10).problem, /no food/);
+    assert.match(pickFood([golden, { ...bread, slot: 20 }], 10).problem, /bread is in your inventory/, 'not the golden one for that');
+    assert.match(pickFood([golden], 0).problem, /not hungry.*worth keeping/);
+    const untold = [potion, bread].map(({ nutrition, ...item }) => item);
+    assert.equal(pickFood(untold, 10).name, 'bread', 'a mod from before nutrition');
     await withBody({ items: [potion, puffer, { ...bread, count: 2 }] }, async (body, runner) => {
         body.state.food = 10;
         assert.match((await runner.run('consume', { item_name: 'food' })).message, /consumed 1 bread/);
         assert.match((await runner.run('consume', { item_name: 'pufferfish' })).message, /consumed 1 pufferfish/);
+    });
+});
+
+test('berries are eaten and not planted', async () => {
+    const berries = { slot: 0, name: 'sweet_berries', count: 3, food: true, block: true, nutrition: 2 };
+    await withBody({ items: [berries] }, async (body, runner) => {
+        body.has_control = true;
+        await body.aimAt({ x: 0.5, y: 63.99, z: 2.5 });
+        body.has_control = false;
+        body.state.food = 10;
+        const { message } = await runner.run('consume', { item_name: 'sweet_berries' });
+        assert.match(message, /from 10 to 15/);
+        assert.ok(!Object.values(body.changes).includes('sweet_berries'));
     });
 });
 

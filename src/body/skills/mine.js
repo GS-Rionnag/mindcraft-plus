@@ -10,6 +10,8 @@ const LOOKS_AROUND = 5; // views that make a full circle
 const LONGEST = 1200; // ticks. What takes longer is not worth standing there for
 const NOTHING_CAME = 8; // blocks broken in a row with nothing to show for it
 const MAX_SKIPPED = 12;
+const SEARCH = 12; // blocks walked to find a way to one block or drop. There are others, and a longer search looks lost
+const WAY_CLEARED = 12; // leaves taken out of one way
 const AT_ONCE = 6; // blocks dug before their drops are fetched
 const AGAIN_MS = 10000; // what is in view is sent again within 8 s. What was not has been out of view
 const SETTLED_MS = 150; // an answer about a block can have been on its way when it broke
@@ -218,12 +220,14 @@ class Collecting {
 
     /** What is known and not given up on, the one that takes the least going and turning first. */
     choices(state) {
-        const cost = ({ at }) => {
+        const cost = ({ at, name }) => {
             const point = middleOf(at);
             const away = distance(point, { ...state, y: state.eye });
             // what stands on the ground is better than a hole in it. One under the feet can be dug once the player has moved on
             const low = at[1] >= state.y - 0.01 ? 0 : inOwnColumn(state, at) ? 100 : 2;
-            return (away <= REACH ? away * 0.3 : away) + turnTo(state, point) / 30 + low;
+            // under another block there is no room to step in for the drop, so the upper one goes first. The drops of a trunk lie at its foot
+            const roofed = !isLog(name) && at[1] <= state.y + 0.01 && this.ctx.body.memory.get(at[0], at[1] + 1, at[2])?.top !== undefined ? 3 : 0;
+            return (away <= REACH ? away * 0.3 : away) + turnTo(state, point) / 30 + low + roofed;
         };
         return [...this.known.values()].filter(({ at }) => !this.skipped.has(key(at))).map(block => ({ ...block, cost: cost(block) })).sort((a, b) => a.cost - b.cost);
     }
@@ -233,6 +237,54 @@ class Collecting {
         const state = await this.ctx.nextState();
         this.recallNear(state);
         return this.choices(state).find(({ at, cost }) => cost < 100 && distance(middleOf(at), { ...state, y: state.eye }) <= REACH);
+    }
+
+    /**
+     * Takes away the leaves that a straight walk to a point runs into, as under a low tree. Only over a few blocks of level
+     * ground, and only leaves: anything else is walked around.
+     */
+    async clearWay(point) {
+        const { ctx } = this;
+        const { memory } = ctx.body;
+        for (let i = 0; i < WAY_CLEARED; i++) {
+            const state = await ctx.nextState();
+            const way = flatDistance(point, state);
+            if (way < 0.3 || way > REACH + 1.5 || Math.abs(point.y - state.y) > 1.1) return;
+            const [ux, uz] = [(point.x - state.x) / way, (point.z - state.z) / way];
+            const feet = Math.floor(state.y + 0.01);
+            let leaf;
+            for (let along = 0; along <= way && !leaf; along += 0.2) {
+                for (const side of [0, HALF_WIDTH, -HALF_WIDTH]) for (const y of [feet + 1, feet]) {
+                    const block = memory.get(Math.floor(state.x + ux * along - uz * side), y, Math.floor(state.z + uz * along + ux * side));
+                    if (!leaf && block && isLeaves(block.name)) leaf = block;
+                }
+            }
+            if (!leaf) return;
+            const at = [leaf.x, leaf.y, leaf.z];
+            if (distance(middleOf(at), { ...state, y: state.eye }) > REACH) return;
+            try {
+                await dig(ctx, at, leaf.name);
+            } catch (error) {
+                if (error instanceof CannotDig) return;
+                throw error;
+            }
+            for (let n = 0; n < 3; n++) await ctx.nextState(); // what was behind it comes into view
+        }
+    }
+
+    /** Whether leaves at head height keep one from standing near a block, by what was seen. */
+    leavesAround([x, y, z], state) {
+        const { memory } = this.ctx.body;
+        const feet = Math.floor(state.y + 0.01);
+        if (y - feet > 3) return false;
+        let leaves = false;
+        for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
+            if (!dx && !dz) continue;
+            const [body, head, ground] = [0, 1, -1].map(dy => memory.get(x + dx, feet + dy, z + dz));
+            if (head && isLeaves(head.name) || body && isLeaves(body.name)) leaves = true;
+            else if (body && head && body.top === undefined && head.top === undefined && ground?.top !== undefined) return false;
+        }
+        return leaves;
     }
 
     /** Leaves hide the upper part of a trunk: looks up where it goes on, from below if need be. */
@@ -255,7 +307,8 @@ class Collecting {
         const foot = { name: 'the foot of the tree', point: { x: x + 0.5, y: state.y, z: z + 0.5 } };
         if (y - state.y > 7) return;
         if (flatDistance(foot.point, state) > 0.6) {
-            await travelTo(ctx, foot, 0.35);
+            await this.clearWay(foot.point);
+            await travelTo(ctx, foot, 0.35, SEARCH);
             await ctx.body.hold([]);
         }
         state = await ctx.nextState();
@@ -308,11 +361,14 @@ class Collecting {
         const point = middleOf(at);
         const up = Math.abs(point.y - state.eye);
         const far = distance(point, { ...state, y: state.eye }) > REACH;
-        const near = Math.min(2.5, Math.max(0.6, Math.sqrt(Math.max(0, REACH ** 2 - up ** 2)) - 0.4));
+        const furthest = Math.max(0.6, Math.sqrt(Math.max(0, REACH ** 2 - up ** 2)) - 0.4);
         let problem = null;
         if (far) {
             if (up > REACH + 0.4 && flatDistance(point, state) < 4) throw new CannotDig(at[1] > state.y ? 'it is too high up' : 'it is too far down');
-            problem = await travelTo(ctx, { name, point, block: at }, Math.hypot(near, at[1] - state.y));
+            const goTo = (near) => travelTo(ctx, { name, point, block: at }, Math.hypot(near, at[1] - state.y), SEARCH);
+            // under a low tree nobody can stand. From further off its leaves can be reached
+            problem = await goTo(this.leavesAround(at, state) ? furthest : Math.min(2.5, furthest));
+            if (problem && furthest > 2.5 && this.leavesAround(at, await ctx.nextState())) problem = await goTo(furthest);
             await ctx.body.hold([]);
         }
         const there = await ctx.nextState();
@@ -336,6 +392,35 @@ class Collecting {
         return items.filter(({ id }) => !this.tried.has(id)).sort((a, b) => flatDistance(a, state) - flatDistance(b, state));
     }
 
+    /**
+     * Where a drop lies: {height, unseen}. It may have been in the air when it was last seen, so this follows it down through
+     * what is known to be free. unseen: what is under that was never seen.
+     */
+    landing(item) {
+        const { memory } = this.ctx.body;
+        const [x, z] = [Math.floor(item.x), Math.floor(item.z)];
+        const from = Math.floor(item.y + 0.01);
+        for (let y = from; y > from - 24; y--) {
+            const under = memory.get(x, y - 1, z);
+            // on a path or a slab it lies in the block itself
+            const height = y + (memory.get(x, y, z)?.top ?? 0);
+            if (!under) return { height, unseen: true };
+            if (under.top !== undefined || under.liquid || height > y) return { height, unseen: false };
+        }
+        return { height: item.y, unseen: false };
+    }
+
+    /** Steps up to a hole and looks in. A drop shows over the rim before the floor does, and nobody steps into the unknown. */
+    async lookInto(x, y, z) {
+        const { ctx } = this;
+        const point = { x: x + 0.5, y, z: z + 0.5 };
+        await travelTo(ctx, { name: 'the hole', point: { ...point, y: y + 1 } }, 1.3, SEARCH);
+        await ctx.body.hold([]);
+        if (ctx.body.memory.get(x, y - 1, z)) return;
+        await aim(ctx, point);
+        for (let i = 0; i < 4 && !ctx.body.memory.get(x, y - 1, z); i++) await ctx.nextState(); // what is seen arrives every tick or so
+    }
+
     /** Waits until more has arrived than before. */
     async more(than, states) {
         for (let i = 0; i < states; i++) {
@@ -348,7 +433,7 @@ class Collecting {
     /** Picks up what the blocks broken lately dropped. */
     async gather() {
         const { ctx } = this;
-        const had = await this.count();
+        const had = this.arrived; // at the last count, for some came by themselves while the rest was dug
         const wanted = had + this.open.length;
         let problem = null;
         const guessed = new Set();
@@ -364,9 +449,17 @@ class Collecting {
             if (item) {
                 this.tried.add(item.id);
                 // on the edge of a hole one stands right over a drop and does not reach it: step into the hole
-                const below = state.y - item.y > 0.45;
-                const point = below ? { x: Math.floor(item.x) + 0.5, y: Math.floor(item.y + 0.01), z: Math.floor(item.z) + 0.5 } : { x: item.x, y: state.y, z: item.z };
-                problem = await travelTo(ctx, { name: item.item, point }, below ? 0.5 : 0.9) ?? problem;
+                const [x, z] = [Math.floor(item.x), Math.floor(item.z)];
+                let { height, unseen } = this.landing(item);
+                if (unseen && height < state.y - 0.45) {
+                    await this.lookInto(x, Math.floor(height), z);
+                    ({ height } = this.landing(item));
+                }
+                const below = state.y - height > 0.45;
+                // else at its own height: from in a hole a drop on the grass is above the feet, and at their height is only earth
+                const point = below ? { x: x + 0.5, y: Math.floor(height + 0.01), z: z + 0.5 } : { x: item.x, y: height, z: item.z };
+                await this.clearWay(point);
+                problem = await travelTo(ctx, { name: item.item, point }, below ? 0.5 : 0.9, SEARCH) ?? problem;
                 await ctx.body.hold([]);
                 await this.more(before, 9);
                 continue;
@@ -377,7 +470,8 @@ class Collecting {
             guessed.add(key(spot.at));
             const place = { ...middleOf(spot.at), y: Math.min(spot.at[1], state.y) };
             if (flatDistance(place, state) > 1.3) {
-                problem = await travelTo(ctx, { name: 'where it was', point: place }, 1.2) ?? problem;
+                await this.clearWay(place);
+                problem = await travelTo(ctx, { name: 'where it was', point: place }, 1.2, SEARCH) ?? problem;
                 await ctx.body.hold([]);
             } else if (this.arrived === before && !this.lying(state).length) {
                 await aim(ctx, place);
