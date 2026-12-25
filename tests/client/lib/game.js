@@ -196,7 +196,8 @@ export const walking = async () => {
 };
 
 /** Waits until the bot has the controls, or with false until the owner has. */
-export const bot = (on, limit) => until(`control to be the ${on ? 'bot' : 'owner'}'s`, async () => { const now = await status(); return now.bot === on && now; }, limit);
+// A look takes a few milliseconds of each tick, so an answer that takes 7 s on a quiet PC took over 15 on a busy machine
+export const bot = (on, limit = 30) => until(`control to be the ${on ? 'bot' : 'owner'}'s`, async () => { const now = await status(); return now.bot === on && now; }, limit);
 
 /** Puts the player where every topic begins, facing south. */
 export const home = async () => {
