@@ -10,7 +10,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
-import { COURSES, HELD_OUT, build } from './courses.js';
+import { COURSES, FLOOR, HELD_OUT, build } from './courses.js';
 import { random } from './learn.js';
 import { play, playTape } from './play.js';
 import { Rule, SETTINGS, headroom, readBeats } from './rule.js';
@@ -28,6 +28,10 @@ const TUNERS = { plain: [1], held: [1, 2], learned: [1, 2, 3] }; // seeds, a thr
 export function shifted(course, chance) {
     const { start } = course;
     const at = { ...start, x: start.x + (chance() - 0.5) * 0.2, z: start.z + (chance() - 0.5) * 0.8 };
+    // not into the wall behind: the game would push the player out of it, and the simulator would not
+    const free = ({ x, z }) => course.blocks.free(x - 0.3, FLOOR + 0.01, z - 0.3, x + 0.3, FLOOR + 1.8, z + 0.3);
+    if (!free(at)) at.z = 2 * start.z - at.z;
+    if (!free(at)) throw new Error('The player would start in a wall.');
     return { ...course, start: at };
 }
 
