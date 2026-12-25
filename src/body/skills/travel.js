@@ -184,7 +184,7 @@ class Traveller {
     /** One state's worth. @returns undefined to go on, or how it ended. */
     async _act() {
         const { state } = this;
-        if (this.eyes) Object.assign(this.eyes, { spare: 0, why: '' }); // unless this state turns out to be a good one
+        if (this.eyes) Object.assign(this.eyes, { spare: 0, glance: 0, why: '' }); // unless this state turns out to be a good one
         const goal = this.goal();
         if (this._settled() && distance(state, goal) <= goal.radius && !state.climbing) {
             this.hold([]);

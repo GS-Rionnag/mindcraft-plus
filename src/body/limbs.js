@@ -18,7 +18,8 @@ function share(body, own) {
  * Hands out two shares, each of which looks like the body: main and side.
  *
  * eyes is what the two agree by: the main job writes spare, for how many ms it can do without its eyes from now on, way,
- * the yaw it goes along, and why, what keeps it from lending them. lent is true while the side job has them. The main job
+ * the yaw it goes along, and why, what keeps it from lending them. glance is as spare, for a small turn, with which the way
+ * stays on the screen: that is also possible down a slope. lent is true while the side job has them. The main job
  * goes on aiming meanwhile. past is written by the side job: creatures the walk is to pass at a distance, as in aside.js. Its newest wish is kept, and sent when it gets the eyes back.
  *
  * Once ended() is true nothing goes from a share to the client any more, whoever has control by then.
@@ -28,7 +29,7 @@ export class Limbs {
         this.body = body;
         this.interrupted = interrupted;
         this.closed = false;
-        this.eyes = { spare: 0, way: 0, why: '', lent: false, past: [] };
+        this.eyes = { spare: 0, glance: 0, way: 0, why: '', lent: false, past: [] };
         this.wish = null; // where the main job wants to look, as [method, ...params]
         const wish = (name) => (...params) => this._act(() => {
             this.wish = [name, ...params];

@@ -12,6 +12,7 @@ const BEGINS = [16, 36]; // degrees from the way at which it comes to mind to lo
 const BESIDE = 70; // degrees from the way. Nobody looks after a thing for longer
 const ARRIVED = 3; // degrees
 const NO_TURN = 4; // degrees. Less is no movement of the head but a twitch
+const ON_SCREEN = 35; // degrees the head can turn with the way still on the screen
 const STARES = 20; // degrees kept from an enderman's face, which makes it attack
 
 /** Whether a turn from the way by this many degrees would lead over the face of an enderman. */
@@ -47,7 +48,7 @@ function notNow(ctx, state, thing, { way, aside, begins, turn, states }) {
     if (Math.abs(aside) < begins) return { why: 'it was right ahead' };
     if (Math.abs(aside) > BESIDE) return { why: 'it was too far to the side' };
     if (!turn) return null;
-    if (eyes.spare < states * 50) return { why: eyes.why || 'the way was busy', refused: true };
+    if ((Math.abs(turn) <= ON_SCREEN ? eyes.glance : eyes.spare) < states * 50) return { why: eyes.why || 'the way was busy', refused: true };
     if (meetsStare(body.memory, state, way, turn)) return { why: 'an enderman was there', refused: true };
     return null;
 }
@@ -88,7 +89,7 @@ export async function lookInPassing(ctx, target, random = Math.random) {
             const thing = inMemory(body.memory, target, state, FAR + 10);
             if (!thing) continue;
             ({ name } = thing);
-            const way = eyes.spare > 0 ? eyes.way : yawTo({ x: 0, z: 0 }, moved);
+            const way = eyes.glance > 0 ? eyes.way : yawTo({ x: 0, z: 0 }, moved);
             const states = TURN_STATES + rest;
             // where it is in the middle of the glance
             const then = { x: state.x + moved.x * (states - rest / 2), z: state.z + moved.z * (states - rest / 2) };

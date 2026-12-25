@@ -230,7 +230,8 @@ OutsideAgents ─────┘                  src/body/skills/              
 - Something beside a walk (a prototype: `watch`, `hit` and `round` of `goTo`, off unless given): a task can have `beside(params)`, a job
   that runs with it on the same body. `limbs.js` gives each its share of the body: the walk has everything, and lends its eyes,
   and nothing else, when its way is safe to walk without looking (`laneAhead` in `skills/steer.js`). Meanwhile `Steer` keeps to
-  the line with the keys alone. `skills/passing.js` has these jobs. `watch` is a glance: the head turns until the thing is well
+  the line with the keys alone. A glance leaves the way on the screen, so it is also lent (`eyes.glance`) down a slope with steps of
+  one block, but not where a jump, a deeper drop or unseen ground comes. `skills/passing.js` has these jobs. `watch` is a glance: the head turns until the thing is well
   on the screen and back (`glanceTurn`), and the crosshair does not go onto it. For a hit the mod goes to the nearest part of
   the hitbox, a little inside its edge (`HitPoint.java`, the one place that chooses it), moves along with the creature, and clicks
   once, only when the click will land (`canStrike` in `Motor.java`). The walk passes who is to be hit at 3 blocks (`eyes.past`,
