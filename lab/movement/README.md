@@ -5,7 +5,9 @@ move? Nothing the bot uses imports this folder.
 
 | File | What it is |
 | --- | --- |
-| `limits.js` | What a human hand can do and how uneven it is, with the source of each number or "guess" |
+| `limits.js` | What a human hand can do and how uneven it is, with the source of each number or "guess". The fingers come from `human_limits.json` |
+| `look.js` | How a run looks: how much the view turns and shakes, and how busy the fingers are |
+| `hop.js` | The bot's walker with a sprint-jump added, as an opponent |
 | `physics.js` | How a player moves in 26.1.2, tick by tick. About 2.5 million ticks a second |
 | `courses.js`, `way.js` | The practice courses, the held-out variants, and the straight ways on them |
 | `tape.js` | Turns wishes into key presses and mouse steps a hand could make. `Unsteady` makes them come early or late like a person's |
@@ -34,6 +36,8 @@ node lab/movement/corners.js --others       the same on the courses the rule was
 node lab/movement/person.js                 exact hands against a person's, 7 and 5 presses a second. Nine minutes
 node lab/movement/natural.js                natural ground and tunnels, practice. Needs client/survey.js 11 6 for the ground
 node lab/movement/natural.js --held-out     the same on another world's ground and other tunnels. Do not tune after looking at this
+node lab/movement/natural.js --second --styles walker,hop,sight,easy --runs 10    a third world, copied after the calm planner was done
+node lab/movement/natural.js --only 11- --styles easy --variants '{"new": {"of": "easy", "settings": {"keep": 1}}}'    to tune, on practice ground
 node lab/movement/page.js out.html          the page
 ```
 
@@ -81,6 +85,23 @@ What the planner knows is a grid that begins full of `UNKNOWN` and is filled wit
 unknown block, as ground to land on or as a ceiling, ends there and costs more; beside the body an unknown block is a wall. The
 way leads through the unknown as if it were open but a little longer, so it goes and looks, and it looks up or down at what it wants
 to know. A block it could not see from near by is not asked for again.
+
+## Calm hands
+
+With nothing but time in its score the planner shook: 100 to 150 times in 100 blocks it turned its view straight back. `EASY` in
+`natural.js` is the calm one. In ticks, a degree of turning costs 0.03, turning back at once 1.5, a key press 0.3, a jump 1, a tick
+with a key to the side 0.1 and one with the key back 0.3. Switched on one by one, two runs on each of
+nine practice walks, the price of turning costs about 4% more time and the others nothing one can see. What else it took:
+
+- **It keeps its plan** unless another is half a tick better, and all plans are tried with the same luck. Alone this changes little.
+- **Changes that make a plan calmer**, such as a view that rests. Random changes only ever add something.
+- **Plans that look along the way and walk.** Without them it walked backwards for seconds: turning, letting go of one key and
+  pressing another are of no use one at a time.
+- **It looks before it goes**, or it is in the air over ground it never saw, where every plan looks deadly.
+- **The head** goes up or down only for something out of view, or to see what it stands on when it had to guess.
+- **No sneak key.** Ducked, it got into gaps where the way knows no floor.
+
+What it still does wrong: it jumps down ledges it cannot climb again when it has not seen how the way goes on.
 
 ## In the mod
 
