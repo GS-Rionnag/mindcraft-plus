@@ -23,8 +23,8 @@
 //
 // The workspace goes there as a git commit nobody sees: new files too, unless git ignores them, and only what the other side does not have.
 // Your index, branch and files are not touched. When this is stopped, in whatever way, the run there is stopped as well.
-// Its own exit codes: 69 the other machine cannot be reached and nothing ran, 70 something else went wrong before it ran, 255 the
-// connection was lost, and those at the top of there.mjs.
+// Its own exit codes: 69 the other machine cannot be reached and nothing ran, 70 something else went wrong before it ran, or its
+// results did not arrive, 255 the connection was lost, and those at the top of there.mjs.
 // Where to look when something is wrong there: there.mjs.
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
@@ -303,7 +303,7 @@ async function main() {
     const known = !lost && (!options.back || await takeBack(id, root, files));
     // only now: until here they were nowhere else
     if (known) spawnSync(...over(`node ${script} forget`), { input: JSON.stringify({ id }) + '\n', stdio: ['pipe', 'ignore', 'ignore'] });
-    process.exitCode = code ?? 1;
+    process.exitCode = (code ?? 1) || (known ? 0 : 70); // whoever reads the results next must not take missing ones for good ones
 }
 
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => stop());
