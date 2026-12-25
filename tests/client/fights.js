@@ -1,6 +1,6 @@
 // Fights in a real client in survival on normal difficulty, with the skills but no agent, and tells for each case how often it won and died.
 //
-// Usage: node tests/client/fights.js [--times 5] [--trace] [case ...]
+// Usage: node tests/client/fights.js [--times 5] [--trace] [--plain] [case ...]   --plain: without jumps for critical hits
 //        node tests/client/fights.js --list
 //
 // A case is a scene, or a creature with when and with what, such as zombie:night:sword. Whether the player died and the creature fell is
@@ -11,6 +11,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { ClientBody } from '../../src/body/client_body.js';
 import { ClientLink } from '../../src/body/client_link.js';
+import { HABITS } from '../../src/body/skills/fight.js';
 import { TASKS } from '../../src/body/skills/index.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
 import { killAll, seconds, sleep, until } from './lib/checks.js';
@@ -20,6 +21,7 @@ import { RELAY_PORT, game, removeTemp, token } from './lib/places.js';
 
 const args = process.argv.slice(2);
 const tracing = args.includes('--trace') && args.splice(args.indexOf('--trace'), 1).length > 0;
+if (args.includes('--plain')) HABITS.criticals = args.splice(args.indexOf('--plain'), 1).length === 0;
 const times = args.includes('--times') ? Number(args.splice(args.indexOf('--times'), 2)[1]) : 1;
 
 const link = new ClientLink({ port: RELAY_PORT, token });
@@ -52,6 +54,7 @@ const deaths = async () => Number(/has (\d+)/.exec(await ask('scoreboard players
 
 const KIT = {
     sword: ['item replace entity @p hotbar.0 with iron_sword'],
+    axe: ['item replace entity @p hotbar.0 with iron_axe'],
     shield: ['item replace entity @p hotbar.0 with iron_sword', 'item replace entity @p weapon.offhand with shield'],
     bow: ['item replace entity @p hotbar.0 with iron_sword', 'item replace entity @p hotbar.1 with bow', 'item replace entity @p inventory.0 with arrow 64'],
     crossbow: ['item replace entity @p hotbar.0 with iron_sword', 'item replace entity @p hotbar.1 with crossbow', 'item replace entity @p inventory.0 with arrow 64'],
@@ -432,7 +435,7 @@ for (const kind of ['zombie', 'skeleton', 'spider', 'creeper']) for (const when 
         return fight(kind, 1, { may_flee: true, .../bow$/.test(kit) && { task: 'shoot', when_near: 'fight' } });
     };
 
-const MAIN = Object.keys(SCENES).filter(name => !/:(shield|bow|crossbow)$/.test(name));
+const MAIN = Object.keys(SCENES).filter(name => !/:(axe|shield|bow|crossbow)$/.test(name));
 
 async function main() {
     const chosen = args.length ? args : MAIN;
@@ -474,7 +477,7 @@ async function main() {
             if (died) count.died++;
             else if (wrong !== null) count.failed++;
             else if (!note.startsWith('not won')) count.won++;
-            lines.push(`${died ? 'DIED' : wrong ? 'FAIL' : note.startsWith('not won') ? 'lost' : 'ok'} ${(trace.length / 20).toFixed(0)}s hp${Math.round(health)} nod${nodded.toFixed(0)} turns${turns.toFixed(1)}`);
+            lines.push(`${died ? 'DIED' : wrong ? 'FAIL' : note.startsWith('not won') ? 'lost' : 'ok'} ${(trace.length / 20).toFixed(1)}s ${(trace.at(-1)?.strikes ?? 0) - (trace[0]?.strikes ?? 0)} blows hp${Math.round(health)} nod${nodded.toFixed(0)} turns${turns.toFixed(1)}`);
             if (wrong !== null || note) console.log(`      ${name} ${round + 1}: ${wrong ?? note}`);
             if (tracing) writeFileSync(path.join(game, `fight-${name.replaceAll(':', '-')}-${round + 1}.json`), JSON.stringify(trace));
             if (wrong !== null) await driver('screenshot', { name: `fight-${name.replaceAll(':', '-')}-${round + 1}.png` });
