@@ -616,7 +616,7 @@ async function ordered(round, text, right, health = 20) {
     order(text);
     const kind = ['zombie', 'spider', 'skeleton'][round % 3];
     await summon(kind, near(-1, 1), 11);
-    if (health < 20) await summon(kind, near(-1, 1), 13);
+    if (health < 20 && kind !== 'skeleton') await summon(kind, near(-1, 1), 13); // one arrow is enough to get there
     const { strikes } = body.state;
     const { status: end, message } = await walkByOrder();
     shown_by_then = [...shown];
