@@ -158,7 +158,7 @@ async function around(name) {
             const order = (i + round) % 2 ? WAYS : WAYS.toReversed();
             for (const way of order) {
                 // each at a place of its own, near and far
-                const angle = i * 360 / DIRECTIONS + 15, far = 5 + (i * 5 + round * 3 + WAYS.indexOf(way)) % 16;
+                const angle = i * 360 / DIRECTIONS + 15, far = 5 + (i * 5 + round * 3) % 16 + 2 * WAYS.indexOf(way);
                 const at = [Math.floor(0.5 - Math.sin(angle * Math.PI / 180) * far), -60, Math.floor(0.5 + Math.cos(angle * Math.PI / 180) * far)];
                 await home();
                 forget(); // and not later: what is in view is told only once

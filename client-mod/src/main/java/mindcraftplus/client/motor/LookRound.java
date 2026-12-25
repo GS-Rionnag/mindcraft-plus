@@ -28,7 +28,8 @@ public final class LookRound {
     private static final double LANDED = 0.03; // seconds before the end, when what is left is less than a pixel or two
     private static final double HEIGHT_STIFFNESS = 6;
     private static final double HEIGHT_LAG = 0.04;
-    private static final double BACK_SPEED = 600; // degrees a second it may add to the landing for what is behind
+    private static final double BACK_SPEED = 600; // what is behind gets a second more for so many degrees
+    private static final double PEAK = 1.875; // the top speed of a turn with the least jerk, as a part of its mean speed
     private static final double MOVED_ON = 0.5; // degrees. A target that jumps further than this gets time of its own
 
     private final Random random;
@@ -116,7 +117,9 @@ public final class LookRound {
         double jump = left == 0 ? Double.MAX_VALUE : Math.hypot(AimCurve.wrap(targetYaw - landsYaw), targetPitch - landsPitch);
         if (jump > MOVED_ON) {
             double ahead = yawLeft * Math.signum(yawSpeed);
-            double needs = ahead > 0 ? Math.max(round.slowDown, 2 * ahead / Math.max(Math.abs(yawSpeed), round.speed)) : round.slowDown - ahead / BACK_SPEED;
+            double needs = ahead > 0 ? Math.max(round.slowDown, 2 * ahead / Math.max(Math.abs(yawSpeed), round.speed))
+                // noticed late, it can be far behind, and going back is not to be faster than looking round
+                : Math.max(round.slowDown - ahead / BACK_SPEED, PEAK * (Math.abs(yawSpeed) * round.slowDown / 2 - ahead) / round.speed);
             // a small step on the way there needs only a part of that
             left = Math.max(left, needs * Math.min(1, 0.3 + jump / 15));
         }

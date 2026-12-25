@@ -101,6 +101,20 @@ class LookRoundTest {
     }
 
     @Test
+    void goesBackForWhatIsFarBehindNoFasterThanItLookedRound() {
+        for (double behind = 30; behind < 175; behind += 10) {
+            Head head = new Head(5, 60, 300);
+            for (int i = 0; i < 40; i++) head.round();
+            double target = head.yaw - behind;
+            for (double time = 0; head.look.moves() && time < 3; time += head.frame) {
+                head.move(head.look.land(AimCurve.wrap(head.yaw), head.pitch, AimCurve.wrap(target), 10, head.frame, DEGREES_PER_PIXEL));
+                assertTrue(Math.abs(head.speed) < 360, "speed " + head.speed + " for " + behind + " behind");
+            }
+            assertEquals(0, AimCurve.wrap(target - head.yaw), 1);
+        }
+    }
+
+    @Test
     void aTargetThatStepsAsideDoesNotJerkIt() {
         for (double when = 0.02; when < 0.4; when += 0.02) {
             for (double step : new double[] {-6, -2, 0.7, 3, 12}) {
