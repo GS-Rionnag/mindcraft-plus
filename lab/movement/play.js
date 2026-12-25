@@ -2,30 +2,11 @@
 
 import { FLOOR } from './courses.js';
 import { LIMITS } from './limits.js';
-import { Player } from './physics.js';
+import { arrival, newPlayer } from '../../src/body/calm/planner.js';
+
+export { arrival, newPlayer };
 
 const HURT = 40; // ticks a lost half heart counts for. Large: arriving hurt is no way to be fast
-
-export function newPlayer(course) {
-    const { vx = 0, vz = 0, sprinting = false } = course.start; // a start in the middle of a run
-    return Object.assign(new Player(course.blocks, { y: FLOOR, ...course.start }), { vx, vz, sprinting });
-}
-
-/** The part of the last tick after which the middle of the body was in the goal, or -1. */
-export function arrival(goal, x, z, player) {
-    let first = 0, last = 1;
-    for (const [from, to, low, high] of [[x, player.x, goal.x1, goal.x2], [z, player.z, goal.z1, goal.z2]]) {
-        const step = to - from;
-        if (Math.abs(step) < 1e-12) {
-            if (from < low || from > high) return -1;
-        } else {
-            const a = (low - from) / step, b = (high - from) / step;
-            first = Math.max(first, Math.min(a, b));
-            last = Math.min(last, Math.max(a, b));
-        }
-    }
-    return first <= last ? first : -1;
-}
 
 /**
  * @param {(t: number, player: Player) => {keys: number, mouse: number}} act - what the hands do in tick t. It may return the

@@ -3,12 +3,14 @@ import assert from 'node:assert/strict';
 import { PLAN, tryPlanner } from '../../lab/movement/corners.js';
 import { FLOOR, build } from '../../lab/movement/courses.js';
 import { learn, random } from '../../lab/movement/learn.js';
-import { CALM, LIMITS, PERSON } from '../../lab/movement/limits.js';
+import { GENTLE, LIMITS, PERSON } from '../../lab/movement/limits.js';
 import { clearAhead } from '../../lab/movement/hop.js';
 import { look, rates } from '../../lab/movement/look.js';
-import { EASY, GroundPlanner, SIGHT, planIt } from '../../lab/movement/natural.js';
+import { planIt } from '../../lab/movement/natural.js';
+import { CalmPlanner, EASY } from '../../src/body/calm/calm_planner.js';
+import { downCost } from '../../src/body/calm/ground_way.js';
 import { Blocks, FULL, ICE, KEYS, Player, UNKNOWN } from '../../lab/movement/physics.js';
-import { Fingers, Unsteady, Wrist } from '../../lab/movement/tape.js';
+import { Fingers, Unsteady, UnsteadyMouse, Wrist } from '../../lab/movement/tape.js';
 import { Terrain, tunnel } from '../../lab/movement/terrain.js';
 import { Way } from '../../lab/movement/way.js';
 
@@ -134,7 +136,7 @@ test('with the goal behind it the planner turns round and runs', () => {
 
 test('what the planner did not see stays unknown to it, neither air nor a ceiling', () => {
     const { terrain, walks: [one] } = tunnel({ seed: 4 });
-    const { known, arrived } = planIt(terrain, one, { settings: { ...SIGHT, tries: 60 } });
+    const { known, arrived } = planIt(terrain, one, { settings: { ...EASY, tries: 60 } });
     assert.ok(arrived);
     let unknown = 0;
     known.cells.forEach((kind, i) => {
@@ -152,12 +154,12 @@ test('the planner does not jump against a ceiling that nobody has seen', () => {
     const known = terrain.blocks, unknown = terrain.unknown();
     for (let i = 0; i < 540; i++) unknown.cells[i] = known.cells[i];
     const bumps = (blocks) => {
-        const mind = new GroundPlanner(blocks, { start: { x: 1.5, y: 1, z: 1.5, yaw: 0 }, goal: { x: 1.5, y: 1, z: 55.5 } }, { settings: { ...SIGHT, tries: 60 } });
+        const mind = new CalmPlanner(blocks, { start: { x: 1.5, y: 1, z: 1.5, yaw: 0 }, goal: { x: 1.5, y: 1, z: 55.5 } }, { settings: { ...EASY, tries: 60 } });
         const me = new Player(blocks, { x: 1.5, y: 1, z: 1.5 });
         let hits = 0;
         for (let t = 0; t < 60; t++) {
-            const { keys } = mind.act(t, { x: me.x, y: me.y, z: me.z, yaw: me.yaw });
-            me.tick(keys, mind.wrist.yaw - me.yaw);
+            const { keys, mouse } = mind.act(t, { x: me.x, y: me.y, z: me.z, yaw: me.yaw });
+            me.tick(keys, mouse * LIMITS.degrees_per_step);
             hits += me.hit_ceiling;
         }
         return hits;
@@ -181,12 +183,75 @@ test('the look of a run counts shaking, bursts, presses and falls', () => {
 
 test('the calm planner gets there too, and shakes far less', () => {
     const { terrain, walks: [one] } = tunnel({ seed: 4 });
-    const [before, after] = [[SIGHT, LIMITS], [EASY, CALM]].map(([settings, view]) => planIt(terrain, one, { view, settings: { ...settings, tries: 100 } }));
+    const free = Object.fromEntries(Object.keys(EASY.effort).map(name => [name, 0]));
+    const [before, after] = [[{ ...EASY, effort: free, keep: 0, quiet: 0 }, LIMITS], [EASY, GENTLE]].map(([settings, view]) => planIt(terrain, one, { view, settings: { ...settings, tries: 100 } }));
     assert.ok(after.arrived);
     assert.ok(rates(after.look).reversals < rates(before.look).reversals / 3, `${rates(after.look).reversals} against ${rates(before.look).reversals}`);
     assert.ok(rates(after.look).presses < rates(before.look).presses / 1.5);
     // it looks before it goes
     assert.ok(after.tape.keys.slice(0, LIMITS.reaction_ticks + EASY.first).every(keys => keys === 0));
+});
+
+test('an uneven mouse goes nearly as far as it was told, seldom exactly, and rests when it is told to', () => {
+    const ways = [];
+    for (let seed = 1; seed <= 200; seed++) {
+        const mouse = new UnsteadyMouse(random(seed));
+        let sum = 0;
+        for (let t = 0; t < 20; t++) {
+            const steps = mouse.tick(t < 8 ? 30 : 0);
+            if (t > 9) assert.equal(steps, 0);
+            sum += steps;
+        }
+        ways.push(sum);
+    }
+    const middle = ways.reduce((a, b) => a + b) / ways.length, spread = Math.sqrt(ways.reduce((sum, way) => sum + (way - middle) ** 2, 0) / ways.length);
+    assert.ok(Math.abs(middle - 240) < 3, `${middle}`);
+    assert.ok(spread > 5 && spread < 15, `${spread}`); // 10% of each of eight parts
+});
+
+test('a small turn is a slow one', () => {
+    const fastest = (size) => {
+        const wrist = new Wrist(0, GENTLE);
+        let most = 0;
+        for (let t = 0; t < 40; t++) most = Math.max(most, wrist.tick(size) * LIMITS.degrees_per_step * 20);
+        assert.ok(Math.abs(wrist.yaw - size) < 0.2);
+        return most;
+    };
+    // what recorded players reach: 82, 162 and 270 degrees a second for turns of 10, 22 and 45
+    assert.ok(fastest(10) <= 95 && fastest(22) <= 170 && fastest(45) <= 285, `${fastest(10)} ${fastest(22)} ${fastest(45)}`);
+});
+
+/** A step down of two blocks in a corridor: beyond it the way is seen for so many blocks. */
+function ledge(seen, deep = 2) {
+    const blocks = new Blocks(5, 16, 60);
+    blocks.cells.fill(UNKNOWN);
+    for (let z = 0; z < 20 + seen; z++) for (let x = 0; x < 5; x++) for (let y = 0; y < 16; y++) blocks.set(x, y, z, x % 4 === 0 || y < (z < 20 ? 8 : 8 - deep) ? FULL : 0);
+    const { way } = new CalmPlanner(blocks, { start: { x: 2.5, y: 8, z: 2.5, yaw: 0 }, goal: { x: 2.5, y: 8 - deep, z: 57.5 } });
+    return way.left({ x: 2.5, y: 8, z: 18.5 }) - way.left({ x: 2.5, y: 8 - deep, z: 20.5 });
+}
+
+test('it goes down where it cannot come up again only for a good reason', () => {
+    const [blind, seen, deep] = [ledge(2), ledge(30), ledge(30, 5)];
+    assert.ok(blind > seen + 10, `${blind} against ${seen}`);
+    assert.ok(deep > seen + EASY.deep, `${deep} against ${seen}`);
+    assert.equal(downCost(EASY, 1, 0), 0);
+});
+
+test('what it says that the hands will do next is what they do when it has no time to think', () => {
+    const { terrain, walks: [one] } = tunnel({ seed: 4 }), unsteady = new Unsteady(random(5)), mouse = new UnsteadyMouse(random(6));
+    const mind = new CalmPlanner(terrain.blocks, one, { settings: { ...EASY, tries: 40 }, view: GENTLE, later: 1, unsteady, mouse }), me = new Player(terrain.blocks, one.start);
+    const state = () => ({ x: me.x, y: me.y, z: me.z, yaw: me.yaw, pitch: 0 }), go = ({ keys, mouse: steps }) => me.tick(keys, steps * LIMITS.degrees_per_step);
+    for (let t = 0; t < 40;) {
+        go(mind.act(t, state()));
+        t++;
+        const said = mind.ahead(5), did = [];
+        for (let i = 0; i < 5; i++, t++) {
+            const { keys, mouse: steps } = mind.skip(t, state());
+            did.push({ keys, mouse: steps, down: 0 });
+            go(did.at(-1));
+        }
+        assert.deepEqual(did, said);
+    }
 });
 
 test('the walker jumps at a sprint only where it has seen that nothing is in the way', () => {

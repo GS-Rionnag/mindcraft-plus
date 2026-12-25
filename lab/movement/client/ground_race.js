@@ -16,7 +16,8 @@ import { driver, server } from '../../../tests/client/lib/game.js';
 import { hopping } from '../hop.js';
 import { LIMITS } from '../limits.js';
 import { look, rates } from '../look.js';
-import { GroundPlanner, STYLES, groundCourses } from '../natural.js';
+import { CalmPlanner } from '../../../src/body/calm/calm_planner.js';
+import { STYLES, groundCourses } from '../natural.js';
 import { handsOf } from '../person.js';
 import { surveyed, tunnel } from '../terrain.js';
 import { RESULTS } from '../train.js';
@@ -70,7 +71,7 @@ async function walker(client, real, { goal }, hop) {
 
 async function planner(client, news, terrain, one, seed, style) {
     const { settings, view = LIMITS } = STYLES[style], { later, unsteady, mouse } = handsOf('person', 'fast', seed);
-    const mind = new GroundPlanner(terrain.unknown(), one, { seed, settings, view, later, unsteady, mouse }), slow = [], coming = [];
+    const mind = new CalmPlanner(terrain.unknown(), one, { seed, settings, view, later, unsteady, mouse }), slow = [], coming = [];
     let pitch = 0, sent = 0;
     // it learns what it sees no sooner than it feels where it is, as in the simulator. What it saw before it set off it knows
     const learn = (now) => {

@@ -173,5 +173,6 @@ const JUDGE = { judge: { kind: 'open', distance: 14, angle: 0 } };
 
 export function build(name) {
     const settings = { ...JUDGE, ...CEILINGS, ...CEILINGS_HELD_OUT, ...TURNED, ...TURNED_HELD_OUT, ...CORNERS, ...CORNERS_HELD_OUT, ...COURSES, ...HELD_OUT }[name];
-    return { name, kind: settings.kind, settings, ...KINDS[settings.kind](settings) };
+    const { start, ...course } = KINDS[settings.kind](settings);
+    return { name, kind: settings.kind, settings, ...course, start: { y: FLOOR, ...start } };
 }

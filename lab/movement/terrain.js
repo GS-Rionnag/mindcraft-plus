@@ -4,21 +4,12 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
-import { classify } from '../../src/body/path/blocks.js';
+import { kindOf } from '../../src/body/calm/kinds.js';
 import { random } from './learn.js';
-import { AIR, Blocks, FULL, ICE, NOT_FOR_FEET, UNKNOWN, upTo } from './physics.js';
+import { AIR, Blocks, FULL, ICE, NOT_FOR_FEET, UNKNOWN } from './physics.js';
 import { RESULTS } from './train.js';
 
 const EVEN = { name: 'stone', bottom: 0, top: 1 }, NOTHING = { name: 'air' };
-
-/** What the simulator makes of a block, by what the mod tells about it. */
-export function kindOf(block) {
-    const { liquid, top, name } = block;
-    if (/^(packed_|frosted_)?ice$/.test(name)) return ICE;
-    if (liquid || classify(block).hurts) return NOT_FOR_FEET;
-    if (top === undefined) return AIR;
-    return top >= 1 ? top > 1 ? upTo(24) : FULL : upTo(Math.round(top * 16));
-}
 
 /** A piece of world: what each block is by name, as SimBody (tests/unit/helpers) wants it, and as Blocks for the simulator. */
 export class Terrain {
@@ -97,10 +88,10 @@ export function tunnel({ seed, long = 24, bend = 5, wide = 2 }) {
         for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) for (let y = ground + 3; y < ground + 5; y++) if (dx || dz) put(x + dx, y, z + dz, 3);
     }
     const terrain = new Terrain({ x: 0, y: 0, z: 0, width, height, length, types, cells });
-    const side = chance() < 0.5 ? -6 : 6;
+    const side = chance() < 0.5 ? -6 : 6, inside = [from, to];
     for (let i = 0; i < 9; i++) {
         const one = walk(terrain, [door + side, 4 + i], [other + 4, length - 5 - i]);
-        if (one) return { terrain, walks: [one] };
+        if (one) return { terrain, walks: [{ ...one, inside }] };
     }
     return { terrain, walks: [] };
 }
