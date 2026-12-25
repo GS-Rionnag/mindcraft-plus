@@ -33,6 +33,7 @@ const argv = yargs(hideBin(process.argv))
     .option('name', { type: 'string', demandOption: true, describe: 'Of the world' })
     .option('times', { type: 'number', default: 20 })
     .option('games', { type: 'number', default: 1 })
+    .option('only', { type: 'string', describe: 'One leg, such as front-room' })
     .option('lane', { type: 'number', hidden: true })
     .strict().parse();
 const folder = path.join(path.dirname(fileURLToPath(import.meta.url)), '../results/land');
@@ -90,20 +91,22 @@ async function leg(app, places, from, to) {
         await sleep(500);
     }
     const [x, y, z] = places[to];
-    let seconds = 0, last = '', tries = 0, there = false;
+    const said = [], track = [];
+    let seconds = 0, tries = 0, there = false;
     let least = 20;
     while (tries < TRIES && !there) {
         tries++;
         const began = Date.now();
         const { answer, states } = await goThere(app, { block_loc: [x, y, z] }, LIMIT_S, 2);
         seconds += (Date.now() - began) / 1000;
-        last = answer.text;
+        said.push(answer.text.replaceAll('\n', ' ').slice(0, 600));
+        track.push(states.filter((_, i) => i % 8 === 0).map(({ message }) => [message.x, message.y, message.z].map(part => Math.round(part)).join(',')).filter((at, i, all) => at !== all[i - 1]));
         least = Math.min(least, ...states.map(({ message }) => message.health));
         const at = await status();
         there = flat([at.x, 0, at.z], [x + 0.5, 0, z + 0.5]) <= NEAR && Math.abs(at.y - y) < 2.5;
         if (answer.text.includes('STILL RUNNING')) await app.call('stop');
     }
-    return { from, to, there, tries, seconds: Math.round(seconds * 10) / 10, least, ...there ? {} : { last: last.replaceAll('\n', ' ').slice(0, 500), at: await status().then(({ x, y, z }) => [x, y, z].map(Math.round)) } };
+    return { from, to, there, tries, seconds: Math.round(seconds * 10) / 10, least, ...there ? {} : { last: said.at(-1), said, track, at: await status().then(({ x, y, z }) => [x, y, z].map(Math.round)) } };
 }
 
 async function lane(number) {
@@ -125,7 +128,7 @@ async function lane(number) {
         await run('effect give @a instant_health 1 5 true');
         await run(`tp @a ${x + 0.5} ${y} ${z + 0.5}`);
         for (const [from, to] of LEGS) {
-            if (!about.places[to]) continue;
+            if (!about.places[to] || (argv.only && argv.only !== `${from}-${to}`)) continue;
             const row = { time: i, ...await leg(app, about.places, from, to) };
             process.send({ row });
             if (!gameRuns()) throw new Error('the game is gone');
