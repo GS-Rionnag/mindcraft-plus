@@ -21,8 +21,12 @@ const gap = async () => apart(await status(), friend.position());
 
 /** Begins a task as an outside agent: {ended}. Unfocused, or the real mouse passing over the window stops it. */
 async function begin(name, params) {
+    const from = Date.now();
     const started = app.call(name, params);
-    await until('the task to start or end', async () => (await status()).bot, 5).catch(() => {});
+    let over = false;
+    started.then(() => { over = true; }, () => { over = true; });
+    await until(`${name} to start or end`, async () => over || (await status()).bot, 15);
+    if (Date.now() - from > 1500) console.log(`      ${name} took ${Date.now() - from} ms to begin`);
     await driver('focus_event', { focused: false });
     const ended = (async () => {
         let result = await started;
@@ -56,21 +60,27 @@ async function watched(play) {
 }
 
 /** Follows while the friend does something, and stops then. What is wrong with it, or null. */
-async function followed(play, { most = 14, end = 6, follow_dist } = {}) {
-    const { ended } = await begin('follow', { target: { player: FRIEND }, ...(follow_dist && { follow_dist }) });
+async function followed(play, { most = 14, end = 6, passes = false } = {}) {
+    const { ended } = await begin('follow', { target: { player: FRIEND } });
     let over = null;
+    let near_after = 0;
     ended.then(result => { over = result; }, () => {});
     const seen = await watched(async () => {
         await play();
-        await sleep(2500);
+        const stood = Date.now();
+        await until('it to be near them', async () => over || await gap() <= end, 10).catch(() => {});
+        near_after = (Date.now() - stood) / 1000;
+        await sleep(2000);
     });
     const last = await gap();
     const early = over;
     await app.call('stop');
+    await app.call('resume', { restart_task: false });
     await ended;
     const now = await status();
-    const numbers = `${seen.least.toFixed(1)} to ${seen.most.toFixed(1)} blocks apart, ${last.toFixed(1)} at the end`;
-    const good = !early && seen.least >= BODY && seen.most <= most && last <= end && !now.down.length;
+    const numbers = `${seen.least.toFixed(1)} to ${seen.most.toFixed(1)} blocks apart, ${last.toFixed(1)} at the end, near them ${near_after.toFixed(1)} s after they stood`;
+    // who comes past the bot has to have been near it, or this shows nothing
+    const good = !early && (!passes || seen.least < 2) && seen.least >= BODY && seen.most <= most && last <= end && !now.down.length;
     if (good) console.log(`      ${numbers}`);
     return good ? null : `${numbers}, held ${now.down}${early ? `, ended early: ${flat(early.text)}` : ''}`;
 }
@@ -113,8 +123,8 @@ const SCENES = {
         await sleep(4000);
     }, { most: 20 })],
     'behind a wall': [[`tp ${FRIEND} 0.5 -60 4.5`, 'fill -8 -60 8 3 -57 8 stone'], () => followed(() => friend.go([[5, 7], [5, 10], [-5, 11]]))],
-    'towards it': [[`tp ${FRIEND} 0.5 -60 6.5`], () => followed(() => friend.go([[0.5, -6]]))],
-    'in a passage': [[`tp ${FRIEND} 0.5 -60 9.5`, 'fill -1 -60 0 -1 -58 12 stone', 'fill 1 -60 0 1 -58 12 stone'], () => followed(() => friend.go([[0.5, -5]]))],
+    'towards it': [[`tp ${FRIEND} 0.5 -60 6.5`], () => followed(() => friend.go([[0.5, -6]]), { passes: true })],
+    'in a passage': [[`tp ${FRIEND} 0.5 -60 9.5`, 'fill -1 -60 0 -1 -58 12 stone', 'fill 1 -60 0 1 -58 12 stone'], () => followed(() => friend.go([[0.5, -5]]), { passes: true })],
     lost: [[`tp ${FRIEND} 0.5 -60 6.5`], async () => {
         const { ended } = await begin('follow', { target: { player: FRIEND } });
         await sleep(1500);
@@ -168,7 +178,14 @@ async function build(commands) {
     for (const line of ['fill -20 -60 -20 20 -48 20 air', 'fill -20 -61 -20 20 -61 20 grass_block', 'fill -20 -63 -20 20 -62 20 dirt',
         'kill @e[type=!player]', 'clear @a', ...commands]) await server(line);
     await server(`tp ${ME} 0.5 -60 0.5 0 0`);
-    await sleep(700);
+    // the friend may not know yet where it was put, and would take itself for somewhere else
+    const place = commands.map(line => line.match(new RegExp(`^tp ${FRIEND} (\\S+) (\\S+) (\\S+)$`))).find(match => match).slice(1).map(Number);
+    await until('the friend to stand at its place', async () => {
+        const { x, y, z } = friend.position();
+        const there = await driver('console', { command: `execute positioned ${place.join(' ')} if entity @a[name=${FRIEND},distance=..0.3]` });
+        return Math.hypot(x - place[0], y - place[1], z - place[2]) < 0.3 && there.text.includes('passed');
+    }, 10);
+    await sleep(500);
 }
 
 export async function run() {
@@ -178,12 +195,18 @@ export async function run() {
     try {
         for (const [name, [commands, play]] of Object.entries(SCENES)) {
             if (only && !only.includes(name)) continue;
-            let good = 0;
+            let good = 0, touched = 0;
             const took = [];
             for (let i = 0; i < times; i++) {
                 await build(commands);
                 const from = Date.now();
                 const wrong = await play().catch(error => error.message);
+                // the real mouse or keyboard was used in the window, which says nothing about the bot
+                if (wrong?.includes('owner took the controls') && !name.startsWith('the owner') && ++touched <= 5) {
+                    console.log(`      ${name}, time ${i + 1}: someone touched the window, once more`);
+                    i--;
+                    continue;
+                }
                 took.push(Math.round((Date.now() - from) / 1000));
                 if (wrong === null) {
                     good++;
