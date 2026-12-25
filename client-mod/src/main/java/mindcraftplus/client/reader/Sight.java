@@ -7,6 +7,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiConsumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
@@ -14,9 +15,11 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.AbstractBannerBlock;
@@ -25,6 +28,7 @@ import net.minecraft.world.level.block.HalfTransparentBlock;
 import net.minecraft.world.level.block.IronBarsBlock;
 import net.minecraft.world.level.block.SignBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
@@ -40,9 +44,9 @@ public final class Sight {
     private static final long NANOS_PER_TICK = 4_000_000;
     private static final int LISTED_PER_TYPE = 24;
 
-    private final ClientLevel level;
+    final ClientLevel level;
     private final LocalPlayer player;
-    private final Vec3 eye;
+    final Vec3 eye;
     private final Vec3 forward;
     private final Vec3 right;
     private final Vec3 up;
@@ -81,15 +85,43 @@ public final class Sight {
         return Double.MAX_VALUE;
     }
 
-    private boolean inView(Vec3 point) {
+    boolean inView(Vec3 point) {
         Vec3 to = point.subtract(eye);
         double depth = to.dot(forward);
         return depth > 0 && to.lengthSqr() <= range * range
             && Math.abs(to.dot(right)) <= depth * tanSide && Math.abs(to.dot(up)) <= depth * tanUp;
     }
 
+    /** Whether a block can be in view at all, to leave out most of them quickly. */
+    boolean near(BlockPos pos) {
+        double x = pos.getX() + 0.5 - eye.x;
+        double y = pos.getY() + 0.5 - eye.y;
+        double z = pos.getZ() + 0.5 - eye.z;
+        // the ball around the block, against the four sides of the view
+        double depth = x * forward.x + y * forward.y + z * forward.z + 0.87;
+        return depth > 0
+            && Math.abs(x * right.x + z * right.z) <= depth * tanSide + 0.87 * (1 + tanSide)
+            && Math.abs(x * up.x + y * up.y + z * up.z) <= depth * tanUp + 0.87 * (1 + tanUp);
+    }
+
+    /** The end of a ray through the view. x and y go from -1 to 1, from the left and the bottom edge. */
+    Vec3 towards(double x, double y, double most) {
+        Vec3 direction = forward.add(right.scale(x * tanSide)).add(up.scale(y * tanUp)).normalize();
+        return eye.add(direction.scale(Math.min(most, range)));
+    }
+
+    /** Gives every block a ray from the eye reaches, air too, up to the one that ends it. */
+    void follow(Vec3 end, BiConsumer<BlockPos, BlockState> reached) {
+        BlockGetter.traverseBlocks(eye, end, level, (world, pos) -> {
+            if (!loaded(pos)) return Boolean.TRUE;
+            BlockState state = world.getBlockState(pos);
+            if (state.isAir() || !state.getFluidState().isEmpty() || state.getShape(world, pos).clip(eye, end, pos) != null) reached.accept(pos, state);
+            return stops(state, pos, eye, end) ? Boolean.TRUE : null;
+        }, world -> null);
+    }
+
     /** Whether nothing opaque is between the eye and the point, leaving out the block at target itself. */
-    private boolean clear(Vec3 point, BlockPos target) {
+    boolean clear(Vec3 point, BlockPos target) {
         return BlockGetter.traverseBlocks(eye, point, level,
             (world, pos) -> pos.equals(target) ? Boolean.TRUE : stops(world.getBlockState(pos), pos, eye, point) ? Boolean.FALSE : null,
             world -> Boolean.TRUE);
@@ -106,11 +138,11 @@ public final class Sight {
         return state.getShape(level, pos).clip(from, to, pos) != null;
     }
 
-    private boolean loaded(BlockPos pos) {
+    boolean loaded(BlockPos pos) {
         return level.isInsideBuildHeight(pos.getY()) && level.getChunkSource().hasChunk(pos.getX() >> 4, pos.getZ() >> 4);
     }
 
-    private boolean sees(BlockPos pos, BlockState state) {
+    boolean sees(BlockPos pos, BlockState state) {
         VoxelShape shape = state.getShape(level, pos);
         if (shape.isEmpty()) { // air or a liquid: seen when the eye reaches into it
             Vec3 middle = Vec3.atCenterOf(pos);
@@ -145,21 +177,29 @@ public final class Sight {
     }
 
     /** The blocks at these positions, those of them that are seen. The others are left out. */
-    public JsonArray blocksAt(List<BlockPos> positions) {
+    public JsonArray blocksAt(List<BlockPos> positions, Seen memory) {
         JsonArray seen = new JsonArray();
         for (BlockPos pos : positions) {
             if (!loaded(pos)) continue;
             BlockState state = level.getBlockState(pos);
-            if (sees(pos, state)) seen.add(describe(pos, state));
+            if (!sees(pos, state)) continue;
+            seen.add(describe(pos, state));
+            memory.record(this, pos, state);
         }
         return seen;
     }
 
     private JsonObject describe(BlockPos pos, BlockState state) {
-        JsonObject block = new JsonObject();
+        JsonObject block = kind(pos, state);
         block.addProperty("x", pos.getX());
         block.addProperty("y", pos.getY());
         block.addProperty("z", pos.getZ());
+        return block;
+    }
+
+    /** What a block is, without where it is. */
+    JsonObject kind(BlockPos pos, BlockState state) {
+        JsonObject block = new JsonObject();
         block.addProperty("name", name(BuiltInRegistries.BLOCK.getKey(state.getBlock())));
         // the space it takes up for a body, as heights within the block. Left out when one can walk through it
         VoxelShape collision = state.getCollisionShape(level, pos);
@@ -168,6 +208,11 @@ public final class Sight {
             block.addProperty("top", collision.max(Direction.Axis.Y));
         }
         if (!state.getFluidState().isEmpty()) block.addProperty("liquid", true);
+        if (state.is(BlockTags.CLIMBABLE)) block.addProperty("climbable", true);
+        state.getOptionalValue(BlockStateProperties.OPEN).ifPresent(open -> block.addProperty("open", open));
+        state.getOptionalValue(BlockStateProperties.HORIZONTAL_FACING).ifPresent(facing -> block.addProperty("facing", String.valueOf(facing)));
+        state.getOptionalValue(BlockStateProperties.DOUBLE_BLOCK_HALF).ifPresent(half -> block.addProperty("half", String.valueOf(half)));
+        state.getOptionalValue(BlockStateProperties.HALF).ifPresent(half -> block.addProperty("half", String.valueOf(half)));
         return block;
     }
 
@@ -193,6 +238,7 @@ public final class Sight {
             json.addProperty("id", entity.getId());
             json.addProperty("type", name(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType())));
             if (entity instanceof Player) json.addProperty("player", entity.getName().getString());
+            if (entity instanceof ItemEntity item) json.addProperty("item", name(BuiltInRegistries.ITEM.getKey(item.getItem().getItem())));
             json.addProperty("x", Reader.round(entity.getX()));
             json.addProperty("y", Reader.round(entity.getY()));
             json.addProperty("z", Reader.round(entity.getZ()));
@@ -210,10 +256,12 @@ public final class Sight {
     public static final class Sweep {
         private final double range;
         private final Map<BlockPos, String> found = new HashMap<>();
+        private final Seen memory;
         private int next;
 
-        public Sweep(double range) {
+        public Sweep(double range, Seen memory) {
             this.range = range;
+            this.memory = memory;
         }
 
         /** @return whether it is finished */
@@ -225,20 +273,12 @@ public final class Sight {
                 double x = ((next % COLUMNS) + 0.5) / COLUMNS * 2 - 1;
                 double y = 1 - ((next / COLUMNS) + 0.5) / ROWS * 2;
                 next++;
-                Vec3 direction = sight.forward.add(sight.right.scale(x * sight.tanSide)).add(sight.up.scale(y * sight.tanUp)).normalize();
-                follow(sight, sight.eye.add(direction.scale(Math.min(range, sight.range))));
+                sight.follow(sight.towards(x, y, range), (pos, state) -> {
+                    memory.record(sight, pos, state);
+                    if (!state.isAir()) found.computeIfAbsent(pos.immutable(), at -> name(BuiltInRegistries.BLOCK.getKey(state.getBlock())));
+                });
             }
             return true;
-        }
-
-        private void follow(Sight sight, Vec3 end) {
-            BlockGetter.traverseBlocks(sight.eye, end, sight.level, (world, pos) -> {
-                BlockState state = world.getBlockState(pos);
-                if (state.isAir()) return null;
-                boolean hit = !state.getFluidState().isEmpty() || state.getShape(world, pos).clip(sight.eye, end, pos) != null;
-                if (hit) found.computeIfAbsent(pos.immutable(), at -> name(BuiltInRegistries.BLOCK.getKey(state.getBlock())));
-                return sight.stops(state, pos, sight.eye, end) ? Boolean.TRUE : null;
-            }, world -> null);
         }
 
         /** {blocks: {type: {count, nearest: [[x, y, z], ...]}}, entities: [...]} */

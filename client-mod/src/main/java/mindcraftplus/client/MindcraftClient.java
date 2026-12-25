@@ -17,7 +17,9 @@ import mindcraftplus.client.control.Guard;
 import mindcraftplus.client.input.InputOut;
 import mindcraftplus.client.link.Link;
 import mindcraftplus.client.motor.Motor;
+import mindcraftplus.client.reader.Hands;
 import mindcraftplus.client.reader.Reader;
+import mindcraftplus.client.reader.Seen;
 import mindcraftplus.client.reader.Sight;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
@@ -25,6 +27,7 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -39,7 +42,8 @@ import net.minecraft.world.phys.Vec3;
 
 /** Puts the parts together: who has control, what Node asks for, and what the owner sees. Runs on the game's thread. */
 public final class MindcraftClient implements ClientModInitializer {
-    private static final int PROTOCOL = 2;
+    private static final int PROTOCOL = 3;
+    private static final double AIM_ROOM = 0.1; // blocks
     private static final int MAX_POSITIONS = 512;
     private static final int MAX_NAME = 24;
     // ticks in which Escape may be pressed to get from a menu back into the game when the bot takes over
@@ -49,6 +53,7 @@ public final class MindcraftClient implements ClientModInitializer {
     private static final Guard guard = new Guard();
     private static final Motor motor = new Motor();
     private static final Map<Integer, Sight.Sweep> sweeps = new LinkedHashMap<>();
+    private static final Seen seen = new Seen();
     private static KeyMapping stopKey;
     private static boolean botHasControl;
     private static String driver = ""; // who plays when the bot has control, for the label
@@ -64,6 +69,8 @@ public final class MindcraftClient implements ClientModInitializer {
             new KeyMapping("key.mindcraft-client.stop", InputConstants.UNKNOWN.getValue(), category));
         ClientTickEvents.START_CLIENT_TICK.register(MindcraftClient::startTick);
         ClientTickEvents.END_CLIENT_TICK.register(MindcraftClient::endTick);
+        // not for a change of dimension, after which what was seen still holds
+        ClientPlayConnectionEvents.JOIN.register((connection, sender, minecraft) -> seen.joined());
         HudElementRegistry.addLast(id("label"), (graphics, delta) -> label(graphics));
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, context) -> dispatcher.register(
             ClientCommands.literal("bot")
@@ -100,7 +107,7 @@ public final class MindcraftClient implements ClientModInitializer {
         if (!botHasControl) {
             botHasControl = true;
             settle = SETTLE_TICKS;
-            motor.stop(); // also lets go of what the owner was holding
+            motor.start();
             sendControl("taken");
         }
         return null;
@@ -141,14 +148,18 @@ public final class MindcraftClient implements ClientModInitializer {
     public static boolean allowKey(int action, KeyEvent event) {
         if (InputOut.emitting()) return true;
         Predicate<KeyMapping> isEventKey = mapping -> mapping.matches(event);
-        return allow(guard.key(now(), action, event.key(), event.modifiers(), motor.holds(isEventKey), opensChat(isEventKey)));
+        boolean allowed = allow(guard.key(now(), action, event.key(), event.modifiers(), motor.holds(isEventKey), opensChat(isEventKey)));
+        if (action != Guard.RELEASE && !botHasControl) motor.owned(isEventKey);
+        return allowed;
     }
 
     public static boolean allowButton(int action, MouseButtonInfo button) {
         if (InputOut.emitting()) return true;
         InputConstants.Key key = InputConstants.Type.MOUSE.getOrCreate(button.button());
         Predicate<KeyMapping> isEventKey = mapping -> KeyMappingHelper.getBoundKeyOf(mapping).equals(key);
-        return allow(guard.button(now(), action, motor.holds(isEventKey), opensChat(isEventKey)));
+        boolean allowed = allow(guard.button(now(), action, motor.holds(isEventKey), opensChat(isEventKey)));
+        if (action != Guard.RELEASE && !botHasControl) motor.owned(isEventKey);
+        return allowed;
     }
 
     public static boolean allowScroll() {
@@ -168,7 +179,10 @@ public final class MindcraftClient implements ClientModInitializer {
     private static void startTick(Minecraft minecraft) {
         while (stopKey.consumeClick()) stopBot("key");
         receive(minecraft);
-        if (!botHasControl) return;
+        if (!botHasControl) {
+            motor.tickIdle();
+            return;
+        }
         if (minecraft.player == null) {
             dropControl("left");
         } else if (minecraft.player.isDeadOrDying()) {
@@ -207,10 +221,14 @@ public final class MindcraftClient implements ClientModInitializer {
             sweeps.remove(first.getKey());
             reply(first.getKey(), first.getValue().result());
         });
+        JsonObject news = seen.tick(minecraft);
+        if (news != null) link.send(news); // before the state, so that Node knows what is there when it gets that
         JsonObject state = Reader.self(minecraft);
         state.addProperty("event", "state");
+        state.addProperty("world", seen.world(minecraft));
         state.addProperty("bot", botHasControl);
         state.addProperty("aimed", motor.aimed());
+        state.add("target", Hands.target(minecraft));
         if (waitingFor != null) state.addProperty("waiting_for", waitingFor);
         link.sendLatest(state);
     }
@@ -221,6 +239,7 @@ public final class MindcraftClient implements ClientModInitializer {
             wasConnected = connected;
             sweeps.clear();
             if (connected) {
+                seen.forget();
                 JsonObject hello = new JsonObject();
                 hello.addProperty("event", "hello");
                 hello.addProperty("protocol", PROTOCOL);
@@ -281,19 +300,24 @@ public final class MindcraftClient implements ClientModInitializer {
                 return Reader.inventory(minecraft);
             }
             case "view" -> {
-                sweeps.put(id, new Sight.Sweep(Math.clamp(request.get("range").getAsDouble(), 1, 128)));
+                sweeps.put(id, new Sight.Sweep(Math.clamp(request.get("range").getAsDouble(), 1, 128), seen));
                 return null; // answered when the sweep is done
             }
             case "blocks" -> {
                 List<BlockPos> positions = new ArrayList<>();
                 for (JsonElement element : request.getAsJsonArray("at")) {
-                    JsonArray at = element.getAsJsonArray();
-                    positions.add(new BlockPos(at.get(0).getAsInt(), at.get(1).getAsInt(), at.get(2).getAsInt()));
+                    positions.add(position(element));
                     if (positions.size() > MAX_POSITIONS) return error("Too many positions.");
                 }
                 JsonObject answer = new JsonObject();
-                answer.add("blocks", Sight.now().blocksAt(positions));
+                answer.add("blocks", Sight.now().blocksAt(positions, seen));
                 return answer;
+            }
+            case "dig" -> {
+                return Hands.dig(minecraft, position(request.get("at")));
+            }
+            case "part" -> {
+                return Hands.part(minecraft, position(request.get("at")), request.has("side") ? request.get("side").getAsString() : null);
             }
             default -> { }
         }
@@ -301,20 +325,32 @@ public final class MindcraftClient implements ClientModInitializer {
         switch (op) {
             case "aim" -> {
                 if (request.has("yaw")) motor.aimAlong(number(request, "yaw"), number(request, "pitch"));
-                else motor.aimAt(new Vec3(number(request, "x"), number(request, "y"), number(request, "z")));
+                else motor.aimAt(new Vec3(number(request, "x"), number(request, "y"), number(request, "z")),
+                    request.has("room") ? Math.clamp(number(request, "room"), 0.005, 1) : AIM_ROOM);
             }
             case "hold" -> {
                 Set<Motor.Key> keys = EnumSet.noneOf(Motor.Key.class);
                 for (JsonElement key : request.getAsJsonArray("keys")) {
                     keys.add(Motor.Key.valueOf(key.getAsString().toUpperCase(Locale.ROOT)));
                 }
-                motor.hold(keys);
+                motor.hold(keys, request.has("on") ? position(request.get("on")) : null);
+            }
+            case "select" -> {
+                int slot = request.get("slot").getAsInt();
+                if (slot < 0 || slot > 8) return error("There is no hotbar slot " + slot + ".");
+                if (waitingFor != null) return error("A screen is open.");
+                if (!Motor.select(slot)) return error("The game has no key set for hotbar slot " + (slot + 1) + ".");
             }
             default -> {
                 return error("Unknown request: " + op);
             }
         }
         return new JsonObject();
+    }
+
+    private static BlockPos position(JsonElement element) {
+        JsonArray at = element.getAsJsonArray();
+        return new BlockPos(at.get(0).getAsInt(), at.get(1).getAsInt(), at.get(2).getAsInt());
     }
 
     private static double number(JsonObject request, String name) {

@@ -7,6 +7,7 @@ export const relay = {
     port: AGENT_PORT, // where the mindcraft is that the mod talks to
     connections: 0, // how often the mod was put through to one
     from_mod: [], // {text, message}
+    asked: [], // {after, message}: how the bot moved the head and keys, and after how many messages of the mod
     said: [], // what the bot showed to the owner
     sockets: [],
     views: new Map(),
@@ -35,6 +36,7 @@ export function startRelay() {
         });
         to_agent.on('message', data => {
             const { id, op, text } = JSON.parse(data.toString());
+            if (['aim', 'hold'].includes(op)) relay.asked.push({ after: relay.from_mod.length, message: JSON.parse(data.toString()) });
             if (op === 'say') relay.said.push(text);
             if (op === 'view') relay.views.set(id, Date.now());
             from_mod.send(data.toString());

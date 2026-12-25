@@ -13,16 +13,31 @@ export const world = (changes = {}) => (x, y, z) => {
 export const START = { x: 0.5, y: 64, z: 0.5 };
 export const SOUTH = { x: 0, z: 1 };
 
+/** Everything but what the world says was not seen. */
+class FakeMemory extends EventEmitter {
+    constructor(world) {
+        super();
+        this.world = world;
+        this.entities = [];
+        this.learned = 0;
+    }
+    get(x, y, z) { return this.world(x, y, z) ?? undefined; }
+    get names() { return []; }
+    nearest() { return undefined; }
+    entity(id) { return this.entities.find(entity => entity.id === id); }
+}
+
 /** A body in a small simulated world. */
 export class FakeBody extends EventEmitter {
     constructor({ blocks = {}, view = { blocks: {}, entities: [] } } = {}) {
         super();
         this.world = world(blocks);
         this.seen = view;
-        this.state = { ...START, eye: 65.62, yaw: 0, pitch: 0, on_ground: true, health: 20, food: 20 };
+        this.state = { ...START, eye: 65.62, yaw: 0, pitch: 0, on_ground: true, air: 300, health: 20, food: 20 };
         this.keys = [];
         this.has_control = false;
         this.log = [];
+        this.memory = new FakeMemory(this.world);
         this.timer = setInterval(() => this.tick(), 1);
     }
 

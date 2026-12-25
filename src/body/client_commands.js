@@ -22,6 +22,12 @@ const needsWorld = (fn) => async (agent, ...args) => {
     }
 };
 
+/** The commands, which do nothing for a turn of the model that a stop has ended. Its answer can come long after that. */
+export const endedByStop = (commands) => commands.map(command => ({
+    ...command,
+    perform: (agent, ...args) => agent.mayAct() ? command.perform(agent, ...args) : undefined,
+}));
+
 export function clientQueries() {
     return [
         rebuilt(queryList, '!stats', {
@@ -49,17 +55,20 @@ export function clientQueries() {
 }
 
 export function clientActions() {
-    const same = ['!stfu', '!restart', '!clearChat', '!goal', '!endGoal', '!setTimer'].map(name => from(actionsList, name));
+    const stop = from(actionsList, '!stop'); // looked up now: later the list has the one below in its place
+    const same = ['!stfu', '!restart', '!clearChat', '!setTimer'].map(name => from(actionsList, name));
     return [
         rebuilt(actionsList, '!stop', {
+            // for the model, and so only for what it does itself. The owner's own !stop does not come here
             perform: (agent) => {
-                if (!agent.outsideDriver()) return from(actionsList, '!stop').perform(agent);
-                const { name } = agent.outsideDriver();
-                agent.stopByOwner();
-                return `Stopped ${name}.`;
+                const other = agent.outsideDriver();
+                if (!other) return stop.perform(agent);
+                return `You are not playing, ${other.name} is. Only the owner can stop it, with /bot stop.`;
             },
         }),
         ...same,
+        rebuilt(actionsList, '!goal', { perform: (agent, prompt) => agent.setGoal(prompt) }),
+        rebuilt(actionsList, '!endGoal', { perform: (agent) => agent.endGoal() }),
         {
             name: '!resume',
             operatorOnly: true,
@@ -73,6 +82,21 @@ export function clientActions() {
         rebuilt(actionsList, '!lookAt', {
             description: TASKS.lookAt.description,
             perform: (agent, target) => agent.runTask('lookAt', { target }),
+        }),
+        // the types are plain strings, so that "wood" and "food" reach the skill, which knows what is meant
+        rebuilt(actionsList, '!collectBlocks', {
+            description: TASKS.collectBlocks.description,
+            params: { ...from(actionsList, '!collectBlocks').params, type: { type: 'string', description: TASKS.collectBlocks.params.type.description } },
+            perform: (agent, type, num) => agent.runTask('collectBlocks', { type, num }),
+        }),
+        rebuilt(actionsList, '!consume', {
+            description: TASKS.consume.description,
+            params: { item_name: { type: 'string', description: TASKS.consume.params.item_name.description } },
+            perform: (agent, item_name) => agent.runTask('consume', { item_name }),
+        }),
+        rebuilt(actionsList, '!placeHere', {
+            description: TASKS.placeHere.description,
+            perform: (agent, type) => agent.runTask('placeHere', { type }),
         }),
     ];
 }
