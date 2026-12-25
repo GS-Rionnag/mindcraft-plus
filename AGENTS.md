@@ -32,7 +32,7 @@ Running bots needs a Minecraft server and, for real models, API keys in `keys.js
 | `gradlew build` in `client-mod/` | nothing: it downloads Minecraft and Java 25 the first time |
 | `npm run test:client` | a desktop. Opens a game window in the background for about four minutes; clicking it can fail the test |
 | `npm run test:client -- walk owner` | the same for only these topics, each a file in `tests/client/topics/`. `-- --list` names them |
-| `node tests/client/terrain.js 5` | the same. Five walks of 100 blocks over natural terrain. `TRAVEL_REPEAT=5 npm run test:client -- travel` repeats the obstacle courses |
+| `node tests/client/terrain.js 5` | the same. Five walks of 100 blocks over natural terrain. With `SEE_ALL=1` in see-all. `TRAVEL_REPEAT=5 npm run test:client -- travel` repeats the obstacle courses |
 | `npm run challenge` | a Paper server with RCON |
 
 There is no CI, so run lint and unit tests yourself and put the results in the PR.

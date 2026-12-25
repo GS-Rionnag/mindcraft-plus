@@ -27,7 +27,7 @@ export const rules = [
 ];
 
 const label = async () => (await status()).label;
-const ORE = new RegExp(`diamond_ore|${SECOND.join(', ?')}|0, ?-60, ?-11`);
+const ORE = new RegExp(`diamond_ore|(?<![-\\d])(${SECOND.join(', ?')}|0, ?-60, ?-11)(?!\\d)`);
 const bots = path.join(root, 'bots');
 
 /** Every place something could be left in, as {name: text}. */
@@ -164,7 +164,7 @@ export async function run() {
     const where = await call('lookAt', { target: { block_type: 'diamond_ore' } });
     check('an outside agent is told where the second one is', where.text.includes(`(${SECOND.join(', ')})`), first(where.text));
     await call('stop');
-    check('what it writes is in a folder of its own', leaks(traces(relay.from_mod.length, printed), began).every(leak => leak.startsWith('see_all')) && existsSync(path.join(bots, AGENT, 'see_all')),
+    check('what it writes is in a folder of its own', leaks(traces(relay.from_mod.length, printed), began).every(leak => leak.startsWith(path.join(AGENT, 'see_all'))) && existsSync(path.join(bots, AGENT, 'see_all')),
         leaks(traces(relay.from_mod.length, printed), began).join(' | '));
 
     await focus();

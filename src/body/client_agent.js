@@ -132,10 +132,10 @@ export class ClientAgent extends Agent {
             this.resume().then(answer => answer && this.openChat(answer)).catch(err => console.error('Error resuming:', err));
         });
         this.body.on('connected', () => {
-            console.log(`${this.name} is connected to the Minecraft client of ${this.body.player}.`);
+            this._announce(`${this.name} is connected to the Minecraft client of ${this.body.player}.`);
             serverProxy.login();
         });
-        this.body.on('disconnected', () => console.log('The Minecraft client disconnected. Waiting for it to come back.'));
+        this.body.on('disconnected', () => this._announce('The Minecraft client disconnected. Waiting for it to come back.'));
         this.body.once('state', () => {
             const { save_data, init_message } = this.start_with;
             this.start_with = null;
@@ -370,7 +370,7 @@ export class ClientAgent extends Agent {
         const save_data = known ? mind.history.load() : null;
         if (this.start_with) this.start_with.save_data = save_data;
         if (!known) mind.bot.modes.behavior_log += 'The owner has just switched on see-all, and this conversation begins with it.\n';
-        console.info('See-all begins.');
+        this._announce(`The owner has see-all on. Until that ends, what happens is written to ${this.see_all.path}/output.log and not here.`);
     }
 
     _backToSight(goes_on) {
@@ -395,6 +395,11 @@ export class ClientAgent extends Agent {
         }
         mind.history.save().catch(err => console.error('Error saving the memory:', err));
         console.log('Back to sight.');
+    }
+
+    /** Prints a line in the window in either mode. Only for what tells nothing of the world. */
+    _announce(text) {
+        this.begun.run({ turns: 0, mind: this.sight_mind }, () => console.log(text));
     }
 
     /** The owner wants sight again, on the web page. Nothing here can switch the other way. */

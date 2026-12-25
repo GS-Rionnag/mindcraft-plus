@@ -1,13 +1,15 @@
 // Walks 100 blocks over natural terrain in a real client, from place to place it has never seen, and says how it went.
 //
 // Usage: node tests/client/terrain.js [walks] [seed]        5 walks if not given. One takes about half a minute.
+// With SEE_ALL=1 in the environment it is in see-all, and digs coal afterwards. Either way it says what the mod costs the game.
 
 import { rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { agent, connected, startAgent } from './lib/agent.js';
 import { check, count, killAll, seconds, sleep, until } from './lib/checks.js';
-import { endGame, driver, focus, newWorld, removeWorld, server, startGame, status } from './lib/game.js';
+import { endGame, driver, focus, newWorld, removeWorld, server, startGame, status, type } from './lib/game.js';
+import { nod } from './lib/nod.js';
 import { connectApp } from './lib/outside.js';
 import { game, temp } from './lib/places.js';
 import { relay, startRelay } from './lib/relay.js';
@@ -16,6 +18,7 @@ import { goThere, movement } from './topics/travel.js';
 const walks = Number(process.argv[2] ?? 5);
 const seed = Number(process.argv[3] ?? 7);
 const LENGTH = 100;
+const see_all = process.env.SEE_ALL === '1';
 
 /** On the ground at x, z or close by, looking at the sky, so that nothing there is seen before the walk. Null in a lake. */
 async function drop(x, z) {
@@ -41,6 +44,21 @@ async function drop(x, z) {
     return null;
 }
 
+/** Does something, and says what a tick of the mod took meanwhile and how many frames there were. */
+async function measured(what, work) {
+    const fps = [];
+    const timer = setInterval(() => { status().then(now => fps.push(now.fps), () => {}); }, 500);
+    await driver('timing');
+    try {
+        return await work();
+    } finally {
+        clearInterval(timer);
+        const { mean, worst, ticks } = await driver('timing');
+        fps.sort((a, b) => a - b);
+        console.log(`      ${what}: ${mean.toFixed(2)} ms a tick, ${worst.toFixed(1)} at worst over ${ticks}; frames a second: ${fps[0]} at least, ${fps[fps.length >> 1]} mostly`);
+    }
+}
+
 async function main() {
     startRelay();
     startAgent([]);
@@ -51,6 +69,14 @@ async function main() {
     await server('time set noon');
     await server('gamerule advance_time false');
     const app = await connectApp();
+    if (see_all) {
+        await type('/bot see-all');
+        await until('see-all', async () => (await status()).label.endsWith('SEE-ALL'));
+        await app.call('status');
+    }
+    await measured('standing', () => sleep(4000));
+    await measured('looking at all there is, ten times', async () => { for (let i = 0; i < 10; i++) await app.call('view'); });
+    console.log(`      a look took ${relay.view_ms.join(', ')} ms`);
     let went = 0;
     const spawn = await status(); // which is on land
     for (let i = 0, place = 0; i < walks; place++) {
@@ -62,7 +88,7 @@ async function main() {
         if (!start) continue;
         i++;
         const to = [goal.x, goal.y + 0.01, goal.z].map(Math.floor);
-        const { answer, states, from } = await goThere(app, { block_loc: to }, 90, 3);
+        const { answer, states, from } = await measured(`walk ${i}`, () => goThere(app, { block_loc: to }, 90, 3));
         const now = await status();
         const how = movement(states);
         const there = Math.hypot(now.x - goal.x, now.z - goal.z) < 4.5;
@@ -70,8 +96,20 @@ async function main() {
         await driver('screenshot', { name: `terrain-${i}.png` });
         check(`walk ${i}, ${Math.hypot(goal.x - start.x, goal.z - start.z).toFixed(0)} blocks`, there && how.longest <= 0.5 && how.shakes < 4,
             `${there ? 'got there' : 'did not get there'} in ${how.seconds.toFixed(1)} s, halted ${how.halted.toFixed(1)} s, at once ${how.longest.toFixed(1)}, turned at most ${how.fastest.toFixed(0)}/s, ` +
-            `${how.shakes} shakes, health ${how.health}${there ? '' : `: ${answer.text.replaceAll('\n', ' ').slice(0, 400)}`}`);
+            `${how.shakes} shakes, nodded ${nod(states.map(({ message }) => message.pitch)).toFixed(0)}, health ${how.health}${there ? '' : `: ${answer.text.replaceAll('\n', ' ').slice(0, 400)}`}`);
         writeFileSync(path.join(game, `terrain-${i}.json`), JSON.stringify({ to, answer, states: states.map(({ message }) => message), first: from }));
+    }
+    if (see_all) {
+        await server('give @a iron_pickaxe 1');
+        await focus();
+        const from = relay.from_mod.length;
+        const text = await measured('digging coal', async () => {
+            let answer = await app.call('collectBlocks', { type: 'coal', num: 3 });
+            for (let n = 0; n < 6 && answer.text.includes('STILL RUNNING'); n++) answer = await app.call('wait');
+            return answer.text;
+        });
+        const pitch = relay.from_mod.slice(from).filter(({ message }) => message.event === 'state').map(({ message }) => message.pitch);
+        console.log(`      ${text.replaceAll('\n', ' ').slice(0, 700)}\n      the head nodded ${nod(pitch).toFixed(0)} degrees at most`);
     }
     console.log(`\n      got there ${went}/${walks}`);
     await app.close();
