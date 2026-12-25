@@ -56,8 +56,11 @@ const SCENES = {
         const { done, text } = await task('collectBlocks', { type: 'birch_log', num: 1 });
         return !done && text.includes('lava is right') ? null : flat(text);
     }],
-    eat: [['give @a stone 1', 'give @a bread 3', 'difficulty easy', 'effect give @a hunger 3 255 true'], async () => {
-        await sleep(3300);
+    eat: [['give @a stone 1', 'give @a bread 3', 'difficulty easy', 'effect give @a hunger 30 255 true'], async () => {
+        // in peaceful one gets saturated, and that has to go first. How long it takes depends on how long the world has run
+        const food = () => relay.from_mod.findLast(({ message }) => message.event === 'state').message.food;
+        await until('hunger', () => food() <= 14, 20);
+        await server('effect clear @a');
         const { done, text } = await task('consume', { item_name: 'bread' });
         await server('difficulty peaceful');
         const [, before, after] = text.match(/from (\d+) to (\d+)/) ?? [];
