@@ -87,6 +87,24 @@ test('nothing the body asks the mod for switches see-all on', () => {
     assert.deepEqual(methods.filter(name => /see_?all|vision/i.test(name)), ['_vision']);
 });
 
+test('a region is asked for in parts, and what is there already is not asked for again', async () => {
+    const link = new FakeLink();
+    const regions = [];
+    link.ask = (op, params) => { regions.push(params); return Promise.resolve({}); };
+    const body = new ClientBody(link);
+    link.emit('event', { event: 'state', world: 'w', dimension: 'd' });
+    link.emit('event', { event: 'vision', see_all: true, vision_id: 1 });
+    await body.learnRegion([-1, 60, 3], [20, 70, 9]);
+    assert.deepEqual(regions, [-16, 0, 16].map(x => ({ from: [x, 48, 0], to: [x + 15, 79, 15] })));
+    await body.learnRegion([0, 50, 0], [15, 79, 15]);
+    assert.equal(regions.length, 3);
+    await body.learnRegion([0, 40, 0], [15, 79, 15]);
+    assert.deepEqual(regions[3], { from: [0, 32, 0], to: [15, 47, 15] }, 'only what is new');
+    link.emit('event', { event: 'vision', see_all: true, vision_id: 2 });
+    await body.learnRegion([0, 50, 0], [15, 60, 15]);
+    assert.equal(regions.length, 5, 'another see-all has nothing yet');
+});
+
 test('a switch ends the task and forgets it, and is no stop', async () => {
     await withOutside(async ({ body, runner }) => {
         const stops = [];
@@ -404,6 +422,8 @@ test('ore under the ground is not reached by standing over it', async () => {
     const blocks = { '6,55,6': 'iron_ore', '7,55,6': 'air', '7,56,6': 'air' };
     await withSeeing({ ...PICKAXE, blocks }, async (body, runner) => {
         body.view = () => Promise.resolve({ blocks: { iron_ore: { count: 1, nearest: [[6, 55, 6]] } }, entities: [] });
+        const { get } = body.memory; // what is loaded ends somewhere
+        body.memory.get = (x, y, z) => Math.max(Math.abs(x), Math.abs(z)) > 14 ? undefined : get(x, y, z);
         const { message } = await runner.run('collectBlocks', { type: 'iron_ore', num: 1 });
         assert.match(message, /1 left alone because you could not get to it/);
         assert.ok(Math.hypot(body.state.x - 0.5, body.state.z - 0.5) < 1, 'and it did not walk there for nothing');

@@ -8,6 +8,8 @@ const VIEW = 64;
 const AROUND = 32; // with see-all: also what is behind walls, which is so much more
 const plainLabel = (stack) => stack?.label === undefined ? stack : { ...stack, label: plainName(stack.label) };
 const plainScreen = ({ screen }) => screen && { ...screen, title: plainName(screen.title), carried: plainLabel(screen.carried), slots: screen.slots.map(plainLabel) };
+const COLUMN = 16; // blocks along the sides of what is asked for at once
+const LEARNED_MS = 30000; // how long that need not be asked for again. What changes near the player is sent by itself
 const named = (entity) => entity.player === undefined ? entity : { ...entity, player: plainName(entity.player) };
 
 /**
@@ -32,6 +34,7 @@ export class ClientBody extends EventEmitter {
         this.has_control = false;
         this.sees_all = false;
         this.vision_id = 0; // another one after each switch
+        this.regions = new Map(); // when each part of the world was asked for, by place
         this.memory = this.sight_memory = new WorldMemory(); // what was seen, also what is out of view now
         link.on('connected', hello => {
             this.player = hello.player;
@@ -66,6 +69,7 @@ export class ClientBody extends EventEmitter {
         if (see_all === this.sees_all && (!see_all || vision_id === this.vision_id)) return;
         this.sees_all = see_all;
         this.vision_id = vision_id;
+        this.regions.clear();
         this.memory = see_all ? new WorldMemory() : this.sight_memory;
         if (this.state) this.memory.enter(this.state.world, this.state.dimension);
         this.link.giveUp(LOOKS, `The owner switched to ${see_all ? 'see-all' : 'sight'} in the meantime.`);
@@ -109,9 +113,22 @@ export class ClientBody extends EventEmitter {
         return { blocks, entities: entities.map(named) };
     }
 
-    /** Has every block between two corners [x, y, z] put into the memory, 200000 at most. Only with see-all. */
+    /**
+     * Has every block between two corners [x, y, z] put into the memory, the lower corner first. Only with see-all. It asks for
+     * one part after the other, and not for those it has: all of it each time cost the game frames.
+     */
     async learnRegion(from, to) {
-        await this.link.ask('region', { from, to });
+        const [x1, y1, z1, x2, y2, z2] = [...from, ...to].map(n => Math.floor(n / COLUMN));
+        const { world, dimension } = this.state ?? {};
+        for (let x = x1; x <= x2; x++) for (let z = z1; z <= z2; z++) {
+            const now = Date.now();
+            const keyOf = (y) => [world, dimension, x, y, z].join();
+            const missing = Array.from({ length: y2 - y1 + 1 }, (_, i) => y1 + i).filter(y => !(this.regions.get(keyOf(y)) > now - LEARNED_MS));
+            if (!missing.length) continue;
+            const [low, high] = [missing[0], missing.at(-1)];
+            await this.link.ask('region', { from: [x, low, z].map(n => n * COLUMN), to: [x, high, z].map(n => n * COLUMN + COLUMN - 1) });
+            for (let y = low; y <= high; y++) this.regions.set(keyOf(y), now);
+        }
     }
 
     /**

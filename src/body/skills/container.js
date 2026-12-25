@@ -18,21 +18,21 @@ const NEAR = 4; // blocks from the eye, within reach of any part of it that is s
  * @param {Object[]} [known] - what an earlier search found, which was not enough: look all around for others.
  */
 export async function search(ctx, names, range = 32, known = []) {
+    if (ctx.body.sees_all) return searchAll(ctx, names, range, known);
     const { yaw, pitch } = await ctx.nextState();
-    const { sees_all } = ctx.body; // then one look has all there is
     const height = Math.min(35, Math.max(-20, pitch)); // as it is, unless nothing could be seen that way
     const found = new Map();
     const old = new Set(known.map(({ block }) => block.join()));
-    for (let i = known.length && !sees_all ? 1 : 0; i < (sees_all ? 1 : LOOKS_AROUND); i++) {
+    for (let i = known.length ? 1 : 0; i < LOOKS_AROUND; i++) {
         if (i) {
             await ctx.body.aimAlong(yaw + i * 360 / LOOKS_AROUND, height);
             await settle(ctx);
         }
-        const { blocks } = await ctx.body.view(range, names);
+        const { blocks } = await ctx.body.view(range);
         ctx.check();
         for (const name of names) for (const at of blocks[name]?.nearest ?? []) if (!old.has(at.join())) found.set(at.join(), { name, block: at, point: middleOf(at) });
         if (found.size && !known.length) break;
-        if (i === 0 && !sees_all) {
+        if (i === 0) {
             const place = await recall(ctx, names, range);
             if (place) return [place];
         }
@@ -40,6 +40,16 @@ export async function search(ctx, names, range = 32, known = []) {
     const state = await ctx.nextState();
     const away = ({ point }) => distance(point, { ...state, y: state.eye });
     return [...found.values()].filter(place => away(place) <= range).sort((a, b) => away(a) - away(b));
+}
+
+/** The same with see-all, where one question has all there is and the head stays as it is. */
+async function searchAll(ctx, names, range, known) {
+    const { blocks } = await ctx.body.view(range, names);
+    ctx.check();
+    const state = await ctx.nextState();
+    const away = ({ point }) => distance(point, { ...state, y: state.eye });
+    return names.flatMap(name => (blocks[name]?.nearest ?? []).map(at => ({ name, block: at, point: middleOf(at) })))
+        .filter(place => away(place) <= range && !known.some(({ block }) => sameBlock(block, place.block))).sort((a, b) => away(a) - away(b));
 }
 
 /** The nearest that was seen before, unless a look there shows that it is gone. */
