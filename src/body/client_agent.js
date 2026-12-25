@@ -17,18 +17,27 @@ import { ClientBody } from './client_body.js';
 import { clientActions, clientQueries, endedByStop } from './client_commands.js';
 import { ClientLink, clientConfig } from './client_link.js';
 import { KeptStops } from './kept_stops.js';
+import { Mind, SeeAllFolder, divertConsole } from './minds.js';
 import { MAY_ACT, OutsideAgents } from './outside_agents.js';
+import { TOLD_FILE } from './see_all_folder.js';
 import { TASKS } from './skills/index.js';
 import { TaskRunner } from './task_runner.js';
+import { ToldPlaces } from './told_places.js';
 
 const GAME_DATA = '26.1'; // block, item and entity names of 26.1.2, to check commands against
 const VIEW_MS = 1500; // how long a look at the surroundings serves, so that a prompt takes one and not two
 
 const ABOUT_BODY = `You play through the owner's own Minecraft client, with their keyboard and mouse: the character you move is theirs.
 Messages come from the owner, and your replies are shown only to them. They can take the controls back at any time, and then you stop until they ask for something.
-You know only what is in view and what you saw before, which may have changed since. What is behind other blocks you have not seen, so never claim to know it.
+$VISION_MODE
 For now you can only look around, go to places, dig and collect blocks, eat or place what is in your hotbar, equip and discard items, craft, and use chests and furnaces. If asked for more, say that you cannot do it yet.
 `;
+
+const VISION_MODES = {
+    sight: 'You know only what is in view and what you saw before, which may have changed since. What is behind other blocks you have not seen, so never claim to know it.',
+    see_all: 'The owner has switched on see-all: you know every block and creature that is loaded around you, also behind walls and under the ground. Where something is said to be "in view" it means all of that. ' +
+        'You still cannot see what is in a chest, and you still go everywhere on foot.',
+};
 
 const BRAIN_FAILED = 'My brain disconnected, try again.'; // what every provider in src/models answers when it fails
 const ANY_TARGET = targetParam({ accepts: TARGET_FIELDS, description: '' });
@@ -72,12 +81,16 @@ class AgentRecord extends EventEmitter {
  * or /bot resume begins another. Whatever is begun, such as a turn, a command, a goal or a timer, belongs to the period it
  * was begun in, and can do nothing once that is over: not when the model answers late, and not when a new period has
  * begun since. So nothing has to be found and ended for a stop to hold.
+ *
+ * A period also belongs to a mind (minds.js), of which there is another for see-all. What the brain knows is in the mind
+ * the asking code was begun in, so nothing carries over when the owner switches the vision mode.
  */
 export class ClientAgent extends Agent {
     async start(load_mem = false, init_message = null, note = null) {
         useVersion(GAME_DATA);
         replaceCommands(endedByStop(clientQueries()), endedByStop(clientActions()));
         this.last_stopped = null; // the driver the owner stopped last
+        this.load_mem = load_mem;
         this.no_brain = modelProblem(settings.profile);
         if (this.no_brain) {
             console.log(`${this.no_brain} Only outside agents can play.`);
@@ -108,8 +121,11 @@ export class ClientAgent extends Agent {
         this.runner = new TaskRunner(this.body, TASKS);
         this.driver = { name: this.name };
         this.kept = new KeptStops(`./bots/${this.name}/stopped.json`);
-        this.outside = new OutsideAgents(this.runner, target => convertTarget('this tool', 'target', ANY_TARGET, target).error, { kept: this.kept });
+        this.outside = new OutsideAgents(this.runner, target => convertTarget('this tool', 'target', ANY_TARGET, target).error,
+            { kept: this.kept, told: new ToldPlaces(`./bots/${this.name}/${TOLD_FILE}`) });
         this._startPeriods();
+        this._startMinds(new SeeAllFolder(`./bots/${this.name}`));
+        this.start_with = { save_data, init_message };
         link.on('agent', socket => this.outside.connect(socket));
         this.respondFunc = (from, message) => this.hear(from, message);
         if (note) this.bot.modes.behavior_log += note + '\n';
@@ -120,11 +136,13 @@ export class ClientAgent extends Agent {
             this.resume().then(answer => answer && this.openChat(answer)).catch(err => console.error('Error resuming:', err));
         });
         this.body.on('connected', () => {
-            console.log(`${this.name} is connected to the Minecraft client of ${this.body.player}.`);
+            this._announce(`${this.name} is connected to the Minecraft client of ${this.body.player}.`);
             serverProxy.login();
         });
-        this.body.on('disconnected', () => console.log('The Minecraft client disconnected. Waiting for it to come back.'));
+        this.body.on('disconnected', () => this._announce('The Minecraft client disconnected. Waiting for it to come back.'));
         this.body.once('state', () => {
+            const { save_data, init_message } = this.start_with;
+            this.start_with = null;
             this._begin(save_data, init_message).catch(err => console.error('Error starting the agent:', err));
         });
 
@@ -139,6 +157,10 @@ export class ClientAgent extends Agent {
     }
 
     async _begin(save_data, init_message) {
+        if (!this.body.sees_all) { // left by a process that ended in see-all, which is over
+            const note = this.see_all?.remove();
+            if (note && save_data) await this.history.add('system', note);
+        }
         if (this.no_brain) return;
         if (!this.period) { // it was stopped before the restart. What the memory says was going on was ended by that
             this.cut.goal ??= save_data?.self_prompt ?? null;
@@ -173,7 +195,7 @@ export class ClientAgent extends Agent {
 
     _startPeriods() {
         const stopped = this.kept.get('brain');
-        this.period = stopped ? null : { turns: 0 }; // turns: the prompts, and commands the owner gave, being worked on. Null while stopped
+        this.period = stopped ? null : this._newPeriod(); // turns: the prompts, and commands the owner gave, being worked on. Null while stopped
         this.begun = new AsyncLocalStorage(); // the period in which the code that asks was begun
         this.for_goal = new AsyncLocalStorage(); // {goal, next}: the SelfPrompter a turn was begun by, null when it was not a goal, and the one after it when the turn itself ended the goal
         this.cut = { task: null, goal: null, turn: false, ...stopped }; // what a stop cut off, for /bot resume
@@ -205,10 +227,19 @@ export class ClientAgent extends Agent {
         return next === this.self_prompter && !next.isActive();
     }
 
+    _newPeriod() {
+        return { turns: 0, mind: this._mindNow() };
+    }
+
+    /** What the brain could go on with after a stop, for a restart. What see-all knows of that stays in its folder. */
+    _keepStop(stop) {
+        (this.mind.kept ?? this.kept).set('brain', stop);
+    }
+
     /** The owner asked the brain for something, so it may act again. @returns {Object} the period that is for. */
     _open() {
-        this.period ??= { turns: 0 };
-        this.kept.set('brain', null);
+        this.period ??= this._newPeriod();
+        this._keepStop(null);
         this.runner.allow();
         return this.period;
     }
@@ -249,7 +280,7 @@ export class ClientAgent extends Agent {
         const goal = this.self_prompter.isActive() ? this.self_prompter.prompt : this.cut.goal;
         this.cut = { task: unfinished?.driver === this.driver ? unfinished : null, goal, turn: this.period.turns > 0 };
         this.period = null;
-        this.kept.set('brain', { goal, turn: this.cut.turn || !!this.cut.task });
+        this._keepStop({ goal, turn: this.cut.turn || !!this.cut.task });
 
         // none of these could act any more. They are ended so that they do not ask the model for nothing, or take the
         // place of new ones
@@ -260,6 +291,128 @@ export class ClientAgent extends Agent {
         for (const timer of this.timers) clearTimeout(timer.handle);
         if (this.timers.length) this.bot.modes.behavior_log += `The timers you had set are gone: ${this.timers.map(({ message }) => `"${message}"`).join(', ')}.\n`;
         this.timers = [];
+    }
+
+    // ---- the vision mode ----
+
+    /** The mind of the code that asks, or for code nobody began, such as a request of the web page, the one that is on. */
+    _mindNow() {
+        return this.begun?.getStore()?.mind ?? (this.mind ??= new Mind());
+    }
+
+    /** Has the shared code, which knows nothing of minds, keep to them. */
+    _startMinds(folder) {
+        this.see_all = folder;
+        this.sight_mind = this.mind;
+        this.mind.tie(this.history, this);
+        this.body.on('vision', ({ see_all, id }) => this._visionChanged(see_all, id));
+        this.runner.on('ran', (name, by) => { if (this.body.sees_all && by !== 'vision') this.see_all.ran(name); });
+
+        divertConsole(() => this._mindNow(), folder);
+        process.on('uncaughtException', error => { // Node would print it, wherever it came from
+            console.error(error);
+            if (this._mindNow().see_all) process.stderr.write(`The agent crashed while see-all was on. What happened is in ${folder.path}/output.log until that ends.\n`);
+            process.exit(1);
+        });
+
+        const { prompter } = this;
+        const { conversing } = prompter.profile;
+        Object.defineProperty(prompter.profile, 'conversing', { enumerable: true, get: () => conversing.replace('$VISION_MODE', this._mindNow().see_all ? VISION_MODES.see_all : VISION_MODES.sight) });
+        Object.defineProperty(prompter, 'last_system_prompt', { get: () => this._mindNow().system_prompt, set: prompt => { this._mindNow().system_prompt = prompt; } });
+        const { chat_model } = prompter;
+        const send = chat_model.sendRequest.bind(chat_model);
+        chat_model.sendRequest = (...args) => this._mindNow().gone ? Promise.resolve('') : send(...args);
+        const saveLog = prompter._saveLog.bind(prompter);
+        prompter._saveLog = (...args) => this._mindNow().see_all ? Promise.resolve() : saveLog(...args); // its files would outlast see-all
+    }
+
+    /** The owner switched the mode. The runner has ended the task by now, and the mod has given back the controls. */
+    _visionChanged(see_all, id) {
+        const goes_on = this.period !== null;
+        // what this begins and ends later is still the business of the mind that is left
+        this.begun.run({ turns: 0, mind: this.mind }, () => this._leaveMind());
+        if (see_all) this._enterSeeAll(id, goes_on);
+        else this._backToSight(goes_on);
+    }
+
+    /** Ends what the brain is doing, and keeps what sight will go on with. */
+    _leaveMind() {
+        const { mind } = this;
+        if (mind.see_all && this.runner.current) this.see_all.ran(this.runner.current.name);
+        const { save_data } = this.start_with ?? {};
+        const on = mind.self_prompter.isActive();
+        // what the owner said just now and nobody has answered is part of the conversation all the same
+        for (const { source, message } of mind.player_messages) mind.history.add(source, message).catch(err => console.error('Error adding a message:', err));
+        clearTimeout(mind.player_message_timer);
+        mind.player_message_timer = null;
+        mind.player_messages = [];
+        mind.last_view = null;
+        for (const timer of mind.timers) clearTimeout(timer.handle);
+        mind.parked = {
+            goal: on ? mind.self_prompter.prompt : save_data?.self_prompt ?? null,
+            goes_on: on || !!save_data?.self_prompt && save_data.self_prompting_state === 1,
+            timers: save_data?.timers ?? mind.timers.map(({ seconds, message, at }) => ({ seconds, message, at })),
+            stopped: this.period === null,
+            turn: this.period?.turns > 0,
+        };
+        mind.timers = [];
+        if (on) this._dropGoal(false);
+        this.period = null;
+        mind.history.save().catch(err => console.error('Error saving the memory:', err));
+        if (mind.see_all) mind.kept.close();
+    }
+
+    _enterSeeAll(id, goes_on) {
+        const old = this.mind.see_all ? this.mind : null; // of a game that was started anew
+        const { mind, known } = this.see_all.open(id, this, this.load_mem || !this.start_with);
+        if (old) old.gone = true;
+        this.mind = mind;
+        mind.bot = new AgentRecord();
+        const stopped = mind.kept.get('brain');
+        mind.cut = { task: null, goal: null, turn: false, ...stopped };
+        this.period = goes_on && !stopped ? this._newPeriod() : null;
+        const save_data = known ? mind.history.load() : null;
+        if (this.start_with) this.start_with.save_data = save_data;
+        if (!known) mind.bot.modes.behavior_log += 'The owner has just switched on see-all, and this conversation begins with it.\n';
+        this._announce(`The owner has see-all on. Until that ends, what happens is written to ${this.see_all.path}/output.log and not here.`);
+    }
+
+    _backToSight(goes_on) {
+        const { mind: left, sight_mind: mind } = this;
+        left.gone = true;
+        this.mind = mind; // first, so that the owner reads it when something could not be deleted
+        const note = this.see_all.remove();
+        const { goal, goes_on: goal_goes_on, timers, stopped, turn } = mind.parked;
+        mind.parked = null;
+        if (this.start_with) { // no world was entered yet, and what is in there to go on with is see-all's
+            this.start_with.save_data = null;
+            if (stopped) mind.cut.goal ??= goal;
+        }
+        if (note) mind.history.add('system', note + (turn ? ' What you were doing for the owner before that was cut off by it, and is not finished.' : '')).catch(err => console.error('Error adding a note:', err));
+        if (!stopped) mind.cut = { task: null, goal: null, turn };
+        if (goes_on && !stopped) {
+            this.period = this._newPeriod();
+            this.begun.run(this.period, () => {
+                if (timers.length) this.restoreTimers(timers);
+                if (goal_goes_on) this.setGoal(goal);
+            });
+        } else if (!stopped) { // the owner stopped the bot since. That holds here too
+            mind.cut.goal = goal_goes_on ? goal : null;
+            this._keepStop({ goal: mind.cut.goal, turn });
+            if (timers.length) mind.bot.modes.behavior_log += `The timers you had set are gone: ${timers.map(({ message }) => `"${message}"`).join(', ')}.\n`;
+        }
+        mind.history.save().catch(err => console.error('Error saving the memory:', err));
+        console.log('Back to sight.');
+    }
+
+    /** Prints a line in the window in either mode. Only for what tells nothing of the world. */
+    _announce(text) {
+        this.begun.run({ turns: 0, mind: this.sight_mind }, () => console.log(text));
+    }
+
+    /** The owner wants sight again, on the web page. Nothing here can switch the other way. */
+    async switchToSight() {
+        await this.body.backToSight();
     }
 
     // ---- the goal ----
@@ -396,19 +549,23 @@ export class ClientAgent extends Agent {
             await this.openChat(answer);
             return answer;
         }
-        return this._turn(() => super.runUserCommand(source, command, message), this._open());
+        const period = this._open();
+        const result = await this._turn(() => super.runUserCommand(source, command, message), period);
+        return period.mind === this.mind ? result : 'The vision mode was switched in the meantime.';
     }
 
     /** Replies go to the owner's own screen and the web page. Nothing the agent says is sent to the server. */
     async openChat(message, untranslated = '') {
+        const mind = this._mindNow();
         const text = [(await handleTranslation(message)).trim(), untranslated].filter(s => s).join(' ').replaceAll('\n', ' ');
+        if (mind !== this.mind) return; // what was thought in the other vision mode is not said in this one
         if (settings.speak) speak(message, this.prompter.profile.speak_model);
         if (settings.chat_ingame && this.body.link.connected) {
             const limit = settings.max_ingame_chat_chars;
             const shown = text.length > limit && limit > 0 ? text.substring(0, limit - 3) + '...' : text;
             this.body.say(`[${this.name}] ${shown}`).catch(err => console.error('Could not show a reply:', err.message));
         }
-        sendOutputToServer(this.name, text);
+        sendOutputToServer(this.name, text, !mind.see_all);
     }
 
     // ---- for prompts and the web page ----
@@ -437,12 +594,21 @@ export class ClientAgent extends Agent {
             },
             action: { current, kind, thinking, isIdle: this.isIdle() },
             modes: { summary: '', list: [] },
+            vision: this.body.sees_all ? 'see-all' : 'sight',
         };
     }
 
     async cleanKill(msg = 'Killing agent process...', code = 1) {
-        this.history.add('system', msg).catch(() => {});
-        await this.history.save();
+        this.mind.history.add('system', msg).catch(() => {});
+        await this.mind.history.save();
         process.exit(code); // the mod lets go of everything when the connection drops
     }
+}
+
+// The shared code has these as fields of the agent. Here each is that of a mind
+for (const part of ['history', 'self_prompter', 'timers', 'bot', 'cut', 'last_view', 'player_messages', 'player_message_timer', 'shut_up']) {
+    Object.defineProperty(ClientAgent.prototype, part, {
+        get() { return this._mindNow()[part]; },
+        set(value) { this._mindNow()[part] = value; },
+    });
 }
