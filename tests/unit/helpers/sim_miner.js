@@ -4,6 +4,7 @@ import { SimBody } from './sim_body.js';
 
 const DROPS = { grass_block: 'dirt', stone: 'cobblestone' };
 const FACES = [[0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]];
+const SIDES = ['up', 'down', 'east', 'west', 'south', 'north']; // as FACES
 const ACROSS = [0, 0.35, -0.35, 0.7, -0.7];
 const REACH = 4.4;
 
@@ -12,10 +13,19 @@ export class SimMiner extends SimBody {
     constructor(world, start, random = Math.random) {
         super(world, start);
         this.random = random;
-        this.items = {};
+        this.items = {}; // how many, by name. The first is in the first slot
+        this.selected = 0;
+        this.placed = []; // 'x,y,z,name'
         this.lying = [];
         this.broken = [];
+        this.hold_state = { down: false, under: null, crack: 0, digging: false, pause: 0 };
+        this.destroying = false; // else the game keeps the crack when the button comes up
+        this.delay = 0;
+        this.presses = 0; // of attack
+        this.pauses = []; // ticks from a block that broke to the first crack in the next
         this.next_id = 1;
+        this.falling = []; // places whose block may come down
+        this.buried = 0; // ticks with sand or gravel in the head
         this.turned = 0;
         this.full = false; // no room in the inventory
     }
@@ -30,27 +40,129 @@ export class SimMiner extends SimBody {
         super.tick();
         this.turned += Math.hypot((this.yaw - before[0]) * Math.cos(this.pitch * Math.PI / 180), this.pitch - before[1]);
         this._dig();
+        this._fall();
         this._items();
     }
 
+    /** Sand and gravel over a place that was dug come down a block, 9 ticks after what they lay on is gone, and hurt whoever has them in the head. */
+    _fall() {
+        for (const [x, y, z, when = this.trace.length + 9] of this.falling.splice(0)) {
+            if (when > this.trace.length) {
+                this.falling.push([x, y, z, when]);
+                continue;
+            }
+            const { name } = this.world.kind(x, y, z).seen;
+            if (!/^(sand|gravel)$/.test(name) || this.world.kind(x, y - 1, z).boxes.length) continue;
+            this.world.set(x, y, z, 'air');
+            this.world.set(x, y - 1, z, name);
+            // what hangs beside it is told, too
+            this.falling.push([x, y - 1, z], ...FACES.map(([dx, dy, dz]) => [x + dx, y + dy, z + dz]));
+        }
+        const { x, y, z } = this.player.pos;
+        if (/^(sand|gravel)$/.test(this.world.kind(Math.floor(x), Math.floor(y + 1.62), Math.floor(z)).seen.name)) this.buried++;
+    }
+
+    /** Whether attack may be down, as AttackHold.java. */
+    _holds(block, speed) {
+        const { hold_state: hold } = this;
+        const may = block && (!this.only || this.only.some(at => at.join() === block.join()));
+        if (hold.under && !this.world.kind(...hold.under.split(',').map(Number)).boxes.length) {
+            if (hold.crack >= 0.75) hold.pause = 5;
+            Object.assign(hold, { under: null, digging: false });
+        }
+        if (!hold.down) hold.pause = 0;
+        if (!hold.down && !may) return this._comesUp();
+        if (!block) hold.digging = false;
+        if (!block || hold.pause > 0) {
+            if (block) hold.pause--;
+            return true;
+        }
+        const after = hold.down && hold.under === block.join() ? hold.crack + speed : speed >= 1 ? 1 : 0;
+        if (!may && (speed >= 0.5 || after >= 0.5)) {
+            return this._comesUp();
+        }
+        if (speed < 1) Object.assign(hold, { under: block.join(), crack: after, digging: true });
+        return true;
+    }
+
+    _comesUp() {
+        const { hold_state: hold } = this;
+        Object.assign(hold, { crack: hold.digging ? 0 : hold.crack, digging: false, pause: 0 });
+        return false;
+    }
+
+    /** Digs what the crosshair is on, as the game: it waits 5 ticks after each block, but only while the button is held on one. */
     _dig() {
-        const block = this.state.target?.block;
-        const on = this.only ?? block;
-        if (!this.has_control || !this.keys.includes('attack') || !block || block.join() !== on.join()) {
-            this.progress = 0;
+        const block = this.has_control && this.keys.includes('attack') ? this.state.target?.block : undefined;
+        if (!this.has_control || !this.keys.includes('attack')) this.hold_state.down = this._comesUp();
+        const name = this.state.target?.name;
+        const speed = block ? 1 / this._ticks(name) : 0;
+        const down = this.has_control && this.keys.includes('attack') && this._holds(block, speed);
+        const pressed = down && !this.hold_state.down;
+        if (pressed) this.presses++;
+        this.hold_state.down = down;
+        if (!down || !block) {
+            if (this.destroying) this.progress = 0;
+            this.destroying = false;
             return;
         }
-        const { name } = this.state.target;
-        this.progress = (this.progress ?? 0) + 1;
-        if (this.progress < this._ticks(name)) return;
-        this.progress = 0;
+        if (this.delay > 0) {
+            this.delay--;
+            return;
+        }
+        const begins = pressed && !this.destroying || this.cracked !== block.join();
+        if (begins && speed < 1) {
+            Object.assign(this, { cracked: block.join(), progress: 0, destroying: true });
+            return;
+        }
+        const at_once = begins; // which leaves the crack in the other block as it is
+        if (!at_once) this.progress += speed;
+        if ((at_once || this.progress > 0) && this.broke_at) {
+            this.pauses.push(this.trace.length - this.broke_at);
+            this.broke_at = null;
+        }
+        if (!at_once && this.progress < 0.9999) return;
+        if (!at_once) Object.assign(this, { cracked: null, destroying: false });
+        this.delay = speed < 1 ? 5 : 0;
+        this.broke_at = this.trace.length;
         this.broken.push([...block, name].join());
         this.world.set(...block, 'air');
+        this.falling.push(...FACES.map(face => face.map((v, i) => v + block[i])));
         if (/_leaves$/.test(name)) return;
         const [x, y, z] = block;
         const off = () => 0.5 + (this.random() - 0.5) * 0.5;
         this.lying.push({ id: this.next_id++, type: 'item', item: DROPS[name] ?? name, x: x + off(), y: y + 0.3, z: z + off(), height: 0.25,
             speed: [(this.random() - 0.5) * 0.2, 0.2, (this.random() - 0.5) * 0.2], age: 0 });
+    }
+
+    /** Places what is in hand against the side the crosshair is on, again every 4 ticks. */
+    _use() {
+        const target = this._aimedSide();
+        if (this.only && !this.only.some(at => at.join() === target?.block.join())) return;
+        if (this.wait_to_use > this.trace.length) return;
+        this.wait_to_use = this.trace.length + 4;
+        const name = Object.keys(this.items)[this.selected];
+        if (!target || !name) return super._use();
+        const at = target.block.map((v, i) => v + target.side[i]);
+        const { x, y, z } = this.player.pos;
+        const torch = name === 'torch';
+        const inBody = Math.abs(at[0] + 0.5 - x) < 0.8 && Math.abs(at[2] + 0.5 - z) < 0.8 && at[1] < y + 1.8 && at[1] + 1 > y;
+        const before = this.world.kind(...at);
+        if (before.boxes.length || inBody && !torch || torch && target.side[1] < 0) return;
+        this.world.set(...at, torch && target.side[1] === 0 ? 'wall_torch' : name);
+        this.placed.push([...at, name].join());
+        if (--this.items[name] === 0) delete this.items[name];
+    }
+
+    /** {block, side}: what the crosshair is on, and which way the side of it looks. */
+    _aimedSide() {
+        let last = null, found = null;
+        this._ray(this._forward(), 4.5, (cell, kind, hit) => {
+            if (hit) found = last && { block: [...cell], side: last.map((v, i) => v - cell[i]) };
+            last = [...cell];
+            return hit;
+        });
+        return found;
     }
 
     _ticks(name) {
@@ -107,7 +219,7 @@ export class SimMiner extends SimBody {
     /** Whether any side of a block, or the middle of what has none, is in view now. */
     _visible(at) {
         const middle = at.map(v => v + 0.5);
-        if (!this.world.kind(...at).boxes.length) return this._shows(middle);
+        if (!this.world.kind(...at).boxes.length) return [0, 0.35, -0.35].some(off => this._shows([middle[0], middle[1] + off, middle[2]]));
         return FACES.some(face => [0, 0.35, -0.35].some(off => this._shows(middle.map((v, i) => v + face[i] * 0.51 + (face[i] ? 0 : off)))));
     }
 
@@ -118,11 +230,12 @@ export class SimMiner extends SimBody {
         return Promise.resolve(positions.filter(at => this._visible(at)).map(([x, y, z]) => ({ x, y, z, ...this.world.kind(x, y, z).seen })));
     }
 
-    partOf(at) {
+    partOf(at, side) {
         const kind = this.world.kind(...at);
         if (!kind.boxes.length) return Promise.resolve({});
         let best = null, behind = null;
         for (const face of FACES) {
+            if (side && SIDES[FACES.indexOf(face)] !== side) continue;
             for (const a of ACROSS) for (const b of ACROSS) {
                 const across = face[0] ? [0, a, b] : face[1] ? [a, 0, b] : [a, b, 0];
                 const point = at.map((v, i) => v + 0.5 + (face[i] + across[i]) / 2);
@@ -152,7 +265,11 @@ export class SimMiner extends SimBody {
     }
 
     inventory() {
-        return Promise.resolve({ items: Object.entries(this.items).map(([name, count], slot) => ({ slot, name, count })), selected: 0 });
+        return Promise.resolve({ items: Object.entries(this.items).map(([name, count], slot) => ({ slot, name, count, block: true })), selected: this.selected });
+    }
+
+    select(slot) {
+        return this._act(() => { this.selected = slot; });
     }
 
     /** What it remembers stands for what it sees: the mod sends both from the same look. */
@@ -169,7 +286,7 @@ export class SimMiner extends SimBody {
     hold(keys, on) {
         return this._act(() => {
             this.keys = keys;
-            this.only = on;
+            this.only = on && (on.length && !Array.isArray(on[0]) ? [on] : on);
         });
     }
 }
