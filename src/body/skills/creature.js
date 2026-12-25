@@ -1,4 +1,4 @@
-import { distance, find, flatDistance } from './look.js';
+import { distance, findSomebody, flatDistance } from './look.js';
 import { Companion } from './follow.js';
 import { sameBlock } from './hands.js';
 
@@ -51,7 +51,7 @@ export class Visitor extends Companion {
 
 /** Finds a creature or player and goes to it: a Visitor with the crosshair on it, or null when the task has failed. */
 export async function visit(ctx, target) {
-    const found = await find(ctx, target, 64, true);
+    const found = await findSomebody(ctx, target, 64);
     if (!found) return null;
     const visitor = new Visitor(ctx, found);
     const problem = await visitor.reach();

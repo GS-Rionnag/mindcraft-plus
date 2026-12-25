@@ -37,7 +37,10 @@ async function idOf(type) {
     await until(`a ${type} in view`, async () => {
         id = (await app.call('view')).text.match(new RegExp(`${type}, id (\\d+)`))?.[1];
         return id !== undefined;
-    }, 10);
+    }, 10).catch(async (error) => {
+        const { text } = await driver('console', { command: `data get entity @e[type=${type},limit=1] Pos` });
+        throw new Error(`${error.message}. The server says: ${text}`);
+    });
     return Number(id);
 }
 
