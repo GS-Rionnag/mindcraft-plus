@@ -276,9 +276,11 @@ export class Meetings {
             const is = { coming: approach.comes(entity.id), hissing: isLit(entity), burning: !!entity.burning, drawing: isShooter(entity) && !!entity.using, hit: by.has(entity.id) && approach.saw(entity.id) };
             all.push({ ...entity, away, fresh: now - entity.seen_at < FRESH_MS, is });
         }
-        const blow = approach.unseenBlow(UNSEEN_MS);
+        const { hurt } = state;
+        const shot = hurt && !isBlow(hurt) && hurt.from !== undefined && hurt.by === undefined && !hurt.kind?.startsWith('explosion') && (hurt.ago ?? 0) * 50 < UNSEEN_MS;
+        const blow = approach.unseenBlow(UNSEEN_MS) ?? (shot ? { from: hurt.from } : null);
         // one that was seen on that side a moment ago is taken for the one that hit
-        const it = blow && (all.find(({ id }) => id === blow.stood) ?? all.find(entity => !entity.fresh && entity.away < REACHES && Math.abs(wrap(yawTo(state, entity) - blow.from)) < SIDE));
+        const it = blow && (all.find(({ id }) => id === blow.stood) ?? all.find(entity => !entity.fresh && (shot ? isShooter(entity) : entity.away < REACHES) && Math.abs(wrap(yawTo(state, entity) - blow.from)) < SIDE));
         if (it) it.is.hit = true;
         else if (blow) all.push({ id: null, unseen: true, from: blow.from, away: 1, fresh: true, is: { hit: true } });
         return all;
@@ -470,6 +472,8 @@ export class Meetings {
     }
 
     _decide(rows, creatures, state) {
+        // one that gets away does so until it is clear, though they are far enough off for a line further down in between
+        if (this.now?.choice.do === 'away' && this.busy_since) return;
         const due = this._due(rows, creatures, state);
         const key = due && `${due.row.asked ? `asked ${due.row.asked.at}` : rows.indexOf(due.row) - (this.answer ? 1 : 0)} ${due.do} ${due.low}`;
         if (key !== (this.next?.key ?? null)) this.next = due && { key, states: 0 };
@@ -601,7 +605,7 @@ export class Meetings {
         const { row } = entity;
         const { current } = this.runner;
         const goes_on = current && !current.reflex ? `${current.name} goes on` : 'nothing is done about it';
-        const then = this.busy_since ? '' : row?.do.includes('ignore') && this.now?.choice.do === 'ignore' ? `Your order is to ignore it, so ${goes_on}.` : row ? '' : `You have no order that fits it, so ${goes_on}.`;
+        const then = this.busy_since ? '' : row?.do[0] === 'ignore' || row?.do.includes('ignore') && this.now?.choice.do === 'ignore' ? `Your order is to ignore it, so ${goes_on}.` : row ? '' : `You have no order that fits it, so ${goes_on}.`;
         this._report(`${capital(aOr(kind))} hit you: ${Math.round(state.health)} of 20 health left. ${then}`.trim(), !row);
     }
 

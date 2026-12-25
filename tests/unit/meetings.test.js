@@ -29,7 +29,7 @@ beforeEach(() => {
     mock.timers.enable({ apis: ['Date'], now: 1.7e12 });
     mock.method(Math, 'random', seeded());
     errors.length = 0;
-    mock.method(console, 'error', (...text) => { errors.push(text.join(' ')); });
+    mock.method(console, 'error', (...text) => { if (!/ExperimentalWarning/.test(text[0])) errors.push(text.join(' ')); });
 });
 afterEach(() => {
     mock.timers.reset();
@@ -103,6 +103,20 @@ test('away: it gets clear without a blow, the task ends, and it does not run on 
     for (let i = 0; i < 20; i++) await t.body.nextState();
     assert.equal(t.runner.current, null, 'it stands there clear of it');
     assert.equal(lines.length, 1);
+}));
+
+test('while it gets away nothing else is chosen, though they are in view and beyond 16 blocks for a moment', () => among([at('spider', 0.5, 9), at('spider', 2, 10)], 'enemy: ignore, leave at 10', async (t) => {
+    t.body._sees = ({ hidden }) => !hidden;
+    const { status, message } = await walks(t, 60);
+    assert.equal(status, 'failed', message);
+    assert.equal(t.lines.filter(line => /away/.test(line)).length, 1, t.lines.join());
+    assert.match(t.lines.at(-1), /away, health/);
+}, { items: [], health: 11 }));
+
+test('an arrow by one that is not in view: the order for enemies counts for it too', () => among([at('skeleton', 0.5, -9, { hidden: true })], 'enemy: ignore, leave never', async (t) => {
+    const { log } = await t.runner.run('stay', { states: 160 }, me).then(({ message }) => ({ log: message }));
+    assert.match(log, /unseen hit you.*Your order is to ignore it/s);
+    assert.doesNotMatch(log, /no order that fits/);
 }));
 
 // ---- nobody has said anything ----
