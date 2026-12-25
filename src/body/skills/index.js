@@ -61,8 +61,12 @@ export const TASKS = {
                 description: 'Zombies, husks or drowned, by the ids they are listed with, to hit once each on the way past them with what is in your hand, without stopping. ' +
                     'Only when the owner asked you to hit exactly these.',
             },
+            round: {
+                type: 'array', items: { type: 'integer' }, minItems: 1, maxItems: 4,
+                description: 'Creatures, by the ids they are listed with, to go round at about four blocks on the way past them, without stopping, where the ground beside the way allows it.',
+            },
         },
-        optional: ['closeness', 'range', 'watch', 'hit'],
+        optional: ['closeness', 'range', 'watch', 'hit', 'round'],
     },
     collectBlocks: {
         run: collectBlocks,

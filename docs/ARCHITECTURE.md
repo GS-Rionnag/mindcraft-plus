@@ -227,14 +227,15 @@ OutsideAgents ─────┘                  src/body/skills/              
 - `practice/limits.js` reads `human_limits.json`, which says what a person's hands and eyes can do. Nothing else holds such numbers.
 - A long plan is spread over several states with `Planning`, while it walks on along the old one.
 - Travel does not wait for the answers to `hold` and `aim`: that would cost ticks. A refusal ends it at the next state.
-- Something beside a walk (a prototype: `watch` and `hit` of `goTo`, off unless given): a task can have `beside(params)`, a job
+- Something beside a walk (a prototype: `watch`, `hit` and `round` of `goTo`, off unless given): a task can have `beside(params)`, a job
   that runs with it on the same body. `limbs.js` gives each its share of the body: the walk has everything, and lends its eyes,
   and nothing else, when its way is safe to walk without looking (`laneAhead` in `skills/steer.js`). Meanwhile `Steer` keeps to
-  the line with the keys alone. `skills/passing.js` has both jobs. `watch` is a glance: the head turns until the thing is well
+  the line with the keys alone. `skills/passing.js` has these jobs. `watch` is a glance: the head turns until the thing is well
   on the screen and back (`glanceTurn`), and the crosshair does not go onto it. For a hit the mod goes to the nearest part of
   the hitbox, a little inside its edge (`HitPoint.java`, the one place that chooses it), moves along with the creature, and clicks
   once, only when the click will land (`canStrike` in `Motor.java`). The walk passes who is to be hit at 3 blocks (`eyes.past`,
   `skills/aside.js`), because one that is hit straight ahead lands on the way and hits back.
+  `round` has the walk pass creatures at 4 blocks in the same way, and needs no eyes.
 - `skills/ground.js` judges a straight walk by the blocks seen. Unseen is a problem of its own, never air.
 - `path/plan.js` plans a way over the blocks that were seen, with `Planning`, which the caller holds and gives a little
   time in every state until it has an answer. It knows no body: it gets the blocks through `get(x, y, z)` and gives moves,

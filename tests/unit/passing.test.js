@@ -194,6 +194,50 @@ test('the share gives all of the body, and refuses to act once its job is over',
     assert.deepEqual(asked, []);
 });
 
+const ROUND = { target: { block_loc: [0, 64, 45] }, closeness: 1, round: [9] };
+const nearest = ({ trace }, mob) => Math.min(...trace.map(s => Math.hypot(s.x - mob.x, s.z - mob.z)));
+
+test('it goes round a creature that stands on the way or comes at it, without a stop, and only when told', async () => {
+    let seed = 0;
+    for (const side of [0.6, -0.6, 1.8, -1.8]) {
+        for (const speed of [0, 2.3]) {
+            const { result, body } = await play(flat(), { seed: ++seed, entities: [husk(9, 0.5 + side, 22, { speed })], params: ROUND });
+            assert.equal(result.status, 'done', result.message);
+            assert.match(result.message, /You passed husk \(entity 9\) at \d/);
+            assert.ok(Number(/at ([\d.]+) blocks/.exec(result.message)[1]) > (speed ? 1.9 : 3), result.message);
+            assert.equal(body.bitten.length, 0);
+            assert.equal(released(body), 0);
+        }
+    }
+    const post = husk(9, 1.4, 22, { speed: 0 });
+    const { body } = await play(flat(), { entities: [post], params: { ...ROUND, round: undefined } });
+    assert.ok(nearest(body, post) < 1.5);
+});
+
+test('going round never leads off a bridge', async () => {
+    const { result, body } = await play(bridge(-1, 1), { entities: [husk(9, 2.5, 20, { speed: 0 })], params: ROUND });
+    assert.equal(result.status, 'done', result.message);
+    assert.ok(body.trace.every(({ y }) => y > 63.9));
+});
+
+test('the owner stops it at any moment of going round: nothing is sent after that until it goes on', async () => {
+    for (let i = 0; i < 20; i++) {
+        let stopped_at = null, sent = 0;
+        const { result, body, runner } = await play(flat(), {
+            seed: i + 1, entities: [husk(9, 1.2, 22, { speed: 0 })], params: ROUND,
+            on_tick(body) {
+                if (stopped_at !== null || Math.abs(body.player.pos.x - 0.5) < 0.3 + i * 0.12) return;
+                stopped_at = body.ticks;
+                body.owner();
+                sent = body.sent.length;
+            },
+        });
+        assert.equal(result.status, 'interrupted', `stop ${i + 1}`);
+        assert.equal(body.sent.length, sent);
+        assert.equal((await until(body, runner.resume())).status, 'done');
+    }
+});
+
 test('outside agents can ask for a look by the same names as for a target', () => {
     const { inputSchema } = TOOLS.find(({ name }) => name === 'goTo');
     assert.deepEqual(Object.keys(inputSchema.properties.watch.properties), Object.keys(inputSchema.properties.target.properties));

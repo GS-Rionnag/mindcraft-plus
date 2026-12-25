@@ -201,8 +201,41 @@ async function strike(ctx, id, { strikes, x, z }) {
     }
 }
 
+const ROUND_ROOM = 4; // blocks. A husk bites from 1.9 and comes closer meanwhile, and a creeper goes off within 3
+
+/** Job beside a walk: has it go round these creatures, where there is room, until each is behind. */
+export async function roundInPassing(ctx, ids) {
+    const { body, eyes } = ctx;
+    const left = new Map(ids.map(id => [id, { nearest: Infinity }]));
+    const mine = ids.map(id => ({ id, room: ROUND_ROOM }));
+    const tell = ({ name, nearest }, id) => ctx.log(nearest < Infinity ? `You passed ${name} (entity ${id}) at ${nearest.toFixed(1)} blocks.` : `You did not see entity ${id} on the way.`);
+    let before = null;
+    eyes.past.push(...mine);
+    try {
+        while (left.size) {
+            const state = await ctx.nextState();
+            const moved = before ? { x: state.x - before.x, z: state.z - before.z } : { x: 0, z: 0 };
+            before = state;
+            for (const [id, who] of left) {
+                const entity = body.memory.entity(id);
+                if (!entity || Date.now() - entity.seen_at > FRESH_MS) continue;
+                const away = flatDistance(entity, state);
+                if (away < FAR) Object.assign(who, { name: entity.type, nearest: Math.min(who.nearest, away) });
+                const behind = (entity.x - state.x) * moved.x + (entity.z - state.z) * moved.z < 0;
+                if (!behind || away < ROUND_ROOM || who.nearest === Infinity) continue;
+                left.delete(id);
+                tell(who, id);
+                ctx.resumeWith({ round: left.size ? [...left.keys()] : undefined });
+            }
+        }
+    } finally {
+        eyes.past = eyes.past.filter(one => !mine.includes(one));
+        for (const [id, who] of left) tell(who, id);
+    }
+}
+
 /** What to do beside a walk, by its params. */
-export function inPassing({ watch, hit }) {
-    if (!watch && !hit?.length) return null;
-    return (ctx) => Promise.all([watch && lookInPassing(ctx, watch), hit?.length && hitInPassing(ctx, hit)]);
+export function inPassing({ watch, hit, round }) {
+    if (!watch && !hit?.length && !round?.length) return null;
+    return (ctx) => Promise.all([watch && lookInPassing(ctx, watch), hit?.length && hitInPassing(ctx, hit), round?.length && roundInPassing(ctx, round)]);
 }
