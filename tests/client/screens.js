@@ -215,9 +215,8 @@ const SCENES = {
     async no_room() {
         await server(TABLE);
         await give('oak_planks 5', 'stick 9', 'dirt 2176');
-        const start = clicks;
         const task = run('craftRecipe', { recipe_name: 'wooden_pickaxe', num: 1 });
-        await until('the sticks on the cursor', () => clicks > start, 25);
+        await until('the sticks on the cursor', async () => (await all()).screen.stick, 25);
         await server('give @a dirt 64'); // into the slot the sticks were in
         await until('the dirt', async () => (await all()).own.dirt === 2240, 3);
         await driver('focus_event', { focused: true });
