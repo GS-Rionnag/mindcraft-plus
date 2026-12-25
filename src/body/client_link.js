@@ -7,7 +7,7 @@ import path from 'path';
 import process from 'process';
 import { WebSocketServer } from 'ws';
 
-const PROTOCOL = 5; // the mod's number for the messages below. Both change together
+const PROTOCOL = 8; // the mod's number for the messages below. Both change together
 const DEFAULT_PORT = 8790;
 const PING_MS = 1000; // the mod lets go of everything when it hears nothing for 5 seconds
 const SILENCE_MS = 5000;

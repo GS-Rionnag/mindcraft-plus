@@ -212,7 +212,12 @@ OutsideAgents ─────┘                  src/body/skills/              
 - `ClientLink` listens; the mod connects. Port and token are in `~/.mindcraft-plus/client.json`
   (`MINDCRAFT_CLIENT_FILE` overrides the path). It refuses a wrong token, any browser (an Origin header, or a Host that is not this PC), and a second mod.
 - `skills/mine.js` finds, digs and picks up; `use.js` eats and places; `names.js` knows what "wood" and "grass" mean. They
-  hold the buttons with `hold(keys, on)`, which ties them to one block. `digProblem` in `mine.js` decides what is not safe to dig.
+  hold the buttons with `hold(keys, on)`, which ties them to one or several blocks. `digProblem` in `mine.js` decides what is
+  not safe to dig.
+- `digAll` in `mine.js` is how everything is dug: one press for all blocks within reach. It asks its caller before each block
+  what is still to go, for lava can show behind the last one. `skills/line.js` finds the view that goes through the most of
+  them one behind the other, and how far the view may lean to the next while this one still cracks. The game waits 5 ticks
+  after each block, and the view moves in those. `node tests/client/digging.js` measures the ticks from a break to the next crack.
 - `skills/screen.js` is the hands in an inventory screen. `Work` compares every click with what the game's rules make of it
   (`afterClick`), and after a misclick puts down what is on the cursor and looks again. `inScreen` closes the screen
   whatever happens. `container.js` gets to a chest, table or furnace and opens it, `items.js` equips, discards and uses
@@ -304,7 +309,10 @@ that is all that holds it back.
   none, the screen stays open and the owner is told.
 - Where a slot is on the screen is found by asking the screen which slot is under a point, so GUI scale, window size and an
   open recipe book need no arithmetic of ours. Every click is made only while the cursor is over its slot.
-- `Motor` lets go of the mouse buttons in the tick the crosshair leaves the block they were asked for. Node would be late.
+- `Motor` decides each tick whether a mouse button may stay down, for Node would be late. Use is let go when the crosshair
+  leaves the blocks it was asked for. Attack stays down over others, as a person holds it while turning to the next block.
+  `AttackHold` lets go when one that is to stay has cracked for half its breaking time, or would break at once, and never
+  begins a press on such a block or on a creature.
 - `Leftovers` keeps letting go after the bot lost control, until the game shows every key up: it drops a release while it loads
   resource packs, and turns toggled keys on again when chat closes. What the owner presses is left alone.
 - `AimCurve` rests once the view is on the target, and starts again only when it is nearly off it. How far that is comes from
