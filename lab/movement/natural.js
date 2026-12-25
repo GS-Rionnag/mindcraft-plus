@@ -274,7 +274,8 @@ const SEEDS = 3;
 async function runs({ course: { ground, tunnel: at, one, name }, style, settings }) {
     const terrain = ground ? surveyed(ground) : tunnel({ seed: at }).terrain;
     const list = [];
-    if (style === 'walker') list.push(await walkIt(terrain, one));
+    // the walker looks for its way for a time and not for a number of steps, so it goes otherwise each time
+    if (style === 'walker') for (let i = 0; i < SEEDS; i++) list.push(await walkIt(terrain, one));
     else for (let seed = 1; seed <= SEEDS; seed++) {
         const run = planIt(terrain, one, { seed, told: style === 'told', settings: { ...SIGHT, ...settings } });
         delete run.tape;
