@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { COURSES, FLOOR, HELD_OUT, build } from './courses.js';
 import { random } from './learn.js';
+import { LIMITS } from './limits.js';
 import { play, playTape } from './play.js';
 import { Rule, SETTINGS, headroom, readBeats } from './rule.js';
 import { RESULTS } from './train.js';
@@ -35,12 +36,20 @@ export function shifted(course, chance) {
     return { ...course, start: at };
 }
 
-/** Puts a person's unsteady keys between a rule and the game, if there are any in `hands`. */
-export function handed(act, { unsteady }) {
+/** Puts a person's unsteady hands between a rule and the game, if there are any in `hands`. */
+export function handed(act, { unsteady, mouse }, wrist = null) {
     if (!unsteady) return act;
+    const off = [];
+    let sum = 0, mended = 0;
     return (t, player) => {
-        const now = act(t, player);
-        return { keys: unsteady.tick(now.keys), mouse: now.mouse };
+        // it sees where its view really went, as late as everything else
+        const seen = off[t - LIMITS.reaction_ticks] ?? 0;
+        if (wrist) wrist.yaw += (seen - mended) * LIMITS.degrees_per_step;
+        mended = seen;
+        const now = act(t, player), steps = mouse ? mouse.tick(now.mouse) : now.mouse;
+        sum += steps;
+        off[t] = mouse ? sum - mouse.one : 0;
+        return { keys: unsteady.tick(now.keys), mouse: steps };
     };
 }
 
@@ -54,7 +63,7 @@ export const STYLES = {
 export function tryRule(course, way, settings, beats, style, each, hands = {}) {
     const { hop, held } = STYLES[style];
     const rule = new Rule(course, settings, hop ? beats : {}, { held, ...hands });
-    return play(course, way, Math.ceil(way.left(course.start) / 0.14) + 40, handed((t, player) => rule.act(t, player), hands), each);
+    return play(course, way, Math.ceil(way.left(course.start) / 0.14) + 40, handed((t, player) => rule.act(t, player), hands, rule.wrist), each);
 }
 
 function tune({ beats, style, seed }) {

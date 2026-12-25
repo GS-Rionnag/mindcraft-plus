@@ -15,7 +15,7 @@ import { readRule, shifted, tryRule } from './distil.js';
 import { random } from './learn.js';
 import { PERSON, TAPPING } from './limits.js';
 import { readSprinter, trySprinter } from './sprinter.js';
-import { Unsteady } from './tape.js';
+import { Unsteady, UnsteadyMouse } from './tape.js';
 import { RESULTS } from './train.js';
 import { Way } from './way.js';
 
@@ -31,7 +31,7 @@ export function rhythmFor(hands, tapping) {
 /** What a rule or the plans need to know of the hands. */
 export function handsOf(hands, tapping, seed, person = PERSON) {
     const limits = TAPPING[tapping];
-    return hands === 'exact' ? { limits } : { limits, later: person.later, unsteady: new Unsteady(random(9000 + seed), person) };
+    return hands === 'exact' ? { limits } : { limits, later: person.later, unsteady: new Unsteady(random(9000 + seed), person), mouse: person.mouse_noise ? new UnsteadyMouse(random(19000 + seed), person) : null };
 }
 
 function runs({ name, style, hands, tapping }) {

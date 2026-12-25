@@ -19,15 +19,16 @@ import { Worker, isMainThread, parentPort, workerData } from 'node:worker_thread
 import { travel } from '../../src/body/skills/travel.js';
 import { SimBody } from '../../tests/unit/helpers/sim_body.js';
 import { PLAN, Planner } from './corners.js';
-import { GROUND, GroundWay } from './ground_way.js';
+import { GROUND, GroundWay, downCost } from './ground_way.js';
 import { judged } from './judge.js';
-import { CALM, LIMITS } from './limits.js';
+import { CALM, LIMITS, PERSON } from './limits.js';
 import { HEAD, added, look, row } from './look.js';
 import { HOP, hopping } from './hop.js';
 import { AIR, FULL, KEYS, Player, UNKNOWN, touched } from './physics.js';
 import { handsOf, spread } from './person.js';
 import { arrival } from './play.js';
-import { Wrist } from './tape.js';
+import { UnsteadyMouse, Wrist } from './tape.js';
+import { random } from './learn.js';
 import { HELD_OUT, PRACTICE, RIDGES, SECOND, kindOf, surveyed, tunnel, walksOver } from './terrain.js';
 import { RESULTS } from './train.js';
 
@@ -51,6 +52,7 @@ export const EASY = {
         turn: 0.03, // for a degree
         start: 0.1, // for setting the view in motion
         back: 1.5, // for turning it the other way right after
+        rest: 10, // ticks after which a turn the other way is a new turn and no shaking
         press: 0.3, // for a key that goes down
         jump: 1, // for a jump. It hopped on the spot, since in the air it needs no ground it has not seen
         side: 0.1, // for a tick with a key to the side
@@ -64,9 +66,10 @@ export const EASY = {
     eyes: 0.05, // ticks for a degree by which the view, at the end of a plan, misses something near that it has to see
 };
 const LOOKS = 40, NEAR = 5; // degrees to the side that are surely in view, and blocks
-const REST = 10; // ticks after which a turn the other way is a new turn and no shaking
 const IN_VIEW = 24; // degrees up or down from the middle of the view that it surely sees
 const WALKING = [5, 35]; // degrees down that show the ground ahead. Any of them will do, so the one it has is kept
+const DEEP = 3; // blocks one may drop
+const noise = (chance) => Math.sqrt(-2 * Math.log(1 - chance())) * Math.cos(2 * Math.PI * chance()) * PERSON.mouse_noise;
 const HURT = 40, BAD = 200, LONGEST = 1200;
 const ASIDE = KEYS.left | KEYS.right;
 const FEET = 60; // degrees down that show what one stands on
@@ -74,10 +77,10 @@ const NO_SNEAK = 127 & ~KEYS.sneak; // ducked, it got into gaps too low to stand
 
 /** A body for all of them. The walker moves it as it moves any body; the planner sets its keys and view each tick. */
 export class LabBody extends SimBody {
-    /** @param {Unsteady} [unsteady] - fingers between what it means to press and the keys */
-    constructor(terrain, start, unsteady = null) {
+    /** @param {{unsteady?: Unsteady, mouse?: UnsteadyMouse}} [hands] - between what it means to do and the keys and the mouse */
+    constructor(terrain, start, { unsteady = null, mouse = null } = {}) {
         super(terrain, { ...start });
-        this.unsteady = unsteady;
+        Object.assign(this, { unsteady, mouse });
         this.me = Object.assign(new Player(terrain.blocks, start), {});
         this.news = []; // what came into view: [tick, types, cells]
         this.now = 0;
@@ -97,7 +100,10 @@ export class LabBody extends SimBody {
             this.yaw = this.planned.yaw;
             this.pitch = this.planned.pitch;
         } else {
+            const { yaw } = this;
             this._turn();
+            // the walker looks where its view is in every tick, so its hand mends by itself what went wrong. No tick of lead: it does not reckon with one
+            if (this.mouse) this.yaw = yaw + this.mouse.now((this.yaw - yaw) / LIMITS.degrees_per_step) * LIMITS.degrees_per_step;
             if (this.has_control) for (const key of this.keys) bits |= KEYS[key] ?? 0;
             if (this.unsteady) bits = this.unsteady.tick(bits);
         }
@@ -129,6 +135,9 @@ export class GroundPlanner extends Planner {
         this.waits = this.easy && blocks.cells.includes(UNKNOWN); // it looks before it goes. Once in the air over ground it had not seen, every plan looks deadly
         this.pitch = this.easy ? 0 : settings.pitch;
         this.nod = new Wrist(0, options.view);
+        this.heights = []; // degrees down that it saw itself looking
+        this.nods = []; // and the steps it told the mouse to go up or down
+        this.nodding = options.mouse ? random((options.seed ?? 1) + 31000) : null;
         this.turned = { way: 0, at: -100 }; // the last movement of the view, and when
     }
 
@@ -149,6 +158,8 @@ export class GroundPlanner extends Planner {
         const felt = this.seen[t - this.delay] ?? this.course.start;
         this._feel(felt);
         if (this.easy) this._guess(felt);
+        this.heights.push(state.pitch ?? 0);
+        this._mendNod(t);
         if (this.way.job || t % this.settings.again === 0) this.way.plan(state, this.settings.most);
         if (t % 40 === 0 && !this.way.floorUnder(state)) this.way.askAgain();
         if (this.first !== undefined && t > this.first + this.settings.first) this.waits = false;
@@ -181,7 +192,38 @@ export class GroundPlanner extends Planner {
             this.nod.tick(this.down);
             this.pitch = this.nod.yaw;
         } else this.pitch += Math.max(-8, Math.min(8, pitch - this.pitch));
+        const down = Math.round((this.pitch - (this.held ?? 0)) / LIMITS.degrees_per_step);
+        this.held = (this.held ?? 0) + down * LIMITS.degrees_per_step;
+        this._nod(down);
         return out;
+    }
+
+    skip(t, state) {
+        this._feel(this.seen[t - this.delay] ?? this.course.start);
+        this.heights.push(state.pitch ?? 0);
+        this._mendNod(t);
+        super.skip(t, state);
+        this._nod(0);
+        return this.out;
+    }
+
+    ahead(count) {
+        return super.ahead(count).map(one => ({ ...one, down: 0 }));
+    }
+
+    /** The mouse up and down: as uneven as to the sides, and it begins at once. */
+    _nod(down) {
+        this.nods.push(down);
+        this.out.down = down && this.nodding ? Math.round(down * (1 + noise(this.nodding))) : down;
+    }
+
+    /** Where the head must be by now, from where it was seen some ticks ago. */
+    _mendNod(t) {
+        if (!this.nodding || t < this.delay) return;
+        let at = this.heights[t - this.delay];
+        for (let i = t - this.delay; i < t; i++) at += this.nods[i] * LIMITS.degrees_per_step;
+        this.nod.yaw = this.held = at;
+        if (!this.easy) this.pitch = at;
     }
 
     /** One does not see one's own feet, but there is room where the body is, and ground under it. */
@@ -229,6 +271,7 @@ export class GroundPlanner extends Planner {
     /** Half hearts that it may cost to come down from here with no key pressed, if what nobody saw is empty. */
     _fall({ x, y, z, vx, vy, vz, fallen }) {
         const { blocks } = this, top = y + fallen;
+        this.landing = null;
         for (let t = 0; t < 60 && y > 0; t++) {
             const lowest = y + vy;
             x += vx;
@@ -241,7 +284,10 @@ export class GroundPlanner extends Planner {
                     if (kind !== AIR && kind !== UNKNOWN) floor = Math.max(floor, at + 1);
                 }
             }
-            if (floor) return Math.max(0, top - floor - 3.2);
+            if (floor) {
+                this.landing = { x, y: floor, z };
+                return Math.max(0, top - floor - 3.2);
+            }
             y = lowest;
             vy = (vy - 0.08) * 0.98;
             vx *= 0.91;
@@ -258,11 +304,20 @@ export class GroundPlanner extends Planner {
         return Math.max(0, off - LOOKS) * this.settings.eyes;
     }
 
-    _try(plan, unsteady = null) {
+    /** Ticks for a drop that ends on this floor: the same as the way reckons for it, so that neither talks the other into it. */
+    _down(from, fallen, at) {
+        const { way, settings } = this, down = Math.max(from - at.y, fallen > DEEP ? fallen : 0);
+        if (down <= 1.05) return 0;
+        const floor = way.floorUnder(at);
+        return downCost({ ...settings, hurt: 0 }, down, floor?.ahead ?? 0) / settings.pace;
+    }
+
+    _try(plan, luck = -1) {
+        const unsteady = luck < 0 ? null : this.unsteady.copy(random(this.luck + luck)), mouse = luck < 0 || !this.mouse ? null : this.mouse.copy(random(this.luck + luck + 5000));
         const { trial, way, course: { goal }, settings, did, later, before } = this, n = did.length;
         Object.assign(trial, this.now);
-        const fingers = this.fingers.copy(), wrist = Object.assign(Object.create(Wrist.prototype), this.wrist), hurt = trial.damage, told = [], { effort } = settings;
-        let toil = 0, pressed = this.told ?? 0, { way: turned, at: turned_at } = this.turned;
+        const fingers = (this.other_fingers ??= this.fingers.copy()).become(this.fingers), wrist = Object.assign(this.other_wrist ??= new Wrist(0), this.wrist), hurt = trial.damage, told = this.told_keys ??= [], { effort } = settings;
+        let steps_before = did[n - 1]?.mouse ?? 0, stood = this.level ?? trial.y, toil = 0, pressed = this.told ?? 0, { way: turned, at: turned_at } = this.turned;
         for (let t = 0; t < settings.ahead; t++) {
             before.x = trial.x;
             before.y = trial.y;
@@ -272,14 +327,16 @@ export class GroundPlanner extends Planner {
             before.vz = trial.vz;
             before.vy = trial.vy;
             before.yaw = trial.yaw;
-            const turn = wrist.tick(plan.yaw[t]) * LIMITS.degrees_per_step, keys = fingers.tick(plan.keys[t]);
+            const steps = wrist.tick(plan.yaw[t]), turn = steps * LIMITS.degrees_per_step, keys = fingers.tick(plan.keys[t]);
+            const turns = (mouse ? mouse.tick(steps) : this.mouse ? steps_before : steps) * LIMITS.degrees_per_step;
+            steps_before = steps;
             told[t] = keys;
             if (effort) {
                 if (turn) {
                     const way_now = Math.sign(turn), rested = n + t - turned_at;
                     toil += Math.abs(turn) * effort.turn;
                     if (rested > 1) toil += effort.start;
-                    if (turned && way_now !== turned && rested <= REST) toil += effort.back;
+                    if (turned && way_now !== turned && rested <= effort.rest) toil += effort.back;
                     [turned, turned_at] = [way_now, n + t];
                 }
                 for (let down = keys & ~pressed; down; down &= down - 1) toil += effort.press;
@@ -288,7 +345,8 @@ export class GroundPlanner extends Planner {
                 pressed = keys;
             }
             touched.unknown = touched.bad = false;
-            trial.tick(unsteady ? unsteady.tick(keys) : t < later ? did[n + t - later]?.keys ?? 0 : told[t - later], turn);
+            trial.tick(unsteady ? unsteady.tick(keys) : t < later ? did[n + t - later]?.keys ?? 0 : told[t - later], turns);
+            if (!this.close && this.any_hole) this.close = this._nearHole(trial.x, trial.z);
             if (effort && trial.jumped) toil += effort.jump;
             if (touched.bad) return toil + BAD + settings.ahead - t + way.left(trial) / settings.pace;
             // beside it, what was not seen is a wall. But nobody knows whether it holds a foot, or stops a head: a plan that
@@ -296,10 +354,15 @@ export class GroundPlanner extends Planner {
             if (touched.unknown && (trial.hit_ceiling || trial.on_ground && !this._held(trial))) {
                 return toil + this._blind(before) + t + settings.unseen + judged(this.table, way, before, settings.pace) + HURT * (trial.damage - hurt + this._fall(before));
             }
-            const part = arrival(goal, before.x, before.z, trial);
+            if (trial.on_ground) {
+                if (stood - trial.y > 1.05) toil += this._down(stood, before.fallen + before.y - trial.y, trial);
+                stood = trial.y;
+            }
+            const part = Math.abs(trial.x - goal.x1) < 3 && Math.abs(trial.z - goal.z1) < 3 ? arrival(goal, before.x, before.z, trial) : -1;
             if (part >= 0 && Math.abs(trial.y - this.up) < 1.3) return toil + t + part + HURT * (trial.damage - hurt);
         }
         const fall = trial.on_ground ? 0 : this._fall(trial);
+        if (!trial.on_ground && this.landing) toil += this._down(stood, trial.fallen + trial.y - this.landing.y, this.landing);
         return toil + this._blind(trial) + settings.ahead + judged(this.table, way, trial, settings.pace) + HURT * (trial.damage - hurt + fall);
     }
 }
@@ -318,8 +381,8 @@ function result(body, { goal, start }) {
 }
 
 /** @param {{unsteady?: Unsteady, hop?: Object}} [how] - hop: with a sprint-jump by these settings on clear ground, which it does not do itself (hop.js) */
-export async function walkIt(terrain, one, { unsteady = null, hop = null, go = travel } = {}) {
-    const lab_body = new LabBody(terrain, one.start, unsteady), body = hop ? hopping(lab_body, hop) : lab_body;
+export async function walkIt(terrain, one, { unsteady = null, mouse = null, hop = null, go = travel } = {}) {
+    const lab_body = new LabBody(terrain, one.start, { unsteady, mouse }), body = hop ? hopping(lab_body, hop) : lab_body;
     await body.takeControl();
     let left = LONGEST;
     const { goal } = one;
@@ -345,11 +408,11 @@ export function planIt(terrain, one, { told = false, ...options } = {}) {
         // it learns what it sees no sooner than it feels where it is
         while (!told && body.news.length && body.news[0][0] <= t - planner.delay) planner.learn(...body.news.shift().slice(1));
         const began = performance.now();
-        const { keys } = planner.act(t, state);
+        const { keys, mouse, down } = planner.act(t, state);
         slow.push(performance.now() - began);
-        body.planned = { keys, yaw: planner.wrist.yaw, pitch: planner.pitch };
+        body.planned = { keys, yaw: body.yaw + mouse * LIMITS.degrees_per_step, pitch: body.pitch + down * LIMITS.degrees_per_step };
         body.tick();
-        state = { x: body.me.x, y: body.me.y, z: body.me.z, yaw: body.me.yaw };
+        state = { x: body.me.x, y: body.me.y, z: body.me.z, yaw: body.me.yaw, pitch: body.pitch };
         if (body.wet || Math.hypot(state.x - goal.x, state.z - goal.z) < 1 && Math.abs(state.y - goal.y) < 1.3) break;
     }
     slow.sort((a, b) => a - b);
@@ -384,12 +447,12 @@ export const STYLES = {
 
 async function run({ course: { ground, tunnel: at, one, name }, style, variant = {}, exact, seed }) {
     const terrain = ground ? surveyed(ground) : tunnel({ seed: at }).terrain, how = STYLES[variant.of ?? style], { settings, view } = variant;
-    const { later, unsteady } = exact ? {} : handsOf('person', 'fast', seed);
+    const { later, unsteady, mouse } = exact ? {} : handsOf('person', 'fast', seed);
     // the walker looks for its way for a time and not for a number of steps, so it goes otherwise each time
     const go = variant.src && (await import(pathToFileURL(path.resolve(variant.src, 'body/skills/travel.js')))).travel;
-    if (how.walker) return { course: name, style, seed, ...await walkIt(terrain, one, { unsteady, go, hop: how.hop && { ...HOP, ...settings } }) };
+    if (how.walker) return { course: name, style, seed, ...await walkIt(terrain, one, { unsteady, mouse, go, hop: how.hop && { ...HOP, ...settings } }) };
     const effort = how.settings.effort && { ...how.settings.effort, ...settings?.effort };
-    const done = planIt(terrain, one, { seed, told: how.told, later, unsteady, view: { ...LIMITS, ...how.view, ...view }, settings: { ...how.settings, ...settings, effort } });
+    const done = planIt(terrain, one, { seed, told: how.told, later, unsteady, mouse, view: { ...LIMITS, ...how.view, ...view }, settings: { ...how.settings, ...settings, effort } });
     delete done.tape;
     delete done.known;
     return { course: name, style, seed, ...done };
@@ -429,6 +492,8 @@ async function main() {
     if (out) writeFileSync(path.join(RESULTS, `${out}.json`), JSON.stringify(rows));
     report(rows, styles);
     const planned = rows.filter(one => one.ms);
+    const lost = (style) => rows.filter(one => one.style === style && !one.arrived).length, hurt = (style) => rows.filter(one => one.style === style && one.damage).length;
+    console.log(`did not arrive / hurt: ${styles.map(style => `${style} ${lost(style)} / ${hurt(style)}`).join(', ')} of ${rows.length / styles.length}`);
     if (planned.length) console.log(`planning: ${middle(planned.map(one => one.ms)).toFixed(1)} ms a tick, worst ${Math.max(...planned.map(one => one.worst_ms)).toFixed(0)}`, JSON.stringify(variants));
 }
 

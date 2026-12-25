@@ -26,9 +26,20 @@ export class Fingers {
         return Object.assign(other, this, { since: this.since.slice(), presses: this.presses.map(list => list.slice()), all: this.all.slice() });
     }
 
+    /** Becomes the same as others. For trying things some hundreds of times a tick, without making new hands each time. */
+    become({ limits, down, since, presses, all, now }) {
+        Object.assign(this, { limits, down, now });
+        this.since.set(since);
+        const same = (mine, theirs) => { mine.length = theirs.length; for (let i = 0; i < theirs.length; i++) mine[i] = theirs[i]; };
+        for (let key = 0; key < ALL_KEYS; key++) same(this.presses[key], presses[key]);
+        same(this.all, all);
+        return this;
+    }
+
     tick(wish) {
         const { limits, since, presses, all } = this;
         const now = this.now++;
+        if (wish === this.down) return wish;
         const lately = (list) => {
             while (list.length && list[0] <= now - SECOND) list.shift();
             return list.length;
@@ -52,6 +63,8 @@ export class Fingers {
     }
 }
 
+const normal = (chance) => Math.sqrt(-2 * Math.log(1 - chance())) * Math.cos(2 * Math.PI * chance());
+
 /**
  * What the keys really do when a person means to press them so: each press and release comes a little early or late. It is
  * between the hands of a rule and the game, in the simulator and in the real client alike.
@@ -69,29 +82,83 @@ export class Unsteady {
     /** The same hands at this moment, with other luck from now on. */
     copy(chance) {
         const other = Object.create(Unsteady.prototype);
-        return Object.assign(other, this, { chance, coming: this.coming.slice(), last: this.last.slice() });
+        const { person: { spread_ms, slip } } = this;
+        // what the fingers were told and have not done yet can still come early or late: nobody knows that beforehand
+        const coming = this.coming.map(([, bit, press, meant]) => [Math.max(this.now - 0.99, meant + normal(chance) * spread_ms / TICK_MS + (chance() < slip ? 1 : 0)), bit, press, meant]);
+        return Object.assign(other, this, { chance, coming, last: this.last.slice() });
+    }
+
+    /** The very same hands with the same luck, to see what they will do. */
+    twin() {
+        return Object.assign(Object.create(Unsteady.prototype), this, { chance: this.chance.copy(), coming: this.coming.slice(), last: this.last.slice() });
     }
 
     /** @param {number} keys - meant to be down `later` ticks from now. @returns {number} what is down in this tick */
     tick(keys) {
         const { chance, person, last } = this;
-        for (let key = 0; key < ALL_KEYS; key++) {
+        for (let key = 0; key < ALL_KEYS && keys !== this.meant; key++) {
             const bit = 1 << key;
             if (((keys ^ this.meant) & bit) === 0) continue;
-            const normal = Math.sqrt(-2 * Math.log(1 - chance())) * Math.cos(2 * Math.PI * chance());
             // it aims for the middle of the tick before the one in which the game should notice
-            const at = this.now + person.later - 0.5 + normal * person.spread_ms / TICK_MS + (chance() < person.slip ? 1 : 0);
+            const meant = this.now + person.later - 0.5, at = meant + normal(chance) * person.spread_ms / TICK_MS + (chance() < person.slip ? 1 : 0);
             last[key] = Math.max(at, last[key] + 0.01);
-            this.coming.push([last[key], bit, (keys & bit) !== 0]);
+            this.coming.push([last[key], bit, (keys & bit) !== 0, meant]);
         }
         this.meant = keys;
-        this.coming = this.coming.filter(([at, bit, press]) => {
+        if (this.coming.length) this.coming = this.coming.filter(([at, bit, press]) => {
             if (at > this.now) return true;
             this.down = press ? this.down | bit : this.down & ~bit;
             return false;
         });
         this.now++;
         return this.down;
+    }
+}
+
+/**
+ * What the mouse really does when a person means to move it so. Each movement as a whole begins a little early or late, and
+ * in each tick it goes a little too far or not far enough. Told a tick ahead, as the keys are.
+ */
+export class UnsteadyMouse {
+    constructor(chance, person = PERSON) {
+        Object.assign(this, { chance, person, meant: 0, one: 0, two: 0, done: 0, rest: 0, late: 0, still: true });
+    }
+
+    /** With other luck from now on. When the movement under way began nobody feels, so that is open too. */
+    copy(chance) {
+        return Object.assign(Object.create(UnsteadyMouse.prototype), this, { chance, late: this.still ? 0 : this._late(chance) });
+    }
+
+    twin() {
+        return Object.assign(Object.create(UnsteadyMouse.prototype), this, { chance: this.chance.copy() });
+    }
+
+    _late(chance) {
+        return Math.max(-1, Math.min(1, normal(chance) * this.person.mouse_spread_ms / TICK_MS));
+    }
+
+    /** The same for who sees its view in every tick and mends it: only as uneven, and nothing is kept back. */
+    now(steps) {
+        const really = steps * (1 + normal(this.chance) * this.person.mouse_noise) + this.rest, whole = Math.round(really);
+        this.rest = steps ? really - whole : 0;
+        return whole;
+    }
+
+    /** @param {number} steps - meant for the next tick. @returns {number} whole steps in this one */
+    tick(steps) {
+        if (this.still && steps) this.late = this._late(this.chance);
+        // the way it should have gone by the end of this tick, the last one and the one before
+        this.two = this.one;
+        this.one = this.meant;
+        this.meant += steps;
+        const { late, one, two, meant } = this, at = late < 0 ? one - late * (meant - one) : one + late * (two - one);
+        this.still = !steps && this.one === this.two;
+        const move = (this.still ? one : at) - this.done;
+        this.done += move;
+        if (!move) return 0;
+        const really = move * (1 + normal(this.chance) * this.person.mouse_noise) + this.rest, whole = Math.round(really);
+        this.rest = really - whole;
+        return whole;
     }
 }
 

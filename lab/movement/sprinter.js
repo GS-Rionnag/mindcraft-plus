@@ -84,7 +84,7 @@ export const readSprinter = () => existsSync(FILE) ? JSON.parse(readFileSync(FIL
 
 export function trySprinter(course, way, settings, each, hands = {}) {
     const sprinter = new Sprinter(course, settings, hands);
-    return play(course, way, Math.ceil(way.left(course.start) / 0.14) + 40, handed((t, player) => sprinter.act(t, player), hands), each);
+    return play(course, way, Math.ceil(way.left(course.start) / 0.14) + 40, handed((t, player) => sprinter.act(t, player), hands, sprinter.wrist), each);
 }
 
 function tune(seed) {

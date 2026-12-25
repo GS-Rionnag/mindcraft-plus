@@ -41,6 +41,13 @@ export const PERSON = {
     slip: person.late_keys_percent / 100,
     // The hand is told this many ticks ahead, as a person gets ready for a beat. Without it nothing could come too early.
     later: 1,
+    // How far each tick's part of a mouse movement is off, as a part of it. Measured for people's arms, not for a mouse: the
+    // level of the noise that grows with the motor command (k_SDN) in van Beers, Haggard and Wolpert, "The role of execution
+    // noise in movement variability", J Neurophysiol 91, 2004. That it holds for a hand on a mouse, and for each 50 ms by
+    // itself, is our guess. The noise of a hand at rest, which they found too, is left out: a mouse lies still on the desk.
+    mouse_noise: 0.103,
+    // Spread of the moment a movement of the mouse begins, around the moment meant. Guess: as the fingers.
+    mouse_spread_ms: person.unevenness_ms,
 };
 
 /** The two limits for tapping that are shown side by side. Both are guesses. */

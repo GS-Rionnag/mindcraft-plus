@@ -69,8 +69,8 @@ async function walker(client, real, { goal }, hop) {
 }
 
 async function planner(client, news, terrain, one, seed, style) {
-    const { settings, view = LIMITS } = STYLES[style], { later, unsteady } = handsOf('person', 'fast', seed);
-    const mind = new GroundPlanner(terrain.unknown(), one, { seed, settings, view, later, unsteady }), slow = [], coming = [];
+    const { settings, view = LIMITS } = STYLES[style], { later, unsteady, mouse } = handsOf('person', 'fast', seed);
+    const mind = new GroundPlanner(terrain.unknown(), one, { seed, settings, view, later, unsteady, mouse }), slow = [], coming = [];
     let pitch = 0, sent = 0;
     // it learns what it sees no sooner than it feels where it is, as in the simulator. What it saw before it set off it knows
     const learn = (now) => {

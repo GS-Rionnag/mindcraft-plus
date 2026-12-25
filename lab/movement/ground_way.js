@@ -14,7 +14,18 @@ export const GROUND = {
     climb: 0.6, // blocks of way that a step up costs on top
     hurt: 12, // and for each half heart that a drop costs: the way one goes in the time that the planner gives for it
     drop: 4, // and a step down that one cannot jump up again, since the way on may turn out to be none
+    // the same on top if nobody has seen how it goes on from down there: it may be a trap. As ONE_WAY of the bot's own planner
+    // (src/body/path/plan.js). With this many blocks of way seen from its foot on it costs nothing on top
+    blind: 15,
+    onward: 12,
+    deep: 40, // and for a drop of more than 3 blocks, so that it is taken only if there is no other way
 };
+
+/** What it costs to come down so far onto a floor, in blocks of way. */
+export function downCost(settings, down, ahead) {
+    if (down <= UP) return 0;
+    return settings.drop + settings.blind * Math.max(0, 1 - ahead / settings.onward) + (down > DOWN ? settings.deep + (down - DOWN) * settings.hurt : 0);
+}
 
 /** The smallest first. */
 class Heap {
@@ -113,7 +124,7 @@ export class GroundWay {
                 const before = columns[i], column = columns[i] = this._column(i % width, Math.floor(i / width));
                 for (const floor of column.floors) {
                     const old = before?.floors.find(({ y }) => y === floor.y);
-                    if (old) Object.assign(floor, { left: old.left, to: old.to, climbs: old.climbs });
+                    if (old) Object.assign(floor, { left: old.left, to: old.to, climbs: old.climbs, ahead: old.ahead });
                 }
             }
             this.stale.clear();
@@ -135,7 +146,7 @@ export class GroundWay {
         for (let i = 0; i < columns.length; i++) {
             const x = i % width, z = Math.floor(i / width);
             for (const floor of columns[i].floors) {
-                const next = floor.next = { left: Infinity, to: null, climbs: 0, done: false };
+                const next = floor.next = { left: Infinity, to: null, climbs: 0, ahead: Infinity, done: false }; // ahead: blocks of way that were seen from here on
                 const far = Math.hypot(goal.x - floor.x, goal.z - floor.z);
                 if (far < 0.8 && Math.abs(floor.y - goal.y) < 1.1) Object.assign(next, { left: far, to: this.end });
                 else {
@@ -143,7 +154,7 @@ export class GroundWay {
                     if (!edge) continue;
                     const to = { x: edge.x + 0.5, y: edge.y + 0.5, z: edge.z + 0.5, to: null, unknown: true };
                     to.left = Math.hypot(goal.x - to.x, goal.z - to.z) * settings.doubt + 1;
-                    Object.assign(next, { left: to.left + 1, to });
+                    Object.assign(next, { left: to.left + 1, to, ahead: 0 });
                 }
                 heap.push(next.left, floor);
             }
@@ -163,8 +174,8 @@ export class GroundWay {
             this._around(heap, floor_here, here, settings);
         }
         for (const { floors } of columns) for (const floor of floors) {
-            const { left, to, climbs } = floor.next;
-            Object.assign(floor, { left, to, climbs });
+            const { left, to, climbs, ahead } = floor.next;
+            Object.assign(floor, { left, to, climbs, ahead });
         }
         return true;
     }
@@ -180,14 +191,14 @@ export class GroundWay {
                 if (up > UP || up < -DEEPEST || up > 0.6 && !floor.room || next.done) continue;
                 if (dx && dz && !(this._passes(x + dx, z, floor.y, at_y) && this._passes(x, z + dz, floor.y, at_y))) continue;
                 // straight on to where this one goes, if one can walk there in a line
-                const beyond = here.to, climb = Math.max(0, up) * settings.climb + (up < -UP ? settings.drop : 0) + Math.max(0, -up - DOWN) * settings.hurt;
+                const beyond = here.to, climb = Math.max(0, up) * settings.climb + downCost(settings, -up, here.ahead);
                 let left = here.left + far + climb, to = null;
                 if (beyond && !beyond.unknown) {
                     const straight = (beyond.next ?? beyond).left + Math.hypot(beyond.x - floor.x, beyond.z - floor.z) + here.climbs + climb;
                     if (straight < left + 0.3 && this.line(floor, beyond)) [left, to] = [Math.min(left, straight), beyond];
                 }
                 if (left < next.left) {
-                    Object.assign(next, { left, to: to ?? floor_here, climbs: to ? here.climbs + climb : climb });
+                    Object.assign(next, { left, to: to ?? floor_here, climbs: to ? here.climbs + climb : climb, ahead: here.ahead + far });
                     heap.push(left, floor);
                 }
             }
