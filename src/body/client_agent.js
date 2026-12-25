@@ -26,9 +26,10 @@ const VIEW_MS = 1500; // how long a look at the surroundings serves, so that a p
 const ABOUT_BODY = `You play through the owner's own Minecraft client, with their keyboard and mouse: the character you move is theirs.
 Messages come from the owner, and your replies are shown only to them. They can take the controls back at any time, and then you stop until they ask for something.
 You know only what is in view and what you saw before, which may have changed since. What is behind other blocks you have not seen, so never claim to know it.
-For now you can only look around, go to places, dig and collect blocks, eat or place what is in your hotbar, equip and discard items, craft, and use chests and furnaces. If asked for more, say that you cannot do it yet.
+For now you can only look around, go to places, dig and collect blocks, eat or place what is in your hotbar, equip and discard items, craft, use chests and furnaces, and fight. If asked for more, say that you cannot do it yet.
 `;
 
+const OWNER_LINES = 10; // of what the owner wrote last, in which a player to attack has to be named
 const BRAIN_FAILED = 'My brain disconnected, try again.'; // what every provider in src/models answers when it fails
 const ANY_TARGET = targetParam({ accepts: TARGET_FIELDS, description: '' });
 
@@ -359,11 +360,21 @@ export class ClientAgent extends Agent {
         if (!message) return;
         this.shut_up = false;
         console.log(this.name, 'received message from', from, ':', message);
+        this.owner_wrote = [...this.owner_wrote ?? [], message].slice(-OWNER_LINES);
         if (containsLegacyCommand(message) === '!stop') {
             this.runUserCommand(from, { commandName: '!stop' }).catch(err => console.error('Error stopping:', err));
             return;
         }
         Promise.resolve(this.begun.run(this._open(), () => this.gatherMessage(from, message))).catch(err => console.error('Error handling message:', err));
+    }
+
+    /**
+     * Whether the owner wrote a player's name lately. The model alone does not decide to attack somebody: what it reads from other
+     * players could talk it into that.
+     */
+    ownerNamed(player) {
+        const letters = player.replace(/[^\w]/g, '');
+        return letters.length > 0 && (this.owner_wrote ?? []).some(line => new RegExp(`(^|\\W)${letters}($|\\W)`, 'i').test(line));
     }
 
     handleMessage(source, message, max_responses = null) {

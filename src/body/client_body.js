@@ -5,7 +5,8 @@ import { WorldMemory } from './memory.js';
 const plainName = (name) => name.replace(/\p{C}+/gu, ' ').slice(0, 40);
 const plainLabel = (stack) => stack?.label === undefined ? stack : { ...stack, label: plainName(stack.label) };
 const plainScreen = ({ screen }) => screen && { ...screen, title: plainName(screen.title), carried: plainLabel(screen.carried), slots: screen.slots.map(plainLabel) };
-const named = (entity) => entity.player === undefined ? entity : { ...entity, player: plainName(entity.player) };
+const named = (entity) => entity.player === undefined && entity.name_tag === undefined ? entity
+    : { ...entity, ...entity.player !== undefined && { player: plainName(entity.player) }, ...entity.name_tag !== undefined && { name_tag: plainName(entity.name_tag) } };
 
 /**
  * The bot's body in the owner's Minecraft client: what it can sense and do, and nothing about who decides. Skills use
@@ -39,8 +40,8 @@ export class ClientBody extends EventEmitter {
         link.on('event', event => {
             if (event.event === 'state') {
                 this.memory.enter(event.world, event.dimension);
-                this.state = event;
-                this.emit('state', event);
+                this.state = event.creature ? { ...event, creature: named(event.creature) } : event;
+                this.emit('state', this.state);
             } else if (event.event === 'seen') {
                 this.memory.learn({ ...event, entities: event.entities?.map(named) });
             } else if (event.event === 'control') {
@@ -78,7 +79,8 @@ export class ClientBody extends EventEmitter {
 
     /**
      * Everything in view: {blocks: {type: {count, nearest: [[x, y, z], ...]}}, entities: [{id, type, player, x, y, z, height}]}.
-     * Small and distant things can be missed, as a person would.
+     * Small and distant things can be missed, as a person would. A creature also has living, width and, where that shows: enemy,
+     * baby, tame, leashed, name_tag, angry, dying, holds (an item), using (for how many ticks it has drawn a bow), swelling (0 to 1).
      */
     async view(range = 64) {
         const { blocks, entities } = await this.link.ask('view', { range });
@@ -189,6 +191,19 @@ export class ClientBody extends EventEmitter {
      */
     aimAt({ x, y, z, room }) {
         return this.link.ask('aim', { x, y, z, room });
+    }
+
+    /**
+     * Turns to a creature and stays on it while it is in view. state.creature is what is seen of it, every tick.
+     * @param {Object} [orders] - what the mod does by itself, in the tick it is right, until told to aim anew:
+     * @param {boolean} [orders.strike] - click whenever the weapon is ready and the crosshair is on it. state.strikes counts the clicks.
+     * @param {number} [orders.speed] - of the arrow, in blocks per tick: aim where the two meet, and let go of use there once the bow is
+     *   drawn. use then has to be held anew. state.shots counts them.
+     * @param {boolean} [orders.loaded] - it is a loaded crossbow: click use there instead, once.
+     * @param {number[]} [orders.spare] - ids of creatures that a blow or an arrow must not reach.
+     */
+    aimAtCreature(id, { strike, speed, loaded, spare } = {}) {
+        return this.link.ask('aim', { entity: id, strike, speed, loaded, spare });
     }
 
     /** Turns to a direction, in degrees as the game shows them. */

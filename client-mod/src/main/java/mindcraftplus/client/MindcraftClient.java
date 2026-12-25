@@ -393,7 +393,8 @@ public final class MindcraftClient implements ClientModInitializer {
         Set<Integer> spare = new HashSet<>();
         if (request.has("spare")) for (JsonElement id : request.getAsJsonArray("spare")) spare.add(id.getAsInt());
         return new Motor.Orders(request.get("entity").getAsInt(), request.has("strike") && request.get("strike").getAsBoolean(),
-            request.has("speed") ? Math.clamp(number(request, "speed"), 0, 10) : 0, spare);
+            request.has("speed") ? Math.clamp(number(request, "speed"), 0, 10) : 0,
+            request.has("loaded") && request.get("loaded").getAsBoolean(), spare);
     }
 
     private static BlockPos position(JsonElement element) {

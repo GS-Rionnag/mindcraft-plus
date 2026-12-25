@@ -135,5 +135,14 @@ export function clientActions() {
             description: TASKS.clearFurnace.description,
             perform: (agent, furnace) => agent.runTask('clearFurnace', { furnace }),
         }),
+        rebuilt(actionsList, '!attack', {
+            description: `${TASKS.attack.description.replace(' It does not attack players.', '')} A player is attacked only when the owner asked for it by the player's name.`,
+            perform: (agent, target, num) => {
+                const player = target.player ?? (target.entity_id !== undefined ? agent.body.memory.entity(target.entity_id)?.player : undefined);
+                if (player === undefined) return agent.runTask('attack', { target, num });
+                if (!agent.ownerNamed(player)) return `You attack a player only when the owner asks for it and writes the name. The owner has not written "${player}".`;
+                return agent.runTask('attackPlayer', { player_name: player });
+            },
+        }),
     ];
 }

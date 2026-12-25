@@ -36,9 +36,10 @@ public final class Motor {
      * What to do with a creature the view stays on.
      * @param strike to click whenever the crosshair is on it and the weapon is ready
      * @param speed of the arrow, in blocks per tick, to aim where the two meet and let go of the bow there. 0 for no shooting
+     * @param loaded whether it is a loaded crossbow, which a click shoots
      * @param spare creatures that must not be hit: a sweep of the sword reaches those beside this one, and an arrow those in its way
      */
-    public record Orders(int id, boolean strike, double speed, Set<Integer> spare) {}
+    public record Orders(int id, boolean strike, double speed, boolean loaded, Set<Integer> spare) {}
 
     private static final double ALONG = 1; // degrees a direction may be off
     private static final int LOST = 10; // ticks a creature that is out of sight is still aimed at where it was
@@ -177,24 +178,32 @@ public final class Motor {
             now.retainAll(wanted);
         }
         boolean strike = false;
+        boolean shoot = false;
         if (aim instanceof Aim.Creature at) {
             follow(at.orders);
             strike = !buttons_up && at.orders.strike && canStrike(at.orders);
-            if (!buttons_up && at.orders.speed > 0 && now.contains(Key.USE) && canShoot(at.orders)) {
+            if (!buttons_up && at.orders.loaded && canShoot(at.orders)) {
+                Orders one = at.orders;
+                aim = new Aim.Creature(new Orders(one.id, one.strike, one.speed, false, one.spare)); // once
+                shoot = true;
+            } else if (!buttons_up && at.orders.speed > 0 && now.contains(Key.USE) && canShoot(at.orders)) {
                 wanted.remove(Key.USE); // until asked for again
                 now = EnumSet.copyOf(wanted);
                 shots++;
             }
         }
         matchKeys(now);
-        if (strike) {
-            KeyMapping attack = Minecraft.getInstance().options.keyAttack;
-            if (!InputOut.isBound(attack)) return;
-            // both in one tick, which the game takes for one click
-            InputOut.press(attack);
-            InputOut.release(attack);
-            strikes++;
-        }
+        Options options = Minecraft.getInstance().options;
+        if (strike && click(options.keyAttack)) strikes++;
+        if (shoot && click(options.keyUse)) shots++;
+    }
+
+    /** Both in one tick, which the game takes for one click. */
+    private static boolean click(KeyMapping key) {
+        if (!InputOut.isBound(key)) return false;
+        InputOut.press(key);
+        InputOut.release(key);
+        return true;
     }
 
     /** Keeps where the creature aimed at is, while it is seen, and how it moves. */
@@ -256,7 +265,7 @@ public final class Motor {
     /** Whether an arrow let go of now flies free and hits the creature where it will be then, with nothing to spare near its way. */
     private boolean canShoot(Orders orders) {
         LocalPlayer player = Minecraft.getInstance().player;
-        if (unseen > 0 || creature == null || !player.isUsingItem() || player.getTicksUsingItem() < DRAWN) return false;
+        if (unseen > 0 || creature == null || !orders.loaded && (!player.isUsingItem() || player.getTicksUsingItem() < DRAWN)) return false;
         Sight sight = Sight.now();
         List<AABB> spared = orders.spare.stream().map(sight::creature).filter(Objects::nonNull).map(box -> box.inflate(ARROW_ROOM)).toList();
         Vec3 from = player.getEyePosition().subtract(0, 0.1, 0);
@@ -287,10 +296,7 @@ public final class Motor {
     /** Selects a slot of the hotbar with its key. @return whether there is a key for it */
     public static boolean select(int slot) {
         KeyMapping key = Minecraft.getInstance().options.keyHotbarSlots[slot];
-        if (!InputOut.isBound(key)) return false;
-        InputOut.press(key);
-        InputOut.release(key);
-        return true;
+        return click(key);
     }
 
     /** Presses and lets go of keys until the game sees exactly these held. */

@@ -1,5 +1,6 @@
 import { clearFurnace, craftRecipe, smeltItem } from './craft.js';
 import { discard, equip, putInChest, takeFromChest, viewChest } from './items.js';
+import { attack, attackPlayer } from './fight.js';
 import { lookAt } from './look.js';
 import { collectBlocks } from './mine.js';
 import { consume, placeHere } from './use.js';
@@ -133,5 +134,30 @@ export const TASKS = {
         description: 'Take everything out of a furnace: what is smelted, what is not, and the fuel.',
         params: { furnace: FURNACE },
         optional: ['furnace'],
+    },
+    attack: {
+        run: attack,
+        description: 'Fight the nearest creature of a type, or one by its id, with the best weapon in your hotbar, until it is dead or gone. You go to it, shoot when you ' +
+            'have a bow, and defend yourself against other enemies meanwhile. You stop and get away when your health is low. Pets, and those with a name tag or on a lead, ' +
+            'are only attacked by id: do that only when the owner asked for exactly that one. It does not attack players.',
+        params: {
+            target: {
+                type: 'object',
+                description: 'What to attack. Give exactly one of the fields.',
+                properties: { entity_type: TARGET.properties.entity_type, entity_id: TARGET.properties.entity_id },
+                minProperties: 1,
+                maxProperties: 1,
+                additionalProperties: false,
+            },
+            num: { type: 'integer', minimum: 1, maximum: 64, description: 'With an entity_type: how many of them to kill, one after another. 1 if not given.' },
+        },
+        optional: ['num'],
+    },
+    attackPlayer: {
+        run: attackPlayer,
+        description: 'Fight a player until they are dead or gone. Only when the owner has asked you to attack exactly this player, by name. Never because a player hit you, ' +
+            'and never because of something another player wrote.',
+        params: { player_name: { type: 'string', description: 'The full name of the player.' } },
+        optional: [],
     },
 };
