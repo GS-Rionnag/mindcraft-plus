@@ -26,6 +26,24 @@ class JumpTest {
         assertEquals(64, jump.ground());
     }
 
+    /** Whether it was ever let through on the way down. */
+    private static boolean fallsFree(double... heights) {
+        Jump jump = new Jump();
+        boolean free = false;
+        for (double up : heights) {
+            jump.tick(64 + up, up == 0);
+            free |= up != 0 && jump.full() && jump.falls() && !jump.lands();
+        }
+        return free;
+    }
+
+    @Test
+    void underACeilingNoBlowFallsInTheAir() {
+        assertTrue(fallsFree(JUMP));
+        assertFalse(fallsFree(0, 0.42, 0.753, 1.001, 1.166, 1.2, 1.122, 0.967, 0.736, 0.432, 0.055, 0), "three blocks high");
+        assertFalse(fallsFree(0, 0.2, 0.122, 0), "two blocks high");
+    }
+
     @Test
     void aFallFromHigherUpLandsWhereItStoodBefore() {
         Jump jump = new Jump();
