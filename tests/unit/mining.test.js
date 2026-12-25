@@ -114,13 +114,19 @@ test('it looks up a trunk that leaves hide, also where it saw air long before th
 });
 
 /** Collects in a world where things fall, collide and are hidden. @returns the result, the body, and how far it went and for how many states. */
-async function collectIn(build, type, num, seed = 1, start = {}, late = null) {
-    const sim = new SimWorld();
+async function collectIn(build, type, num, seed = 1, start = {}, late = null, ground = undefined) {
+    const sim = new SimWorld(ground);
     build(sim);
     const random = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+    if (start === 'anywhere') start = { x: 0.5 + (random() - 0.5) * 0.8, z: 0.5 + (random() - 0.5) * 0.8 };
     const body = new SimMiner(sim, start, random);
     let far = 0;
-    body.on('state', ({ x, z }) => { far = Math.max(far, Math.hypot(x - 0.5, z - 0.5)); });
+    body.on('state', ({ x, z }) => {
+        far = Math.max(far, Math.hypot(x - 0.5, z - 0.5));
+        if (body.trace.length < 2400 || !body.has_control) return;
+        body.has_control = false; // two minutes is too long for any of these
+        body.emit('control', { bot: false, reason: 'input' });
+    });
     if (late) { // it has seen the empty place, and then something grew there
         for (let i = 0; i < 60; i++) await body.nextState();
         late(sim);
@@ -134,10 +140,10 @@ async function collectIn(build, type, num, seed = 1, start = {}, late = null) {
 }
 
 /** An oak as the game grows it. With 4 logs its leaves hang at head height. */
-function oak(sim, x, z, logs) {
-    sim.fill(x - 2, 61 + logs, z - 2, x + 2, 62 + logs, z + 2, 'oak_leaves');
-    sim.fill(x - 1, 63 + logs, z - 1, x + 1, 64 + logs, z + 1, 'oak_leaves');
-    sim.fill(x, 64, z, x, 63 + logs, z, 'oak_log');
+function oak(sim, x, z, logs, y = 64) {
+    sim.fill(x - 2, y + logs - 3, z - 2, x + 2, y + logs - 2, z + 2, 'oak_leaves');
+    sim.fill(x - 1, y + logs - 1, z - 1, x + 1, y + logs, z + 1, 'oak_leaves');
+    sim.fill(x, y, z, x, y + logs - 1, z, 'oak_log');
 }
 
 test('from in a hole it goes to a drop on the grass, and not far away in search of it', async () => {
@@ -155,6 +161,32 @@ test('a tree whose leaves hang at head height gives its wood', async () => {
         const { status, message, far } = await collectIn(build, 'wood', 4, 1, {}, late);
         assert.equal(status, 'done', `${late ? 'where it saw air before: ' : ''}${message}`);
         assert.ok(far < 16, `went ${far.toFixed(0)} blocks away`);
+    }
+});
+
+const slope = (x, z) => 63 + Math.max(0, Math.floor(z / 4));
+const HARD = {
+    'a rock face': [sim => sim.fill(-12, 64, 4, 12, 70, 12, 'stone'), 'stone', 1000],
+    'a hillside': [sim => sim.fill(-12, 64, 4, 12, 68, 12, 'dirt'), 'dirt', 1000],
+    'a wood on a slope': [sim => [[4, 6, 4], [-1, 9, 5], [5, 12, 4], [0, 15, 5], [-5, 13, 4]].forEach(([x, z, logs]) => oak(sim, x, z, logs, slope(x, z) + 1)), 'wood', 2000, slope],
+};
+for (const [name, [build, type, longest, ground]] of Object.entries(HARD)) {
+    test(`${name} does not send it far away for a drop it cannot get to`, async () => {
+        // starts from which it went far before
+        const results = await Promise.all([3, 4].map(n => collectIn(build, type, 10, n * 7919 + 17, 'anywhere', null, ground)));
+        for (const { status, message, far, states, body } of results) {
+            const what = `${states} states, ${far.toFixed(0)} blocks away, turned ${body.turned.toFixed(0)}: ${message}`;
+            assert.equal(status, 'done', what);
+            assert.ok(states < longest && far < 26 && body.turned < 3000, what);
+        }
+    });
+}
+
+test('a log on a ledge two blocks up is picked up from under it', async () => {
+    const build = sim => { sim.fill(-1, 64, 4, 1, 65, 4, 'stone'); sim.set(0, 66, 4, 'oak_log'); };
+    for (const { status, message, states } of await Promise.all([1, 3].map(n => collectIn(build, 'wood', 1, n * 7919 + 17, 'anywhere')))) {
+        assert.equal(status, 'done', message);
+        assert.ok(states < 210, `${states} states`);
     }
 });
 
@@ -306,6 +338,19 @@ test('berries are eaten and not planted', async () => {
         assert.match(message, /from 10 to 15/);
         assert.ok(!Object.values(body.changes).includes('sweet_berries'));
     });
+});
+
+test('a carrot is eaten where there are blocks all around', async () => {
+    const carrot = { slot: 0, name: 'carrot', count: 3, food: true, block: true, nutrition: 3 };
+    for (const [around, eaten] of [['stone', true], ['farmland', false]]) {
+        await withBody({ items: [{ ...carrot }] }, async (body, runner) => {
+            body.blocker = { block: [0, 65, 1], name: around };
+            body.state.food = 10;
+            const { status, message } = await runner.run('consume', { item_name: 'food' });
+            assert.equal(status, eaten ? 'done' : 'failed', message);
+            assert.equal(count(body, 'carrot'), eaten ? 2 : 3);
+        });
+    }
 });
 
 test('placeHere places one block on free ground, and not on a chest', async () => {

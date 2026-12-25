@@ -20,7 +20,7 @@ const MAX_FAILURES = 12;
 const MAX_FEET_LOOKS = 5;
 const MAX_HOVER = 40; // states in the air at one height
 const MAX_FALL = 600; // states in the air at all, which slow falling can make long
-const MAX_SEARCH = 150; // blocks walked, on top of twice the way there, without getting nearer than before, unless told otherwise
+const MAX_SEARCH = 150; // blocks walked, on top of twice the way there, without getting nearer than before
 const RISE_TICKS = 3.2; // a jump needs these to get a block up
 const ON_FOOT = new Set(['walk', 'step', 'drop']);
 
@@ -44,7 +44,7 @@ function keysTowards(state, { x, z }, least = 0.38) {
 
 class Traveller {
     /** @param {function(): {x, y, z, radius}} goal - asked again and again, since what is walked to can move. */
-    constructor(ctx, goal, search = MAX_SEARCH) {
+    constructor(ctx, goal, search) {
         this.search = search;
         this.ctx = ctx;
         this.body = ctx.body;
@@ -194,7 +194,7 @@ class Traveller {
             this.walked = 0;
         }
         this.whole ??= left;
-        if (this.walked > this.search + 2 * this.whole && this._settled())
+        if (this.walked > (this.search ?? MAX_SEARCH + 2 * this.whole) && this._settled())
             return `you searched for a way for ${Math.round(this.walked)} blocks and found none. The nearest you got was ${this.nearest.toFixed(0)} blocks from it`;
         this.states_since_plan++;
         if (this.replan && !this.thinking && this._settled()) {
@@ -860,7 +860,7 @@ class Traveller {
 /**
  * Goes to a point by what was seen on the way, looking further where that is needed.
  * @param {function(): {x, y, z, radius}} goal
- * @param {number} [search] - how many blocks to walk in search of a way, on top of twice the way there.
+ * @param {number} [search] - how many blocks to walk without getting nearer before it gives up. Far when not given.
  * @returns {Promise<string | null>} why it did not get there, in words, or null when it did.
  */
 export async function travel(ctx, goal, search) {
