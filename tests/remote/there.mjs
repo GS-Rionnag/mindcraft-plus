@@ -22,6 +22,8 @@ const ORIGIN = 'https://github.com/GS-Rionnag/mindcraft-plus.git';
 
 // The machine is somebody's own. Cores 14 and 15 stay free for them, whatever runs here
 const OWN_CORES = 2;
+const GAME_CORES = 6; // only test games get these, or they would wait behind long simulations. They get others too when those are free
+const FIRST_SLOT = 1000; // of the test games
 const LEAVE_MEMORY_GB = 12;
 const STOP_MEMORY_GB = 9; // the youngest run ends when others have used up what was left
 const LEAVE_DISK_GB = 40;
@@ -98,31 +100,38 @@ function places() {
 
 /** Waits until there is room, and returns the cores this run may use. The one that came first goes first. */
 async function takePlace(spec) {
-    const me = { id: spec.id, pid: process.pid, since: Date.now(), wants: spec.cores, memory: spec.memory, who: spec.who, what: spec.command.join(' ').slice(0, 200), cores: null };
+    const me = { id: spec.id, pid: process.pid, since: Date.now(), game: !!spec.games, games: spec.games, slot: 0, wants: spec.cores, memory: spec.memory, who: spec.who, what: spec.command.join(' ').slice(0, 200), cores: null };
     const file = path.join(PLACES, `${spec.id}.json`);
     const save = () => { writeFileSync(`${file}.new`, JSON.stringify(me)); renameSync(`${file}.new`, file); };
     process.on('exit', () => rmSync(file, { force: true }));
     await locked(save);
     const all = cores();
+    // the first cores are for games, so a game begins to look there and everything else stays away from them
+    const mine = all.map((_, i) => i).filter(i => me.game || i >= GAME_CORES);
     let said = '';
     for (;;) {
         const wait = await locked(() => {
             const others = places().filter(place => place.id !== me.id);
-            const before = others.filter(place => !place.cores && place.since < me.since);
+            const before = others.filter(place => !place.cores && place.since < me.since && !!place.game === me.game);
             if (before.length) return `${before.length} before this one`;
             const taken = new Set(others.flatMap(place => place.cores ?? []));
-            const free = all.map((_, i) => i).filter(i => !taken.has(i));
-            if (free.length < Math.min(me.wants, all.length)) return `${free.length} of ${all.length} cores are free, it wants ${me.wants}`;
+            const free = mine.filter(i => !taken.has(i));
+            const wants = Math.min(me.wants, mine.length);
+            if (free.length < wants) return `${free.length} of ${mine.length} cores are free, it wants ${wants}`;
             // those that have just begun do not use all of theirs yet
             const coming = others.filter(place => place.cores && Date.now() - place.started < 60000).reduce((sum, place) => sum + place.memory, 0);
             if (memoryFree() - coming < LEAVE_MEMORY_GB + me.memory) return `only ${memoryFree().toFixed(0)} GB of memory are free`;
             if (diskFree() < LEAVE_DISK_GB) return `only ${diskFree().toFixed(0)} GB of disk are free`;
-            me.cores = free.slice(0, me.wants);
+            me.cores = free.slice(0, wants);
             me.started = Date.now();
+            // each game has ten ports by the number of its slot, and these are far from those other programs use
+            const used = others.filter(place => place.cores && place.game).map(place => [place.slot, place.slot + place.games]);
+            me.slot = FIRST_SLOT;
+            while (used.some(([from, to]) => me.slot < to && from < me.slot + me.games)) me.slot++;
             save();
             return null;
         });
-        if (!wait) return me.cores.flatMap(i => all[i]);
+        if (!wait) return { cpus: me.cores.flatMap(i => all[i]), slot: me.slot };
         if (wait !== said && !said) note(`waiting: ${wait}`);
         said = wait;
         await sleep(400 + Math.random() * 300);
@@ -282,7 +291,7 @@ async function run(spec, lines) {
         }
     }, 2000);
 
-    const cpus = await takePlace(spec);
+    const { cpus, slot } = await takePlace(spec);
     await locked(cleanUp);
     const dir = path.join(runDir(spec.id), 'code');
     const temp = path.join(runDir(spec.id), 'tmp');
@@ -297,7 +306,7 @@ async function run(spec, lines) {
     const began = Date.now();
     note(`running on ${cpus.length} threads of ${os.hostname()}`);
     child = spawn('nice', ['-n', '10', 'taskset', '-c', cpus.join(','), ...spec.command], { cwd: path.join(dir, spec.folder), detached: true, stdio: ['ignore', 'inherit', 'inherit'],
-        env: surroundings(temp, { ...spec.env, MINDCRAFT_TESTS_RUN: spec.id }) });
+        env: surroundings(temp, { ...spec.env, ...(spec.games ? { CLIENT_TEST_SLOT: String(slot) } : {}), MINDCRAFT_TESTS_RUN: spec.id }) });
     const code = await new Promise(resolve => {
         child.on('error', error => { note(error.message); resolve(127); });
         child.on('exit', (code, signal) => resolve(code ?? 128 + (os.constants.signals[signal] ?? 0)));

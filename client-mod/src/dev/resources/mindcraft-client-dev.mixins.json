@@ -2,6 +2,7 @@
     "required": true,
     "package": "mindcraftplus.dev.mixin",
     "compatibilityLevel": "JAVA_25",
-    "client": ["ConnectionMixin", "WindowMixin"],
+    "client": ["ConnectionMixin", "GLXMixin", "GameRendererMixin", "GlDeviceMixin", "LevelRendererMixin", "RenderTargetMixin", "ScreenshotMixin",
+        "TextureManagerMixin", "WindowMixin"],
     "injectors": { "defaultRequire": 1 }
 }
