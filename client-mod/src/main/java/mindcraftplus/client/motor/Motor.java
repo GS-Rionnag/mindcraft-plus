@@ -39,6 +39,7 @@ public final class Motor {
     private boolean aimed;
     private long lastFrame;
     private boolean rested;
+    private static boolean changing; // of the item in hand. The game does it in its next tick, before it looks at attack
 
     /**
      * @param on when not null, the mouse buttons are only for these blocks. A block breaks between two messages from Node, and
@@ -122,12 +123,19 @@ public final class Motor {
         if (!buttons_up && wanted.contains(Key.USE) && (on == null || on.contains(target))) now.add(Key.USE);
         if (buttons_up || !wanted.contains(Key.ATTACK)) attack.clear();
         else if (on == null || mayAttack(minecraft, target)) now.add(Key.ATTACK);
+        changing = false;
         matchKeys(now);
     }
 
     private boolean mayAttack(Minecraft minecraft, BlockPos seen) {
         // the game works out the crosshair again before it looks at the button, from where the player is by then
         BlockPos target = Hands.nextTarget(minecraft);
+        if (changing) {
+            // how fast the next item breaks what is to stay is not known yet, and a crack begins anew
+            attack.clear();
+            return target == null ? minecraft.options.keyAttack.isDown()
+                : on.contains(target) && (minecraft.options.keyAttack.isDown() || target.equals(seen));
+        }
         BlockPos before = attack.under();
         return attack.allows(minecraft.options.keyAttack.isDown(), target, on.contains(target), Hands.breakingSpeed(minecraft, target),
             before != null && minecraft.level.getBlockState(before).isAir(), Hands.isCreative(minecraft), seen == null || !seen.equals(target));
@@ -139,6 +147,7 @@ public final class Motor {
         if (!InputOut.isBound(key)) return false;
         InputOut.press(key);
         InputOut.release(key);
+        changing = true;
         return true;
     }
 

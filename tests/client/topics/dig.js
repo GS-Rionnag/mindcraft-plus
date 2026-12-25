@@ -4,30 +4,11 @@ import process from 'node:process';
 import { check, section, sleep, until } from '../lib/checks.js';
 import { driver, focus, home, server, status } from '../lib/game.js';
 import { connectApp } from '../lib/outside.js';
-import { relay } from '../lib/relay.js';
+import { task } from '../lib/task.js';
 
 const times = Number(process.env.DIG_TIMES ?? 1);
 const only = process.env.DIG_SCENES?.split(',');
 const TOP = -30; // of the ground that is built for it, for the flat world is only 4 blocks deep
-
-/** Gives a task as an outside agent and waits for its end: {done, text, turned, seconds, least}. least is the lowest health. */
-export async function task(app, name, params = {}) {
-    const from = relay.from_mod.length;
-    const began = Date.now();
-    const started = app.call(name, params);
-    await until('the task to start or end', async () => (await status()).bot, 5).catch(() => {});
-    await driver('focus_event', { focused: false }); // or the real mouse passing over the window stops it
-    let result = await started;
-    while (result.text.includes('STILL RUNNING')) result = await app.call('wait');
-    const states = relay.from_mod.slice(from).filter(({ message }) => message.event === 'state').map(({ message }) => message);
-    let turned = 0;
-    for (let i = 1; i < states.length; i++) {
-        const yaw = ((states[i].yaw - states[i - 1].yaw + 540) % 360 + 360) % 360 - 180;
-        turned += Math.hypot(yaw * Math.cos(states[i].pitch * Math.PI / 180), states[i].pitch - states[i - 1].pitch);
-    }
-    return { done: result.text.includes('is DONE'), text: result.text.replaceAll('\n', ' '), turned: Math.round(turned),
-        seconds: Math.round((Date.now() - began) / 1000), least: Math.min(...states.map(({ health }) => health)) };
-}
 
 const ground = ['fill -24 -60 -24 24 -48 24 stone', 'fill -24 -47 -24 24 -35 24 stone', `fill -24 -34 -24 24 ${TOP - 2} 24 dirt`, `fill -24 ${TOP - 1} -24 24 ${TOP - 1} 24 grass_block`];
 const cave = 'fill -2 -55 -2 2 -53 2 air';

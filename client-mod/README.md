@@ -113,6 +113,8 @@ Any other app that can start a local (stdio) MCP server works the same way: comm
 
 It digs as you would: the button stays down from the first block to the last, and the crosshair goes where several blocks lie
 behind each other. Blocks that it passes on the way to the next one get a crack but do not break.
+In the game's options under Controls, leave Attack/Destroy on Hold: on Toggle, letting go is a click of its own, which breaks a torch
+or flower that is just then under the crosshair.
 
 It uses only what is in the hotbar; it can move things there, see below. It does not dig what it stands on, blocks with lava or water against them, or what would
 fall on it, and it leaves stone alone when it has no pickaxe. A stair goes only through natural ground: it goes round planks, bricks

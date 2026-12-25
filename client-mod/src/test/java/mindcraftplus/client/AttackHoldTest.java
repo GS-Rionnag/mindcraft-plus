@@ -44,6 +44,15 @@ class AttackHoldTest {
     }
 
     @Test
+    void aBlockKeepsItsCrackWhileTheCrosshairIsOnAir() {
+        assertTrue(tick("ore 1", 0.1, false));
+        for (int i = 0; i < 4; i++) assertTrue(tick("stone 1", 0.1, false));
+        assertTrue(tick(null, 0, false));
+        assertTrue(tick("stone 1", 0.1, false));
+        assertFalse(tick("stone 1", 0.1, false), "that would be half of it");
+    }
+
+    @Test
     void whatBreaksAtOnceIsNeverHit() {
         breaks("ore 1");
         assertTrue(tick("stone 1", 0.1, true));

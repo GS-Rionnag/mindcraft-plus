@@ -11,7 +11,7 @@ import { driver, endGame, focus, home, newWorld, removeWorld, server, startGame 
 import { connectApp } from './lib/outside.js';
 import { removeTemp } from './lib/places.js';
 import { startRelay } from './lib/relay.js';
-import { task } from './topics/dig.js';
+import { task } from './lib/task.js';
 
 const args = process.argv.slice(2);
 const option = (name) => args.includes(name) ? args.splice(args.indexOf(name), 2)[1] : null;

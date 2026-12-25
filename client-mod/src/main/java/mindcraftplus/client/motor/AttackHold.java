@@ -44,10 +44,8 @@ public final class AttackHold<B> {
             under = null;
             return false;
         }
-        if (target == null) { // the game only waits on while there is a block
-            under = null;
-            return true;
-        }
+        // over air the game does not count its wait on, and the block it was on keeps its crack
+        if (target == null) return true;
         if (pause > 0) {
             pause--;
             under = null;

@@ -11,7 +11,7 @@ import { driver, endGame, focus, newWorld, removeWorld, server, startGame, statu
 import { connectApp } from './lib/outside.js';
 import { game, removeTemp } from './lib/places.js';
 import { relay, startRelay } from './lib/relay.js';
-import { task } from './topics/dig.js';
+import { task } from './lib/task.js';
 
 const places = Number(process.argv[2] ?? 5);
 const seed = Number(process.argv[3] ?? 7);
