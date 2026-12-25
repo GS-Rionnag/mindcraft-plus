@@ -243,10 +243,12 @@ class Traveller {
         return this.phase === null && this.standing && (!move || ON_FOOT.has(move.type));
     }
 
-    /** Where the way begins. On the narrow top of a ladder that is on the ladder. */
+    /** Where the way begins. On the narrow top of a ladder that is on the ladder, and on the lower half of stairs on top of them. */
     _foothold() {
         const { state } = this;
         const [x, y, z] = blockOf(state);
+        const stairs = this.world.get(x, y, z);
+        if (state.on_ground && state.y - y > 0.05 && stairs?.name.endsWith('_stairs') && y + stairs.top > state.y + 0.05) return { x: state.x, y: y + stairs.top, z: state.z };
         const onto = [-0.3, 0.3].some(dx => [-0.3, 0.3].some(dz => {
             const block = this.world.get(Math.floor(state.x + dx), y - 1, Math.floor(state.z + dz));
             return block?.top >= 0.9 && !block.climbable;
@@ -269,7 +271,8 @@ class Traveller {
         // something was there when it last looked, and the body is there now
         const [x, , z] = blockOf(state);
         const full = (block) => block?.bottom === 0 && block.top >= 1 && !block.climbable && block.open === undefined;
-        for (const y of [feet, feet + 1]) if (full(this.memory.get(x, y, z))) this.own.set(`${x},${y},${z}`, { x, y, z, name: 'air' });
+        // but part of the way up in a block it is on the lower half of stairs, which are as high as a full one
+        for (const y of state.y - feet > 0.05 ? [feet + 1] : [feet, feet + 1]) if (full(this.memory.get(x, y, z))) this.own.set(`${x},${y},${z}`, { x, y, z, name: 'air' });
         const ground = this._ground(columns, feet);
         this.unsure = ground === undefined;
         if (ground) this.own.set(`${ground.x},${ground.y},${ground.z}`, { ...ground, name: 'ground', bottom: 0 });

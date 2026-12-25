@@ -268,6 +268,20 @@ test('no look at its feet when it sets off from the lower half of stairs that it
     }
 });
 
+test('over flights of stairs, planning again wherever it is on them', async () => {
+    const world = new SimWorld();
+    world.fill(-16, 64, 9, 16, 68, 11, 'stone');
+    for (let i = 0; i < 5; i++) {
+        for (const [z, facing] of [[4 + i, 'south'], [16 - i, 'north']]) {
+            world.fill(-16, 64, z, 16, 64 + i, z, 'stone');
+            world.fill(-16, 64 + i, z, 16, 64 + i, z, `oak_stairs facing=${facing} half=bottom`);
+        }
+    }
+    for (const x of [-0.4, 0, 0.5, 0.9, 1.2, 1.4]) near(await go(world, [0, 64, 20], { start: { x } }), [0, 64, 20]);
+    // on the lower half of a stair, with nothing seen yet
+    for (const x of [0.5, 1.2]) near(await go(world, [0, 64, 20], { start: { x, y: 66.5, z: 6.2 } }), [0, 64, 20]);
+});
+
 test('gives up with a reason when the player hangs in the air, as in creative flight', async () => {
     const hover = ({ player }) => {
         player.pos.y = 70;
