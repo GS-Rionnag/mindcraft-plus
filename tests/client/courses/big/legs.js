@@ -15,7 +15,7 @@ import { killAll, sleep, until } from '../../lib/checks.js';
 import { driver, endGame, focus, gameRuns, removeWorld, startGame, status, stopGame } from '../../lib/game.js';
 import { connectApp } from '../../lib/outside.js';
 import { game, removeTemp } from '../../lib/places.js';
-import { startRelay } from '../../lib/relay.js';
+import { relay, startRelay } from '../../lib/relay.js';
 import { slotsFor } from '../lib/games.js';
 import { GAME_OPTIONS } from '../lib/one_game.js';
 import { goThere } from '../../topics/travel.js';
@@ -131,6 +131,8 @@ async function lane(number) {
             if (!about.places[to] || (argv.only && argv.only !== `${from}-${to}`)) continue;
             const row = { time: i, ...await leg(app, about.places, from, to) };
             process.send({ row });
+            // what it knew when it was lost
+            if (!row.there) writeFileSync(path.join(folder, 'worlds', `${argv.name}-lost-${from}-${to}-${i}.jsonl`), relay.from_mod.filter(({ message }) => ['seen', 'state'].includes(message.event)).map(({ text }) => `${text}\n`).join(''));
             if (!gameRuns()) throw new Error('the game is gone');
         }
         await app.close();

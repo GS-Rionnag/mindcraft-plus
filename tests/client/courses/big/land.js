@@ -104,6 +104,8 @@ function mine(land, { mine: at, into }) {
         m.fill([6, -3, -DOWN - 3], [14, 8, 3], 'stone', `replace ${loose}`);
         m.fill([0, -2, -3], [5, 2, -1], 'stone', `replace ${loose}`);
     }
+    // no trees before it, so that who comes near sees it
+    for (const tree of ['#minecraft:logs', '#minecraft:leaves']) for (let up = 1; up <= 25; up += 8) m.fill([-13, -6, up], [4, 6, up + 7], 'air', `replace ${tree}`);
     m.fill([0, -1, 1], [2, 1, 3], 'air');
     m.fill([0, 0, 0], [10, 0, 0], 'gravel');
     m.fill([0, 0, -1], [10, 0, -1], 'stone');
