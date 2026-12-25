@@ -127,6 +127,7 @@ net/minecraft/client/multiplayer/ServerData.ip
 net/minecraft/client/player/LocalPlayer.blockInteractionRange
 net/minecraft/client/player/LocalPlayer.entityInteractionRange
 net/minecraft/client/player/LocalPlayer.getAirSupply
+net/minecraft/client/player/LocalPlayer.getBoundingBox
 net/minecraft/client/player/LocalPlayer.getAttackStrengthScale
 net/minecraft/client/player/LocalPlayer.getEyePosition
 net/minecraft/client/player/LocalPlayer.getEyeY
