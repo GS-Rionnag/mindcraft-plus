@@ -236,6 +236,14 @@ public final class DevDriver implements ClientModInitializer {
                 callback.invoke(window, request.get("focused").getAsBoolean());
                 asked_focus = false;
             }
+            // what a click on text in chat, a book or a dialog of the server runs
+            case "clicked_command" -> minecraft.player.connection.sendUnattendedCommand(request.get("command").getAsString(), minecraft.screen);
+            case "timing" -> {
+                double[] taken = MindcraftClient.timing().take();
+                answer.addProperty("mean", taken[0]);
+                answer.addProperty("worst", taken[1]);
+                answer.addProperty("ticks", taken[2]);
+            }
             case "resize" -> GLFW.glfwSetWindowSize(window, number(request, "width"), number(request, "height"));
             case "lag" -> lag = number(request, "ms");
             case "gui_scale" -> {
