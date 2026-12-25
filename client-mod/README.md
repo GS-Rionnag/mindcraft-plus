@@ -121,5 +121,5 @@ ground and stops, saying why, at anything else. If you die you have to press Res
 
 - `gradlew build` also runs the unit tests and the check that the mod acts only through input. The check's list is
   `input-only-allowed.txt`.
-- `npm run test:client`, and the same with `-- --outside` for outside agents, in the main folder play through all of this in
-  a separate test client. They never touch your instances.
+- `npm run test:client` in the main folder plays through all of this, outside agents too, in
+  a separate test client. It never touches your instances.
