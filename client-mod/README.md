@@ -142,10 +142,14 @@ leave and come back, because it cannot tell whether that is the same world.
 
 ## Looking and hitting on the way
 
-A first prototype. `/bot walk to the gold block and look at the cow on the way`: it runs past the cow, turns its head to it and
-back, and does not slow down. It leaves the look out where the ground beside its way is not level or not seen, and says so.
-It never looks at an enderman. An agent of your own can also name zombies, husks and drowned to `goTo` as `hit`: it hits
-each of them once when it comes past. It never hits anything it was not told to.
+A first prototype. `/bot walk to the gold block and look at the cow on the way`: it runs past the cow, glances at it, and does
+not slow down. In a glance the head turns until the cow is well on the screen, and back. When the cow is there already it turns a
+little or not at all. It leaves the glance out where the ground beside its way is not level or not seen, and says so. It never
+looks at an enderman. An agent of your own can also name zombies, husks and drowned to `goTo` as `hit`: it passes each of them a
+little to the side, hits it once and runs on. It never hits anything it was not told to.
+
+How far ahead it looks while it runs, how a glance goes and where on the hitbox it hits is in `human_limits.json` in the main
+folder, with each number explained at the top. Change one and save: it holds from the next walk on.
 
 ## What it cannot do yet
 

@@ -1,4 +1,4 @@
-// Films the test client, and nothing else on the screen, while the bot looks at a cow and hits a husk on its way.
+// Films the test client, and nothing else on the screen, while the bot glances at a cow and hits a husk on its way.
 // The pictures come from the game itself, one a tick, and ffmpeg puts them together.
 //
 // Usage: node tests/client/film_passing.js out.mp4        through the queue for test windows
@@ -21,19 +21,21 @@ const F5 = 294;
 const pictures = path.join(game, 'screenshots');
 const list = path.join(game, 'film-passing.json');
 const COW = { to: [0, 0, 40], build: [summon('cow', 3, 20), 'fill -1 -1 -1 1 -1 44 oak_planks'] };
+const FAR_COW = { to: [0, 0, 40], build: [summon('cow', -6, 22), 'fill -1 -1 -1 1 -1 44 oak_planks'] };
+const EMPTY = { to: [0, 0, 40], build: ['fill -1 -1 -1 1 -1 44 oak_planks'] };
 const HUSK = { to: [0, 0, 40], build: ['fill -1 -1 -1 1 -1 44 oak_planks'] };
 const TRIES = 4;
 // the pictures shown again slowly, by what is done
-const SLOWLY = { look: [45, 105], hit: [60, 120], two: [55, 145] };
+const SLOWLY = { look: [45, 105], hit: [55, 115] };
 // name, course, whether from behind, what to do beside the walk, and the caption
 const TAKES = [
-    ['before', COW, false, null, 'BEFORE  runs past the cow'],
-    ['look', COW, false, 'look', 'NOW  looks at the cow, keeps running'],
+    ['run', EMPTY, false, null, 'runs with its eyes ahead'],
+    ['look', COW, false, 'look', 'a glance at the cow, by its eyes'],
     ['look-behind', COW, true, 'look', 'the same, from behind'],
-    ['hit', HUSK, false, 'hit', 'hits the husk once, keeps running'],
+    ['far', FAR_COW, false, 'look', 'a cow further to the side'],
+    ['far-behind', FAR_COW, true, 'look', 'the same, from behind'],
+    ['hit', HUSK, false, 'hit', 'one hit in passing, by its eyes'],
     ['hit-behind', HUSK, true, 'hit', 'the same, from behind'],
-    ['two', HUSK, false, 'two', 'two husks, one hit each'],
-    ['two-behind', HUSK, true, 'two', 'the same, from behind'],
 ];
 
 const clean = (name) => { for (const file of readdirSync(pictures)) if (new RegExp(`^passing-${name}-\\d+\\.png$`).test(file)) rmSync(path.join(pictures, file)); };
@@ -47,10 +49,10 @@ async function take(app, [name, course, , what]) {
         await server('effect clear @a');
         await server('effect give @a instant_health 1 5 true');
         let more = what === 'look' ? { watch: { entity_type: 'cow' } } : {};
-        if (what === 'hit' || what === 'two') {
+        if (what === 'hit') {
             await server('difficulty easy');
             await server('item replace entity @a hotbar.0 with iron_sword');
-            more = { hit: await bringHusks(origin, what === 'two' ? [[2, 27], [-2, 36]] : [[2, 27]]) };
+            more = { hit: await bringHusks(origin, [[1, 27]]) };
         } else await server('clear @a');
         await driver('film', { name: `passing-${name}-` });
         const { answer: { text } } = await goThere(app, { block_loc: to }, 40, 1, more);
@@ -111,7 +113,7 @@ function put(out) {
         ffmpeg([...inputs, '-filter_complex', `${side(0)};${side(1)};[s0][s1]hstack,scale=1600:-2`, '-t', String((to - from) / rate), '-r', '20', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '25', part]);
         parts.push(part);
     };
-    for (const names of [['before', 'look'], ['look', 'look-behind'], ['hit', 'hit-behind'], ['two', 'two-behind']]) {
+    for (const names of [['look', 'look-behind'], ['far', 'far-behind'], ['hit', 'hit-behind']]) {
         const takes = names.map(name => TAKES.find(([other]) => other === name));
         const longest = Math.max(...names.map(name => readdirSync(pictures).filter(file => new RegExp(`^passing-${name}-\\d+\\.png$`).test(file)).length));
         add(takes, 20, 0, longest, '');

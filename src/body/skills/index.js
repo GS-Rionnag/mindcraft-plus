@@ -55,7 +55,7 @@ export const TASKS = {
             target: TARGET,
             closeness: { type: 'number', minimum: 0, description: 'How close to get to it, in blocks. 3 if not given.' },
             range: { type: 'number', minimum: 10, maximum: 512, description: 'How far to look for the nearest of a type, in blocks. 64 if not given.' },
-            watch: { ...TARGET, description: 'Something to look at once on the way past it, without stopping, such as an animal beside the way. Give exactly one of the fields. Only when asked to.' },
+            watch: { ...TARGET, description: 'Something to glance at once on the way past it, without stopping, such as an animal beside the way. To look right at a thing use lookAt. Give exactly one of the fields. Only when asked to.' },
             hit: {
                 type: 'array', items: { type: 'integer' }, minItems: 1, maxItems: 4,
                 description: 'Zombies, husks or drowned, by the ids they are listed with, to hit once each on the way past them with what is in your hand, without stopping. ' +
