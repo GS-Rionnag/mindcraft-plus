@@ -37,6 +37,8 @@ export const digest = ([from, to]) => driver('digest', { from, to });
 /** Makes the world of a site of search.js in the running game, and leaves the player at the start with the clock stopped. @returns what describes it */
 export async function make(site) {
     await newWorld(site.seed);
+    await must('gamerule mob_drops false');
+    await must('gamerule random_tick_speed 0');
     await must('tick freeze'); // nothing grows, flows or walks until all is there
     const made = build(mapOf(site.seed), site);
     const area = box(made);
@@ -53,20 +55,25 @@ export async function make(site) {
     for (const command of made.commands) await run(command);
     // what the game itself put there differs from time to time
     await run('kill @e[type=!player]');
+    await must('tick step 40'); // they lie there for a second
+    await sleep(3000);
+    await run('kill @e[type=!player]');
+    await must('gamerule mob_drops true');
+    await must('gamerule random_tick_speed 3');
     for (const command of made.creatures) await must(command);
     const start = made.places.start;
     await must(`setworldspawn ${start.join(' ')}`);
     await must(`spawnpoint @a ${start.join(' ')}`);
     await must(`tp @a ${start[0] + 0.5} ${start[1]} ${start[2] + 0.5} ${{ south: 0, west: 90, north: 180, east: -90 }[site.over]} 0`);
-    const { hash, creatures, columns } = await digest(area);
+    const { hash, creatures, columns, bare } = await digest(area);
     await run('forceload remove all');
-    return { site, places: made.places, area, hash, creatures, columns };
+    return { site, places: made.places, area, hash, creatures, columns, bare };
 }
 
 const hashOf = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
 
 /** Saves the running world, leaves it and packs it under a name. */
-export async function pack(name, { columns: _, ...about }) {
+export async function pack(name, { columns: _, bare: __, ...about }) {
     await run('tick unfreeze');
     await driver('leave').catch(() => {});
     await until('the title screen', async () => (await status()).x === undefined, 60);

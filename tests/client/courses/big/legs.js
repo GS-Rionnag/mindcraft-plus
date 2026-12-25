@@ -4,7 +4,7 @@
 // The world, the pictures and legs.json go to results/land/worlds. A world that is there already is not made again.
 
 import { fork } from 'node:child_process';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -45,6 +45,8 @@ async function picture(name, at, from) {
     await run(`tp @a ${x} ${y} ${z} facing ${at.join(' ')}`);
     await sleep(6000); // the land around is loaded and drawn
     await driver('screenshot', { name: `big-${name}.png` });
+    await until('the picture', () => existsSync(path.join(game, 'screenshots', `big-${name}.png`)));
+    await sleep(500); // it is written by another thread
     renameSync(path.join(game, 'screenshots', `big-${name}.png`), path.join(folder, 'worlds', `${argv.name}-${name}.png`));
 }
 
@@ -72,8 +74,10 @@ async function makeWorld() {
     }
     const [one, two] = digests;
     const [[x, , z], [x2]] = one.area;
-    const other = one.columns.flatMap((column, i) => column === two.columns[i] ? [] : [[x + i % (x2 - x + 1), z + Math.floor(i / (x2 - x + 1))]]);
-    if (other.length) console.log(`${other.length} of ${one.columns.length} columns differ, such as ${other.filter((_, i) => i % Math.ceil(other.length / 8) === 0).join('; ')}`);
+    for (const [key, what] of [['columns', 'columns'], ['bare', 'columns without their plants']]) {
+        const other = one[key].flatMap((column, i) => column === two[key][i] ? [] : [[x + i % (x2 - x + 1), z + Math.floor(i / (x2 - x + 1))]]);
+        console.log(`${other.length} of ${one[key].length} ${what} differ${other.length ? `, such as ${other.filter((_, i) => i % Math.ceil(other.length / 8) === 0).join('; ')}` : ''}`);
+    }
     console.log(`made twice: ${one.hash === two.hash ? 'the same blocks' : 'OTHER BLOCKS'}, ${JSON.stringify(one.creatures) === JSON.stringify(two.creatures) ? 'the same creatures' : `OTHER CREATURES ${one.creatures.length} ${two.creatures.length}`}`);
 }
 
