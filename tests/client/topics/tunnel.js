@@ -37,7 +37,10 @@ export async function runThrough(app, name, mode, place) {
     const now = rows.at(-1);
     const taps = presses(rows);
     const walk = mode === 'off' ? null : lastWalk();
+    // from one tap to the next at most, and how far the view turned while it tapped. The first blocks are for getting its bearings
+    const steady = rows.slice(taps[0], taps.at(-1)).filter(row => row.z > place[1] + (under?.[0] ?? 0) + 3.5).map(row => ((row.yaw + 180) % 360 + 360) % 360 - 180);
     return {
+        pause: Math.max(0, ...taps.slice(1).map((t, i) => t - taps[i])), turned: steady.length ? Math.max(...steady) - Math.min(...steady) : 0,
         name, mode, whole: (end - begin) / 20, roof: under && name !== 'bends' ? (crossed(rows, place[1] + under[1] + 0.5) - crossed(rows, place[1] + under[0])) / 20 : null,
         there: answer.text.includes('DONE') && Math.hypot(now.x - place[0] - x - 0.5, now.z - place[1] - z - 0.5) < 1.5, answer: answer.text.slice(0, 300),
         hurt: Math.max(...rows.map(row => row.health)) - Math.min(...rows.map(row => row.health)),
@@ -55,7 +58,7 @@ async function race(app, name, repeat) {
     for (let i = 0; i < repeat * 2; i++) {
         const one = await runThrough(app, name, i % 2 ? 'on' : 'off', await dig(name));
         runs.push(one);
-        console.log(`      ${one.mode.padEnd(3)} ${one.whole.toFixed(2)} s${one.roof === null ? '' : `, ${one.roof.toFixed(2)} under the roof`}, ${one.taps} taps${one.late ? `, ${one.late.late} late ${one.late.long} long ${one.late.lost} lost` : ''}, nods ${one.nods.toFixed(1)}${one.reasons ? `\n          it did not fit: ${Object.entries(one.reasons).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([why, n]) => `${why} (${n})`).join(', ')}` : ''}${one.there ? '' : ` DID NOT ARRIVE: ${one.answer}`}`);
+        console.log(`      ${one.mode.padEnd(3)} ${one.whole.toFixed(2)} s${one.roof === null ? '' : `, ${one.roof.toFixed(2)} under the roof`}, ${one.taps} taps${one.late ? `, ${one.late.late} late ${one.late.long} long ${one.late.lost} lost` : ''}, nods ${one.nods.toFixed(1)}${one.mode === 'on' ? `, longest from tap to tap ${one.pause} ticks, view turned ${one.turned.toFixed(1)}` : ''}${one.reasons ? `\n          it did not fit: ${Object.entries(one.reasons).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([why, n]) => `${why} (${n})`).join(', ')}` : ''}${one.there ? '' : ` DID NOT ARRIVE: ${one.answer}`}`);
     }
     mkdirSync(RESULTS, { recursive: true });
     writeFileSync(path.join(RESULTS, `${name}-${hands}-${Date.now()}.json`), JSON.stringify(runs));
@@ -72,6 +75,12 @@ async function race(app, name, repeat) {
     if (name === 'bends') check('bends: at least 15% sooner there', whole >= 0.15, `${(whole * 100).toFixed(0)}%`);
     else check(`${name}: at least 25% less time under the roof`, gain(run => run.roof) >= 0.25, `${(gain(run => run.roof) * 100).toFixed(0)}%, the whole way ${(whole * 100).toFixed(0)}%`);
     if (name === 'rises') check('rises: no tap after the roof rises', on.every(run => run.tapped_at.every(([, z]) => z < TUNNELS.rises.under[1] + 1)));
+    const pauses = on.map(run => run.pause);
+    if (name === 'bends') check('bends: soon taps again after a corner', median(pauses) <= 18, `ticks from tap to tap at most: ${pauses}`);
+    if (name === 'straight' || name === 'narrow') {
+        check(`${name}: no tap is missed after the first`, pauses.every(ticks => ticks <= 8), `ticks from tap to tap at most: ${pauses}`);
+        check(`${name}: the view turns by no more than 1 degree`, on.every(run => run.turned <= 1), on.map(run => run.turned.toFixed(1)).join(', '));
+    }
     const gaps = {};
     for (const { rows } of on) presses(rows).forEach((t, i, all) => { if (i && t - all[i - 1] < 12) gaps[t - all[i - 1]] = (gaps[t - all[i - 1]] ?? 0) + 1; });
     const most = Math.max(...on.flatMap(({ rows }) => presses(rows).map((t, _, all) => all.filter(other => other <= t && t - other < 20).length)));
