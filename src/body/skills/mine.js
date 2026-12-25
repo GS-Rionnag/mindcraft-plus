@@ -360,7 +360,12 @@ class Collecting {
         await this.lookUpTrunk();
         state = await ctx.nextState();
         if (this.best(state)) return this.best(state);
-        for (const name of memory.names.filter(this.wanted)) this.remember(memory.nearest(name, state, RANGE));
+        // the nearest may be one that was given up on. Another can be on the screen, which is no reason to look around
+        const usable = (at) => {
+            const gone = this.gone.get(key(at));
+            return !this.skipped.has(key(at)) && (gone === undefined || memory.get(...at).seen_at > gone + SETTLED_MS);
+        };
+        for (const name of memory.names.filter(this.wanted)) this.remember(memory.nearest(name, state, RANGE, usable));
         if (this.best(state)) return this.best(state);
         const noticed = (name, at) => {
             this.add(at, name);
@@ -376,7 +381,7 @@ class Collecting {
                 const block = this.best(now);
                 return block && { point: middleOf(block.at) };
             };
-            const [last] = memory.names.filter(this.wanted).map(name => memory.nearest(name, state)).filter(block => block && !this.skipped.has(key([block.x, block.y, block.z])));
+            const [last] = memory.names.filter(this.wanted).map(name => memory.nearest(name, state, Infinity, usable)).filter(block => block);
             await eyes.around({ height: HEIGHT, last, best });
             return this.best(await ctx.nextState());
         } finally {

@@ -7,6 +7,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -57,6 +58,7 @@ public final class MindcraftClient implements ClientModInitializer {
     private static final Motor motor = new Motor();
     private static final Screens screens = new Screens(MindcraftClient::reply);
     private static final Map<Integer, Sight.Sweep> sweeps = new LinkedHashMap<>();
+    private static final Set<Integer> botSweeps = new HashSet<>(); // those of them that nobody waits for once the bot has no control
     private static final Seen seen = new Seen();
     private static KeyMapping stopKey;
     private static boolean botHasControl;
@@ -132,6 +134,9 @@ public final class MindcraftClient implements ClientModInitializer {
         waitingFor = null;
         sendControl(reason);
         screens.forget("The owner has control.");
+        // or those of a search that was stopped would hold up the next one
+        for (int id : botSweeps) if (sweeps.remove(id) != null) reply(id, error("The owner has control."));
+        botSweeps.clear();
         return had_screen;
     }
 
@@ -241,6 +246,7 @@ public final class MindcraftClient implements ClientModInitializer {
         sweeps.entrySet().stream().findFirst().ifPresent(first -> {
             if (!first.getValue().tick()) return;
             sweeps.remove(first.getKey());
+            botSweeps.remove(first.getKey());
             reply(first.getKey(), first.getValue().result());
         });
         JsonObject news = seen.tick(minecraft, motor.looksRound());
@@ -325,6 +331,7 @@ public final class MindcraftClient implements ClientModInitializer {
             }
             case "view" -> {
                 sweeps.put(id, new Sight.Sweep(Math.clamp(request.get("range").getAsDouble(), 1, 128), seen));
+                if (botHasControl && request.has("while_bot")) botSweeps.add(id);
                 return null; // answered when the sweep is done
             }
             case "blocks" -> {

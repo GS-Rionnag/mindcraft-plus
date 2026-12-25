@@ -79,9 +79,10 @@ export class ClientBody extends EventEmitter {
     /**
      * Everything in view: {blocks: {type: {count, nearest: [[x, y, z], ...]}}, entities: [{id, type, player, x, y, z, height}]}.
      * Small and distant things can be missed, as a person would.
+     * @param {boolean} [while_bot] - nobody wants it any more when the bot loses control. It fails then.
      */
-    async view(range = 64) {
-        const { blocks, entities } = await this.link.ask('view', { range });
+    async view(range = 64, while_bot = false) {
+        const { blocks, entities } = await this.link.ask('view', while_bot ? { range, while_bot } : { range });
         return { blocks, entities: entities.map(named) };
     }
 
