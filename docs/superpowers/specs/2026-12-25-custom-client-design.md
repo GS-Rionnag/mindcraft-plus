@@ -2,6 +2,8 @@
 
 Date: 2026-12-25. Status: approved by the owner on 2026-12-25.
 Items marked **(my call)** were chosen by the bot, not the owner.
+Changed by the owner the same day: the bot takes control by itself when it acts, the in-game command is `/bot`, and
+outside agents get their own milestone.
 
 ## Intent
 
@@ -83,12 +85,16 @@ Mod in the owner's client (Java, Fabric)
 
 ### Control hand-over
 
-- A hotkey gives the bot control and takes it back. Any physical key press, click or mouse movement while the game
-  window is focused also takes it back at once, releases every key the bot held, and interrupts the current action.
-  The bot does not resume by itself; the hotkey restarts that action from where the world now stands.
-- Exceptions: the mod's own hotkeys and opening chat do not take control. While chat is open the bot releases its keys
-  and waits, then carries on when it closes. A `.bot` message asking for an action while the owner has control gives the
-  bot control **(my call)**.
+- The bot takes control by itself when it starts an action. No key is needed to give it control.
+- Any physical key press, click or mouse movement while the game window is focused takes control back at once, releases
+  every key the bot held, and interrupts the current action. The bot then stays stopped until a new request or
+  `/bot resume`, which restarts that action from where the world now stands, so it does not fight the owner for control.
+  An optional hotkey stops it too.
+- Exceptions, which leave the bot playing:
+  - Opening chat or the command line. While that screen is open the bot releases its keys and waits, then carries on when
+    it closes.
+  - Switching to another app and back: Alt, Tab after Alt, the Windows key, losing or regaining focus, and the events a
+    focus change itself causes. Any other input after coming back stops the bot as usual.
 - A small on-screen label shows whether the bot has control and which vision mode is on.
 - If the connection to Node drops, the mod releases all keys and returns control.
 - The bot keeps playing while the game window is unfocused, so the owner can use other apps **(my call; to be proven
@@ -97,7 +103,8 @@ Mod in the owner's client (Java, Fabric)
 
 ### Talking to it
 
-- Chat lines beginning with `.bot ` are caught by the mod and never sent to the server. The web page works too.
+- `/bot <message>` talks to the bot, `/bot stop` stops it and `/bot resume` lets it carry on. It is a client-side command
+  that never reaches the server. The web page works too.
 - Replies appear only on the owner's screen. The bot writes in public chat only when the owner asks it to
   **(my call, because it speaks as the owner)**. Other players' chat is information, never instructions.
 
@@ -129,6 +136,19 @@ The mod filters what leaves the reader, so nothing on the Node side can see past
 - Modes and reflexes (self-defence, lava, unstuck) are rebuilt with the skill group they belong to. `!newAction`
   (model-written code) stays off with `client` until the last milestone.
 
+### Drivers
+
+- Two ways to drive the same body, both kept: the built-in LLM agent, which answers `/bot` in the game, and any outside
+  agent, such as Claude, through a local MCP server.
+- The code that runs actions knows neither of them. It takes a task such as "walk to this", gets control, runs the skill,
+  and reports the result.
+- Outside agents get task-level tools built on the same skills (walk to, look at, later collect and craft), plus reading
+  the world, status, progress and stop. They do not get raw key or mouse tools.
+- The vision mode applies to them equally and is enforced before data reaches them. Only the owner can switch to
+  see-all; there is no tool for it.
+- One driver at a time. Physical input from the owner stops either one.
+- Agents on this PC only. Access from other devices is a later step that needs its own security design.
+
 ### Training loop
 
 - Reuse the course definitions, scoring, forks and reports in `tests/challenges`. Add a runner that drives a real
@@ -144,17 +164,19 @@ The mod filters what leaves the reader, so nothing on the Node side can see past
 Each is its own plan and pull request or small group of them, and is shown working in a real client.
 
 1. **Take over.** Mod loads, connects, hands control over and back, looks round smoothly, walks to a visible spot in
-   the open, answers `.bot` messages. Also proves input while unfocused and the input-only check.
-2. **Two views.** Sight, memory and see-all. Test: ore behind a wall is absent from everything sent in sight mode and
+   the open, answers `/bot` messages. Also proves input while unfocused and the input-only check.
+2. **Outside agents.** The local MCP server and its task-level tools, one driver at a time. Test: an outside agent looks
+   and walks through it, the owner's input stops it, and it is never given anything the vision mode hides.
+3. **Two views.** Sight, memory and see-all. Test: ore behind a wall is absent from everything sent in sight mode and
    present in see-all.
-3. **Movement and training.** Pathfinder over known world, jumping, swimming, doors. The runner works and the `parkour`
+4. **Movement and training.** Pathfinder over known world, jumping, swimming, doors. The runner works and the `parkour`
    course is completed in at least 8 of 10 runs, with a time limit suited to human-like turning **(my call)**; the
    loop then improves it.
-4. **Hands.** Mining, placing, inventory, crafting, smelting, containers, eating. Test: from nothing to a stone
+5. **Hands.** Mining, placing, inventory, crafting, smelting, containers, eating. Test: from nothing to a stone
    pickaxe in a new survival world, in sight mode, on peaceful: first by scripted commands, then with the LLM
    deciding **(my call)**.
-5. **Fighting and staying alive.** Combat, shield, bow, reflexes, sleeping.
-6. **Finish.** Remaining commands, then remove mineflayer from the agent once every command is rebuilt or the owner
+6. **Fighting and staying alive.** Combat, shield, bow, reflexes, sleeping.
+7. **Finish.** Remaining commands, then remove mineflayer from the agent once every command is rebuilt or the owner
    agrees to drop it.
 
 ## Constraints
