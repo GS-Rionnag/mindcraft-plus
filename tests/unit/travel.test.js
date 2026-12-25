@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { travel } from '../../src/body/skills/travel.js';
 import { Planning } from '../../src/body/path/plan.js';
 import { lineOver } from '../../src/body/skills/ground.js';
+import { TaskRunner } from '../../src/body/task_runner.js';
 import { nod } from '../client/lib/nod.js';
 import { SimBody, SimWorld } from './helpers/sim_body.js';
 
@@ -22,8 +23,8 @@ async function go(world, [x, y, z], { radius = 0.6, start, states = 1200, on_tic
         },
     };
     try {
-        const reason = await travel(ctx, () => ({ x: x + 0.5, y, z: z + 0.5, radius }));
-        return { reason, end: body.state, trace: body.trace, body };
+        const { reason, water } = await travel(ctx, () => ({ x: x + 0.5, y, z: z + 0.5, radius }));
+        return { reason, water, end: body.state, trace: body.trace, body };
     } finally {
         body.stop();
     }
@@ -161,7 +162,7 @@ test('the head does not go down and up again around a walk, whatever it looked a
         const ctx = { body, check() {}, nextState: () => body.nextState() };
         try {
             for (const [x, z] of [[8, 8], [8, 20], [-3, 12], [0, 0]]) {
-                assert.equal(await travel(ctx, () => ({ x: x + 0.5, y: 64, z: z + 0.5, radius: 0.6 })), null);
+                assert.equal((await travel(ctx, () => ({ x: x + 0.5, y: 64, z: z + 0.5, radius: 0.6 }))).reason, null);
                 for (let i = 0; i < 20; i++) await ctx.nextState();
             }
         } finally {
@@ -201,7 +202,7 @@ test('plans again when the goal moved while it found no way to where that was', 
     });
     const goal = () => !out ? { x: 0.5, y: 64, z: 6.5, radius: 0.6 } : { x: 6.5, y: 64, z: 2.5, radius: 0.6 };
     try {
-        assert.equal(await travel({ body, check() {}, nextState: () => body.nextState() }, goal), null);
+        assert.equal((await travel({ body, check() {}, nextState: () => body.nextState() }, goal)).reason, null);
     } finally {
         body.stop();
     }
@@ -317,4 +318,115 @@ test('gives up with a reason when the player hangs in the air, as in creative fl
     const { reason, trace } = await go(new SimWorld(), [10, 64, 0], { start: { y: 70 }, on_tick: hover, before: hover });
     assert.match(reason, /in the air/);
     assert.ok(trace.length < 100, `${trace.length} ticks`);
+});
+
+/** Lets it be for a while after the walk, as when nobody asks for anything more. */
+function wait(body, states) {
+    for (let i = 0; i < states; i++) body.tick();
+}
+const least = (trace) => Math.min(...trace.map(({ air }) => air));
+
+test('does not end under water in a deep pond, when it finds no way', async () => {
+    const world = new SimWorld();
+    world.fill(-5, 54, 4, 5, 63, 14, 'water');
+    // walled in, so that the last place left to look is down there
+    for (const [x1, z1, x2, z2] of [[-7, -3, 7, -3], [-7, 17, 7, 17], [-7, -3, -7, 17], [7, -3, 7, 17]]) world.fill(x1, 64, z1, x2, 67, z2, 'stone');
+    const { reason, end } = await go(world, [0, 76, 9], { radius: 1, states: 3000 });
+    assert.ok(reason);
+    assert.equal(end.health, 20);
+    assert.ok(!end.in_water && end.on_ground && end.y > 63.9, `ended at ${end.x} ${end.y} ${end.z}`);
+});
+
+test('from a place on the ground of a pond it comes up again, and out onto the land', async () => {
+    const world = new SimWorld();
+    world.fill(-5, 54, 4, 5, 63, 14, 'water');
+    const { reason, water, end } = await go(world, [0, 54, 7]);
+    assert.equal(reason, null);
+    assert.equal(water, 'land');
+    assert.ok(end.on_ground && end.y > 63.9 && end.health === 20);
+});
+
+test('far from land it stays afloat, and does not sink when the task is over', async () => {
+    const world = new SimWorld();
+    world.fill(-60, 40, -60, 60, 63, 60, 'water');
+    const { reason, water, body } = await go(world, [0, 63, 5], { radius: 1, start: { y: 63 } });
+    assert.equal(reason, null);
+    assert.equal(water, 'afloat');
+    wait(body, 600);
+    assert.ok(body.state.air > 250 && body.state.health === 20 && body.state.y > 62);
+});
+
+test('between tasks it swims on in deep water, and a stop lets go of every key', async () => {
+    const world = new SimWorld();
+    world.fill(-60, 40, -60, 60, 63, 60, 'water');
+    const body = new SimBody(world, { y: 62.5 });
+    const held = [];
+    const { hold } = body;
+    body.hold = (keys) => { held.push(keys.join()); return hold.call(body, keys); };
+    const runner = new TaskRunner(body, { nothing: { run: ctx => ctx.nextState() }, swim: { run: ctx => travel(ctx, () => ({ x: 40, y: 62, z: 0, radius: 1 })) } });
+    try {
+        for (let i = 0; i < 5; i++) await body.nextState();
+        await runner.run('nothing');
+        assert.equal(held.at(-1), 'jump');
+        const swim = runner.run('swim');
+        for (let i = 0; i < 60; i++) await body.nextState();
+        assert.ok(body.state.in_water && held.at(-1) !== '');
+        const count = held.length;
+        runner.stop('command');
+        assert.equal((await swim).status, 'interrupted');
+        assert.deepEqual(held.slice(count).filter(keys => keys), []);
+        assert.equal(body.has_control, false);
+    } finally {
+        body.stop();
+    }
+});
+
+test('goes back for air in time when something holds it up in a flooded tunnel', async () => {
+    const world = new SimWorld();
+    world.fill(-1, 58, 5, 1, 63, 7, 'water');
+    world.fill(0, 58, 8, 0, 59, 22, 'water');
+    // it has been there before
+    const before = (body) => {
+        const types = [], cells = [];
+        for (let x = -2; x <= 2; x++) for (let y = 57; y <= 66; y++) for (let z = 4; z <= 23; z++) cells.push(types.push(world.kind(x, y, z).seen) - 1, x, y, z);
+        body.memory.learn({ world: 'sim', dimension: 'overworld', types, cells });
+    };
+    let caught = false, free = false;
+    const on_tick = (body) => {
+        const { pos, vel } = body.player;
+        caught ||= pos.z > 13 && pos.y < 60;
+        free ||= body.air < 170;
+        if (!caught || free) return;
+        pos.z = 13;
+        vel.set(0, 0, 0);
+    };
+    const { trace, end } = await go(world, [0, 58, 22], { states: 3000, on_tick, before });
+    assert.ok(caught, 'it went into the tunnel');
+    assert.ok(least(trace) > 0 && end.health === 20, `air ${least(trace)}, health ${end.health}`);
+    assert.ok(end.on_ground && !end.in_water);
+});
+
+test('under water with no way up it says so at once, and goes on trying to rise', async () => {
+    const world = new SimWorld();
+    world.fill(-2, 50, -2, 2, 54, 2, 'water');
+    const { reason, water, end, body } = await go(world, [0, 64, 14], { start: { y: 50 } });
+    assert.match(reason, /under water and know no way up to air/);
+    assert.equal(water, 'no air');
+    assert.ok(end.air > 100, `${end.air}`); // while there is time to do something else
+    assert.deepEqual(body.keys, ['jump']);
+});
+
+test('up steps a block wide with nothing beside them, from any side', async () => {
+    const world = new SimWorld();
+    for (let i = 0; i < 6; i++) world.fill(0, 64, 4 + i, 0, 64 + i, 4 + i, 'stone');
+    world.fill(0, 64, 10, 0, 69, 14, 'stone');
+    for (const [x, z, yaw] of [[6.499, 0.585, 56.8], [-4.693, -2.505, 2.1], [-5.212, -1.337, -73.8], [4.12, 2.5, -110.5], [6.072, -1.726, -56.1], [6.5, 0.469, 97], [-3.98, -3.492, -108.2], [-5.5, 0.444, 20.7]]) {
+        const result = await go(world, [0, 70, 12], { start: { x, z, yaw } });
+        near(result, [0, 70, 12]);
+        let top = 0;
+        for (const { y, on_ground } of result.trace) {
+            assert.ok(y > top - 1.3, `fell from ${top} to ${y}, begun at ${x} ${z}`);
+            if (on_ground) top = Math.max(top, y);
+        }
+    }
 });

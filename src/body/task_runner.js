@@ -79,7 +79,10 @@ export class TaskRunner extends EventEmitter {
             if (!run.interrupted && !(error instanceof Interrupted)) console.error(`Task ${name} failed:`, error);
         }
         // the owner has the keys when the bot no longer has control, and the mod refuses this
-        if (this.body.has_control) await this.body.hold([]).catch(() => {});
+        // in deep water it goes on swimming until the next task, or it would sink and drown
+        const { in_water, on_ground, air } = this.body.state ?? {};
+        const afloat = in_water && (!on_ground || air < 300) && !stopped();
+        if (this.body.has_control) await this.body.hold(afloat ? ['jump'] : []).catch(() => {});
         // the mod lets go by itself when it is stopped in the game, but not when that is done elsewhere, such as on the web
         // page, or when it gave control only after the stop
         if (stopped()) await this._giveBack();

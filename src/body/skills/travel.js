@@ -1,6 +1,7 @@
 import { Planning } from '../path/plan.js';
 import { distance, flatDistance, yawTo } from './look.js';
 import { lineOver, swimOver } from './ground.js';
+import { SWIM_STATES, wayToAir, wayToLand, wayToUnseen } from './air.js';
 
 // Gets the body along a planned way. The planner gives moves from block to block. A person does not walk from middle to
 // middle: this heads for the furthest block of the way it can go to in a straight line, which rounds off the corners, and
@@ -21,7 +22,13 @@ const MAX_FEET_LOOKS = 5;
 const MAX_HOVER = 40; // states in the air at one height
 const MAX_FALL = 600; // states in the air at all, which slow falling can make long
 const MAX_SEARCH = 150; // blocks walked, on top of twice the way there, without getting nearer than before
+const JUMP_SLIDE = 6.5; // how much further a speed carries in a jump up a block than in one state
 const RISE_TICKS = 3.2; // a jump needs these to get a block up
+const FULL_AIR = 300; // states with the head under water
+const SPARE_AIR = 40; // states of air kept on top of what the way up takes
+const MAX_RESCUE = 900; // states of looking for air, which is longer than anyone lives without
+const MAX_RESCUES = 3; // before it gives up a way that runs out of air
+const NEAR_LAND = 32; // blocks it swims to land when it ends in deep water
 const ON_FOOT = new Set(['walk', 'step', 'drop']);
 
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
@@ -42,6 +49,9 @@ function keysTowards(state, { x, z }, least = 0.38) {
     return keys;
 }
 
+/** Thrown out of whatever it is doing under water when it has to go for air now. */
+class OutOfAir extends Error {}
+
 class Traveller {
     /** @param {function(): {x, y, z, radius}} goal - asked again and again, since what is walked to can move. */
     constructor(ctx, goal) {
@@ -60,6 +70,10 @@ class Traveller {
         this.sure = 0;
         this.phase = null; // how far a move that needs care has got
         this.replan = true;
+        this.been = new Map(); // water and air it was in itself, seen or not: the way back
+        this.felt = new Map(); // blocks that turned out not to be what it remembers, on the way to air
+        // for finding air. A way that failed on foot may still do
+        this.waters = { get: (x, y, z) => { const key = `${x},${y},${z}`; return this.felt.get(key) ?? this.memory.get(x, y, z) ?? this.been.get(key); } };
         this.own = new Map(); // what must be where the body is, seen or not. It counts more than an old look
         this.world = {
             get: (x, y, z) => {
@@ -118,7 +132,25 @@ class Traveller {
         // for longer than that, it is the memory that is wrong: a block was put there out of view
         this.standing = state.on_ground && (this.over_nothing === 0 || this.over_nothing > 2);
         this.airborne = !state.on_ground && !state.in_water && !state.climbing;
+        this._breathe(before);
+        if (this.short_of_air && !this.rescuing) throw new OutOfAir();
         return state;
+    }
+
+    /** Whether its head is under water, and if so, whether it has to go up now to get there with the air it has. */
+    _breathe(before) {
+        const { state } = this;
+        // at the end of it air begins again at 0, and costs health
+        this.under = state.in_water && state.air < FULL_AIR && (!before || state.air <= before.air || before.air < -10);
+        this.short_of_air = false;
+        if (!state.in_water) return;
+        const [x, y, z] = blockOf(state);
+        this.been.set(`${x},${y},${z}`, { name: 'water', liquid: true });
+        this.been.set(`${x},${Math.floor(state.eye)},${z}`, this.under ? { name: 'water', liquid: true } : { name: 'air' });
+        this.states_under = this.under ? (this.states_under ?? 0) + 1 : 0;
+        if (this.states_under % 5 !== 1 || this.rescuing || !before) return;
+        const most = Math.max(0, state.air - SPARE_AIR) / SWIM_STATES;
+        this.short_of_air = !wayToAir(this.waters, [x, y, z], most);
     }
 
     _overNothing() {
@@ -132,21 +164,43 @@ class Traveller {
 
     // ---- the whole journey ----
 
-    /** @returns {Promise<string | null>} why it did not get there, or null when it did. */
-    async run() {
+    /**
+     * @param {boolean} [stay] - whether it may stay in the water when it got there, for a caller that goes on from there.
+     * @returns {Promise<string | null>} why it did not get there, or null when it did. water is then 'land', 'afloat' or
+     *   'no air' when it ended in deep water and that is where this got it.
+     */
+    async run(stay = false) {
+        const reason = await this.go();
+        if (reason !== null || !stay) this.water = await this._leaveWater();
+        return reason;
+    }
+
+    async go() {
         const changed = (blocks) => this._changed(blocks);
         this.memory.on('changed', changed);
         try {
+            this.rescues = 0;
             await this.next();
             const { world, dimension } = this.state;
             this.learned = this.memory.learned;
             this.mark = { x: this.state.x, y: this.state.y, z: this.state.z, states: 0 };
-            await this._glanceAhead();
-            for (;;) {
+            for (let begun = false; ;) {
                 if (this.state.world !== world || this.state.dimension !== dimension) return 'you are in another world now';
-                const reason = await this._act();
-                if (reason !== undefined) return reason;
-                await this.next();
+                try {
+                    if (!begun) {
+                        begun = true;
+                        await this._glanceAhead();
+                    }
+                    const reason = await this._act();
+                    if (reason !== undefined) return reason;
+                    await this.next();
+                } catch (error) {
+                    if (!(error instanceof OutOfAir)) throw error;
+                    const { air } = this.state;
+                    if (!await this._toAir()) return `you are under water and know no way up to air. You had ${Math.max(0, Math.round(air / 20))} seconds of air left when you began to look for one`;
+                    if (++this.rescues > MAX_RESCUES) return 'the way leads under water for longer than you can hold your breath';
+                    this._forgetPlan();
+                }
             }
         } finally {
             this.memory.off('changed', changed);
@@ -275,7 +329,7 @@ class Traveller {
         const columns = [-0.3, 0.3].flatMap(dx => [-0.3, 0.3].map(dz => [Math.floor(state.x + dx), Math.floor(state.z + dz)]));
         for (const [x, z] of columns) {
             put(x, feet, z, state.in_water ? { name: 'water', liquid: true } : { name: 'air' });
-            put(x, feet + 1, z, { name: 'air' });
+            put(x, feet + 1, z, this.under ? { name: 'water', liquid: true } : { name: 'air' });
         }
         // something was there when it last looked, and the body is there now
         const [x, , z] = blockOf(state);
@@ -457,6 +511,129 @@ class Traveller {
         this.hold(['sneak']);
     }
 
+    // ---- in water ----
+
+    _forgetPlan() {
+        this.plan = null;
+        this.thinking = null;
+        this.moves = [];
+        this.index = 0;
+        this.sure = 0;
+        this.phase = null;
+        this.leg = null;
+        this.replan = true;
+        this.mark = { x: this.state.x, y: this.state.y, z: this.state.z, states: 0 };
+    }
+
+    /**
+     * Swims to the nearest air it knows and stays there until it has its breath back. Without any it goes where it has
+     * not seen, upwards first, for as long as it lives. @returns {Promise<boolean>} false when there is nowhere left to go.
+     */
+    async _toAir() {
+        this.rescuing = true;
+        try {
+            let cells = null, unseen = false, still = 0;
+            for (let i = 0, since = 0; i < MAX_RESCUE; i++, since++) {
+                const { state } = this;
+                if (!this.under) {
+                    if (state.air >= FULL_AIR) return true;
+                    cells = null;
+                    this.rest();
+                    await this.next();
+                    continue;
+                }
+                const from = blockOf(state);
+                while (cells?.length && flatDistance(middle(cells[0]), state) < 0.4 && Math.abs(state.y - cells[0][1] - 0.2) < 0.6) cells.shift();
+                const lost = cells?.length && distance(middle(cells[0]), state) > 2;
+                const shown = unseen && cells?.length && [0, 1].every(up => this.waters.get(cells.at(-1)[0], cells.at(-1)[1] + up, cells.at(-1)[2]));
+                if (still > 15) {
+                    // something is there that it does not know of, or there is no air where it remembers some
+                    const [x, y, z] = cells?.[0] ?? [from[0], from[1] + 1, from[2]];
+                    this.felt.set(`${x},${y},${z}`, cells?.length ? { name: 'barrier', bottom: 0, top: 1 } : { name: 'water', liquid: true });
+                    still = 0;
+                    cells = null;
+                }
+                if (!cells || lost || shown || since > 40 || unseen && !cells.length) {
+                    let way = wayToAir(this.waters, from);
+                    unseen = !way;
+                    way ??= wayToUnseen(this.waters, from);
+                    if (!way) return false;
+                    ({ cells } = way);
+                    since = 0;
+                }
+                this._swimTo(cells, unseen);
+                await this.next();
+                still = Math.hypot(this.velocity.x, this.velocity.y, this.velocity.z) < 0.02 ? still + 1 : 0;
+            }
+            return false;
+        } finally {
+            this.rescuing = false;
+        }
+    }
+
+    _swimTo(cells, unseen) {
+        const { state } = this;
+        const next = cells[0] ?? blockOf(state);
+        const to = middle(next);
+        const further = cells.find(cell => flatDistance(middle(cell), state) > 0.8);
+        const yaw = further ? yawTo(state, middle(further)) : this.aimed?.yaw ?? state.yaw;
+        const end = cells.at(-1);
+        // what is over it shows only with the head up
+        const pitch = unseen && end ? this.glimpse({ ...middle(end), y: end[1] + 1.5 }) : this.keep([-30, 30]);
+        this.aim(yaw, clamp(pitch, -80, 80), 8);
+        const keys = flatDistance(to, state) > 0.2 ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : [];
+        if (cells.length < 2 || state.y < next[1] + 0.3) keys.push('jump');
+        else if (state.y > next[1] + 0.7) keys.push('sneak');
+        this.hold(keys);
+    }
+
+    /** Whoever lets go of the keys in deep water sinks and drowns. So it ends on land, or at least with its head up. */
+    async _leaveWater() {
+        this.rescuing = true;
+        this.been.clear(); // it may be in another world now, and what it remembers of this one has the way too
+        const world = { get: (x, y, z) => this.felt.get(`${x},${y},${z}`) ?? this.memory.get(x, y, z) };
+        for (let i = 0, tries = 0, looked = false; i < 10 && tries < 3; i++) {
+            // bobbing up and down it leaves the water for a moment
+            for (let j = 0; j < 20 && this.airborne; j++) await this.next();
+            if (this.airborne) return undefined; // it flies
+            if (this.under && !await this._toAir()) return 'no air';
+            if (this.airborne) continue;
+            const { state } = this;
+            if (!state.in_water || state.on_ground) return tries ? 'land' : undefined;
+            const way = wayToLand(world, blockOf(state), NEAR_LAND);
+            if (!way && looked) break;
+            if (!way) {
+                looked = true;
+                await this._lookAround();
+                continue;
+            }
+            tries++;
+            const [x, y, z] = way.cells.at(-1) ?? blockOf(state);
+            const swimmer = new Traveller(this.ctx, () => ({ x: x + 0.5, y, z: z + 0.5, radius: 0.5 }));
+            swimmer.held = this.held;
+            swimmer.aimed = this.aimed;
+            const reason = await swimmer.go();
+            for (const key of ['state', 'held', 'aimed', 'under', 'airborne']) this[key] = swimmer[key];
+            if (reason === null) return 'land';
+            this.felt.set(`${x},${y},${z}`, { name: 'barrier', bottom: 0, top: 1 });
+        }
+        if (this.under && !await this._toAir()) return 'no air';
+        this.rest();
+        return 'afloat';
+    }
+
+    /** All the way round, afloat. */
+    async _lookAround() {
+        const { yaw } = this.state;
+        for (const turn of [90, 180, 270]) {
+            this.aim(wrap(yaw + turn), 10);
+            for (let i = 0, after = 0; i < 30 && after < 2; i++) {
+                this.rest();
+                if ((await this.next()).aimed) after++;
+            }
+        }
+    }
+
     // ---- when it does not go as planned ----
 
     /** Something on the way is not what it was when this was planned. */
@@ -570,6 +747,8 @@ class Traveller {
 
         if (!state.on_ground && !state.in_water) {
             if (falling || this.airborne_to) return this._steerInAir(this.airborne_to ?? to);
+            const beside = this._missing();
+            if (beside) return this._steerInAir(beside);
             return this.hold(off < 90 ? this.held_running ?? ['forward'] : []);
         }
         this.airborne_to = null;
@@ -579,6 +758,8 @@ class Traveller {
         // a jump of its own is only in the moves when there is no straight line
         const rise = line ? line.rises[0] : move.type === 'step' ? Math.max(0, this._toFace(move.to) - 0.3) : undefined;
         const jump = rise !== undefined && off < 30 && rise <= RISE_TICKS * (sprint ? 0.34 : Math.max(0.17, Math.min(this.speed, 0.22)));
+        // still sliding to the side from a turn, it would come down beside a narrow step
+        if (jump && !state.in_water && this._slidesOff(to, rise)) return this.hold([]);
         const slow = falling && left < 1.3 || care && left < (following.type === 'jump' ? 0.5 : 0.8);
         if (slow && this.speed > 0.13) return this.hold([]);
         const keys = off > 45 ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : ['forward'];
@@ -614,6 +795,47 @@ class Traveller {
         const on = (d) => ({ x: state.x + (to.x - state.x) / line.length * d, z: state.z + (to.z - state.z) / line.length * d });
         const further = lineOver(this.world, { ...on(line.length), y: line.floor }, on(first + 4));
         return !!further.problem;
+    }
+
+    /** Whether a jump now would carry it off to the side of what is there to land on. */
+    _slidesOff(to, rise) {
+        const { state, velocity } = this;
+        const left = flatDistance(to, state);
+        if (left < 0.1) return false;
+        const along = { x: (to.x - state.x) / left, z: (to.z - state.z) / left };
+        const slide = velocity.x * along.z - velocity.z * along.x;
+        if (Math.abs(slide) < 0.03) return false;
+        const on = Math.min(rise + 0.4, left), aside = slide * JUMP_SLIDE;
+        return !this._holdsUp({ x: state.x + along.x * on + along.z * aside, y: state.y + 1, z: state.z + along.z * on - along.x * aside }, 2.1);
+    }
+
+    /** Whether what it knows of can hold it up at a point, or up to so much below that. */
+    _holdsUp({ x, y, z }, below) {
+        return [-0.2, 0.2].some(dx => [-0.2, 0.2].some(dz => {
+            for (let at = Math.floor(y + 0.01); at >= y - below - 1; at--) {
+                const top = this.world.get(Math.floor(x + dx), at, Math.floor(z + dz))?.top;
+                if (top !== undefined && at + top <= y + 0.1 && at + top >= y - below) return true;
+            }
+            return false;
+        }));
+    }
+
+    /** In a jump on the way that comes down beside everything: the middle of the block of the way to steer for. */
+    _missing() {
+        const { state, velocity, moves } = this;
+        if (velocity.y > 0.2) return null; // it can still be stopped by the step
+        let { x, y, z } = state, vy = velocity.y, push = 1;
+        const lowest = (this.leg?.y ?? y) - 1.1;
+        for (let i = 0; i < 30 && y > lowest; i++) {
+            vy = (vy - 0.08) * 0.98;
+            push *= 0.91;
+            y += vy;
+            x += velocity.x * push;
+            z += velocity.z * push;
+            if (vy < 0 && this._holdsUp({ x, y: y - vy, z }, -vy)) return null;
+        }
+        const near = moves.slice(this.sure, this.index + 1).map(({ to }) => middle(to)).filter(to => to.y <= state.y + 0.3);
+        return near.sort((a, b) => flatDistance(a, { x, z }) - flatDistance(b, { x, z }))[0] ?? null;
     }
 
     /** How far the middle of the body is from the near side of a block. */
@@ -857,13 +1079,17 @@ class Traveller {
 }
 
 /**
- * Goes to a point by what was seen on the way, looking further where that is needed.
+ * Goes to a point by what was seen on the way, looking further where that is needed. It does not stay in deep water, where
+ * it would sink: it ends on land, or afloat, with jump held, when no land is near.
  * @param {function(): {x, y, z, radius}} goal
- * @returns {Promise<string | null>} why it did not get there, in words, or null when it did.
+ * @param {{stay?: boolean}} [options] - stay: when it got there it may end in water, since the caller goes on from there.
+ * @returns {Promise<{reason: string | null, water?: 'land' | 'afloat' | 'no air'}>} reason: why it did not get there, in
+ *   words, or null when it did. water: where it ended when that was in deep water at first.
  */
-export async function travel(ctx, goal) {
+export async function travel(ctx, goal, { stay = false } = {}) {
     const traveller = new Traveller(ctx, goal);
-    const reason = await traveller.run();
-    await ctx.body.hold([]);
-    return reason;
+    const reason = await traveller.run(stay);
+    const { water } = traveller;
+    await ctx.body.hold(water === 'afloat' || water === 'no air' ? ['jump'] : []);
+    return { reason, water };
 }

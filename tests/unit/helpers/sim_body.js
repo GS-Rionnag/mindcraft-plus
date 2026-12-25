@@ -109,6 +109,8 @@ export class SimBody extends EventEmitter {
         this.trace = [];
         this.running = true;
         this.sprinting = false;
+        this.air = 300;
+        this.health = 20;
         this.on_tick = null; // called with this every tick
         this._run().catch(error => { this.failed = error; });
     }
@@ -135,9 +137,11 @@ export class SimBody extends EventEmitter {
         player.control.sprint = this.sprinting;
         player.yaw = Math.PI - this.yaw * Math.PI / 180;
         const before = player.pos.clone();
+        if (player.isInWater && holds('sneak')) player.vel.y -= 0.04; // swims down, which the simulation leaves out
         this.physics.simulatePlayer(player, this.world);
         if (holds('use')) this._use();
         else this.used = false;
+        this._breathe();
         this._look();
         this.state = this._state();
         this.trace.push({ ...this.state, keys: this.keys.join(), moved: Math.hypot(player.pos.x - before.x, player.pos.y - before.y, player.pos.z - before.z) });
@@ -150,9 +154,23 @@ export class SimBody extends EventEmitter {
         const target = this._aimedBlock();
         return {
             x, y, z, eye: y + 1.62, yaw: this.yaw, pitch: this.pitch, on_ground: this.player.onGround, in_water: this.player.isInWater,
-            climbing: /ladder|vine/.test(this.world.kind(...[x, y, z].map(Math.floor)).seen.name), air: 300, health: 20, food: 20,
+            climbing: /ladder|vine/.test(this.world.kind(...[x, y, z].map(Math.floor)).seen.name), air: this.air, health: this.health, food: 20,
             world: 'sim', dimension: 'overworld', aimed: this.aimed, target,
         };
+    }
+
+    /** 15 seconds of air with the eyes under water, then a heart each second. It comes back four times as fast. */
+    _breathe() {
+        const { x, y, z } = this.player.pos;
+        const eye = y + 1.62;
+        const wet = (at) => this.world.kind(Math.floor(x), at, Math.floor(z)).seen.liquid;
+        const cell = Math.floor(eye);
+        if (!wet(cell) || !wet(cell + 1) && eye - cell > 8 / 9) {
+            this.air = Math.min(300, this.air + 4);
+        } else if (--this.air <= -20) {
+            this.air = 0;
+            this.health -= 2;
+        }
     }
 
     /** As AimCurve.java. */

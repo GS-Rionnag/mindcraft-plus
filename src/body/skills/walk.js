@@ -3,13 +3,18 @@ import { travel } from './travel.js';
 
 const REACH_BLOCK = 1.5; // from the middle of a solid block to that of any beside it
 const MEMORY_MS = 3000; // seen longer ago than this it may well have moved
+const IN_WATER = {
+    land: ' You were in deep water and swam to land.',
+    afloat: ' You are afloat in deep water and see no land near. You sink when the controls are given back, so go to land first.',
+    'no air': ' You are UNDER WATER WITHOUT AIR and will drown: dig a way up, or ask for help at once.',
+};
 
 /** Task: go to something in sight, or seen before. Params: target, closeness, range. */
 export async function goTo(ctx, { target, closeness = 3, range = 64 }) {
     const found = await find(ctx, target, range, true);
     if (!found) return;
     const before = await ctx.nextState();
-    const reason = await travelTo(ctx, found, closeness);
+    const { reason, water } = await travel(ctx, goalAt(ctx, found, closeness));
     let state = await ctx.nextState();
     for (let i = 0; i < 10; i++) { // comes to a stand
         const next = await ctx.nextState();
@@ -22,10 +27,11 @@ export async function goTo(ctx, { target, closeness = 3, range = 64 }) {
     const name = found.known && found.name !== 'air' ? found.name : `(${found.block.join(', ')})`;
     if (reason) {
         const stayed = distance(before, state) < 1;
-        ctx.fail(`You could not get to ${name}: ${reason}. You are ${stayed ? 'still' : 'now'} at ${here}, ${left} blocks from it.`);
+        ctx.fail(`You could not get to ${name}: ${reason}. You are ${stayed ? 'still' : 'now'} at ${here}, ${left} blocks from it.${IN_WATER[water] ?? ''}`);
         return;
     }
-    ctx.log(`You walked to ${name} and are at ${here}, ${left} blocks from it.`);
+    if (water === 'land') ctx.log(`You got to ${name}, and since you cannot stay in deep water you swam on to land. You are at ${here}, ${left} blocks from it.`);
+    else ctx.log(`You walked to ${name} and are at ${here}, ${left} blocks from it.${IN_WATER[water] ?? ''}`);
     // what one remembers can be gone
     const { memory } = ctx.body;
     if (found.entity && Date.now() - (memory.entity(found.entity.id)?.seen_at ?? 0) > MEMORY_MS)
@@ -46,14 +52,18 @@ function groundOf({ body }, { block, entity, point }) {
 }
 
 /**
- * Goes to a target by what was seen on the way.
+ * Goes to a target by what was seen on the way, for a skill that goes on there. It may end in water then.
  * @param {{name, point, block, entity}} target - as find in look.js gives it. An entity is followed when it moves.
  * @param {number} near - how close to get, in blocks. As close as one can stand when that is less.
  * @returns {Promise<string | null>} why it did not get there, in words, or null when it did.
  */
-export function travelTo(ctx, target, near) {
-    return travel(ctx, () => {
+export async function travelTo(ctx, target, near) {
+    return (await travel(ctx, goalAt(ctx, target, near), { stay: true })).reason;
+}
+
+function goalAt(ctx, target, near) {
+    return () => {
         const solid = target.block && ctx.body.memory.get(...target.block)?.top !== undefined;
         return { ...groundOf(ctx, target), radius: Math.max(near, solid ? REACH_BLOCK : 0.5) };
-    });
+    };
 }
