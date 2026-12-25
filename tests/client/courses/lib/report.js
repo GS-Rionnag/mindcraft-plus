@@ -89,10 +89,10 @@ export function summarize(run, compared = compareAll(run)) {
     })), '');
 
     if (valid.some(row => row.turns !== undefined)) text.push('## How steadily it holds the view', '',
-        'On the way, in the runs that got there. People turn the view in about 47 of 100 parts of their walking time, most of them in 37 to 55. A candidate that does worse in one of these than the first is not better, however fast it is.', '',
-        table(['candidate', 'turns taken back within a second, for 100 blocks', 'of them under 15°', 'turns for 100 blocks', 'part of the time the view moves', 'longest still view while moving, s'], names.map(name => {
+        'On the way, in the runs that got there. People turn the view in about 47 of 100 parts of their walking time, most of them in 37 to 55, and look at where they are going, some 0 to 10° below the horizon. A candidate that does worse in one of these than the first is not better, however fast it is.', '',
+        table(['candidate', 'turns taken back within a second, for 100 blocks', 'of them under 15°', 'turns for 100 blocks', 'part of the time the view moves', 'longest still view while moving, s', '° below the horizon, middle value', 'part of the time below 20°'], names.map(name => {
             const mine = of(name).filter(row => row.success && row.turns !== undefined);
-            return [name, average(mine, 'taken_back'), average(mine, 'taken_back_small'), average(mine, 'turns'), average(mine, 'view_moves', 2), average(mine, 'view_still')];
+            return [name, average(mine, 'taken_back'), average(mine, 'taken_back_small'), average(mine, 'turns'), average(mine, 'view_moves', 2), average(mine, 'view_still'), average(mine, 'looks_down'), average(mine, 'looks_low', 2)];
         })), '');
 
     if (names.length > 1 && !compared) text.push('It still goes on. The comparison comes when all runs are played.', '');

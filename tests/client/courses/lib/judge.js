@@ -19,6 +19,8 @@ const VIEW = {
     turns: { by: 2, worse: 1, says: difference => `it turns more often, ${signed(difference)} for 100 blocks` },
     view_moves: { by: 0.05, worse: 1, says: difference => `its view moves more of the time, ${signed(100 * difference, 0)} of 100` },
     still_share: { by: 0.05, worse: -1, says: difference => `it holds its view still for less of the way at a time, ${signed(100 * difference, 0)} of 100` },
+    looks_down: { by: 3, worse: 1, says: difference => `it looks further down while walking, ${signed(difference)}°` },
+    looks_low: { by: 0.05, worse: 1, says: difference => `it looks more than 20° down for more of the way, ${signed(100 * difference, 0)} of 100` },
 };
 
 export const signed = (value, digits = 1) => (value > 0 ? '+' : '') + Number(value).toFixed(digits);

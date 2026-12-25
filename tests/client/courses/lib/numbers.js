@@ -366,6 +366,7 @@ export function tableOf(all) {
         add('view', 'turns for 100 blocks', view('turns'));
         add('view', 'part of the walking time in which it moves', `${view('view_moves', '', 2)}, people 0.47`);
         add('view', 'longest time held still while walking', view('view_still', ' s'));
+        add('view', 'below the horizon while walking', `${view('looks_down', '°')} in the middle, more than 20° for ${view('looks_low', '', 2)} of the time`);
     }
     const fights = runs.map(({ fighting }) => fighting).filter(fight => fight);
     if (fights.length) {
@@ -424,7 +425,8 @@ export function say(all) {
     const views = runs.map(({ view }) => view).filter(view => view);
     const viewed = (key) => average(views, view => view[key]);
     if (views.length) text.push(`For 100 blocks it turned its view ${fmt(viewed('turns'))} times, and took ${fmt(viewed('taken_back'))} of these turns back within a second, ${fmt(viewed('taken_back_small'))} of them under 15 degrees. ` +
-        `Its view moved in ${fmt(100 * viewed('view_moves'), 0)} of 100 parts of the walking time, and people's does in about 47. The longest it was held still while walking was ${fmt(viewed('view_still'))} s. A version that is worse in these does not win, however fast it is.`);
+        `Its view moved in ${fmt(100 * viewed('view_moves'), 0)} of 100 parts of the walking time, and people's does in about 47. The longest it was held still while walking was ${fmt(viewed('view_still'))} s. ` +
+        `${viewed('looks_down') === null ? '' : `While walking it looked ${fmt(viewed('looks_down'), 0)} degrees below the horizon as a middle value, and more than 20 for ${fmt(100 * viewed('looks_low'), 0)} of 100 parts of the time. People look at where they are going, 0 to 10 degrees below it. `}A version that is worse in these does not win, however fast it is.`);
     const fights = runs.map(({ fighting }) => fighting).filter(fight => fight);
     const harm = new Map();
     for (const one of fights.flatMap(fight => fight.harm)) harm.set(one.by ?? one.cause, (harm.get(one.by ?? one.cause) ?? 0) + one.damage);

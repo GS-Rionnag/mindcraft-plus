@@ -135,6 +135,7 @@ than the first is not better, however fast it is**:
 | `turns` | Separate turns for 100 blocks |
 | `view_moves` | The part of the walking time in which the view turns at 10° a second or more. People: 0.47, most of them 0.37 to 0.55 |
 | `view_still`, `still_share` | The longest time in seconds that the view was held while walking, and as a part of the walking time |
+| `looks_down`, `looks_low` | How many degrees below the horizon the view is while walking with nothing done (middle value), and the part of that time in which it is more than 20. People look some 0 to 10 below it |
 
 ## The numbers behind a run
 

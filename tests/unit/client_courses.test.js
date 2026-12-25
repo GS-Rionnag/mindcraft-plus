@@ -458,15 +458,19 @@ test('a view that goes left and right again is counted, and one turn round a cor
     const wavers = view(i => { const at = i % 40; return at < 5 ? 2 * at : at < 20 ? 10 : at < 25 ? 10 - 2 * (at - 20) : 0; });
     assert.ok(wavers.taken_back >= 16 && wavers.taken_back === wavers.taken_back_small, JSON.stringify(wavers));
     assert.equal(steadiness(walked([KEY.W, 0.2, 5])), null);
+    // looking down is no fault where something is dug
+    const low = steadiness(walked([KEY.W, 0.25, 100]).map((tick, i) => ({ ...tick, yaw: 0, pitch: i <= 30 ? 60 : i <= 60 ? 28 : 8, flags: i <= 30 ? ACTING : 0 })));
+    assert.deepEqual([low.looks_down, low.looks_low], [8, 0.43]);
 });
 
 test('who takes more turns back does not win, however fast', () => {
-    const held = { taken_back: 4, taken_back_small: 2, turns: 10, view_moves: 0.4, view_still: 2, still_share: 0.4 };
+    const held = { taken_back: 4, taken_back_small: 2, turns: 10, view_moves: 0.4, view_still: 2, still_share: 0.4, looks_down: 8, looks_low: 0 };
     const rows = (change) => Array.from({ length: 8 }, (_, i) => [result('a', i, held), result('b', i, { ...held, time: 3, ...change })]).flat();
     assert.equal(compareAll(run_of(rows({})))[0].kind, 'better');
     assert.match(compareAll(run_of(rows({ taken_back: 9 })))[0].verdict, /not better: it takes more turns back, \+5\.0 for 100/);
     assert.match(compareAll(run_of(rows({ view_moves: 0.6 })))[0].verdict, /not better: its view moves more of the time, \+20 of 100/);
     assert.match(compareAll(run_of(rows({ still_share: 0.2 })))[0].verdict, /not better: it holds its view still for less/);
+    assert.match(compareAll(run_of(rows({ looks_down: 28 })))[0].verdict, /not better: it looks further down/);
 });
 
 // ---- the courses of rounds ----
