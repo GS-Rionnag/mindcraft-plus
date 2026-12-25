@@ -24,12 +24,19 @@ const angle = (x, z) => Math.atan2(-x, z) * 180 / Math.PI;
 const empty = (block) => block && block.top === undefined && !block.liquid && !block.climbable && !HURTS.has(block.name);
 const full = (block) => block?.bottom === 0 && block.top === 1 && block.open === undefined && !HURTS.has(block.name) && !NOT_FLAT.test(block.name);
 
-/** Whether for some blocks along a direction the floor is level, nothing is in the way and the roof is as high as a card says. */
-export function fits(card, memory, { x, y, z }, way, now = Date.now()) {
+/**
+ * Whether for some blocks along a direction the floor is level, nothing is in the way and the roof is as high as a card says.
+ * @returns {string | null} what is not so, or null when it fits
+ */
+export function misfit(card, memory, { x, y, z }, way, now = Date.now()) {
     const feet = Math.floor(y + 0.01);
     const seen = (cx, cy, cz) => {
         const block = memory.get(cx, cy, cz);
         return block && now - block.seen_at < FRESH_MS ? block : undefined;
+    };
+    const wrong = (what, cx, cy, cz, d) => {
+        const block = memory.get(cx, cy, cz);
+        return `${what} ${block ? now - block.seen_at < FRESH_MS ? block.name : 'seen long ago' : 'not seen'} at ${d}`;
     };
     for (let d = 0; d <= card.ahead; d += 0.5) {
         const at = [x + way.x * d, z + way.z * d];
@@ -42,11 +49,14 @@ export function fits(card, memory, { x, y, z }, way, now = Date.now()) {
             first = false;
             // a wall beside the way is the walker's business. It cannot be under a body that is there
             if (!middle && full(memory.get(cx, feet, cz))) continue;
-            if (!full(seen(cx, feet - 1, cz)) || !full(seen(cx, feet + card.roof, cz))) return false;
-            for (let up = 0; up < card.roof; up++) if (!empty(seen(cx, feet + up, cz))) return false;
+            const where = middle ? '' : 'side ';
+            if (!full(seen(cx, feet - 1, cz))) return wrong(`${where}floor`, cx, feet - 1, cz, d);
+            // the block over its middle stops a jump, whatever is beside it
+            if (middle && !full(seen(cx, feet + card.roof, cz))) return wrong(`${where}roof`, cx, feet + card.roof, cz, d);
+            for (let up = 0; up < (middle ? card.roof : 2); up++) if (!empty(seen(cx, feet + up, cz))) return wrong(`${where}space ${up}`, cx, feet + up, cz, d);
         }
     }
-    return true;
+    return null;
 }
 
 export class Book {
@@ -102,6 +112,7 @@ class Trick {
         this.since = 99; // states since it went down
         this.gap = 0;
         this.waited = ctx.waited;
+        this.reasons = {}; // why no card fitted, and in how many states
     }
 
     draw(list) {
@@ -120,11 +131,18 @@ class Trick {
         this.health = state.health;
         this.on_ground = state.on_ground;
         const way = speed > RUNNING ? { x: velocity.x / speed, z: velocity.z / speed } : null;
-        const fitting = way && !state.in_water && !this._turning(walker, way)
-            ? this.book.cards.filter(card => state.food > card.food && !card['not in'].includes(state.gamemode) && fits(card, walker.memory, state, way)) : [];
+        const turning = way && this._turning(walker, way);
+        const fitting = way && !state.in_water && !turning
+            ? this.book.cards.filter(card => state.food > card.food && !card['not in'].includes(state.gamemode) && !this._note(misfit(card, walker.memory, state, way))) : [];
+        if (turning) this._note('turning');
         this._follow(walker, fitting, way);
         const chosen = this.run && this.run.way !== PLAIN ? this.run.way : null;
         this.card = fitting.find(card => card.name === chosen) ?? null;
+    }
+
+    _note(reason) {
+        if (reason) this.reasons[reason] = (this.reasons[reason] ?? 0) + 1;
+        return reason;
     }
 
     /** Whether it is on its way round a corner: where it moves is then not where it is going. */
@@ -205,7 +223,7 @@ class Trick {
                 console.error('Could not keep the notes:', error.message);
             }
         }
-        this.book._keep({ at: Date.now(), mode: this.book.mode, finished, taps: this.taps, runs: runs.filter(run => run), states: this.path.length });
+        this.book._keep({ at: Date.now(), mode: this.book.mode, finished, taps: this.taps, runs: runs.filter(run => run), states: this.path.length, reasons: this.reasons });
     }
 
     /** Times a run over exactly the blocks of its stretch, so that all runs of it can be compared. */

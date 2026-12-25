@@ -15,6 +15,7 @@ const APART = 48; // blocks from one place to the next
 const KEYS = ['forward', 'back', 'left', 'right', 'jump', 'sprint', 'sneak'];
 
 let places = 0;
+let came = 0; // how much the mod had sent when the player came to the place
 
 /** Digs a tunnel where nobody has been. @returns [x, z] of its beginning */
 export async function dig(name) {
@@ -37,6 +38,7 @@ export async function dig(name) {
 
 /** Puts the player on a spot of a place, standing still. */
 export async function putAt([ox, oz], x, z, yaw = 0) {
+    came = relay.from_mod.length;
     await until('the player to stand there', async () => {
         await server(`tp @a ${(ox + x).toFixed(3)} ${G} ${(oz + z).toFixed(3)} ${yaw} 12`);
         await sleep(350);
@@ -54,7 +56,7 @@ export async function tricks(mode) {
 /** What happens in the game while something is done, a row for each tick. */
 export async function record(during) {
     await driver('record', { on: true });
-    const from = relay.from_mod.length, asked_from = relay.asked.length;
+    const from = came, asked_from = relay.asked.length;
     let result;
     try {
         result = await during();

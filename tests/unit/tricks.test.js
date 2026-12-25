@@ -58,6 +58,13 @@ test('it taps only under a low roof it has seen, and is there clearly sooner', a
     assert.ok(nod(on.trace.map(({ pitch }) => pitch)) <= nod(off.trace.map(({ pitch }) => pitch)) + 1);
 });
 
+test('on a busy computer, where it sees less in each tick, it still taps', async () => {
+    const slow = { before: body => { body.looks = 100; } };
+    const [off, on] = [await go('straight', { book: book('off'), ...slow }), await go('straight', { book: book('on'), ...slow })];
+    assert.equal(on.reason, null);
+    assert.ok(on.trace.length < off.trace.length * 0.85, `${on.trace.length} ticks instead of ${off.trace.length}`);
+});
+
 test('round two corners it stops tapping before each, and gets there sooner', async () => {
     const [off, on] = [await go('bends', { book: book('off') }), await go('bends', { book: book('on') })];
     assert.equal(on.reason, null);

@@ -102,6 +102,7 @@ export class SimBody extends EventEmitter {
         this.pitch = pitch;
         this.speed = [0, 0];
         this.next_far = NEAR;
+        this.looks = Infinity; // blocks looked at in a tick. The mod has a set time for it, and gets less far on a busy computer
         this.trace = [];
         this.running = true;
         this.sprinting = false;
@@ -263,8 +264,8 @@ export class SimBody extends EventEmitter {
                 return;
             }
         };
-        for (let i = 0; i < NEAR; i++) visit(OFFSETS[i]);
-        for (let i = 0; i < 1500; i++) {
+        for (let i = 0; i < Math.min(NEAR, this.looks); i++) visit(OFFSETS[this.next_near = ((this.next_near ?? -1) + 1) % NEAR]);
+        for (let i = 0; i < Math.min(1500, this.looks); i++) {
             visit(OFFSETS[this.next_far]);
             this.next_far = this.next_far + 1 >= OFFSETS.length ? NEAR : this.next_far + 1;
         }

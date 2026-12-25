@@ -36,7 +36,9 @@ export async function runThrough(app, name, mode, place) {
         there: answer.text.includes('DONE') && Math.hypot(now.x - place[0] - x - 0.5, now.z - place[1] - z - 0.5) < 1.5, answer: answer.text.slice(0, 300),
         hurt: Math.max(...rows.map(row => row.health)) - Math.min(...rows.map(row => row.health)),
         taps: taps.length, tapped_at: taps.map(t => [rows[t].x - place[0], rows[t].z - place[1]]), nods: nod(rows.map(row => row.pitch)),
-        unseen: unseenTaps(seen), late: walk && late(walk, rows), rows,
+        unseen: unseenTaps(seen), late: walk && late(walk, rows), rows, reasons: walk?.reasons,
+        // to go over its decisions again without the game
+        messages: process.env.TUNNEL_KEEP && mode !== 'off' ? seen.messages.map(({ message }) => message).filter(({ event }) => event) : undefined,
     };
 }
 
@@ -46,7 +48,7 @@ async function race(app, name, repeat) {
     for (let i = 0; i < repeat * 2; i++) {
         const one = await runThrough(app, name, i % 2 ? 'on' : 'off', await dig(name));
         runs.push(one);
-        console.log(`      ${one.mode.padEnd(3)} ${one.whole.toFixed(2)} s${one.roof === null ? '' : `, ${one.roof.toFixed(2)} under the roof`}, ${one.taps} taps${one.late ? `, ${one.late.late} late ${one.late.long} long ${one.late.lost} lost` : ''}, nods ${one.nods.toFixed(1)}${one.there ? '' : ` DID NOT ARRIVE: ${one.answer}`}`);
+        console.log(`      ${one.mode.padEnd(3)} ${one.whole.toFixed(2)} s${one.roof === null ? '' : `, ${one.roof.toFixed(2)} under the roof`}, ${one.taps} taps${one.late ? `, ${one.late.late} late ${one.late.long} long ${one.late.lost} lost` : ''}, nods ${one.nods.toFixed(1)}${one.reasons ? `\n          it did not fit: ${Object.entries(one.reasons).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([why, n]) => `${why} (${n})`).join(', ')}` : ''}${one.there ? '' : ` DID NOT ARRIVE: ${one.answer}`}`);
     }
     mkdirSync(RESULTS, { recursive: true });
     writeFileSync(path.join(RESULTS, `${name}-${Date.now()}.json`), JSON.stringify(runs));
