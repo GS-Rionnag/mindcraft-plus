@@ -1,4 +1,4 @@
-import { lookFor } from './look_around.js';
+import { Lookout } from './look_around.js';
 
 const HEIGHT = [-10, 25]; // the head stays as high as it is when it looks around, unless that is at the sky or its feet
 const EYE = 1.62;
@@ -37,16 +37,7 @@ function matches(entity, target) {
 const foundBlock = (name, at) => ({ name, block: at, point: middle(at) });
 const foundEntity = (entity) => ({ name: entity.player ?? `${entity.type} (entity ${entity.id})`, entity, point: { x: entity.x, y: entity.y + entity.height * 0.8, z: entity.z } });
 
-function pick(view, target, state) {
-    if (target.block_type) {
-        const found = view.blocks[target.block_type];
-        return found ? foundBlock(target.block_type, nearestOf(found.nearest, middle, state)) : null;
-    }
-    const entity = nearestOf(view.entities.filter(e => matches(e, target)), e => e, state);
-    return entity ? foundEntity(entity) : null;
-}
-
-/** The same, out of what was seen before. */
+/** The nearest there is of a target in what was seen before. */
 function recall(memory, target, state, range) {
     if (target.block_type) {
         const block = memory.nearest(target.block_type, state, range);
@@ -84,37 +75,35 @@ export async function find(ctx, target, range = 64, to_go = false) {
         return { name: block?.name ?? 'something you cannot see', point, block: target.block_loc, seen: seen.length > 0, known: !!block, remembered: !seen.length && !!block };
     }
     const missed = new Set(); // what was not where it was remembered
-    for (;;) {
-        const view = await body.view(range);
-        ctx.check();
-        const state = await ctx.nextState();
-        const found = pick(view, target, state);
-        if (found && distance(found.point, state) <= range) {
-            if (!to_go) {
-                await body.aimAt(found.point);
-                await settle(ctx);
+    const eyes = new Lookout(ctx, target.block_type
+        ? { block: (name, at) => name === target.block_type ? foundBlock(name, at) : null }
+        : { entity: entity => matches(entity, target) ? foundEntity(entity) : null }, range);
+    try {
+        for (;;) {
+            let [found] = await eyes.glance();
+            if (found && !to_go) await body.aimAt(found.point);
+            if (!found) {
+                const state = await ctx.nextState();
+                const known = recall(memory, target, state, range);
+                const key = known && String(known.block ?? known.entity.id);
+                if (known && !missed.has(key)) {
+                    if (to_go) return { ...known, seen: false, known: true, remembered: true };
+                    missed.add(key);
+                    await body.aimAt(known.point);
+                    await settle(ctx);
+                    // it can still be there behind something else
+                    const [hidden] = known.block ? await body.blocksAt([known.block]) : [];
+                    if (known.block ? hidden?.name === known.name : false) return { ...known, seen: true, known: true };
+                    continue;
+                }
+                [found] = await eyes.around({ height: HEIGHT, last: known ? undefined : recall(memory, target, state, Infinity)?.point });
             }
+            if (!found) break;
+            if (!to_go) await settle(ctx);
             return { ...found, seen: true, known: true };
         }
-        const known = recall(memory, target, state, range);
-        const key = known && String(known.block ?? known.entity.id);
-        if (known && !missed.has(key)) {
-            if (to_go) return { ...known, seen: false, known: true, remembered: true };
-            missed.add(key);
-            await body.aimAt(known.point);
-            await settle(ctx);
-            // it can still be there behind something else
-            const [hidden] = known.block ? await body.blocksAt([known.block]) : [];
-            if (known.block ? hidden?.name === known.name : false) return { ...known, seen: true, known: true };
-            continue;
-        }
-        const wanted = target.block_type
-            ? { block: (name, at) => name === target.block_type ? foundBlock(name, at) : null }
-            : { entity: entity => matches(entity, target) ? foundEntity(entity) : null };
-        const [around] = await lookFor(ctx, wanted, { range, height: HEIGHT, last: known ? undefined : recall(memory, target, state, Infinity)?.point });
-        if (!around) break;
-        if (!to_go) await settle(ctx);
-        return { ...around, seen: true, known: true };
+    } finally {
+        eyes.close();
     }
     const before = recall(memory, target, await ctx.nextState(), range);
     if (before) {

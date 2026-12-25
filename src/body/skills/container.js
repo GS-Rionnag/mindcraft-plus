@@ -1,5 +1,5 @@
 import { distance } from './look.js';
-import { lookFor } from './look_around.js';
+import { Lookout } from './look_around.js';
 import { travelTo } from './walk.js';
 import { aim, middleOf, placeText, sameBlock } from './hands.js';
 import { inScreen } from './screen.js';
@@ -19,19 +19,20 @@ const NEAR = 4; // blocks from the eye, within reach of any part of it that is s
 export async function search(ctx, names, range = 32, known = []) {
     const old = new Set(known.map(({ block }) => block.join()));
     const placeOf = (name, at) => names.includes(name) && !old.has(at.join()) ? { name, block: at, point: middleOf(at) } : null;
-    if (!known.length) {
-        const { blocks } = await ctx.body.view(range);
-        ctx.check();
+    const eyes = new Lookout(ctx, { block: placeOf }, range);
+    try {
+        if (!known.length) {
+            const found = await eyes.glance();
+            if (found.length) return found;
+            const place = await recall(ctx, names, range);
+            if (place) return [place];
+        }
         const state = await ctx.nextState();
-        const away = ({ point }) => distance(point, { ...state, y: state.eye });
-        const found = names.flatMap(name => (blocks[name]?.nearest ?? []).map(at => placeOf(name, at))).filter(place => away(place) <= range);
-        if (found.length) return found.sort((a, b) => away(a) - away(b));
-        const place = await recall(ctx, names, range);
-        if (place) return [place];
+        const [last] = names.map(name => ctx.body.memory.nearest(name, state)).filter(block => block && !old.has([block.x, block.y, block.z].join()));
+        return await eyes.around({ height: HEIGHT, last, all: known.length > 0 });
+    } finally {
+        eyes.close();
     }
-    const state = await ctx.nextState();
-    const [last] = names.map(name => ctx.body.memory.nearest(name, state)).filter(block => block && !old.has([block.x, block.y, block.z].join()));
-    return lookFor(ctx, { block: placeOf }, { range, height: HEIGHT, last, all: known.length > 0 });
 }
 
 /** The nearest that was seen before, unless a look there shows that it is gone. */

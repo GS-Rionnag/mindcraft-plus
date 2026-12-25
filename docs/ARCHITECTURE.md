@@ -216,7 +216,14 @@ OutsideAgents ─────┘                  src/body/skills/              
   smelting. For another version of the game, make the file again.
 - `memory.js` (`body.memory`) keeps what was seen: `get(x, y, z)` is the newest look at a block with `seen_at`, or
   undefined for never seen, which is never treated as air. It is filled by the mod's `seen` messages alone. Each world and
-  dimension has its own; the sections looked at longest ago are dropped when it is full. It emits `changed`.
+  dimension has its own; the sections looked at longest ago are dropped when it is full. It emits `changed`, and `seen` for
+  all that is told as it is told.
+- `skills/look_around.js` is the one way to look around for something. `lookAround` has the mod turn the head round in one
+  movement (`LookRound` there), asks a function in every state whether there is something, and a reaction time later aims
+  at it, which the mod does out of the speed the head has. `Lookout` is that function for things: it collects what the mod
+  tells while it is in view, and keeps asking for views, so that small things are noticed too while the head turns. It
+  begins with the side where such a thing was seen last, else with the side less seen. What was seen before is gone to
+  without looking around. `practice/limits.js` reads the numbers of the person from `human_limits.json`, at every look.
 - `skills/walk.js` has `goTo` and `travelTo(ctx, target, near)`, which other skills use to get somewhere. `skills/travel.js`
   does the work: it asks the planner in `path/` for moves over the memory, heads for the furthest block of them that a
   straight line leads to (`skills/ground.js`), and does jumps over gaps, swimming, ladders and doors one at a time. It plans
@@ -267,7 +274,7 @@ that is all that holds it back.
 | `MindcraftClient` | Who has control, requests from Node, `/bot`, the label |
 | `input/InputOut` | The only code that acts: hands key, button and mouse-move events to the game's own handlers |
 | `control/Guard` | For each physical event: let it pass, swallow it, or stop the bot. An event is physical unless `InputOut` is sending |
-| `motor/` | Per tick makes the held keys match what was asked; per frame moves the mouse along `AimCurve` |
+| `motor/` | Per tick makes the held keys match what was asked; per frame moves the mouse along `AimCurve`, or along `LookRound` while it looks around and comes to rest from that |
 | `reader/` | `Reader`: the player's own state. `Sight`: what a ray from the eye reaches inside the field of view. `Seen`: looks along each tick, for 2 ms, and sends the blocks that are new, changed or not sent for 8 s. `Hands`: what the crosshair is on, where to aim at a block, how fast each tool breaks it |
 | `screen/` | `Screens`: which open screen is the bot's own, clicks in it, and closing it without a loss. `ScreenReader`: what it shows. `CursorPath`: the way of the cursor |
 | `link/Link` | Connects, retries every 2 s, and drops a connection that is silent for 5 s |

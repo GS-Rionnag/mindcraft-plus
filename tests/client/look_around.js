@@ -5,6 +5,7 @@
 //
 //   block, chest, cow   one at each of 12 directions
 //   nothing             a whole circle for what is not there
+//   notice              how many of twelve blocks around it are noticed while the head goes round
 //   owner               the owner takes over at 20 random moments of a sweep, and lets it go on
 //   film                pictures for a film of block, chest and cow, with --film. Only when named
 //
@@ -28,7 +29,7 @@ const option = (name, value) => args.includes(name) ? args.splice(args.indexOf(n
 const against = option('--against', null);
 const rounds = Number(option('--rounds', 1));
 const film = option('--film', null);
-const chosen = args.length ? args : ['block', 'chest', 'cow', 'nothing', 'owner'];
+const chosen = args.length ? args : ['block', 'chest', 'cow', 'nothing', 'notice', 'owner'];
 const results = path.join(game, 'look_around');
 
 const HOME = [0.5, -60, 0.5];
@@ -102,6 +103,7 @@ function movement({ frames }) {
 // ---- scenes ----
 
 const home = async (yaw = 0) => {
+    await runner.release(); // or the head would go back to what was aimed at last
     await server(`tp @a ${HOME.join(' ')} ${yaw} 0`);
     await sleep(350);
 };
@@ -121,6 +123,7 @@ async function play(name, params) {
     const task = runner.current;
     const { status: end, message } = await run;
     const motion = movement(await driver('motion'));
+    if (Math.abs(wrap(motion.at[0].yaw)) > 2) throw new Error(`It began at ${motion.at[0].yaw} degrees and not at 0.`);
     await driver('focus_event', { focused: false }); // the real mouse passing over the window would stop it
     if (end === 'interrupted') throw new Error(`Someone used the window: ${message}`);
     return { found: task?.found ?? null, message, ...motion };
@@ -199,6 +202,43 @@ const SCENES = {
         writeFileSync(path.join(results, 'nothing.json'), JSON.stringify(rows));
         const now = rows.filter(row => row.way === 'now');
         check('a circle with nothing there has no stop on the way', now.every(row => !row.stops));
+    },
+
+    /** How much of what goes by is noticed: twelve things of their own kind around it, near and far, and a look for another. */
+    async notice() {
+        const colors = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'cyan', 'purple', 'blue', 'red'];
+        for (const [from, to] of [[4, 12], [12, 24], [24, 40]]) {
+            let seen = 0, all = 0;
+            const missed = [], ticks = [];
+            for (let round = 0; round < 3 * rounds; round++) {
+                const places = colors.map((color, i) => {
+                    const angle = (i * 30 + 10 + Math.random() * 10) * Math.PI / 180, far = from + Math.random() * (to - from);
+                    return [color, Math.floor(0.5 - Math.sin(angle) * far), -60, Math.floor(0.5 + Math.cos(angle) * far)];
+                });
+                await home();
+                for (const [color, ...at] of places) await server(`setblock ${at.join(' ')} ${color}_wool`);
+                await sleep(200);
+                forget();
+                const told = new Map();
+                let state = 0, still = 0;
+                const onState = ({ aimed }) => { state++; if (aimed && !still) still = state; };
+                const onSeen = ({ event, types }) => { if (event === 'seen') for (const { name } of types) if (name.endsWith('_wool') && !told.has(name)) told.set(name, state); };
+                body.on('state', onState);
+                link.on('event', onSeen);
+                await play('now find', { target: { block_type: 'beacon' }, range: 64 });
+                body.off('state', onState);
+                link.off('event', onSeen);
+                for (const [color, x, , z] of places) {
+                    all++;
+                    const at = told.get(`${color}_wool`);
+                    if (at !== undefined && at <= still) seen++;
+                    else missed.push(`${color} ${Math.round(Math.hypot(x, z))} away${at === undefined ? '' : ', seen at rest'}`);
+                    await server(`setblock ${x} -60 ${z} air`);
+                }
+                ticks.push(still);
+            }
+            console.log(`      ${from} to ${to} blocks away: ${seen} of ${all} noticed before the head came to rest. ${missed.join('; ')}`);
+        }
     },
 
     async owner() {

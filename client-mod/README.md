@@ -140,6 +140,14 @@ What is behind something it has not seen, and it does not pretend to know. When 
 It remembers what it saw until mindcraft is closed, for each world and dimension by itself. On a server it forgets when you
 leave and come back, because it cannot tell whether that is the same world.
 
+## How it looks around
+
+When it does not see what it looks for, it turns its head round in one movement, and as soon as the thing comes into view the
+head goes over onto it. How quick its eyes and hands are is in `human_limits.json` in the main folder: the reaction time, how
+fast the head turns, how much that varies, and how long it takes to speed up and to come to rest. Each number is explained at the
+top of that file. Change one and save: it holds from the next look on, with nothing to restart. If something in the file is
+wrong, mindcraft says what in its window and goes on with the numbers from before.
+
 ## What it cannot do yet
 
 Dig or build its way, use an anvil, enchanting table or villager, or fight. If you die you have to press Respawn. It does not defend itself.

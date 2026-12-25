@@ -22,38 +22,32 @@ const clamp = (value, [least, most]) => Math.min(Math.max(value, least), most);
  * @param {number[]} how.height - the least and the most pitch the view may have on the way. Within that it stays as it is.
  * @param {{x, z}} [how.last] - where such a thing was seen before, to begin with that side.
  * @param {boolean} [how.all] - see everything there is before turning to what notice gives then.
- * @param {number} [how.range] - of what is looked for, in blocks.
+ * @param {function(): Promise} [how.look_well] - called at the end when nothing was found, before notice is asked once more.
  * @returns {Promise<Object|null>} what notice gave.
  */
-export async function lookAround(ctx, { notice, height, last, all = false, range = 64, random = Math.random }) {
+export async function lookAround(ctx, { notice, height, last, all = false, look_well, random = Math.random }) {
     const { body } = ctx;
     const person = limits();
     let state = await ctx.nextState();
-    const turn = CIRCLE * wayRound(body.memory, state, last, random);
-    const pitch = clamp(state.pitch, height);
     const reaction = person.look_reaction_ms + (random() * 2 - 1) * person.look_reaction_varies_ms;
     let found = null, seen_for = 0, turned = 0, { yaw } = state;
-    const looking = keepViewing(body, range);
-    try {
-        await body.lookRound({
-            turn, pitch, speed: person.look_speed, varies: person.look_speed_varies_percent / 100, drift: person.look_height_drift,
-            speed_up: person.look_speed_up_ms / 1000, slow_down: person.look_slow_down_ms / 1000,
-        });
-        for (let i = 0; i < SLOWEST; i++) {
-            state = await ctx.nextState();
-            turned += Math.abs(wrap(state.yaw - yaw));
-            ({ yaw } = state);
-            found = await notice(state) ?? found;
-            ctx.check();
-            if (found && (all ? turned >= CIRCLE - ENDS : seen_for >= reaction - TICK_MS / 2)) break;
-            if (found) seen_for += TICK_MS;
-            if (state.aimed) break;
-        }
-    } finally {
-        looking.stop();
+    await body.lookRound({
+        turn: CIRCLE * wayRound(body.memory, state, last, random), pitch: clamp(state.pitch, height),
+        speed: person.look_speed, varies: person.look_speed_varies_percent / 100, drift: person.look_height_drift,
+        speed_up: person.look_speed_up_ms / 1000, slow_down: person.look_slow_down_ms / 1000,
+    });
+    for (let i = 0; i < SLOWEST; i++) {
+        state = await ctx.nextState();
+        turned += Math.abs(wrap(state.yaw - yaw));
+        ({ yaw } = state);
+        found = await notice(state) ?? found;
+        ctx.check();
+        if (found && (all ? turned >= CIRCLE - ENDS : seen_for >= reaction - TICK_MS / 2)) break;
+        if (found) seen_for += TICK_MS;
+        if (state.aimed) break;
     }
     if (!found) { // what came into view last may not have been told yet
-        await body.view(range);
+        await look_well?.();
         found = await notice(await ctx.nextState());
         ctx.check();
     }
@@ -64,38 +58,106 @@ export async function lookAround(ctx, { notice, height, last, all = false, range
 }
 
 /**
- * Looks around for things.
- * @param {Object} what
- * @param {function(string, number[]): (Object|null)} [what.block] - gets the name and place of each block seen, and gives {point, ...} for
- *   one that is wanted.
- * @param {function(Object): (Object|null)} [what.entity] - the same for each entity.
- * @param {Object} how - as for lookAround, without notice.
- * @returns {Promise<Object[]>} what block and entity gave, the nearest first. It turns to that one.
+ * Eyes for things of some kind. What they notice is told by the mod while it is in view: by itself, and in the views that
+ * are asked for one after the other as long as they are open, or small things would be missed while the head turns.
  */
-export async function lookFor(ctx, { block, entity }, { range = 64, ...how }) {
-    const { memory } = ctx.body;
-    const found = new Map(); // where an entity was seen last counts
-    const take = (key, thing) => { if (thing) found.set(key, thing); };
-    const onSeen = ({ types, cells, entities }) => {
-        if (block) for (let i = 0; i < cells.length; i += 4) {
-            const at = [cells[i + 1], cells[i + 2], cells[i + 3]];
-            take(at.join(), block(types[cells[i]].name, at));
-        }
-        if (entity) for (const one of entities ?? []) take(one.id, entity(one));
-    };
-    let nearest = [];
-    const notice = (state) => {
-        const away = ({ point }) => Math.hypot(point.x - state.x, point.y - state.eye, point.z - state.z);
-        nearest = [...found.values()].filter(thing => away(thing) <= range).sort((a, b) => away(a) - away(b));
-        return nearest[0] ?? null;
-    };
-    memory.on('seen', onSeen);
-    try {
-        await lookAround(ctx, { ...how, range, notice });
-    } finally {
-        memory.off('seen', onSeen);
+export class Lookout {
+    /**
+     * @param {Object} wanted
+     * @param {function(string, number[]): (Object|null)} [wanted.block] - gets the name and place of each block seen, and
+     *   gives {point, ...} for one that is wanted.
+     * @param {function(Object): (Object|null)} [wanted.entity] - the same for each entity.
+     * @param {number} range - blocks from the eye.
+     */
+    constructor(ctx, { block, entity }, range) {
+        this.ctx = ctx;
+        this.wanted = { block, entity };
+        this.range = range;
+        this.found = new Map(); // where an entity was seen last counts
+        this.viewing = null; // the view that is being looked over
+        this.open = true;
+        this.memory = ctx.body.memory;
+        this.onSeen = ({ types, cells, entities }) => {
+            for (let i = 0; block && i < cells.length; i += 4) this._block(types[cells[i]].name, [cells[i + 1], cells[i + 2], cells[i + 3]]);
+            this._entities(entities);
+        };
+        this.memory.on('seen', this.onSeen);
     }
-    return nearest;
+
+    close() {
+        this.open = false;
+        this.memory.off('seen', this.onSeen);
+    }
+
+    _block(name, at) {
+        const thing = this.wanted.block(name, at);
+        if (thing) this.found.set(at.join(), thing);
+    }
+
+    _entities(entities) {
+        for (const entity of this.wanted.entity && entities || []) {
+            const thing = this.wanted.entity(entity);
+            if (thing) this.found.set(entity.id, thing);
+        }
+    }
+
+    /** Looks over the whole view, which takes some ticks. */
+    async _view() {
+        const { blocks, entities } = await this.ctx.body.view(this.range);
+        if (this.wanted.block) for (const [name, { nearest }] of Object.entries(blocks)) for (const at of nearest) this._block(name, at);
+        this._entities(entities);
+    }
+
+    /** What was noticed, the nearest first. */
+    nearest(state) {
+        const away = ({ point }) => Math.hypot(point.x - state.x, point.y - state.eye, point.z - state.z);
+        return [...this.found.values()].filter(thing => away(thing) <= this.range).sort((a, b) => away(a) - away(b));
+    }
+
+    /**
+     * What is noticed at first sight, without turning: when the whole view was looked over, or after the time a person takes
+     * to see that it is not there. What the rest of the view still shows counts in around().
+     */
+    async glance() {
+        this.found.clear();
+        let over = false;
+        this.viewing = this._view().finally(() => { over = true; });
+        this.viewing.catch(() => {}); // the state says why, when the client is gone
+        let state = await this.ctx.nextState();
+        for (let ms = TICK_MS; !over && ms < limits().look_reaction_ms + TICK_MS; ms += TICK_MS) state = await this.ctx.nextState();
+        this.ctx.check();
+        return this.nearest(state);
+    }
+
+    /** Looks around, see lookAround. @returns {Promise<Object[]>} what was noticed, the nearest first. It turns to that one. */
+    async around(how) {
+        let nearest = [];
+        const notice = (state) => {
+            nearest = this.nearest(state);
+            return nearest[0] ?? null;
+        };
+        let round = true;
+        const views = (async () => {
+            await this.viewing;
+            while (round && this.open) {
+                await this._view();
+                await new Promise(resolve => { setImmediate(resolve); }); // the head and the owner come before the next look
+            }
+        })();
+        views.catch(() => {});
+        const look_well = async () => {
+            round = false;
+            await views;
+            this.ctx.check();
+            await this._view();
+        };
+        try {
+            await lookAround(this.ctx, { ...how, notice, look_well });
+        } finally {
+            round = false;
+        }
+        return nearest;
+    }
 }
 
 let good = null;
@@ -109,18 +171,6 @@ function limits() {
         console.error(`human_limits.json cannot be used, so the numbers before still hold: ${error.message}`);
     }
     return good;
-}
-
-/** Looks over the whole view again and again. What the mod tells by itself while the head turns would miss small things. */
-function keepViewing(body, range) {
-    let on = true;
-    (async () => {
-        while (on) {
-            await body.view(range);
-            await new Promise(resolve => { setImmediate(resolve); }); // the head and the owner come before the next look
-        }
-    })().catch(() => {}); // the state says why, when the client is gone
-    return { stop: () => { on = false; } };
 }
 
 /** 1 to go round to the right, -1 to the left. */

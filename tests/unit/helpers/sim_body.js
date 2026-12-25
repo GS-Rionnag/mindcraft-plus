@@ -196,7 +196,7 @@ export class SimBody extends EventEmitter {
             this.yaw += this.speed[0] * dt;
             this.pitch += this.speed[1] * dt;
             if (round.left && round.left < 0.03) {
-                this.aimed = true;
+                this.aimed = !!aim.round; // on a thing it is the spring that comes to rest
                 this.round = null;
                 this.speed = [0, 0];
                 if (aim.round) this.aim = { yaw: this.yaw, pitch: this.pitch };
