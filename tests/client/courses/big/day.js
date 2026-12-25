@@ -1,11 +1,11 @@
 // Plays the big run once, as a process of its own: one game, one bot with the stand-in for its model, and one recording.
-// days.js starts it, with what to do as JSON in BIG_DAY: {world, recordings, commit, branch, command}. It tells how it went with process.send.
+// days.js starts it, with what to do as JSON in BIG_DAY: {world, recordings, film, commit, branch, command}. It tells how it went with process.send.
 
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { finish, begin, readRunJson, writeEvents, writeRun } from '../../recording/store.js';
+import { finish, begin, packFilm, readRunJson, writeEvents, writeRun } from '../../recording/store.js';
 import { kill, killAll, sleep, start, until } from '../../lib/checks.js';
 import { driver, endGame, focus, gameRuns, removeWorld, startGame, status, type } from '../../lib/game.js';
 import { AGENT_PORT, MINDSERVER_PORT, removeTemp, root, tempFile, token } from '../../lib/places.js';
@@ -22,7 +22,8 @@ const HUNGER = 6; // half drumsticks that it starts without
 const LOOK_S = 1;
 const NAME = `day${process.env.CLIENT_TEST_SLOT ?? ''}`; // of the bot, whose folder is its own in each game
 
-const { world, recordings, ...about } = JSON.parse(process.env.BIG_DAY);
+const FILM = { width: 960, height: 540, per_tick: 3 };
+const { world, recordings, film, ...about } = JSON.parse(process.env.BIG_DAY);
 
 let bot = null;
 /** The bot as its owner would have it, but for who thinks for it. */
@@ -116,7 +117,7 @@ async function main() {
     await run('effect clear @a');
     await driver('motion'); // what was before does not belong to the day
     const dir = begin({ scenario: 'The big run', world, agent: 'client-courses', stand_in: true, machine: process.platform === 'win32' ? 'this PC' : 'nzxt', ...about }, { folder: recordings });
-    await driver('tape', { folder: dir });
+    await driver('tape', { folder: dir, ...film ? { film: FILM } : {} });
     relay.from_mod.length = 0;
     await type(`/bot !goal("${GOAL}")`);
     let result = 'the runner failed';
@@ -127,12 +128,13 @@ async function main() {
     }
     const inventory = await run('data get entity TestOwner Inventory').catch(() => '');
     const carried = [...inventory.matchAll(/count: (\d+)[^{}]*?id: "minecraft:(\w+)"/g)].map(([, count, id]) => `${count} ${id}`);
-    await driver('tape', { stop: true }).catch(() => {});
+    // what was filmed is told when the film is written to its end
+    const taped = await driver('tape', { stop: true }).catch(() => ({}));
     // in the recording's own folder, also when the game is gone
     const asked = readFileSync(orders, 'utf8').split('\n').filter(line => line).map(line => JSON.parse(line));
     writeEvents(dir, [...events, ...asked]);
     writeFileSync(path.join(dir, 'seen.jsonl'), relay.from_mod.filter(({ message }) => message.event === 'seen').map(({ text }) => `${text}\n`).join(''));
-    const { rows, events: all } = finish(dir, { result, ended: Date.now(), carried });
+    const { rows, events: all } = finish(dir, { result, ended: Date.now(), carried, ...film ? { film: packFilm(dir, { ...FILM, ...taped.film }) } : {} });
     const chapters = chaptersOf(rows, all, describes);
     writeRun(dir, { ...readRunJson(dir), chapters });
     writeEvents(dir, [...all, ...chapters.map(({ from, id, title }) => ({ n: from, tick: rows[from].tick, wall: rows[from].wall, kind: 'chapter', text: title, data: { id } }))].sort((a, b) => a.n - b.n || a.wall - b.wall));
