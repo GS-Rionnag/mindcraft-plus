@@ -184,7 +184,7 @@ export function momentWords(run, now = null) {
     if (told) return capital(told);
     if (run.state === 'runs' && !test?.part) {
         const begun = log?.topics || log?.passed || log?.failed || log?.part || test?.section || Date.now() - run.started > 90000;
-        return begun ? null : 'The game is starting';
+        return begun || !test && !log?.lines.length ? null : 'The game is starting';
     }
     return null;
 }
