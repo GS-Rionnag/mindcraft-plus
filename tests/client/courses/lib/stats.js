@@ -26,8 +26,9 @@ function arrangements(groups) {
 /**
  * @param {Array<[number[], number[]]>} groups - for each course, the scores of the first candidate and of the second.
  * @param {number} limit - how unlikely luck has to be before a difference is called one.
- * @returns {{difference, low, high, p, verdict} | null} The difference, second less first. In 95 of 100 such comparisons the
- *   real one lies between low and high. p is how often luck alone gives a difference at least this big. verdict is
+ * @returns {{difference, low, high, p, verdict} | null} The difference, second less first. low and high are where the
+ *   middle 95 of 100 differences lie when the runs are drawn again from these. The real one is outside more often than 5
+ *   times in 100, as few runs vary less than the bot does: 15 with 4 runs of one course, 8 with 8 runs of three. p is how often luck alone gives a difference at least this big. verdict is
  *   'better', 'worse', 'no difference shown' or 'too few runs'. Null when no course was run by both.
  */
 export function compareScores(groups, limit = 0.05, draws = 5000) {

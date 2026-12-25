@@ -6,7 +6,7 @@
 //   node tests/client/courses/run.js --candidates base,idea=../my-worktree --repeats 10
 //   node tests/client/courses/run.js --list
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -18,7 +18,7 @@ import { getCourses, loadSuite, suiteNames } from '../../challenges/lib/suite.js
 import * as basic from './basic/index.js';
 import { killAll, sleep } from '../lib/checks.js';
 import { endGame, gameRuns, newWorld, removeWorld, startGame, stopGame } from '../lib/game.js';
-import { temp } from '../lib/places.js';
+import { removeTemp } from '../lib/places.js';
 import { startRelay } from '../lib/relay.js';
 import { Candidate, MAX_CANDIDATES, readSpec, removeCopies } from './lib/candidate.js';
 import { play, world_console } from './lib/play.js';
@@ -27,6 +27,7 @@ import { summarize } from './lib/report.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const LOG_CHARS = 200000; // of what a candidate wrote, from the end
 const RETRIES = 1; // of a run with an error
+const MAX_GAMES_LOST = 3; // by one candidate. Each costs the time of a new start
 
 const list = (value) => value ? String(value).split(',').map(entry => entry.trim()).filter(entry => entry) : [];
 
@@ -162,6 +163,7 @@ async function main() {
         for (let tries = 0; ; tries++) {
             let result;
             try {
+                if (candidate.games_lost >= MAX_GAMES_LOST) throw new Error(`not played: the game went down ${candidate.games_lost} times while it played`);
                 await gameWith(candidate);
                 await world_console.run(`difficulty ${course.difficulty ?? suite.settings.difficulty}`);
                 await world_console.run(`time set ${course.time ?? suite.settings.time}`);
@@ -169,13 +171,14 @@ async function main() {
             } catch (error) {
                 result = { row: { candidate: candidate.name, course: course.name, repeat, error: error.message, seconds: 0 }, trace: [], reports: [] };
             }
+            if (mod && !gameRuns()) candidate.games_lost++;
             const { row, trace, reports } = result;
             run.rows.push(row);
             console.log(`[${i + 1}/${jobs.length}] ${row.candidate.padEnd(10)} ${row.course.padEnd(16)} ${describe(row)}`);
             // only of what did not go well, since that is what gets looked at
             if (!row.success) writeFileSync(path.join(out, 'traces', `${row.candidate}.${row.course}.${row.repeat}${tries ? `.again${tries}` : ''}.json`), JSON.stringify({ ...row, reports: reports.slice(0, 20), trace }));
             save();
-            if (!row.error || tries >= RETRIES || candidate.failed_starts >= 2 || broken.has(candidate.origin.mod)) break;
+            if (!row.error || tries >= RETRIES || candidate.failed_starts >= 2 || candidate.games_lost >= MAX_GAMES_LOST || broken.has(candidate.origin.mod)) break;
         }
     }
     for (const candidate of candidates) {
@@ -192,7 +195,7 @@ async function cleanUp() {
     await sleep(500);
     removeWorld();
     removeCopies();
-    rmSync(temp, { recursive: true, force: true });
+    removeTemp();
 }
 
 process.on('SIGINT', () => {

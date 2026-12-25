@@ -44,9 +44,14 @@ before it if you like. The others are compared with the first, at most four of t
 - The verdict comes from a permutation test on the score, within each course. `better` and `worse` mean that luck alone
   gives such a difference in fewer than 1 of 20 comparisons, or fewer still with several candidates. `too few runs` means that no
   result could have shown anything: one course needs at least 4 runs of each candidate.
+- **Fix the number of repeats before you begin**, and read the verdict when all are done. If you look after every `--add` and stop
+  when you like what you see, two copies of the same code come out different in 1 of 6 comparisons instead of 1 of 20.
+- `rough interval` is drawn from the runs there are. With 4 runs of one course the real difference lies outside it in about 15 of
+  100 comparisons, with 8 runs of three courses in about 8. Go by the verdict, which does not use it.
 - The score hardly notices speed, so the time of the successes is compared beside it.
 - **A candidate that jerks its head about is not better.** The owner wants the head to move only for a reason a person would
   have. Whoever nods more, or turns or jitters clearly more on the courses both pass, does not get `better`, whatever it scores.
+  `not known` means that there were too few runs to tell.
 
 ## Read the results
 
@@ -69,9 +74,13 @@ How the head moved, measured by the test client itself from the first command un
 
 **An error is not a failure.** A crash, a lost connection, a bot that does not start, someone at the keys of the window, or a PC too
 slow for the game says nothing about how well the bot plays. Such a run is tried once more, is in no mean, and is listed by
-itself. A bot that crashes more than the one it is compared with is never called better.
+itself. Whose fault it was cannot be told, though: a changed mod can bring the game down, slow the PC, or take its own input for the
+owner's. So a candidate with more errors of any kind than the first, or with no valid run of a course the first has one of, is never
+called better. When the PC was to blame, run it again. A game that hangs is ended after a minute, and a candidate that lost the game
+3 times plays no more.
 
-A bot whose command ended 5 times in a row in the same words at the same place is taken to have given up, and the run ends as a
+A bot whose command ended 5 times in a row in the same words at the same place, with nothing gained or lost in what it carries and
+no mob hit, is taken to have given up, and the run ends as a
 failure. That saves minutes a run while the bot can do little. If your change makes the bot try something new each time without
 moving, use `--patience 0`, for all candidates alike.
 

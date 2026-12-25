@@ -13,6 +13,7 @@ import { driver } from '../../lib/game.js';
 import { root, tempFile, token } from '../../lib/places.js';
 import { relay, relayOpen, relayTo } from '../../lib/relay.js';
 import { headMotion, jitter } from './motion.js';
+import { PLAYER, world_console } from './play.js';
 
 // below the ports of the client test, and the same in every slot. 8790 is the owner's own
 const SLOT = Number(process.env.CLIENT_TEST_SLOT ?? 0);
@@ -48,6 +49,15 @@ export function readSpec(text) {
     return { name: name.replace(/[^\w.-]/g, '_'), where };
 }
 
+/** What the player holds, how worn it is, and the harm it did to others, as the world tells it. */
+async function gained() {
+    try {
+        return [await world_console.run(`data get entity ${PLAYER} Inventory`), await world_console.run(`scoreboard players get ${PLAYER} pf_dealt`)].join('\n');
+    } catch {
+        return ''; // the game is gone, which the run finds out itself
+    }
+}
+
 export class Candidate {
     /** @param {number} index - its place in the run, from 0, which gives it its ports. */
     constructor({ name, where }, index, { patience = 0 } = {}) {
@@ -61,6 +71,7 @@ export class Candidate {
         this.log = '';
         this.in_game = false;
         this.failed_starts = 0;
+        this.games_lost = 0; // how often the game went down while it played
         this.begin();
     }
 
@@ -174,10 +185,10 @@ export class Candidate {
         return new Promise(resolve => {
             if (!this.inGame()) return resolve({ error: 'agent is not in game' });
             if (name !== 'stop') this.running++;
-            this.socket.emit('run-command', NAME, { name, params, from: 'runner' }, res => {
+            this.socket.emit('run-command', NAME, { name, params, from: 'runner' }, async res => {
                 if (name !== 'stop') {
+                    this._ended(String(res?.error ?? res?.result ?? ''), this.patience ? await gained() : '');
                     this.running--;
-                    this._ended(String(res?.error ?? res?.result ?? ''));
                 }
                 resolve(res ?? {});
             });
@@ -207,12 +218,16 @@ export class Candidate {
         if (this.started) this.motion ??= driver('motion').then(({ samples, frames }) => ({ ...headMotion(samples), jitter: jitter(frames) }), () => null);
     }
 
-    /** Counts the commands in a row that ended in the same words at the same place, which more of them will not change. */
-    _ended(text) {
+    /**
+     * Counts the commands in a row that ended in the same words at the same place with nothing gained, which more of them
+     * will not change.
+     * @param {string} has - what the player has gained so far. Whoever mines a vein from one spot says the same each time.
+     */
+    _ended(text, has) {
         const state = relay.from_mod.findLast(({ message }) => message.event === 'state')?.message;
-        const now = { words: text.replace(/-?\d+\.\d+/g, ''), at: state && [state.x, state.y, state.z] };
+        const now = { words: text.replace(/-?\d+\.\d+/g, ''), at: state && [state.x, state.y, state.z], has };
         const { last } = this;
-        const alike = last && last.words === now.words && last.at && now.at && Math.hypot(...last.at.map((v, i) => v - now.at[i])) < 0.6;
+        const alike = last && last.words === now.words && last.has === now.has && last.at && now.at && Math.hypot(...last.at.map((v, i) => v - now.at[i])) < 0.6;
         this.same = alike ? this.same + 1 : 1;
         this.last = now;
         if (this.patience && this.same >= this.patience) this.gave_up = true;

@@ -23,7 +23,7 @@ numbers here: another PC, or the same one with more to do, gives others.
 | one_gap | 0/2, 5.4 ± 0.0, 12.7 of 20 blocks left, turned 833°, 10.0 nods, jitter 0.0 |
 | doorway | 0/2, 0.0 ± 0.0, 20.1 of 20.1 blocks left, turned 90°, 0.0 nods, jitter 0.0 |
 
-The same code as a second candidate got the same: difference +0.0 (95% interval -0.0 to +0.0, p 1.000).
+The same code as a second candidate got the same: difference +0.0 (interval -0.0 to +0.0, p 1.000).
 
 ## pathfinder
 

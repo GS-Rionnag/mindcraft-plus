@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { voxelize } from '../challenges/lib/cell.js';
 import { courses } from '../client/courses/basic/index.js';
+import { Candidate } from '../client/courses/lib/candidate.js';
 import { ACTING, BREAK, headMotion, jitter } from '../client/courses/lib/motion.js';
 import { errorOf, summarize } from '../client/courses/lib/report.js';
 import { compareScores } from '../client/courses/lib/stats.js';
+import { relay } from '../client/lib/relay.js';
 
 test('a clear difference is told from luck', () => {
     const result = compareScores([[[50, 52, 48, 51, 49], [70, 72, 69, 71, 73]], [[10, 12, 11, 9, 10], [30, 31, 29, 33, 30]]]);
@@ -70,12 +72,51 @@ test('errors are counted apart in the summary', () => {
 
 test('a bot that crashes is not called better for the runs it finished', () => {
     const rows = Array.from({ length: 6 }, (_, repeat) => ['a', 'b'].map(candidate => ({ candidate, course: 'flat', repeat, success: true,
-        score: (candidate === 'a' ? 60 : 90) + repeat, time: candidate === 'a' ? 20 : 10, deaths: 0, damage: 0, still: 0, note: '', error: null }))).flat();
+        score: (candidate === 'a' ? 60 : 90) + repeat, time: candidate === 'a' ? 20 : 10, deaths: 0, damage: 0, still: 0, note: '', error: null, turned: 80, nods: 1, jitter: 0 }))).flat();
     const run = (more) => summarize({ when: 'today', suite: 'basic', courses: ['flat'], candidates: [{ name: 'a' }, { name: 'b' }], options: { tick_rate: 20, patience: 5 }, minutes: 1, rows: [...rows, ...more] });
     assert.match(run([]), /\*\*better\*\* \| -10\.0 s .*faster/);
-    assert.match(run([{ candidate: 'b', course: 'flat', repeat: 6, error: 'the bot crashed' }]), /not settled: it crashed 1 times/);
-    // what is not the bot's doing changes nothing
-    assert.match(run([{ candidate: 'b', course: 'flat', repeat: 6, error: 'the PC was too slow: 9 frames a second' }]), /\*\*better\*\*/);
+    assert.match(run([{ candidate: 'b', course: 'flat', repeat: 6, error: 'the bot crashed' }]), /not settled: it had 1 errors, and a 0/);
+    // a mod can bring the game down or slow it, so it does not matter what the error says
+    for (const error of ['the runner failed: console: the game closed', 'the runner failed: status: the game hung, with no answer for 60 s',
+        'the PC was too slow: 9 frames a second', "someone used the game's window (input)"]) {
+        assert.match(run([{ candidate: 'b', course: 'flat', repeat: 6, error }]), /not settled: it had 1 errors/, error);
+        assert.doesNotMatch(run([{ candidate: 'b', course: 'flat', repeat: 6, error }]), /\*\*better/, error);
+        // as often with both: the PC, it seems
+        assert.match(run(['a', 'b'].map(candidate => ({ candidate, course: 'flat', repeat: 6, error }))), /\*\*better\*\*/, error);
+    }
+});
+
+test('a bot that has no valid run of a course is not called better for the others', () => {
+    const rows = Array.from({ length: 8 }, (_, repeat) => ['a', 'b'].flatMap(candidate => ['easy', 'hard'].map(course => ({ candidate, course, repeat,
+        ...(course === 'hard' && candidate === 'b' ? { error: 'the runner failed: console: the game closed' }
+            : { success: true, score: (candidate === 'a' ? 60 : 90) + repeat, time: 9, deaths: 0, damage: 0, still: 0, note: '', error: null, turned: 80, nods: 1, jitter: 0 }) })))).flat();
+    const run = (rows) => summarize({ when: 'today', suite: 'basic', courses: ['easy', 'hard'], candidates: [{ name: 'a' }, { name: 'b' }], options: { tick_rate: 20, patience: 5 }, minutes: 1, rows });
+    assert.match(run(rows), /not settled: it had 8 errors, and a 0/);
+    assert.match(run(rows.filter(row => !row.error)), /not settled: it has no valid run of hard/);
+    // the first with as many errors elsewhere does not make up for it
+    const elsewhere = Array.from({ length: 8 }, (_, i) => ({ candidate: 'a', course: 'easy', repeat: 8 + i, error: 'the bot crashed' }));
+    assert.match(run([...rows, ...elsewhere]), /not settled: it has no valid run of hard/);
+});
+
+test('a head nothing is known of is not called no worse', () => {
+    const run = (head, repeats = 6) => summarize({ when: 'today', suite: 'basic', courses: ['flat'], candidates: [{ name: 'a' }, { name: 'b' }], options: { tick_rate: 20, patience: 5 }, minutes: 1,
+        rows: Array.from({ length: repeats }, (_, repeat) => ['a', 'b'].map(candidate => ({ candidate, course: 'flat', repeat, success: candidate === 'b', score: (candidate === 'a' ? 5 : 90) + repeat,
+            time: 9, deaths: 0, damage: 0, still: 0, closest: 1, start_distance: 20, note: '', error: null, ...head }))).flat() });
+    assert.match(run({ turned: null, nods: null, jitter: null }), /\*\*better\*\*, but how it moves its head is not known .*\| not known \|/);
+    assert.match(run({ turned: 80, nods: 1, jitter: 0 }), /\*\*better\*\* \|.*\| nods no more, the rest not known \|/);
+    assert.match(run({ turned: 80, nods: 1, jitter: 0 }, 2), /\| not known \|/);
+});
+
+test('a bot has given up only when its tries gain nothing', () => {
+    const tries = (has) => {
+        const candidate = new Candidate({ name: 'a', where: 'base' }, 0, { patience: 5 });
+        relay.from_mod.push({ message: { event: 'state', x: 1, y: 2, z: 3 } });
+        for (let i = 0; i < 5; i++) candidate._ended('You collected 1 oak_log.', has(i));
+        relay.from_mod.length = 0;
+        return candidate.gave_up;
+    };
+    assert.equal(tries(() => '[{id: "oak_log", count: 1}]'), true);
+    assert.equal(tries(i => `[{id: "oak_log", count: ${i}}]`), false);
 });
 
 // a view that goes through these pitches at 5 degrees a tick, with the flags of each

@@ -16,6 +16,7 @@ let client = null;
 let world = null;
 let server_socket = null;
 let listening = false;
+const ANSWER_S = 60; // the longest the game is given for one answer. It takes a second or so, and more only while a world loads
 
 function listen() {
     if (listening) return;
@@ -24,22 +25,33 @@ function listen() {
     let next = 1;
     const server = createServer(socket => {
         server_socket = socket;
+        let why = 'the game closed';
         socket.on('error', () => {});
         const lines = createInterface({ input: socket });
         lines.on('error', () => {}); // the game closed
         lines.on('line', line => {
             const answer = JSON.parse(line);
-            waiting.get(answer.id)(answer);
+            waiting.get(answer.id)?.(answer);
             waiting.delete(answer.id);
         });
         // whoever waits for a game that is gone would wait forever
         socket.on('close', () => {
-            for (const settle of waiting.values()) settle({ error: 'the game closed' });
+            for (const settle of waiting.values()) settle({ error: why });
             waiting.clear();
         });
         send = (op, params) => new Promise((resolve, reject) => {
-            if (socket.destroyed) return reject(new Error(`${op}: the game closed`));
-            waiting.set(next, answer => answer.error ? reject(new Error(`${op}: ${answer.error}`)) : resolve(answer));
+            if (socket.destroyed) return reject(new Error(`${op}: ${why}`));
+            // a game that hangs keeps its connection open, and would hold the test and its place in the queue for good
+            const hung = setTimeout(() => {
+                why = `the game hung, with no answer for ${ANSWER_S} s`;
+                socket.destroy(); // which tells all who wait
+                kill(client);
+            }, ANSWER_S * 1000);
+            waiting.set(next, answer => {
+                clearTimeout(hung);
+                if (answer.error) reject(new Error(`${op}: ${answer.error}`));
+                else resolve(answer);
+            });
             socket.write(JSON.stringify({ id: next++, op, ...params }) + '\n');
         });
     });
@@ -73,7 +85,7 @@ export async function startGame({ options = [], args = [] } = {}) {
     await until('the title screen', async () => { const now = await status(); return now.screen === 'TitleScreen' && !now.overlay; }, 60);
 }
 
-export const gameRuns = () => !!client && !client.gone && !!send;
+export const gameRuns = () => !!client && !client.gone && !!send && !server_socket.destroyed;
 
 /** Closes the client, so that another can be started, and deletes its world. */
 export async function stopGame() {

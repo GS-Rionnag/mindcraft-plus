@@ -5,7 +5,6 @@ import { compareScores, deviation, mean } from './stats.js';
 const fmt = (value, digits = 1) => value === null || value === undefined ? '-' : Number(value).toFixed(digits);
 export const NORMAL_RATE = 20; // ticks in a second
 const LEAST_FPS = 20;
-const CRASH = /^the bot /;
 const MORE_NODS = 0.5; // a run
 const MORE_JITTER = 0.5; // a second
 const MORE_TURNING = 0.1; // of what the first turns
@@ -47,19 +46,26 @@ function pairs(rows, courses, first, second, key) {
 const chance = (p) => p < 0.001 ? 'under 0.001' : fmt(p, 3);
 const interval = ({ low, high }) => `${signed(low)} to ${signed(high)}`;
 
-/** In what way a candidate moves its head more than the first where both get there, or null. */
-function headProblem(rows, courses, first, name, limit) {
+/**
+ * How a candidate moves its head beside the first, where both get there.
+ * @returns {{problem: string | null, says: string, known: boolean}} problem is in what way it moves it more. known is
+ *   false when there is too little to tell that it does not nod more.
+ */
+function headBeside(rows, courses, first, name, limit) {
     const known = rows.filter(row => row.nods !== null && row.nods !== undefined);
+    const bad = (problem) => ({ problem, says: problem, known: true });
+    const told = (result) => !!result && result.verdict !== 'too few runs';
     const compare = (key) => compareScores(pairs(known.filter(row => row.success), courses, first, name, key), limit);
     // with no course that both pass, all the runs have to do for the nods. How far it turned says nothing then
     const nods = compare('nods') ?? compareScores(pairs(known, courses, first, name, 'nods'), limit);
-    if (nods && (nods.difference >= MORE_NODS || nods.verdict === 'better')) return `it nods more, ${signed(nods.difference)} a run`;
+    if (nods && (nods.difference >= MORE_NODS || nods.verdict === 'better')) return bad(`it nods more, ${signed(nods.difference)} a run`);
     const turned = compare('turned');
     if (turned?.verdict === 'better' && turned.difference > MORE_TURNING * mean(known.filter(row => row.candidate === first && row.success).map(row => row.turned)))
-        return `it turns its head more, ${signed(turned.difference)}° a run`;
+        return bad(`it turns its head more, ${signed(turned.difference)}° a run`);
     const shaking = compare('jitter');
-    if (shaking?.verdict === 'better' && shaking.difference > MORE_JITTER) return `its view jitters more, ${signed(shaking.difference)} a second`;
-    return null;
+    if (shaking?.verdict === 'better' && shaking.difference > MORE_JITTER) return bad(`its view jitters more, ${signed(shaking.difference)} a second`);
+    if (!told(nods)) return { problem: null, says: 'not known', known: false };
+    return { problem: null, says: told(turned) && told(shaking) ? 'no worse' : 'nods no more, the rest not known', known: true };
 }
 
 /** One row of the comparison: a candidate against the first. */
@@ -67,17 +73,25 @@ function comparison(rows, courses, first, name, limit) {
     const valid = rows.filter(row => !row.error);
     const score = compareScores(pairs(valid, courses, first, name, 'score'), limit);
     if (!score) return [name, '-', '-', '-', 'no course was run by both', '-', '-'];
-    // runs that crashed are in no mean, so a bot that crashes where it is hard would look good for it
-    const crashes = (candidate) => rows.filter(row => row.candidate === candidate && CRASH.test(row.error ?? '')).length;
-    const more = crashes(name) - crashes(first);
+    // runs with an error are in no mean, so who has them where it is hard would look good for it. Whose fault they are cannot
+    // be told: a mod can bring the game down, slow the PC, or take its own input for the owner's
+    const errors = (candidate) => rows.filter(row => row.candidate === candidate && row.error).length;
+    const more = errors(name) - errors(first);
+    const has = (candidate, course) => valid.some(row => row.candidate === candidate && row.course === course);
+    const missing = courses.filter(course => has(first, course) && !has(name, course));
     let verdict = `**${score.verdict}**`;
-    if (score.verdict !== 'worse' && more > 0) verdict = `**not settled: it crashed ${crashes(name)} times** (${score.verdict} otherwise)`;
-    if (score.verdict === 'worse' && more < 0) verdict = `**not settled: ${first} crashed ${crashes(first)} times** (worse otherwise)`;
+    const unsettled = more > 0 ? `it had ${errors(name)} errors, and ${first} ${errors(first)}` : missing.length ? `it has no valid run of ${missing.join(', ')}` : null;
+    if (score.verdict !== 'worse' && unsettled) verdict = `**not settled: ${unsettled}** (${score.verdict} otherwise)`;
+    if (score.verdict === 'worse' && more < 0) verdict = `**not settled: ${first} had ${errors(first)} errors, and it ${errors(name)}** (worse otherwise)`;
     const time = compareScores(pairs(valid.filter(row => row.success), courses, first, name, 'time'), limit);
-    const head = headProblem(valid, courses, first, name, limit);
-    if (score.verdict === 'better' && head && more <= 0) verdict = `**not better: ${head}** (better otherwise)`;
-    const faster = !time ? '-' : `${signed(time.difference)} s (${interval(time)}), ${{ better: 'slower', worse: 'faster' }[time.verdict] ?? time.verdict}${time.verdict === 'worse' && head ? `, but ${head}` : ''}`;
-    return [name, signed(score.difference), interval(score), chance(score.p), verdict, faster, head ?? 'no worse'];
+    const head = headBeside(valid, courses, first, name, limit);
+    if (score.verdict === 'better' && !unsettled) {
+        if (head.problem) verdict = `**not better: ${head.problem}** (better otherwise)`;
+        else if (!head.known) verdict += ', but how it moves its head is not known';
+    }
+    const but = head.problem ?? unsettled;
+    const faster = !time ? '-' : `${signed(time.difference)} s (${interval(time)}), ${{ better: 'slower', worse: 'faster' }[time.verdict] ?? time.verdict}${time.verdict === 'worse' && but ? `, but ${but}` : ''}`;
+    return [name, signed(score.difference), interval(score), chance(score.p), verdict, faster, head.says];
 }
 
 /** @param {Object} run - what results.json holds: {when, suite, courses, candidates, options, minutes, rows}. */
@@ -105,9 +119,9 @@ export function summarize({ when, suite, courses, candidates, options, minutes, 
         const [first, ...others] = names;
         const limit = 0.05 / others.length; // the more that are tried, the sooner one of them is lucky
         text.push(`## Compared with ${first}`, '',
-            table(['candidate', 'score difference', '95% interval', 'chance by luck alone', 'verdict', 'time of successes', 'head'],
+            table(['candidate', 'score difference', 'rough interval', 'chance by luck alone', 'verdict', 'time of successes', 'head'],
                 others.map(name => comparison(rows, courses, first, name, limit))), '',
-            'The verdict is on the score alone, over the courses both have runs of. "No difference shown" does not mean that there is none. "Too few runs" means that not even the clearest result could have been told from luck.', '',
+            `The verdict is on the score, over the courses both have runs of. A candidate with more errors of any kind than ${first}, or without a valid run of a course that ${first} has, is not called better. "No difference shown" does not mean that there is none. "Too few runs" means that not even the clearest result could have been told from luck. The real difference lies outside the interval in about 15 of 100 comparisons with 4 runs of one course, and in 8 with 8 runs of three.`, '',
             'A candidate that nods more is not called better, nor one that turns its head clearly more, or whose view clearly jitters more, on the courses both pass.', '');
     }
 
