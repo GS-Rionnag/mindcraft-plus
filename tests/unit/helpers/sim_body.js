@@ -3,7 +3,9 @@ import { setImmediate } from 'node:timers';
 import minecraftData from 'minecraft-data';
 import prismarine_physics from 'prismarine-physics';
 import { Vec3 } from 'vec3';
+import { Ears } from '../../../src/body/ears.js';
 import { WorldMemory } from '../../../src/body/memory.js';
+import { hears } from './sim_ears.js';
 
 // A player that moves as in the game, sees only what is in view, and turns as the mod turns it. No game needed, and a
 // hundred times quicker than one.
@@ -100,6 +102,10 @@ export class SimBody extends EventEmitter {
         };
         this.memory = new WorldMemory();
         this.memory.enter('sim', 'overworld');
+        this.ticks = 0;
+        this.ears = new Ears(() => this.ticks * 50);
+        this.ears.enter('sim', 'overworld');
+        this.creatures = []; // {id, type, x, y, z, height}, seen as blocks are
         this.has_control = false;
         this.keys = [];
         this.yaw = yaw;
@@ -128,6 +134,7 @@ export class SimBody extends EventEmitter {
     }
 
     tick() {
+        this.ticks++;
         this._turn();
         const { player } = this;
         const holds = (key) => this.has_control && this.keys.includes(key);
@@ -366,7 +373,28 @@ export class SimBody extends EventEmitter {
                 return hit && kind.seen.name !== 'glass';
             });
         }
-        if (cells.length) this.memory.learn({ world: 'sim', dimension: 'overworld', types, cells });
+        const entities = this._seenCreatures();
+        if (cells.length || entities.length) this.memory.learn({ world: 'sim', dimension: 'overworld', types, cells, entities });
+    }
+
+    _seenCreatures(range = 64) {
+        const { pos } = this.player;
+        return this.creatures.filter(({ x, y, z, height }) => {
+            const middle = { x, y: y + height / 2, z };
+            const [yaw, pitch] = this._angles(middle);
+            const way = [middle.x - pos.x, middle.y - pos.y - 1.62, middle.z - pos.z], away = Math.hypot(...way);
+            if (away > range || Math.abs(wrap(yaw - this.yaw)) > 51 || Math.abs(pitch - this.pitch) > 35) return false;
+            let hidden = false;
+            this._ray(way.map(v => v / away), away, (cell, kind, hit) => { hidden ||= hit; return hit; });
+            return !hidden;
+        }).map(creature => ({ ...creature }));
+    }
+
+    /** A sound at a place, of which the body hears what the mod would tell. */
+    play(sound, [x, y, z], volume = 1, range = 16) {
+        const { pos } = this.player;
+        const heard = hears([x - pos.x, y - pos.y - 1.62, z - pos.z], this.yaw, volume, range);
+        if (heard) this.ears.hear({ sound, ...heard, yaw: this.yaw }, this._state());
     }
 
     // ---- as ClientBody ----
@@ -394,7 +422,7 @@ export class SimBody extends EventEmitter {
             if (seen) (blocks[name] ??= { count: 0, nearest: [] }).nearest.push(at);
         }
         for (const type of Object.values(blocks)) type.count = type.nearest.length;
-        return Promise.resolve({ blocks, entities: [] });
+        return Promise.resolve({ blocks, entities: this._seenCreatures(range) });
     }
     blocksAt(positions) {
         return Promise.resolve(positions.map(at => this.memory.get(...at)).filter(block => block));

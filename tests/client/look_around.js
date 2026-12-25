@@ -7,6 +7,9 @@
 //   exact               the same for a block that it is asked to look at, so that the crosshair goes onto it
 //   nothing             a whole circle for what is not there
 //   notice              how many of twelve blocks around it are noticed while the head goes round
+//   heard_cow           one in 12 directions that made a sound just before: the head goes round the shorter way
+//   heard_enderman      the same for an enderman
+//   heard_wall          a cow behind a wall that made a sound: it is not found, and the report says about where it is by ear
 //   enderman_look       at night, 20 times asked to look at a living enderman: none gets angry
 //   enderman_go         and 20 times to go to one
 //   probe               three sounds, and what the mod tells of them. Only when named
@@ -33,7 +36,7 @@ const option = (name, value) => args.includes(name) ? args.splice(args.indexOf(n
 const against = option('--against', null);
 const rounds = Number(option('--rounds', 1));
 const film = option('--film', null);
-const chosen = args.length ? args : ['block', 'chest', 'cow', 'exact', 'nothing', 'notice', 'enderman_look', 'enderman_go', 'owner'];
+const chosen = args.length ? args : ['block', 'chest', 'cow', 'exact', 'nothing', 'notice', 'heard_cow', 'heard_enderman', 'heard_wall', 'enderman_look', 'enderman_go', 'owner'];
 const results = path.join(game, 'look_around');
 
 const HOME = [0.5, -60, 0.5];
@@ -221,6 +224,52 @@ async function around(name) {
     check(`${name}: no stop on the way`, now.every(row => !row.stops));
 }
 
+const FIELDS = ['event', 'sound', 'side', 'away', 'yaw'];
+/** No message may say more of a sound than its name, a side of five and a distance of three. */
+const checkMessages = (name, messages) => check(`${name}: what the mod tells of sounds holds no place and no id`, messages.length > 0 && messages.every(message => Object.keys(message).join() === FIELDS.join() &&
+    ['left', 'bit left', 'middle', 'bit right', 'right'].includes(message.side) && ['near', 'mid', 'far'].includes(message.away)), `${messages.length} messages`);
+
+/** A creature that is out of view mostly makes a sound, and 0.6 s later the bot looks for one. */
+async function heard(name) {
+    const { put, away, task, params } = THINGS[name];
+    const rows = [], messages = [];
+    await server('difficulty easy'); // endermen are not there in a peaceful world
+    for (let round = 0; round < 3 * rounds; round++) {
+        for (let i = 0; i < DIRECTIONS; i++) {
+            for (const way of (i + round) % 2 ? WAYS : WAYS.toReversed()) {
+                const angle = wrap(i * 360 / DIRECTIONS + 15 + (round % 3 - 1) * 8), far = 4 + (i * 5 + round * 3) % 10;
+                const at = [Math.floor(0.5 - Math.sin(angle * Math.PI / 180) * far), -60, Math.floor(0.5 + Math.cos(angle * Math.PI / 180) * far)];
+                const bearing = Math.atan2(HOME[0] - at[0] - 0.5, at[2] + 0.5 - HOME[2]) * 180 / Math.PI;
+                await home();
+                forget();
+                await server(put(at));
+                messages.push(...await heardWhile(async () => {
+                    await sound(name, [at[0] + 0.5, at[1], at[2] + 0.5]);
+                    await sleep(600);
+                }));
+                const { at: head, ...row } = await play(`${way} ${task}`, params);
+                const first = head.find(({ yaw }) => Math.abs(yaw - head[0].yaw) > 3);
+                const seen = head.find(({ yaw }) => Math.abs(wrap(bearing - yaw)) < 51);
+                rows.push({ way, angle: bearing, far, in_view: Math.abs(bearing) < 51, right: !!first && Math.sign(first.yaw - head[0].yaw) === Math.sign(bearing), on_screen: (seen ?? head.at(-1)).ms, off: Math.abs(wrap(bearing - head.at(-1).yaw)), late: null, ...row, head: head.map(({ ms, yaw, pitch }) => [ms, yaw, pitch]) });
+                await server(away(at));
+                await server(`kill @e[type=${name}]`);
+            }
+        }
+    }
+    report(`heard_${name}`, rows);
+    for (const way of WAYS) {
+        const all = rows.filter(row => row.way === way && !row.in_view), beside = all.filter(({ angle }) => Math.abs(angle) >= 60 && Math.abs(angle) <= 150);
+        const mean = (key) => all.reduce((sum, row) => sum + row[key], 0) / all.length;
+        console.log(`      ${way.padEnd(6)} ${name}, out of view: the shorter way ${beside.filter(row => row.right).length} of ${beside.length} from 60 to 150 degrees, ${all.filter(row => row.right).length} of ${all.length} in all; ` +
+            `on average ${(mean('on_screen') / 1000).toFixed(2)} s until it is on the screen, ${(mean('ends') / 1000).toFixed(2)} s until the head rests, ${mean('turned').toFixed(0)} degrees turned`);
+    }
+    const now = rows.filter(row => row.way === 'now'), beside = now.filter(({ angle }) => Math.abs(angle) >= 60 && Math.abs(angle) <= 150);
+    check(`${name}: at least 95% go round the shorter way from 60 to 150 degrees`, beside.filter(row => row.right).length >= beside.length * 0.95);
+    check(`${name}: found in every direction`, now.every(row => row.found));
+    check(`${name}: no stop on the way`, now.every(row => !row.stops));
+    checkMessages(name, messages);
+}
+
 /** Living endermen at night, 5 to 24 blocks away, and none may be angry afterwards. */
 async function endermen(task) {
     await server('difficulty easy');
@@ -250,8 +299,32 @@ async function endermen(task) {
 }
 
 const SCENES = {
+    heard_cow: () => heard('cow'),
+    heard_enderman: () => heard('enderman'),
     enderman_look: () => endermen('exact'),
     enderman_go: () => endermen('go'),
+
+    async heard_wall() {
+        const messages = [];
+        for (const [i, side] of [-1, 1, -1, 1].entries()) {
+            await home();
+            await server(`fill ${side * 5} -60 -12 ${side * 5} -54 12 stone`);
+            const cow = [side * 8 + 0.5, -60, i * 2 - 2.5];
+            await server(`summon cow ${cow.join(' ')} {NoAI:1b,Silent:1b}`);
+            await sleep(400);
+            forget();
+            const of_this = await heardWhile(async () => { await sound('cow', cow); await sleep(600); });
+            messages.push(...of_this);
+            const { found, message } = await play('now find', { target: { entity_type: 'cow' }, range: 24 });
+            const place = /That would be about \((-?\d+), (-?\d+), (-?\d+)\)/.exec(message)?.slice(1).map(Number);
+            check('a cow behind a wall is not found', !found);
+            check('and the report names a place by ear', place && Math.hypot(place[0] - cow[0], place[2] - cow[2]) <= 8, `${message} It is at ${cow.join(' ')}`);
+            await server(THINGS.cow.away());
+            await server('kill @e[type=cow]');
+            await server(`fill ${side * 5} -60 -12 ${side * 5} -54 12 air`);
+        }
+        checkMessages('wall', messages);
+    },
 
     block: () => around('block'),
     chest: () => around('chest'),

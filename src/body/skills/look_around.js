@@ -1,4 +1,5 @@
 import { setImmediate } from 'node:timers';
+import { wayToHeard } from '../ears.js';
 import { readLimits } from '../practice/limits.js';
 
 // Looking around for something, in one movement of the head. Whatever looks for a thing or a place uses this and has no
@@ -25,6 +26,7 @@ const clamp = (value, [least, most]) => Math.min(Math.max(value, least), most);
  *   {point} or {yaw, pitch}, or null. It may change its mind until the head turns there.
  * @param {number[]} how.height - the least and the most pitch the view may have on the way. Within that it stays as it is.
  * @param {{x, z}} [how.last] - where such a thing was seen before, to begin with that side.
+ * @param {Object} [how.heard] - the sound of such a thing, as Ears.last gives it, to begin with that side before any other.
  * @param {number} [how.way] - 1 to go round to the right and -1 to the left, when that is decided already.
  * @param {boolean} [how.again] - it is the second look, which is slower.
  * @param {boolean} [how.exact] - the crosshair goes onto a point that was found. Without it the head turns only until the
@@ -33,7 +35,7 @@ const clamp = (value, [least, most]) => Math.min(Math.max(value, least), most);
  * @param {function(): Promise} [how.look_well] - called at the end when nothing was found, before notice is asked once more.
  * @returns {Promise<Object|null>} what notice gave.
  */
-export async function lookAround(ctx, { notice, height, last, all = false, look_well, random = Math.random, way, again = false, exact = false }) {
+export async function lookAround(ctx, { notice, height, last, heard, all = false, look_well, random = Math.random, way, again = false, exact = false }) {
     const { body } = ctx;
     const person = limits();
     let state = await ctx.nextState();
@@ -41,7 +43,7 @@ export async function lookAround(ctx, { notice, height, last, all = false, look_
     let found = null, seen_for = null, turned = 0, { yaw } = state;
     const yaws = []; // one for each state on the way
     await body.lookRound({
-        turn: CIRCLE * (way ?? wayRound(body.memory, state, last, random)), pitch: clamp(state.pitch, height),
+        turn: CIRCLE * (way ?? wayRound(body.memory, state, last, random, heard)), pitch: clamp(state.pitch, height),
         speed: again ? person.look_again_speed : person.look_speed, varies: person.look_speed_varies_percent / 100, drift: person.look_height_drift,
         speed_up: person.look_speed_up_ms / 1000, slow_down: person.look_slow_down_ms / 1000,
     });
@@ -188,8 +190,8 @@ export class Lookout {
      *   first, and the state, and gives the one to turn to or null when none will do. It is the nearest without it.
      * @returns {Promise<Object[]>} what was noticed, the nearest first, or nothing when none will do.
      */
-    async around({ last, ...how }) {
-        const way = wayRound(this.memory, await this.ctx.nextState(), last, Math.random);
+    async around({ last, heard, ...how }) {
+        const way = wayRound(this.memory, await this.ctx.nextState(), last, Math.random, heard);
         const twice = this.range > SURE;
         const found = await this._round({ ...how, way, last_round: !twice });
         return found.length || !twice ? found : await this._round({ ...how, way, again: true });
@@ -228,7 +230,7 @@ export class Lookout {
 let good = null;
 
 /** The numbers of the person. The owner changes them while the bot plays, and a slip in the file must not stop it. */
-function limits() {
+export function limits() {
     try {
         good = readLimits().person;
     } catch (error) {
@@ -257,7 +259,9 @@ export function maySee(memory, state, point) {
 }
 
 /** 1 to go round to the right, -1 to the left. */
-export function wayRound(memory, state, last, random) {
+export function wayRound(memory, state, last, random, heard) {
+    const to_heard = heard ? wayToHeard(heard, state) : 0;
+    if (to_heard) return to_heard;
     if (last) {
         const off = wrap(Math.atan2(state.x - last.x, last.z - state.z) * 180 / Math.PI - state.yaw);
         if (Math.abs(off) > 20) return Math.sign(off);

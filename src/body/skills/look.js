@@ -1,8 +1,10 @@
-import { Lookout, restingPlace } from './look_around.js';
+import { placesOf, surelyNearer } from '../ears.js';
+import { Lookout, limits, maySee, restingPlace } from './look_around.js';
 
 const HEIGHT = [-10, 25]; // the head stays as high as it is when it looks around, unless that is at the sky or its feet
 const STARE_HEIGHT = [10, 25]; // the same for an enderman: it gets angry when the crosshair stays near its eyes for a moment
 const EYE = 1.62;
+const LONG_AGO = 60 * 1000; // ms. A creature seen longer ago than this may be anywhere, so one that is heard nearer goes first
 
 const round = (value) => Math.round(value);
 const middle = ([x, y, z]) => ({ x: x + 0.5, y: y + 0.5, z: z + 0.5 });
@@ -63,10 +65,24 @@ function recall(memory, target, state, range) {
     return entity ? foundEntity(entity) : null;
 }
 
+/**
+ * What was heard of a creature that was not found, in words: where it would be by ear. That is worked out here from the
+ * rough side and distance alone. A place in the open is left out, as long as there is another: it would have been seen.
+ */
+function heardText(memory, heard, state) {
+    const { blocks, places } = placesOf(heard);
+    const hidden = places.filter(({ x, z }) => !(memory.get(Math.floor(x), Math.floor(state.eye), Math.floor(z)) && maySee(memory, state, { x, y: state.eye, z })));
+    const ago = Math.max(1, Math.round(heard.ago / 1000));
+    const text = ` You heard one ${ago} second${ago === 1 ? '' : 's'} ago${blocks ? `, by ear about ${blocks} blocks away` : ''}, and do not see it.`;
+    if (!places.length) return text;
+    return `${text} That would be about ${(hidden.length ? hidden : places).map(({ x, z }) => atBlock([x, state.y, z].map(Math.floor))).join(' or ')}. Ears do not tell how high.`;
+}
+
 const describe = (target) => target.player ? `player ${target.player}` : target.entity_id !== undefined ? `entity ${target.entity_id}` : target.entity_type ?? target.block_type;
 
 /**
- * Finds a target and puts the crosshair on it. When it is not in view it goes by where it was seen before, and only then looks around.
+ * Finds a target and puts the crosshair on it. When it is not in view it goes by where it was seen before, and only then looks
+ * around, first to the side where a creature of that type was heard.
  * @param {Object} target - one of block_loc, block_type, entity_type, entity_id, player, as commands take them.
  * @param {number} [range]
  * @param {boolean} [to_go] - it is only to go there, so it is enough to have seen it. The head turns only as far as it takes to see it.
@@ -93,6 +109,9 @@ export async function find(ctx, target, range = 64, to_go = false) {
     const kind = target.entity_type ?? memory.entity(target.entity_id)?.type;
     const height = kind === 'enderman' ? STARE_HEIGHT : HEIGHT;
     const missed = new Set(); // what was not where it was remembered
+    // the ear knows a kind of creature, and never which one it was
+    const listen = (state) => target.entity_type ? body.ears?.last(target.entity_type, state, limits()) ?? null : null;
+    let heard = null, turned = false;
     const eyes = new Lookout(ctx, target.block_type
         ? { block: (name, at) => name === target.block_type ? foundBlock(name, at) : null }
         : { entity: entity => matches(entity, target) ? foundEntity(entity) : null }, range);
@@ -104,7 +123,9 @@ export async function find(ctx, target, range = 64, to_go = false) {
                 const state = await ctx.nextState();
                 const known = recall(memory, target, state, range);
                 const key = known && String(known.block ?? known.entity.id);
-                if (known && !missed.has(key)) {
+                heard = listen(state) ?? heard;
+                const nearer = !turned && heard && known?.entity && Date.now() - known.entity.seen_at > LONG_AGO && surelyNearer(heard, distance(known.entity, state));
+                if (known && !missed.has(key) && !nearer) {
                     if (to_go) return { ...known, seen: false, known: true, remembered: true };
                     missed.add(key);
                     await body.aimAt(known.point);
@@ -114,7 +135,10 @@ export async function find(ctx, target, range = 64, to_go = false) {
                     if (known.block ? hidden?.name === known.name : false) return { ...known, seen: true, known: true };
                     continue;
                 }
-                [found] = await eyes.around({ height, exact: !to_go, last: known ? undefined : recall(memory, target, state, Infinity)?.point });
+                if (turned) break;
+                turned = true;
+                [found] = await eyes.around({ height, exact: !to_go, heard, last: known ? undefined : recall(memory, target, state, Infinity)?.point });
+                if (!found && known && !missed.has(key)) continue; // what was passed over for the sound may be there still
             }
             if (!found) break;
             if (!to_go) await settle(ctx);
@@ -123,13 +147,16 @@ export async function find(ctx, target, range = 64, to_go = false) {
     } finally {
         eyes.close();
     }
-    const before = recall(memory, target, await ctx.nextState(), range);
+    const state = await ctx.nextState();
+    heard = listen(state) ?? heard;
+    const by_ear = heard ? heardText(memory, heard, state) : '';
+    const before = recall(memory, target, state, range);
     if (before) {
         const at = before.block ?? [before.entity.x, before.entity.y, before.entity.z].map(Math.floor);
         const { seen_at } = before.block ? memory.get(...before.block) : before.entity;
-        ctx.fail(`You do not see any ${describe(target)} from here. You last saw one at ${atBlock(at)}, ${seenAgo(seen_at)}, and it is hidden or gone now.`);
+        ctx.fail(`You do not see any ${describe(target)} from here. You last saw one at ${atBlock(at)}, ${seenAgo(seen_at)}, and it is hidden or gone now.${by_ear}`);
     } else {
-        ctx.fail(`You looked all around and do not see any ${describe(target)} within ${range} blocks, and have not seen one before. It may be hidden behind something.`);
+        ctx.fail(`You looked all around and do not see any ${describe(target)} within ${range} blocks, and have not seen one before. It may be hidden behind something.${by_ear}`);
     }
     return null;
 }

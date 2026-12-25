@@ -9,6 +9,9 @@
         "look_speed_up_ms: until it is at full speed. look_slow_down_ms: from full speed to rest. Shorter is snappier. It takes as little as half of that when it would run past the thing otherwise.",
         "look_height_drift: how many degrees the view goes up and down by itself on the way.",
         "look_off_middle_percent: how far from the middle of the screen the thing may stay: 0 is under the crosshair, 100 at the edge. look_off_middle_varies_percent: how much more or less, at most.",
+        "hear_ is for the ears: a sound tells which way round to look for a creature.",
+        "hear_reaction_ms: from when something sounded until the head can go by it. hear_reaction_varies_ms: how much more or less, at most.",
+        "hear_remember_s: for how many seconds it knows from which side a sound came.",
         "Only when it is asked to look at exactly that thing does the crosshair go onto it."
     ],
     "person": {
@@ -21,6 +24,9 @@
         "look_slow_down_ms": 380,
         "look_height_drift": 3,
         "look_off_middle_percent": 45,
-        "look_off_middle_varies_percent": 10
+        "look_off_middle_varies_percent": 10,
+        "hear_reaction_ms": 300,
+        "hear_reaction_varies_ms": 60,
+        "hear_remember_s": 10
     }
 }

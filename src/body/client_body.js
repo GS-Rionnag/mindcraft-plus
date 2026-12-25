@@ -1,4 +1,5 @@
 import { EventEmitter } from 'events';
+import { Ears } from './ears.js';
 import { WorldMemory } from './memory.js';
 
 // names of players come from the server, which can put anything in them: a line of its own, for instance
@@ -26,6 +27,7 @@ export class ClientBody extends EventEmitter {
         this.state = null; // the player's own state, null when not in a world
         this.has_control = false;
         this.memory = new WorldMemory(); // what was seen, also what is out of view now
+        this.ears = new Ears(); // what was heard lately, by name, side and rough distance only
         link.on('connected', hello => {
             this.player = hello.player;
             this.emit('connected');
@@ -39,10 +41,13 @@ export class ClientBody extends EventEmitter {
         link.on('event', event => {
             if (event.event === 'state') {
                 this.memory.enter(event.world, event.dimension);
+                this.ears.enter(event.world, event.dimension);
                 this.state = event;
                 this.emit('state', event);
             } else if (event.event === 'seen') {
                 this.memory.learn({ ...event, entities: event.entities?.map(named) });
+            } else if (event.event === 'heard') {
+                this.ears.hear(event, this.state);
             } else if (event.event === 'control') {
                 this._control(event.bot, event.reason);
             } else if (['message', 'stop', 'resume'].includes(event.event)) {
