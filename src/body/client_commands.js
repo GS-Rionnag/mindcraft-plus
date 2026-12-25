@@ -56,7 +56,7 @@ export function clientQueries() {
 
 export function clientActions() {
     const stop = from(actionsList, '!stop'); // looked up now: later the list has the one below in its place
-    const same = ['!stfu', '!restart', '!clearChat', '!goal', '!endGoal', '!setTimer'].map(name => from(actionsList, name));
+    const same = ['!stfu', '!restart', '!clearChat', '!setTimer'].map(name => from(actionsList, name));
     return [
         rebuilt(actionsList, '!stop', {
             // for the model, and so only for what it does itself. The owner's own !stop does not come here
@@ -67,6 +67,8 @@ export function clientActions() {
             },
         }),
         ...same,
+        rebuilt(actionsList, '!goal', { perform: (agent, prompt) => agent.setGoal(prompt) }),
+        rebuilt(actionsList, '!endGoal', { perform: (agent) => agent.endGoal() }),
         {
             name: '!resume',
             operatorOnly: true,
