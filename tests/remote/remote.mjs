@@ -18,7 +18,8 @@
 //   --with <file or folder>     something git ignores that the command needs. Can be given more than once
 //   --env <NAME>                an environment variable to take along, or NAME=value. Can be given more than once
 //   --no-back                   leave the files it made there
-//   --host <name>               the ssh name of the machine, nzxt if not given (or MINDCRAFT_TEST_HOST)
+//   --host <name>               the ssh name of the machine, nzxt if not given (or MINDCRAFT_TEST_HOST). local is this machine, without ssh:
+//                               agent.mjs is for that
 //
 // The workspace goes there as a git commit nobody sees: new files too, unless git ignores them, and only what the other side does not have.
 // Your index, branch and files are not touched. When this is stopped, in whatever way, the run there is stopped as well.
@@ -105,6 +106,11 @@ function extra(root) {
     return files;
 }
 
+// the other machine may be this one, for those who work on it: the same queue, only without ssh
+const local = options.host === 'local';
+const over = (command) => local ? ['bash', ['-c', `cd && ${command}`]] : ['ssh', [...SSH, options.host, command]];
+const repo = local ? path.join(os.homedir(), HOME, 'repo.git') : `${options.host}:${HOME}/repo.git`;
+
 const there = fileURLToPath(new URL('there.mjs', import.meta.url));
 const script = `${HOME}/bin/there-${createHash('sha256').update(readFileSync(there)).digest('hex').slice(0, 12)}.mjs`;
 
@@ -127,7 +133,7 @@ function unreachable(why) {
 /** Makes sure that there.mjs and the repository are there. */
 async function prepare() {
     const ssh = (command, more) => patiently(() => {
-        const { status, stderr } = spawnSync('ssh', [...SSH, options.host, command], { encoding: 'utf8', ...more });
+        const { status, stderr } = spawnSync(...over(command), { encoding: 'utf8', ...more });
         return { status, stderr, refused: status === 255 };
     });
     const known = await ssh(`test -d ${HOME}/repo.git && touch ${script} 2>/dev/null && test -s ${script}`);
@@ -143,7 +149,7 @@ function takeBack(id, root) {
     // the tar of Windows, since the one of Git takes C: for the name of a computer
     const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot, 'System32', 'tar.exe') : 'tar';
     return new Promise(resolve => {
-        const from = spawn('ssh', [...SSH, options.host, `node ${script} take`], { stdio: ['pipe', 'pipe', 'inherit'] });
+        const from = spawn(...over(`node ${script} take`), { stdio: ['pipe', 'pipe', 'inherit'] });
         from.stdin.on('error', () => {});
         from.stdin.end(JSON.stringify({ id }) + '\n');
         let to = null, all = 0;
@@ -179,7 +185,7 @@ let stop = () => process.exit(130);
 /** Runs it there. refused is whether there was no connection at all, so that nothing has begun. */
 function run() {
     return new Promise(resolve => {
-        const child = spawn('ssh', [...SSH, options.host, `node ${script} run`], { stdio: ['pipe', 'pipe', 'pipe'] });
+        const child = spawn(...over(`node ${script} run`), { stdio: ['pipe', 'pipe', 'pipe'] });
         let heard = false;
         let complaint = '';
         for (const [from, to] of [[child.stdout, process.stdout], [child.stderr, process.stderr]]) {
@@ -205,7 +211,7 @@ function run() {
 async function main() {
     await prepare();
     const pushed = await patiently(() => {
-        const { status, stderr } = spawnSync('git', ['push', '--quiet', '--no-verify', `${options.host}:${HOME}/repo.git`, `${commit}:refs/runs/${id}`],
+        const { status, stderr } = spawnSync('git', ['push', '--quiet', '--no-verify', repo, `${commit}:refs/runs/${id}`],
             { cwd: root, encoding: 'utf8', env: { ...process.env, GIT_SSH_COMMAND: `ssh ${SSH.join(' ')}` } });
         return { status, stderr, refused: status !== 0 };
     });
