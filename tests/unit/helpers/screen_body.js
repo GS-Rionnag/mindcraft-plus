@@ -2,18 +2,22 @@ import { MiningBody } from './mining_body.js';
 import { FUEL, SMELTING, recipesFor } from '../../../src/body/recipes.js';
 
 const ARMOR = ['helmet', 'chestplate', 'leggings', 'boots']; // slots 39 to 36 of the inventory
-const maxOf = (name) => /_(pickaxe|axe|sword|shovel|helmet|chestplate|leggings|boots)$|^shield$/.test(name) ? 1 : name === 'ender_pearl' ? 16 : 64;
+const maxOf = (name) => /_(pickaxe|axe|sword|shovel|helmet|chestplate|leggings|boots)$|^shield$/.test(name) ? 1 : ['ender_pearl', 'bucket', 'honey_bottle'].includes(name) ? 16 : 64;
 const EMPTY = { count: 0 };
+// what stays of an item that is crafted with or burned
+const REMAINS = { honey_bottle: 'glass_bottle', milk_bucket: 'bucket', lava_bucket: 'bucket' };
+const OPENING = 60; // states the mod waits for a screen
 
 /**
  * A MiningBody with inventory screens that follow the game's rules, written apart from what the skills expect of them.
  * Options: chests and furnaces as {'x,y,z': [{slot, name, count}]}, slips: how likely a move of the cursor ends on the slot
- * next to it (seed: which of them do), stop_at: the click at which the owner takes over, speed: states for one smelted item.
+ * next to it (seed: which of them do), stop_at: the click at which the owner takes over, speed: states for one smelted item,
+ * lag: states until a screen that was asked for opens, undo: states after which the server takes clicks in a chest back.
  */
 export class ScreenBody extends MiningBody {
-    constructor({ chests = {}, furnaces = {}, slips = 0, seed = 1, stop_at = 0, speed = 3, ...options } = {}) {
+    constructor({ chests = {}, furnaces = {}, slips = 0, seed = 1, stop_at = 0, speed = 3, lag = 0, undo = 0, ...options } = {}) {
         super(options);
-        Object.assign(this, { slips, seed, stop_at, speed, clicks: 0, thrown: {}, open: null, cursor: { ...EMPTY }, boxes: {} });
+        Object.assign(this, { slips, seed, stop_at, speed, lag, undo, uses: 0, use_delay: 0, coming: [], clicks: 0, thrown: {}, open: null, cursor: { ...EMPTY }, boxes: {} });
         for (const [at, items] of Object.entries(chests)) this.boxes[at] = this._box(27, items);
         for (const [at, items] of Object.entries(furnaces)) this.boxes[at] = Object.assign(this._box(3, items), { fire: 0, done: 0 });
     }
@@ -80,7 +84,7 @@ export class ScreenBody extends MiningBody {
         const top = Math.min(...filled.map(({ row }) => row));
         const side = Math.min(...filled.map(({ column }) => column));
         // the only things the tests craft
-        for (const name of ['oak_planks', 'stick', 'crafting_table', 'wooden_pickaxe', 'iron_ingot', 'iron_nugget', 'torch']) {
+        for (const name of ['oak_planks', 'stick', 'crafting_table', 'wooden_pickaxe', 'iron_ingot', 'iron_nugget', 'torch', 'sugar']) {
             for (const { cells, count } of recipesFor(name)) {
                 if (cells.length !== filled.length) continue;
                 const cell_top = Math.min(...cells.map(({ row }) => row));
@@ -103,7 +107,9 @@ export class ScreenBody extends MiningBody {
         };
     }
 
-    screen() { return Promise.resolve(this._show()); }
+    /** What the bot is shown: only the screen that opened for it. */
+    _own_screen() { return this.open?.foreign ? null : this._show(); }
+    screen() { return Promise.resolve(this._own_screen()); }
 
     openInventory() {
         return this._open({ type: 'inventory', grid: this._box(4, []) });
@@ -117,13 +123,13 @@ export class ScreenBody extends MiningBody {
 
     containerOpens() {
         return new Promise((resolve, reject) => {
-            this.opening = resolve;
-            setTimeout(() => reject(new Error('Nothing opened.')), 60);
+            this.opening = { resolve, reject, left: OPENING };
         });
     }
 
     closeScreen() {
-        this._leave();
+        this.cursor_at_close = { ...this.cursor };
+        if (!this.open?.foreign) this._leave();
         return Promise.resolve();
     }
 
@@ -142,6 +148,10 @@ export class ScreenBody extends MiningBody {
     owner(reason) {
         this._leave();
         super.owner(reason);
+    }
+
+    _dropRest(stack) {
+        if (stack.count) this._drop(stack);
     }
 
     _drop({ name, count }) {
@@ -164,7 +174,7 @@ export class ScreenBody extends MiningBody {
     }
 
     clickSlot(index, { button = 'left', shift = false, times = 1 } = {}) {
-        if (!this.has_control || !this.open) return Promise.reject(new Error('You have no screen open.'));
+        if (!this.has_control || !this.open || this.open.foreign) return Promise.reject(new Error('You have no screen open.'));
         // the cursor goes to the slot once, however often it clicks there
         const slipped = this._random() < this.slips && index >= 0;
         for (let i = 0; i < times; i++) {
@@ -174,6 +184,10 @@ export class ScreenBody extends MiningBody {
                 return Promise.reject(new Error('The owner has control.'));
             }
             const slots = this._slots();
+            if (this.undo && this.open.box) {
+                this.truth ??= { items: this.items, box: this.open.box, was: this.open.box.map(stack => ({ ...stack })) };
+                this.truth.left = this.undo;
+            }
             this._click(slots, slipped ? (index + 1) % slots.length : index, button, shift);
         }
         return Promise.resolve(this._show());
@@ -233,7 +247,15 @@ export class ScreenBody extends MiningBody {
         const first = this._result().name;
         while ((result = this._result()).count && result.name === first) {
             if (!shift && this.cursor.count && (this.cursor.name !== result.name || this.cursor.count + result.count > maxOf(result.name))) return;
-            grid.forEach((stack, i) => { if (stack.count) grid[i] = stack.count > 1 ? { ...stack, count: stack.count - 1 } : { ...EMPTY }; });
+            const mine = slots.filter(({ container }) => ['hotbar', 'inventory'].includes(container));
+            grid.forEach((stack, i) => {
+                if (!stack.count) return;
+                grid[i] = stack.count > 1 ? { ...stack, count: stack.count - 1 } : { ...EMPTY };
+                if (!REMAINS[stack.name]) return;
+                const rest = { name: REMAINS[stack.name], count: 1 };
+                if (!grid[i].count) grid[i] = rest;
+                else this._dropRest(this._insert(rest, mine));
+            });
             if (!shift) {
                 this.cursor = { name: result.name, count: this.cursor.count + result.count };
                 return;
@@ -246,19 +268,46 @@ export class ScreenBody extends MiningBody {
 
     tick() {
         for (const box of Object.values(this.boxes)) if ('fire' in box) this._smelt(box);
-        const { target } = this.state;
-        if (this.opening && this.has_control && this.keys.includes('use') && target?.block) {
-            const at = target.block.join();
-            const type = { crafting_table: 'crafting', chest: 'generic_9x3', furnace: 'furnace' }[target.name];
-            if (type && !this.stuck_lid) {
-                this.keys = [];
-                this.open = { type, box: this.boxes[at], ...(type === 'crafting' && { grid: this._box(9, []) }) };
-                this.opening(this._show());
-                this.opening = null;
-            }
+        this._undo();
+        this._useBlock();
+        if (this.opening && --this.opening.left <= 0) {
+            this.opening.reject(new Error('No screen opened.'));
+            this.opening = null;
         }
-        this.state.screen = !!this.open;
+        this.state.screen = !!this.open && !this.open.foreign;
+        if (this.open?.foreign) this.state.waiting_for = 'menu';
+        else delete this.state.waiting_for;
         super.tick();
+    }
+
+    /** While the button is down the game clicks every 4 ticks. The server opens a screen for each click, in place of the last. */
+    _useBlock() {
+        const { target } = this.state;
+        if (this.use_delay) this.use_delay--;
+        if (this.has_control && !this.open && !this.use_delay && this.keys.includes('use') && target?.block) {
+            this.use_delay = 4;
+            this.uses++;
+            const type = { crafting_table: 'crafting', chest: 'generic_9x3', furnace: 'furnace' }[target.name];
+            if (type && !this.stuck_lid) this.coming.push({ left: this.lag, type, at: target.block.join() });
+        }
+        for (const screen of this.coming) screen.left--;
+        while (this.coming.length && this.coming[0].left < 0) {
+            const { type, at } = this.coming.shift();
+            this._leave();
+            this.open = { type, box: this.boxes[at], foreign: !this.opening, ...(type === 'crafting' && { grid: this._box(9, []) }) };
+            this.keys = [];
+            this.opening?.resolve(this._show());
+            this.opening = null;
+        }
+    }
+
+    _undo() {
+        if (!this.truth || --this.truth.left > 0) return;
+        const { items, box, was } = this.truth;
+        this.items = items;
+        this.cursor = { ...EMPTY };
+        was.forEach((stack, i) => { box[i] = stack; });
+        this.truth = null;
     }
 
     _smelt(box) {
@@ -267,7 +316,7 @@ export class ScreenBody extends MiningBody {
         const can = input.count && (!output.count || (output.name === result && output.count < 64));
         if (!box.fire && can && fuel.count) {
             box.fire = Math.round(FUEL[fuel.name] * this.speed);
-            box[1] = fuel.count > 1 ? { ...fuel, count: fuel.count - 1 } : { ...EMPTY };
+            box[1] = fuel.count > 1 ? { ...fuel, count: fuel.count - 1 } : REMAINS[fuel.name] ? { name: REMAINS[fuel.name], count: 1 } : { ...EMPTY };
         }
         if (!box.fire) return;
         box.fire--;

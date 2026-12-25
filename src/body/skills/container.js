@@ -6,6 +6,7 @@ import { closeLeft, inScreen } from './screen.js';
 // Getting to a chest, crafting table or furnace and opening it.
 
 const LOOKS_AROUND = 5; // views that make a full circle
+const CLICK = 3; // states in which the button goes down and is seen by the game, but fewer than the 4 ticks of a second click
 const NEAR = 4; // blocks from the eye, within reach of any part of it that is seen
 
 /**
@@ -101,24 +102,32 @@ async function reach(ctx, place) {
 }
 
 /**
+ * Clicks the block under the crosshair once and gives the screen that opens, or null. While the button is down the game
+ * clicks again every 4 ticks, and a second screen would take the place of the first on a server that is slower than that.
+ */
+async function clickOpen(ctx, block) {
+    const { body } = ctx;
+    const opened = body.containerOpens().catch(() => null);
+    await body.hold(['use'], block);
+    for (let i = 0; i < CLICK; i++) await ctx.nextState();
+    await body.hold([]);
+    const screen = await opened;
+    ctx.check();
+    return screen;
+}
+
+/**
  * Goes to a block that has a screen, opens it, works in it and closes it.
  * @param {string[]} types - the screens it may have. Any other is closed again.
  * @returns {Promise<{problem: string} | {result}>}
  */
 export async function atBlock(ctx, place, types, fn) {
-    const { body } = ctx;
     await closeLeft(ctx);
     const problem = await reach(ctx, place);
     if (problem) return { problem };
-    const opened = body.containerOpens();
-    opened.catch(() => {}); // waited for below, after the click
-    await body.hold(['use'], place.block);
-    let screen = null;
-    try {
-        screen = await opened;
-    } catch { /* told below */ }
-    if (!screen) await body.hold([]); // the mod lets go of the button itself when a screen opens
-    if (!screen) return { problem: `The ${place.name} at ${placeText(place.block)} did not open. A block on top of a chest keeps it shut, and some places are protected.` };
+    // the second click comes when the mod has waited 3 seconds, longer than any server one can play on takes
+    const screen = await clickOpen(ctx, place.block) ?? await clickOpen(ctx, place.block);
+    if (!screen) return { problem: `The ${place.name} at ${placeText(place.block)} did not open, though you clicked it twice and waited. A block on top of a chest keeps it shut, and some places are protected.` };
     return inScreen(ctx, () => Promise.resolve(screen), async work => {
         if (!types.some(type => screen.type === type || type.test?.(screen.type))) return { problem: `Clicking the ${place.name} opened something else, which you closed again.` };
         return { result: await fn(work) };

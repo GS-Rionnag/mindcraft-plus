@@ -12,6 +12,10 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import mindcraftplus.client.MindcraftClient;
 import net.fabricmc.api.ClientModInitializer;
 import net.minecraft.client.Minecraft;
@@ -55,6 +59,27 @@ public final class DevDriver implements ClientModInitializer {
     /** Focus changes the test did not ask for: someone used the window, which can fail a test. */
     private static final List<String> outside_focus = new CopyOnWriteArrayList<>();
     private static boolean asked_focus;
+
+    /** What the client sends waits here for lag milliseconds, in order, as if the server were far away. */
+    private static final ScheduledExecutorService wire = Executors.newSingleThreadScheduledExecutor(work -> {
+        Thread thread = new Thread(work, "mindcraft-dev-lag");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private static final AtomicInteger on_the_way = new AtomicInteger();
+    private static volatile int lag;
+
+    /** @return whether the packet is sent later, by running send again */
+    public static boolean delay(Runnable send) {
+        // what comes after a delayed packet must not overtake it when the lag ends
+        if (Thread.currentThread().getName().equals("mindcraft-dev-lag") || lag == 0 && on_the_way.get() == 0) return false;
+        on_the_way.incrementAndGet();
+        wire.schedule(() -> {
+            send.run();
+            on_the_way.decrementAndGet();
+        }, lag, TimeUnit.MILLISECONDS);
+        return true;
+    }
 
     public static void focusChanged(boolean focused) {
         if (!asked_focus) outside_focus.add((focused ? "gained " : "lost ") + java.time.LocalTime.now());
@@ -149,6 +174,7 @@ public final class DevDriver implements ClientModInitializer {
                 asked_focus = false;
             }
             case "resize" -> GLFW.glfwSetWindowSize(window, number(request, "width"), number(request, "height"));
+            case "lag" -> lag = number(request, "ms");
             case "gui_scale" -> {
                 minecraft.options.guiScale().set(number(request, "scale"));
                 minecraft.resizeGui();

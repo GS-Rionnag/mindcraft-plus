@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { TASKS } from '../../src/body/skills/index.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
+import { inInventory } from '../../src/body/skills/screen.js';
 import { craftingPlan } from '../../src/body/skills/craft.js';
 import { ScreenBody } from './helpers/screen_body.js';
 
@@ -204,4 +205,95 @@ test('the head moves only for a reason', async () => {
         assert.equal(await during('craftRecipe', { recipe_name: 'oak_planks' }), '');
         assert.equal(await during('equip', { item_name: 'oak_log' }), '');
     });
+});
+
+test('a slow server gets one click on a chest, and the screen it opens is worked in', async () => {
+    for (const lag of [1, 6, 30]) {
+        await withBody({ lag, chests: { [NEAR]: [{ slot: 0, name: 'bread', count: 10 }] }, blocks: { [NEAR]: 'chest' } }, async (body, run) => {
+            const result = await run('takeFromChest', { items: { bread: 4 } });
+            assert.ok(result.success, `lag ${lag}: ${result.message}`);
+            assert.equal(count(body, 'bread'), 4);
+            assert.equal(body.uses, 1, `clicks with a lag of ${lag}`);
+        });
+    }
+    await withBody({ blocks: { [NEAR]: 'chest' }, chests: { [NEAR]: [] } }, async (body, run) => {
+        body.stuck_lid = true;
+        assert.match((await run('viewChest', {})).message, /did not open/);
+        assert.equal(body.uses, 2, 'it tries once more, after a long wait');
+    });
+});
+
+test('what the server takes back is not told as done', async () => {
+    for (const undo of [2, 8, 15]) {
+        await withBody({ undo, chests: { [NEAR]: [{ slot: 0, name: 'diamond', count: 5 }] }, blocks: { [NEAR]: 'chest' }, items: [{ slot: 0, name: 'coal', count: 5 }] }, async (body, run) => {
+            for (const [name, items] of [['takeFromChest', { diamond: 5 }], ['putInChest', { coal: 5 }]]) {
+                const result = await run(name, { items });
+                assert.equal(result.success, false, `${name}, undone after ${undo}: ${result.message}`);
+                assert.match(result.message, /server/, `${name}, undone after ${undo}`);
+                assert.doesNotMatch(result.message, /full/);
+            }
+            assert.equal(count(body, 'coal'), 5);
+        });
+    }
+});
+
+test('what is left over from crafting has to fit too', async () => {
+    await withBody({ items: [{ slot: 0, name: 'honey_bottle', count: 16 }, ...full('dirt', 1)] }, async (body, run) => {
+        const result = await run('craftRecipe', { recipe_name: 'sugar', num: 16 });
+        assert.equal(result.success, false);
+        assert.match(result.message, /inventory is full/);
+        assert.deepEqual(body.thrown, {});
+    });
+    await withBody({ items: [{ slot: 0, name: 'honey_bottle', count: 16 }, ...full('dirt', 2)] }, async (body, run) => {
+        assert.ok((await run('craftRecipe', { recipe_name: 'sugar', num: 16 })).success);
+        assert.deepEqual(body.thrown, {});
+        assert.deepEqual([count(body, 'sugar'), count(body, 'glass_bottle')], [48, 16]);
+    });
+});
+
+test('the empty bucket of lava that was burned comes back', async () => {
+    await withBody({ furnaces: { [NEAR]: [] }, blocks: { [NEAR]: 'furnace' }, items: [{ slot: 0, name: 'raw_iron', count: 3 }, { slot: 1, name: 'lava_bucket', count: 1 }] }, async (body, run) => {
+        const result = await run('smeltItem', { item_name: 'raw_iron', num: 3 });
+        assert.ok(result.success, result.message);
+        assert.match(result.message, /bucket back/);
+        assert.equal(count(body, 'bucket'), 1);
+    });
+});
+
+test('a fire that goes out ends the wait, and the rest comes back', async () => {
+    await withBody({ furnaces: { [NEAR]: [] }, blocks: { [NEAR]: 'furnace' }, speed: 20, items: [{ slot: 0, name: 'raw_iron', count: 3 }, { slot: 1, name: 'coal', count: 1 }] }, async (body, run) => {
+        const task = run('smeltItem', { item_name: 'raw_iron', num: 3 });
+        while (!body.boxes[NEAR][2].count) await body.nextState();
+        body.boxes[NEAR].fire = 1;
+        const result = await task;
+        assert.equal(result.success, false);
+        assert.match(result.message, /fire went out/);
+        assert.equal(count(body, 'raw_iron') + count(body, 'iron_ingot'), 3);
+        assert.ok(count(body, 'iron_ingot') > 0);
+    });
+});
+
+test('a result that a slip took out counts', async () => {
+    // with this seed a slip lands on the result with nothing on the cursor
+    await withBody({ slips: 0.1, seed: 744386, items: [{ slot: 8, name: 'oak_log', count: 3 }] }, async (body, run) => {
+        for (const recipe_name of ['oak_planks', 'stick', 'crafting_table']) assert.ok((await run('craftRecipe', { recipe_name, num: recipe_name === 'oak_planks' ? 3 : 1 })).success);
+        assert.equal(count(body, 'crafting_table'), 1);
+    });
+});
+
+test('what is on the cursor is put down before the screen closes', async () => {
+    await withBody({ items: [{ slot: 0, name: 'dirt', count: 5 }] }, async (body) => {
+        const task = { run: ctx => inInventory(ctx, work => work.click(36)) };
+        await new TaskRunner(body, { task }).run('task', {});
+        assert.deepEqual(body.cursor_at_close, { count: 0 });
+        assert.equal(count(body, 'dirt'), 5);
+    });
+});
+
+test('a slip does not make it move more than was asked', async () => {
+    await Promise.all(Array.from({ length: 40 }, (_, i) => 7919 * (i + 1)).map(seed => withBody({ slips: 0.1, seed, blocks: { [NEAR]: 'chest' },
+        chests: { [NEAR]: [{ slot: 0, name: 'bread', count: 5 }, { slot: 1, name: 'bread', count: 5 }, { slot: 2, name: 'coal', count: 64 }, { slot: 3, name: 'coal', count: 20 }] } }, async (body, run) => {
+        const result = await run('takeFromChest', { items: { bread: 2, coal: 70 } });
+        if (result.success) assert.deepEqual([count(body, 'bread'), count(body, 'coal')], [2, 70], `seed ${seed}`);
+    })));
 });

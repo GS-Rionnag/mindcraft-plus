@@ -1,13 +1,11 @@
-import { readFileSync, rmSync, writeFileSync } from 'fs';
-import process from 'process';
 import { craftingPlan } from './skills/craft.js';
+import { KeptStops } from './kept_stops.js';
 import { entitiesText, inventoryText, viewText } from './skills/look.js';
 import { TASKS } from './skills/index.js';
 import { TOOLS, WAIT_MS } from './tools.js';
 
 const HOLD_MS = 30000; // an agent thinks between two tasks, and keeps the controls for this long
 const NAME_CHARS = 24;
-const BY_OWNER = ['input', 'command', 'key'];
 const STOPS = {
     input: 'The owner took the controls with their keyboard or mouse',
     command: 'The owner told you to stop',
@@ -31,30 +29,29 @@ const error = (text) => ({ text, error: true });
  * its own (mcp.js), and is a driver of the TaskRunner that waits its turn.
  *
  * After the owner stopped it no task runs for any of them until one calls resume, or the owner types /bot resume.
- * That is kept in stop_file for when the agent process restarts, and forgotten when the owner starts mindcraft anew.
+ * That is in kept too, for when the agent process restarts.
  */
 export class OutsideAgents {
     /**
      * @param {function(Object): string | undefined} targetProblem - what is wrong with a target param, if anything.
      */
-    constructor(runner, targetProblem = () => undefined, { wait_ms = WAIT_MS, hold_ms = HOLD_MS, stop_file = null } = {}) {
+    constructor(runner, targetProblem = () => undefined, { wait_ms = WAIT_MS, hold_ms = HOLD_MS, kept = new KeptStops() } = {}) {
         this.runner = runner;
         this.body = runner.body;
         this.targetProblem = targetProblem;
         this.wait_ms = wait_ms;
         this.hold_ms = hold_ms;
         this.drivers = new Set(); // {name, yields, timer}, one per connection
-        this.stop_file = stop_file;
-        this.stopped = this._keptStop(); // why, a key of STOPS
-        this.unfinished = null; // the task the owner cut off, as {name, params, driver}
+        this.kept = kept;
+        this.stopped = kept.get('outside'); // why, a key of STOPS
+        this.unfinished = null; // the task that was cut off by that, as {name, params, driver}
         this.task = null; // the latest: {id, name, driver, began, result, ended}
         this.next_id = 1;
+        runner.on('owner_stop', reason => this._setStopped(reason));
         runner.on('stopped', (reason, driver) => {
-            const ours = this.drivers.has(driver);
-            if (!ours && !BY_OWNER.includes(reason)) return;
-            this.stopped = reason;
-            this._keepStop();
-            if (ours) this.unfinished = runner.unfinished;
+            if (!this.drivers.has(driver)) return;
+            this._setStopped(reason);
+            this.unfinished = runner.unfinished;
         });
     }
 
@@ -125,7 +122,6 @@ export class OutsideAgents {
         if (runner.driver && runner.driver !== driver) return error(this._busyText());
         const task = { id: this.next_id++, name, driver, began: Date.now(), result: null };
         this.task = task;
-        this.unfinished = null;
         console.log(`${driver.name} started ${name}:`, JSON.stringify(params));
         task.ended = runner.run(name, params, driver).then(result => {
             task.result = result;
@@ -219,7 +215,6 @@ export class OutsideAgents {
         if (runner.driver && runner.driver !== driver) return error(this._busyText());
         if (!this.stopped && !runner.stopped) return ok('You are not stopped. Start a task when you want.');
         const task = this.unfinished;
-        this.unfinished = null; // done again now, or dropped
         this.allow();
         runner.allow();
         if (task && restart_task) return this._start(driver, task.name, task.params);
@@ -228,31 +223,20 @@ export class OutsideAgents {
 
     // ---- for the owner's side ----
 
-    /** The owner lets outside agents act again. @returns {boolean} whether they were stopped. */
+    /**
+     * The owner lets outside agents act again. The task that was cut off is forgotten: who wants it again takes it first.
+     * @returns {boolean} whether they were stopped.
+     */
     allow() {
         const was_stopped = this.stopped !== null;
-        this.stopped = null;
-        if (was_stopped && this.stop_file) rmSync(this.stop_file, { force: true });
+        this.unfinished = null;
+        this._setStopped(null);
         return was_stopped;
     }
 
-    // The parent process is mindcraft itself, which restarts this one. Another parent means that the owner started it anew
-    _keepStop() {
-        if (!this.stop_file) return;
-        try {
-            writeFileSync(this.stop_file, JSON.stringify({ reason: this.stopped, mindcraft: process.ppid }));
-        } catch (err) {
-            console.error('Could not keep the stop for a restart:', err.message);
-        }
-    }
-
-    _keptStop() {
-        try {
-            const { reason, mindcraft } = JSON.parse(readFileSync(this.stop_file, 'utf8'));
-            return mindcraft === process.ppid ? reason : null;
-        } catch {
-            return null; // there is none
-        }
+    _setStopped(reason) {
+        this.stopped = reason;
+        this.kept.set('outside', reason);
     }
 
     /** The owner typed /bot resume, and it was an outside agent they had stopped. @returns {string} what to tell them. */
@@ -260,7 +244,6 @@ export class OutsideAgents {
         const task = this.unfinished;
         const other = this.runner.driver?.name;
         if (task && other) return `${other} is playing now, so ${task.driver.name} stays stopped. Type /bot resume again when ${other} is done.`;
-        this.unfinished = null;
         this.allow();
         this.runner.allow();
         if (!task) return MAY_ACT;

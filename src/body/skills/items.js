@@ -1,7 +1,7 @@
 import { settle } from './look.js';
 import { HOTBAR, itemCounts, placeText, plain, selectSlot } from './hands.js';
 import { atBlock, given, search } from './container.js';
-import { Misclick, OUTSIDE, PLAYER, inInventory, roomIn } from './screen.js';
+import { Misclick, OUTSIDE, PLAYER, inInventory, roomIn, settled } from './screen.js';
 
 // Items in the player's own inventory and in chests.
 
@@ -14,7 +14,7 @@ const HELD = 36; // the first slot of the hotbar in the inventory screen
 
 const entries = (items) => Object.entries(items).map(([name, count]) => [plain(name), count]);
 const quoted = (label) => `, named ${JSON.stringify(label)} by someone`;
-const listed = (counts) => Object.entries(counts).map(([name, count]) => `${count} ${name}`).join(', ');
+const listed = (counts) => Object.entries(counts).filter(([, count]) => count).map(([name, count]) => `${count} ${name}`).join(', ');
 
 // ---- equip ----
 
@@ -206,6 +206,24 @@ async function eachChest(ctx, places, fn, others = false) {
     return opened;
 }
 
+const REFUSED = 'The server did not allow it, perhaps because the place is protected.';
+
+/**
+ * Corrects the numbers of moved items, {name: count}, by what the inventory says in the end.
+ * @param {function(string): number} really - how many moved, by the inventory.
+ * @returns {Set<string>} the items of which the server took some back.
+ */
+function refusedBy(moved, really) {
+    const refused = new Set();
+    for (const [name, count] of Object.entries(moved)) {
+        const kept = Math.max(0, really(name));
+        if (kept >= count) continue; // more is what was picked up meanwhile
+        moved[name] = kept;
+        refused.add(name);
+    }
+    return refused;
+}
+
 /** Task: say what is in a chest. Params: chest. */
 export async function viewChest(ctx, { chest }) {
     await eachChest(ctx, await chests(ctx, chest), (work, place) => {
@@ -227,6 +245,7 @@ export async function viewChest(ctx, { chest }) {
 /** Task: take items out of a chest. Params: items, chest. */
 export async function takeFromChest(ctx, { items, chest }) {
     const wanted = new Map(entries(items));
+    const before = await itemCounts(ctx);
     const got = {};
     const seen = {};
     let full = false;
@@ -239,17 +258,21 @@ export async function takeFromChest(ctx, { items, chest }) {
             const taken = await work.transfer(name, want, ['container'], PLAYER, true);
             got[name] = (got[name] ?? 0) + taken;
             seen[name] -= taken;
-            if (taken < want) full = true;
+            if (taken < want && !work.stacks(['container'], name).some(stack => work.room(PLAYER, stack))) full = true;
         }
         return full || [...wanted].every(([name, count]) => (got[name] ?? 0) >= count);
     }, !chest);
     if (!opened) return;
     const where = opened > 1 ? `the ${opened} chests you looked into` : 'the chest';
+    const after = await settled(ctx);
+    const refused = refusedBy(got, name => (after[name] ?? 0) - (before[name] ?? 0));
     if (Object.values(got).some(count => count)) ctx.log(`You took ${listed(got)}.`);
     for (const [name, count] of wanted) {
         const has = got[name] ?? 0;
         if (has >= count) continue;
-        if (full && seen[name]) ctx.fail(`Your inventory is full: ${seen[name]} ${name} stayed in ${where}.`);
+        if (refused.has(name)) ctx.fail(`${REFUSED} ${name} stayed in ${where}.`);
+        else if (full && seen[name]) ctx.fail(`Your inventory is full: ${seen[name]} ${name} stayed in ${where}.`);
+        else if (seen[name] > 0) ctx.fail(`${REFUSED} ${seen[name]} ${name} stayed in ${where}.`);
         else ctx.fail(has ? `There were only ${has} of the ${count} ${name} in ${where}.` : `There is no ${name} in ${where}.`);
     }
 }
@@ -265,20 +288,28 @@ export async function putInChest(ctx, { items, chest }) {
     if (!wanted.size) return;
     const put = {};
     let left = {};
+    let full = false;
     const opened = await eachChest(ctx, await chests(ctx, chest), async (work) => {
         for (const [name, count] of wanted) {
             const want = Math.min(count - (put[name] ?? 0), work.count(PLAYER, name));
-            if (want > 0) put[name] = (put[name] ?? 0) + await work.transfer(name, want, PLAYER, ['container'], true);
+            if (want <= 0) continue;
+            const done = await work.transfer(name, want, PLAYER, ['container'], true);
+            put[name] = (put[name] ?? 0) + done;
+            if (done < want && !work.stacks(PLAYER, name).some(stack => work.room(['container'], stack))) full = true;
         }
         left = Object.fromEntries([...wanted.keys()].map(name => [name, work.count(PLAYER, name)]));
         return [...wanted].every(([name, count]) => (put[name] ?? 0) >= count || !left[name]);
     });
     if (!opened) return;
+    const after = await settled(ctx);
+    const refused = refusedBy(put, name => have[name] - (after[name] ?? 0));
+    for (const name of wanted.keys()) left[name] = after[name] ?? 0;
     if (Object.values(put).some(count => count)) ctx.log(`You put ${listed(put)} in ${opened > 1 ? `${opened} chests` : 'the chest'}.`);
     for (const [name, count] of wanted) {
         const done = put[name] ?? 0;
         if (done >= count) continue;
-        if (left[name]) ctx.fail(`${opened > 1 ? 'The chests in view are' : 'The chest is'} full: you still have ${left[name]} ${name}.`);
+        if (refused.has(name) || (left[name] && !full)) ctx.fail(`${REFUSED} You still have ${left[name]} ${name}.`);
+        else if (left[name]) ctx.fail(`${opened > 1 ? 'The chests in view are' : 'The chest is'} full: you still have ${left[name]} ${name}.`);
         else ctx.fail(`You had only ${done} of the ${count} ${name}.`);
     }
 }

@@ -126,7 +126,8 @@ You see it open the screen and move the cursor. Touch anything and it stops: its
 in the crafting grid goes back into the inventory. That key or click only stops the bot and does nothing in the game. If
 the inventory has no room for those items, the screen stays open so that nothing drops, and you are told.
 
-It uses only screens it opened itself. While you have one open it waits. Screens do not work while the game is minimized
+It uses only screens it opened itself. While you have one open it waits, but when it takes the controls it closes what is
+open first, unless that would drop something. Screens do not work while the game is minimized
 (behind other windows is fine), in creative mode, or with the touchscreen option on.
 
 ## Getting around

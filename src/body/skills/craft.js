@@ -12,6 +12,9 @@ const ONE_SMELT = 200; // ticks
 const LOOK_EVERY = 10; // states between looks at a furnace
 const COLD = 60; // states without a fire that mean that it is out
 
+// what stays of an item when it is crafted with, and how many of that go into a slot
+const REMAINS = { honey_bottle: ['glass_bottle', 64], dragon_breath: ['glass_bottle', 64], milk_bucket: ['bucket', 16], water_bucket: ['bucket', 16], lava_bucket: ['bucket', 16] };
+
 const total = (counts) => Object.values(counts).reduce((sum, count) => sum + count, 0);
 
 /** How to make an item from an inventory, in words. */
@@ -85,6 +88,28 @@ async function clearGrid(work, layout = { cells: [] }, times = 0) {
     }
 }
 
+/** How many of these crafts can come out with room for the results and for what is left over, such as empty bottles. */
+function roomFor(work, times) {
+    const result = work.slot(0);
+    const rests = work.stacks(['grid']).filter(({ name }) => REMAINS[name]).map(({ name }) => REMAINS[name]);
+    const fits = (crafts) => {
+        const free = work.screen.slots.filter(slot => PLAYER.includes(slot.container)).map(({ name, count, max, plain: ordinary }) => ({ name, count, max, ordinary }));
+        const put = (name, count, max, same) => {
+            for (const slot of free.filter(same).concat(free.filter(slot => !slot.count))) {
+                const more = Math.min(count, max - slot.count);
+                if (more <= 0) continue;
+                Object.assign(slot, { name, count: slot.count + more, max, ordinary: true });
+                count -= more;
+            }
+            return !count;
+        };
+        const like = (name) => (slot) => slot.count && slot.ordinary && slot.name === name;
+        return rests.every(([name, max]) => put(name, crafts, max, like(name))) && put(result.name, crafts * result.count, result.max, like(result.name));
+    };
+    while (times && !fits(times)) times--;
+    return times;
+}
+
 /** Crafts in the open screen. @returns {Promise<{made: number, problem: string | null}>} made counts crafts. */
 async function craftIn(work, recipe, item, num) {
     let made = 0;
@@ -112,10 +137,10 @@ async function craftIn(work, recipe, item, num) {
             return { made, problem: `The game shows ${work.slot(0).name ?? 'no result'} for it` };
         }
         // what does not fit when it is taken out with shift would be dropped
-        const room = Math.floor(work.room(PLAYER, work.slot(0)) / recipe.count);
+        const room = roomFor(work, times);
         if (room < times) {
             await clearGrid(work);
-            if (times === 1) return { made, problem: 'Your inventory is full, so there is no room for the result' };
+            if (times === 1) return { made, problem: 'Your inventory is full, so there is no room for what comes out' };
             limit = Math.max(1, Math.min(room, times - 1));
             continue;
         }
@@ -271,6 +296,7 @@ export async function smeltItem(ctx, { item_name, num = 1, furnace }) {
             if (put < batch) return { made, problem: `Only ${put} ${item} went into the furnace` };
             const early = await waitForSmelting(ctx, work, result, batch);
             const got = await takeOut(work, 'output');
+            if (inFurnace(work, 'fuel').name === 'bucket' && total(await takeOut(work, 'fuel'))) ctx.log('You took the empty bucket back.');
             made += got[result] ?? 0;
             if (early) {
                 const back = await takeOut(work, 'input');

@@ -204,6 +204,74 @@ const SCENES = {
         }
         if (!stopped) throw new Error('the owner never came in time');
     },
+    /** A server that hears everything 300 ms late. */
+    async lag() {
+        await server('setblock 2 -60 3 furnace[facing=north]');
+        await server('setblock -2 -60 4 chest[facing=north]');
+        await server('item replace block -2 -60 4 container.4 with raw_iron 5');
+        await server('setblock 0 -60 4 crafting_table');
+        await give('oak_planks 5', 'stick 2', 'coal 1');
+        await driver('lag', { ms: 300 });
+        try {
+            await good('takeFromChest', { items: { raw_iron: 1 } });
+            await good('craftRecipe', { recipe_name: 'wooden_pickaxe', num: 1 });
+            await good('smeltItem', { item_name: 'raw_iron', num: 1 });
+            await good('putInChest', { items: { iron_ingot: 1 } });
+        } finally {
+            await driver('lag', { ms: 0 });
+        }
+        await sleep(400);
+        const { own, boxes, ground } = await all();
+        expect('with the player', own, { oak_planks: 2, wooden_pickaxe: 1 });
+        expect('in the chest', boxes, { raw_iron: 4, iron_ingot: 1 });
+        expect('on the ground', ground, {});
+    },
+    /** The chest is broken while the bot takes things out of it. */
+    async broken() {
+        await server('setblock 0 -60 3 chest[facing=north]');
+        await server('item replace block 0 -60 3 container.0 with bread 10');
+        await server('item replace block 0 -60 3 container.9 with coal 30');
+        const task = run('takeFromChest', { items: { bread: 3, coal: 7 } });
+        await until('something on the cursor', async () => (await all()).screen.bread, 25);
+        await server('setblock 0 -60 3 air');
+        const { status: end, message } = await task;
+        if (end !== 'failed') throw new Error(`${end}: ${message}`);
+        await sleep(300);
+        const { sum, screen } = await all();
+        expect('in the screen', screen, {});
+        expect('in all', sum, { bread: 10, coal: 30 });
+        if ((await status()).screen) throw new Error(`${(await status()).screen} is open`);
+    },
+    /** The owner stops chest and furnace work at some click, and nothing is lost. */
+    async owner_boxes(round) {
+        await server('setblock 2 -60 3 furnace[facing=north]');
+        await server('setblock -2 -60 4 chest[facing=north]');
+        await server('item replace block -2 -60 4 container.4 with bread 10');
+        await give('raw_iron 9', 'coal 9', 'cobblestone 40');
+        const hands = Object.keys(OWNER);
+        const tasks = [['takeFromChest', { items: { bread: 3 } }], ['putInChest', { items: { cobblestone: 13 } }], ['smeltItem', { item_name: 'raw_iron', num: 4 }]];
+        for (const [i, [name, params]] of tasks.entries()) {
+            const start = clicks;
+            const task = run(name, params);
+            await until('a click', () => clicks - start >= 1 + (round + i) % 3 || !runner.current, 25);
+            await sleep(Math.random() * 120);
+            const hand = hands[(round + i) % hands.length];
+            await driver('focus_event', { focused: true });
+            await OWNER[hand]();
+            const { status: end } = await task;
+            if (end !== 'interrupted') throw new Error(`${name} was ${end}, not stopped by ${hand}`);
+            const now = await status();
+            if (now.bot || now.down.length || (now.screen && now.screen !== 'PauseScreen')) throw new Error(`after ${hand}: bot ${now.bot}, held ${now.down}, ${now.screen}`);
+            await sleep(300);
+            const { sum, screen, ground } = await all();
+            expect(`in the screen after ${name}`, screen, {});
+            expect(`on the ground after ${name}`, ground, {});
+            const { raw_iron = 0, iron_ingot = 0, coal, ...rest } = sum;
+            expect(`in all after ${name}`, { ...rest, iron: raw_iron + iron_ingot }, { bread: 10, cobblestone: 40, iron: 9 });
+            if (coal < 8) throw new Error(`${coal} coal`); // one may burn
+            await calm();
+        }
+    },
     /** The owner stops it with an item on the cursor and no other room. */
     async owner_full() {
         await server(TABLE);

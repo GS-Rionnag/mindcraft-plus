@@ -23,6 +23,12 @@ const needsWorld = (fn) => async (agent, ...args) => {
     }
 };
 
+/** The commands, which do nothing for a turn of the model that a stop has ended. Its answer can come long after that. */
+export const endedByStop = (commands) => commands.map(command => ({
+    ...command,
+    perform: (agent, ...args) => agent.mayAct() ? command.perform(agent, ...args) : undefined,
+}));
+
 export function clientQueries() {
     return [
         rebuilt(queryList, '!stats', {
@@ -53,14 +59,15 @@ export function clientQueries() {
 }
 
 export function clientActions() {
+    const stop = from(actionsList, '!stop'); // looked up now: later the list has the one below in its place
     const same = ['!stfu', '!restart', '!clearChat', '!goal', '!endGoal', '!setTimer'].map(name => from(actionsList, name));
     return [
         rebuilt(actionsList, '!stop', {
+            // for the model, and so only for what it does itself. The owner's own !stop does not come here
             perform: (agent) => {
-                if (!agent.outsideDriver()) return from(actionsList, '!stop').perform(agent);
-                const { name } = agent.outsideDriver();
-                agent.stopByOwner();
-                return `Stopped ${name}.`;
+                const other = agent.outsideDriver();
+                if (!other) return stop.perform(agent);
+                return `You are not playing, ${other.name} is. Only the owner can stop it, with /bot stop.`;
             },
         }),
         ...same,

@@ -1,10 +1,13 @@
 // Working in an inventory screen: every click is checked against what the game's rules make of it, and nothing stays on
 // the cursor. The numbers of slots are those of the open screen.
 
+import { itemCounts } from './hands.js';
+
 export const OUTSIDE = -999; // beside the window: a click there throws away what is on the cursor
 export const PLAYER = ['hotbar', 'inventory'];
 
 const SETTLE_STATES = 10; // how long the server may take to set right what a click did
+const SERVER_STATES = 20; // a second
 const TRIES = 6;
 
 const none = (stack) => !stack || !stack.count;
@@ -189,7 +192,8 @@ export class Work {
     /**
      * Moves a number of an item from some parts of the screen to others.
      * @param {boolean} [quick] - whether a shift-click goes to the right place. It does between a container and the player.
-     * @returns {Promise<number>} how many got there. Fewer when there are no more, or no more room.
+     * @returns {Promise<number>} how many got there. Fewer when there are no more, or no more room. The server may still take
+     *     them back: settled() tells, after closing.
      */
     async transfer(name, count, from, to, quick = false) {
         // counted on the player's side: a furnace uses up what is put in, and a hopper empties a chest
@@ -219,10 +223,18 @@ export class Work {
             });
             stuck = moved() > last ? 0 : stuck + 1;
         }
-        // the server has the last word
-        for (let i = 0; i < 3; i++) await this.read();
+        if (quick && moved() > count) await this.transfer(name, moved() - count, to, from); // a slip took more
         return moved();
     }
+}
+
+/**
+ * The player's items by name, once the server has had time to take back clicks it did not allow, as in a protected place.
+ * Until then the game shows what the clicks should have done.
+ */
+export async function settled(ctx) {
+    for (let i = 0; i < SERVER_STATES; i++) await ctx.nextState();
+    return itemCounts(ctx);
 }
 
 /**
