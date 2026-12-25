@@ -1,7 +1,7 @@
 // A film of the bot, frame by frame: the owner marks stretches, draws on the picture and writes what a person would do.
 // A frame is known by its number. The server read from the file when each one shows.
 
-import { $, make, put } from '/make.js';
+import { $, dayOf, make, put } from '/make.js';
 
 const video = $('video');
 const film = { id: null, times: [], notes: [], letters: [] };
@@ -21,6 +21,7 @@ const last = () => film.times.length - 1;
 const within = (value, low, high) => Math.min(high, Math.max(low, value));
 // begun: the frame that was on the screen at the first word, which a note without a stretch belongs to
 const empty = () => ({ id: null, from: null, to: null, begun: null, text: '', lines: [], pictures: {} });
+const capital = (text) => text ? text[0].toUpperCase() + text.slice(1) : '';
 const failed = (error) => put($('state'), error instanceof TypeError ? 'The page cannot reach its server. Nothing is lost: try again in a moment.' : error.message);
 
 async function ask(where, what) {
@@ -637,6 +638,13 @@ async function open(id) {
     video.src = `/films/${id}/video`;
     setSpeed($('speed').value);
     $('film').hidden = false;
+    $('older').hidden = !film.older;
+    if (film.older) {
+        const { newer } = film.older;
+        const link = newer && make('a', '', capital(newer.name));
+        if (link) link.href = `#${newer.id}`;
+        $('older').replaceChildren(...newer ? ['This shows an older version. The newer one is ', link, '.'] : ['This shows an older version.']);
+    }
     let began = null;
     try { began = JSON.parse(localStorage.getItem(`note-${id}`)); } catch { /* none */ }
     openNote(null);
@@ -660,8 +668,10 @@ async function begin() {
         const films = await ask('/films');
         $('nothing').hidden = films.length > 0;
         $('which_label').hidden = !films.length;
-        $('which').replaceChildren(...films.map(({ id, name, at, seconds, notes }) => new Option(
-            `${name[0].toUpperCase()}${name.slice(1)}, ${clock(seconds).slice(0, -3)}, ${new Date(at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}${notes ? `, ${plural(notes, 'note')}` : ''}`, id)));
+        const option = ({ id, name, at, seconds, notes }) => new Option([capital(name), dayOf(at), `${clock(seconds).slice(0, -3)} long`, notes && plural(notes, 'note')].filter(text => text).join(', '), id);
+        const old = make('optgroup', '', ...films.filter(({ older }) => older).map(option));
+        old.label = 'Older versions';
+        $('which').replaceChildren(...films.filter(({ older }) => !older).map(option), ...old.children.length ? [old] : []);
         const id = location.hash.slice(1);
         if (films.length) await open(films.some(entry => entry.id === id) ? id : films[0].id);
     } catch (error) {

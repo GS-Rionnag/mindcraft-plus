@@ -360,6 +360,24 @@ test('notes stay with a film that is copied, and a note that makes no sense is n
     assert.equal(new Films({ from: [path.join(from, 'copy.mp4')], dir: path.join(dir, 'notes') }).list()[0].notes, 1);
 });
 
+test('films of an older version stand last and name the newer one', () => {
+    const { dir } = folders();
+    for (const [name, at] of [['new', 100], ['old', 300], ['alone', 200]]) {
+        writeFileSync(path.join(dir, `${name}.mp4`), madeFilm(name));
+        utimesSync(path.join(dir, `${name}.mp4`), at, at);
+    }
+    const films = new Films({ from: [dir], dir: path.join(dir, 'notes') });
+    const names = () => films.list().map(({ name, older }) => older ? `(${name})` : name);
+    assert.deepEqual(names(), ['old', 'alone', 'new']);
+    writeFileSync(path.join(dir, 'old.json'), '{"older": true, "newer": "new.mp4"}');
+    writeFileSync(path.join(dir, 'alone.json'), '{"older": true, "newer": "gone.mp4"}');
+    assert.deepEqual(names(), ['new', '(old)', '(alone)']);
+    const [, old, alone] = [...films.films.values()];
+    assert.deepEqual([old.older.newer.name, alone.older.newer], ['new', null]);
+    writeFileSync(path.join(dir, 'old.json'), 'no json');
+    assert.deepEqual(names(), ['old', 'new', '(alone)']);
+});
+
 test('a page gets a film in pieces, and its notes go out in one letter whose answer comes back', async () => {
     const { dir, runs, slots } = folders();
     const file = path.join(dir, 'run.mp4');
