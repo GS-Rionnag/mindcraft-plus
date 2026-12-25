@@ -7,10 +7,12 @@ import java.util.Random;
 import java.util.Set;
 import java.util.function.Predicate;
 import mindcraftplus.client.input.InputOut;
+import mindcraftplus.client.reader.Hands;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -18,26 +20,38 @@ import net.minecraft.world.phys.Vec3;
  * at it every tick and frame until told otherwise, and only while it is run by MindcraftClient.
  */
 public final class Motor {
-    public enum Key { FORWARD, BACK, LEFT, RIGHT, JUMP, SNEAK, SPRINT }
+    public enum Key { FORWARD, BACK, LEFT, RIGHT, JUMP, SNEAK, SPRINT, ATTACK, USE }
 
     private sealed interface Aim {
-        record At(Vec3 point) implements Aim {}
+        record At(Vec3 point, double room) implements Aim {}
         record Along(double yaw, double pitch) implements Aim {}
     }
 
+    private static final double ALONG = 1; // degrees a direction may be off
+    private static final Set<Key> CARRIED = EnumSet.complementOf(EnumSet.of(Key.ATTACK, Key.USE));
+
     private final Set<Key> wanted = EnumSet.noneOf(Key.class);
     private final AimCurve curve = new AimCurve(new Random());
+    private final Leftovers<Key> leftovers = new Leftovers<>();
+    private BlockPos on; // the only block the mouse buttons are for, or null
     private Aim aim;
     private boolean aimed;
     private long lastFrame;
+    private boolean rested;
 
-    public void hold(Set<Key> keys) {
+    /**
+     * @param on when not null, the mouse buttons are down only while the crosshair is on this block. A block breaks between
+     *     two messages from Node, and what is behind it, or an animal that walks into the way, must not be hit.
+     */
+    public void hold(Set<Key> keys, BlockPos on) {
+        this.on = on;
         wanted.clear();
         wanted.addAll(keys);
     }
 
-    public void aimAt(Vec3 point) {
-        aim = new Aim.At(point);
+    /** @param room how far from the point, in blocks, is still on what is aimed at */
+    public void aimAt(Vec3 point, double room) {
+        aim = new Aim.At(point, room);
         aimed = false;
     }
 
@@ -51,9 +65,17 @@ public final class Motor {
         return aimed;
     }
 
+    /** The bot begins to play. */
+    public void start() {
+        stop(); // also lets go of what the owner was holding
+        leftovers.clear();
+    }
+
     /** Lets go of everything and forgets what was asked. */
     public void stop() {
+        leftovers.add(EnumSet.allOf(Key.class)); // whatever it held of these at some time. The owner's own are taken out
         wanted.clear();
+        on = null;
         aim = null;
         aimed = false;
         rest();
@@ -63,28 +85,68 @@ public final class Motor {
     public void rest() {
         curve.stop();
         lastFrame = 0;
+        rested = true;
         matchKeys(Set.of());
     }
 
+    /** To be called every tick while the owner has control. */
+    public void tickIdle() {
+        Minecraft minecraft = Minecraft.getInstance();
+        Map<Key, KeyMapping> keys = mappings(minecraft.options);
+        Set<Key> down = EnumSet.noneOf(Key.class);
+        keys.forEach((key, mapping) -> {
+            if (mapping.isDown()) down.add(key);
+        });
+        boolean listening = minecraft.screen == null && minecraft.getOverlay() == null;
+        for (Key key : leftovers.tick(down, listening)) match(keys.get(key), false, toggles(minecraft.options, key));
+    }
+
+    /** The owner pressed a key while they have control. */
+    public void owned(Predicate<KeyMapping> isEventKey) {
+        mappings(Minecraft.getInstance().options).forEach((key, mapping) -> {
+            if (isEventKey.test(mapping)) leftovers.owned(key);
+        });
+    }
+
     public void tick() {
-        matchKeys(wanted);
+        Set<Key> now = wanted;
+        // after a screen the game ignores attack until it has seen the button up for a tick
+        boolean buttons_up = rested;
+        rested = false;
+        if (buttons_up || on != null && !on.equals(Hands.targetBlock(Minecraft.getInstance()))) {
+            now = EnumSet.copyOf(CARRIED);
+            now.retainAll(wanted);
+        }
+        matchKeys(now);
+    }
+
+    /** Selects a slot of the hotbar with its key. @return whether there is a key for it */
+    public static boolean select(int slot) {
+        KeyMapping key = Minecraft.getInstance().options.keyHotbarSlots[slot];
+        if (!InputOut.isBound(key)) return false;
+        InputOut.press(key);
+        InputOut.release(key);
+        return true;
     }
 
     /** Presses and lets go of keys until the game sees exactly these held. */
-    private void matchKeys(Set<Key> held) {
+    private void matchKeys(Set<Key> now) {
         Options options = Minecraft.getInstance().options;
-        Map<Key, KeyMapping> movement = mappings(options);
-        for (Map.Entry<Key, KeyMapping> entry : movement.entrySet()) {
-            boolean toggles = switch (entry.getKey()) {
-                case SNEAK -> options.toggleCrouch().get();
-                case SPRINT -> options.toggleSprint().get();
-                default -> false;
-            };
-            match(entry.getValue(), held.contains(entry.getKey()), toggles);
+        // the mouse buttons too when nobody asked for them: one the owner was holding when the bot took over must not go on
+        // breaking or placing
+        for (Map.Entry<Key, KeyMapping> entry : mappings(options).entrySet()) {
+            match(entry.getValue(), now.contains(entry.getKey()), toggles(options, entry.getKey()));
         }
-        // a button the owner was holding when the bot took over must not go on breaking or placing
-        match(options.keyAttack, false, options.toggleAttack().get());
-        match(options.keyUse, false, options.toggleUse().get());
+    }
+
+    private static boolean toggles(Options options, Key key) {
+        return switch (key) {
+            case SNEAK -> options.toggleCrouch().get();
+            case SPRINT -> options.toggleSprint().get();
+            case ATTACK -> options.toggleAttack().get();
+            case USE -> options.toggleUse().get();
+            default -> false;
+        };
     }
 
     private static void match(KeyMapping mapping, boolean down, boolean toggles) {
@@ -108,13 +170,15 @@ public final class Motor {
         map.put(Key.JUMP, options.keyJump);
         map.put(Key.SNEAK, options.keyShift);
         map.put(Key.SPRINT, options.keySprint);
+        map.put(Key.ATTACK, options.keyAttack);
+        map.put(Key.USE, options.keyUse);
         return map;
     }
 
     /** Whether the bot holds the key that a physical event is about. */
     public boolean holds(Predicate<KeyMapping> isEventKey) {
-        Map<Key, KeyMapping> movement = mappings(Minecraft.getInstance().options);
-        return wanted.stream().map(movement::get).anyMatch(isEventKey);
+        Map<Key, KeyMapping> keys = mappings(Minecraft.getInstance().options);
+        return wanted.stream().map(keys::get).anyMatch(isEventKey);
     }
 
     /** Moves the mouse for one frame. */
@@ -128,10 +192,12 @@ public final class Motor {
 
         double yaw;
         double pitch;
+        double size;
         switch (aim) {
             case Aim.Along along -> {
                 yaw = along.yaw;
                 pitch = along.pitch;
+                size = ALONG;
             }
             case Aim.At at -> {
                 Vec3 eye = player.getEyePosition();
@@ -142,6 +208,7 @@ public final class Motor {
                 // straight above or below has no direction: keep the one there is
                 yaw = flat < 1e-3 ? player.getYRot() : Math.toDegrees(Math.atan2(-dx, dz));
                 pitch = Math.toDegrees(-Math.atan2(dy, flat));
+                size = Math.toDegrees(Math.atan2(at.room, Math.hypot(dy, flat)));
             }
         }
         pitch = Math.clamp(pitch, -90, 90);
@@ -149,11 +216,10 @@ public final class Motor {
         double sensitivity = options.sensitivity().get() * 0.6 + 0.2;
         // the game's own formula: pixels times this, times 0.15, are degrees
         double degreesPerPixel = sensitivity * sensitivity * sensitivity * 8 * 0.15;
-        int[] move = curve.frame(player.getYRot(), player.getXRot(), yaw, pitch, seconds, degreesPerPixel);
+        int[] move = curve.frame(player.getYRot(), player.getXRot(), yaw, pitch, seconds, degreesPerPixel, size);
         int dx = options.invertMouseX().get() ? -move[0] : move[0];
         int dy = options.invertMouseY().get() ? -move[1] : move[1];
-        double off = Math.hypot(AimCurve.wrap(yaw - player.getYRot()), pitch - player.getXRot());
-        aimed = off < Math.max(AimCurve.AIMED, degreesPerPixel);
+        aimed = curve.still();
         if (dx != 0 || dy != 0) InputOut.moveMouse(dx, dy);
     }
 }

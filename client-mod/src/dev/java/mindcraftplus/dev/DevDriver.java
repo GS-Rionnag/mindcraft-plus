@@ -94,7 +94,9 @@ public final class DevDriver implements ClientModInitializer {
             case "world" -> minecraft.createWorldOpenFlows().createFreshLevel(request.get("name").getAsString(),
                 new LevelSettings("test", GameType.SURVIVAL,
                     new LevelSettings.DifficultySettings(Difficulty.PEACEFUL, false, false), true, WorldDataConfiguration.DEFAULT),
-                new WorldOptions(1, false, false), WorldPresets::createFlatWorldDimensions, new TitleScreen());
+                new WorldOptions(request.has("seed") ? request.get("seed").getAsLong() : 1, false, false),
+                // with a seed it has hills and rivers
+                request.has("seed") ? WorldPresets::createNormalWorldDimensions : WorldPresets::createFlatWorldDimensions, new TitleScreen());
             case "server" -> {
                 MinecraftServer server = minecraft.getSingleplayerServer();
                 server.execute(() -> server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), request.get("command").getAsString()));
@@ -131,6 +133,12 @@ public final class DevDriver implements ClientModInitializer {
                 asked_focus = true;
                 callback.invoke(window, request.get("focused").getAsBoolean());
                 asked_focus = false;
+            }
+            case "reload" -> minecraft.reloadResourcePacks(); // as when a server sends a resource pack
+            case "toggles" -> {
+                minecraft.options.toggleAttack().set(request.get("on").getAsBoolean());
+                minecraft.options.toggleCrouch().set(request.get("on").getAsBoolean());
+                minecraft.options.toggleSprint().set(request.get("on").getAsBoolean());
             }
             case "minimize" -> GLFW.glfwIconifyWindow(window);
             case "restore" -> GLFW.glfwRestoreWindow(window);
