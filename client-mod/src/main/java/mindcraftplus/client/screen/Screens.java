@@ -1,0 +1,433 @@
+package mindcraftplus.client.screen;
+
+import com.google.gson.JsonObject;
+import com.mojang.blaze3d.platform.Window;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+import java.util.function.BiConsumer;
+import mindcraftplus.client.input.InputOut;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.gui.screens.inventory.AbstractRecipeBookScreen;
+import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.AbstractCraftingMenu;
+import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.item.ItemStack;
+
+/**
+ * The inventory screens the bot works in: which one is its own, and the cursor and mouse buttons in it. A screen is the
+ * bot's only when it opens just after the bot asked for one. MindcraftClient runs this only while the bot has control.
+ */
+public final class Screens {
+    /** The index that stands for the place beside the window, where a click throws away what is on the cursor. */
+    public static final int OUTSIDE = -999;
+    private static final int OPEN_TICKS = 60; // a server far away takes a while to answer
+    private static final int LEFT = 0;
+    private static final int RIGHT = 1;
+    private static final int MAX_TIMES = 64;
+    // the game takes two left clicks on a slot within 250 ms as one that gathers every stack of the kind
+    private static final long DOUBLE_CLICK = 290_000_000L;
+    private static final long MILLISECOND = 1_000_000L;
+    private static final int WIDTH = 176; // of the window of every menu the bot uses
+    private static final int MAX_MOVES = 5;
+    private static final int PLAYER_SLOTS = 36;
+
+    private enum Phase { MOVE, SETTLE, DOWN, BETWEEN, DONE }
+
+    private record Point(double x, double y) {}
+
+    private final class Click {
+        final int id;
+        final int index;
+        final int button;
+        final boolean shift;
+        int left; // clicks to make
+        Phase phase = Phase.MOVE;
+        boolean uncovered; // the recipe book was in front of the slots, and is closed
+        CursorPath path;
+        double offX;
+        double offY;
+        long began;
+        long until;
+        int moves;
+
+        Click(int id, int index, int button, boolean shift, int times) {
+            this.id = id;
+            this.index = index;
+            this.button = button;
+            this.shift = shift;
+            this.left = times;
+        }
+    }
+
+    private final Random random = new Random();
+    private final BiConsumer<Integer, JsonObject> reply;
+    private AbstractContainerScreen<?> own;
+    private Screen before; // what was open a tick ago
+    private int opening = -1; // the request that waits for a screen, or -1
+    private boolean opening_inventory;
+    private int ticks_left;
+    private Click click;
+    private boolean down;
+    private int last_index;
+    private int last_button;
+    private long last_press;
+
+    /** @param reply gives the answer to a request, by its id, when it is there */
+    public Screens(BiConsumer<Integer, JsonObject> reply) {
+        this.reply = reply;
+    }
+
+    /** Whether the open screen is the bot's own. */
+    public boolean owns(Minecraft minecraft) {
+        return own != null && minecraft.screen == own;
+    }
+
+    /** Looks once a tick at what is open. @return whether a screen the bot asked for has just opened */
+    public boolean opened(Minecraft minecraft) {
+        Screen now = minecraft.screen;
+        if (own != null && now != own) {
+            own = null;
+            endClick("The screen was closed.");
+        }
+        boolean opened = false;
+        if (opening >= 0) {
+            if (now != before && now instanceof AbstractContainerScreen<?> screen && now instanceof InventoryScreen == opening_inventory) {
+                own = screen;
+                last_press = 0;
+                answerOpening(read());
+                opened = true;
+            } else if (--ticks_left <= 0) {
+                answerOpening(error("No screen opened."));
+            }
+        }
+        before = now;
+        return opened;
+    }
+
+    /**
+     * Whether the click that is to open a container was made: the button went down in the tick before. The game clicks again
+     * every 4 ticks while it is down, and on a slow server a second screen would take the place of the first.
+     */
+    public boolean clickedToOpen(Minecraft minecraft) {
+        return opening >= 0 && !opening_inventory && minecraft.options.keyUse.isDown();
+    }
+
+    // ---- requests ----
+
+    /** The bot's screen as {screen: {...}}, or {screen: null}. */
+    public JsonObject read() {
+        JsonObject answer = new JsonObject();
+        answer.add("screen", owns(Minecraft.getInstance()) ? ScreenReader.read(own) : null);
+        return answer;
+    }
+
+    /** Waits for the next screen to open, and presses the inventory key if it is to be the player's own. */
+    public JsonObject open(Minecraft minecraft, int id, boolean inventory) {
+        if (minecraft.screen != null) return error("A screen is open already.");
+        if (opening >= 0) return error("A screen is being opened already.");
+        if (minecraft.options.touchscreen().get()) return error("Touchscreen mode is on in the game's options. Screens cannot be used with it.");
+        // letting go of the button would click a second time, and the server would open the screen anew
+        if (!inventory && minecraft.options.toggleUse().get()) {
+            return error("Use Item/Place Block is set to Toggle in the game's options. Chests, crafting tables and furnaces cannot be opened with it. The owner has to set it to Hold.");
+        }
+        if (inventory && !InputOut.isBound(minecraft.options.keyInventory)) return error("The game has no key set for the inventory.");
+        opening = id;
+        opening_inventory = inventory;
+        ticks_left = OPEN_TICKS;
+        before = null;
+        if (inventory) {
+            InputOut.press(minecraft.options.keyInventory);
+            InputOut.release(minecraft.options.keyInventory);
+        }
+        return null;
+    }
+
+    public JsonObject click(Minecraft minecraft, int id, int index, String button, boolean shift, int times) {
+        if (!owns(minecraft)) return error("No screen of yours is open.");
+        if (click != null) return error("The last click is not finished.");
+        if (index != OUTSIDE && (index < 0 || index >= own.getMenu().slots.size())) return error("There is no slot " + index + ".");
+        if (times < 1 || times > MAX_TIMES) return error("That is no number of clicks.");
+        int which = switch (button) {
+            case "left" -> LEFT;
+            case "right" -> RIGHT;
+            default -> throw new IllegalArgumentException("no button " + button);
+        };
+        click = new Click(id, index, which, shift, times);
+        return null;
+    }
+
+    /** Closes the bot's screen, when that drops nothing. */
+    public JsonObject close(Minecraft minecraft) {
+        if (!owns(minecraft)) return new JsonObject();
+        if (click != null) return error("The last click is not finished.");
+        return shut(minecraft) ? new JsonObject() : error("Closing the screen now would drop items: there is no room for what is on the cursor or in the crafting grid.");
+    }
+
+    /**
+     * The bot loses control: its screen is closed at once, and nothing is dropped.
+     * @return false when the screen had to stay open for that
+     */
+    public boolean leave(Minecraft minecraft) {
+        if (down) button(click == null ? last_button : click.button, false, click != null && click.shift);
+        boolean shut = !owns(minecraft) || minecraft.player == null || shut(minecraft);
+        own = null;
+        return shut;
+    }
+
+    /** Ends what Node waits for. After leave, and after Node was told why. */
+    public void forget(String why) {
+        endClick(why);
+        answerOpening(error(why));
+    }
+
+    private void endClick(String why) {
+        if (click == null) return;
+        int id = click.id;
+        click = null;
+        down = false;
+        reply.accept(id, error(why));
+    }
+
+    private void answerOpening(JsonObject answer) {
+        if (opening < 0) return;
+        int id = opening;
+        opening = -1;
+        reply.accept(id, answer);
+    }
+
+    private static JsonObject error(String message) {
+        JsonObject answer = new JsonObject();
+        answer.addProperty("error", message);
+        return answer;
+    }
+
+    // ---- the cursor ----
+
+    /** Once a tick. A finished click is answered here, when the game has had time to take it in. */
+    public void tick() {
+        if (click == null || click.phase != Phase.DONE) return;
+        int id = click.id;
+        click = null;
+        reply.accept(id, read());
+    }
+
+    /** Once a frame, while the bot's screen is open. */
+    public void frame(Minecraft minecraft) {
+        if (click == null || !owns(minecraft)) return;
+        long now = System.nanoTime();
+        switch (click.phase) {
+            case MOVE -> move(minecraft, now);
+            case SETTLE -> {
+                if (!onTarget(minecraft)) {
+                    // the window changed size, or something else moved the cursor
+                    click.path = null;
+                    click.phase = Phase.MOVE;
+                    if (++click.moves > MAX_MOVES) endClick("The cursor does not get to slot " + click.index + ".");
+                } else if (click.button != last_button || click.index != last_index || click.button == RIGHT || now - last_press > DOUBLE_CLICK) {
+                    if (click.shift) InputOut.leftShift(true);
+                    button(click.button, true, click.shift);
+                    last_index = click.index;
+                    last_button = click.button;
+                    last_press = now;
+                    click.until = now + (30 + random.nextInt(35)) * MILLISECOND;
+                    click.phase = Phase.DOWN;
+                }
+            }
+            case DOWN -> {
+                if (now < click.until) return;
+                button(last_button, false, click.shift);
+                if (click.shift) InputOut.leftShift(false);
+                if (--click.left > 0) {
+                    click.until = now + (25 + random.nextInt(30)) * MILLISECOND;
+                    click.phase = Phase.BETWEEN;
+                } else {
+                    click.phase = Phase.DONE;
+                }
+            }
+            case BETWEEN -> {
+                if (now >= click.until) click.phase = Phase.SETTLE;
+            }
+            case DONE -> { }
+        }
+    }
+
+    private void move(Minecraft minecraft, long now) {
+        Window window = minecraft.getWindow();
+        // the game works out where the cursor is by dividing by the size of the window, which is 0 while it is minimized
+        if (window.getScreenWidth() == 0 || window.getScreenHeight() == 0) {
+            endClick("The game's window is minimized, and screens can only be used while it is open. It may be behind other windows.");
+            return;
+        }
+        if (click.path == null && click.index != OUTSIDE && onTarget(minecraft)) {
+            click.phase = Phase.SETTLE;
+            return;
+        }
+        Point target = target(minecraft);
+        if (target == null && !click.uncovered && own instanceof AbstractRecipeBookScreen<?>) {
+            // in a narrow window an open recipe book is in front of every slot. Clicks do not reach its button then, and
+            // Escape closes only the book
+            click.uncovered = true;
+            InputOut.tapEscape();
+            return;
+        }
+        if (target == null) {
+            endClick("The slots are covered by something.");
+            return;
+        }
+        double perX = (double) window.getScreenWidth() / window.getGuiScaledWidth();
+        double perY = (double) window.getScreenHeight() / window.getGuiScaledHeight();
+        if (click.path == null) {
+            click.offX = Math.clamp(random.nextGaussian() * 2.2, -5, 5);
+            click.offY = Math.clamp(random.nextGaussian() * 2.2, -5, 5);
+            double x = minecraft.mouseHandler.xpos();
+            double y = minecraft.mouseHandler.ypos();
+            click.path = new CursorPath(x, y, Math.hypot(x / perX - target.x, y / perY - target.y), random);
+            click.began = now;
+        }
+        double time = (now - click.began) / 1e9;
+        double[] at = click.path.at(time, (target.x + click.offX) * perX, (target.y + click.offY) * perY);
+        InputOut.cursorTo(at[0], at[1]);
+        if (time >= click.path.seconds()) click.phase = Phase.SETTLE; // from the next frame, when the screen has seen the cursor
+    }
+
+    private void button(int button, boolean press, boolean shift) {
+        down = press;
+        InputOut.button(button, press, shift);
+    }
+
+    /** Whether the cursor is over what is to be clicked. */
+    private boolean onTarget(Minecraft minecraft) {
+        Slot slot = under(minecraft);
+        return click.index == OUTSIDE ? slot == null && corner(minecraft) != null : slot != null && slot.index == click.index;
+    }
+
+    private Slot under(Minecraft minecraft) {
+        Window window = minecraft.getWindow();
+        return InputOut.slotAt(own, minecraft.mouseHandler.getScaledXPos(window), minecraft.mouseHandler.getScaledYPos(window));
+    }
+
+    /** The middle of what the cursor goes to, in the units of the screen, or null when there is no way to it. */
+    private Point target(Minecraft minecraft) {
+        Point corner = corner(minecraft);
+        if (corner == null) return null;
+        if (click.index != OUTSIDE) {
+            Slot slot = own.getMenu().slots.get(click.index);
+            return new Point(corner.x + slot.x + 8, corner.y + slot.y + 8);
+        }
+        double edge = corner.x + WIDTH;
+        return new Point(edge + Math.min(40, (minecraft.getWindow().getGuiScaledWidth() - edge) / 2), corner.y + 50);
+    }
+
+    /**
+     * Where the window of the screen begins, in its units. The game keeps that to itself, but tells which slot is under a
+     * point, and the edge of a slot gives it away. Null when no slot can be reached, as under a recipe book in a small window.
+     */
+    private Point corner(Minecraft minecraft) {
+        int width = minecraft.getWindow().getGuiScaledWidth();
+        int height = minecraft.getWindow().getGuiScaledHeight();
+        for (int y = 4; y < height; y += 8) {
+            for (int x = 4; x < width; x += 8) {
+                Slot slot = InputOut.slotAt(own, x, y);
+                if (slot == null) continue;
+                int left = x;
+                int top = y;
+                while (InputOut.slotAt(own, left - 1, y) == slot) left--;
+                while (InputOut.slotAt(own, x, top - 1) == slot) top--;
+                return new Point(left - slot.x + 1, top - slot.y + 1); // a slot begins one before what is drawn of it
+            }
+        }
+        return null;
+    }
+
+    // ---- closing without a loss ----
+
+    /** Whether nothing would drop if the open screen, whoever's it is, were closed. */
+    public static boolean closesSafely(Minecraft minecraft) {
+        return !(minecraft.screen instanceof AbstractContainerScreen<?> screen) || returns(minecraft, screen.getMenu());
+    }
+
+    /**
+     * When a screen closes, the server puts what is on the cursor and in the crafting grid into the inventory, and drops
+     * what finds no room. That is seen to first, all within one tick. False when nothing has room: then it stays open.
+     */
+    private boolean shut(Minecraft minecraft) {
+        AbstractContainerMenu menu = own.getMenu();
+        for (int i = 0; i < 12 && !returns(minecraft, menu); i++) {
+            if (!putDown(minecraft, menu)) return false;
+        }
+        if (!returns(minecraft, menu)) return false;
+        // with a recipe book in front the first Escape closes only that
+        for (int i = 0; i < 3 && minecraft.screen == own; i++) InputOut.tapEscape();
+        return minecraft.screen != own;
+    }
+
+    /** Whether the inventory has room for all that comes back to it when the screen closes. */
+    private static boolean returns(Minecraft minecraft, AbstractContainerMenu menu) {
+        List<ItemStack> back = new ArrayList<>();
+        if (!menu.getCarried().isEmpty()) back.add(menu.getCarried());
+        if (menu instanceof AbstractCraftingMenu) {
+            for (Slot slot : menu.slots) {
+                if (slot.index != 0 && !(slot.container instanceof Inventory) && slot.hasItem()) back.add(slot.getItem());
+            }
+        }
+        Inventory inventory = minecraft.player.getInventory();
+        ItemStack[] stacks = new ItemStack[PLAYER_SLOTS];
+        int[] counts = new int[PLAYER_SLOTS];
+        for (int i = 0; i < PLAYER_SLOTS; i++) {
+            stacks[i] = inventory.getItem(i);
+            counts[i] = stacks[i].getCount();
+        }
+        for (ItemStack stack : back) {
+            int left = stack.getCount();
+            for (int i = 0; i < PLAYER_SLOTS && left > 0; i++) {
+                if (counts[i] == 0 || !ItemStack.isSameItemSameComponents(stacks[i], stack)) continue;
+                int more = Math.min(left, stack.getMaxStackSize() - counts[i]);
+                if (more <= 0) continue;
+                counts[i] += more;
+                left -= more;
+            }
+            for (int i = 0; i < PLAYER_SLOTS && left > 0; i++) {
+                if (counts[i] != 0) continue;
+                stacks[i] = stack;
+                counts[i] = left;
+                left = 0;
+            }
+            if (left > 0) return false;
+        }
+        return true;
+    }
+
+    /** Clicks what is on the cursor into a slot that takes some of it. False when it is empty or there is no such slot. */
+    private boolean putDown(Minecraft minecraft, AbstractContainerMenu menu) {
+        ItemStack carried = menu.getCarried();
+        Point corner = corner(minecraft);
+        Window window = minecraft.getWindow();
+        if (carried.isEmpty() || corner == null || window.getScreenWidth() == 0) return false;
+        Slot best = null;
+        for (Slot slot : menu.slots) {
+            if (!slot.isActive() || !slot.mayPlace(carried) || menu instanceof AbstractCraftingMenu && !(slot.container instanceof Inventory)) continue;
+            int room = slot.getMaxStackSize(carried) - slot.getItem().getCount();
+            if (room <= 0 || slot.hasItem() && !ItemStack.isSameItemSameComponents(slot.getItem(), carried)) continue;
+            // one that takes all of it, and not the one clicked last, which could count as a double click
+            if (best == null || room >= carried.getCount() && slot.index != last_index) best = slot;
+        }
+        if (best == null) return false;
+        InputOut.cursorTo((corner.x + best.x + 8) * window.getScreenWidth() / window.getGuiScaledWidth(),
+            (corner.y + best.y + 8) * window.getScreenHeight() / window.getGuiScaledHeight());
+        boolean quick = best.index == last_index && last_button == LEFT && System.nanoTime() - last_press < DOUBLE_CLICK;
+        int had = carried.getCount();
+        for (int i = quick ? had : 1; i > 0; i--) {
+            button(quick ? RIGHT : LEFT, true, false);
+            button(quick ? RIGHT : LEFT, false, false);
+        }
+        last_index = best.index;
+        last_button = quick ? RIGHT : LEFT;
+        last_press = System.nanoTime();
+        return menu.getCarried().getCount() < had;
+    }
+}

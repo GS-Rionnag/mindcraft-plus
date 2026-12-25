@@ -2,5 +2,5 @@
     "required": true,
     "package": "mindcraftplus.client.input.mixin",
     "compatibilityLevel": "JAVA_25",
-    "client": ["KeyboardHandlerInvoker", "MouseHandlerInvoker"]
+    "client": ["ContainerScreenInvoker", "KeyboardHandlerInvoker", "MouseHandlerInvoker"]
 }

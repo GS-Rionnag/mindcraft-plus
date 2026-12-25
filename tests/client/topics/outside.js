@@ -1,6 +1,6 @@
-import { check, section, until } from '../lib/checks.js';
-import { AGENT, restartAgent } from '../lib/agent.js';
-import { KEY, driver, home, status, tap, type, walking } from '../lib/game.js';
+import { check, section, sleep, until } from '../lib/checks.js';
+import { AGENT, ask, askCommand, restartAgent } from '../lib/agent.js';
+import { KEY, bot, driver, focus, home, status, tap, type, walking } from '../lib/game.js';
 import { connectApp, first } from '../lib/outside.js';
 import { relay } from '../lib/relay.js';
 
@@ -39,10 +39,38 @@ export async function run() {
     await restartAgent();
     const after = await to('gold_block');
     check('a stop outlives a restart of the agent process', after.error && after.text.includes('owner told you to stop'), first(after.text));
+    relay.said.length = 0;
     await type('/bot resume');
     await until('the answer', () => relay.said.some(text => text.includes('may act again')));
     const allowed = await to('gold_block');
     check('and /bot resume lifts it', !allowed.text.includes('told you to stop') && !allowed.error, first(allowed.text));
+
+    // the mod knows nothing of this one, so the agent has to give the controls back
+    section('!stop on the web page, with the game in the background');
+    const PLAYERS = { 'the outside agent': () => to('redstone_block'), 'the brain': () => { ask('walk to the gold'); } };
+    const STOPS = { 'as a command': () => askCommand('stop'), 'as a message': () => { ask('!stop'); } };
+    for (const [who, begin] of Object.entries(PLAYERS)) {
+        for (const [how, stop] of Object.entries(STOPS)) {
+            await focus();
+            await home();
+            await call('resume', { restart_task: false });
+            const cut_off = begin();
+            await until('walking', walking);
+            await driver('focus_event', { focused: false });
+            await sleep(800); // the game waits half a second before it pauses
+            const before = await status();
+            await stop();
+            await cut_off;
+            const now = await bot(false, 5);
+            check(`${how} it stops ${who}, and the owner has the controls`, now.down.length === 0 && now.label === 'You have control | sight', now.label);
+            const paused = await until('the game to pause', async () => (await status()).paused, 5).catch(() => false);
+            check('and the game, which went on for the bot, pauses again', before.bot && !before.paused && paused);
+            const refused = await to('gold_block');
+            check('and an outside agent is refused', refused.error && refused.text.includes('told you to stop'), first(refused.text));
+        }
+    }
+    await focus();
+    await call('resume', { restart_task: false });
 
     section('it and the built-in brain');
     await home();

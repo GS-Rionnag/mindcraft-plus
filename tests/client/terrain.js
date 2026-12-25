@@ -3,14 +3,14 @@
 // Usage: node tests/client/terrain.js [walks] [seed]        5 walks if not given. One takes about half a minute.
 //   TERRAIN_WATCH=1   cows stand beside the way, and it is to look at one in passing
 
-import { rmSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { agent, connected, startAgent } from './lib/agent.js';
 import { check, count, killAll, seconds, sleep, until } from './lib/checks.js';
 import { endGame, driver, focus, newWorld, removeWorld, server, startGame, status } from './lib/game.js';
 import { connectApp } from './lib/outside.js';
-import { game, temp } from './lib/places.js';
+import { game, removeTemp } from './lib/places.js';
 import { relay, startRelay } from './lib/relay.js';
 import { goThere, movement } from './topics/travel.js';
 
@@ -103,7 +103,7 @@ main().catch(error => {
     killAll();
     await sleep(500);
     removeWorld();
-    rmSync(temp, { recursive: true, force: true });
+    removeTemp();
     console.log(`${count.failures} failed in ${seconds()} s, ${relay.from_mod.length} messages from the mod`);
     process.exit(count.failures ? 1 : 0);
 });

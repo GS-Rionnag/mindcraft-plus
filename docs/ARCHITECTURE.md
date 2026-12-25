@@ -196,7 +196,9 @@ OutsideAgents ─────┘                  src/body/skills/              
 - A stop ends a period, and only the owner's next request or `/bot resume` begins another. A turn, command, goal or timer of
   the brain belongs to the period it was begun in (`AsyncLocalStorage` in `ClientAgent`) and can do nothing after it, however
   late the model answers. New ways for the brain to act need no code of their own for stops, as long as they begin in
-  `_turn` and act through commands. `tests/unit/owner_stops.test.js` plays stops and everything else in random orders.
+  `_turn` and act through commands. A goal that is stopped or ended gives up its `SelfPrompter`, and the next one gets a new
+  one, so that it does not wait for the model to answer for the old. `/bot resume` brings a stopped goal back, unless
+  `!endGoal` or a new goal came since. `tests/unit/owner_stops.test.js` plays stops and everything else in random orders.
 - Control goes back to the owner when a turn ends with no goal set.
 - When no model can be made from the profile (`"model": "none"`, no API key), `ClientAgent` puts the mock model in its place,
   never asks it anything, and answers `/bot` with the reason. When a model fails while in use, a provider may leave a text
@@ -205,6 +207,13 @@ OutsideAgents ─────┘                  src/body/skills/              
   (`MINDCRAFT_CLIENT_FILE` overrides the path). It refuses a wrong token, any browser (an Origin header, or a Host that is not this PC), and a second mod.
 - `skills/mine.js` finds, digs and picks up; `use.js` eats and places; `names.js` knows what "wood" and "grass" mean. They
   hold the buttons with `hold(keys, on)`, which ties them to one block. `digProblem` in `mine.js` decides what is not safe to dig.
+- `skills/screen.js` is the hands in an inventory screen. `Work` compares every click with what the game's rules make of it
+  (`afterClick`), and after a misclick puts down what is on the cursor and looks again. `inScreen` closes the screen
+  whatever happens. `container.js` gets to a chest, table or furnace and opens it, `items.js` equips, discards and uses
+  chests, `craft.js` crafts and smelts. Counts in reports come from the player's inventory, not from what was clicked.
+- `recipes.js` knows how to craft and smelt, from `recipes-26.1.2.json`. That is made from the game's own files by
+  `tests/make_recipes.js`, because minecraft-data has only one of the possible ingredients for many recipes and nothing on
+  smelting. For another version of the game, make the file again.
 - `memory.js` (`body.memory`) keeps what was seen: `get(x, y, z)` is the newest look at a block with `seen_at`, or
   undefined for never seen, which is never treated as air. It is filled by the mod's `seen` messages alone. Each world and
   dimension has its own; the sections looked at longest ago are dropped when it is full. It emits `changed`.
@@ -265,18 +274,29 @@ that is all that holds it back.
 | `control/Guard` | For each physical event: let it pass, swallow it, or stop the bot. An event is physical unless `InputOut` is sending |
 | `motor/` | Per tick makes the held keys match what was asked; per frame moves the mouse along `AimCurve` |
 | `reader/` | `Reader`: the player's own state. `Sight`: what a ray from the eye reaches inside the field of view. `Seen`: looks along each tick, for 2 ms, and sends the blocks that are new, changed or not sent for 8 s. `Hands`: what the crosshair is on, where to aim at a block, how fast each tool breaks it |
+| `screen/` | `Screens`: which open screen is the bot's own, clicks in it, and closing it without a loss. `ScreenReader`: what it shows. `CursorPath`: the way of the cursor |
 | `link/Link` | Connects, retries every 2 s, and drops a connection that is silent for 5 s |
 | `buildSrc/` | `checkInputOnly`: reads the compiled mod and allows only members listed in `input-only-allowed.txt`. `checkInputOnlyCatches` runs it on `src/violations/`, which must all be caught |
-| `src/dev/` | A second mod for `npm run test:client`. Not in the jar |
+| `src/dev/` | A second mod for the tests in `tests/client/`: plays the owner, runs commands in the test world, watches the head move. Not in the jar |
 
 - While the bot has control, `MinecraftMixin` tells the game its window is active, or it would pause and ignore the mouse
   in the background. `Guard` reads the real focus.
 - Node gets the player's state every tick, and the world only on request: `view` (a grid of rays over the view),
   `blocks` (which of these positions are seen), and `dig` and `part` about one seen block. All answer from `Sight`, as does
   `target` in the state, so nothing else leaves the client.
+- A screen is the bot's own only when it opened just after the bot asked for one. Any other makes the bot wait. When the
+  owner takes over, `Screens.leave` closes the bot's screen in the same tick. The server gives back what is on the cursor
+  and in the crafting grid, and drops what has no room, so that is clicked into a slot that takes it first; if there is
+  none, the screen stays open and the owner is told.
+- Where a slot is on the screen is found by asking the screen which slot is under a point, so GUI scale, window size and an
+  open recipe book need no arithmetic of ours. Every click is made only while the cursor is over its slot.
 - `Motor` lets go of the mouse buttons in the tick the crosshair leaves the block they were asked for. Node would be late.
+- `Leftovers` keeps letting go after the bot lost control, until the game shows every key up: it drops a release while it loads
+  resource packs, and turns toggled keys on again when chat closes. What the owner presses is left alone.
+- `AimCurve` rests once the view is on the target, and starts again only when it is nearly off it. How far that is comes from
+  the `room` of `aim`: how far from the point still is on the thing.
 
 ## Tests
 
 See [tests/README.md](../tests/README.md). `tests/unit/` needs nothing running. `tests/agent/` needs a live world, and
-`tests/challenges/` a Paper server. None of them calls an LLM.
+`tests/challenges/` a Paper server, and `tests/client/` a desktop. None of them calls an LLM.

@@ -17,7 +17,14 @@ const walk = async ({ body, runner }, start) => {
 };
 const claudeWalks = (t) => walk(t, () => t.outside.call(t.claude, 'goTo', FAR));
 const brainWalks = (t) => walk(t, () => t.agent.runTask('goTo', FAR));
-const thinking = async ({ agent }, nth) => { while (agent.asked.length < nth) await sleep(1); return agent.asked[nth - 1]; };
+const thinking = async ({ agent }, nth) => {
+    const began = Date.now();
+    while (agent.asked.length < nth) {
+        assert.ok(Date.now() - began < 5000, `the model is not asked a prompt number ${nth}`);
+        await sleep(1);
+    }
+    return agent.asked[nth - 1];
+};
 const ask = (t, message, nth) => { t.agent.hear('owner', message); return thinking(t, nth); };
 
 const STATES = {
@@ -212,6 +219,161 @@ test('a stop just after /bot resume keeps the goal for the next resume', async (
     });
 });
 
+test('a new goal does not wait for the model to answer for the one that was stopped', async () => {
+    for (const end of ['stop', 'endGoal', 'stfu']) {
+        await withOutside(async (t) => {
+            const agent = t.agent = brainAgent(t);
+            const command = (name, params = {}) => agent.runUserCommand('ADMIN', buildCommand(name, params));
+            await command('goal', { prompt: 'gold' });
+            const old = await thinking(t, 1);
+            await command(end);
+            agent.shut_up = false; // as the next message of the owner does
+            await command('goal', { prompt: 'iron' });
+            await sleep(20);
+            assert.equal(agent.asked.length, 2, end);
+            assert.match(agent.told.at(-1), /iron/);
+
+            old.answer(use('goTo', FAR));
+            await sleep(20);
+            assert.equal(t.runner.current, null, `${end}: the old answer does nothing`);
+            assert.equal(agent.self_prompter.isActive(), true);
+            agent.asked[1].answer(use('lookAt', { target: NEAR.target }));
+            await thinking(t, 3);
+            assert.match(agent.told.at(-1), /You look at/, `${end}: the new goal goes on`);
+        });
+    }
+});
+
+test('a turn of the old goal does not go on beside the new goal', async () => {
+    await withOutside(async (t) => {
+        const agent = t.agent = brainAgent(t);
+        const command = (name, params = {}) => agent.runUserCommand('ADMIN', buildCommand(name, params));
+        await command('goal', { prompt: 'gold' });
+        (await thinking(t, 1)).answer(use('goTo', NEAR));
+        await until(t.body, state => state.z > 1);
+        await command('stfu'); // leaves the walk going
+        agent.shut_up = false; // as the next message of the owner does
+        await command('goal', { prompt: 'iron' });
+        await thinking(t, 2);
+        await until(t.body, () => !t.runner.current);
+        await sleep(20);
+        assert.equal(agent.asked.length, 2, 'the model is asked for the new goal only');
+        agent.asked[1].answer(use('lookAt', { target: NEAR.target }));
+        await thinking(t, 3);
+        assert.match(agent.told.at(-1), /You look at/);
+    });
+});
+
+test('a model that ends its own goal has a last word, but does not go on beside a new goal', async () => {
+    for (const new_goal of [false, true]) {
+        await withOutside(async (t) => {
+            const agent = t.agent = brainAgent(t);
+            await agent.runUserCommand('ADMIN', buildCommand('goal', { prompt: 'gold' }));
+            (await thinking(t, 1)).answer(use('endGoal'));
+            const last = await thinking(t, 2);
+            assert.match(agent.told.at(-1), /Self-prompting stopped/);
+            if (new_goal) {
+                await agent.runUserCommand('ADMIN', buildCommand('goal', { prompt: 'iron' }));
+                await thinking(t, 3);
+            }
+            last.answer(new_goal ? use('goTo', FAR) : 'I have the gold.');
+            await sleep(20);
+            assert.equal(t.runner.current, null);
+            assert.equal(agent.said.includes('I have the gold.'), !new_goal);
+            assert.equal(agent.asked.length, new_goal ? 3 : 2);
+        });
+    }
+});
+
+test('a model that ended its own goal does nothing more once the owner ends it too', async () => {
+    for (const commands of [['endGoal'], ['stfu'], ['goal', 'endGoal']]) {
+        await withOutside(async (t) => {
+            const agent = t.agent = brainAgent(t);
+            const command = (name) => agent.runUserCommand('ADMIN', buildCommand(name, name === 'goal' ? { prompt: 'iron' } : {}));
+            await agent.runUserCommand('ADMIN', buildCommand('goal', { prompt: 'gold' }));
+            (await thinking(t, 1)).answer(use('endGoal'));
+            const last = await thinking(t, 2);
+            for (const name of commands) await command(name);
+            agent.shut_up = false; // as the next message of the owner does
+            last.answer(use('goTo', FAR));
+            await sleep(20);
+            assert.equal(t.runner.current, null, commands.join());
+        });
+    }
+});
+
+test('a goal that was ended is not in the memory any more, for when the process crashes just after', async () => {
+    for (const end of ['endGoal', 'stfu']) {
+        await withOutside(async (t) => {
+            const agent = t.agent = brainAgent(t);
+            let saved = null;
+            agent.history.save = () => {
+                saved = agent.self_prompter.isActive() ? agent.self_prompter.prompt : null; // what History writes
+                return Promise.resolve();
+            };
+            await agent.runUserCommand('ADMIN', buildCommand('goal', { prompt: 'gold' }));
+            await thinking(t, 1);
+            assert.equal(saved, 'gold');
+            await agent.runUserCommand('ADMIN', buildCommand(end));
+            assert.equal(saved, null, end);
+        });
+    }
+});
+
+test('!endGoal also ends a goal that was stopped, so that /bot resume does not bring it back', async () => {
+    await withOutside(async (t) => {
+        const agent = t.agent = brainAgent(t);
+        await STATES['the brain has a goal'](t);
+        agent.stopByOwner();
+        await agent.runUserCommand('ADMIN', buildCommand('endGoal'));
+        assert.match(await agent.resume(), /outside agent may act again/, 'there is nothing else to resume');
+        assert.equal(agent.self_prompter.isActive(), false);
+        assert.equal(agent.asked.length, 2);
+    });
+});
+
+test('!endGoal, or a new goal, while /bot resume does the task again: the old goal does not come back', async () => {
+    for (const command of [buildCommand('endGoal'), buildCommand('goal', { prompt: 'iron' })]) {
+        await withOutside(async (t) => {
+            const agent = t.agent = brainAgent(t);
+            await agent.runUserCommand('ADMIN', buildCommand('goal', { prompt: 'gold' }));
+            (await thinking(t, 1)).answer(use('goTo', FAR));
+            await until(t.body, state => state.z > 1);
+            t.body.owner('input');
+            await until(t.body, () => !t.runner.current);
+            const { z } = t.body.state;
+            const resumed = agent.resume();
+            await until(t.body, state => state.z > z + 0.5);
+            await agent.runUserCommand('ADMIN', command);
+            await resumed;
+            await sleep(20);
+            const left = command.commandName === '!goal' ? 'iron' : null;
+            assert.equal(agent.self_prompter.isActive() ? agent.self_prompter.prompt : null, left);
+            agent.stopByOwner();
+            assert.equal(agent.cut.goal, left);
+        });
+    }
+});
+
+test('!endGoal just when the task that /bot resume did again is done: the goal does not start', async () => {
+    await withOutside(async (t) => {
+        const agent = t.agent = brainAgent(t);
+        await agent.runUserCommand('ADMIN', buildCommand('goal', { prompt: 'gold' }));
+        (await thinking(t, 1)).answer(use('goTo', NEAR));
+        await until(t.body, state => state.z > 1);
+        t.body.owner('input');
+        await until(t.body, () => !t.runner.current);
+        agent.history.add = () => sleep(30); // the result is written down before the goal goes on
+        const resumed = agent.resume();
+        await until(t.body, () => t.runner.current);
+        await until(t.body, () => !t.runner.current);
+        await agent.runUserCommand('ADMIN', buildCommand('endGoal'));
+        await resumed;
+        assert.equal(agent.self_prompter.isActive(), false);
+        assert.equal(agent.asked.length, 1);
+    });
+});
+
 test('an outside agent that may go on does not let the brain go on', async () => {
     await withOutside(async (t) => {
         const agent = brainAgent(t);
@@ -398,6 +560,7 @@ async function playRandomly(seed, steps) {
             'a task': () => use('goTo', far()),
             'a goal': () => use('goal', { prompt: 'gold' }),
             'a timer': () => use('setTimer', { seconds: 600, message: 'time' }),
+            'the end of its goal': () => use('endGoal'),
             'its own stop': () => use('stop'),
             'words': () => 'Hello.',
         };
@@ -429,6 +592,9 @@ async function playRandomly(seed, steps) {
             'a lost connection': notByOwner('disconnected'),
             '/bot <message>': () => { may.brain = true; agent.hear('owner', 'do something'); },
             'a command on the web page': () => { may.brain = true; agent.runUserCommand('ADMIN', buildCommand('goTo', far())); },
+            'a goal on the web page': () => { may.brain = true; agent.runUserCommand('ADMIN', buildCommand('goal', { prompt: 'iron' })); },
+            '!endGoal on the web page': () => { may.brain = true; agent.runUserCommand('ADMIN', buildCommand('endGoal', {})); },
+            '!stfu on the web page': () => { may.brain = true; agent.runUserCommand('ADMIN', buildCommand('stfu', {})); },
             '/bot resume': () => {
                 const for_claude = !may.claude && agent.last_stopped === claude;
                 if (!for_claude) may.brain = true;
