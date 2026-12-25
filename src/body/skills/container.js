@@ -75,7 +75,7 @@ export async function given(ctx, target, names, what) {
 }
 
 /** Goes to a block and gets the crosshair on it. @returns {Promise<string | null>} why that did not work. */
-async function reach(ctx, place) {
+export async function reach(ctx, place) {
     const { body } = ctx;
     const where = `the ${place.name} at ${placeText(place.block)}`;
     let state = await ctx.nextState();

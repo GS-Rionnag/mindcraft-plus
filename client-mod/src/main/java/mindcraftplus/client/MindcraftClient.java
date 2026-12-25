@@ -20,6 +20,7 @@ import mindcraftplus.client.link.Link;
 import mindcraftplus.client.motor.Motor;
 import mindcraftplus.client.reader.Hands;
 import mindcraftplus.client.reader.Hurt;
+import mindcraftplus.client.reader.Night;
 import mindcraftplus.client.reader.Reader;
 import mindcraftplus.client.reader.Seen;
 import mindcraftplus.client.reader.Sight;
@@ -29,6 +30,7 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallba
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
@@ -36,6 +38,7 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.ChatScreen;
+import net.minecraft.client.gui.screens.InBedChatScreen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonInfo;
 import net.minecraft.core.BlockPos;
@@ -59,6 +62,7 @@ public final class MindcraftClient implements ClientModInitializer {
     private static final Map<Integer, Sight.Sweep> sweeps = new LinkedHashMap<>();
     private static final Seen seen = new Seen();
     private static final Hurt hurt = new Hurt();
+    private static final Night night = new Night();
     private static KeyMapping stopKey;
     private static boolean botHasControl;
     private static String driver = ""; // who plays when the bot has control, for the label
@@ -76,6 +80,7 @@ public final class MindcraftClient implements ClientModInitializer {
         ClientTickEvents.END_CLIENT_TICK.register(MindcraftClient::endTick);
         // not for a change of dimension, after which what was seen still holds
         ClientPlayConnectionEvents.JOIN.register((connection, sender, minecraft) -> seen.joined());
+        ClientReceiveMessageEvents.GAME.register((message, over_hotbar) -> { if (over_hotbar) night.shown(message); });
         HudElementRegistry.addLast(id("label"), (graphics, delta) -> label(graphics));
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, context) -> dispatcher.register(
             ClientCommands.literal("bot")
@@ -144,7 +149,12 @@ public final class MindcraftClient implements ClientModInitializer {
 
     private static Guard.Now now() {
         Minecraft minecraft = Minecraft.getInstance();
-        return new Guard.Now(botHasControl, minecraft.getWindow().isFocused(), minecraft.screen instanceof ChatScreen);
+        return new Guard.Now(botHasControl, minecraft.getWindow().isFocused(), ownersChat(minecraft));
+    }
+
+    /** In bed the game shows a kind of chat by itself. The owner did not open that one, so any key there stops the bot as elsewhere. */
+    private static boolean ownersChat(Minecraft minecraft) {
+        return minecraft.screen instanceof ChatScreen && !(minecraft.screen instanceof InBedChatScreen);
     }
 
     private static boolean allow(Guard.Verdict verdict) {
@@ -206,7 +216,10 @@ public final class MindcraftClient implements ClientModInitializer {
             waitingFor = null;
             motor.rest();
             screens.tick();
-        } else if (minecraft.screen instanceof ChatScreen) {
+        } else if (minecraft.screen instanceof InBedChatScreen) {
+            waitingFor = null;
+            motor.rest();
+        } else if (ownersChat(minecraft)) {
             waitingFor = "chat";
             motor.rest();
         } else if (minecraft.screen != null || !minecraft.mouseHandler.isMouseGrabbed()) {
@@ -252,6 +265,7 @@ public final class MindcraftClient implements ClientModInitializer {
         state.addProperty("strikes", motor.strikes());
         state.addProperty("shots", motor.shots());
         state.add("hurt", hurt.tick(minecraft));
+        night.tick(minecraft, state);
         // every tick, while others in view are told of five times a second
         if (botHasControl && motor.creature() >= 0) state.add("creature", Sight.now().creatureNow(motor.creature()));
         state.add("target", Hands.target(minecraft));
@@ -375,6 +389,9 @@ public final class MindcraftClient implements ClientModInitializer {
             }
             case "close_screen" -> {
                 return screens.close(minecraft);
+            }
+            case "leave_bed" -> {
+                if (minecraft.screen instanceof InBedChatScreen) InputOut.tapEscape();
             }
             case "select" -> {
                 int slot = request.get("slot").getAsInt();

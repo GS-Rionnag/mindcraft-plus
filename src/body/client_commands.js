@@ -136,6 +136,16 @@ export function clientActions() {
             description: TASKS.clearFurnace.description,
             perform: (agent, furnace) => agent.runTask('clearFurnace', { furnace }),
         }),
+        rebuilt(actionsList, '!goToBed', {
+            description: TASKS.goToBed.description.replace('takeShelter', '!takeShelter'),
+            perform: (agent, bed) => agent.runTask('goToBed', { bed }),
+        }),
+        {
+            name: '!takeShelter',
+            description: TASKS.takeShelter.description,
+            params: {},
+            perform: (agent) => agent.runTask('takeShelter', {}),
+        },
         rebuilt(actionsList, '!attack', {
             description: `${TASKS.attack.description.replace(' It does not attack players.', '')} A player is attacked only when the owner asked for it by the player's name.`,
             perform: (agent, target, num) => {
