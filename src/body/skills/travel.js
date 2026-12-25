@@ -191,7 +191,21 @@ class Traveller {
 
     /** Whether now is a good time to think, which can take longer than a tick. */
     _careless() {
-        return this.phase === null && this.standing;
+        const move = this.moves[this.index];
+        // half on a ladder already, it would only turn back
+        return this.phase === null && this.standing && (!move || ON_FOOT.has(move.type));
+    }
+
+    /** Where the way begins. On the narrow top of a ladder that is on the ladder. */
+    _foothold() {
+        const { state } = this;
+        const [x, y, z] = blockOf(state);
+        const onto = [-0.3, 0.3].some(dx => [-0.3, 0.3].some(dz => {
+            const block = this.world.get(Math.floor(state.x + dx), y - 1, Math.floor(state.z + dz));
+            return block?.top >= 0.9 && !block.climbable;
+        }));
+        if (state.on_ground && !onto && this.world.get(x, y - 1, z)?.climbable) return { x: state.x, y: y - 1, z: state.z };
+        return state;
     }
 
     /** One cannot see one's own feet, but the body fits where it is, and stands or swims there. */
@@ -223,7 +237,8 @@ class Traveller {
         this.learned = this.memory.learned;
         this.planned_goal = goal;
         const { state } = this;
-        const plan = planPath(this.world, state, goal, { previous: this.plan?.look, ignore: this.ignore, breath: clamp(Math.floor(state.air / 15), 3, 20) });
+        const from = this._foothold();
+        const plan = planPath(this.world, from, goal, { previous: this.plan?.look, ignore: this.ignore, breath: clamp(Math.floor(state.air / 15), 3, 20) });
         this.plan = plan;
         globalThis.DBG?.(`plan ${plan.status} ${plan.reason ?? ''} ${JSON.stringify(plan.look ?? '')} ${plan.moves.slice(0, 14).map(m => m.type + ' ' + m.to).join(' | ')}`);
         this.moves = plan.moves;
@@ -236,7 +251,7 @@ class Traveller {
             return plan.reason;
         }
         // from the edge of a block the first move may not be free, though it is from the middle
-        const own = blockOf(state);
+        const own = blockOf(from);
         this.start = own; // not where the last move of the old plan ended
         if (state.on_ground && this.moves.length && !this._clearTo(this.moves[0]) && flatDistance(middle(own), state) > 0.2 && !same(this.moves[0].to, own))
             this.moves = [{ type: 'walk', to: own }, ...this.moves];
@@ -616,7 +631,7 @@ class Traveller {
             return this.hold(['forward', 'jump', ...left > 0.25 ? aside : []]);
         }
         // sliding down by itself, and back to the middle when it drifts out
-        this.hold(left > 0.3 ? [...keysTowards(state, { x: to.x - state.x, z: to.z - state.z }), 'sneak'] : []);
+        this.hold(left > 0.3 ? [...keysTowards(state, { x: to.x - state.x, z: to.z - state.z }), ...state.on_ground ? [] : ['sneak']] : []);
     }
 
     /** The yaw towards what a ladder hangs on. */

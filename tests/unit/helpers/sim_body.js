@@ -136,7 +136,7 @@ export class SimBody extends EventEmitter {
         else this.used = false;
         this._look();
         this.state = this._state();
-        this.trace.push({ ...this.state, keys: this.keys.join(), moved: Math.hypot(player.pos.x - before.x, player.pos.z - before.z) });
+        this.trace.push({ ...this.state, keys: this.keys.join(), moved: Math.hypot(player.pos.x - before.x, player.pos.y - before.y, player.pos.z - before.z) });
         this.on_tick?.(this);
         this.emit('state', this.state);
     }
