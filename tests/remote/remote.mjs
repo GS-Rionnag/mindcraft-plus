@@ -8,9 +8,9 @@
 //
 //   --from <folder or commit>   what to run: the workspace this is started in, with its changes, unless given
 //   --cores <n>                 processor cores it gets, 4 if not given. Take what the script really uses. It sees twice as many threads
-//   --games <n>                 it plays in so many test games at once: they have cores of their own there and do not wait behind simulations. The
-//                               command gets the number of the first in CLIENT_TEST_SLOT and may use the n - 1 after it too. --cores is 2 a game
-//                               and --memory 3 a game if not given
+//   --games <n>                 it plays in so many test games at once: they go before simulations, and start while the machine holds more. The
+//                               command gets the number of the first in CLIENT_TEST_SLOT and may use the n - 1 after it too. --memory is 3 a
+//                               game if not given, and --cores says nothing
 //   --first                     go before all others: only for what others wait on
 //   --last                      let all others go first: for long series nobody waits for
 //   --memory <GB>               it needs at most, 4 if not given

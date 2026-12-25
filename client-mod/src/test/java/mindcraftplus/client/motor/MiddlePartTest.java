@@ -58,14 +58,17 @@ class MiddlePartTest {
     }
 
     @Test
-    void theViewOnlySinksWhileItComesNearer() {
+    void theViewSinksWhileItComesNearer() {
         MiddlePart part = new MiddlePart(0.05, 0.02, 0.5);
         for (double[] kind : KINDS) {
             double pitch = part.pitch(creature(kind, 12, 0), EYE, 0, 0, 0, true);
+            double lowest = pitch;
             for (double away = 12; away > 1.2; away -= 0.05) {
                 AABB it = creature(kind, away, 0);
                 double next = part.pitch(it, EYE, 0, 0, pitch, !Heights.near(it, EYE, 3));
-                assertTrue(next >= pitch - 1e-9 || kind[1] > 2.5, kind[1] + " high, " + away + " blocks: up from " + pitch + " to " + next);
+                lowest = Math.max(lowest, next);
+                // it goes ahead of a quick one, and so a little too far
+                assertTrue(next >= lowest - 2.5 || kind[1] > 2.5, kind[1] + " high, " + away + " blocks: up from " + lowest + " to " + next);
                 assertTrue(Math.abs(next - pitch) < 5, kind[1] + " high, " + away + " blocks: from " + pitch + " to " + next);
                 pitch = next;
             }
@@ -85,6 +88,26 @@ class MiddlePartTest {
                 assertEquals(before, pitch, 3, kind[1] + " high, at " + at);
             }
         }
+    }
+
+    @Test
+    void theViewIsLowBeforeAQuickOneIsThere() {
+        // a spider that runs in: a tick before it can be hit, the view that has kept up is at its middle where it is a tick later
+        MiddlePart part = new MiddlePart(0.05, 0.02, 0.5);
+        AABB out = creature(KINDS[3], 3.65, 0);
+        double pitch = part.pitch(out, EYE, 0, 0, 0, true);
+        double height = height(creature(KINDS[3], 3, 0), 0, pitch);
+        assertTrue(height < MiddlePart.HIGH + 0.06 && height > 0.3, "at " + height);
+        assertTrue(MiddlePart.isOn(out, new Vec3(0, 0.45, 3)));
+        assertTrue(!MiddlePart.isOn(out, new Vec3(0, 0.75, 3)));
+    }
+
+    @Test
+    void theViewFollowsOneThatFliesUpOnlyWhenABlowIsDue() {
+        MiddlePart part = new MiddlePart(0.05, 0.02, 0.5);
+        AABB up = creature(KINDS[3], 2.5, 0.9);
+        assertEquals(28, part.pitch(up, EYE, 0, 0, 28, true));
+        assertTrue(part.pitch(up, EYE, 0, 0, 28, false) < 12);
     }
 
     @Test
