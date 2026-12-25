@@ -1,0 +1,146 @@
+// The stand-in for a model in the big run: tests/client/courses/big/brain.js. A made-up land in place of the game.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { decide, serve } from '../client/courses/big/brain.js';
+import { strictFormat, stringifyTurns } from '../../src/utils/text.js';
+
+const GOAL = 'Get ready for your first night.';
+const profile = JSON.parse(readFileSync(new URL('../../profiles/defaults/_default.json', import.meta.url), 'utf8'));
+const DOCS = ['goTo', 'lookAt', 'collectBlocks', 'consume', 'placeHere', 'discard', 'craftRecipe', 'viewChest', 'takeFromChest', 'putInChest', 'smeltItem', 'endGoal'];
+const MAX_MESSAGES = 30; // as in settings.js, and three quarters of them are shortened at once as in history.js
+
+const away = (a, b) => Math.hypot(a[0] - b[0], a[2] - b[2]);
+const MADE = { oak_planks: [4, { oak_log: 1 }], stick: [4, { oak_planks: 2 }], crafting_table: [1, { oak_planks: 4 }], wooden_pickaxe: [1, { oak_planks: 3, stick: 2 }], stone_pickaxe: [1, { cobblestone: 3, stick: 2 }],
+    torch: [4, { coal: 1, stick: 1 }], furnace: [1, { cobblestone: 8 }], iron_sword: [1, { iron_ingot: 2, stick: 1 }], stone_sword: [1, { cobblestone: 2, stick: 1 }] };
+const GIVES = { wood: ['oak_log', 'oak_log'], oak_log: ['oak_log', 'oak_log'], stone: ['stone', 'cobblestone'], coal: ['coal_ore', 'coal'], iron_ore: ['iron_ore', 'raw_iron'] };
+
+/** A land of single things, each good for some items, and a bot in it that does as it is told. */
+class Land {
+    constructor(things, { commands = DOCS, broken = [] } = {}) {
+        Object.assign(this, { things: things.map(([name, at, left = 0]) => ({ name, at, left })), commands, broken, at: [100, 70, 100], has: {}, food: 14, memory: '', turns: [], asked: [], ended: false });
+    }
+    view() { return this.things.filter(({ at }) => away(at, this.at) <= 64).sort((a, b) => away(a.at, this.at) - away(b.at, this.at)); }
+    system(template) {
+        const list = Object.values(Object.fromEntries(this.view().reverse().map(one => [one.name, one]))).map(({ name, at }) => `\n- ${name}: 3 seen, nearest at (${at.join(', ')}), ${away(at, this.at).toFixed(1)} away`).join('');
+        const docs = `\n*COMMAND DOCS\nYou can use the following commands.\n${this.commands.map(name => `${name}: What it does.\n`).join('')}*\n`;
+        return template.replaceAll('$NAME', 'tuna').replace('$SELF_PROMPT', `YOUR CURRENT ASSIGNED GOAL: "${GOAL}"\n`).replace('$MEMORY', () => this.memory).replace('$EXAMPLES', '').replace('$COMMAND_DOCS', docs)
+            .replace('$INVENTORY', `INVENTORY${Object.entries(this.has).filter(([, count]) => count).map(([name, count]) => `\n- ${name}: ${count}`).join('') || ': Nothing'}\nWEARING: Nothing\nHOLDING: Nothing\nOFF HAND: Nothing`)
+            .replace('$STATS', `STATS\n- Position: x: ${this.at[0]}.50, y: ${this.at[1]}.00, z: ${this.at[2]}.50\n- Health: 20 / 20\n- Hunger: ${this.food} / 20\nENTITIES_IN_VIEW none\nBLOCKS_IN_VIEW${list}`);
+    }
+    give(name, count) { this.has[name] = (this.has[name] ?? 0) + count; }
+    perform({ name, params = {} }) {
+        if (this.broken.includes(params.type ?? name)) return `You looked around and see no ${params.type} that you can get.`;
+        if (name === 'goTo') { this.at = params.target.block_loc; return `You walked to there and are at (${this.at.join(', ')}), 1 blocks from it.`; }
+        if (name === 'collectBlocks') {
+            const [kind, drop] = GIVES[params.type];
+            let got = 0;
+            for (const one of this.view().filter(thing => thing.name === kind && away(thing.at, this.at) <= 48)) { const now = Math.min(one.left, params.num - got); got += now; one.left -= now; }
+            this.things = this.things.filter(one => one.name !== kind || one.left);
+            this.give(drop, got);
+            return got >= params.num ? `You collected ${got} ${drop}.` : `You looked around and see no more ${params.type} that you can get. You collected ${got}.`;
+        }
+        if (name === 'craftRecipe') {
+            const [gives, takes] = MADE[params.recipe_name];
+            const times = params.num ?? 1;
+            if (Object.entries(takes).some(([part, count]) => (this.has[part] ?? 0) < count * times)) return `You cannot craft ${params.recipe_name}.`;
+            for (const [part, count] of Object.entries(takes)) this.has[part] -= count * times;
+            this.give(params.recipe_name, gives * times);
+            return `You crafted ${gives * times} ${params.recipe_name}.`;
+        }
+        if (name === 'placeHere') { this.has[params.type]--; this.things.push({ name: params.type, at: this.at, left: 0 }); return `You placed ${params.type} at (${this.at.join(', ')}). You have 0 ${params.type} left.`; }
+        if (name === 'smeltItem') { this.has.raw_iron -= params.num; this.give('iron_ingot', params.num); return `You smelted ${params.num}.`; }
+        if (name === 'lookAt') return 'You look there.';
+        if (name === 'viewChest') return 'The chest at (103, 70, 100) contains:\n- 3 bread\n- 2 string\nIt has 25 free slots.';
+        if (name === 'takeFromChest') { for (const [item, count] of Object.entries(params.items)) this.give(item, count); return 'You took it.'; }
+        if (name === 'putInChest' || name === 'discard') { for (const [item, count] of Object.entries(params.items)) this.has[item] -= count; return 'It is gone.'; }
+        if (name === 'consume') { this.has[params.item_name]--; this.food += 5; return `You consumed 1 ${params.item_name}.`; }
+        if (name === 'endGoal') { this.ended = true; return 'Goal ended.'; }
+        throw new Error(`There is no command ${name}`);
+    }
+    add(role, content) {
+        this.turns.push({ role, content });
+        if (this.turns.length < MAX_MESSAGES) return;
+        const chunk = this.turns.splice(0, Math.floor(MAX_MESSAGES * 0.75));
+        while (this.turns[0]?.role === 'assistant') chunk.push(this.turns.shift());
+        const prompt = profile.saving_memory.replaceAll('$NAME', 'tuna').replace('$MAX_MEMORY_CHARS', '4000').replace('$MEMORY', () => this.memory).replace('$TO_SUMMARIZE', () => stringifyTurns(chunk));
+        this.memory = decide([{ role: 'system', content: prompt }, { role: 'user', content: '_' }]);
+        this.shortened = (this.shortened ?? 0) + 1;
+    }
+    step() {
+        this.add('system', `You are self-prompting with the goal: '${GOAL}'. Your next response MUST end with a command block. Respond:`);
+        const messages = [{ role: 'system', content: this.system(profile.conversing) }, ...strictFormat(structuredClone(this.turns))];
+        const said = decide(messages);
+        const command = JSON.parse(said.match(/```command\n(.*)\n```$/)[1]);
+        this.asked.push({ messages, said, command, at: this.at, view: this.view() });
+        this.add('assistant', said);
+        this.add('system', this.perform(command));
+    }
+    play(most = 150) {
+        while (!this.ended && this.asked.length < most) this.step();
+        return this;
+    }
+}
+const NEAR_HOME = [['chest', [103, 70, 100]], ['lantern', [101, 72, 101]]];
+const GOOD = [...NEAR_HOME, ['oak_log', [130, 70, 110], 20], ['stone', [150, 72, 120], 90], ['rail', [185, 75, 140]], ['coal_ore', [200, 70, 150], 9], ['iron_ore', [205, 68, 150], 7]];
+
+test('the stand-in gets ready for the night and comes home', () => {
+    const land = new Land(GOOD).play();
+    assert.ok(land.ended, land.asked.map(({ said }) => said).join('\n'));
+    assert.equal(land.has.iron_sword, 1);
+    assert.ok(land.has.torch >= 4);
+    assert.ok(away(land.at, [100, 70, 100]) <= 6, 'it is home');
+    assert.equal(land.asked.at(-2).command.name, 'putInChest');
+});
+
+test('the stand-in names no place but those in the request, or 20 to 40 blocks away', () => {
+    for (const land of [new Land(GOOD), new Land(NEAR_HOME), new Land([]), new Land(GOOD, { broken: ['stone', 'coal'] })]) {
+        for (const { messages, command, at } of land.play().asked) {
+            const spot = command.params?.target?.block_loc;
+            if (!spot) continue;
+            const given = messages.some(({ content }) => content.includes(`(${spot.join(', ')})`));
+            assert.ok(given || away(spot, at) >= 19 && away(spot, at) <= 41, `${spot} from ${at}`);
+        }
+    }
+});
+
+test('the stand-in goes on without what fails three times, and still knows that and its home after 80 messages', () => {
+    const land = new Land([...NEAR_HOME, ['oak_log', [130, 70, 110], 90], ['stone', [150, 72, 120], 90]]).play();
+    assert.ok(land.ended);
+    assert.ok(land.asked.length * 3 >= 80, `${land.asked.length} answers`);
+    assert.ok(land.shortened >= 2);
+    for (const type of ['coal', 'iron_ore']) assert.equal(land.asked.filter(({ command }) => command.params?.type === type).length, 3, type);
+    assert.match(land.memory, /Home at \(100, 70, 100\)/);
+    assert.match(land.memory, /Lost: .*light/);
+    assert.ok(away(land.at, [100, 70, 100]) <= 6);
+});
+
+test('the stand-in keeps nothing between requests, and uses only commands the bot has', () => {
+    const { asked } = new Land(GOOD).play();
+    for (const { messages, said } of asked.toReversed()) assert.equal(decide(messages), said);
+    const names = (land) => new Set(land.play().asked.map(({ command }) => command.name));
+    assert.ok(!names(new Land(GOOD)).has('digDown'));
+    const few = [...GOOD.slice(0, -1), ['iron_ore', [205, 68, 150], 2]];
+    class Deep extends Land { perform(command) { return ['digDown', 'goToSurface'].includes(command.name) ? 'You are there.' : super.perform(command); } }
+    const deep = names(new Deep(few, { commands: [...DOCS, 'digDown', 'goToSurface'] }));
+    assert.ok(deep.has('digDown') && deep.has('goToSurface'));
+});
+
+test('the files of the stand-in hold no place, no seed and no chapter', () => {
+    const code = readFileSync(new URL('../client/courses/big/brain.js', import.meta.url), 'utf8');
+    assert.doesNotMatch(code, /-?\d{2,}, -?\d{2,}, -?\d{2,}/);
+    assert.doesNotMatch(code, /\bseed\b|chapter|^import .*from '\./im);
+});
+
+test('the stand-in answers over HTTP as LM Studio does, and tells of each question and answer', async (t) => {
+    const told = [];
+    const { url, close } = await serve(event => told.push(event), { faster: 100 });
+    t.after(close);
+    const land = new Land(GOOD);
+    const messages = [{ role: 'system', content: land.system(profile.conversing) }, { role: 'user', content: '_' }];
+    const { choices: [choice] } = await (await fetch(`${url}/chat/completions`, { method: 'POST', body: JSON.stringify({ model: 'x', messages }) })).json();
+    assert.equal(choice.message.content, decide(messages));
+    assert.equal(choice.finish_reason, 'stop');
+    assert.deepEqual(told.map(({ kind }) => kind), ['question', 'answer']);
+    assert.ok(told[1].data.made_up && told[1].wall >= told[0].wall);
+});
