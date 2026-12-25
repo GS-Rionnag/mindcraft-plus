@@ -142,6 +142,18 @@ test('an outside agent that stops in deep water is told who has the controls', a
     }, {}, DEEP);
 });
 
+test('an outside agent that stops under water under a roof is told that the player drowns there', async () => {
+    await withOutside(async (t) => {
+        await t.outside.call(t.claude, 'lookAt', NEAR);
+        Object.assign(t.body.state, { in_water: true, on_ground: false, air: 200 });
+        assert.match((await t.outside.call(t.claude, 'stop')).text, /UNDER A ROOF with 10 seconds of air left/);
+        t.body.state.air = 100;
+        const { text } = await t.outside.call(t.claude, 'status');
+        assert.match(text, /UNDER A ROOF with 5 seconds of air left/);
+        assert.doesNotMatch(text, /keeping them afloat/);
+    }, {}, { ...DEEP, '0,65,0': 'water', '0,66,0': 'stone' });
+});
+
 test('kept afloat also when the agent lets go while the player bobs out of the water', async () => {
     await withOutside(async (t) => {
         await t.outside.call(t.claude, 'lookAt', NEAR);

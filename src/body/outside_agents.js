@@ -169,11 +169,18 @@ export class OutsideAgents {
         return `REFUSED: ${other} is playing now, and only one can at a time. Do not keep trying. Tell the owner: they can wait for it to finish, or type /bot stop in the game and then ask you again.`;
     }
 
+    /** What the bot does for a player in deep water when nobody plays. */
+    _afloatText() {
+        const seconds = this.runner.airUnderRoof();
+        if (seconds === null) return AFLOAT;
+        return `The player is UNDER WATER UNDER A ROOF with ${seconds} seconds of air left, and drowns there: the bot only holds jump, which does not get them out. Start goTo to a place on land now, or tell the owner to swim out with their own keys at once`;
+    }
+
     // ---- the other tools ----
 
     _status(driver) {
         const { state } = this.body;
-        const playing = this.runner.driver === driver ? 'you' : this.runner.driver?.name ?? (this.runner.floating ? `nobody. ${AFLOAT}` : 'the owner');
+        const playing = this.runner.driver === driver ? 'you' : this.runner.driver?.name ?? (this.runner.floating ? `nobody. ${this._afloatText()}` : 'the owner');
         const lines = [`Has the controls: ${playing}.`];
         if ((this.stopped || this.runner.stopped) && this.task?.result?.by !== 'owner') lines.push(`You are STOPPED. ${this._stopText()}`);
         lines.push(this.task ? this._taskText(this.task).text : 'No task has been started yet.');
@@ -207,7 +214,7 @@ export class OutsideAgents {
     async _stop(driver) {
         const had = this.runner.driver === driver;
         await this._quit(driver);
-        return ok(had ? this.runner.floating ? `You stopped. ${AFLOAT}.` : 'You stopped, and the owner has the controls.' : 'You were not playing.');
+        return ok(had ? this.runner.floating ? `You stopped. ${this._afloatText()}.` : 'You stopped, and the owner has the controls.' : 'You were not playing.');
     }
 
     _resume(driver, { restart_task = true }) {
