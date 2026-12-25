@@ -45,6 +45,7 @@ public final class MindcraftClient implements ClientModInitializer {
     private static final int PROTOCOL = 3;
     private static final double AIM_ROOM = 0.1; // blocks
     private static final int MAX_POSITIONS = 512;
+    private static final int MAX_STEPS = 2400; // two minutes
     private static final int MAX_NAME = 24;
     // ticks in which Escape may be pressed to get from a menu back into the game when the bot takes over
     private static final int SETTLE_TICKS = 8;
@@ -329,11 +330,17 @@ public final class MindcraftClient implements ClientModInitializer {
                     request.has("room") ? Math.clamp(number(request, "room"), 0.005, 1) : AIM_ROOM);
             }
             case "hold" -> {
-                Set<Motor.Key> keys = EnumSet.noneOf(Motor.Key.class);
-                for (JsonElement key : request.getAsJsonArray("keys")) {
-                    keys.add(Motor.Key.valueOf(key.getAsString().toUpperCase(Locale.ROOT)));
+                motor.hold(keys(request), request.has("on") ? position(request.get("on")) : null);
+            }
+            case "play" -> {
+                if (waitingFor != null) return error("A screen is open.");
+                List<Motor.Step> steps = new ArrayList<>();
+                for (JsonElement element : request.getAsJsonArray("steps")) {
+                    JsonObject step = element.getAsJsonObject();
+                    steps.add(new Motor.Step(keys(step), pixels(step, "right"), pixels(step, "down")));
+                    if (steps.size() > MAX_STEPS) return error("Too many steps.");
                 }
-                motor.hold(keys, request.has("on") ? position(request.get("on")) : null);
+                motor.play(steps);
             }
             case "select" -> {
                 int slot = request.get("slot").getAsInt();
@@ -351,6 +358,18 @@ public final class MindcraftClient implements ClientModInitializer {
     private static BlockPos position(JsonElement element) {
         JsonArray at = element.getAsJsonArray();
         return new BlockPos(at.get(0).getAsInt(), at.get(1).getAsInt(), at.get(2).getAsInt());
+    }
+
+    private static Set<Motor.Key> keys(JsonObject request) {
+        Set<Motor.Key> keys = EnumSet.noneOf(Motor.Key.class);
+        for (JsonElement key : request.getAsJsonArray("keys")) {
+            keys.add(Motor.Key.valueOf(key.getAsString().toUpperCase(Locale.ROOT)));
+        }
+        return keys;
+    }
+
+    private static int pixels(JsonObject step, String name) {
+        return step.has(name) ? Math.clamp(step.get(name).getAsInt(), -2000, 2000) : 0;
     }
 
     private static double number(JsonObject request, String name) {

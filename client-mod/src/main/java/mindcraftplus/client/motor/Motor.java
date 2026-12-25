@@ -1,5 +1,8 @@
 package mindcraftplus.client.motor;
 
+import java.util.ArrayDeque;
+import java.util.Collection;
+import java.util.Deque;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.Map;
@@ -27,6 +30,12 @@ public final class Motor {
         record Along(double yaw, double pitch) implements Aim {}
     }
 
+    /**
+     * What the hands do in one tick: the keys that are down in it, and the pixels the mouse moves before it.
+     */
+    public record Step(Set<Key> keys, int right, int down) {}
+
+    private static final int MOVE_NANOS = 20_000_000; // the mouse has done its part of a step this long after the tick before
     private static final double ALONG = 1; // degrees a direction may be off
     private static final Set<Key> CARRIED = EnumSet.complementOf(EnumSet.of(Key.ATTACK, Key.USE));
 
@@ -38,24 +47,44 @@ public final class Motor {
     private boolean aimed;
     private long lastFrame;
     private boolean rested;
+    private final Deque<Step> steps = new ArrayDeque<>();
+    private int movedRight; // of the first step
+    private int movedDown;
+    private long lastTick;
 
     /**
      * @param on when not null, the mouse buttons are down only while the crosshair is on this block. A block breaks between
      *     two messages from Node, and what is behind it, or an animal that walks into the way, must not be hit.
      */
     public void hold(Set<Key> keys, BlockPos on) {
+        forgetSteps();
         this.on = on;
         wanted.clear();
         wanted.addAll(keys);
     }
 
+    /** Adds steps to do one a tick, for when the exact tick matters. The keys of the last one stay down until told otherwise. */
+    public void play(Collection<Step> more) {
+        on = null;
+        aim = null;
+        aimed = false;
+        steps.addAll(more);
+    }
+
+    private void forgetSteps() {
+        steps.clear();
+        movedRight = movedDown = 0;
+    }
+
     /** @param room how far from the point, in blocks, is still on what is aimed at */
     public void aimAt(Vec3 point, double room) {
+        forgetSteps();
         aim = new Aim.At(point, room);
         aimed = false;
     }
 
     public void aimAlong(double yaw, double pitch) {
+        forgetSteps();
         aim = new Aim.Along(yaw, pitch);
         aimed = false;
     }
@@ -83,6 +112,11 @@ public final class Motor {
 
     /** Lets go of everything, but remembers what was asked, for when the owner closes chat. */
     public void rest() {
+        if (!steps.isEmpty()) {
+            // the rest of them was meant for where the player would have been
+            forgetSteps();
+            wanted.clear();
+        }
         curve.stop();
         lastFrame = 0;
         rested = true;
@@ -109,6 +143,15 @@ public final class Motor {
     }
 
     public void tick() {
+        lastTick = System.nanoTime();
+        Step step = steps.peek();
+        if (step != null) {
+            moveMouse(step, 1); // what no frame came for in time
+            steps.remove();
+            movedRight = movedDown = 0;
+            wanted.clear();
+            wanted.addAll(step.keys);
+        }
         Set<Key> now = wanted;
         // after a screen the game ignores attack until it has seen the button up for a tick
         boolean buttons_up = rested;
@@ -118,6 +161,17 @@ public final class Motor {
             now.retainAll(wanted);
         }
         matchKeys(now);
+    }
+
+    /** Moves the mouse until this part of a step's way is done. */
+    private void moveMouse(Step step, double part) {
+        int right = (int) (step.right * part) - movedRight;
+        int down = (int) (step.down * part) - movedDown;
+        if (right == 0 && down == 0) return;
+        movedRight += right;
+        movedDown += down;
+        Options options = Minecraft.getInstance().options;
+        InputOut.moveMouse(options.invertMouseX().get() ? -right : right, options.invertMouseY().get() ? -down : down);
     }
 
     /** Selects a slot of the hotbar with its key. @return whether there is a key for it */
@@ -184,6 +238,8 @@ public final class Motor {
     /** Moves the mouse for one frame. */
     public void frame() {
         long now = System.nanoTime();
+        Step step = steps.peek();
+        if (step != null) moveMouse(step, Math.min(1, (now - lastTick) / (double) MOVE_NANOS));
         double seconds = lastFrame == 0 ? 0 : (now - lastFrame) / 1e9;
         lastFrame = now;
         Minecraft minecraft = Minecraft.getInstance();
