@@ -37,6 +37,7 @@ Running bots needs a Minecraft server and, for real models, API keys in `keys.js
 | `npm run test:client` | nothing: the game has no window and draws nothing. `CLIENT_TEST_WINDOW=1` gives it one, which needs a desktop, and clicking it can fail the test. What differs: [tests/client/README.md](tests/client/README.md) |
 | `npm run test:client -- walk owner` | the same for only these topics, each a file in `tests/client/topics/`. `-- --list` names them |
 | `node tests/client/terrain.js 5` | the same. Five walks of 100 blocks over natural terrain. With `SEE_ALL=1` in see-all. `TRAVEL_REPEAT=5 npm run test:client -- travel` repeats the obstacle courses |
+| `node tests/client/digging.js` | the same. Measures the ticks from a break to the next crack, for a tunnel, a trunk and a vein. `--film name` also takes a picture each tick, with `CLIENT_TEST_WINDOW=1` |
 | `node tests/client/courses/run.js` | the same. Scores the bot on practice courses: `tests/client/courses/README.md` |
 | `npm run test:client -- real_focus` | `CLIENT_TEST_WINDOW=1` and a desktop nobody uses: it takes the computer's focus |
 | `node tests/remote/remote.mjs -- npm test` | the ssh alias `nzxt`. Runs any of these on a second machine: [tests/remote/README.md](tests/remote/README.md) |
