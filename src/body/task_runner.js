@@ -1,8 +1,10 @@
 import { EventEmitter } from 'events';
+import { isDeep } from './skills/air.js';
 
 const MENU_MS = 10000;
 const AFLOAT = 'Keeping you afloat'; // which the owner sees
-const BOB_STATES = 20;
+const BOB_STATES = 20; // in which a swimmer who holds jump is in the water again
+const PROBE = 20;
 const BY_OWNER = ['input', 'command', 'key']; // and not by a death, leaving the world or a lost connection
 
 class Interrupted extends Error {}
@@ -155,8 +157,15 @@ export class TaskRunner extends EventEmitter {
     /** Whether the player goes under when all keys are let go. */
     _sinks() {
         const { in_water, on_ground, climbing, air } = this.body.state ?? {};
-        if (in_water) return !on_ground || air < 300;
-        return this.wet > 0 && !on_ground && !climbing;
+        if (in_water && air < 300) return true;
+        // wading it is off the ground too while it holds jump
+        return !on_ground && (in_water || this.wet > 0 && !climbing) && this._deep() !== false;
+    }
+
+    /** Undefined when the ground was not seen. */
+    _deep() {
+        const { x, y, z } = this.body.state;
+        return isDeep(this.body.memory, x, y, z);
     }
 
     /**
@@ -171,9 +180,21 @@ export class TaskRunner extends EventEmitter {
             body.off('state', watch);
             body.off('control', end);
         };
+        const hold = (keys) => body.hold(keys, undefined, AFLOAT).catch(() => {});
+        let states = 0, tries = false;
         const watch = ({ on_ground, air }) => {
             if (this.current || this.driver || this.stopped || !body.has_control) return end();
-            if (!on_ground || air < 300) return;
+            states++;
+            // with jump held it never comes down in low water. So where the ground was not seen it tries that once
+            if (states === PROBE && this._deep() === undefined) {
+                tries = true;
+                hold([]);
+            }
+            if (tries && (air < 295 || states > PROBE + BOB_STATES)) {
+                tries = false;
+                hold(['jump']);
+            }
+            if ((!on_ground || air < 300) && (this._deep() !== false || air < 300)) return;
             end();
             this._giveBack().catch(err => console.error('Error giving control back:', err));
         };
@@ -181,7 +202,7 @@ export class TaskRunner extends EventEmitter {
         body.on('control', end);
         const { yaw, pitch } = body.state;
         // not towards what it looked at last, which moves as it drifts. Neither takes control when the owner has it by now
-        await Promise.all([body.aimAlong(yaw, pitch), body.hold(['jump'], undefined, AFLOAT)]).catch(() => {});
+        await Promise.all([body.aimAlong(yaw, pitch), hold(['jump'])]).catch(() => {});
     }
 
     async _giveBack() {

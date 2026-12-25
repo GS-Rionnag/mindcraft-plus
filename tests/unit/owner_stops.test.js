@@ -27,6 +27,8 @@ const thinking = async ({ agent }, nth) => {
 };
 const ask = (t, message, nth) => { t.agent.hear('owner', message); return thinking(t, nth); };
 
+const DEEP = { '0,64,0': 'water', '0,63,0': 'water', '0,62,0': 'water' };
+
 /** Nobody has anything left to do, but the player is in deep water. */
 const afloat = async (t) => {
     Object.assign(t.body.state, { in_water: true, on_ground: false });
@@ -126,7 +128,18 @@ test('kept afloat it only holds jump, says why, and gives the controls back on t
         for (let i = 0; i < 5; i++) await t.body.nextState();
         assert.equal(t.body.has_control, false);
         assert.equal(t.body.listenerCount('state'), listeners);
-    });
+    }, {}, DEEP);
+});
+
+test('an outside agent that stops in deep water is told who has the controls', async () => {
+    await withOutside(async (t) => {
+        await t.outside.call(t.claude, 'lookAt', NEAR);
+        Object.assign(t.body.state, { in_water: true, on_ground: false });
+        const answer = await t.outside.call(t.claude, 'stop');
+        assert.match(answer.text, /keeping them afloat/);
+        assert.doesNotMatch(answer.text, /owner has the controls/);
+        assert.match((await t.outside.call(t.claude, 'status')).text, /Has the controls: nobody.*keeping them afloat/);
+    }, {}, DEEP);
 });
 
 test('kept afloat also when the agent lets go while the player bobs out of the water', async () => {

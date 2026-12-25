@@ -201,8 +201,9 @@ OutsideAgents ─────┘                  src/body/skills/              
   `!endGoal` or a new goal came since. `tests/unit/owner_stops.test.js` plays stops and everything else in random orders.
 - Control goes back to the owner when a turn ends with no goal set. The one exception is a player in deep water, who would
   drown with the owner away: `TaskRunner.release` then keeps the controls for no driver, holds jump and does nothing else,
-  and the label says "Keeping you afloat". That ends when the player stands on something, another task begins, or the owner
-  touches a key or the mouse or stops the bot in any other way, which gives the controls back at once as always.
+  and the label says "Keeping you afloat". Where it never saw the ground below, it
+  lets go once for a second to feel whether the player can stand there. It ends when the player stands on something or the
+  water is known to be low, another task begins, or the owner touches a key or the mouse or stops the bot in any other way, which gives the controls back at once as always.
 - When no model can be made from the profile (`"model": "none"`, no API key), `ClientAgent` puts the mock model in its place,
   never asks it anything, and answers `/bot` with the reason. When a model fails while in use, a provider may leave a text
   for the owner in `problem`; `ClientAgent` shows that in place of "My brain disconnected".
@@ -227,11 +228,15 @@ OutsideAgents ─────┘                  src/body/skills/              
   what was seen can go on.
 - A long plan is spread over several states with `Planning`, while it walks on along the old one.
 - Travel does not wait for the answers to `hold` and `aim`: that would cost ticks. A refusal ends it at the next state.
-- `travel` watches the air in every state under water. When what is left is only just enough for the way to the nearest known
-  air (`skills/air.js`), it drops everything and swims there; when it knows none, it goes where it has not seen, upwards
+- `travel` watches the air in every state under water. It keeps the way it swam in by, and when the air left is only just
+  enough for the way to known air, it drops everything and swims there. Only when the way it came by gets long does it search
+  for a shorter one (`AirSearch` in `skills/air.js`), a few milliseconds in a state and no further than the air reaches. A
+  search that was cut short is not the same as one that found nothing. When it knows no air, it goes where it has not seen, upwards
   first. When it ends by itself in deep water it gets to air, then to land within 32 blocks, or stays afloat. `travelTo` may
   end in water when it got there, since the skill goes on from there: that skill has to mind the air.
 - After a task `TaskRunner` lets go of all keys, except in deep water, where it holds jump. After a stop it never does.
+- On an edge with a drop that hurts, `travel` turns while it sneaks, and does not jump while it still slides to the side. In
+  the air it works out where it comes down with the keys it holds, and steers back to the way when that is beside it.
 - `skills/ground.js` judges a straight walk by the blocks seen. Unseen is a problem of its own, never air.
 - `path/plan.js` plans a way over the blocks that were seen, with `Planning`, which the caller holds and gives a little
   time in every state until it has an answer. It knows no body: it gets the blocks through `get(x, y, z)` and gives moves,

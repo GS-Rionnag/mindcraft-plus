@@ -1,7 +1,7 @@
 import { Planning } from '../path/plan.js';
 import { distance, flatDistance, yawTo } from './look.js';
 import { lineOver, swimOver } from './ground.js';
-import { SWIM_STATES, wayToAir, wayToLand, wayToUnseen } from './air.js';
+import { AirSearch, SWIM_STATES, isDeep, swimLength, wayToLand, wayUp } from './air.js';
 
 // Gets the body along a planned way. The planner gives moves from block to block. A person does not walk from middle to
 // middle: this heads for the furthest block of the way it can go to in a straight line, which rounds off the corners, and
@@ -23,9 +23,12 @@ const MAX_HOVER = 40; // states in the air at one height
 const MAX_FALL = 600; // states in the air at all, which slow falling can make long
 const MAX_SEARCH = 150; // blocks walked, on top of twice the way there, without getting nearer than before
 const JUMP_SLIDE = 6.5; // how much further a speed carries in a jump up a block than in one state
+const GROUND_SLIDE = 2.2; // how much further a speed carries on the ground, with a state to spare
 const RISE_TICKS = 3.2; // a jump needs these to get a block up
 const FULL_AIR = 300; // states with the head under water
 const SPARE_AIR = 40; // states of air kept on top of what the way up takes
+const SEARCH_MS = 8; // of a state, for a shorter way to air than the one it came by
+const EARLY = 60; // states of air before it has to go, for that search
 const MAX_RESCUE = 900; // states of looking for air, which is longer than anyone lives without
 const MAX_RESCUES = 3; // before it gives up a way that runs out of air
 const NEAR_LAND = 32; // blocks it swims to land when it ends in deep water
@@ -127,6 +130,7 @@ class Traveller {
         const { state } = this;
         this.velocity = before ? { x: state.x - before.x, y: state.y - before.y, z: state.z - before.z } : { x: 0, y: 0, z: 0 };
         this.speed = Math.hypot(this.velocity.x, this.velocity.z);
+        if (state.on_ground) this.stood = state.y;
         // the game still says so in the tick in which one walks off an edge
         this.over_nothing = state.on_ground && this._overNothing() ? (this.over_nothing ?? 0) + 1 : 0;
         // for longer than that, it is the memory that is wrong: a block was put there out of view
@@ -147,10 +151,43 @@ class Traveller {
         const [x, y, z] = blockOf(state);
         this.been.set(`${x},${y},${z}`, { name: 'water', liquid: true });
         this.been.set(`${x},${Math.floor(state.eye)},${z}`, this.under ? { name: 'water', liquid: true } : { name: 'air' });
-        this.states_under = this.under ? (this.states_under ?? 0) + 1 : 0;
-        if (this.states_under % 5 !== 1 || this.rescuing || !before) return;
-        const most = Math.max(0, state.air - SPARE_AIR) / SWIM_STATES;
-        this.short_of_air = !wayToAir(this.waters, [x, y, z], most);
+        this._keepTrail([x, y, z]);
+        if (!this.under) {
+            this.search = null;
+            this.states_under = 0;
+            return;
+        }
+        this.states_under++;
+        if (this.rescuing || !before) return;
+        const needs = (length) => length * SWIM_STATES + SPARE_AIR;
+        const back = this.trail ? needs(swimLength(this.trail)) : Infinity;
+        if (back <= state.air - EARLY) return;
+        const up = wayUp(this.waters, [x, y, z]);
+        if (up && !up.unseen && needs(up.length) <= state.air) return;
+        // the way it came is getting long. While there is time, for a shorter one
+        this.search ??= new AirSearch(this.waters, [x, y, z], (state.air - SPARE_AIR) / SWIM_STATES);
+        const { search } = this;
+        if (!search.done && search.advance(SEARCH_MS) && search.way) {
+            // the places since the search began are on the way back to where it does
+            const since = this.trail ? this.trail.slice(Math.max(0, this.trail.findIndex(cell => same(cell, search.from)))) : [[x, y, z]];
+            this.trail = [...search.way.cells.toReversed(), ...since];
+            this.search = null;
+            this.short_of_air = needs(swimLength(this.trail)) > state.air;
+            return;
+        }
+        this.short_of_air = this.trail ? back > state.air : search.done || this.states_under > 20;
+    }
+
+    /** The places it swam through since it had its head in the air last, without the loops: a way back that is there. */
+    _keepTrail(cell) {
+        if (!this.under) {
+            this.trail = [cell];
+            return;
+        }
+        if (!this.trail || same(this.trail.at(-1), cell)) return;
+        const been = this.trail.findIndex(place => same(place, cell));
+        if (been >= 0) this.trail.length = been + 1;
+        else this.trail.push(cell);
     }
 
     _overNothing() {
@@ -181,7 +218,7 @@ class Traveller {
         try {
             this.rescues = 0;
             await this.next();
-            const { world, dimension } = this.state;
+            const { world, dimension } = this.began_in = this.state;
             this.learned = this.memory.learned;
             this.mark = { x: this.state.x, y: this.state.y, z: this.state.z, states: 0 };
             for (let begun = false; ;) {
@@ -328,7 +365,12 @@ class Traveller {
         this.own.clear();
         const put = (x, y, z, block) => { if (!this.memory.get(x, y, z)) this.own.set(`${x},${y},${z}`, { x, y, z, ...block }); };
         const columns = [-0.3, 0.3].flatMap(dx => [-0.3, 0.3].map(dz => [Math.floor(state.x + dx), Math.floor(state.z + dz)]));
+        // it hangs on a ladder there, which is the one it saw over it or under it
+        const [hx, , hz] = blockOf(state);
+        const ladder = state.climbing && [1, -1].map(up => this.memory.get(hx, feet + up, hz)).find(block => block?.climbable);
+        if (ladder) put(hx, feet, hz, { ...ladder, y: feet });
         for (const [x, z] of columns) {
+            if (this.own.has(`${x},${feet},${z}`)) continue;
             put(x, feet, z, state.in_water ? { name: 'water', liquid: true } : { name: 'air' });
             put(x, feet + 1, z, this.under ? { name: 'water', liquid: true } : { name: 'air' });
         }
@@ -403,6 +445,7 @@ class Traveller {
         this.sure = 0; // moves before this one are behind it. Those between it and index were left out for a straight line
         this.phase = null;
         this.leg = null;
+        if (this.only_known && plan.status !== 'found') return 'it is not as it was remembered';
         if (plan.status === 'none') {
             this.hold([]);
             this.plan = null;
@@ -533,38 +576,63 @@ class Traveller {
     async _toAir() {
         this.rescuing = true;
         try {
-            let cells = null, unseen = false, still = 0;
-            for (let i = 0, since = 0; i < MAX_RESCUE; i++, since++) {
+            // cells: the way it swims. known: that ends in air
+            let cells = this.trail ? this.trail.slice(0, -1).toReversed() : null, known = !!cells;
+            let search = null, still = 0, far = 1;
+            for (let i = 0; i < MAX_RESCUE; i++) {
                 const { state } = this;
                 if (!this.under) {
                     if (state.air >= FULL_AIR) return true;
-                    cells = null;
+                    cells = search = null;
+                    known = false;
                     this.rest();
                     await this.next();
                     continue;
                 }
                 const from = blockOf(state);
                 while (cells?.length && flatDistance(middle(cells[0]), state) < 0.4 && Math.abs(state.y - cells[0][1] - 0.2) < 0.6) cells.shift();
-                const lost = cells?.length && distance(middle(cells[0]), state) > 2;
-                const shown = unseen && cells?.length && [0, 1].every(up => this.waters.get(cells.at(-1)[0], cells.at(-1)[1] + up, cells.at(-1)[2]));
                 if (still > 15) {
                     // something is there that it does not know of, or there is no air where it remembers some
                     const [x, y, z] = cells?.[0] ?? [from[0], from[1] + 1, from[2]];
                     this.felt.set(`${x},${y},${z}`, cells?.length ? { name: 'barrier', bottom: 0, top: 1 } : { name: 'water', liquid: true });
+                    this.trail = cells = search = null;
                     still = 0;
-                    cells = null;
                 }
-                if (!cells || lost || shown || since > 40 || unseen && !cells.length) {
-                    let way = wayToAir(this.waters, from);
-                    unseen = !way;
-                    way ??= wayToUnseen(this.waters, from);
-                    if (!way) return false;
-                    ({ cells } = way);
-                    since = 0;
+                const lost = cells?.length && distance(middle(cells[0]), state) > 2.5;
+                const shown = cells?.length && !known && [0, 1].every(up => this.waters.get(cells.at(-1)[0], cells.at(-1)[1] + up, cells.at(-1)[2]));
+                if (lost || shown || cells && !cells.length && !known) cells = search = null;
+                if (!cells) known = false;
+                const left = known ? swimLength([from, ...cells]) : Infinity;
+                const reach = Math.max(state.air, 60) / SWIM_STATES;
+                const up = wayUp(this.waters, from);
+                if (up && !up.unseen && up.length < left) {
+                    ({ cells } = up);
+                    known = true;
+                } else if (up?.unseen && left > reach && up.length < left) {
+                    // it cannot get as far as the air it knows, and there is likely some right over it
+                    ({ cells } = up);
+                    known = false;
+                } else {
+                    search ??= new AirSearch(this.waters, from, known ? Math.min(left, reach) : reach * far);
+                    const ended = !search.done && search.advance(SEARCH_MS);
+                    if (ended && search.way) {
+                        if (search.way.length < left) {
+                            // it may have moved on since the search began
+                            cells = same(search.from, from) ? search.way.cells : [search.from, ...search.way.cells];
+                            known = true;
+                        }
+                    } else if (ended && !known) {
+                        if (search.unseen) ({ cells } = search.unseen);
+                        else if (!search.cut) return false;
+                        else { // none as far as it looked, which is not the same as none
+                            far *= 3;
+                            search = null;
+                        }
+                    }
                 }
-                this._swimTo(cells, unseen);
+                this._swimTo(cells ?? [], cells !== null && !known);
                 await this.next();
-                still = Math.hypot(this.velocity.x, this.velocity.y, this.velocity.z) < 0.02 ? still + 1 : 0;
+                still = Math.hypot(this.velocity.x, this.velocity.y, this.velocity.z) < 0.02 && (cells || i > 60) ? still + 1 : 0;
             }
             return false;
         } finally {
@@ -582,25 +650,30 @@ class Traveller {
         // what is over it shows only with the head up
         const pitch = unseen && end ? this.glimpse({ ...middle(end), y: end[1] + 1.5 }) : this.keep([-30, 30]);
         this.aim(yaw, clamp(pitch, -80, 80), 8);
-        const keys = flatDistance(to, state) > 0.2 ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : [];
-        if (cells.length < 2 || state.y < next[1] + 0.3) keys.push('jump');
-        else if (state.y > next[1] + 0.7) keys.push('sneak');
+        const left = flatDistance(to, state);
+        const keys = left > 0.2 ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : [];
+        // into an opening two blocks high it fits only with its feet less than 0.2 over the ground
+        if (!cells.length || state.y < next[1] + 0.1 || !unseen && cells.length < 2 && left < 0.4) keys.push('jump');
+        else if (state.y > next[1] + 0.5) keys.push('sneak');
         this.hold(keys);
     }
 
     /** Whoever lets go of the keys in deep water sinks and drowns. So it ends on land, or at least with its head up. */
     async _leaveWater() {
         this.rescuing = true;
-        this.been.clear(); // it may be in another world now, and what it remembers of this one has the way too
+        if (this.state.world !== this.began_in?.world || this.state.dimension !== this.began_in.dimension) {
+            this.been.clear();
+            this.trail = null;
+        }
         const world = { get: (x, y, z) => this.felt.get(`${x},${y},${z}`) ?? this.memory.get(x, y, z) };
-        for (let i = 0, tries = 0, looked = false; i < 10 && tries < 3; i++) {
+        for (let i = 0, tries = 0, looked = false, swam = false; i < 10 && tries < 3; i++) {
             // bobbing up and down it leaves the water for a moment
             for (let j = 0; j < 20 && this.airborne; j++) await this.next();
             if (this.airborne) return undefined; // it flies
             if (this.under && !await this._toAir()) return 'no air';
             if (this.airborne) continue;
             const { state } = this;
-            if (!state.in_water || state.on_ground) return tries ? 'land' : undefined;
+            if (!state.in_water || state.on_ground || await this._stands()) return swam ? 'land' : undefined;
             const way = wayToLand(world, blockOf(state), NEAR_LAND);
             if (!way && looked) break;
             if (!way) {
@@ -613,8 +686,10 @@ class Traveller {
             const swimmer = new Traveller(this.ctx, () => ({ x: x + 0.5, y, z: z + 0.5, radius: 0.5 }));
             swimmer.held = this.held;
             swimmer.aimed = this.aimed;
+            swimmer.only_known = true;
             const reason = await swimmer.go();
-            for (const key of ['state', 'held', 'aimed', 'under', 'airborne']) this[key] = swimmer[key];
+            swam = true;
+            for (const key of ['state', 'held', 'aimed', 'under', 'airborne', 'trail', 'velocity']) this[key] = swimmer[key];
             // what it remembered as land can be water by now, and in low water it takes a moment to come down on the ground
             for (let j = 0; reason === null && j < 20 && !this.under; j++) {
                 if (this.state.on_ground) return 'land';
@@ -625,6 +700,17 @@ class Traveller {
         if (this.under && !await this._toAir()) return 'no air';
         this.rest();
         return 'afloat';
+    }
+
+    /** Lets go in water that may be low, to see whether it comes down on the ground with its head out. */
+    async _stands() {
+        if (isDeep(this.waters, this.state.x, this.state.y, this.state.z)) return false;
+        for (let i = 0; i < 25 && !this.under; i++) {
+            if (this.state.on_ground) return true;
+            this.hold([]);
+            await this.next();
+        }
+        return false;
     }
 
     /** All the way round, afloat. */
@@ -752,21 +838,24 @@ class Traveller {
 
         if (!state.on_ground && !state.in_water) {
             if (falling || this.airborne_to) return this._steerInAir(this.airborne_to ?? to);
-            const beside = this._missing();
+            const keys = off < 90 ? this.held_running ?? ['forward'] : [];
+            const beside = this._missing(keys);
             if (beside) return this._steerInAir(beside);
-            return this.hold(off < 90 ? this.held_running ?? ['forward'] : []);
+            return this.hold(keys);
         }
         this.airborne_to = null;
-        if (off > 100) return this.hold([]); // turning around on the spot
+        if (off > 100) return this.hold(this._brake(to)); // turning around on the spot
         const run = line ? line.length : left;
         const sprint = !falling && !care && state.food > 6 && off < 25 && run > (this.held.includes('sprint') ? 2.5 : SPRINT_FROM) && !this._overshoots(line, to);
         // a jump of its own is only in the moves when there is no straight line
         const rise = line ? line.rises[0] : move.type === 'step' ? Math.max(0, this._toFace(move.to) - 0.3) : undefined;
         const jump = rise !== undefined && off < 30 && rise <= RISE_TICKS * (sprint ? 0.34 : Math.max(0.17, Math.min(this.speed, 0.22)));
         // still sliding to the side from a turn, it would come down beside a narrow step
-        if (jump && !state.in_water && this._slidesOff(to, rise)) return this.hold([]);
+        if (jump && !state.in_water && this._slidesOff(to, rise)) return this.hold(this._brake(to));
         const slow = falling && left < 1.3 || care && left < (following.type === 'jump' ? 0.5 : 0.8);
         if (slow && this.speed > 0.13) return this.hold([]);
+        // turning, it slides on as it went, and may slide over an edge
+        if (off > 20 && this._brake(to).length) return this.hold(this._brake(to));
         const keys = off > 45 ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : ['forward'];
         if (sprint) keys.push('sprint');
         this.held_running = [...keys];
@@ -811,7 +900,17 @@ class Traveller {
         const slide = velocity.x * along.z - velocity.z * along.x;
         if (Math.abs(slide) < 0.03) return false;
         const on = Math.min(rise + 0.4, left), aside = slide * JUMP_SLIDE;
-        return !this._holdsUp({ x: state.x + along.x * on + along.z * aside, y: state.y + 1, z: state.z + along.z * on - along.x * aside }, 2.1);
+        const at = (d, side) => ({ x: state.x + along.x * d + along.z * side, y: state.y + 1, z: state.z + along.z * d - along.x * side });
+        if (this._holdsUp(at(on, aside), 0.6)) return false;
+        // beside the step, the ground it comes from is good only when it goes on there, and is no edge
+        return !this._holdsUp(at(on, aside), 2.1) || !this._holdsUp(at(on + 0.5, aside + 0.5 * Math.sign(slide)), 2.1);
+    }
+
+    /** No keys, or on an edge with a fall that hurts, or sliding onto one, back from it to a point. Sneaking it cannot fall. */
+    _brake(to) {
+        const { state, velocity } = this;
+        if (!state.on_ground || this._holdsUp({ x: state.x + velocity.x * GROUND_SLIDE, y: state.y, z: state.z + velocity.z * GROUND_SLIDE }, 3.1)) return [];
+        return [...keysTowards(state, { x: to.x - state.x, z: to.z - state.z }), 'sneak'];
     }
 
     /** Whether what it knows of can hold it up at a point, or up to so much below that. */
@@ -825,18 +924,21 @@ class Traveller {
         }));
     }
 
-    /** In a jump on the way that comes down beside everything: the middle of the block of the way to steer for. */
-    _missing() {
+    /** In a jump on the way that comes down beside everything with these keys: the middle of the block of the way to steer for. */
+    _missing(keys) {
         const { state, velocity, moves } = this;
         if (velocity.y > 0.2) return null; // it can still be stopped by the step
-        let { x, y, z } = state, vy = velocity.y, push = 1;
-        const lowest = (this.leg?.y ?? y) - 1.1;
+        const force = !keys.includes('forward') ? 0 : keys.includes('sprint') ? 0.026 : 0.02;
+        const yaw = state.yaw * Math.PI / 180;
+        let { x, y, z } = state, { x: vx, y: vy, z: vz } = velocity;
+        const lowest = (this.stood ?? y) - 1.1; // not of where the way began: steps up, that is the ground far below
         for (let i = 0; i < 30 && y > lowest; i++) {
             vy = (vy - 0.08) * 0.98;
-            push *= 0.91;
+            vx = vx * 0.91 - Math.sin(yaw) * force;
+            vz = vz * 0.91 + Math.cos(yaw) * force;
             y += vy;
-            x += velocity.x * push;
-            z += velocity.z * push;
+            x += vx;
+            z += vz;
             if (vy < 0 && this._holdsUp({ x, y: y - vy, z }, -vy)) return null;
         }
         const near = moves.slice(this.sure, this.index + 1).map(({ to }) => middle(to)).filter(to => to.y <= state.y + 0.3);
@@ -992,15 +1094,25 @@ class Traveller {
             this.aim(yawTo(middle(from), to), this.keep([-30, 45]));
             const high = state.y >= move.to[1] - 0.02;
             // up to the height of the way off first, held against the ladder
-            const keys = high || from[1] >= move.to[1] - 1 && this._behind(from, move.to) ? ['forward'] : [];
+            const keys = high || from[1] >= move.to[1] - 1 && this._behind(from, move.to) ? keysTowards(state, { x: to.x - from[0] - 0.5, z: to.z - from[2] - 0.5 }) : []; // it may face the other way still
             if (state.climbing && state.y < move.to[1] + 0.25) keys.push('jump');
             return this.hold(keys);
         }
         const wall = this._wall(on, move.to);
         if (!vertical) {
             if (left < 0.3 && Math.abs(state.y - move.to[1]) < 1.1) return this._done(move);
+            // down onto a ladder from the top of it: in line and turned to it first, and then slowly, or it runs through it and falls
+            if (move.to[1] <= from[1] && state.on_ground) {
+                const yaw = yawTo(middle(from), to);
+                this.aim(yaw, this.keep([-20, 45]));
+                const side = Math.abs((state.x - from[0] - 0.5) * Math.cos(yaw * Math.PI / 180) + (state.z - from[2] - 0.5) * Math.sin(yaw * Math.PI / 180));
+                if (this.phase !== 'onto' && (Math.abs(wrap(yaw - state.yaw)) > 20 || side > 0.2)) return void this._stepOnto(middle(from), 0.2);
+                this.phase = 'onto';
+                return this.hold(keysTowards(state, { x: to.x - state.x, z: to.z - state.z }));
+            }
+            if (this.phase === 'onto') return this.hold([...keysTowards(state, { x: to.x - state.x, z: to.z - state.z }), 'sneak']);
             this.aim(yawTo(state, to), this.keep([-20, 25]));
-            return this.hold([...left > 0.2 ? ['forward'] : [], ...move.to[1] > from[1] ? ['jump'] : []]);
+            return this.hold([...left > 0.2 ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : [], ...move.to[1] > from[1] ? ['jump'] : []]);
         }
         const up = move.to[1] > from[1];
         if (up ? state.y >= move.to[1] - 0.05 : state.y <= move.to[1] + 0.25) return this._done(move);

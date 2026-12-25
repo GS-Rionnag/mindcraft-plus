@@ -77,7 +77,7 @@ export class SimWorld {
     getBlock(pos) {
         const [x, y, z] = [pos.x, pos.y, pos.z].map(Math.floor);
         const { type, boxes } = this.kind(x, y, z);
-        return { position: new Vec3(x, y, z), type, shapes: boxes, metadata: 0, _properties: {}, boundingBox: boxes.length ? 'block' : 'empty' };
+        return { position: new Vec3(x, y, z), type, shapes: boxes, metadata: 0, _properties: {}, boundingBox: 'empty' }; // which is read only for currents, and makes one along walls over water that is not in the game
     }
 }
 
