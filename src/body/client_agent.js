@@ -5,6 +5,7 @@ import { Agent } from '../agent/agent.js';
 import { commandExists, containsLegacyCommand, replaceCommands } from '../agent/commands/index.js';
 import { TARGET_FIELDS, convertTarget, targetParam } from '../agent/commands/target.js';
 import { serverProxy, sendOutputToServer } from '../agent/mindserver_proxy.js';
+import { SelfPrompter } from '../agent/self_prompter.js';
 import settings from '../agent/settings.js';
 import { speak } from '../agent/speak.js';
 import { createModel, selectAPI } from '../models/_model_map.js';
@@ -171,6 +172,7 @@ export class ClientAgent extends Agent {
         const stopped = this.kept.get('brain');
         this.period = stopped ? null : { turns: 0 }; // turns: the prompts, and commands the owner gave, being worked on. Null while stopped
         this.begun = new AsyncLocalStorage(); // the period in which the code that asks was begun
+        this.for_goal = new AsyncLocalStorage(); // whether a turn is one of the goal's own
         this.cut = { task: null, goal: null, turn: false, ...stopped }; // what a stop cut off, for /bot resume
         this.runner.on('stopped', (reason, driver) => this._stopped(reason, driver));
 
@@ -178,8 +180,9 @@ export class ClientAgent extends Agent {
         const { prompter } = this;
         const ask = prompter.promptConvo.bind(prompter);
         prompter.promptConvo = async (messages) => {
+            const goal = this.for_goal.getStore() && this.self_prompter;
             const answer = this.mayAct() ? await ask(messages) : '';
-            return this.mayAct() ? answer : '';
+            return this.mayAct() && (!goal || goal === this.self_prompter) ? answer : '';
         };
     }
 
@@ -237,13 +240,40 @@ export class ClientAgent extends Agent {
 
         // none of these could act any more. They are ended so that they do not ask the model for nothing, or take the
         // place of new ones
-        if (this.self_prompter.isActive()) this.self_prompter.stop(false).catch(err => console.error('Error stopping the goal:', err));
+        if (this.self_prompter.isActive()) this._dropGoal(false);
         clearTimeout(this.player_message_timer);
         this.player_message_timer = null;
         this.player_messages = [];
         for (const timer of this.timers) clearTimeout(timer.handle);
         if (this.timers.length) this.bot.modes.behavior_log += `The timers you had set are gone: ${this.timers.map(({ message }) => `"${message}"`).join(', ')}.\n`;
         this.timers = [];
+    }
+
+    // ---- the goal ----
+
+    /** Stops the goal. Its loop ends only when the model has answered, and so the next goal gets a loop of its own. */
+    _dropGoal(stop_action) {
+        const dropped = this.self_prompter;
+        this.self_prompter = new SelfPrompter(this);
+        dropped.stop(stop_action).catch(err => console.error('Error stopping the goal:', err));
+    }
+
+    setGoal(prompt) {
+        this.cut.goal = null; // this one takes the place of the one that was stopped
+        this.self_prompter.start(prompt);
+    }
+
+    /** Ends the goal for good, also one that was stopped and waits for /bot resume. */
+    endGoal() {
+        // what was cut off with it was done for it
+        if (this.cut.goal) this.cut = { task: null, goal: null, turn: false };
+        this._dropGoal(true);
+        return 'Self-prompting stopped.';
+    }
+
+    shutUp() {
+        super.shutUp();
+        this._dropGoal(false);
     }
 
     /** The outside agent that has the body, if one has. */
@@ -276,9 +306,8 @@ export class ClientAgent extends Agent {
             const news = `The owner let you carry on.${task ? ` ${task.name} was done again from the start.\n${result}` : ''}`;
             if (goal) {
                 await this.history.add('system', news);
-                if (!this.mayAct()) return;
-                this.cut.goal = null;
-                this.self_prompter.start(goal);
+                // it may have been ended, or given another in its place, while the task was done again
+                if (this.mayAct() && this.cut.goal === goal) this.setGoal(goal);
             } else {
                 await this.handleMessage('system', news);
             }
@@ -321,7 +350,8 @@ export class ClientAgent extends Agent {
     handleMessage(source, message, max_responses = null) {
         // commands such as !stop need no model
         if (this.no_brain && (source === 'system' || !containsLegacyCommand(message))) return this._sayNoBrain();
-        return this._turn(() => super.handleMessage(source, message, max_responses));
+        // only the goal's loop asks without a limit
+        return this.for_goal.run(max_responses === -1, () => this._turn(() => super.handleMessage(source, message, max_responses)));
     }
 
     async _sayNoBrain() {
