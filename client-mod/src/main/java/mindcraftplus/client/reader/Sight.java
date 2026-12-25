@@ -86,9 +86,14 @@ public final class Sight {
     }
 
     boolean inView(Vec3 point) {
+        return point.distanceToSqr(eye) <= range * range && onScreen(point);
+    }
+
+    /** Whether it is between the edges of the screen, at any distance. */
+    boolean onScreen(Vec3 point) {
         Vec3 to = point.subtract(eye);
         double depth = to.dot(forward);
-        return depth > 0 && to.lengthSqr() <= range * range
+        return depth > 0
             && Math.abs(to.dot(right)) <= depth * tanSide && Math.abs(to.dot(up)) <= depth * tanUp;
     }
 
@@ -216,20 +221,20 @@ public final class Sight {
         return block;
     }
 
+    boolean sees(Entity entity) {
+        if (entity.isInvisibleTo(player)) return false;
+        AABB box = entity.getBoundingBox();
+        Vec3 middle = box.getCenter();
+        double most = box.getYsize() * 0.45;
+        for (Vec3 point : List.of(middle, middle.add(0, most, 0), middle.add(0, -most, 0))) if (inView(point) && clear(point, null)) return true;
+        return false;
+    }
+
     /** The entities in view, nearest first. */
     public JsonArray entities() {
         List<Entity> seen = new ArrayList<>();
         for (Entity entity : level.entitiesForRendering()) {
-            if (entity == player || entity.isInvisibleTo(player)) continue;
-            AABB box = entity.getBoundingBox();
-            Vec3 middle = box.getCenter();
-            double most = box.getYsize() * 0.45;
-            for (Vec3 point : List.of(middle, middle.add(0, most, 0), middle.add(0, -most, 0))) {
-                if (inView(point) && clear(point, null)) {
-                    seen.add(entity);
-                    break;
-                }
-            }
+            if (entity != player && sees(entity)) seen.add(entity);
         }
         seen.sort(Comparator.comparingDouble(entity -> entity.distanceToSqr(player)));
         JsonArray list = new JsonArray();

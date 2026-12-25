@@ -1,6 +1,6 @@
 import { craftingPlan } from './skills/craft.js';
 import { KeptStops } from './kept_stops.js';
-import { entitiesText, inventoryText, viewText } from './skills/look.js';
+import { entitiesText, inventoryText, tagsText, viewText } from './skills/look.js';
 import { TASKS } from './skills/index.js';
 import { TOOLS, WAIT_MS } from './tools.js';
 
@@ -203,7 +203,7 @@ export class OutsideAgents {
         if (!this.body.state) return error(NO_WORLD);
         const view = await this.body.view();
         const state = await this.body.nextState();
-        return ok(gameData(`Blocks in view:${viewText(view, state)}\nPlayers and entities in view:${entitiesText(view, state)}`));
+        return ok(gameData(`Blocks in view:${viewText(view, state)}\nPlayers and entities in view:${entitiesText(view, state)}${tagsText(this.body.memory, state)}`));
     }
 
     _wait() {

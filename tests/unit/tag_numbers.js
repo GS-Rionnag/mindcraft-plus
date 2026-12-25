@@ -14,14 +14,7 @@ const trace = args.includes('--trace');
 const names = args.filter(arg => !arg.startsWith('--'));
 const mean = (list) => list.length ? (list.reduce((a, b) => a + b, 0) / list.length).toFixed(1) : '-';
 
-// each scene in a process of its own, as many at once as there are
-const scenes = names.length ? names : Object.keys(SCENES);
-if (scenes.length > 1) {
-    await Promise.all(scenes.map(name => new Promise(resolve => {
-        spawn(process.execPath, [fileURLToPath(import.meta.url), '--times', String(times), ...trace ? ['--trace'] : [], name], { stdio: 'inherit' }).on('exit', resolve);
-    })));
-}
-for (const name of scenes.length > 1 ? [] : scenes) {
+async function numbers(name) {
     for (const tags of [false, true]) {
         const runs = [];
         for (let i = 0; i < times; i++) runs.push(await play(name, { tags, chance: times < 2 ? 0 : i / (times - 1) - 0.5 }));
@@ -29,5 +22,20 @@ for (const name of scenes.length > 1 ? [] : scenes) {
         console.log(`${name.padEnd(22)} ${tags ? 'tag   ' : 'no tag'} with them ${String(there.length).padStart(2)} of ${times}, after ${mean(there.map(run => run.behind)).padStart(4)} s, ` +
             `stops ${mean(runs.map(run => run.stops))}, turned ${mean(runs.map(run => run.turned))}, lost ${runs.filter(run => run.lost).length}`);
         if (trace) for (const run of runs) console.log(run.message, '\n' + run.trace.filter((_, i) => i % 10 === 0).map((row, i) => `${i / 2} ${row.join(' ')}`).join('\n'));
+    }
+}
+
+const failed = (error) => {
+    console.error(error);
+    process.exitCode = 1;
+};
+
+const scenes = names.length ? names : Object.keys(SCENES);
+if (scenes.length === 1) {
+    numbers(scenes[0]).catch(failed);
+} else { // each in a process of its own, as many at once as there are
+    for (const name of scenes) {
+        spawn(process.execPath, [fileURLToPath(import.meta.url), '--times', String(times), ...trace ? ['--trace'] : [], name], { stdio: 'inherit' })
+            .on('exit', code => { if (code) process.exitCode = code; });
     }
 }

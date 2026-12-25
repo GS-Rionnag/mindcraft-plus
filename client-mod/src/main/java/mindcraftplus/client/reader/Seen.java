@@ -136,7 +136,8 @@ public final class Seen {
         rays(sight, start + NANOS_PER_TICK * 3 / 4);
         nextFar = look(sight, eye, pos, near, offsets.length, nextFar, start + NANOS_PER_TICK);
         JsonArray entities = tick % ENTITIES_EVERY == 0 ? sight.entities() : null;
-        return message(entities);
+        JsonArray tags = entities == null ? null : Tags.read(minecraft, sight);
+        return message(entities, tags, sight.eye);
     }
 
     /** Goes on over a part of the blocks around, once round at most. */
@@ -215,9 +216,9 @@ public final class Seen {
         count = 0;
     }
 
-    /** {event, world, dimension, types: [a block without its place], cells: [type, x, y, z, type, ...], entities} */
-    private JsonObject message(JsonArray entities) {
-        if (count == 0 && (entities == null || entities.isEmpty())) return null;
+    /** {event, world, dimension, types: [a block without its place], cells: [type, x, y, z, type, ...], entities, tags, eye}. eye is where the tags were seen from */
+    private JsonObject message(JsonArray entities, JsonArray tags, Vec3 from) {
+        if (count == 0 && (entities == null || entities.isEmpty() && tags.isEmpty())) return null;
         JsonObject message = new JsonObject();
         message.addProperty("event", "seen");
         message.addProperty("world", world);
@@ -225,6 +226,14 @@ public final class Seen {
         message.add("types", types);
         message.add("cells", cells);
         if (entities != null) message.add("entities", entities);
+        if (tags != null && !tags.isEmpty()) {
+            JsonArray eye = new JsonArray();
+            eye.add(Reader.round(from.x));
+            eye.add(Reader.round(from.y));
+            eye.add(Reader.round(from.z));
+            message.add("tags", tags);
+            message.add("eye", eye);
+        }
         clearMessage();
         return message;
     }

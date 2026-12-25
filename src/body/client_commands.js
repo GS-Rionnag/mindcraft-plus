@@ -2,7 +2,7 @@ import { actionsList } from '../agent/commands/actions.js';
 import { queryList } from '../agent/commands/queries.js';
 import { TASKS } from './skills/index.js';
 import { craftingPlan } from './skills/craft.js';
-import { entitiesText, inventoryText, viewText } from './skills/look.js';
+import { entitiesText, inventoryText, tagsText, viewText } from './skills/look.js';
 
 // The commands an agent has when it plays through the owner's client: those whose skills are rebuilt on the body, and
 // those that need no body. Names and params are the same as with mineflayer, and are taken from there.
@@ -49,8 +49,8 @@ export function clientQueries() {
             perform: needsWorld(async (agent) => `BLOCKS_IN_VIEW${viewText(await agent.recentView(), agent.body.state)}`),
         }),
         rebuilt(queryList, '!entities', {
-            description: 'Get the players and entities in view, with the id of each.',
-            perform: needsWorld(async (agent, range) => `ENTITIES_IN_VIEW${entitiesText(await agent.recentView(), agent.body.state, range)}`),
+            description: 'Get the players and entities in view, with the id of each, and the name tags on the screen, which also show through walls.',
+            perform: needsWorld(async (agent, range) => `ENTITIES_IN_VIEW${entitiesText(await agent.recentView(), agent.body.state, range)}${tagsText(agent.body.memory, agent.body.state, range)}`),
         }),
         rebuilt(queryList, '!getCraftingPlan', {
             perform: needsWorld(async (agent, item_name, num) => craftingPlan(await agent.body.inventory(), item_name, num)),

@@ -249,6 +249,52 @@ net/minecraft/world/phys/HitResult.getType
 org/spongepowered/asm/mixin/injection/callback/CallbackInfo.cancel
 org/spongepowered/asm/mixin/injection/callback/CallbackInfoReturnable.setReturnValue
 
+# what the game draws of an entity: it fills a new description of that and leaves the entity and the world as they are
+com/mojang/math/Transformation.getMatrix
+net/minecraft/client/Camera.getCullFrustum
+net/minecraft/client/Camera.position
+net/minecraft/client/Minecraft.getEntityRenderDispatcher
+net/minecraft/client/Minecraft.levelRenderer
+net/minecraft/client/renderer/LevelRenderer.isSectionCompiledAndVisible
+net/minecraft/client/renderer/entity/EntityRenderDispatcher.camera
+net/minecraft/client/renderer/entity/EntityRenderDispatcher.extractEntity
+net/minecraft/client/renderer/entity/EntityRenderDispatcher.shouldRender
+net/minecraft/client/renderer/entity/state/EntityRenderState.isDiscrete
+net/minecraft/client/renderer/entity/state/EntityRenderState.nameTag
+net/minecraft/client/renderer/entity/state/EntityRenderState.nameTagAttachment
+net/minecraft/client/renderer/entity/state/TextDisplayEntityRenderState.cachedInfo
+net/minecraft/client/renderer/entity/state/TextDisplayEntityRenderState.cameraXRot
+net/minecraft/client/renderer/entity/state/TextDisplayEntityRenderState.cameraYRot
+net/minecraft/client/renderer/entity/state/TextDisplayEntityRenderState.entityXRot
+net/minecraft/client/renderer/entity/state/TextDisplayEntityRenderState.entityYRot
+net/minecraft/client/renderer/entity/state/TextDisplayEntityRenderState.interpolationProgress
+net/minecraft/client/renderer/entity/state/TextDisplayEntityRenderState.renderState
+net/minecraft/client/renderer/entity/state/TextDisplayEntityRenderState.textRenderState
+net/minecraft/world/entity/Display$BillboardConstraints.CENTER
+net/minecraft/world/entity/Display$BillboardConstraints.HORIZONTAL
+net/minecraft/world/entity/Display$BillboardConstraints.VERTICAL
+net/minecraft/world/entity/Display$GenericInterpolator.get
+net/minecraft/world/entity/Display$IntInterpolator.get
+net/minecraft/world/entity/Display$RenderState.billboardConstraints
+net/minecraft/world/entity/Display$RenderState.transformation
+net/minecraft/world/entity/Display$TextDisplay$CachedInfo.lines
+net/minecraft/world/entity/Display$TextDisplay$TextRenderState.flags
+net/minecraft/world/entity/Display$TextDisplay$TextRenderState.text
+net/minecraft/world/entity/Display$TextDisplay$TextRenderState.textOpacity
+net/minecraft/world/entity/Entity.blockPosition
+net/minecraft/world/entity/Entity.position
+org/joml/Matrix4f.<init>
+org/joml/Matrix4f.mul
+org/joml/Matrix4f.rotation
+org/joml/Matrix4f.transformDirection
+org/joml/Matrix4f.transformPosition
+org/joml/Quaternionf.<init>
+org/joml/Quaternionf.rotationYXZ
+org/joml/Vector3f.<init>
+org/joml/Vector3f.x
+org/joml/Vector3f.y
+org/joml/Vector3f.z
+
 [input] # only for mindcraftplus/client/input
 
 net/minecraft/client/Minecraft.keyboardHandler

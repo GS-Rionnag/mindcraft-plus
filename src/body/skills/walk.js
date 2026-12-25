@@ -1,7 +1,8 @@
-import { distance, find, seenAgo } from './look.js';
+import { distance, find, seenAgo, tagText } from './look.js';
 import { travel } from './travel.js';
 
 const REACH_BLOCK = 1.5; // from the middle of a solid block to that of any beside it
+const NEAR_TAG = 1; // to somebody of whom only the name tag is seen
 const MEMORY_MS = 3000; // seen longer ago than this it may well have moved
 const IN_WATER = {
     land: ' You were in deep water and swam to land.',
@@ -35,18 +36,24 @@ export async function goTo(ctx, { target, closeness = 3, range = 64 }) {
     // what one remembers can be gone
     const { memory } = ctx.body;
     if (found.entity && Date.now() - (memory.entity(found.entity.id)?.seen_at ?? 0) > MEMORY_MS)
-        ctx.log(`That is where you last saw it, ${seenAgo(found.entity.seen_at ?? 0)}. It is not in view now.`);
+        ctx.log(notInView(ctx, found, state));
     if (found.remembered && found.block) {
         const now = memory.get(...found.block);
         if (now && now.name !== found.name) ctx.log(`It is no longer there: at (${found.block.join(', ')}) is ${now.name} now.`);
     }
 }
 
+function notInView({ body }, { entity }, state) {
+    const last = body.memory.whereabouts(entity.id) ?? entity;
+    if (last.room !== undefined && Date.now() - last.seen_at < MEMORY_MS) return `You do not see them, only their name tag: ${tagText(last, state)}.`;
+    return `That is where you last saw it, ${seenAgo(last.seen_at ?? 0)}. It is not in view now.`;
+}
+
 /** Where a target is, for the feet: an entity where it was last seen, a block by the middle of its lower side. */
 function groundOf({ body }, { block, entity, point }) {
     if (entity) {
-        const { x, y, z } = body.memory.entity(entity.id) ?? entity;
-        return { x, y, z };
+        const { x, y, z, room } = body.memory.whereabouts(entity.id) ?? entity;
+        return { x, y, z, room };
     }
     return block ? { x: block[0] + 0.5, y: block[1], z: block[2] + 0.5 } : point;
 }
@@ -65,6 +72,9 @@ export async function travelTo(ctx, target, near, search) {
 function goalAt(ctx, target, near) {
     return () => {
         const solid = target.block && ctx.body.memory.get(...target.block)?.top !== undefined;
-        return { ...groundOf(ctx, target), radius: Math.max(near, solid ? REACH_BLOCK : 0.5) };
+        const { room, ...at } = groundOf(ctx, target);
+        // with only the name tag in view a wall is in between, so near is not there yet
+        const least = Math.min(near, NEAR_TAG);
+        return { ...at, radius: room === undefined ? Math.max(near, solid ? REACH_BLOCK : 0.5) : Math.max(least, room) };
     };
 }

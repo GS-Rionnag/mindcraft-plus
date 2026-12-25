@@ -10,6 +10,8 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import javax.imageio.IIOImage;
@@ -20,6 +22,7 @@ import javax.imageio.stream.MemoryCacheImageOutputStream;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.state.WindowRenderState;
+import net.minecraft.core.SectionPos;
 import org.lwjgl.opengl.GL11;
 
 /**
@@ -87,7 +90,7 @@ public final class Drawing {
 
     private static boolean drawing = true;
     private static boolean shaping = true;
-    private static boolean active;
+    private static volatile boolean active;
     private static boolean warm;
     private static long activeSince;
     private static long lastNeeded;
@@ -97,10 +100,23 @@ public final class Drawing {
     private static int settled;
     private static boolean shaped;
 
+    private static final Set<SectionPos> shapeless = ConcurrentHashMap.newKeySet();
+
+    /** This part of the world was only looked through, and needs its shape once somebody looks. From any thread. */
+    public static void withoutShape(SectionPos section) {
+        shapeless.add(section);
+    }
+
     /** A frame begins: decides whether it is drawn. */
     public static void frame() {
         long now = System.nanoTime();
         if (!WINDOWLESS) return;
+        if (active && !shapeless.isEmpty()) {
+            shapeless.removeIf(section -> {
+                Minecraft.getInstance().levelRenderer.setSectionDirty(section.x(), section.y(), section.z());
+                return true;
+            });
+        }
         drawing = shaping = false;
         boolean viewed = now - asked < ASKED;
         if (viewed || !waiting.isEmpty()) lastNeeded = now;
