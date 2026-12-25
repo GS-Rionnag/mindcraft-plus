@@ -117,11 +117,13 @@ async function dig(ctx, at, name, cleared = 0) {
             if (++off < 2) continue; // sand from above fills the place within a few ticks, so not many more
             off = 0;
             const now = await blockAt(ctx, at);
-            if (now ? now.name !== name : !SOFT.test(state.target?.name)) return;
-            // something walked in between, or the view is a little off
-            if (++aims > 5) throw new CannotDig('something keeps getting in between');
+            if (now && now.name !== name) return;
             part = await body.partOf(at);
             ctx.check();
+            // where a block was can be hidden, as in the leaves of a tree. No part of it is left where one was just now
+            if (!now && part.x === undefined && state.target?.entity === undefined) return;
+            // something walked in between, or the view is a little off
+            if (++aims > 5) throw new CannotDig('something keeps getting in between');
             if (part.x !== undefined) await aim(ctx, part);
         }
     } finally {
