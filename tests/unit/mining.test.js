@@ -92,6 +92,24 @@ test('the head turns only to what it digs, where drops are and where more can be
     });
 });
 
+test('it looks up a trunk that leaves hide, also where it saw air long before the tree was there', async () => {
+    const tree = { '0,64,3': 'oak_log', '0,65,3': 'oak_log', '0,66,3': 'oak_log', '0,67,3': 'oak_log' };
+    await withBody({ blocks: tree }, async (body, runner) => {
+        const below = () => Math.hypot(body.state.x - 0.5, body.state.z - 3.5) < 0.6;
+        const hidden = (x, y, z) => x === 0 && z === 3 && y >= 66 && !below();
+        const [get, view] = [body.memory.get, body.view.bind(body)];
+        body.memory.get = (x, y, z) => hidden(x, y, z) ? { x, y, z, name: 'air', seen_at: Date.now() - 60000 } : get(x, y, z);
+        body.view = async () => {
+            const seen = await view();
+            const logs = seen.blocks.oak_log;
+            if (logs) logs.nearest = logs.nearest.filter(at => !hidden(...at));
+            return seen;
+        };
+        const result = await collect(runner, 'wood', 4);
+        assert.equal(result.status, 'done', result.message);
+    });
+});
+
 test('stone needs a pickaxe in the hotbar, and is left alone without one', async () => {
     const blocks = { '0,64,3': 'stone', '1,64,3': 'stone' };
     await withBody({ blocks, items: [{ slot: 4, name: 'wooden_pickaxe', count: 1 }] }, async (body, runner) => {

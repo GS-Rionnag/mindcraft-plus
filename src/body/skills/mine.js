@@ -11,6 +11,7 @@ const LONGEST = 1200; // ticks. What takes longer is not worth standing there fo
 const NOTHING_CAME = 8; // blocks broken in a row with nothing to show for it
 const MAX_SKIPPED = 12;
 const AT_ONCE = 6; // blocks dug before their drops are fetched
+const AGAIN_MS = 10000; // what is in view is sent again within 8 s. What was not has been out of view
 const SETTLED_MS = 150; // an answer about a block can have been on its way when it broke
 const FALLS = /^(sand|red_sand|suspicious_sand|gravel|suspicious_gravel|dragon_egg|.*_concrete_powder|(chipped_|damaged_)?anvil)$/;
 // what one may clear away to get at something. Not torches, crops and other things a person put there
@@ -239,12 +240,14 @@ class Collecting {
         if (!last || !isLog(last.name)) return;
         const [x, , z] = last.at;
         let y = last.at[1] + 1;
-        const cleared = (at) => this.gone.has(key(at)) || memory.get(...at)?.name === 'air';
+        const dug = this.gone.get(key(last.at));
+        // air seen long before may have become leaves and trunk since, with nothing of that to be seen from outside
+        const cleared = (at) => this.gone.has(key(at)) || memory.get(...at)?.name === 'air' && memory.get(...at).seen_at > dug - AGAIN_MS;
         while (y < last.at[1] + 8 && this.gone.has(key([x, y, z]))) y++;
         const up = [x, y, z];
         if (this.peeked.has(key(up)) || cleared(up)) return;
         const block = memory.get(...up);
-        if (block && !isLeaves(block.name)) return;
+        if (block && !isLeaves(block.name) && block.name !== 'air') return;
         this.peeked.add(key(up));
         let state = await ctx.nextState();
         const foot = { name: 'the foot of the tree', point: { x: x + 0.5, y: state.y, z: z + 0.5 } };
