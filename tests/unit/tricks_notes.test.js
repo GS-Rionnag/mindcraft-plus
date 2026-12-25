@@ -6,8 +6,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Book } from '../../src/body/practice/book.js';
 import { readCards } from '../../src/body/practice/card.js';
+import { describe } from '../../src/body/practice/limits.js';
 import { Notes, PLAIN, choose, settled } from '../../src/body/practice/notes.js';
-import { chance, go, presses } from './helpers/tunnel.js';
+import { HANDS, chance, go, presses } from './helpers/tunnel.js';
 
 // a plan gets a part of each state by the clock, so with a real clock two walks would differ by chance
 mock.method(performance, 'now', () => 0);
@@ -16,7 +17,7 @@ const CARDS = readCards();
 const TAP = CARDS[0].name;
 const PLANTED = readCards(path.join(path.dirname(fileURLToPath(import.meta.url)), '../client/lib/planted'));
 const DUCK = PLANTED.find(card => card.key === 'sneak').name;
-const book = (mode, seed = 1, more = {}) => new Book({ mode, random: chance(seed), ...more });
+const book = (mode, seed = 1, more = {}) => new Book({ mode, limits: () => HANDS, random: chance(seed), ...more });
 
 const SHORT = { rooms: [[-1, 1, -2, 5, 4], [-1, 1, 6, 24, 2], [-1, 1, 25, 30, 4]], to: [0, 0, 28] };
 const HIGH = { rooms: [[-1, 1, -2, 5, 5], [-1, 1, 6, 24, 3], [-1, 1, 25, 30, 5]], to: [0, 0, 28] };
@@ -89,11 +90,11 @@ test('a run that a mob, an open chat or the owner disturbed is marked and not co
         const { runs } = only(one);
         assert.equal(runs.at(-1).disturbed, why);
         assert.equal(runs.at(-1).way, TAP);
-        assert.equal(choose(only(one), [PLAIN, TAP]), TAP, 'the same way is still due');
+        assert.equal(choose(only(one), [PLAIN, TAP], describe(HANDS.person)), TAP, 'the same way is still due');
     }
     await go(SHORT, { book: one });
     assert.equal(only(one).runs.at(-1).disturbed, undefined);
-    assert.equal(choose(only(one), [PLAIN, TAP]), PLAIN);
+    assert.equal(choose(only(one), [PLAIN, TAP], describe(HANDS.person)), PLAIN);
 });
 
 test('a trick that hurt it is not used there again', async () => {

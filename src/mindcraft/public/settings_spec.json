@@ -16,6 +16,11 @@
         "default": "off",
         "options": ["off", "on", "learn"]
     },
+    "tricks_race": {
+        "type": "boolean",
+        "description": "Tricks for pure speed: taps by the limits of \"race\" in human_limits.json, which are exact. When false it goes by those of \"person\", which are uneven.",
+        "default": false
+    },
     "minecraft_version": {
         "type": "string",
         "description": "The version of Minecraft to use. Set to 'auto' to automatically detect the version.",

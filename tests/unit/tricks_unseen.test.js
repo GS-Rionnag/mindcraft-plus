@@ -1,14 +1,14 @@
 import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Book } from '../../src/body/practice/book.js';
-import { GROUND, chance, dig, go, presses } from './helpers/tunnel.js';
+import { HANDS, GROUND, chance, dig, go, presses } from './helpers/tunnel.js';
 
 // The bot may use only what it has seen. Two worlds that differ where nobody has looked yet must get the same hands.
 
 // a plan gets a part of each state by the clock, so with a real clock two walks would differ by chance
 mock.method(performance, 'now', () => 0);
 
-const book = (mode, seed = 1) => new Book({ mode, random: chance(seed) });
+const book = (mode, seed = 1) => new Book({ mode, limits: () => HANDS, random: chance(seed) });
 
 /**
  * Plays the same walk in two worlds. shown is the first tick in which they looked different to the bot, and hands the first

@@ -1,6 +1,7 @@
 const settings = {
     "body": "mineflayer", // "mineflayer" joins the server as a bot of its own. "client" plays through your own Minecraft client, see client-mod/README.md
     "tricks": "off", // with body "client": tricks when it walks, such as tapping jump under a low roof. "off", "on", or "learn": it tries with and without in turns and keeps the faster. /bot !tricks("on") switches it while it runs
+    "tricks_race": false, // true: tricks for pure speed, by the limits of "race" in human_limits.json and not those of "person". /bot !race(true) switches it while it runs
     "minecraft_version": "auto", // or specific version like "1.21.6"
     "host": "127.0.0.1", // or "localhost", "your.ip.address.here"
     "port": 55916, // set to -1 to automatically scan for open ports

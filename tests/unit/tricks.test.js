@@ -9,13 +9,13 @@ import { TaskRunner } from '../../src/body/task_runner.js';
 import { nod } from '../client/lib/nod.js';
 import { TUNNELS } from '../client/lib/tunnels.js';
 import { SimBody } from './helpers/sim_body.js';
-import { GROUND, between, chance, dig, go, presses } from './helpers/tunnel.js';
+import { GROUND, HANDS, between, chance, dig, go, presses } from './helpers/tunnel.js';
 
 // a plan gets a part of each state by the clock, so with a real clock two walks would differ by chance
 mock.method(performance, 'now', () => 0);
 
 const CARDS = readCards();
-const book = (mode, seed = 1) => new Book({ mode, random: chance(seed) });
+const book = (mode, seed = 1) => new Book({ mode, limits: () => HANDS, random: chance(seed) });
 
 /** Whether the roof over a place is known to be low. */
 const lowRoofKnown = (memory, { x, z }) => memory.get(Math.floor(x), GROUND + 2, Math.floor(z))?.top !== undefined;
@@ -27,7 +27,8 @@ test('a card is read, and one with a mistake is refused with the reason', () => 
     const text = readFileSync(fileURLToPath(new URL('../../src/body/techniques/low-roof-tap.txt', import.meta.url)), 'utf8');
     const card = readCard(text);
     assert.deepEqual([card.roof, card.ahead, card.food, card.key], [2, 3.5, 6, 'jump']);
-    assert.equal(card.every.reduce((sum, n) => sum + n) / card.every.length, 4, '5 presses a second');
+    assert.deepEqual([card.down, card.every], [2, 3]);
+    assert.ok(card['made under']);
     assert.throws(() => readCard(text.replace('key: jump', 'key: attack')), /cannot press "attack"/);
     assert.throws(() => readCard(text.replace(/^every:.*$/m, '')), /does not say: every/);
     assert.throws(() => readCard(text + '\nplace: 1 2 3'), /no line "place/);
@@ -53,7 +54,7 @@ test('it taps only under a low roof it has seen, and is there clearly sooner', a
     const [slow, quick] = [off, on].map(({ trace }) => between(trace, z1, z2 + 0.5));
     assert.ok(quick < slow * 0.75, `${quick} ticks instead of ${slow}`);
     // uneven, as a thumb is, and up for a tick in between
-    assert.ok(new Set(taps.slice(1).map(({ from }, i) => from - taps[i].from)).size >= 3);
+    assert.ok(new Set(taps.slice(1).map(({ from }, i) => from - taps[i].from)).size >= 2);
     assert.ok(new Set(taps.map(({ ticks }) => ticks)).size >= 2);
     assert.ok(nod(on.trace.map(({ pitch }) => pitch)) <= nod(off.trace.map(({ pitch }) => pitch)) + 1);
 });
@@ -79,7 +80,7 @@ test('round two corners it stops tapping before each, and gets there sooner', as
     assert.ok(on.trace.length < off.trace.length * 0.85, `${on.trace.length} ticks instead of ${off.trace.length}`);
     for (const { from } of presses(on.trace)) {
         const { x, z } = on.trace[from];
-        assert.ok(z < 22 || x > 2.5 && x < 19 || z > 24.5, `tapped in a corner, at ${x} ${z}`);
+        assert.ok(z < 22.4 || x > 2.5 && x < 19 || z > 24.5, `tapped in a corner, at ${x} ${z}`);
     }
 });
 

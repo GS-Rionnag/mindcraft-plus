@@ -18,36 +18,39 @@ const middle = (list) => {
     const half = sorted.length >> 1;
     return sorted.length % 2 ? sorted[half] : (sorted[half - 1] + sorted[half]) / 2;
 };
-const clean = (stretch, way) => stretch.runs.filter(run => run.way === way && !run.disturbed);
+// what other hands did says nothing about these
+const clean = (stretch, way, hands) => stretch.runs.filter(run => run.way === way && !run.disturbed && run.hands === hands);
+const lastHands = (stretch) => stretch.runs.at(-1)?.hands;
 
-/** How long a way took there, the middle of its last clean runs, or null when it was not tried. */
-export function timeOf(stretch, way) {
-    const runs = clean(stretch, way).slice(-7);
+/** How long a way took there with these limits of the hands, the middle of its last clean runs, or null when it was not tried. */
+export function timeOf(stretch, way, hands = lastHands(stretch)) {
+    const runs = clean(stretch, way, hands).slice(-7);
     return runs.length ? middle(runs.map(run => run.ticks)) : null;
 }
 
-/** The way to go over a stretch this time. ways: plain first, then the cards that fit there. */
-export function choose(stretch, ways) {
+/** The way to go over a stretch this time. ways: plain first, then the cards that fit there. hands: the limits in use, in words. */
+export function choose(stretch, ways, hands) {
     const open = ways.filter(way => !stretch.out.includes(way));
-    const counts = open.map(way => clean(stretch, way).length);
+    const counts = open.map(way => clean(stretch, way, hands).length);
     const fewest = Math.min(...counts);
     if (fewest < TRIES) return open[counts.indexOf(fewest)]; // they take turns
-    const best = bestOf(stretch, open);
-    const since = open.filter(way => way !== best).map(way => ({ way, ago: stretch.runs.length - 1 - stretch.runs.findLastIndex(run => run.way === way) }));
+    const best = bestOf(stretch, open, hands);
+    const runs = stretch.runs.filter(run => run.hands === hands);
+    const since = open.filter(way => way !== best).map(way => ({ way, ago: runs.length - 1 - runs.findLastIndex(run => run.way === way) }));
     const longest = since.sort((a, b) => b.ago - a.ago)[0];
     return longest?.ago >= AGAIN - 1 ? longest.way : best;
 }
 
-function bestOf(stretch, ways) {
-    const cards = ways.filter(way => way !== PLAIN).sort((a, b) => timeOf(stretch, a) - timeOf(stretch, b));
-    return cards.length && timeOf(stretch, cards[0]) < timeOf(stretch, PLAIN) * CLEARLY ? cards[0] : PLAIN;
+function bestOf(stretch, ways, hands) {
+    const cards = ways.filter(way => way !== PLAIN).sort((a, b) => timeOf(stretch, a, hands) - timeOf(stretch, b, hands));
+    return cards.length && timeOf(stretch, cards[0], hands) < timeOf(stretch, PLAIN, hands) * CLEARLY ? cards[0] : PLAIN;
 }
 
 /** What it settled on for a stretch, or null while it is still trying. */
-export function settled(stretch) {
-    const ways = [...new Set([PLAIN, ...stretch.runs.map(run => run.way)])].filter(way => !stretch.out.includes(way));
+export function settled(stretch, hands = lastHands(stretch)) {
+    const ways = [...new Set([PLAIN, ...stretch.runs.filter(run => run.hands === hands).map(run => run.way)])].filter(way => !stretch.out.includes(way));
     if (stretch.out.length && ways.length === 1) return PLAIN;
-    return ways.length > 1 && ways.every(way => clean(stretch, way).length >= TRIES) ? bestOf(stretch, ways) : null;
+    return ways.length > 1 && ways.every(way => clean(stretch, way, hands).length >= TRIES) ? bestOf(stretch, ways, hands) : null;
 }
 
 export class Notes {
@@ -103,7 +106,7 @@ export class Notes {
         return place.stretches.at(-1);
     }
 
-    /** @param {{way, ticks, disturbed?: string, at: number}} run - ticks is null when it did not get to the end */
+    /** @param {{way, ticks, disturbed?: string, hands: string, at: number}} run - ticks is null when it did not get to the end */
     write(stretch, run) {
         stretch.runs.push(run);
         if (stretch.runs.length > KEPT) stretch.runs.shift();

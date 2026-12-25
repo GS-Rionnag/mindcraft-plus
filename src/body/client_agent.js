@@ -100,7 +100,7 @@ export class ClientAgent extends Agent {
         const link = new ClientLink(clientConfig());
         this.body = new ClientBody(link);
         // tests bring cards of their own
-        this.book = new Book({ mode: settings.tricks ?? 'off', cards: readCards(process.env.MINDCRAFT_TECHNIQUES), folder: `./bots/${this.name}/practice` });
+        this.book = new Book({ mode: settings.tricks ?? 'off', race: settings.tricks_race === true, cards: readCards(process.env.MINDCRAFT_TECHNIQUES), folder: `./bots/${this.name}/practice` });
         this.runner = new TaskRunner(this.body, TASKS, this.book);
         this.driver = { name: this.name };
         this.outside = new OutsideAgents(this.runner, target => convertTarget('this tool', 'target', ANY_TARGET, target).error,

@@ -2,6 +2,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { HURTS } from '../path/blocks.js';
 import { readCards } from './card.js';
+import { Hand } from './hand.js';
+import { describe, readLimits } from './limits.js';
 import { Notes, PLAIN, choose } from './notes.js';
 
 // The book holds the cards, and gives each walk a Trick, which may add one key to those the walker holds. It decides only
@@ -64,13 +66,17 @@ export class Book {
      * @param {Object} options
      * @param {string} [options.mode] - off: walking is as if there were no book. on: a card is used wherever it fits.
      *   learn: plain walking and the cards take turns on each stretch, and the fastest is kept.
+     * @param {boolean} [options.race] - go by the limits for a race, and not by those of a person.
+     * @param {() => {person: Object, race: Object}} [options.limits] - what the hands can do. Asked for at every walk.
      * @param {string} [options.folder] - where the notes are kept.
      */
-    constructor({ mode = 'off', cards = readCards(), folder = null, random = Math.random } = {}) {
+    constructor({ mode = 'off', race = false, limits = readLimits, cards = readCards(), folder = null, random = Math.random } = {}) {
         this.cards = cards;
         this.folder = folder;
         this.notes = new Notes(folder);
         this.random = random;
+        this.race = race;
+        this.limits = limits;
         this.mode = 'off';
         this.set(mode);
     }
@@ -82,7 +88,22 @@ export class Book {
 
     /** What goes with one walk, or null when the book is shut. */
     open(ctx) {
-        return this.mode === 'off' ? null : new Trick(this, ctx);
+        if (this.mode === 'off') return null;
+        try {
+            return new Trick(this, ctx);
+        } catch (error) {
+            console.error(`It walks without tricks: ${error.message}`);
+            return null;
+        }
+    }
+
+    /** What the hands can do now. Throws when the owner's file cannot be read. */
+    hands() {
+        try {
+            return this.limits()[this.race ? 'race' : 'person'];
+        } catch (error) {
+            throw new Error(`human_limits.json cannot be used: ${error.message}`, { cause: error });
+        }
     }
 
     /** What the last walk was like, for the tests and for whoever wants to know what it did. */
@@ -108,25 +129,20 @@ class Trick {
         this.runs = []; // stretches it was on: {stretch, ways, way, heading, first, last}
         this.run = null;
         this.card = null; // the one that fits now
-        this.down = 0; // states the key stays down
-        this.since = 99; // states since it went down
-        this.gap = 0;
+        const limits = book.hands();
+        this.hands = describe(limits);
+        this.hand = new Hand(book.random, limits);
         this.waited = ctx.waited;
         this.reasons = {}; // why no card fitted, and in how many states
-    }
-
-    draw(list) {
-        return list[Math.floor(this.book.random() * list.length)];
     }
 
     /** To be called with every new state, before the walker acts on it. */
     see(walker) {
         const { state, velocity, speed } = walker;
         this.decided = false;
-        this.since++;
-        if (this.down > 0) this.down--;
+        this.hand.tick();
         const disturbed = this._disturbed(state, walker.memory);
-        if (disturbed === 'chat') this.down = 0;
+        if (disturbed === 'chat') this.hand.letGo();
         this.path.push([state.x, state.y, state.z, disturbed]);
         this.health = state.health;
         this.on_ground = state.on_ground;
@@ -184,7 +200,7 @@ class Trick {
         const before = this.runs.at(-1);
         // it fits again on the stretch it was on just now: the same try goes on
         const same = before && before.stretch && before.stretch === stretch;
-        this.run = same ? before : { stretch, heading, first: t, way: !this.learns ? ways[1] : stretch ? choose(stretch, ways) : PLAIN };
+        this.run = same ? before : { stretch, heading, first: t, way: !this.learns ? ways[1] : stretch ? choose(stretch, ways, this.hands) : PLAIN };
         this.run.last = t;
         if (!same) this.runs.push(this.run);
     }
@@ -193,22 +209,25 @@ class Trick {
 
     /** The keys to hold: those the walker wants, and one more while a card has it down. */
     keys(wanted) {
-        const { card } = this;
+        const { card, hand } = this;
         if (!wanted.includes('sprint') || wanted.includes('jump')) {
-            this.down = 0;
-            if (wanted.includes('jump')) this.since = 0;
+            hand.letGo();
             return wanted;
         }
-        if (!this.decided && card && this.on_ground && this.since >= this.gap) {
-            this.gap = this.draw(card.every);
-            // it has to be up for a tick before the next, or the game takes the two for one
-            this.down = Math.min(this.draw(card.down), this.gap - 1);
-            this.since = 0;
-            this.key = card.key;
-            this.taps.push({ t: this.path.length - 1, x: this.path.at(-1)[0], y: this.path.at(-1)[1], z: this.path.at(-1)[2], down: this.down, every: this.gap });
+        if (!this.decided) {
+            this.decided = true;
+            if (card) {
+                this.key = card.key;
+                hand.beat(card, this.on_ground);
+            }
+            const before = hand.pressed;
+            this.held = hand.holds(!!card);
+            if (this.held && before === null) {
+                const [x, y, z] = this.path.at(-1);
+                this.taps.push({ t: this.path.length - 1, x, y, z, down: hand.release - hand.now, off: hand.off });
+            }
         }
-        this.decided = true;
-        return this.down > 0 ? [...wanted, this.key] : wanted;
+        return this.held && hand.pressed !== null ? [...wanted, this.key] : wanted;
     }
 
     // ---- what comes of it ----
@@ -223,7 +242,7 @@ class Trick {
                 console.error('Could not keep the notes:', error.message);
             }
         }
-        this.book._keep({ at: Date.now(), mode: this.book.mode, finished, taps: this.taps, runs: runs.filter(run => run), states: this.path.length, reasons: this.reasons });
+        this.book._keep({ at: Date.now(), mode: this.book.mode, hands: this.hands, finished, taps: this.taps, runs: runs.filter(run => run), states: this.path.length, reasons: this.reasons });
     }
 
     /** Times a run over exactly the blocks of its stretch, so that all runs of it can be compared. */
@@ -260,7 +279,7 @@ class Trick {
             // nobody else did that: the trick is not used here any more
             if (way !== PLAIN && !stretch.out.includes(way)) stretch.out.push(way);
         }
-        const result = { way, ticks: end === null ? null : Math.round((end - begin) * 100) / 100, ...disturbed && { disturbed }, at: Date.now() };
+        const result = { way, ticks: end === null ? null : Math.round((end - begin) * 100) / 100, ...disturbed && { disturbed }, hands: this.hands, at: Date.now() };
         this.book.notes.write(stretch, result);
         return { ...result, from: stretch.from, to: stretch.to, axis, sign, side: stretch.side, y: stretch.y };
     }

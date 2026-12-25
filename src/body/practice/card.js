@@ -12,14 +12,9 @@ const number = (text) => {
     if (!Number.isFinite(value)) throw new Error(`no number in "${text}"`);
     return value;
 };
-const ticks = (text) => {
-    const list = text.split(/\s+/).map(Number);
-    if (!list.every(n => Number.isInteger(n) && n > 0)) throw new Error(`"${text}" is not a list of ticks`);
-    return list;
-};
 const words = (text) => text;
 const READ = {
-    name: words, about: words, stop: words, cost: words, 'made for': words,
+    name: words, about: words, stop: words, cost: words, 'made for': words, 'made under': words,
     roof: number, // how many blocks above the floor it is, exactly
     ahead: number, // blocks of the way that have to be as the card says
     food: number, // it takes more than this
@@ -28,8 +23,9 @@ const READ = {
         if (!KEYS.has(text)) throw new Error(`a card cannot press "${text}"`);
         return text;
     },
-    down: ticks,
-    every: ticks,
+    // ticks, as quick as the world lets it be of use. Hands that cannot do that do it slower
+    down: number,
+    every: number,
 };
 const NEEDED = ['name', 'roof', 'ahead', 'key', 'down', 'every'];
 

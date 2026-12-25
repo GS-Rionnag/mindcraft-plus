@@ -4,5 +4,5 @@ about: Tapping sneak under a roof three blocks high is said to be much quicker.
 roof: 3 blocks above the floor
 ahead: 3.5 blocks, along the way it moves
 key: sneak
-down: 2 2 2 3
-every: 4 4 4 4 3 5
+down: 2
+every: 4

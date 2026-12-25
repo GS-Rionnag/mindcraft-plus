@@ -83,6 +83,7 @@ Baseline on 2026-12-24 (Node 22.24.0, Windows 11), so you can tell new failures 
 - A new skill for the body is an entry in `TASKS` (`src/body/skills/index.js`), which makes it a tool for outside agents as
   it stands; the built-in brain needs a command in `client_commands.js`. Report what could not be done with `ctx.fail`.
 - A trick for walking is a card in `src/body/techniques/`, without code and without places. It may go only by what was seen.
+- What the bot's hands can do is said in `human_limits.json` and nowhere else.
 - Outside agents get no key or mouse tools and no way to switch the vision mode. What they are given from the game goes
   through `gameData`. `src/body/mcp.js` must write nothing to stdout.
 - The messages between `src/body/client_link.js` and the mod have a version, `PROTOCOL`, in both. Change them together.

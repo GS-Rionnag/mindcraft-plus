@@ -123,15 +123,20 @@ leave and come back, because it cannot tell whether that is the same world.
 
 ## Tricks
 
-Off at first. With one it taps jump under a roof two blocks high, which is about a quarter quicker there.
+Off at first. With one it taps jump under a roof two blocks high, which is about a third quicker there.
 
 | | |
 | --- | --- |
 | `/bot !tricks("on")` | It uses a trick wherever one fits |
 | `/bot !tricks("learn")` | It goes the same way with and without the trick in turns, and after three good runs of each keeps the faster. It remembers that for each place, also after a restart, in `bots\<name>\practice` on this PC. On servers only until mindcraft is closed |
 | `/bot !tricks("off")` | It walks as before |
+| `/bot !race(true)` | It taps by the limits for a race and no longer by those of a person. `/bot !race(false)` goes back |
 
-This holds until mindcraft is closed. `"tricks"` in `settings.js` sets what it starts with.
+This holds until mindcraft is closed. `"tricks"` and `"tricks_race"` in `settings.js` set what it starts with.
+
+How quick and how uneven its fingers are is in `human_limits.json`, a set for a person and one for a race. Change a number and
+save: it holds from the next walk on. Inside the limits it goes as fast as it can. With `learn` it then tries everything again,
+because times made with other fingers do not count.
 
 ## What it cannot do yet
 

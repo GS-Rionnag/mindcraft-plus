@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
+import { describe, readLimits } from '../../../src/body/practice/limits.js';
 import { check, section, sleep, until } from '../lib/checks.js';
 import { KEY, bot, driver, press, release, status } from '../lib/game.js';
 import { nod } from '../lib/nod.js';
@@ -14,6 +15,8 @@ import { goThere } from './travel.js';
 // runs with and without the trick take turns.
 //   TUNNEL=straight,stop   only these: a tunnel of lib/tunnels.js, or stop for the owner taking over in mid-tap
 //   TUNNEL_REPEAT=4        runs of each kind
+//   TRICKS_RACE=1          with the hands for a race, not those of a person. MINDCRAFT_LIMITS=file: with other limits than
+//                          those in human_limits.json
 
 export const manual = true; // it takes minutes
 
@@ -46,14 +49,15 @@ export async function runThrough(app, name, mode, place) {
 
 async function race(app, name, repeat) {
     section(`tunnel: ${name}, with and without the trick`);
-    const runs = [];
+    const runs = [], hands = process.env.TRICKS_RACE === '1' ? 'race' : 'person';
+    console.log(`      hands: ${hands}, ${describe(readLimits()[hands])}`);
     for (let i = 0; i < repeat * 2; i++) {
         const one = await runThrough(app, name, i % 2 ? 'on' : 'off', await dig(name));
         runs.push(one);
         console.log(`      ${one.mode.padEnd(3)} ${one.whole.toFixed(2)} s${one.roof === null ? '' : `, ${one.roof.toFixed(2)} under the roof`}, ${one.taps} taps${one.late ? `, ${one.late.late} late ${one.late.long} long ${one.late.lost} lost` : ''}, nods ${one.nods.toFixed(1)}${one.reasons ? `\n          it did not fit: ${Object.entries(one.reasons).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([why, n]) => `${why} (${n})`).join(', ')}` : ''}${one.there ? '' : ` DID NOT ARRIVE: ${one.answer}`}`);
     }
     mkdirSync(RESULTS, { recursive: true });
-    writeFileSync(path.join(RESULTS, `${name}-${Date.now()}.json`), JSON.stringify(runs));
+    writeFileSync(path.join(RESULTS, `${name}-${hands}-${Date.now()}.json`), JSON.stringify(runs));
     const [off, on] = ['off', 'on'].map(mode => runs.filter(run => run.mode === mode));
     check(`${name}: all arrive unhurt`, runs.every(run => run.there && run.hurt === 0));
     check(`${name}: no tap with the trick off, or under a roof that was not seen`, off.every(run => !run.taps) && on.every(run => !run.unseen));
@@ -67,6 +71,10 @@ async function race(app, name, repeat) {
     if (name === 'bends') check('bends: at least 15% sooner there', whole >= 0.15, `${(whole * 100).toFixed(0)}%`);
     else check(`${name}: at least 25% less time under the roof`, gain(run => run.roof) >= 0.25, `${(gain(run => run.roof) * 100).toFixed(0)}%, the whole way ${(whole * 100).toFixed(0)}%`);
     if (name === 'rises') check('rises: no tap after the roof rises', on.every(run => run.tapped_at.every(([, z]) => z < TUNNELS.rises.under[1] + 1)));
+    const gaps = {};
+    for (const { rows } of on) presses(rows).forEach((t, i, all) => { if (i && t - all[i - 1] < 12) gaps[t - all[i - 1]] = (gaps[t - all[i - 1]] ?? 0) + 1; });
+    const most = Math.max(...on.flatMap(({ rows }) => presses(rows).map((t, _, all) => all.filter(other => other <= t && t - other < 20).length)));
+    check(`${name}: never more presses in a second than the limit`, most <= Math.max(1, readLimits()[hands].presses_per_second), `${most} at most. Ticks from one to the next: ${JSON.stringify(gaps)}`);
     const sum = (what) => on.reduce((all, run) => all + run.late[what], 0);
     const bad = sum('late') + sum('long') + sum('lost');
     check(`${name}: fewer than 5% of the taps come late`, bad < 0.05 * sum('taps'), `${sum('late')} pressed late, ${sum('long')} let go late, ${sum('lost')} lost, of ${sum('taps')}`);

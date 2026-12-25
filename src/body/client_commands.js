@@ -1,5 +1,6 @@
 import { actionsList } from '../agent/commands/actions.js';
 import { queryList } from '../agent/commands/queries.js';
+import { describe } from './practice/limits.js';
 import { TASKS } from './skills/index.js';
 import { entitiesText, inventoryText, viewText } from './skills/look.js';
 
@@ -12,6 +13,14 @@ const from = (list, name) => list.find(command => command.name === name);
 /** A mineflayer command with another way of doing it. */
 const rebuilt = (list, name, changes) => ({ ...from(list, name), ...changes });
 
+/** What the hands may do now, or why there will be no tricks. */
+const hands = (agent) => {
+    try {
+        return ` Its hands: ${describe(agent.book.hands())}.`;
+    } catch (error) {
+        return ` But it will walk without them: ${error.message}`;
+    }
+};
 // what the body is not there for: a client that is not connected or not in a world must not break a prompt
 const needsWorld = (fn) => async (agent, ...args) => {
     try {
@@ -74,10 +83,20 @@ export function clientActions() {
             perform: (agent, mode) => {
                 try {
                     agent.book.set(mode);
-                    return `Tricks: ${mode}. It holds from the next walk on.`;
+                    return `Tricks: ${mode}. It holds from the next walk on.${mode === 'off' ? '' : hands(agent)}`;
                 } catch (error) {
                     return error.message;
                 }
+            },
+        },
+        {
+            name: '!race',
+            operatorOnly: true,
+            description: 'Whether tricks are done for pure speed, with the limits of "race" in human_limits.json and not those of a person.',
+            params: { on: { type: 'boolean', description: 'true or false.' } },
+            perform: (agent, on) => {
+                agent.book.race = on;
+                return `Race: ${on ? 'on' : 'off'}. It holds from the next walk on${agent.book.mode === 'off' ? ', but tricks are off' : ''}.${hands(agent)}`;
             },
         },
         rebuilt(actionsList, '!goTo', {

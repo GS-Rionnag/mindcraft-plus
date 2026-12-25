@@ -4,6 +4,12 @@ import { SimBody, SimWorld } from './sim_body.js';
 
 export const GROUND = 64;
 
+/** Limits of the hands that stay the same when the owner tunes human_limits.json. */
+export const HANDS = {
+    person: { presses_per_second: 7, shortest_press_ms: 100, shortest_pause_ms: 50, unevenness_ms: 25, late_keys_percent: 5 },
+    race: { presses_per_second: 7, shortest_press_ms: 100, shortest_pause_ms: 50, unevenness_ms: 0, late_keys_percent: 0 },
+};
+
 export function dig(rooms) {
     const world = new SimWorld();
     const [x1, y1, z1, x2, y2, z2] = rockOf(rooms);

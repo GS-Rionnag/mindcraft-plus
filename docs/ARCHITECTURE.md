@@ -214,7 +214,9 @@ OutsideAgents ─────┘                  src/body/skills/              
   `hold`. It decides by the memory alone, and by blocks seen in the last 12 seconds. The setting `tricks` is `off` (the walker
   is then as if there were no book), `on`, or `learn`: plain walking and the card take turns on a stretch until each has three
   clean runs, and the faster is kept. `practice/notes.js` keeps the times in `bots/<name>/practice/`, a file for each
-  dimension of a world, none for servers. `tests/unit/tricks_unseen.test.js` plays two worlds that differ only out of sight.
+  dimension of a world, none for servers. The card says how quick a tap is of use, and `practice/hand.js` taps as near to that
+  as `human_limits.json` lets it, unevenly by default. The owner tunes that file while the bot runs: nothing else holds a
+  limit of the hands, and times made under other limits do not count. `tests/unit/tricks_unseen.test.js` plays two worlds that differ only out of sight.
 - Travel does not wait for the answers to `hold` and `aim`: that would cost ticks. A refusal ends it at the next state.
 - `skills/ground.js` judges a straight walk by the blocks seen. Unseen is a problem of its own, never air.
 - `path/plan.js` plans a way over the blocks that were seen, with `Planning`, which the caller holds and gives a little

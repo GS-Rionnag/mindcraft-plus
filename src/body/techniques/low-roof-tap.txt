@@ -8,11 +8,13 @@ ahead: 3.5 blocks, along the way it moves
 food: over 6
 not in: creative
 
-# do: the ticks the key stays down, and the ticks from one press to the next. One of each is drawn every time
+# do: the ticks the key stays down, and from one press to the next, when nothing but the world sets the pace. The hands
+# make it slower and uneven, as human_limits.json says
 key: jump
-down: 2 2 2 3
-every: 4 4 4 4 3 5
+down: 2
+every: 3
 
 stop: when any of this no longer holds, so about 3.5 blocks before a corner, a step or the end of the roof
 cost: about 4 food points in 100 blocks, where running takes 2.5
 made for: 26.1.2
+made under: 7 presses a second, press 100 ms, pause 50 ms, 25 ms uneven, 5% late
