@@ -17,6 +17,10 @@ record MiddlePart(double upper, double lower, double side) {
     private static final double SIDE = 0.55; // of what a click counts on to each side of the middle
     private static final double COMES = 2; // blocks off that one which was knocked back will be again
     private static final double HOP = 1.25; // blocks
+    private static final double SOON = 5; // blocks off from which one is about to be there
+    private static final double REACH = 2.9;
+    private static final double HITS = 2.3; // blocks off at which a quick one is hit
+    private static final double ROOM = 0.06; // of its height beside the part, where a blow is good enough
 
     static MiddlePart any(Random random) {
         return new MiddlePart(random.nextDouble() * 0.1, random.nextDouble() * 0.05, random.nextDouble() * 0.5);
@@ -27,7 +31,7 @@ record MiddlePart(double upper, double lower, double side) {
      * @param yaw the direction to look at it in, now
      * @param ground the height the player stands at
      * @param now the pitch there is
-     * @param waits whether it is out of reach. A blow throws a creature back and into the air, and it comes again: a view that went along would
+     * @param waits whether no blow is due, or it is out of reach. A blow throws a creature back and into the air, and it comes again: a view that went along would
      *     go up and down with each blow. So then it may stay where the creature will be too
      */
     double pitch(AABB creature, Vec3 eye, double yaw, double ground, double now, boolean waits) {
@@ -37,10 +41,19 @@ record MiddlePart(double upper, double lower, double side) {
             AABB lands = up > 0 && up < HOP ? creature.move(0, -up, 0) : creature;
             double[] there = Heights.of(lands, eye, yaw, LOW + lower, HIGH - upper);
             double comes = Math.min(Heights.front(creature, eye, yaw), COMES);
-            part[0] = Math.min(part[0], there[0]);
+            double front = Heights.front(creature, eye, yaw);
+            // a quick one is there before the view could sink to it, so that goes ahead of it
+            double ahead = front < SOON ? Math.max(HITS, SOON - (SOON - front) * (SOON - HITS) / (SOON - REACH)) : front;
+            part[0] = Heights.pitch(lands.minY + lands.getYsize() * (HIGH - upper) - eye.y, ahead);
             part[1] = Math.max(Math.max(part[1], there[1]), Heights.pitch(lands.minY + lands.getYsize() * (LOW + lower) - eye.y, comes));
+            part[1] = Math.max(part[0], part[1]);
         }
         return Math.clamp(now, part[0], part[1]);
+    }
+
+    static boolean isOn(AABB creature, Vec3 point) {
+        double height = (point.y - creature.minY) / creature.getYsize();
+        return height > LOW - ROOM && height < HIGH + ROOM;
     }
 
     /** The direction to look at it in, when its middle is in that one. */
