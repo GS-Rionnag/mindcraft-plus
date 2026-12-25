@@ -62,6 +62,7 @@ export class VisionInterpreter {
         if (!this.allow_vision || !this.agent.prompter.vision_model.sendVisionRequest) {
             return "Vision is disabled. Use other methods to describe the environment.";
         }
+        if (!this.camera) return `Vision is not available: ${this.camera_error?.message}`;
         const bot = this.agent.bot;
         let point, what;
         if (found.block) {
