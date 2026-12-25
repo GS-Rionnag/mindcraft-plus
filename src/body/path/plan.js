@@ -19,11 +19,15 @@ const MAX_NODES = 2000;
 const DETOUR = 2;
 const DETOUR_MORE = 20;
 /** Steps taken through the unknown to choose where to explore, at most. */
-const MAX_GUESSES = 1500;
+const MAX_GUESSES = 400;
+/** The way through what was not seen is seldom the straightest. */
+const UNSEEN = 2;
+/** What a way through the unknown must save to be tried when there is a known one to the same place. */
+const SHORTCUT = 10;
 /** For going to look somewhere down a drop that cannot be climbed again, which may be a trap. */
 const ONE_WAY = 15;
 /** Under what was not seen there is ground far more often than a hole. */
-const HOLE = 8;
+const HOLE = 4;
 /** For each block crossed with nothing to stand on, which a jump may do. */
 const OVER_A_GAP = 4;
 /** Looks towards the goal first, for a way that may cost this much more than the best, found much sooner. */
@@ -329,11 +333,11 @@ class Search {
         if (!next || next.f > bound) {
             if (!this.frontier) return true;
             this.bound = bound;
-            this.guess = { heap: [], done: new Set(), count: 0, nearest: null };
+            this.guess = { heap: [], done: new Set(), count: 0 };
             for (const edge of this.edges.values()) {
                 const [x, y, z] = edge.at;
                 const at = this.cell(x, y + 1, z)?.free ? [x, y + 1, z] : edge.at; // unseen ground is most likely ground
-                this.push(edge.cost + this.left(...at) * HASTE, { at, g: edge.cost, edge }, this.guess.heap);
+                this.push(edge.cost + this.left(...at) * UNSEEN, { at, g: edge.cost, edge }, this.guess.heap);
             }
             return false;
         }
@@ -355,7 +359,7 @@ class Search {
      * every hole in what it knows, and from swinging between them.
      */
     guessOn() {
-        const { heap, done, nearest } = this.guess;
+        const { heap, done } = this.guess;
         const over = (edge, cost) => {
             this.guess = null;
             this.frontier = edge;
@@ -380,19 +384,20 @@ class Search {
         if (done.has(key)) return false;
         done.add(key);
         const left = this.left(x, y, z);
-        if (!nearest || left < nearest.left) this.guess.nearest = { left, node };
         if (left <= 1) return over(node.edge, node.g);
-        if (++this.guess.count > MAX_GUESSES) return over(this.guess.nearest.node.edge, this.guess.nearest.node.g + this.guess.nearest.left);
+        if (++this.guess.count > MAX_GUESSES) return over(node.edge, node.g + left); // the most promising of those still open
 
         const go = (nx, ny, nz, cost) => {
             if (Math.abs(nx - this.origin[0]) > REACH - 10 || Math.abs(nz - this.origin[2]) > REACH - 10 || Math.abs(ny - this.origin[1]) > REACH_Y - 10) return;
             if (done.has(this.key(nx, ny, nz))) return;
-            const g = node.g + cost;
-            this.push(g + this.left(nx, ny, nz) * HASTE, { at: [nx, ny, nz], g, edge: node.edge }, heap);
+            const g = node.g + cost * (this.cell(nx, ny, nz) === null ? UNSEEN : 1);
+            this.push(g + this.left(nx, ny, nz) * UNSEEN, { at: [nx, ny, nz], g, edge: node.edge }, heap);
         };
         const cell = this.cell(x, y, z);
         if (cell === null && this.ignored.has(key)) return false;
         const place = this.place(x, y, z);
+        // back where one can walk to anyway, and hardly sooner: a hole in what was seen, which leads nowhere new
+        if (this.index.get(key)?.g <= node.g + SHORTCUT) return false;
         if (cell === null || cell.climb || cell.water || !place || place.unknown) {
             const below = this.cell(x, y - 1, z);
             if (below === null || below.free) go(x, y - 1, z, below ? 1 : HOLE);
@@ -411,6 +416,15 @@ class Search {
             else if (!beside.hurts && this.place(x + ax, y + 1, z + az)) go(x + ax, y + 1, z + az, 2 + flying);
         }
         return false;
+    }
+
+    /** The most promising place to explore when there is no time to follow it further. */
+    likeliest() {
+        if (this.guess?.heap.length) return this.guess.heap[0].node.edge;
+        const promise = (edge) => edge.cost + this.left(...edge.at) * UNSEEN;
+        let best = null;
+        for (const edge of this.edges.values()) if (!best || promise(edge) < promise(best)) best = edge;
+        return best;
     }
 
     // ---- moves ----
@@ -474,7 +488,7 @@ class Search {
         for (let low = y - 1; low >= y - WATER_FALL - 1; low--) {
             const below = this.place(nx, low, nz);
             if (below?.unknown) {
-                this.unseen(node, below.unknown, 8);
+                this.unseen(node, below.unknown, 2 * (y - low));
                 break;
             }
             if (below) return this.down(node, below) ? below : false;
@@ -654,11 +668,12 @@ class Search {
     /** @returns {boolean | null} whether it was offered, or null when nothing further that way can be either. */
     jump(node, place, dx, dz, { rise: most, cost, length }, over, via) {
         const { x, y, z, height } = place;
+        const more = cost + 6; // to look for a landing
         // over the middle of a jump the body is this high
         const top = height + (length > 2.3 ? JUMP_HEIGHT + HEIGHT : 3);
-        if (!this.roomFor(node, x, z, height + HEIGHT, top, 10)) return null;
+        if (!this.roomFor(node, x, z, height + HEIGHT, top, more)) return null;
         for (const [ox, oz] of over) {
-            if (!this.roomFor(node, x + ox, z + oz, height, top, 10)) return null;
+            if (!this.roomFor(node, x + ox, z + oz, height, top, more)) return null;
         }
         const tx = x + dx, tz = z + dz;
         for (let ty = y + 1; ty >= y - 2; ty--) {
@@ -668,15 +683,15 @@ class Search {
                 continue;
             }
             if (to.unknown) {
-                this.unseen(node, to.unknown, 10);
+                this.unseen(node, to.unknown, more);
                 return false;
             }
             if (!to.stand || to.door) return false;
             const rise = to.height - height;
             if (rise > most + EPS || rise < LOWEST_LANDING || to.floor.slippery) return false;
             if (to.narrow && (length > 2 || to.narrow < 0.1 || rise > 0.5)) return false;
-            if (!this.roomFor(node, tx, tz, to.height, top, 10)) return false;
-            if (rise < 0 && !over.every(([ox, oz]) => this.roomFor(node, x + ox, z + oz, to.height, height, 10))) return false;
+            if (!this.roomFor(node, tx, tz, to.height, top, more)) return false;
+            if (rise < 0 && !over.every(([ox, oz]) => this.roomFor(node, x + ox, z + oz, to.height, height, more))) return false;
             this.offer(node, to, 'jump', (via ? 1 : 0) + length + cost + (to.floor.crop ? 10 : 0), via);
             return true;
         }
@@ -751,8 +766,10 @@ function movesTo(node) {
  * found: moves lead to the goal. partial: they lead to the best place to learn more, by looking at `look`; no moves means
  * looking from here. The bottom of a hole may show only from its rim, so if the look taught nothing, look again from the
  * edge of the block. Then plan again, with `previous: look`. If looking there taught nothing at all, add it to `ignore`,
- * or it is proposed for ever. none: no way, and nothing left to explore. Before believing that, empty `ignore` and plan once more if
- * anything was learned since it was filled: what cannot be seen from one place may be seen from another.
+ * or it is proposed for ever. When the way is too long for one call, the moves get as near as was found and `look` is the
+ * goal: plan again on the way, or use Planning. none: no way, and nothing left to explore. Before believing that, empty
+ * `ignore` and plan once more if anything was learned since it was filled: what cannot be seen from one place may be seen
+ * from another.
  *
  * Plan from a stand. A step, drop or jump begins in the middle of the block before, so go there first. Exploring may lead
  * down a drop that cannot be climbed again, when nothing else is left.
@@ -799,23 +816,23 @@ export class Planning {
         if (!this.search.advance(max_nodes, performance.now() + ms)) return null;
         const { found, frontier } = this.search;
         if (found) return { status: 'found', moves: this.moves(found) };
-        if (frontier) return this.explore();
+        if (frontier) return this.explore(frontier);
         return { status: 'none', moves: [], reason: `there is no way there that you can walk, jump, swim or climb: ${this.close()}` };
     }
 
     /** The best there is when there is no time to finish. */
     soFar() {
-        const { frontier, nearest } = this.search;
+        const { nearest } = this.search;
+        const frontier = this.search.likeliest();
         if (nearest?.parent && (this.search.goal_seen || !frontier)) {
             const { x, y, z } = this.goal;
             return { status: 'partial', moves: this.moves(nearest), look: { x, y, z }, reason: `the way is too long to plan at once, and so far ${this.close()}` };
         }
-        if (frontier) return this.explore();
+        if (frontier) return this.explore(frontier);
         return { status: 'none', moves: [], reason: `no way was found in reasonable time, and ${this.close()}` };
     }
 
-    explore() {
-        const { at: [x, y, z], node } = this.search.frontier;
+    explore({ at: [x, y, z], node }) {
         return { status: 'partial', moves: this.moves(node), look: { x: x + 0.5, y: y + 0.5, z: z + 0.5 }, reason: `you have not seen what is at ${at({ x, y, z })}, on the way there` };
     }
 

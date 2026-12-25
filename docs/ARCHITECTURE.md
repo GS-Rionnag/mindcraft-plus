@@ -207,6 +207,10 @@ OutsideAgents ─────┘                  src/body/skills/              
   again when a block on the way is not what it was, when it is off the way or stuck, and when a way that ended at the edge of
   what was seen can go on.
 - Travel does not wait for the answers to `hold` and `aim`: that would cost ticks. A refusal ends it at the next state.
+- `path/plan.js` plans a way over the blocks that were seen, with `planPath`, or `Planning` to spread a long one over several
+  states. It knows no body: it gets the blocks through `get(x, y, z)` and gives moves, or the point to look at when the way
+  is not known. What each move means is in the comment on `planPath`. `path/blocks.js` says what a block is for a body, by name
+  where its heights do not say enough: a new odd block goes there.
 
 ### Outside agents
 

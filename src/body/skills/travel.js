@@ -240,7 +240,6 @@ class Traveller {
         const from = this._foothold();
         const plan = planPath(this.world, from, goal, { previous: this.plan?.look, ignore: this.ignore, breath: clamp(Math.floor(state.air / 15), 3, 20) });
         this.plan = plan;
-        globalThis.DBG?.(`plan ${plan.status} ${plan.reason ?? ''} ${JSON.stringify(plan.look ?? '')} ${plan.moves.slice(0, 14).map(m => m.type + ' ' + m.to).join(' | ')}`);
         this.moves = plan.moves;
         this.index = 0;
         this.sure = 0; // moves before this one are behind it. Those between it and index were left out for a straight line
@@ -278,7 +277,6 @@ class Traveller {
 
     /** Stands and looks at a point nothing is known of yet. */
     async _lookFor(point) {
-        globalThis.DBG?.(`LOOKFOR ${JSON.stringify(point)} from ${placeText(this.state)}`);
         const at = blockOf(point);
         const learned = this.memory.learned;
         const ways = [0, 0.4, -0.4].map(up => () => this.aimAt({ ...point, y: point.y + up }));
@@ -419,8 +417,7 @@ class Traveller {
             return this.hold(off < 90 ? this.held_running ?? ['forward'] : []);
         }
         this.airborne_to = null;
-        if (off > 100) { globalThis.DBG?.(`TURN ${off.toFixed(0)} to ${move.to}`); return this.hold([]); } // turning around on the spot
-        globalThis.DBG?.(`FOOT ${move.type} ${move.to} line ${!!line} rises ${line?.rises} off ${off.toFixed(0)} problem ${JSON.stringify(lineOver(this.world, state, to, SPARE).problem)}`);
+        if (off > 100) return this.hold([]); // turning around on the spot
         const run = line ? line.length : left;
         const sprint = !falling && !care && state.food > 6 && off < 25 && run > (this.held.includes('sprint') ? 2.5 : SPRINT_FROM) && !this._overshoots(line, to);
         // a jump of its own is only in the moves when there is no straight line

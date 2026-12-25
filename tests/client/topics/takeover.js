@@ -15,7 +15,7 @@ const MOMENTS = [
     { course: 'water', when: 'in the water', at: (now, _, along) => along > 7 && along < 12,
         how: 'the wheel', input: () => driver('scroll'), own: '' },
     { course: 'door', when: 'at a door', at: (now, _, along) => along > 4.5,
-        how: 'a click', input: () => driver('button', { button: 2, action: 1 }), after: () => driver('button', { button: 2, action: 0 }), own: 'key.pickItem' },
+        how: 'a click', input: () => driver('button', { button: 2, action: 1 }), after: () => driver('button', { button: 2, action: 0 }), own: 'key.pickItem,key.spectatorHotbar' },
 ];
 
 export async function run() {
