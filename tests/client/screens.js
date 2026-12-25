@@ -1,0 +1,311 @@
+// Works in inventory screens in a real client, with the skills but no agent, and counts every item on the server.
+//
+// Usage: node tests/client/screens.js [--times 5] [--trace] [scene ...]
+//
+// Each scene is repeated that many times, going round four windows: two sizes, each with two GUI scales, and the recipe
+// book open in some. After each one the items the server has, wherever they are, must add up to what they were before.
+
+import path from 'node:path';
+import process from 'node:process';
+import { rmSync } from 'node:fs';
+import { ClientBody } from '../../src/body/client_body.js';
+import { ClientLink } from '../../src/body/client_link.js';
+import { TASKS } from '../../src/body/skills/index.js';
+import { TaskRunner } from '../../src/body/task_runner.js';
+import { killAll, seconds, sleep, until } from './lib/checks.js';
+import { KEY, driver, endGame, newWorld, press, release, removeWorld, server, startGame, status } from './lib/game.js';
+import { RELAY_PORT, game, temp, token } from './lib/places.js';
+
+const args = process.argv.slice(2);
+const tracing = args.includes('--trace') && args.splice(args.indexOf('--trace'), 1).length > 0;
+const times = args.includes('--times') ? Number(args.splice(args.indexOf('--times'), 2)[1]) : 1;
+
+const WINDOWS = [
+    { width: 854, height: 480, scale: 2, book: false },
+    { width: 1280, height: 760, scale: 3, book: true },
+    { width: 854, height: 480, scale: 1, book: true },
+    { width: 700, height: 500, scale: 2, book: true }, // so narrow that the open book lies over the slots
+    { width: 1280, height: 760, scale: 1, book: false },
+];
+
+const link = new ClientLink({ port: RELAY_PORT, token });
+const body = new ClientBody(link);
+const runner = new TaskRunner(body, TASKS);
+let clicks = 0;
+const real_click = body.clickSlot.bind(body);
+body.clickSlot = async (index, options) => {
+    clicks++;
+    // a hand that slips: every ninth click goes to the slot after the one meant
+    const at = body.slips && clicks % 9 === 0 && index >= 0 ? index + 1 : index;
+    const began = Date.now();
+    const screen = await real_click(at, options);
+    if (tracing) console.log(`      ${seconds()} click ${at}${at === index ? '' : ` (meant ${index})`} ${JSON.stringify(options ?? {})} ${Date.now() - began} ms, on the cursor ${screen?.carried?.count ?? 0} ${screen?.carried?.name ?? ''}`);
+    return screen;
+};
+body.on('control', ({ bot, reason }) => { if (!bot && reason !== 'released' && tracing) console.log(`      control lost: ${reason}`); });
+
+const run = (name, params) => {
+    runner.allow();
+    return runner.run(name, params);
+};
+/** Runs a task that has to go well. */
+const good = async (name, params) => {
+    const { status: end, message } = await run(name, params);
+    if (end !== 'done') throw new Error(`${name} ${JSON.stringify(params)}: ${end}: ${message}`);
+    return message;
+};
+const give = async (...items) => {
+    for (const item of items) await server(`give @a ${item}`);
+    const names = items.map(item => item.split(' ')[0]);
+    await until(`the ${names}`, async () => { const { items: held } = await body.inventory(); return names.every(name => held.some(item => item.name === name)); }, 5);
+};
+const all = async () => {
+    const { own, screen, ground, boxes } = await driver('items');
+    const sum = {};
+    for (const part of [own, screen, ground, boxes]) for (const [name, count] of Object.entries(part)) sum[name] = (sum[name] ?? 0) + count;
+    return { own, screen, ground, boxes, sum };
+};
+const text = (counts) => JSON.stringify(Object.fromEntries(Object.entries(counts).filter(([, count]) => count).sort()));
+const expect = (what, counts, wanted) => { if (text(counts) !== text(wanted)) throw new Error(`${what}: ${text(counts)}, not ${text(wanted)}`); };
+
+/** The owner's hand, in the middle of a task. */
+const OWNER = {
+    async key() { await press(KEY.W); await release(KEY.W); },
+    async escape() { await press(KEY.ESCAPE); await release(KEY.ESCAPE); },
+    async click() { await driver('button', { button: 0, action: 1 }); await driver('button', { button: 0, action: 0 }); },
+    async scroll() { await driver('scroll'); },
+    async mouse() {
+        await driver('focus_event', { focused: true });
+        for (const x of [500, 503, 509]) await driver('move', { x, y: 300 });
+    },
+};
+
+/** The owner stops a craft at a certain click, and nothing is lost or left. */
+async function stopAt(click, hand, params, before) {
+    const start = clicks;
+    const task = run('craftRecipe', params);
+    await until(`click ${click}`, () => clicks - start >= click || !runner.current, 25);
+    await sleep(Math.random() * 120);
+    await OWNER[hand]();
+    const { status: end } = await task;
+    const now = await status();
+    if (now.bot || now.down.length) throw new Error(`after ${hand}: bot ${now.bot}, held ${now.down}`);
+    if (now.screen && now.screen !== 'PauseScreen') throw new Error(`${now.screen} is open after ${hand} at click ${click}`);
+    await sleep(300);
+    const { sum, ground, screen } = await all();
+    expect(`on the ground after ${hand} at click ${click}`, ground, {});
+    expect(`in the screen after ${hand} at click ${click}`, screen, {});
+    const { oak_planks = 0, stick = 0, wooden_pickaxe = 0 } = sum;
+    if (oak_planks + 3 * wooden_pickaxe !== before.oak_planks || stick + 2 * wooden_pickaxe !== before.stick) throw new Error(`lost after ${hand} at click ${click}: ${text(sum)}`);
+    return end;
+}
+
+const TABLE = 'setblock 0 -60 3 crafting_table';
+
+/** Each throws when something is not as it should be. round counts from 0. */
+const SCENES = {
+    async craft() {
+        await server('setblock 2 -60 4 crafting_table');
+        await give('oak_log 3');
+        await good('craftRecipe', { recipe_name: 'oak_planks', num: 3 });
+        await good('craftRecipe', { recipe_name: 'stick', num: 1 });
+        await good('craftRecipe', { recipe_name: 'crafting_table', num: 1 });
+        expect('before the pickaxe', (await all()).sum, { oak_planks: 6, stick: 4, crafting_table: 1 });
+        await good('craftRecipe', { recipe_name: 'wooden_pickaxe', num: 1 });
+        const { own, sum } = await all();
+        expect('at the end', own, { oak_planks: 3, stick: 2, crafting_table: 1, wooden_pickaxe: 1 });
+        expect('in all', sum, own);
+    },
+    async slips() {
+        body.slips = true;
+        try {
+            await SCENES.craft();
+        } finally {
+            body.slips = false;
+        }
+    },
+    async armour() {
+        const items = { iron_helmet: 1, iron_chestplate: 1, iron_leggings: 1, iron_boots: 1, shield: 1, leather_helmet: 1, iron_pickaxe: 1 };
+        await server('item replace entity @a armor.head with leather_helmet');
+        await give('dirt 576', 'iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots', 'shield', 'iron_pickaxe');
+        for (const item_name of ['iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots', 'shield']) await good('equip', { item_name });
+        const worn = (await body.inventory()).items.filter(({ slot }) => slot >= 36).map(({ name }) => name).sort();
+        if (worn.join() !== 'iron_boots,iron_chestplate,iron_helmet,iron_leggings,shield') throw new Error(`worn: ${worn}`);
+        await good('equip', { item_name: 'iron_pickaxe' });
+        const { items: held, selected } = await body.inventory();
+        if (held.find(({ slot }) => slot === selected)?.name !== 'iron_pickaxe') throw new Error('the pickaxe is not in hand');
+        expect('in all', (await all()).own, { ...items, dirt: 576 });
+    },
+    async chest() {
+        await server('setblock -2 -60 4 chest[facing=north]');
+        await server('item replace block -2 -60 4 container.0 with iron_ingot 64');
+        await server('item replace block -2 -60 4 container.13 with iron_ingot 6');
+        await server('item replace block -2 -60 4 container.20 with bread 10');
+        await give('cobblestone 100', 'coal 12');
+        const before = (await all()).sum;
+        const seen = await good('viewChest', {});
+        if (!/70 iron_ingot/.test(seen) || !/10 bread/.test(seen)) throw new Error(seen);
+        await good('takeFromChest', { items: { iron_ingot: 65, bread: 3 } });
+        await good('putInChest', { items: { cobblestone: 70, coal: 12 } });
+        const { own, boxes, sum } = await all();
+        expect('with the player', own, { iron_ingot: 65, bread: 3, cobblestone: 30 });
+        expect('in the chest', boxes, { iron_ingot: 5, bread: 7, cobblestone: 70, coal: 12 });
+        expect('in all', sum, before);
+    },
+    async full() {
+        await server('setblock 0 -60 3 barrel[facing=up]');
+        await server('item replace block 0 -60 3 container.0 with bread 10');
+        await give('bread 60', 'dirt 2240');
+        const { status: end, message } = await run('takeFromChest', { items: { bread: 10 } });
+        if (end !== 'failed' || !/inventory is full: 6 bread/.test(message)) throw new Error(message);
+        const { own, boxes, ground } = await all();
+        expect('with the player', own, { bread: 64, dirt: 2240 });
+        expect('in the barrel', boxes, { bread: 6 });
+        expect('on the ground', ground, {});
+    },
+    async smelt() {
+        await server('setblock 2 -60 3 furnace[facing=north]');
+        await give('raw_iron 3', 'coal 2');
+        await good('smeltItem', { item_name: 'raw_iron', num: 2 });
+        expect('with the player', (await all()).own, { iron_ingot: 2, raw_iron: 1, coal: 1 });
+    },
+    async clear() {
+        await server('setblock 2 -60 3 furnace[facing=north]');
+        await server('item replace block 2 -60 3 container.0 with raw_iron 5');
+        await server('item replace block 2 -60 3 container.1 with coal 3');
+        await server('item replace block 2 -60 3 container.2 with iron_ingot 7');
+        await sleep(200);
+        await good('clearFurnace', {});
+        const { own, boxes } = await all();
+        expect('with the player', own, { coal: 2, iron_ingot: 7, raw_iron: 5 }); // one coal is burning
+        expect('in the furnace', boxes, {});
+    },
+    async discard() {
+        await give('dirt 94', 'stick 3');
+        await good('discard', { items: { dirt: 70 } });
+        const { own, ground } = await all();
+        expect('with the player', own, { dirt: 24, stick: 3 });
+        expect('on the ground', ground, { dirt: 70 });
+    },
+    async owner(round) {
+        await server(TABLE);
+        await give('oak_planks 9', 'stick 9');
+        const hands = Object.keys(OWNER);
+        let stopped = 0;
+        for (let i = 0; i < 3; i++) {
+            const before = (await all()).sum;
+            const table = i < 2;
+            const params = table ? { recipe_name: 'wooden_pickaxe', num: 2 } : { recipe_name: 'crafting_table', num: 1 };
+            if (!table && (before.oak_planks ?? 0) < 4) continue;
+            const end = await stopAt(1 + (round * 3 + i * 2) % 7, hands[(round + i) % hands.length], params, { oak_planks: before.oak_planks + 3 * (before.wooden_pickaxe ?? 0), stick: before.stick + 2 * (before.wooden_pickaxe ?? 0) });
+            if (end === 'interrupted') stopped++;
+            await calm();
+        }
+        if (!stopped) throw new Error('the owner never came in time');
+    },
+    /** The owner stops it with an item on the cursor and no other room. */
+    async owner_full() {
+        await server(TABLE);
+        await give('oak_planks 5', 'stick 9', 'dirt 2176');
+        await stopAt(3, 'key', { recipe_name: 'wooden_pickaxe', num: 1 }, { oak_planks: 5, stick: 9 });
+        if ((await all()).own.dirt !== 2176) throw new Error('dirt was lost');
+    },
+    /** A chest the owner opened is not the bot's to use. */
+    async not_own() {
+        await server('setblock 0 -60 2 chest[facing=north]');
+        await give('oak_log 2');
+        await press(69);
+        await release(69);
+        await until('the inventory', async () => (await status()).screen === 'InventoryScreen', 5);
+        const task = run('craftRecipe', { recipe_name: 'oak_planks', num: 1 });
+        await sleep(1500);
+        expect('with the player', (await all()).own, { oak_log: 2 });
+        await press(KEY.ESCAPE);
+        await release(KEY.ESCAPE);
+        await task;
+    },
+};
+
+/** Leaves no screen open and the window without focus, or the real mouse passing over it counts as the owner's hand. */
+async function calm() {
+    if (body.has_control) await body.releaseControl();
+    await driver('focus_event', { focused: false });
+    for (let i = 0; i < 3 && (await status()).screen; i++) {
+        await press(KEY.ESCAPE);
+        await release(KEY.ESCAPE);
+        await sleep(60);
+    }
+}
+
+async function reset({ width, height, scale, book }) {
+    await calm();
+    await driver('resize', { width, height });
+    await until('the window size', async () => { const now = await status(); return now.width === width && now.height === height; }, 5);
+    await driver('gui_scale', { scale });
+    await driver('recipe_book', { open: book });
+    for (const command of ['tp @a 0.5 -60 0.5 0 0', 'fill -12 -60 -12 12 -52 12 air', 'fill -12 -61 -12 12 -61 12 grass_block', 'kill @e[type=!player]', 'clear @a', 'tp @a 0.5 -60 0.5 0 0']) await server(command);
+    await sleep(400);
+    await server('kill @e[type=item]');
+    await sleep(100);
+}
+
+async function main() {
+    const chosen = args.length ? args : Object.keys(SCENES);
+    await link.listen();
+    await startGame();
+    await driver('focus_event', { focused: false });
+    await newWorld();
+    await until('the body', () => body.state, 30);
+    for (const command of ['difficulty easy', 'gamerule spawn_mobs false', 'gamerule random_tick_speed 0', 'time set noon']) await server(command);
+    console.log(`the world is ready after ${seconds()} s`);
+    let failures = 0;
+    for (const name of chosen) {
+        let went_well = 0;
+        const took = [];
+        for (let round = 0; round < times; round++) {
+            const window = WINDOWS[round % WINDOWS.length];
+            let began = Date.now();
+            let wrong = null;
+            try {
+                await reset(window);
+                began = Date.now();
+                await SCENES[name](round);
+            } catch (error) {
+                wrong = error.message;
+            }
+            took.push(((Date.now() - began) / 1000).toFixed(1));
+            if (wrong === null) {
+                went_well++;
+                continue;
+            }
+            console.log(`FAIL  ${name} ${round + 1} in ${JSON.stringify(window)}: ${wrong}\n      ${JSON.stringify(await status()).slice(0, 300)}`);
+            await driver('screenshot', { name: `screens-${name}-${round + 1}.png` });
+        }
+        failures += times - went_well;
+        console.log(`${went_well === times ? 'PASS' : 'FAIL'}  ${name}: ${went_well} of ${times}  [${took.join(', ')} s]`);
+    }
+    const { outside_focus } = await status();
+    if (outside_focus.length) console.log(`      someone else changed the focus of the window: ${outside_focus.join(', ')}`);
+    return failures;
+}
+
+async function play() {
+    let failures = 1;
+    try {
+        failures = await main();
+    } catch (error) {
+        console.log('FAIL ', error.message);
+    }
+    endGame();
+    killAll();
+    await sleep(500);
+    removeWorld();
+    rmSync(temp, { recursive: true, force: true });
+    console.log(`${failures ? `${failures} FAILED` : 'All passed'}, ${clicks} clicks, ${seconds()} s. Screenshots: ${path.join(game, 'screenshots')}`);
+    process.exit(failures ? 1 : 0);
+}
+
+play().catch(error => {
+    console.error(error);
+    process.exit(1);
+});

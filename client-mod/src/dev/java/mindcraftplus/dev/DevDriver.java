@@ -17,12 +17,23 @@ import net.fabricmc.api.ClientModInitializer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ServerboundChatCommandPacket;
 import net.minecraft.network.protocol.game.ServerboundChatCommandSignedPacket;
 import net.minecraft.network.protocol.game.ServerboundChatPacket;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.Container;
 import net.minecraft.world.Difficulty;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.inventory.AbstractCraftingMenu;
+import net.minecraft.world.inventory.RecipeBookType;
+import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
@@ -132,6 +143,17 @@ public final class DevDriver implements ClientModInitializer {
                 callback.invoke(window, request.get("focused").getAsBoolean());
                 asked_focus = false;
             }
+            case "resize" -> GLFW.glfwSetWindowSize(window, number(request, "width"), number(request, "height"));
+            case "gui_scale" -> {
+                minecraft.options.guiScale().set(number(request, "scale"));
+                minecraft.resizeGui();
+            }
+            case "recipe_book" -> minecraft.player.getRecipeBook().setOpen(RecipeBookType.CRAFTING, request.get("open").getAsBoolean());
+            // what there is of every item, as the server has it: with the player, in screens, on the ground and in boxes near spawn
+            case "items" -> {
+                MinecraftServer server = minecraft.getSingleplayerServer();
+                return server.submit(() -> items(server)).join();
+            }
             case "minimize" -> GLFW.glfwIconifyWindow(window);
             case "restore" -> GLFW.glfwRestoreWindow(window);
             case "take_focus" -> GLFW.glfwFocusWindow(window);
@@ -139,6 +161,34 @@ public final class DevDriver implements ClientModInitializer {
             default -> throw new IllegalArgumentException("unknown op");
         }
         return answer;
+    }
+
+    private static JsonObject items(MinecraftServer server) {
+        ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+        ServerLevel level = player.level();
+        JsonObject answer = new JsonObject();
+        JsonObject own = new JsonObject();
+        JsonObject screen = new JsonObject();
+        JsonObject ground = new JsonObject();
+        JsonObject boxes = new JsonObject();
+        for (int i = 0; i < player.getInventory().getContainerSize(); i++) count(own, player.getInventory().getItem(i));
+        count(screen, player.containerMenu.getCarried());
+        if (player.containerMenu instanceof AbstractCraftingMenu crafting) for (Slot slot : crafting.getInputGridSlots()) count(screen, slot.getItem());
+        for (Entity entity : level.getAllEntities()) if (entity instanceof ItemEntity item) count(ground, item.getItem());
+        for (BlockPos at : BlockPos.betweenClosed(-12, -60, -12, 12, -55, 12)) {
+            if (level.getBlockEntity(at) instanceof Container box) for (int i = 0; i < box.getContainerSize(); i++) count(boxes, box.getItem(i));
+        }
+        answer.add("own", own);
+        answer.add("screen", screen);
+        answer.add("ground", ground);
+        answer.add("boxes", boxes);
+        return answer;
+    }
+
+    private static void count(JsonObject counts, ItemStack stack) {
+        if (stack.isEmpty()) return;
+        String name = BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath();
+        counts.addProperty(name, number(counts, name) + stack.getCount());
     }
 
     private static int number(JsonObject request, String name) {
@@ -156,6 +206,9 @@ public final class DevDriver implements ClientModInitializer {
         answer.addProperty("paused", minecraft.isPaused());
         answer.addProperty("bot", MindcraftClient.botHasControl());
         answer.addProperty("label", MindcraftClient.labelText());
+        answer.addProperty("width", minecraft.getWindow().getScreenWidth());
+        answer.addProperty("height", minecraft.getWindow().getScreenHeight());
+        answer.addProperty("gui_scale", minecraft.getWindow().getGuiScale());
         answer.addProperty("fps", minecraft.getFps());
         JsonArray down = new JsonArray();
         for (var mapping : minecraft.options.keyMappings) if (mapping.isDown()) down.add(mapping.getName());

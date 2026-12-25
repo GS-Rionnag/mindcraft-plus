@@ -1,7 +1,7 @@
 import { settle } from './look.js';
 import { HOTBAR, itemCounts, placeText, plain, selectSlot } from './hands.js';
 import { atBlock, given, search } from './container.js';
-import { OUTSIDE, PLAYER, inInventory, roomIn } from './screen.js';
+import { Misclick, OUTSIDE, PLAYER, inInventory, roomIn } from './screen.js';
 
 // Items in the player's own inventory and in chests.
 
@@ -93,7 +93,11 @@ export async function equip(ctx, { item_name }) {
             if (work.carried) await work.click(from.index);
         }
         const on = await work.until(() => work.slot(slot).name === name, 10);
-        return on ? { name, was: worn.name } : null;
+        if (!on) throw new Misclick();
+        return { name, was: worn.name };
+    }).catch(error => {
+        if (error instanceof Misclick) return null;
+        throw error;
     }));
     if (!old) return ctx.fail(`The ${name} did not go on. What you wear now may be cursed, so that it cannot be taken off.`);
     ctx.log(`You ${slot === WORN.shield ? 'have the shield in your off hand' : `wear ${name}`} now.${old.was ? ` The ${old.was} is in your inventory.` : ''}`);

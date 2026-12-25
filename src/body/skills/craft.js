@@ -50,12 +50,13 @@ export function layOut(recipe, stacks, wanted) {
     return { times, cells };
 }
 
+/** The slot of a cell of the grid. */
+const slotIn = (work, { row, column }) => 1 + row * (work.screen.type === 'crafting' ? 3 : 2) + column;
+
 /** Puts a number of each kind into its cells of the grid. */
 async function fill(work, layout, times) {
-    const width = work.screen.type === 'crafting' ? 3 : 2;
-    const slotOf = ({ row, column }) => 1 + row * width + column;
     for (const kind of new Set(layout.cells.map(cell => cell.kind))) {
-        const slots = layout.cells.filter(cell => cell.kind === kind).map(({ cell }) => slotOf(cell));
+        const slots = layout.cells.filter(cell => cell.kind === kind).map(({ cell }) => slotIn(work, cell));
         const lacks = () => slots.filter(slot => work.slot(slot).count < times);
         while (lacks().length) {
             const need = lacks().reduce((sum, slot) => sum + times - work.slot(slot).count, 0);
@@ -74,11 +75,13 @@ async function fill(work, layout, times) {
     }
 }
 
-/** Puts back what is in the grid. */
-async function clearGrid(work) {
-    for (let i = 0; i < 3 && work.stacks(['grid']).length; i++) {
-        for (const { index } of work.stacks(['grid'])) await work.press(index, { shift: true });
-        await work.until(() => !work.stacks(['grid']).length, 10);
+/** Puts back what is in the grid, but for what belongs to a layout. */
+async function clearGrid(work, layout = { cells: [] }, times = 0) {
+    const belongs = (stack) => stack.count <= times && layout.cells.some(({ kind, cell }) => kind === stack.kind && slotIn(work, cell) === stack.index);
+    const wrong = () => work.stacks(['grid']).filter(stack => !belongs(stack));
+    for (let i = 0; i < 3 && wrong().length; i++) {
+        for (const { index } of wrong()) await work.press(index, { shift: true });
+        await work.until(() => !wrong().length, 10);
     }
 }
 
@@ -93,13 +96,13 @@ async function craftIn(work, recipe, item, num) {
         if (!layout) return { made, problem: 'missing' };
         const { times } = layout;
         await work.retry(async () => {
-            await clearGrid(work);
+            await clearGrid(work, layout, times); // what is right already stays
             await fill(work, layout, times);
         });
         const right = () => work.slot(0).name === item && work.slot(0).count === recipe.count;
         if (!await work.until(right, RESULT_STATES)) {
             await clearGrid(work);
-            if (++misses < 3) continue;
+            if (++misses < 5) continue;
             return { made, problem: `The game shows ${work.slot(0).name ?? 'no result'} for it` };
         }
         // what does not fit when it is taken out with shift would be dropped
@@ -115,7 +118,7 @@ async function craftIn(work, recipe, item, num) {
         const got = () => Math.floor((work.count(PLAYER, item) - before) / recipe.count);
         await work.until(() => got() >= times, RESULT_STATES);
         made += got();
-        if (got() < times && ++misses >= 3) return { made, problem: 'The result does not come out' };
+        if (got() < times && ++misses >= 5) return { made, problem: 'The result does not come out' };
     }
     await clearGrid(work);
     return { made, problem: null };

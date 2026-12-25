@@ -36,7 +36,11 @@ export function afterClick(slot, carried, button, times = 1) {
 }
 
 /** A click did not do what it should have, again and again. */
-export class Misclick extends Error {}
+export class Misclick extends Error {
+    constructor() {
+        super('The items did not go where you clicked, several times in a row. Nothing is lost: look at your inventory and try again.');
+    }
+}
 
 /** The bot's open screen, and its hands in it. */
 export class Work {
@@ -105,7 +109,7 @@ export class Work {
         const expected = afterClick(this.slot(index), this.carried, button, times);
         await this.press(index, { button, times });
         const right = () => same(this.slot(index), expected.slot) && same(this.carried, expected.carried);
-        if (!await this.until(right, SETTLE_STATES)) throw new Misclick(`slot ${index} does not hold what was put there`);
+        if (!await this.until(right, SETTLE_STATES)) throw new Misclick();
     }
 
     /** Moves some of what is in a slot to another that is empty or has the same in it. Nothing is on the cursor before and after. */
@@ -149,14 +153,39 @@ export class Work {
         return !this.carried;
     }
 
+    _owned() {
+        const counts = {};
+        for (const { name, count } of this.stacks(PLAYER)) counts[name] = (counts[name] ?? 0) + count;
+        return counts;
+    }
+
+    /** Shift-clicks a stack over to the other side. If the click hit another one, that is brought back. Throws Misclick. */
+    async _quick(index) {
+        const { name } = this.slot(index);
+        const before = this._owned();
+        const changed = () => {
+            const now = this._owned();
+            return Object.keys({ ...before, ...now }).map(item => [item, (now[item] ?? 0) - (before[item] ?? 0)]).filter(([, more]) => more);
+        };
+        await this.press(index, { shift: true });
+        await this.until(() => changed().length, SETTLE_STATES);
+        const wrong = changed().filter(([item]) => item !== name);
+        const beyond = [...new Set(this.screen.slots.map(({ container }) => container))].filter(part => !PLAYER.includes(part));
+        for (const [item, more] of wrong) await this.transfer(item, Math.abs(more), ...(more > 0 ? [PLAYER, beyond] : [beyond, PLAYER]));
+        if (wrong.length || !changed().length) throw new Misclick();
+    }
+
     /**
      * Moves a number of an item from some parts of the screen to others.
      * @param {boolean} [quick] - whether a shift-click goes to the right place. It does between a container and the player.
      * @returns {Promise<number>} how many got there. Fewer when there are no more, or no more room.
      */
     async transfer(name, count, from, to, quick = false) {
-        const before = this.count(to, name);
-        const moved = () => this.count(to, name) - before;
+        // counted on the player's side: a furnace uses up what is put in, and a hopper empties a chest
+        const gains = to.some(part => PLAYER.includes(part));
+        const own = () => gains ? this.count(to, name) : -this.count(from, name);
+        const before = own();
+        const moved = () => own() - before;
         let stuck = 0;
         while (moved() < count && stuck < TRIES) {
             const left = count - moved();
@@ -171,8 +200,7 @@ export class Work {
                 const now = this.slot(source.index);
                 if (moved() !== last || !alike(now, source)) return; // the try before did more than it seemed
                 if (quick && fits === now.count) {
-                    await this.press(source.index, { shift: true });
-                    await this.until(() => moved() > last, SETTLE_STATES);
+                    await this._quick(source.index);
                 } else {
                     const target = this.place(to, now);
                     await this.move(source.index, target.index, Math.min(fits, now.count, roomIn(target, now)));
