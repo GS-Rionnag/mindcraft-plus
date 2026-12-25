@@ -58,7 +58,7 @@ function listen(events, state) {
 /** Watches the day until it is over. @returns why it ended */
 async function watch(events, state, describes) {
     const began = Date.now();
-    let last = '', gained = Date.now(), deaths = 0, was_dead = false, orders = 0;
+    let last = '', gained = Date.now(), deaths = 0, looks = 0;
     const places = [];
     while (true) {
         await sleep(LOOK_S * 1000);
@@ -66,18 +66,16 @@ async function watch(events, state, describes) {
         if (bot.exitCode !== null) return 'the bot went down';
         await happened(events);
         const now = await status();
-        const [health, inventory] = [await run('data get entity TestOwner Health'), await run('data get entity TestOwner Inventory')];
-        const dead = / 0\.0f/.test(health);
-        if (dead && !was_dead) {
-            deaths++;
+        const inventory = await run('data get entity TestOwner Inventory');
+        // who dies stands at home again in the same moment, so the game counts
+        const died = Number((await run('scoreboard players get TestOwner died')).match(/has (\d+)/)?.[1] ?? 0);
+        if (died > deaths) {
+            deaths = died;
             events.push({ wall: Date.now(), kind: 'died', text: '', data: { deaths } });
-        }
-        if (!dead && was_dead) {
             if (deaths > 1) return 'died twice';
             await sleep(1500); // a person sees first where they are
             await type('/bot resume');
         }
-        was_dead = dead;
         const at = [now.x, now.y, now.z];
         if (inventory !== last || !places.some(place => Math.hypot(...place.map((value, i) => value - at[i])) < NEW_PLACE)) {
             gained = Date.now();
@@ -95,8 +93,8 @@ async function watch(events, state, describes) {
             return 'stuck';
         }
         if (Date.now() - began > MOST_MINUTES * 60000) return 'too late';
-        orders++;
-        if (orders % 60 === 0) console.log(`${Math.round((Date.now() - began) / 60000)} min, at ${at.map(Math.round)}, ${events.findLast(({ kind }) => kind === 'task')?.text ?? 'nothing yet'}`);
+        looks++;
+        if (looks % 60 === 0) console.log(`${Math.round((Date.now() - began) / 60000)} min, at ${at.map(Math.round)}, ${events.findLast(({ kind }) => kind === 'task')?.text ?? 'nothing yet'}`);
     }
 }
 
@@ -115,6 +113,7 @@ async function main() {
     await run('effect give @a hunger 30 200 true');
     await until('it to be a little hungry', async () => Number((await run('data get entity TestOwner foodLevel')).match(/(\d+)$/)?.[1]) <= 20 - HUNGER, 30);
     await run('effect clear @a');
+    await run('scoreboard objectives add died deathCount');
     await driver('motion'); // what was before does not belong to the day
     const dir = begin({ scenario: 'The big run', world, agent: 'client-courses', stand_in: true, machine: process.platform === 'win32' ? 'this PC' : 'nzxt', ...about }, { folder: recordings });
     await driver('tape', { folder: dir, ...film ? { film: FILM } : {} });
