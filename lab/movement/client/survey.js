@@ -10,6 +10,8 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
+import { fileURLToPath } from 'node:url';
+import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { gzipSync } from 'node:zlib';
 import { sleep } from '../../../tests/client/lib/checks.js';
 import { driver, server, status } from '../../../tests/client/lib/game.js';
@@ -22,6 +24,15 @@ import { Client } from './real.js';
 
 const SIZE = 96, LOW = 50, HIGH = 130;
 
+/** Off this thread: the mod lets go of everything when it hears nothing for 5 seconds. */
+function planned(name, one) {
+    return new Promise((resolve, reject) => {
+        const worker = new Worker(fileURLToPath(import.meta.url), { workerData: { name, one } });
+        worker.once('message', resolve);
+        worker.once('error', reject);
+    });
+}
+
 /** The same tapes in both, on a place that was just copied. */
 async function prove(client, name, rows) {
     const terrain = surveyed(name), [one] = walksOver(terrain, 900, 1);
@@ -33,7 +44,7 @@ async function prove(client, name, rows) {
         simulate(course, tape);
         if (!touched.bad) tapes.push(['anything', tape]);
     }
-    tapes.push(['planner', planIt(terrain, one, { told: true, seed: 5 }).tape]);
+    tapes.push(['planner', await planned(name, one)]);
     client.low = { x: terrain.low.x, y: terrain.low.y, z: terrain.low.z };
     client.course = course;
     for (const [what, tape] of tapes) {
@@ -78,4 +89,5 @@ async function main() {
     }
 }
 
-main().then(() => process.exit(0), error => { console.error(error); process.exit(1); });
+if (isMainThread) main().then(() => process.exit(0), error => { console.error(error); process.exit(1); });
+else parentPort.postMessage(planIt(surveyed(workerData.name), workerData.one, { told: true, seed: 5 }).tape);
