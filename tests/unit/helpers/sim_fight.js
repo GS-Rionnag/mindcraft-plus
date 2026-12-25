@@ -143,13 +143,15 @@ export class SimFight extends SimBody {
     }
 
     _falls() {
-        return !this.player.onGround && this.player.vel.y < -0.1;
+        // a blow of the tick that lands gets to the server when it stands again: no critical, and it sweeps
+        const { onGround, vel, pos } = this.player;
+        return !onGround && vel.y < -0.1 && pos.y + vel.y > (this.stood ?? 64) + 0.01;
     }
 
     /** The mod waits for the way down. */
     _rises() {
         if (this.player.onGround) this.stood = this.player.pos.y;
-        return !this.player.onGround && !this.player.isInWater && !(this._falls() && this.player.pos.y < (this.stood ?? 64) + 0.55);
+        return !this.player.onGround && !this.player.isInWater && !(this.player.vel.y < -0.1 && this.player.pos.y < (this.stood ?? 64) + 0.55);
     }
 
     _spared() {
