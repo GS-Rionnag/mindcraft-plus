@@ -153,6 +153,7 @@ net/minecraft/core/NonNullList.size
 net/minecraft/core/Registry.getKey
 net/minecraft/core/component/DataComponentPatch.isEmpty
 net/minecraft/core/component/DataComponents.CONSUMABLE
+net/minecraft/core/component/DataComponents.FOOD
 net/minecraft/core/registries/BuiltInRegistries.BLOCK
 net/minecraft/core/registries/BuiltInRegistries.ENTITY_TYPE
 net/minecraft/core/registries/BuiltInRegistries.ITEM
@@ -184,6 +185,7 @@ net/minecraft/world/entity/player/Inventory.getContainerSize
 net/minecraft/world/entity/player/Inventory.getItem
 net/minecraft/world/entity/player/Inventory.getSelectedSlot
 net/minecraft/world/food/FoodData.getFoodLevel
+net/minecraft/world/food/FoodProperties.nutrition
 net/minecraft/world/inventory/AbstractContainerMenu.getCarried
 net/minecraft/world/inventory/AbstractContainerMenu.getType
 net/minecraft/world/inventory/AbstractContainerMenu.slots
@@ -199,6 +201,7 @@ net/minecraft/world/inventory/Slot.isActive
 net/minecraft/world/inventory/Slot.mayPlace
 net/minecraft/world/inventory/Slot.x
 net/minecraft/world/inventory/Slot.y
+net/minecraft/world/item/ItemStack.get
 net/minecraft/world/item/ItemStack.getComponentsPatch
 net/minecraft/world/item/ItemStack.getCount
 net/minecraft/world/item/ItemStack.getCustomName

@@ -60,7 +60,8 @@ class OutOfAir extends Error {}
 
 class Traveller {
     /** @param {function(): {x, y, z, radius}} goal - asked again and again, since what is walked to can move. */
-    constructor(ctx, goal) {
+    constructor(ctx, goal, max_search) {
+        this.max_search = max_search;
         this.ctx = ctx;
         this.body = ctx.body;
         this.memory = ctx.body.memory;
@@ -296,7 +297,7 @@ class Traveller {
             this.walked = 0;
         }
         this.whole ??= left;
-        if (this.walked > MAX_SEARCH + 2 * this.whole && this._settled())
+        if (this.walked > (this.max_search ?? MAX_SEARCH + 2 * this.whole) && this._settled())
             return `you searched for a way for ${Math.round(this.walked)} blocks and found none. The nearest you got was ${this.nearest.toFixed(0)} blocks from it`;
         this.states_since_plan++;
         if (this.replan && !this.thinking && this._settled()) {
@@ -1252,12 +1253,14 @@ class Traveller {
  * Goes to a point by what was seen on the way, looking further where that is needed. It does not stay in deep water, where
  * it would sink: it ends on land, or afloat, with jump held, when no land is near.
  * @param {function(): {x, y, z, radius}} goal
- * @param {{stay?: boolean}} [options] - stay: when it got there it may end in water, since the caller goes on from there.
+ * @param {Object} [options]
+ * @param {boolean} [options.stay] - when it got there it may end in water, since the caller goes on from there.
+ * @param {number} [options.search] - how many blocks to walk without getting nearer before it gives up. Far when not given.
  * @returns {Promise<{reason: string | null, water?: 'land' | 'afloat' | 'no air'}>} reason: why it did not get there, in
  *   words, or null when it did. water: where it ended when that was in deep water at first.
  */
-export async function travel(ctx, goal, { stay = false } = {}) {
-    const traveller = new Traveller(ctx, goal);
+export async function travel(ctx, goal, { stay = false, search } = {}) {
+    const traveller = new Traveller(ctx, goal, search);
     const reason = await traveller.run(stay);
     const { water } = traveller;
     await ctx.body.hold(water === 'afloat' || water === 'no air' ? ['jump'] : []);
