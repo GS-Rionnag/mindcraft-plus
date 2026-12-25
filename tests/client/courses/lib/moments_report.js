@@ -13,7 +13,7 @@ const MOST = 8; // moments of a candidate on a course
 const LEAST = 0.15; // weight, below which it is not worth the reading
 const MOST_LOST = 2; // stretches of a run
 
-const FIELDS = ['ms', 'at', 'yaw', 'pitch', 'flags', 'keys', 'health', 'drop', 'ground', 'items'];
+const FIELDS = ['tick', 'ms', 'at', 'yaw', 'pitch', 'flags', 'keys', 'health', 'drop', 'ground', 'items'];
 const nameOf = ({ candidate, course, repeat }) => `${candidate}__${course}__${repeat}`;
 const folders = (out) => ({ recordings: path.join(out, 'recordings'), pictures: path.join(out, 'pictures') });
 
@@ -23,7 +23,7 @@ export function saveRun(out, row, ticks, pictures) {
     const { recordings, pictures: shots } = folders(out);
     for (const dir of [recordings, shots]) mkdirSync(dir, { recursive: true });
     writeFileSync(path.join(recordings, `${nameOf(row)}.json.gz`), gzipSync(JSON.stringify({ fields: FIELDS, ticks: ticks.map(tick => FIELDS.map(field => tick[field])) })));
-    for (const { ms, jpeg } of pictures) writeFileSync(path.join(shots, `${nameOf(row)}__${ms}.jpg`), Buffer.from(jpeg, 'base64'));
+    for (const { tick, jpeg } of pictures) writeFileSync(path.join(shots, `${nameOf(row)}__${tick}.jpg`), Buffer.from(jpeg, 'base64'));
 }
 
 export function readRun(out, row) {
@@ -35,12 +35,12 @@ const listed = (dir) => { try { return readdirSync(dir); } catch { return []; } 
 
 /** One moment as text. pictures are those there are of the run that is its example. */
 function momentText(number, { moment, run, runs, times, kind }, of, pictures) {
-    const shown = [...new Set(picturesOf(run.ticks, moment).map(ms => nearest(pictures, ms)))].filter(picture => picture);
+    const shown = [...new Set(picturesOf(run.ticks, moment).map(tick => nearest(pictures, tick)))].filter(picture => picture);
     return { shown, text: [
         `${number}. **${KINDS[kind].name}**, in ${runs} of ${of} runs${times > runs ? `, ${times} times` : ''}. Run ${run.repeat + 1} at ${(moment.from * TICK_S).toFixed(1)} s ${moment.what}.`,
         `   - state: ${stateText(run.ticks, moment)}`,
         `   - keys: ${keysAround(run.ticks, moment)}`,
-        ...shown.length ? [`   - before, at and after: ${shown.map(({ ms, file }) => `[${(ms / 1000).toFixed(1)} s](../pictures/${file})`).join(', ')}`] : [],
+        ...shown.length ? [`   - before, at and after: ${shown.map(({ tick, file }) => `[${((tick - run.ticks[0].tick) * TICK_S).toFixed(1)} s](../pictures/${file})`).join(', ')}`] : [],
     ].join('\n') };
 }
 
@@ -70,7 +70,7 @@ export function writeMoments(out, { candidates, courses, rows }) {
             text.push(`## ${name}`, '', `${times.length} of ${runs.length} runs got there${times.length ? `, in ${times[0]} to ${times.at(-1)} s, half of them within ${times[Math.floor((times.length - 1) / 2)]} s` : ''}.`, '');
             for (const [i, group] of groups.slice(0, MOST).entries()) {
                 const start = `${nameOf(group.run.row)}__`;
-                const { shown, text: lines } = momentText(i + 1, group, runs.length, files.filter(file => file.startsWith(start)).map(file => ({ file, ms: Number(file.slice(start.length, -4)) })));
+                const { shown, text: lines } = momentText(i + 1, group, runs.length, files.filter(file => file.startsWith(start)).map(file => ({ file, tick: Number(file.slice(start.length, -4)) })));
                 shown.forEach(({ file }) => used.add(file));
                 text.push(lines);
             }

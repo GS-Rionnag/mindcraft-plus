@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import yargs from 'yargs';
 import { hideBin } from 'yargs/helpers';
 import { voxelize } from '../../challenges/lib/cell.js';
-import * as client from '../lib/game.js';
+import { buildClient } from '../lib/game.js';
 import { LIMITS, MAX_CANDIDATES, copyCode, readSpec, removeCopies } from './lib/code.js';
 import { Games, MAX_GAMES } from './lib/games.js';
 import { compareAll, winners } from './lib/judge.js';
@@ -75,7 +75,7 @@ async function freeze(specs) {
         const args = [`-PmodSource="${path.join(candidate.dir, 'client-mod')}"`, 'checkInputOnly'];
         if (!starts.has(mod)) {
             // one that does not build fails when its game is to start, and the others play on
-            starts.set(mod, client.buildClient ? await client.buildClient({ args }).then(built => ({ built }), () => ({ args })) : { args });
+            starts.set(mod, await buildClient({ args }).then(built => ({ built }), () => ({ args })));
         }
         candidate.start = starts.get(mod);
     }
@@ -139,7 +139,6 @@ async function main() {
     if (!courses.length) throw new Error('No course has these tags.');
     if (!(argv.repeats >= 1)) throw new Error('--repeats has to be 1 or more.');
     if (!(argv.games >= 1 && argv.games <= MAX_GAMES)) throw new Error(`--games has to be from 1 to ${MAX_GAMES}.`);
-    if (argv.games > 1 && !argv['stand-in'] && !client.buildClient) throw new Error('This version of tests/client/lib/game.js can only start one game at a time.');
     if (specs.length > MAX_CANDIDATES) throw new Error(`At most ${MAX_CANDIDATES} candidates at once.`);
     if (new Set(specs.map(({ name }) => name)).size < specs.length) throw new Error('Two candidates have the same name. Give them names: a=folder,b=folder');
     if (argv.exam && !hasSeeds(suite.name)) throw new Error(`There are no new courses to be made for ${suite.name}. --exam is for --suite round.`);

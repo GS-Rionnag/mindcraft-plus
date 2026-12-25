@@ -24,7 +24,7 @@ function walk(length, seconds, stop, hurt) {
     return Array.from({ length: count + 1 }, (_, i) => {
         const stands = i >= count / 2 && i < count / 2 + still;
         if (i && !stands) x += step;
-        return { ms: i * 50, at: [x, 1, 4.5], yaw: -90, pitch: 10, flags: 0, keys: stands ? 0 : KEY.W, health: hurt && i > count / 3 ? 18 : 20, drop: 0, ground: true, items: 0 };
+        return { tick: 1000 + i, ms: i * 50, at: [x, 1, 4.5], yaw: -90, pitch: 10, flags: 0, keys: stands ? 0 : KEY.W, health: hurt && i > count / 3 ? 18 : 20, drop: 0, ground: true, items: 0 };
     });
 }
 
@@ -49,8 +49,8 @@ export class StandIn {
         const row = { ...base, success, time, progress: success ? 1 : 0.5, deaths: 0, damage, still: 0, closest: success ? 1 : 10, start_distance: 20, note: '', turned: 40, nods: 0, jitter: 0,
             ...countOdd(moments), ...mostDone(ticks), error: null, seconds: time / FASTER, fps: 60, mspt: 5, client_ticks: 20 };
         row.score = arrival(row);
-        const pictures = Array.from({ length: Math.ceil(time * 2) }, (_, i) => ({ ms: i * 500, jpeg: JPEG }));
-        return { row, trace: [], reports: [], ticks, pictures: keepFor(pictures, moments.flatMap(moment => picturesOf(ticks, moment)), ticks.at(-1).ms) };
+        const pictures = Array.from({ length: Math.ceil(time * 2) }, (_, i) => ({ tick: 1000 + i * 10, jpeg: JPEG }));
+        return { row, trace: [], reports: [], ticks, pictures: keepFor(pictures, moments.flatMap(moment => picturesOf(ticks, moment)), ticks[0].tick, ticks.at(-1).tick) };
     }
 
     close() {

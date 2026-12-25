@@ -310,7 +310,7 @@ test('the games of a race never have a slot of the queue or of another race', ()
 function walked(...parts) {
     let x = 0;
     return parts.flatMap(([keys, step, count, more = {}]) => Array.from({ length: count }, () => ({ at: [x += step, 1, 0], yaw: -90, pitch: 10, flags: 0, keys, health: 20, drop: 0, ground: true, items: 0, ...more })))
-        .map((tick, i) => ({ ...tick, ms: i * 50 }));
+        .map((tick, i) => ({ ...tick, tick: 1000 + i, ms: i * 50 }));
 }
 const kinds = (ticks) => findMoments(ticks).map(({ kind }) => kind);
 
@@ -368,9 +368,9 @@ test('the same moment of several runs is told once', () => {
 
 test('ticks are read as the test client writes them', () => {
     const samples = [-90, 5, 0, -80, 6, ACTING];
-    const body = [1000, 104, 64, 200.5, 1, 20, 0, 1, 0, 1050, 104.25, 64, 200.5, 129, 19, 3, 0, 6];
+    const body = [1000, 104, 64, 200.5, 1, 20, 0, 1, 0, 7001, 1050, 104.25, 64, 200.5, 129, 19, 3, 0, 6, 7002];
     const ticks = readTicks({ samples, body }, [100, 63, 200]);
-    assert.deepEqual(ticks[1], { ms: 50, at: [4.25, 1, 0.5], yaw: -80, pitch: 6, flags: ACTING, keys: KEY.W | KEY.attack, health: 19, drop: 3, ground: false, items: 6 });
+    assert.deepEqual(ticks[1], { tick: 7002, ms: 50, at: [4.25, 1, 0.5], yaw: -80, pitch: 6, flags: ACTING, keys: KEY.W | KEY.attack, health: 19, drop: 3, ground: false, items: 6 });
     assert.equal(arrivedAt(ticks, { goal: { item: 'oak_log', count: 6 } }), 1);
     assert.equal(arrivedAt(ticks, { goal: { reach: [9, 1, 0] } }), -1);
     assert.equal(arrivedAt(ticks, { goal: { block: {} } }), null);

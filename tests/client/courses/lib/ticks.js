@@ -3,18 +3,19 @@
 export const KEYS = ['W', 'S', 'A', 'D', 'jump', 'sneak', 'sprint', 'attack', 'use'];
 export const KEY = Object.fromEntries(KEYS.map((name, i) => [name, 1 << i]));
 export const TICK_S = 0.05;
-const BODY = 9; // numbers for a tick
+const BODY = 10; // numbers for a tick
 
 /**
  * @param {{samples: number[], body: number[]}} recorded - what the op gave.
- * @param {number[]} origin - of the course in the world. The ticks are in the course's coordinates.
+ * @param {number[]} origin - of the course in the world. The ticks are in the course's coordinates. tick is the world's, the one clock
+ *   for all that is written down of a run.
  */
 export function readTicks({ samples, body }, origin = [0, 0, 0]) {
     return Array.from({ length: Math.min(Math.floor(samples.length / 3), Math.floor((body?.length ?? 0) / BODY)) }, (_, i) => {
         const [yaw, pitch, flags] = samples.slice(3 * i, 3 * i + 3);
-        const [ms, x, y, z, keys, health, drop, ground, items] = body.slice(BODY * i, BODY * (i + 1));
+        const [ms, x, y, z, keys, health, drop, ground, items, tick] = body.slice(BODY * i, BODY * (i + 1));
         const at = [x, y, z].map((value, axis) => Math.round((value - origin[axis]) * 1000) / 1000);
-        return { ms: ms - body[0], at, yaw, pitch, flags, keys, health, drop, ground: !!ground, items };
+        return { tick, ms: ms - body[0], at, yaw, pitch, flags, keys, health, drop, ground: !!ground, items };
     });
 }
 

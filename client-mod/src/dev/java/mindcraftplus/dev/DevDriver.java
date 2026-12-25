@@ -130,7 +130,7 @@ public final class DevDriver implements ClientModInitializer {
     }
 
     // what the body did in the same ticks: milliseconds, x, y, z, keys, health, the drop under the middle of the feet, whether it
-    // stands, and how many it carries of the item that was asked for
+    // stands, how many it carries of the item that was asked for, and the tick of the world, which pictures have too
     private static final int DEEPEST = 9; // blocks. Lava counts as this deep
     private static JsonArray body = new JsonArray();
     private static String counted = "";
@@ -153,6 +153,7 @@ public final class DevDriver implements ClientModInitializer {
         body.add(dropUnder(player));
         body.add(player.onGround() ? 1 : 0);
         body.add(carried);
+        body.add(player.level().getGameTime());
     }
 
     private static int dropUnder(LocalPlayer player) {

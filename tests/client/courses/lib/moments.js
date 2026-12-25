@@ -217,8 +217,8 @@ export function countOdd(moments) {
     return { stops: count('stop'), backs: count('back'), let_go: count('let_go'), near_falls: count('near_fall'), jerks: count('head') };
 }
 
-/** The seconds of a run, from its start, that pictures are wanted of. */
+/** The ticks of the world that pictures are wanted of. */
 export const picturesOf = (ticks, moment) => [-10, 0, 10].map(off => {
     const i = Math.max(0, Math.min(ticks.length - 1, (off > 0 ? moment.to : middleOf(moment)) + off));
-    return ticks[i].ms;
+    return ticks[i].tick;
 });

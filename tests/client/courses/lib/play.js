@@ -41,7 +41,7 @@ async function tickTime() {
 
 /**
  * @returns {Promise<{row, trace, reports, ticks, pictures}>} row is one line of results.json. With an error in it, the run is
- *   no result: the rest of the row may be missing. ticks are those until the goal, see ticks.js. pictures are {ms, jpeg}.
+ *   no result: the rest of the row may be missing. ticks are those until the goal, see ticks.js. pictures are {tick, jpeg}.
  */
 export async function play({ course, candidate, repeat, template, tick_rate = NORMAL_RATE }) {
     const began = Date.now();
@@ -100,7 +100,7 @@ export async function play({ course, candidate, repeat, template, tick_rate = NO
             trace: trace.map(([t, x, y, z]) => [t, x - cell.origin[0], y - cell.origin[1], z - cell.origin[2]].map(n => Math.round(n * 10) / 10)),
             reports,
             ticks,
-            pictures: !ticks.length ? [] : keepFor(camera.pictures.map(({ at, jpeg }) => ({ ms: at - candidate.began_at, jpeg })), moments.flatMap(moment => picturesOf(ticks, moment)), ticks.at(-1).ms),
+            pictures: ticks.length ? keepFor(camera.pictures, moments.flatMap(moment => picturesOf(ticks, moment)), ticks[0].tick, ticks.at(-1).tick) : [],
         };
     } catch (error) {
         await candidate.stop(); // whatever it is doing, it is not to do it in the next course

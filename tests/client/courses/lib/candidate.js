@@ -144,7 +144,6 @@ export class Candidate {
         this.gave_up = false;
         this.started = false;
         this.motion = null; // how the head and body moved, once the run is over
-        this.began_at = null; // when that begins, by our clock
     }
 
     /** The first command of a run: from here on it is watched how the head moves. */
@@ -152,7 +151,7 @@ export class Candidate {
         if (this.started) return;
         this.started = true;
         // forgets what came before
-        driver('motion', this.item ? { item: this.item } : {}).then(() => { this.began_at = Date.now(); }, () => {});
+        driver('motion', this.item ? { item: this.item } : {}).catch(() => {});
     }
 
     /** The run is over, and so is what the bot did after it got there. */
