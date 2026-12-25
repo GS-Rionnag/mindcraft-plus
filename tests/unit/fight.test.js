@@ -119,6 +119,18 @@ test('it shoots when told to, and only then', async () => {
     assert.equal(hit.failed, false, hit.log);
 });
 
+test('a crossbow never goes off before it is known who stands in the way', async () => {
+    const items = [{ slot: 0, name: 'iron_sword', count: 1 }, { slot: 1, name: 'crossbow', count: 1 }, { slot: 9, name: 'arrow', count: 20 }];
+    const { body, log, failed } = await among([at('zombie', 1, 26)], (ctx) => {
+        ctx.body.late = true;
+        return task('shoot', { ...zombie, when_near: 'fight' })(ctx);
+    }, { items });
+    assert.equal(body.unasked, 0, 'bolts that left unasked');
+    assert.ok(body.shots >= 2, `${body.shots} shots`);
+    assert.equal(failed, false, log);
+    assert.match(log, /You killed 1 zombie/);
+});
+
 test('one that comes too near to shoot: the model has said what then', async () => {
     const left = await among([at('zombie', 1, 9)], task('shoot', zombie), { items: BOW });
     assert.match(left.log, /came too near to shoot\. You/);

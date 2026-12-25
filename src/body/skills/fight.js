@@ -24,6 +24,7 @@ const CREEPER_MS = 6000; // one that went out of view is still coming for so lon
 const CREEPER_PACE = 2.6; // blocks a second
 const SHOOT_FROM = 6; // blocks. Nearer than this a bow is too slow
 const DRAW_STATES = 80; // of a bow that finds no free way
+const LOADED = 26; // states of a crossbow
 const NO_WAY = 3; // journeys that led nowhere
 const LOSSES = 3; // times it goes out of view
 const MAX_STATES = 20 * 180;
@@ -133,6 +134,7 @@ export class Fight {
         if (state.shots !== this.shots) {
             this.shots = state.shots;
             this.drawn_for = 0;
+            if (this.kit.bow) this.kit.bow.loaded = false;
             if (this.target) this.fought.set(this.target.id, nameOf(this.target));
         }
         if (state.hurt && state.hurt.count !== this.hurts) {
@@ -351,8 +353,13 @@ export class Fight {
         const keys = wish && step(this.memory, state, wish, { last: stance.keys })?.keys || [];
         const clickable = !state.using && wouldUse(state);
         // a crossbow is let go of when it is loaded, and the mod shoots it
-        const press = crossbow ? loading && !(state.using > 26) : true;
-        if (crossbow && loading && state.using > 26) stance._ask(this.look());
+        // Until it is known whether it is loaded, use stays up: with a bolt in it that would shoot, whoever stands in the way
+        if (loading && state.using > LOADED && !this.loaded_at) this.loaded_at = this.states;
+        if (this.loaded_at && !this.asked && this.states - this.loaded_at >= 2) {
+            this.asked = true;
+            stance._ask(this.look().then(() => { this.loaded_at = this.asked = undefined; }));
+        }
+        const press = crossbow ? loading && !this.loaded_at : true;
         // letting go of the button and pressing it again are two states
         const again = this.shots_held !== state.shots;
         this.shots_held = state.shots;
