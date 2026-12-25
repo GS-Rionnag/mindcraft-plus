@@ -116,8 +116,6 @@ const forget = () => {
 };
 
 async function play(name, params) {
-    forget();
-    await sleep(150);
     await driver('motion');
     const run = runner.run(name, params);
     const task = runner.current;
@@ -145,7 +143,7 @@ function report(name, rows) {
             const hit = some.filter(row => row.found);
             if (!some.length) continue;
             console.log(`      ${way.padEnd(6)} ${name}, ${where}: found ${hit.length} of ${some.length}; seconds until it is on it ${inWords(hit.map(row => row.ends / 1000), 2)}; ` +
-                `stops ${some.reduce((sum, row) => sum + row.stops, 0)}; top speed ${inWords(some.map(row => row.top))}; ran past ${inWords(hit.map(row => row.past))}; turned ${inWords(some.map(row => row.turned))}`);
+                `stops ${some.reduce((sum, row) => sum + row.stops, 0)}; top speed ${inWords(some.map(row => row.top))}; ran past ${inWords(hit.map(row => row.past))}; told ${inWords(some.filter(row => row.late !== null).map(row => row.late))} degrees after it came into view; turned ${inWords(some.map(row => row.turned))}`);
         }
     }
     mkdirSync(results, { recursive: true });
@@ -163,12 +161,21 @@ async function around(name) {
                 const angle = i * 360 / DIRECTIONS + 15, far = 5 + (i * 5 + round * 3 + WAYS.indexOf(way)) % 16;
                 const at = [Math.floor(0.5 - Math.sin(angle * Math.PI / 180) * far), -60, Math.floor(0.5 + Math.cos(angle * Math.PI / 180) * far)];
                 await home();
+                forget(); // and not later: what is in view is told only once
+                let told = null;
+                const onSeen = ({ event, types, entities }) => {
+                    if (event === 'seen' && told === null && (types.some(type => type.name === params.name || type.name === params.target?.block_type) || entities?.some(({ type }) => type === params.target?.entity_type))) told = body.state.yaw;
+                };
+                link.on('event', onSeen);
                 await server(put(at));
-                await sleep(200);
+                await sleep(350);
                 const { at: path_of_head, ...row } = await play(`${way} ${task}`, params);
                 const end = path_of_head.at(-1);
                 const off = Math.abs(wrap(Math.atan2(HOME[0] - at[0] - 0.5, at[2] + 0.5 - HOME[2]) * 180 / Math.PI - end.yaw));
-                rows.push({ way, angle, far, in_view: Math.abs(wrap(angle)) < 51, off, ...row, head: path_of_head.map(({ ms, yaw, pitch }) => [ms, yaw, pitch]) });
+                link.off('event', onSeen);
+                // how far the head had turned on, when it was told, since the edge of the view came to the thing
+                const late = told === null ? null : 51 - Math.abs(wrap(end.yaw - told));
+                rows.push({ way, angle, far, late, in_view: Math.abs(wrap(angle)) < 51, off, ...row, head: path_of_head.map(({ ms, yaw, pitch }) => [ms, yaw, pitch]) });
                 await server(away(at));
             }
         }
@@ -190,6 +197,7 @@ const SCENES = {
         for (let i = 0; i < 4 * rounds; i++) {
             for (const way of WAYS) {
                 await home();
+                forget();
                 const row = await play(`${way} find`, { target: { block_type: 'beacon' }, range: 64 });
                 rows.push({ way, ...row, at: undefined, head: row.at.map(({ ms, yaw, pitch }) => [ms, yaw, pitch]) });
             }
@@ -242,7 +250,7 @@ const SCENES = {
     },
 
     async owner() {
-        const late = [];
+        const late = [], speeds = [];
         let went_on = 0;
         const times = 20;
         await home();
@@ -256,7 +264,9 @@ const SCENES = {
             await until('the bot to play', async () => (await status()).bot, 5);
             await sleep(150 + Math.random() * 1000);
             await driver('focus_event', { focused: true });
-            await driver('motion');
+            const { at: before } = movement(await driver('motion'));
+            const since = before.findLast(({ ms }) => ms < before.at(-1).ms - 60) ?? before[0];
+            speeds.push(Math.round(Math.abs(before.at(-1).yaw - since.yaw) / Math.max(1, before.at(-1).ms - since.ms) * 1000));
             await press(KEY.W);
             await release(KEY.W);
             const { status: end } = await run;
@@ -279,6 +289,7 @@ const SCENES = {
         }
         await server('setblock 0 -60 -9 air');
         console.log(`      ms from asking for the key until the last movement: ${late.join(' ')}`);
+        console.log(`      degrees a second just before: ${speeds.join(' ')}`);
         check('the view stops at once when the owner takes over', late.every(ms => ms <= 60), `at most ${Math.max(...late)} ms, with the way of the key to the game in it`);
         check('and it can go on each time', went_on >= times * 0.5, `${went_on}`);
     },

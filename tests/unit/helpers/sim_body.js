@@ -151,7 +151,7 @@ export class SimBody extends EventEmitter {
         return {
             x, y, z, eye: y + 1.62, yaw: this.yaw, pitch: this.pitch, on_ground: this.player.onGround, in_water: this.player.isInWater,
             climbing: /ladder|vine/.test(this.world.kind(...[x, y, z].map(Math.floor)).seen.name), air: 300, health: 20, food: 20,
-            world: 'sim', dimension: 'overworld', aimed: this.aimed, target,
+            world: 'sim', dimension: 'overworld', aimed: this.aimed, half_view: 51, target,
         };
     }
 

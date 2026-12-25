@@ -30,7 +30,8 @@ export async function lookAround(ctx, { notice, height, last, all = false, look_
     const person = limits();
     let state = await ctx.nextState();
     const reaction = person.look_reaction_ms + (random() * 2 - 1) * person.look_reaction_varies_ms;
-    let found = null, seen_for = 0, turned = 0, { yaw } = state;
+    let found = null, seen_for = null, turned = 0, { yaw } = state;
+    const yaws = []; // one for each state on the way
     await body.lookRound({
         turn: CIRCLE * wayRound(body.memory, state, last, random), pitch: clamp(state.pitch, height),
         speed: person.look_speed, varies: person.look_speed_varies_percent / 100, drift: person.look_height_drift,
@@ -40,10 +41,11 @@ export async function lookAround(ctx, { notice, height, last, all = false, look_
         state = await ctx.nextState();
         turned += Math.abs(wrap(state.yaw - yaw));
         ({ yaw } = state);
+        yaws.push(yaw);
         found = await notice(state) ?? found;
         ctx.check();
+        if (found) seen_for = seen_for === null ? inViewFor(found, yaws, state) : seen_for + TICK_MS;
         if (found && (all ? turned >= CIRCLE - ENDS : seen_for >= reaction - TICK_MS / 2)) break;
-        if (found) seen_for += TICK_MS;
         if (state.aimed) break;
     }
     if (!found) { // what came into view last may not have been told yet
@@ -55,6 +57,18 @@ export async function lookAround(ctx, { notice, height, last, all = false, look_
     else if (found) await body.aimAlong(found.yaw, found.pitch);
     ctx.check();
     return found;
+}
+
+/**
+ * For how many ms something that was noticed just now is on the screen already. The reaction counts from when it came into
+ * view, and the rays may have come to it only some ticks after that. Nothing between it and the eye can have moved away
+ * meanwhile, as the player stands.
+ */
+function inViewFor({ point }, yaws, state) {
+    if (!point) return 0;
+    const to = Math.atan2(state.x - point.x, point.z - state.z) * 180 / Math.PI;
+    const before = yaws.findLastIndex(yaw => Math.abs(wrap(to - yaw)) > state.half_view);
+    return (yaws.length - 1 - Math.max(before + 1, 0)) * TICK_MS;
 }
 
 /**

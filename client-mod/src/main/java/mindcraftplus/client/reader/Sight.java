@@ -75,6 +75,11 @@ public final class Sight {
         return new Sight(Minecraft.getInstance());
     }
 
+    /** How many degrees one sees to either side of the middle of the view. */
+    public double halfWidth() {
+        return Math.toDegrees(Math.atan(tanSide));
+    }
+
     /** How far one can see through what is over the eyes. Rounded down from the game's fog. */
     private static double clearDistance(LocalPlayer player) {
         if (player.isEyeInFluid(FluidTags.LAVA)) return 1;

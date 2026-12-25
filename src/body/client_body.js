@@ -59,7 +59,7 @@ export class ClientBody extends EventEmitter {
 
     // ---- sensing ----
 
-    /** The next state from the client. */
+    /** The next state from the client. half_view in it is how many degrees one sees to either side. */
     nextState() {
         return new Promise((resolve, reject) => {
             const done = (settle, value) => {

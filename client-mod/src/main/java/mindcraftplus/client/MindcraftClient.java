@@ -247,6 +247,7 @@ public final class MindcraftClient implements ClientModInitializer {
         state.addProperty("world", seen.world(minecraft));
         state.addProperty("bot", botHasControl);
         state.addProperty("aimed", motor.aimed());
+        state.addProperty("half_view", Math.round(Sight.now().halfWidth()));
         state.add("target", Hands.target(minecraft));
         if (waitingFor != null) state.addProperty("waiting_for", waitingFor);
         if (botHasControl && screens.owns(minecraft)) state.addProperty("screen", true);
