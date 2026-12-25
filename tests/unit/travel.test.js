@@ -3,8 +3,11 @@ import assert from 'node:assert/strict';
 import { travel } from '../../src/body/skills/travel.js';
 import { Planning } from '../../src/body/path/plan.js';
 import { lineOver } from '../../src/body/skills/ground.js';
+import { TaskRunner } from '../../src/body/task_runner.js';
 import { nod } from '../client/lib/nod.js';
+import { goTo } from '../../src/body/skills/walk.js';
 import { SimBody, SimWorld } from './helpers/sim_body.js';
+import { cave, hall, roofed } from './helpers/flooded.js';
 
 /** Goes somewhere in a simulated world, and gives {reason, end, trace, body}. */
 async function go(world, [x, y, z], { radius = 0.6, start, states = 1200, on_tick, before } = {}) {
@@ -22,8 +25,8 @@ async function go(world, [x, y, z], { radius = 0.6, start, states = 1200, on_tic
         },
     };
     try {
-        const reason = await travel(ctx, () => ({ x: x + 0.5, y, z: z + 0.5, radius }));
-        return { reason, end: body.state, trace: body.trace, body };
+        const { reason, water } = await travel(ctx, () => ({ x: x + 0.5, y, z: z + 0.5, radius }));
+        return { reason, water, end: body.state, trace: body.trace, body };
     } finally {
         body.stop();
     }
@@ -161,7 +164,7 @@ test('the head does not go down and up again around a walk, whatever it looked a
         const ctx = { body, check() {}, nextState: () => body.nextState() };
         try {
             for (const [x, z] of [[8, 8], [8, 20], [-3, 12], [0, 0]]) {
-                assert.equal(await travel(ctx, () => ({ x: x + 0.5, y: 64, z: z + 0.5, radius: 0.6 })), null);
+                assert.equal((await travel(ctx, () => ({ x: x + 0.5, y: 64, z: z + 0.5, radius: 0.6 }))).reason, null);
                 for (let i = 0; i < 20; i++) await ctx.nextState();
             }
         } finally {
@@ -201,7 +204,7 @@ test('plans again when the goal moved while it found no way to where that was', 
     });
     const goal = () => !out ? { x: 0.5, y: 64, z: 6.5, radius: 0.6 } : { x: 6.5, y: 64, z: 2.5, radius: 0.6 };
     try {
-        assert.equal(await travel({ body, check() {}, nextState: () => body.nextState() }, goal), null);
+        assert.equal((await travel({ body, check() {}, nextState: () => body.nextState() }, goal)).reason, null);
     } finally {
         body.stop();
     }
@@ -317,4 +320,477 @@ test('gives up with a reason when the player hangs in the air, as in creative fl
     const { reason, trace } = await go(new SimWorld(), [10, 64, 0], { start: { y: 70 }, on_tick: hover, before: hover });
     assert.match(reason, /in the air/);
     assert.ok(trace.length < 100, `${trace.length} ticks`);
+});
+
+/** Lets it be for a while after the walk, as when nobody asks for anything more. */
+function wait(body, states) {
+    for (let i = 0; i < states; i++) body.tick();
+}
+const least = (trace) => Math.min(...trace.map(({ air }) => air));
+
+test('does not end under water in a deep pond, when it finds no way', async () => {
+    const world = new SimWorld();
+    world.fill(-5, 54, 4, 5, 63, 14, 'water');
+    // walled in, so that the last place left to look is down there
+    for (const [x1, z1, x2, z2] of [[-7, -3, 7, -3], [-7, 17, 7, 17], [-7, -3, -7, 17], [7, -3, 7, 17]]) world.fill(x1, 64, z1, x2, 67, z2, 'stone');
+    const { reason, end } = await go(world, [0, 76, 9], { radius: 1, states: 3000 });
+    assert.ok(reason);
+    assert.equal(end.health, 20);
+    assert.ok(!end.in_water && end.on_ground && end.y > 63.9, `ended at ${end.x} ${end.y} ${end.z}`);
+});
+
+test('from a place on the ground of a pond it comes up again, and out onto the land', async () => {
+    const world = new SimWorld();
+    world.fill(-5, 54, 4, 5, 63, 14, 'water');
+    const { reason, water, end } = await go(world, [0, 54, 7]);
+    assert.equal(reason, null);
+    assert.equal(water, 'land');
+    assert.ok(end.on_ground && end.y > 63.9 && end.health === 20);
+});
+
+test('far from land it stays afloat, and does not sink when the task is over', async () => {
+    const world = new SimWorld();
+    world.fill(-60, 40, -60, 60, 63, 60, 'water');
+    const { reason, water, body } = await go(world, [0, 63, 5], { radius: 1, start: { y: 63 } });
+    assert.equal(reason, null);
+    assert.equal(water, 'afloat');
+    wait(body, 600);
+    assert.ok(body.state.air > 250 && body.state.health === 20 && body.state.y > 62);
+});
+
+test('does not say it is on land when that is gone by the time it gets there', async () => {
+    const world = new SimWorld();
+    world.fill(-60, 40, -60, 60, 63, 60, 'water');
+    world.fill(-3, 62, 12, 3, 62, 16, 'stone'); // in water so low that one stands in it
+    const on_tick = ({ player }) => { if (player.pos.z > 10.5) world.fill(-3, 62, 12, 3, 62, 16, 'water'); };
+    const { water, end } = await go(world, [0, 63, 5], { radius: 1, start: { y: 63 }, on_tick });
+    assert.ok(!end.on_ground);
+    assert.equal(water, 'afloat');
+});
+
+test('between tasks it swims on in deep water, and a stop lets go of every key', async () => {
+    const world = new SimWorld();
+    world.fill(-60, 40, -60, 60, 63, 60, 'water');
+    const body = new SimBody(world, { y: 62.5 });
+    const held = [];
+    const { hold } = body;
+    body.hold = (keys) => { held.push(keys.join()); return hold.call(body, keys); };
+    const runner = new TaskRunner(body, { nothing: { run: ctx => ctx.nextState() }, swim: { run: ctx => travel(ctx, () => ({ x: 40, y: 62, z: 0, radius: 1 })) } });
+    try {
+        for (let i = 0; i < 5; i++) await body.nextState();
+        await runner.run('nothing');
+        assert.equal(held.at(-1), 'jump');
+        const swim = runner.run('swim');
+        for (let i = 0; i < 60; i++) await body.nextState();
+        assert.ok(body.state.in_water && held.at(-1) !== '');
+        const count = held.length;
+        runner.stop('command');
+        assert.equal((await swim).status, 'interrupted');
+        assert.deepEqual(held.slice(count).filter(keys => keys), []);
+        assert.equal(body.has_control, false);
+    } finally {
+        body.stop();
+    }
+});
+
+test('goes back for air in time when something holds it up in a flooded tunnel', async () => {
+    const world = new SimWorld();
+    world.fill(-1, 58, 5, 1, 63, 7, 'water');
+    world.fill(0, 58, 8, 0, 59, 22, 'water');
+    // it has been there before
+    const before = (body) => {
+        const types = [], cells = [];
+        for (let x = -2; x <= 2; x++) for (let y = 57; y <= 66; y++) for (let z = 4; z <= 23; z++) cells.push(types.push(world.kind(x, y, z).seen) - 1, x, y, z);
+        body.memory.learn({ world: 'sim', dimension: 'overworld', types, cells });
+    };
+    let caught = false, free = false;
+    const on_tick = (body) => {
+        const { pos, vel } = body.player;
+        caught ||= pos.z > 13 && pos.y < 60;
+        free ||= body.air < 170;
+        if (!caught || free) return;
+        pos.z = 13;
+        vel.set(0, 0, 0);
+    };
+    const { trace, end } = await go(world, [0, 58, 22], { states: 3000, on_tick, before });
+    assert.ok(caught, 'it went into the tunnel');
+    assert.ok(least(trace) > 0 && end.health === 20, `air ${least(trace)}, health ${end.health}`);
+    assert.ok(end.on_ground && !end.in_water);
+});
+
+test('under water with no way up it says so at once, and goes on trying to rise', async () => {
+    const world = new SimWorld();
+    world.fill(-2, 50, -2, 2, 54, 2, 'water');
+    const { reason, water, end, body } = await go(world, [0, 64, 14], { start: { y: 50 } });
+    assert.match(reason, /under water and know no way up to air/);
+    assert.equal(water, 'no air');
+    assert.ok(end.air > 100, `${end.air}`); // while there is time to do something else
+    assert.deepEqual(body.keys, ['jump']);
+});
+
+test('up steps a block wide with nothing beside them, from any side', async () => {
+    const world = new SimWorld();
+    for (let i = 0; i < 6; i++) world.fill(0, 64, 4 + i, 0, 64 + i, 4 + i, 'stone');
+    world.fill(0, 64, 10, 0, 69, 14, 'stone');
+    for (const [x, z, yaw] of [[6.499, 0.585, 56.8], [-4.693, -2.505, 2.1], [-5.212, -1.337, -73.8], [4.12, 2.5, -110.5], [6.072, -1.726, -56.1], [6.5, 0.469, 97], [-3.98, -3.492, -108.2], [-5.5, 0.444, 20.7]]) {
+        const result = await go(world, [0, 70, 12], { start: { x, z, yaw } });
+        near(result, [0, 70, 12]);
+        let top = 0;
+        for (const { y, on_ground } of result.trace) {
+            assert.ok(y > top - 1.3, `fell from ${top} to ${y}, begun at ${x} ${z}`);
+            if (on_ground) top = Math.max(top, y);
+        }
+    }
+});
+
+test('sets off in deep water also from just under the edge of a block', async () => {
+    const world = new SimWorld();
+    world.fill(-5, 44, -5, 5, 63, 5, 'water');
+    const on_tick = ({ player, trace, state }) => {
+        if (trace.length > 5) return;
+        state.y = 54.995;
+        player.pos.y = 54.995;
+        player.vel.set(0, 0, 0);
+    };
+    near(await go(world, [0, 64, 8], { start: { y: 54.995, pitch: -60 }, on_tick }), [0, 64, 8]);
+});
+
+/** Runs tasks on a body in a world, and gives {runner, body}. */
+async function withRunner(world, start, tasks, fn) {
+    const body = new SimBody(world, start);
+    const runner = new TaskRunner(body, tasks);
+    try {
+        await fn({ runner, body });
+    } finally {
+        body.stop();
+    }
+}
+
+test('comes out alive from random flooded caves and lakes under a roof', async () => {
+    for (const [make, seeds] of [[cave, [5, 6, 25, 30, 605]], [roofed, [5, 9]], [hall, [2, 7]]]) for (const seed of seeds) {
+        const { world, start, goal } = make(seed);
+        const { trace, end, reason } = await go(world, goal, { start, radius: 1, states: 6000 });
+        assert.ok(Math.min(...trace.map(({ health }) => health)) === 20 && end.air > 200, `${make.name} ${seed}: health ${end.health}, air ${end.air}, ${reason}`);
+    }
+});
+
+test('back out of a flooded room through an opening two blocks high', async () => {
+    const world = new SimWorld();
+    world.fill(-2, 54, 4, 2, 63, 7, 'water');
+    world.fill(0, 54, 8, 0, 55, 11, 'water');
+    world.fill(-2, 54, 12, 2, 57, 16, 'water');
+    const { trace, end } = await go(world, [1, 54, 13], { radius: 1 });
+    assert.ok(trace.some(({ z }) => z > 12), 'it went in');
+    assert.ok(least(trace) > 0 && end.on_ground);
+});
+
+/** What it saw before the water and the roof over it were there. */
+function oldAir(body) {
+    const types = [], cells = [];
+    for (let x = -8; x <= 8; x++) for (let y = 55; y <= 63; y++) for (let z = -4; z <= 14; z++) cells.push(types.push({ name: 'air' }) - 1, x, y, z);
+    body.memory.learn({ world: 'sim', dimension: 'overworld', types, cells });
+}
+
+test('under a roof it does not swim for air that was there before the water', async () => {
+    const world = new SimWorld();
+    world.fill(-1, 57, 3, 1, 63, 5, 'water');
+    world.fill(0, 57, 6, 0, 58, 7, 'water');
+    world.fill(-11, 57, 8, 11, 58, 30, 'water');
+    for (const x of [0.5, 0.2, 0.8, -0.4]) {
+        const { trace, end } = await go(world, [3, 57, 13], { radius: 1, start: { x, z: 0.5 }, before: oldAir, states: 3000 });
+        assert.ok(trace.some(({ z }) => z > 12), 'it went in');
+        assert.ok(least(trace) > 0 && end.on_ground, `least air ${least(trace)}`);
+    }
+});
+
+test('short of air it takes the way out it knows, rather than look for air at a roof it has not seen', async () => {
+    const { world } = hall(1);
+    for (const [x, z, air] of [[2.5, 16.5, 170], [-3.5, 14.5, 160], [4.5, 15.5, 170]]) {
+        const before = (body) => {
+            body.air = air;
+            const types = [], cells = [];
+            for (let bx = -12; bx <= 12; bx++) for (let y = 56; y <= 65; y++) for (let bz = 2; bz <= 31; bz++) if (y !== 59 || bz < 8) cells.push(types.push(world.kind(bx, y, bz).seen) - 1, bx, y, bz);
+            body.memory.learn({ world: 'sim', dimension: 'overworld', types, cells });
+        };
+        const { trace, end } = await go(world, [Math.floor(x), 57, Math.floor(z)], { radius: 1, start: { x, y: 57.2, z }, before });
+        assert.ok(least(trace) > 0 && end.on_ground, `from ${x} ${z}: least air ${least(trace)}`);
+    }
+});
+
+test('it swims on where it remembers air', async () => {
+    const world = new SimWorld();
+    world.fill(-8, 55, -4, 8, 63, 7, 'water');
+    for (const y of [57.3, 60.95]) {
+        const { reason } = await go(world, [0, 64, 10], { start: { y }, before: oldAir, states: 2000 });
+        assert.equal(reason, null);
+    }
+});
+
+test('under ice it swims to the hole it knows, though the lake is wide and deep', async () => {
+    const world = new SimWorld();
+    world.fill(-24, 48, -24, 24, 62, 24, 'water');
+    world.fill(12, 63, -1, 14, 63, 1, 'water');
+    const before = (body) => {
+        const types = [], cells = [];
+        for (let x = -24; x <= 24; x++) for (let y = 47; y <= 65; y++) for (let z = -24; z <= 24; z++) cells.push(types.push(world.kind(x, y, z).seen) - 1, x, y, z);
+        body.memory.learn({ world: 'sim', dimension: 'overworld', types, cells });
+    };
+    const { trace, end } = await go(world, [13, 64, 4], { start: { y: 56 }, before });
+    assert.ok(end.on_ground && end.y > 63.9 && least(trace) > 0, `at ${end.x} ${end.y} ${end.z}`);
+});
+
+test('with little air left it goes straight up, though it knows air further away', async () => {
+    const world = new SimWorld();
+    world.fill(-20, 50, -20, 20, 63, 20, 'water');
+    for (const yaw of [0, 90, 200]) {
+        const { trace } = await go(world, [0, 64, 24], { start: { y: 50, yaw }, before: (body) => { body.air = 110; }, states: 4000 });
+        assert.ok(least(trace) > 0, `yaw ${yaw}: ${least(trace)}`);
+    }
+});
+
+test('wading is no swim, and it stays where it got to', async () => {
+    for (const [wide, at, closeness, start] of [[10, [0, 62, 13], 3, { x: 0.4 }], [10, [3, 62, 13], 3, { x: 3.4 }],
+        [11, [4, 62, 14], 2, { x: 0.617, z: 2.506, yaw: 128.9 }], [4, [4, 62, 7], 1, { x: 2.284, z: 1.24, yaw: 161.1 }],
+        [15, [2, 62, 19], 2, { x: 2.569, z: 1.639, yaw: -143.7 }], [7, [1, 62, 7], 2, { x: -0.482, z: 1.57, yaw: -153.1 }]]) {
+        const world = new SimWorld();
+        world.fill(-25, 63, 5, 25, 63, 4 + wide, 'water');
+        await withRunner(world, start, { goTo: { run: goTo } }, async ({ runner, body }) => {
+            const { message } = await runner.run('goTo', { target: { block_loc: at }, closeness });
+            assert.match(message, /^You walked to/);
+            assert.ok(Math.hypot(body.state.x - at[0] - 0.5, body.state.z - at[2] - 0.5) < closeness + 0.3);
+        });
+    }
+});
+
+test('whenever it lets go in deep water it is kept afloat, and in low water it gives the controls back', async () => {
+    const swim = { swim: { run: ctx => travel(ctx, () => ({ x: 0.5, y: 63, z: 9.5, radius: 1 })) } };
+    const deep = new SimWorld();
+    deep.fill(-60, 40, -60, 60, 63, 60, 'water');
+    await withRunner(deep, { y: 63 }, swim, async ({ runner, body }) => {
+        const driver = { name: 'someone' };
+        await runner.run('swim', {}, driver);
+        for (let i = 0; i < 40; i++) {
+            for (let j = 0; j < i % 23; j++) await body.nextState();
+            runner.driver = driver;
+            runner.floating = false;
+            await runner.release(driver);
+            assert.ok(body.has_control && body.keys.includes('jump'), `release ${i}`);
+        }
+        for (let i = 0; i < 600; i++) await body.nextState();
+        assert.ok(body.state.health === 20 && body.state.y > 62);
+    });
+    const low = new SimWorld();
+    low.fill(-20, 63, 3, 20, 63, 30, 'water');
+    for (let i = 0; i < 10; i++) await withRunner(low, {}, { wade: { run: ctx => travel(ctx, () => ({ x: 0.5, y: 63, z: 25.5, radius: 1 })) } }, async ({ runner, body }) => {
+        const wade = runner.run('wade');
+        while (body.trace.length < 60 + i) await body.nextState();
+        runner.interrupt();
+        await wade;
+        await runner.release();
+        for (let j = 0; j < 80 && body.has_control; j++) await body.nextState();
+        assert.equal(body.has_control, false);
+    });
+});
+
+test('let go while it walks off the bank it is kept afloat, and on land the controls go back', async () => {
+    const world = new SimWorld();
+    world.fill(-20, 62, 5, 20, 63, 30, 'water');
+    const swim = { swim: { run: ctx => travel(ctx, () => ({ x: 0.5, y: 63, z: 20.5, radius: 1 })) } };
+    for (let states = 14; states < 34; states++) await withRunner(world, {}, swim, async ({ runner, body }) => {
+        const swims = runner.run('swim');
+        while (body.trace.length < states) await body.nextState();
+        runner.interrupt();
+        await swims;
+        await runner.release();
+        for (let i = 0; i < 100; i++) await body.nextState();
+        const { in_water, on_ground, z } = body.state;
+        assert.equal(body.has_control, in_water, `let go after ${states} states: at z ${z}`);
+        assert.ok(in_water || on_ground);
+    });
+});
+
+test('under a roof it says how much air is left, and does not say that it keeps the player afloat', async () => {
+    const world = new SimWorld();
+    world.fill(-1, 57, 3, 1, 63, 5, 'water');
+    world.fill(0, 57, 6, 0, 58, 22, 'water');
+    const labels = [];
+    await withRunner(world, {}, { swim: { run: ctx => travel(ctx, () => ({ x: 0.5, y: 57, z: 18.5, radius: 1 })) } }, async ({ runner, body }) => {
+        const { hold } = body;
+        body.hold = (keys, on, why) => { labels.push(why); return hold.call(body, keys); };
+        const swims = runner.run('swim');
+        while (body.state.z < 13) await body.nextState();
+        runner.interrupt();
+        await swims;
+        await runner.release();
+        const left = runner.airUnderRoof();
+        assert.ok(left > 0 && left < 15, `${left} s`);
+        assert.equal(labels.at(-1), `Under a roof, ${left} s of air: swim out!`);
+        for (let i = 0; i < 45; i++) await body.nextState();
+        assert.equal(labels.at(-1), `Under a roof, ${runner.airUnderRoof()} s of air: swim out!`);
+        assert.ok(runner.airUnderRoof() < left && body.keys.join() === 'jump');
+    });
+});
+
+test('round the corner of steps a block wide, high over the ground', async () => {
+    // from these places it used to come down beside the corner or past it
+    for (const [side, x, z, yaw, known] of [[-1, -2.148, -1.406, 21.8], [-1, -1.838, 1.176, -132.9], [-1, 2.799, 0.945, 177.4],
+        [1, 2.02, 0.542, -161.4], [1, -2.471, 0.902, 69.9], [-1, 2.807, 1.062, 138.7, true], [1, -2.114, 0.507, -127.3, true]]) {
+        const world = new SimWorld();
+        for (let i = 0; i < 5; i++) world.set(0, 64 + i, 4 + i, 'stone');
+        world.set(0, 68, 9, 'stone');
+        for (let i = 1; i < 5; i++) world.set(side * i, 68 + i, 9, 'stone');
+        world.fill(side * 6 - 1, 72, 8, side * 6 + 1, 72, 10, 'stone');
+        const before = (body) => { // it knows the way, and so runs
+            const types = [], cells = [];
+            for (let x = -8; x <= 8; x++) for (let y = 63; y <= 76; y++) for (let z = -1; z <= 12; z++) cells.push(types.push(world.kind(x, y, z).seen) - 1, x, y, z);
+            if (known) body.memory.learn({ world: 'sim', dimension: 'overworld', types, cells });
+        };
+        const result = await go(world, [side * 6, 73, 9], { start: { x, z, yaw }, before });
+        near(result, [side * 6, 73, 9]);
+        let from = 64;
+        for (const { y, on_ground } of result.trace) {
+            if (on_ground) from = y;
+            assert.ok(from - y < 2, `fell from ${from}, begun at ${x} ${z}`);
+        }
+    }
+});
+
+/** Teaches it everything there is around the way. */
+function learnAll(memory, world, [x1, y1, z1], [x2, y2, z2]) {
+    const types = [], cells = [];
+    for (let x = x1; x <= x2; x++) for (let y = y1; y <= y2; y++) for (let z = z1; z <= z2; z++) cells.push(types.push(world.kind(x, y, z).seen) - 1, x, y, z);
+    memory.learn({ world: 'sim', dimension: 'overworld', types, cells });
+}
+
+test('notices a hole in a bridge that it knew without one', async () => {
+    for (const side of [0, 1]) for (const [x, z] of [[0.5, 0.5], [0.3, 0.2], [0.7, -0.1], [0.4, -0.4]]) {
+        const world = new SimWorld(() => 40);
+        world.fill(-side, 63, -3, side, 63, 40, 'stone');
+        const before = ({ memory }) => {
+            learnAll(memory, world, [-3, 60, -4], [3, 66, 40]);
+            world.fill(-side, 63, 20, side, 63, 20, 'air');
+        };
+        const { trace } = await go(world, [0, 64, 36], { start: { x, z }, before });
+        assert.ok(Math.min(...trace.map(({ y }) => y)) > 63.5, `${2 * side + 1} wide, begun at ${x} ${z}: fell`);
+    }
+});
+
+test('does not plan again for changes behind it', async () => {
+    const world = new SimWorld(() => 40);
+    world.fill(-1, 63, -3, 1, 63, 40, 'stone');
+    const plans = async (behind) => {
+        let count = 0, name = 'stone';
+        const { advance } = Planning.prototype;
+        const seen = new Set();
+        Planning.prototype.advance = function (limits) {
+            if (!seen.has(this)) count++;
+            seen.add(this);
+            return advance.call(this, limits);
+        };
+        try {
+            const { reason } = await go(world, [0, 64, 36], { before: ({ memory }) => learnAll(memory, world, [-3, 60, -4], [3, 66, 40]), on_tick: ({ player, memory }) => {
+                if (!behind || player.pos.z < 6) return;
+                name = name === 'stone' ? 'dirt' : 'stone'; // the one or the other, every tick
+                memory.learn({ world: 'sim', dimension: 'overworld', types: [{ name, bottom: 0, top: 1 }], cells: [0, 0, 63, Math.floor(player.pos.z) - behind] });
+            } });
+            assert.equal(reason, null);
+        } finally {
+            Planning.prototype.advance = advance;
+        }
+        return count;
+    };
+    const usual = await plans(0);
+    assert.equal(await plans(3), usual);
+    assert.ok(await plans(-3) > usual, 'but for those ahead it does');
+});
+
+test('onto a ladder of which it has seen only the top', async () => {
+    const world = new SimWorld();
+    world.fill(-3, 64, -6, 3, 69, 3, 'stone');
+    world.fill(0, 64, 4, 0, 69, 4, 'ladder facing=south');
+    const starts = [[0.5, -2.8, 0], [0.4, -0.6, -177], [0.2, -3.7, -30], [0.7, -1.5, 90], [0.5, 0.5, 180]];
+    // in the real game a key works a state or two after the state that asked for it
+    for (const [x, z, yaw, lag] of [0, 2].flatMap(states => starts.map(start => [...start, states]))) {
+        let below = false, ticks = 0; // what is under the edge comes into view only when it has hung there and looked down
+        const before = (body) => {
+            const { memory } = body;
+            const hold = body.hold.bind(body), tick = body.tick.bind(body), late = [];
+            body.hold = (keys) => {
+                late.push([body.trace.length + lag, keys]);
+                return Promise.resolve();
+            };
+            body.tick = () => {
+                while (late.length && late[0][0] <= body.trace.length) void hold(late.shift()[1]);
+                tick();
+            };
+            const learn = memory.learn.bind(memory);
+            memory.learn = (message) => {
+                const cells = [];
+                for (let i = 0; i < message.cells.length; i += 4) if (below || message.cells[i + 3] < 4 || message.cells[i + 2] >= 69) cells.push(...message.cells.slice(i, i + 4));
+                learn({ ...message, cells });
+            };
+            learnAll(memory, world, [-4, 62, -7], [4, 73, 11]);
+        };
+        const { trace, reason } = await go(world, [0, 64, 9], { start: { x, y: 70, z, yaw }, radius: 1, before, on_tick: ({ player, memory }) => {
+            if (below || player.pos.y > 69.95 || ++ticks < 20) return;
+            below = true;
+            learnAll(memory, world, [-4, 62, -7], [4, 73, 11]);
+        } });
+        assert.equal(reason, null);
+        let from = 70;
+        for (const { y, on_ground, climbing } of trace) {
+            if (on_ground || climbing) from = y;
+            assert.ok(from - y < 1.5, `fell from ${from}, begun at ${x} ${z}, keys ${lag} late`);
+        }
+    }
+});
+
+test('onto a ladder on the ground from beside it, along the wall', async () => {
+    const world = new SimWorld();
+    world.fill(-2, 64, 6, 2, 69, 10, 'stone');
+    world.fill(0, 64, 5, 0, 69, 5, 'ladder facing=north');
+    for (const [x, z, yaw] of [[-1.7, 5.3, -30], [-1.4, 5.65, 100], [2.6, 5.4, 60], [2.2, 5.65, -90]]) {
+        const { trace, reason } = await go(world, [0, 70, 8], { start: { x, z, yaw }, radius: 1, before: ({ memory }) => learnAll(memory, world, [-5, 62, 0], [5, 72, 11]) });
+        assert.equal(reason, null);
+        // it took the ladder for one to get down onto, and tried slowly for some ten seconds
+        assert.ok(trace.length < 130, `${trace.length} states, begun at ${x} ${z}`);
+    }
+});
+
+test('begun under water without having seen anything, it does not swim against a wall until it drowns', async () => {
+    const world = new SimWorld();
+    world.fill(-1, 55, 4, 1, 63, 6, 'water');
+    world.fill(0, 55, 7, 0, 56, 11, 'water');
+    world.fill(-1, 55, 12, 1, 57, 15, 'water');
+    for (const [x, z] of [[-0.5, 12.5], [0.5, 13.5], [1.5, 15.5]]) for (const yaw of [-120, -60, 0, 60, 120, 180]) {
+        const { end } = await go(world, [0, 64, 0], { start: { x, y: 55, z, yaw }, radius: 1, states: 3000 });
+        assert.ok(end.health > 0 && end.on_ground && end.y > 63, `from ${x} ${z} yaw ${yaw}: health ${end.health}, at ${end.x} ${end.y} ${end.z}`);
+    }
+});
+
+test('out of a pool by the ladder at its side, without sneaking down beside it', async () => {
+    for (const [deep, top, foot, x, y, z, yaw] of [[3, 66, 61, 2.81, 64, 7.377, 30.1], [2, 66, 63, 2.528, 63, 8.313, 171.6]]) {
+        const world = new SimWorld();
+        world.fill(-4, 64 - deep, 3, 4, 63, 9, 'water');
+        world.fill(-4, 64, 10, 4, top - 1, 14, 'stone');
+        world.fill(0, foot, 9, 0, top - 1, 9, 'ladder facing=north');
+        const { trace, reason } = await go(world, [0, top, 12], { start: { x, y, z, yaw }, radius: 1, before: ({ memory }) => learnAll(memory, world, [-6, 56, -2], [6, 71, 15]) });
+        assert.equal(reason, null);
+        assert.ok(trace.length < 400 && trace.at(-1).health === 20, `${trace.length} states, begun at ${x} ${y} ${z}`);
+    }
+});
+
+test('down a ladder from any place on the roof', async () => {
+    const world = new SimWorld();
+    world.fill(-3, 64, 8, 3, 69, 13, 'stone');
+    world.fill(0, 64, 7, 0, 69, 7, 'ladder facing=north');
+    for (const [x, z, yaw] of [[2.5, 9.5, -100], [-2.2, 8.6, 0], [0.5, 12.5, 40], [3.1, 11, 170], [-1.5, 10, -60]]) {
+        const { trace, reason } = await go(world, [0, 64, 7], { start: { x, y: 70, z, yaw } });
+        assert.equal(reason, null);
+        let from = 70;
+        for (const { y, on_ground, climbing } of trace) {
+            if (on_ground || climbing) from = y;
+            assert.ok(from - y < 1.5, `fell from ${from}, begun at ${x} ${z}`);
+        }
+    }
 });

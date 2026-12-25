@@ -27,6 +27,17 @@ const thinking = async ({ agent }, nth) => {
 };
 const ask = (t, message, nth) => { t.agent.hear('owner', message); return thinking(t, nth); };
 
+const DEEP = { '0,64,0': 'water', '0,63,0': 'water', '0,62,0': 'water' };
+
+/** Nobody has anything left to do, but the player is in deep water. */
+const afloat = async (t) => {
+    Object.assign(t.body.state, { in_water: true, on_ground: false });
+    await t.agent.runTask('lookAt', NEAR);
+    await t.runner.release(t.agent.driver);
+    assert.equal(t.runner.driver, null);
+    assert.ok(t.body.has_control && t.body.keys.join() === 'jump', 'it is kept afloat');
+};
+
 const STATES = {
     'idle': () => {},
     'Claude plays': claudeWalks,
@@ -34,6 +45,7 @@ const STATES = {
     'Claude is between two tasks': (t) => t.outside.call(t.claude, 'lookAt', NEAR),
     'the brain plays': brainWalks,
     'the brain is between two tasks': (t) => t.agent.runTask('lookAt', NEAR),
+    'nothing to do, and kept afloat': afloat,
     'the brain waits for Claude to end': async (t) => { await claudeWalks(t); t.agent.runTask('goTo', FAR); },
     'the brain thinks': (t) => ask(t, 'walk there', 1),
     'the brain has a goal': async (t) => { (await ask(t, 'your goal is gold', 1)).answer(use('goal', { prompt: 'gold' })); await thinking(t, 2); },
@@ -75,6 +87,7 @@ for (const [state, enter] of Object.entries(STATES)) {
                 assert.equal(await agent.runTask('goTo', NEAR), undefined, `${how}: the brain, in a turn that went on`);
                 await until(t.body, () => !t.runner.current);
                 assert.equal(t.body.has_control, false, `${how}: the owner has the controls`);
+                assert.deepEqual(t.body.keys, [], how);
 
                 // a message is for the brain only
                 (await ask(t, 'look at that', asked + 1)).answer(use('lookAt', { target: NEAR.target }));
@@ -87,6 +100,72 @@ for (const [state, enter] of Object.entries(STATES)) {
         }
     });
 }
+
+test('kept afloat it only holds jump, says why, and gives the controls back on the ground or to the next task', async () => {
+    await withOutside(async (t) => {
+        t.agent = brainAgent(t);
+        const asked = [];
+        for (const name of ['hold', 'aimAt', 'aimAlong', 'takeControl']) {
+            const own = t.body[name];
+            t.body[name] = (...args) => { asked.push([name, ...args]); return own.apply(t.body, args); };
+        }
+        await t.agent.runTask('lookAt', NEAR);
+        asked.length = 0;
+        const listeners = t.body.listenerCount('state');
+        Object.assign(t.body.state, { in_water: true, on_ground: false, yaw: 30, pitch: 5 });
+        await t.runner.release(t.agent.driver);
+        for (let i = 0; i < 50; i++) await t.body.nextState();
+        assert.deepEqual(asked, [['aimAlong', 30, 5], ['hold', ['jump'], undefined, 'Keeping you afloat']]);
+        assert.ok(t.body.has_control);
+
+        // another task takes over, and after it the player is kept afloat again
+        await t.outside.call(t.claude, 'lookAt', NEAR);
+        assert.equal(t.runner.driver, t.claude);
+        await t.runner.release(t.claude);
+        assert.equal(asked.at(-1).at(-1), 'Keeping you afloat');
+
+        Object.assign(t.body.state, { on_ground: true, in_water: false });
+        for (let i = 0; i < 5; i++) await t.body.nextState();
+        assert.equal(t.body.has_control, false);
+        assert.equal(t.body.listenerCount('state'), listeners);
+    }, {}, DEEP);
+});
+
+test('an outside agent that stops in deep water is told who has the controls', async () => {
+    await withOutside(async (t) => {
+        await t.outside.call(t.claude, 'lookAt', NEAR);
+        Object.assign(t.body.state, { in_water: true, on_ground: false });
+        const answer = await t.outside.call(t.claude, 'stop');
+        assert.match(answer.text, /keeping them afloat/);
+        assert.doesNotMatch(answer.text, /owner has the controls/);
+        assert.match((await t.outside.call(t.claude, 'status')).text, /Has the controls: nobody.*keeping them afloat/);
+    }, {}, DEEP);
+});
+
+test('an outside agent that stops under water under a roof is told that the player drowns there', async () => {
+    await withOutside(async (t) => {
+        await t.outside.call(t.claude, 'lookAt', NEAR);
+        Object.assign(t.body.state, { in_water: true, on_ground: false, air: 200 });
+        assert.match((await t.outside.call(t.claude, 'stop')).text, /UNDER A ROOF with 10 seconds of air left/);
+        t.body.state.air = 100;
+        const { text } = await t.outside.call(t.claude, 'status');
+        assert.match(text, /UNDER A ROOF with 5 seconds of air left/);
+        assert.doesNotMatch(text, /keeping them afloat/);
+    }, {}, { ...DEEP, '0,65,0': 'water', '0,66,0': 'stone' });
+});
+
+test('kept afloat also when the agent lets go while the player bobs out of the water', async () => {
+    await withOutside(async (t) => {
+        await t.outside.call(t.claude, 'lookAt', NEAR);
+        Object.assign(t.body.state, { in_water: true, on_ground: false });
+        await t.body.nextState();
+        t.body.state.in_water = false;
+        await t.body.nextState();
+        await t.runner.release(t.claude);
+        assert.ok(t.body.has_control);
+        assert.deepEqual(t.body.keys, ['jump']);
+    });
+});
 
 test('a task that waits for another to end does not start after a stop, even if the brain was asked for something since', async () => {
     await withOutside(async (t) => {
