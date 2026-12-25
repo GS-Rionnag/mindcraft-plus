@@ -44,7 +44,8 @@ function keysTowards(state, { x, z }, least = 0.38) {
 
 class Traveller {
     /** @param {function(): {x, y, z, radius}} goal - asked again and again, since what is walked to can move. */
-    constructor(ctx, goal) {
+    constructor(ctx, goal, search) {
+        this.search = search;
         this.ctx = ctx;
         this.body = ctx.body;
         this.memory = ctx.body.memory;
@@ -193,7 +194,7 @@ class Traveller {
             this.walked = 0;
         }
         this.whole ??= left;
-        if (this.walked > MAX_SEARCH + 2 * this.whole && this._settled())
+        if (this.walked > (this.search ?? MAX_SEARCH + 2 * this.whole) && this._settled())
             return `you searched for a way for ${Math.round(this.walked)} blocks and found none. The nearest you got was ${this.nearest.toFixed(0)} blocks from it`;
         this.states_since_plan++;
         if (this.replan && !this.thinking && this._settled()) {
@@ -859,10 +860,11 @@ class Traveller {
 /**
  * Goes to a point by what was seen on the way, looking further where that is needed.
  * @param {function(): {x, y, z, radius}} goal
+ * @param {number} [search] - how many blocks to walk without getting nearer before it gives up. Far when not given.
  * @returns {Promise<string | null>} why it did not get there, in words, or null when it did.
  */
-export async function travel(ctx, goal) {
-    const traveller = new Traveller(ctx, goal);
+export async function travel(ctx, goal, search) {
+    const traveller = new Traveller(ctx, goal, search);
     const reason = await traveller.run();
     await ctx.body.hold([]);
     return reason;
