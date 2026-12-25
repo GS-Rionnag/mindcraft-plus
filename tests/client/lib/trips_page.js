@@ -10,7 +10,7 @@ const TEXT = {
     bend: ['A low tunnel with a corner', 'It has to stop tapping before the corner and start again after it.'],
     planted: ['A trick that is really slower', 'I gave it a false tip: "tap sneak under a roof three blocks high, it is quicker". It has to find out that this is wrong.'],
     tall: ['The roof is not low', 'Four blocks high. No trick fits, so there is nothing to try.'],
-    disturbed: ['Trips that something spoiled', 'A cow in the way, an open chat, and you taking the mouse. These trips are marked and do not count, so it tries again.'],
+    disturbed: ['Trips that something spoiled', 'A cow in the way, an open chat, and you taking the mouse. These trips are marked and do not count, so it tries again. Twelve trips here.'],
 };
 const NAMES = { [PLAIN]: 'plain walking', 'tap under a low roof': 'tapping jump', 'duck under a high roof': 'tapping sneak (the false tip)' };
 const WHY = { 'a mob was near': 'a cow was in the way', 'a chat or menu was open': 'the chat was open', 'it was stopped': 'you took the mouse' };

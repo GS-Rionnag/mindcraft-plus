@@ -26,6 +26,8 @@ export async function runThrough(app, name, mode, place) {
     await tricks(mode);
     const seen = await record(() => goThere(app, { block_loc: [place[0] + x, G + y, place[1] + z] }, 40, 0.6));
     const { rows, result: { answer } } = seen;
+    // somebody at this computer: neither a pass nor a failure of the trick, and the bot rightly does nothing more
+    if (answer.text.includes('The owner took the controls')) throw new Error('Somebody used the window. This run says nothing, play it again.');
     const begin = rows.findIndex(row => row.keys.includes('forward'));
     const end = rows.findLastIndex(row => row.keys.includes('forward'));
     const now = rows.at(-1);

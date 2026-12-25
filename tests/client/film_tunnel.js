@@ -4,7 +4,7 @@
 // node tests/client/film_tunnel.js out.mp4 [--again]     --again only cuts it anew from the pictures and film.json
 
 import { spawnSync } from 'node:child_process';
-import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { connected, openPage, startAgent } from './lib/agent.js';
@@ -85,6 +85,7 @@ function cut(out) {
 async function main() {
     const out = path.resolve(process.argv[2]);
     if (!process.argv.includes('--again')) {
+        mkdirSync(pictures, { recursive: true });
         for (const file of readdirSync(pictures, { withFileTypes: true })) if (/^tunnel-\d-\d+\.png$/.test(file.name)) rmSync(path.join(pictures, file.name)); // of the film before
         try {
             await shoot();
