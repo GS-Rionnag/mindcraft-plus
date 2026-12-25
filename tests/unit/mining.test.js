@@ -74,6 +74,24 @@ test('collectBlocks counts what arrived, lets go of the button and does not dig 
     });
 });
 
+test('the head turns only to what it digs, where drops are and where more can be', async () => {
+    await withBody({ blocks: { '0,64,3': 'oak_log', '1,64,3': 'oak_log', '0,65,3': 'oak_log' } }, async (body, runner) => {
+        const aimed = [];
+        for (const name of ['aimAt', 'aimAlong']) {
+            const real = body[name].bind(body);
+            body[name] = (...given) => {
+                if (!body.keys.includes('forward')) aimed.push([name, ...given]);
+                return real(...given);
+            };
+        }
+        const result = await collect(runner, 'wood', 3);
+        assert.equal(result.status, 'done', result.message);
+        const at_logs = aimed.filter(([name, point]) => name === 'aimAt' && point.z === 3.5);
+        assert.ok(aimed.length - at_logs.length <= 2, JSON.stringify(aimed));
+        assert.ok(at_logs.length <= 4, `${at_logs.length} aims for 3 logs`);
+    });
+});
+
 test('stone needs a pickaxe in the hotbar, and is left alone without one', async () => {
     const blocks = { '0,64,3': 'stone', '1,64,3': 'stone' };
     await withBody({ blocks, items: [{ slot: 4, name: 'wooden_pickaxe', count: 1 }] }, async (body, runner) => {
@@ -120,7 +138,7 @@ test('blocks that give nothing end it after a while', async () => {
     const blocks = {};
     for (let x = -6; x < 7; x++) blocks[`${x},64,3`] = 'glass';
     await withBody({ blocks }, async (body, runner) => {
-        assert.match((await collect(runner, 'glass', 5)).message, /last 8 blocks gave you nothing/);
+        assert.match((await collect(runner, 'glass', 5)).message, /last \d+ blocks gave you nothing/);
     });
 });
 

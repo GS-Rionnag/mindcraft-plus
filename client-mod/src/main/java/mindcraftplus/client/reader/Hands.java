@@ -82,7 +82,8 @@ public final class Hands {
     }
 
     /**
-     * Where to aim to have the crosshair on a block, within reach: {x, y, z, side}. When something the crosshair cannot pass is
+     * Where to aim to have the crosshair on a block, within reach: {x, y, z, side}, the good point that takes the least
+     * turning. When something the crosshair cannot pass is
      * in front of every part that is seen, such as tall grass, {behind: [x, y, z], name} says what. Empty when no part is
      * seen, or none within reach.
      * @param side the side it has to be, as in "up", or null for any
@@ -96,6 +97,7 @@ public final class Hands {
         VoxelShape shape = level.getBlockState(pos).getShape(level, pos);
         if (shape.isEmpty()) return answer;
         Vec3 eye = player.getEyePosition();
+        Vec3 view = sight.forward();
         double reach = player.blockInteractionRange() - 0.1;
         AABB box = shape.bounds().move(pos);
         Vec3 half = new Vec3(box.getXsize() / 2, box.getYsize() / 2, box.getZsize() / 2);
@@ -120,8 +122,10 @@ public final class Hands {
                     BlockHitResult hit = shape.clip(eye, into, pos);
                     if (hit == null || look.length() > reach || !sight.inView(point) || !sight.clear(into, pos)) continue;
                     if (side != null && hit.getDirection() != direction) continue;
-                    // the middle of a side is best, and a side seen head-on rather than along it
-                    double cost = Math.max(Math.abs(a), Math.abs(b)) + 1 - look.normalize().dot(normal.scale(-1));
+                    // the least turning, in degrees, but not to an edge, nor to a side seen nearly along it
+                    double edge = Math.max(Math.abs(a), Math.abs(b));
+                    double cost = Math.toDegrees(Math.acos(Math.clamp(look.normalize().dot(view), -1, 1)))
+                        + (edge > 0.8 ? 25 : edge > 0.5 ? 4 : 0) + 10 * (1 + look.normalize().dot(normal));
                     if (cost >= best) continue;
                     BlockPos first = firstOutline(level, eye, into);
                     if (!pos.equals(first)) {

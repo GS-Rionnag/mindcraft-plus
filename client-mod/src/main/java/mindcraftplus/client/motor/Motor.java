@@ -35,6 +35,7 @@ public final class Motor {
     private Aim aim;
     private boolean aimed;
     private long lastFrame;
+    private boolean rested;
 
     /**
      * @param on when not null, the mouse buttons are down only while the crosshair is on this block. A block breaks between
@@ -74,12 +75,16 @@ public final class Motor {
     public void rest() {
         curve.stop();
         lastFrame = 0;
+        rested = true;
         matchKeys(Set.of());
     }
 
     public void tick() {
         Set<Key> held = wanted;
-        if (on != null && !on.equals(Hands.targetBlock(Minecraft.getInstance()))) {
+        // after a screen the game ignores attack until it has seen the button up for a tick
+        boolean buttons_up = rested;
+        rested = false;
+        if (buttons_up || on != null && !on.equals(Hands.targetBlock(Minecraft.getInstance()))) {
             held = EnumSet.copyOf(CARRIED);
             held.retainAll(wanted);
         }

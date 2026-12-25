@@ -1,5 +1,6 @@
-import { settle } from './look.js';
-import { HOTBAR, aim, middleOf, placeText, plain, sameBlock, selectSlot } from './hands.js';
+import { flatDistance, settle } from './look.js';
+import { HOTBAR, aim, placeText, plain, sameBlock, selectSlot } from './hands.js';
+import { turnTo } from './mine.js';
 import { meant } from './names.js';
 
 // Clicking these with something in hand opens or changes them, and does not place or eat
@@ -40,11 +41,12 @@ export async function consume(ctx, { item_name }) {
 
     // the same button opens a chest or feeds an animal, so look at nothing of the kind
     let state = await ctx.nextState();
-    const { yaw } = state;
+    const { yaw, pitch } = state;
     const inTheWay = () => state.target && (state.target.entity !== undefined || REACTS.test(state.target.name));
-    for (const [turn, pitch] of [[0, -35], [90, -35], [180, -35], [270, -35], [0, -80], [0, 60]]) {
+    // as little as will do
+    for (const [side, up] of [[0, 25], [30, 0], [-30, 0], [0, 50], [70, 20], [-70, 20], [180, 20], [0, 90]]) {
         if (!inTheWay()) break;
-        await body.aimAlong(yaw + turn, pitch);
+        await body.aimAlong(yaw + side, Math.max(-90, pitch - up));
         await settle(ctx);
         state = await ctx.nextState();
     }
@@ -73,13 +75,21 @@ export async function placeHere(ctx, { type }) {
     const start = await ctx.nextState();
     let tries = 0;
     for (let turn = 0; turn < 4 && tries < 5; turn++) {
-        await body.aimAlong(start.yaw + turn * 90, 45);
-        await settle(ctx);
-        const state = await ctx.nextState();
-        for (const { spot, ground } of await spots(ctx, state)) {
+        let state = await ctx.nextState();
+        let free = await spots(ctx, state);
+        if (!free.length) { // the ground around is not known: look at it
+            await body.aimAlong(start.yaw + turn * 90, 45);
+            await settle(ctx);
+            state = await ctx.nextState();
+            free = await spots(ctx, state);
+        }
+        for (const { spot, ground } of free) {
             if (++tries > 5) break;
-            await aim(ctx, { x: ground[0] + 0.5, y: spot[1], z: ground[2] + 0.5 });
-            const part = await body.partOf(ground, 'up');
+            let part = await body.partOf(ground, 'up');
+            if (part.x === undefined) {
+                await aim(ctx, { x: ground[0] + 0.5, y: spot[1], z: ground[2] + 0.5 });
+                part = await body.partOf(ground, 'up');
+            }
             ctx.check();
             if (part.x === undefined) continue;
             const { target } = await aim(ctx, part);
@@ -107,21 +117,24 @@ export async function placeHere(ctx, { type }) {
         : 'There is no free, level ground in view around you to place it on.');
 }
 
-/** Free places on the ground in front of the player, the best first: [{spot, ground}]. */
+/** Free places on the ground around the player that were seen, those that take the least turning first: [{spot, ground}]. */
 async function spots(ctx, state) {
-    const feet = Math.floor(state.y + 0.01);
-    const cells = [];
-    for (let dx = -3; dx <= 3; dx++) for (let dz = -3; dz <= 3; dz++) cells.push([Math.floor(state.x) + dx, feet, Math.floor(state.z) + dz]);
-    const seen = new Map((await ctx.body.blocksAt(cells.flatMap(([x, y, z]) => [[x, y, z], [x, y - 1, z]]))).map(b => [`${b.x},${b.y},${b.z}`, b]));
+    const { memory } = ctx.body;
+    const [cx, y, cz] = [Math.floor(state.x), Math.floor(state.y + 0.01), Math.floor(state.z)];
+    const found = [];
+    for (let x = cx - 3; x <= cx + 3; x++) {
+        for (let z = cz - 3; z <= cz + 3; z++) {
+            const ground = memory.get(x, y - 1, z);
+            if (memory.get(x, y, z)?.name !== 'air' || ground?.top !== 1 || ground.bottom !== 0 || REACTS.test(ground.name)) continue;
+            const point = { x: x + 0.5, y, z: z + 0.5 };
+            // not where the player stands, nor right against them
+            const beside = Math.max(Math.abs(point.x - state.x), Math.abs(point.z - state.z));
+            if (beside > 0.9 && flatDistance(point, state) < 3.2) found.push({ spot: [x, y, z], ground: [x, y - 1, z], turn: turnTo(state, point) });
+        }
+    }
+    // the memory can be behind what is there
+    const seen = await ctx.body.blocksAt(found.map(({ spot }) => spot));
     ctx.check();
-    const free = ([x, y, z]) => {
-        const ground = seen.get(`${x},${y - 1},${z}`);
-        return seen.get(`${x},${y},${z}`)?.name === 'air' && ground?.top === 1 && ground.bottom === 0 && !REACTS.test(ground.name);
-    };
-    const ahead = { x: state.x - Math.sin(state.yaw * Math.PI / 180) * 2, z: state.z + Math.cos(state.yaw * Math.PI / 180) * 2 };
-    const off = (at) => { const { x, z } = middleOf(at); return Math.hypot(x - ahead.x, z - ahead.z); };
-    // not where the player stands, nor right against them
-    const apart = (at) => { const { x, z } = middleOf(at); return Math.max(Math.abs(x - state.x), Math.abs(z - state.z)) > 0.9; };
-    return cells.filter(at => apart(at) && free(at) && off(at) < 1.8).sort((a, b) => off(a) - off(b))
-        .map(([x, y, z]) => ({ spot: [x, y, z], ground: [x, y - 1, z] }));
+    const taken = new Set(seen.filter(({ name }) => name !== 'air').map(block => `${block.x},${block.y},${block.z}`));
+    return found.filter(({ spot }) => !taken.has(spot.join())).sort((a, b) => a.turn - b.turn);
 }
