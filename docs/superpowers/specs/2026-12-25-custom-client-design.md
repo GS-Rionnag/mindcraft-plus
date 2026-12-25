@@ -1,6 +1,6 @@
 # Custom client design
 
-Date: 2026-12-25. Status: draft, waiting for the owner's approval.
+Date: 2026-12-25. Status: approved by the owner on 2026-12-25.
 Items marked **(my call)** were chosen by the bot, not the owner.
 
 ## Intent
@@ -70,8 +70,8 @@ Mod in the owner's client (Java, Fabric)
 ### The mod
 
 - A new Fabric client mod **(my call: Fabric rather than injection, since it is the supported way to load code)** in
-  `client-mod/` in the mindcraft-plus repository, for one Minecraft version to begin with. **Open question
-  for the owner:** 26.1.2 is recommended, because it is the version of most of their Fabric instances.
+  `client-mod/` in the mindcraft-plus repository, for Minecraft 26.1.2 (the owner's choice).
+  One version to begin with.
 - **Reader:** the player's state, inventory, open screen, blocks, entities, chat, HUD and sounds.
 - **Motor:** runs in the client each tick and frame. It takes small intents from Node, such as "aim at this point",
   "hold forward and sprint", "press attack until told to stop", "click this slot", "type this", and turns them into key
