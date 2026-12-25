@@ -89,8 +89,8 @@ export class Games {
         let wake = [];
         const work = async (lane) => {
             while (left && !this.stopping) {
-                const job = next(waiting, { mod: null, bots: [], repeat: null, played: new Map(), ...lane.child ? lane : {} });
-                if (!job) { // another game may still give one back
+                const job = next(waiting, { mod: null, bots: [], repeat: null, played: new Map(), ...lane.child ? lane : {} }, this.lanes.filter(other => other !== lane && other.child).map(({ mod }) => mod));
+                if (!job) { // another game takes what is left, or may give one back
                     await new Promise(resolve => { wake.push(resolve); });
                     continue;
                 }

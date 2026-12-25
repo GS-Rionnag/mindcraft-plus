@@ -5,6 +5,7 @@ const NEW_GAME = 45; // seconds, for a candidate with another mod
 const NEW_BOT = 8;
 const A_HEAT_LATER = 20; // what it is worth not to run ahead
 const MOST_AHEAD = 3; // heats
+const SOON = MOST_AHEAD + 1; // runs that a game with the right mod gets through sooner than another could be started: all that one candidate can have open
 
 /** Every run there is to do. The runs of one course and repeat, one for each candidate, are a heat. */
 export function plan(courses, candidates, first, repeats) {
@@ -25,8 +26,10 @@ export function plan(courses, candidates, first, repeats) {
  * @param {Object[]} waiting - runs, by heat.
  * @param {{mod, bots: string[], repeat, played: Map}} game - the mod it runs with, whose bots are up in it, which repeat it played
  *   last and how often it had each candidate.
+ * @param {string[]} others - the mods of the other games.
+ * @returns the run, or null when there is none, or none that is not better left to another game.
  */
-export function next(waiting, game) {
+export function next(waiting, game, others = []) {
     if (!waiting.length) return null;
     const oldest = Math.min(...waiting.map(({ heat }) => heat));
     let best = null;
@@ -38,6 +41,11 @@ export function next(waiting, game) {
         const up = game.bots.includes(name) && game.repeat === job.repeat;
         const cost = (other_mod ? NEW_GAME : 0) + (up ? 0 : NEW_BOT) + A_HEAT_LATER * (job.heat - oldest) + (game.played.get(name) ?? 0) / 1000;
         if (!best || cost < best.cost) best = { cost, job };
+    }
+    const { mod } = best.job.candidate.origin;
+    if (game.mod !== null && game.mod !== mod && others.includes(mod)) {
+        const same = waiting.filter(job => job.heat <= oldest + MOST_AHEAD && job.candidate.origin.mod === mod).length;
+        if (same <= SOON * others.filter(other => other === mod).length) return null;
     }
     waiting.splice(waiting.indexOf(best.job), 1);
     return best.job;

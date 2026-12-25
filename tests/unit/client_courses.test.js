@@ -84,7 +84,7 @@ test('a bot that crashes is not called better for the runs it finished', () => {
     const rows = Array.from({ length: 6 }, (_, repeat) => ['a', 'b'].map(candidate => ({ candidate, course: 'flat', repeat, success: true,
         score: (candidate === 'a' ? 60 : 90) + repeat, time: candidate === 'a' ? 20 : 10, deaths: 0, damage: 0, still: 0, note: '', error: null, turned: 80, nods: 1, jitter: 0 }))).flat();
     const run = (more) => summarize({ when: 'today', suite: 'basic', courses: ['flat'], candidates: [{ name: 'a' }, { name: 'b' }], options: { tick_rate: 20, patience: 5 }, minutes: 1, rows: [...rows, ...more] });
-    assert.match(run([]), /\*\*better\*\* \| -10\.0 s .*faster/);
+    assert.match(run([]), /\*\*better\*\*, as safe and faster \|.*-10\.00 s .*faster/);
     assert.match(run([{ candidate: 'b', course: 'flat', repeat: 6, error: 'the bot crashed' }]), /not settled: it had more errors: 1 on flat, where a had 0/);
     // a mod can bring the game down or slow it, so it does not matter what the error says
     for (const error of ['the runner failed: console: the game closed', 'the runner failed: status: the game hung, with no answer for 60 s',
@@ -113,7 +113,7 @@ test('a bot that has no valid run of a course is not called better for the other
 
 test('a worse candidate is called so whatever else went wrong, but not for the errors of the first', () => {
     const rows = Array.from({ length: 8 }, (_, repeat) => ['a', 'b'].flatMap(candidate => ['easy', 'hard'].map(course => ({ candidate, course, repeat, success: true,
-        score: (candidate === 'a' ? 90 : 60) + repeat, time: 9, deaths: 0, damage: 0, still: 0, note: '', error: null, turned: 80, nods: 1, jitter: 0 })))).flat();
+        score: (candidate === 'a' ? 90 : 60) + repeat, time: candidate === 'a' ? 9 : 19, deaths: 0, damage: 0, still: 0, note: '', error: null, turned: 80, nods: 1, jitter: 0 })))).flat();
     const run = (...errors) => summarize({ when: 'today', suite: 'basic', courses: ['easy', 'hard'], candidates: [{ name: 'a' }, { name: 'b' }], options: { tick_rate: 20, patience: 5 }, minutes: 1,
         rows: [...rows, ...errors.map(([candidate, course]) => ({ candidate, course, repeat: 9, error: 'the bot crashed' }))] });
     assert.match(run(), /\*\*worse\*\*/);
@@ -125,8 +125,8 @@ test('a head nothing is known of is not called no worse', () => {
     const run = (head, repeats = 6) => summarize({ when: 'today', suite: 'basic', courses: ['flat'], candidates: [{ name: 'a' }, { name: 'b' }], options: { tick_rate: 20, patience: 5 }, minutes: 1,
         rows: Array.from({ length: repeats }, (_, repeat) => ['a', 'b'].map(candidate => ({ candidate, course: 'flat', repeat, success: candidate === 'b', score: (candidate === 'a' ? 5 : 90) + repeat,
             time: 9, deaths: 0, damage: 0, still: 0, closest: 1, start_distance: 20, note: '', error: null, ...head }))).flat() });
-    assert.match(run({ turned: null, nods: null, jitter: null }), /\*\*better\*\*, but how it moves its head is not known .*\| not known \|/);
-    assert.match(run({ turned: 80, nods: 1, jitter: 0 }), /\*\*better\*\* \|.*\| nods no more, the rest not known \|/);
+    assert.match(run({ turned: null, nods: null, jitter: null }), /\*\*better\*\*, gets there more often or less hurt, but how it moves its head is not known .*\| not known \|/);
+    assert.match(run({ turned: 80, nods: 1, jitter: 0 }), /\*\*better\*\*, gets there more often or less hurt \|.*\| nods no more, the rest not known \|/);
     assert.match(run({ turned: 80, nods: 1, jitter: 0 }, 2), /\| not known \|/);
 });
 
@@ -185,7 +185,7 @@ test('a faster bot that jerks its head about is not better', () => {
     const rows = (nods, turned) => Array.from({ length: 6 }, (_, repeat) => ['a', 'b'].map(candidate => ({ candidate, course: 'flat', repeat, success: true, score: candidate === 'a' ? 60 : 90,
         time: candidate === 'a' ? 20 : 10, deaths: 0, damage: 0, still: 0, note: '', error: null, nods: candidate === 'a' ? 0 : nods, turned: candidate === 'a' ? 100 : turned }))).flat();
     const run = (...args) => summarize({ when: 'today', suite: 'basic', courses: ['flat'], candidates: [{ name: 'a' }, { name: 'b' }], options: { tick_rate: 20, patience: 5 }, minutes: 1, rows: rows(...args) });
-    assert.match(run(0, 105), /\*\*better\*\*.*faster \| no worse/);
+    assert.match(run(0, 105), /\*\*better\*\*.*faster \| no odder/);
     assert.match(run(1, 105), /not better: it nods more, \+1\.0 a run/);
     assert.match(run(0, 300), /not better: it turns its head more/);
 });
@@ -254,7 +254,12 @@ function simulate(count, games, mods, repeats = 6) {
     const lanes = Array.from({ length: games }, (_, game) => ({ game, at: 0, mod: null, bots: [], repeat: null, played: new Map(), started: 0 }));
     while (waiting.length) {
         const lane = lanes.reduce((a, b) => b.at < a.at ? b : a);
-        const { heat, course, repeat, candidate: { name, origin: { mod } } } = next(waiting, lane);
+        const job = next(waiting, lane, lanes.filter(other => other !== lane && other.started).map(({ mod }) => mod));
+        if (!job) { // until the next run ends
+            lane.at = Math.min(...lanes.filter(({ at }) => at > lane.at).map(({ at }) => at)) + 0.01;
+            continue;
+        }
+        const { heat, course, repeat, candidate: { name, origin: { mod } } } = job;
         if (lane.mod !== mod) { lane.at += 45; lane.started++; }
         const from = lane.at + (lane.bots.includes(name) ? 0 : 8);
         // some candidates are quicker than others
@@ -288,7 +293,7 @@ test('the runs of a heat are at about the same time', () => {
 test('candidates change games when they share a mod, and keep theirs when a change would take a new game', () => {
     const { rows } = simulate(8, 8, false);
     assert.ok(new Set(rows.filter(({ candidate }) => candidate === 'c0').map(({ game }) => game)).size > 1);
-    assert.ok(simulate(8, 8, true).started <= 14);
+    assert.ok(simulate(8, 8, true).started === 8);
 });
 
 test('the games of a race never have a slot of the queue or of another race', () => {
@@ -419,6 +424,6 @@ test('the record of a round says who tried what, without the folders of a PC', (
     Object.assign(run.candidates[1], { from: 'C:\\Users\\somebody\\ideas\\b', by: 'worker 3', idea: 'holds | the button' });
     const text = roundText(2, { ...run, compared: compareAll(run) }, null);
     assert.match(text, /## Round 2, 2026-12-25/);
-    assert.match(text, /\| b \| worker 3 \| holds \/ the button \| better, as safe and faster \| -1\.03 s \| - \| b, commit unknown/);
+    assert.match(text, /\| b \| worker 3 \| holds \/ the button \| better, as safe and faster \| -1\.04 s \| - \| b, commit unknown/);
     assert.doesNotMatch(text, /somebody/);
 });
