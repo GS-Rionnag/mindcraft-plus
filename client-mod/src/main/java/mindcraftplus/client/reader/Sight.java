@@ -261,6 +261,11 @@ public final class Sight {
             AABB box = entity.getBoundingBox();
             if (box.contains(eye) || box.clip(eye, point).isPresent()) return false;
         }
+        return open(point);
+    }
+
+    /** Whether no block is between the eye and a point, not even grass: what a click would meet. */
+    public boolean open(Vec3 point) {
         return BlockGetter.traverseBlocks(eye, point, level,
             (world, pos) -> world.getBlockState(pos).getShape(world, pos).clip(eye, point, pos) != null ? Boolean.FALSE : null,
             world -> Boolean.TRUE);

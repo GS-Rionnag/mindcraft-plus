@@ -241,3 +241,28 @@ test('behind a shield there is no trident in the hand, which would be thrown', (
     const only = kitOf([item(0, 'trident'), item(40, 'shield')], 0);
     assert.notEqual(only.melee.name, 'trident');
 });
+
+test('one it cannot hit from where it stands it hits from beside, or leaves for another', async () => {
+    const cow = (x, z, fenced) => at('cow', x, z, { still: true, fenced });
+    // from straight before it something is in the way, and not from the side
+    const beside = await among([cow(0.5, 6, ({ x }) => Math.abs(x - 0.5) < 0.8)], attack('cow'));
+    assert.match(beside.log, /You killed 1 cow/);
+    const other = await among([cow(0.5, 6, () => true), cow(3.5, 10)], attack('cow'));
+    assert.match(other.log, /You killed 1 cow/);
+    const alone = await among([cow(0.5, 6, () => true)], attack('cow'));
+    assert.match(alone.log, /You cannot hit the cow/);
+    assert.ok(alone.body.ticks < 20 * 30, `${alone.body.ticks} ticks`);
+});
+
+test('one it gave up on is fought when it hits', async () => {
+    const { log } = await among([at('zombie', 0.5, 4, { fenced: ({ ticks }) => ticks }), at('zombie', 9, 30, { speed: 0 })], attack('zombie', 1), {
+        on_tick: (own) => { own.player.pos.ticks = own.ticks < 200; },
+        health: 60,
+    });
+    assert.match(log, /You killed 1 zombie/);
+});
+
+test('one that lies dying is no enemy that comes too near', async () => {
+    const { log } = await among([at('zombie', 0.5, 5, { dying: 1, health: 0 }), at('zombie', 0.5, 20, { speed: 0 })], task('shoot', zombie), { items: BOW });
+    assert.match(log, /^You killed 1 zombie/);
+});

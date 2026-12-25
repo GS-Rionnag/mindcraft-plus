@@ -175,6 +175,7 @@ export class SimFight extends SimBody {
         const { x, z } = this.player.pos;
         const away = Math.hypot(foe.x - x, foe.z - z);
         const off = Math.abs(wrap(Math.atan2(x - foe.x, foe.z - z) * 180 / Math.PI - this.yaw));
+        if (foe.fenced?.(this.player.pos)) return false; // something stands between, though it is seen over that
         return away < 2.9 + foe.width / 2 && Math.sin(off * Math.PI / 180) * away < foe.width / 2 - 0.05 && off < 90
             && !this.mobs.some(mob => mob !== foe && !mob.gone && Math.hypot(mob.x - x, mob.z - z) < away - 0.3 && Math.abs(wrap(Math.atan2(x - mob.x, mob.z - z) * 180 / Math.PI - this.yaw)) < 8);
     }

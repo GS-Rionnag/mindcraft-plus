@@ -268,10 +268,22 @@ const SCENES = {
         if (body.state.health < 14) throw new Error(`${body.state.health} health left: ${message}`);
         return message;
     },
+    /** Cows that stand in the middle of a block of fence. One can be hit over the fence, or it says before long that none can. */
+    async fenced() {
+        await reset({ when: 'day' });
+        await server(`fill -2 ${G} 4 4 ${G} 10 oak_fence`);
+        for (let i = 0; i < 8; i++) await summon('cow', -0.5 + i % 4, 6 + 2 * Math.floor(i / 4));
+        const began = Date.now();
+        const { status: end, message } = await run('attack', { target: { entity_type: 'cow' } });
+        const took = Math.round((Date.now() - began) / 1000);
+        if (end !== 'done' && !/You cannot (hit|get to)/.test(message) || took > 80) throw new Error(`${end} after ${took} s: ${message}`);
+        return end === 'done' ? `${took} s` : `not won after ${took} s: ${message}`;
+    },
     /** One cow of eight in a pen. */
     async pen() {
         await reset({ when: 'day' });
-        await server(`fill -2 ${G} 4 4 ${G} 10 oak_fence outline`);
+        await server(`fill -2 ${G} 4 4 ${G} 10 oak_fence`);
+        await server(`fill -1 ${G} 5 3 ${G} 9 air`);
         await server(`fill 0 ${G} 4 1 ${G} 4 air`);
         for (let i = 0; i < 8; i++) await summon('cow', -0.5 + i % 4, 6 + 2 * Math.floor(i / 4));
         const began = Date.now();

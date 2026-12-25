@@ -465,6 +465,15 @@ public final class Motor {
             Vec3 look = new Vec3(-Math.sin(Math.toRadians(yaw)) * Math.cos(down), -Math.sin(down), Math.cos(Math.toRadians(yaw)) * Math.cos(down));
             if (to.dot(look) > Math.cos(Math.toRadians(STARE))) pitch = Math.max(high, low);
         }
+        // over the fence it stands behind, and not into it
+        Sight sight = Sight.now();
+        Vec3 flatWay = new Vec3(now.x - eye.x, 0, now.z - eye.z).normalize();
+        pitch = Heights.free(pitch, Math.min(high, low), Math.max(high, low), at -> {
+            double down = Math.toRadians(at);
+            Vec3 way = new Vec3(flatWay.x * Math.cos(down), -Math.sin(down), flatWay.z * Math.cos(down));
+            for (Vec3 stare : stares) if (stare.subtract(eye).normalize().dot(way) > Math.cos(Math.toRadians(STARE))) return false;
+            return creature.contains(eye) || creature.clip(eye, eye.add(way.scale(near + 2))).map(sight::open).orElse(false);
+        });
         return new double[] {yaw, pitch, Math.toDegrees(Math.atan2(creature.getXsize() / 4, near))};
     }
 
