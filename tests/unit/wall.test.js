@@ -10,12 +10,14 @@ import path from 'node:path';
 import process from 'node:process';
 import { after, test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { WebSocket } from 'ws';
 import { Feedback } from '../wall/feedback.js';
 import { Films } from '../wall/films.js';
 import { History } from '../wall/history.js';
 import { Here } from '../wall/machines.js';
 import { frames } from '../wall/mp4.js';
+import { Recordings } from '../wall/recordings.js';
 import { Wall, serve } from '../wall/server.js';
 import { Log, Source } from '../wall/source.mjs';
 import { commandWords, keyWords, momentWords, outcome, partWords } from '../wall/words.js';
@@ -366,7 +368,7 @@ test('a page gets a film in pieces, and its notes go out in one letter whose ans
     writeFileSync(file, madeFilm());
     const sent = [];
     const mailbox = { handle: null, answers: [], send: (to, subject, body) => { sent.push({ to, subject, body: readFileSync(body, 'utf8') }); return Promise.resolve('msg_1'); }, mail: () => Promise.resolve(mailbox.answers) };
-    const wall = new Wall({ machines: [new Here({ runs, slots })], feedback: new Feedback(path.join(dir, 'feedback'), mailbox), who: () => Promise.resolve([]), films: new Films({ from: [file], dir: path.join(dir, 'notes') }) });
+    const wall = new Wall({ machines: [new Here({ runs, slots })], feedback: new Feedback(path.join(dir, 'feedback'), mailbox), who: () => Promise.resolve([]), films: new Films({ from: [file], dir: path.join(dir, 'notes') }), recordings: new Recordings(path.join(dir, 'recordings')) });
     const server = await serve(wall, 0);
     const at = `http://127.0.0.1:${server.address().port}`;
     try {
@@ -444,4 +446,114 @@ test('a run that the queue sends to another computer is shown once, from there a
     assert.deepEqual(shown(), [['here/a', 'nzxt'], ['here/b', 'this PC']]);
     known(far, { id: 'place-1', sent_by: 'a' });
     assert.deepEqual(shown(), [['here/b', 'this PC'], ['nzxt/place-1', 'nzxt']]);
+});
+
+// ---- runs that were filmed ----
+
+/** A run of ten ticks with a film of ten pictures: two chapters, three ticks of thinking, and places on a line. */
+function madeRun(dir, id, { began, shift = 0, waits = [], run = {}, events = [] }) {
+    const at = path.join(dir, id);
+    mkdirSync(at, { recursive: true });
+    writeFileSync(path.join(at, 'film.mp4'), madeFilm(id));
+    writeFileSync(path.join(at, 'ticks.json.gz'), gzipSync(JSON.stringify({ fields: ['tick', 'at', 'waits'], ticks: Array.from({ length: 10 }, (_, n) => [n, [10 * (n + shift), 64, 0], waits.includes(n) ? 1 : 0]) })));
+    writeFileSync(path.join(at, 'events.jsonl'), [{ n: 0, kind: 'task', text: 'go to the house' }, { n: 6, kind: 'task', text: 'dig' }, ...events].map(event => JSON.stringify(event)).join('\n'));
+    writeFileSync(path.join(at, 'run.json'), JSON.stringify({ id, scenario: 'big', title: 'First night', commit: 'aaaaaaa', began, ended: began + 500, result: 'home', film: { per_tick: 1 },
+        chapters: [{ id: 'house', title: 'At the old house', edition: 'e1', from: 0, to: 4, result: 'done' }, { id: 'mine', title: 'The old mine', edition: 'e1', from: 5, to: 9, result: 'done' }], ...run }));
+}
+
+test('a run says how far it came, how fast against the last one, and what was thinking', async () => {
+    const { dir } = folders();
+    const runs = path.join(dir, 'recordings');
+    madeRun(runs, 'one', { began: 1000 });
+    madeRun(runs, 'two', { began: 2000, waits: [1, 2, 3], run: { stand_in: 'brain.js', clean: false } });
+    madeRun(runs, 'broken', { began: 500, run: { ended: null } });
+    writeFileSync(path.join(dir, 'lessons.json'), JSON.stringify([{ sentence: 'Keep the button held', commit: null }]));
+    const recordings = new Recordings(runs);
+    assert.deepEqual(recordings.list().map(({ id }) => id), ['two', 'one', 'broken']);
+    assert.deepEqual(recordings.shown(), { latest: 'two', best: null, by: null });
+    recordings.setBest('one');
+    assert.deepEqual(recordings.shown(), { latest: 'two', best: 'one', by: 'owner' });
+    const two = await recordings.about(recordings.get('two'));
+    // ten ticks are half a second, and three of them were thinking
+    assert.deepEqual(two.chapters.map(({ title, from, to, seconds, against }) => [title, from, to, seconds, against]), [['At the old house', 0, 4, 0.1, 'as fast'], ['The old mine', 5, 9, 0.25, 'as fast']]);
+    assert.match(two.summary, /as fast as last time\. .*Came as far as: The old mine/);
+    assert.deepEqual([two.newer, two.not_yet, two.warnings.length], [null, ['Keep the button held'], 2]);
+    const one = await recordings.about(recordings.get('one'));
+    assert.deepEqual([one.newer, one.best, one.best_by], ['two', true, 'owner']);
+    assert.match((await recordings.about(recordings.get('broken'))).summary, /^Broke off after 0:0/);
+});
+
+test('the same moment of another run is the nearest place in the same chapter and task, or none', () => {
+    const { dir } = folders();
+    madeRun(dir, 'old', { began: 1 });
+    madeRun(dir, 'new', { began: 2, shift: -1 });
+    madeRun(dir, 'far', { began: 3, shift: 100 });
+    madeRun(dir, 'other', { began: 4, run: { chapters: [{ id: 'tree', title: 'The first tree', from: 0, to: 9 }] } });
+    const recordings = new Recordings(dir);
+    const same = (row, id) => recordings.sameMoment(recordings.get('old'), row, recordings.get(id));
+    assert.deepEqual(same(2, 'new'), { row: 3, same: true });
+    assert.deepEqual(same(4, 'new'), { row: 0, same: false }); // it is there only in the next chapter
+    assert.deepEqual(same(7, 'new'), { row: 8, same: true });
+    assert.deepEqual(same(5, 'new'), { row: 5, same: false }); // at that place it does something else
+    assert.deepEqual(same(2, 'far'), { row: 0, same: false });
+    assert.equal(same(2, 'other'), null);
+});
+
+test('a note to a run goes through its states, from the page and from the command, until the owner says good', async () => {
+    const { dir, runs, slots } = folders();
+    const at = path.join(dir, 'recordings');
+    madeRun(at, 'old', { began: 1 });
+    madeRun(at, 'new', { began: 2 });
+    const sent = [];
+    const mailbox = { send: (to, subject, body) => { sent.push(readFileSync(body, 'utf8')); return Promise.resolve(`msg_${sent.length}`); }, mail: () => Promise.resolve([]) };
+    const wall = new Wall({ machines: [new Here({ runs, slots })], feedback: new Feedback(path.join(dir, 'feedback'), mailbox), who: () => Promise.resolve([]), films: new Films({ from: [], dir: path.join(dir, 'notes') }), recordings: new Recordings(at) });
+    const server = await serve(wall, 0);
+    const host = `http://127.0.0.1:${server.address().port}`;
+    const get = async (where) => (await fetch(`${host}${where}`)).json();
+    const say = (what, body) => fetch(`${host}/films/old/${what}`, { method: 'POST', headers: { origin: host }, body: JSON.stringify(body) });
+    const note = (...words) => new Promise(resolve => {
+        const child = spawn(process.execPath, [path.join(root, 'tests/wall/note.mjs'), ...words], { env: { ...process.env, TEST_WALL_RECORDINGS: at } });
+        child.on('close', resolve);
+    });
+    const now = async () => (await get('/films/old')).notes.map(({ number, state }) => [number, state]);
+    try {
+        assert.deepEqual((await get('/films')).map(({ id, run, latest }) => [id, run, latest]), [['new', true, true], ['old', true, false]]);
+        await say('keep', { note: { from: 6, to: 8, text: 'It lets go of the button' } });
+        await say('keep', { note: { from: 1, to: 2, text: 'Too stiff' } });
+        assert.deepEqual(await now(), [[2, null], [1, null]]);
+        await say('drop', { note: { id: '2' } });
+        assert.deepEqual(await now(), [[1, null]]);
+        assert.equal((await say('answer', { number: 1, state: 'good' })).status, 400); // nothing came back yet
+        assert.deepEqual(await (await say('send', {})).json(), { state: 'sent', problem: null });
+        assert.match(sent[0], /Note 1\. From frame 6 to 8[\s\S]*Chapter: mine\. Rows 6 to 8\.[\s\S]*note\.mjs" <number> understood/);
+        assert.equal((await say('keep', { note: { id: '1', from: 6, to: 8, text: 'other words' } })).status, 400); // people work on it
+
+        assert.equal(await note('1', 'good', 'fine'), 2); // that is the owner's to say
+        assert.equal(await note('9', 'understood', 'x'), 2);
+        assert.equal(await note('1', 'look', 'now it holds'), 2); // without a film of it
+        const picture = path.join(dir, 'aim.jpg');
+        writeFileSync(picture, 'jpg');
+        assert.equal(await note('1', 'understood', 'It stops at each block. It will hold on.', '--picture', picture), 0);
+        const [seen] = (await get('/films/old')).notes;
+        assert.equal(await (await fetch(`${host}/films/old/note/1/${seen.states.at(-1).picture}`)).text(), 'jpg');
+        assert.equal((await fetch(`${host}/films/old/note/1/note.json`)).status, 404);
+        assert.equal((await say('answer', { number: 1, state: 'not_meant', text: ' ' })).status, 400);
+        await say('answer', { number: 1, state: 'not_meant', text: 'Only when it turns' });
+        assert.match(sent[1], /to note 1: Not what I meant:\n"Only when it turns"/);
+        assert.equal(await note('1', 'changing', 'It learns to hold on'), 0);
+        assert.deepEqual(await get('/changed'), []);
+        assert.equal(await note('1', 'look', 'Before in 6 of 8 runs, now in none', '--run', 'new'), 0);
+        const [{ before, after }] = await get('/changed');
+        assert.deepEqual([before.from, before.film, after.id, after.from, after.same], [6, true, 'new', 6, true]);
+        await say('answer', { number: 1, state: 'not_yet', text: 'Still once' });
+        assert.deepEqual([await now(), await get('/changed')], [[[1, 'not_yet']], []]);
+        assert.equal(await note('1', 'look', 'Now in none', '--run', 'new'), 0);
+        await say('answer', { number: 1, state: 'good' });
+        assert.deepEqual(await now(), [[1, 'good']]);
+        assert.match(sent.at(-1), /to note 1: Good\./);
+    } finally {
+        server.close();
+        server.closeAllConnections();
+        wall.machines[0].close();
+    }
 });

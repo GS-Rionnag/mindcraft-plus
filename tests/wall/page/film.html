@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>Films of the bot</title>
+<title>The big run</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath fill='%23388e5a' d='M1 0l6 4-6 4z'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/page.css">
 <link rel="stylesheet" href="/film.css">
@@ -12,14 +12,20 @@
 </head>
 <body>
 <header>
-    <nav><a href="/film" aria-current="page">Films</a><a href="/">Live tests</a></nav>
+    <nav><a href="/" aria-current="page">The big run</a><a href="/live">Live tests</a></nav>
     <label id="which_label">Film <select id="which"></select></label>
+    <button id="changed" type="button" class="act" hidden></button>
     <p id="trouble" role="status"></p>
 </header>
 <p id="nothing" hidden>There is no film yet. A film that is put in the films folder shows up here.</p>
+<div id="told" hidden>
+    <p id="summary"></p>
+    <button id="best" type="button">This is the best</button>
+    <ul id="notices"></ul>
+</div>
 <main id="film" hidden>
     <section id="watch">
-        <div id="stage"><video id="video" preload="auto" muted playsinline></video><canvas id="drawing"></canvas></div>
+        <div id="stage"><video id="video" preload="auto" muted playsinline></video><canvas id="drawing"></canvas><p id="skipped" role="status" hidden></p></div>
         <div id="controls">
             <button id="back" type="button" title="One frame back (Left)" aria-label="One frame back">&#8249; Frame</button>
             <button id="play" type="button" title="Space">Play</button>
@@ -29,13 +35,15 @@
                 <option value="1" selected>normal</option><option value="2">2 times</option><option value="4">4 times</option>
             </select></label>
             <output id="clock"></output>
+            <label id="full_label"><input id="full" type="checkbox"> Play pauses in full</label>
             <span class="gap"></span>
             <button id="draw" type="button" aria-pressed="false" title="D">Draw</button>
             <button id="undo" type="button" title="Ctrl+Z">Take back</button>
         </div>
         <canvas id="whole" role="slider" tabindex="0" aria-label="The whole film" aria-valuemin="0"></canvas>
         <canvas id="near" aria-label="The frames around this one. Drag to mark a stretch"></canvas>
-        <p id="hint">Drag over the frames to mark a stretch, or press <kbd>I</kbd> where it begins and <kbd>O</kbd> where it ends. The wheel shows more or fewer frames.</p>
+        <p id="hint">Drag over the frames to mark a stretch, or press <kbd>I</kbd> where it begins and <kbd>O</kbd> where it ends. <kbd>N</kbd> stops the film, marks the last 3 seconds and lets you write.</p>
+        <section id="chapters_box" hidden><h2>Chapters</h2><ol id="chapters"></ol></section>
     </section>
     <aside>
         <form id="note">
@@ -46,7 +54,7 @@
                 <button id="clear" type="button" >Unmark</button>
             </div>
             <label for="text">What is wrong here, and what would a person do?</label>
-            <textarea id="text" rows="4" maxlength="4000" title="N"></textarea>
+            <textarea id="text" rows="4" maxlength="20000" title="N"></textarea>
             <div class="note_row"><button id="keep" type="submit" title="Ctrl+Enter">Keep note</button><p id="state" role="status"></p></div>
         </form>
         <section>
@@ -63,7 +71,8 @@
                 <dt><kbd>I</kbd> <kbd>O</kbd></dt><dd>the stretch begins, ends here</dd>
                 <dt><kbd>R</kbd></dt><dd>repeat the stretch</dd>
                 <dt><kbd>D</kbd></dt><dd>draw on the picture</dd>
-                <dt><kbd>N</kbd></dt><dd>write the note</dd>
+                <dt><kbd>N</kbd></dt><dd>stop, mark the last 3 seconds, write the note</dd>
+                <dt>Wheel</dt><dd>more or fewer frames in the lower strip</dd>
                 <dt><kbd>Ctrl</kbd> <kbd>Enter</kbd></dt><dd>keep the note</dd>
                 <dt><kbd>Ctrl</kbd> <kbd>Z</kbd></dt><dd>take back what was drawn last</dd>
                 <dt><kbd>Esc</kbd></dt><dd>leave the text, stop drawing, unmark</dd>
@@ -71,5 +80,25 @@
         </details>
     </aside>
 </main>
+
+<dialog id="again_box" aria-labelledby="again_title">
+    <div class="again_head"><h2 id="again_title"></h2><button id="again_close" type="button">Close</button></div>
+    <blockquote id="again_said"></blockquote>
+    <p id="again_told"></p>
+    <div class="pair">
+        <figure><figcaption>Before</figcaption><video id="before" muted playsinline preload="auto"></video></figure>
+        <figure><figcaption id="after_words">Now</figcaption><video id="after" muted playsinline preload="auto"></video></figure>
+    </div>
+    <div class="again_foot">
+        <button id="pair_play" type="button">Stop</button>
+        <label>Speed <select id="pair_speed"><option value="0.25">a quarter</option><option value="0.5">half</option><option value="1" selected>normal</option></select></label>
+        <span class="gap"></span>
+        <button id="good" type="button">Good</button>
+        <label class="wide">or not yet, because <input id="because" type="text" maxlength="4000"></label>
+        <button id="not_yet" type="button">Not yet</button>
+        <button id="again_next" type="button">Next note</button>
+    </div>
+    <p id="again_state" role="status"></p>
+</dialog>
 </body>
 </html>

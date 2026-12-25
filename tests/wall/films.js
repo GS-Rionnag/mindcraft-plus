@@ -13,10 +13,31 @@ const places = () => process.env.TEST_WALL_FILMS?.split(path.delimiter).filter(p
     ?? [path.join(process.env.MINDCRAFT_TESTS_DIR || path.join(tmpdir(), 'mindcraft-plus-tests'), 'films')];
 const notes_folder = process.env.TEST_WALL_NOTES || path.join(process.env.LOCALAPPDATA || path.join(homedir(), '.local/share'), 'mindcraft-plus-tests', 'film-notes');
 const DEEP = 2; // folders below a named one
-const MOST = { text: 4000, lines: 300, points: 5000, pictures: 40 };
+const MOST = { text: 20000, lines: 300, points: 5000, pictures: 40 };
 const PART = 64 * 1024;
 
 const wrong = (what) => new Error(`This note cannot be kept: ${what}`);
+
+/**
+ * What a page sent as a note, checked: {from, to, from_s, to_s, text, lines}.
+ * @param {Object} note - {from, to, text, lines: [{frame, points: [[x, y]]}]}, frames counted from 0, points from 0 to 1.
+ */
+export function checkedNote(film, { from, to, text = '', lines = [] }) {
+    const last = film.times.length - 1;
+    const frame = (value) => Number.isInteger(value) && value >= 0 && value <= last;
+    if (!frame(from) || !frame(to) || to < from) throw wrong('its stretch is not in the film');
+    if (typeof text !== 'string' || text.length > MOST.text) throw wrong('its text is too long');
+    const good = ({ frame: at, points }) => frame(at) && Array.isArray(points) && points.length <= MOST.points
+        && points.every(point => Array.isArray(point) && point.length === 2 && point.every(value => value >= 0 && value <= 1));
+    if (!Array.isArray(lines) || lines.length > MOST.lines || !lines.every(good)) throw wrong('its drawing is not right');
+    if (!text.trim() && !lines.length) throw wrong('it says nothing');
+    return { from, to, from_s: film.times[from], to_s: film.times[to], text: text.trim(), lines: lines.map(({ frame: at, points }) => ({ frame: at, points })) };
+}
+
+/** The pictures that were drawn on, out of what a page sent: [{frame, body}]. */
+export const drawnPictures = ({ lines }, pictures = {}) => [...new Set(lines.map(({ frame }) => frame))].slice(0, MOST.pictures)
+    .map(frame => ({ frame, body: String(pictures[frame] ?? '').match(/^data:image\/jpeg;base64,([\w+/=]+)$/)?.[1] })).filter(({ body }) => body)
+    .map(({ frame, body }) => ({ frame, body: Buffer.from(body, 'base64') }));
 
 /** What a film is known by: its length, its beginning and its end. */
 function nameOf(file, size) {
@@ -91,29 +112,17 @@ export class Films {
 
     /**
      * Keeps a note, or a changed one, which then counts as not sent.
-     * @param {Object} note - {id, from, to, text, lines: [{frame, points: [[x, y]]}]}, frames counted from 0, points from 0 to 1.
+     * @param {Object} given - what checkedNote takes, and the id of an older note.
      * @param {Object<string, string>} pictures - frames that were drawn on, as data URLs of JPEGs.
      */
-    keep(film, { id = null, from, to, text = '', lines = [] }, pictures = {}) {
-        const last = film.times.length - 1;
-        const frame = (value) => Number.isInteger(value) && value >= 0 && value <= last;
-        if (!frame(from) || !frame(to) || to < from) throw wrong('its stretch is not in the film');
-        if (typeof text !== 'string' || text.length > MOST.text) throw wrong('its text is too long');
-        const good = ({ frame: at, points }) => frame(at) && Array.isArray(points) && points.length <= MOST.points
-            && points.every(point => Array.isArray(point) && point.length === 2 && point.every(value => value >= 0 && value <= 1));
-        if (!Array.isArray(lines) || lines.length > MOST.lines || !lines.every(good)) throw wrong('its drawing is not right');
-        if (!text.trim() && !lines.length) throw wrong('it says nothing');
+    keep(film, { id = null, ...given }, pictures = {}) {
+        const checked = checkedNote(film, given);
         const notes = this.notes(film.id);
         const before = notes.find(note => note.id === id);
         if (id && !before) throw wrong('it is gone');
-        const note = { id: before?.id ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, from, to, from_s: film.times[from], to_s: film.times[to],
-            text: text.trim(), lines: lines.map(({ frame: at, points }) => ({ frame: at, points })), at: Date.now(), letter: null };
-        for (const at of [...new Set(lines.map(line => line.frame))].slice(0, MOST.pictures)) {
-            const [, data] = String(pictures[at] ?? '').match(/^data:image\/jpeg;base64,([\w+/=]+)$/) ?? [];
-            if (!data) continue;
-            mkdirSync(path.join(this.dir, film.id), { recursive: true });
-            writeFileSync(this.picture(film.id, note.id, at), Buffer.from(data, 'base64'));
-        }
+        const note = { id: before?.id ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, ...checked, at: Date.now(), letter: null };
+        mkdirSync(path.join(this.dir, film.id), { recursive: true });
+        for (const { frame, body } of drawnPictures(note, pictures)) writeFileSync(this.picture(film.id, note.id, frame), body);
         this._write(film.id, [...notes.filter(other => other !== before), note].sort((a, b) => a.from - b.from || a.to - b.to));
         return note;
     }

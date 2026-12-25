@@ -5,7 +5,7 @@
 // README.md here says how it works. While no page is open it does nothing at all.
 
 import { Buffer } from 'node:buffer';
-import { readFileSync, realpathSync } from 'node:fs';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import process from 'node:process';
@@ -17,6 +17,7 @@ import { Films, sendFilm } from './films.js';
 import { History } from './history.js';
 import { Far, Here } from './machines.js';
 import { workspaces } from './orca.js';
+import { Recordings } from './recordings.js';
 import { commandWords, keyWords, withoutGame, momentWords, outcome, partWords } from './words.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -27,8 +28,8 @@ const LEFT_OPEN_MS = 20000; // a page that is loaded again finds everything stil
 const TILE = { fps: 1, now_ms: 1000 };
 const BIG = { fps: 12, now_ms: 250 };
 const SLOW_LINK = 512 * 1024; // bytes on the way to a page, above which it gets no more pictures
-const FILES = { '/': ['index.html', 'text/html'], '/page.js': ['page.js', 'text/javascript'], '/page.css': ['page.css', 'text/css'],
-    '/film': ['film.html', 'text/html'], '/film.js': ['film.js', 'text/javascript'], '/film.css': ['film.css', 'text/css'], '/make.js': ['make.js', 'text/javascript'] };
+const FILES = { '/live': ['index.html', 'text/html'], '/page.js': ['page.js', 'text/javascript'], '/page.css': ['page.css', 'text/css'],
+    '/': ['film.html', 'text/html'], '/film.js': ['film.js', 'text/javascript'], '/film.css': ['film.css', 'text/css'], '/make.js': ['make.js', 'text/javascript'] };
 // workspaces that build tools: what they run is a check of those, whatever the bot does in it
 const TOOL_MAKERS = (process.env.TEST_WALL_TOOLS ?? 'test-wall,test-client').split(',');
 const MOST_BODY = 100000;
@@ -49,12 +50,13 @@ async function small(body, width) {
 }
 
 export class Wall {
-    constructor({ machines = [new Here()], feedback = new Feedback(), history = new History(), who = workspaces, films = new Films() } = {}) {
+    constructor({ machines = [new Here()], feedback = new Feedback(), history = new History(), who = workspaces, films = new Films(), recordings = new Recordings() } = {}) {
         this.machines = machines;
         this.feedback = feedback;
         this.history = history;
         this.who = who;
         this.films = films;
+        this.recordings = recordings;
         this.mail_at = 0;
         this.runs = new Map(); // key: {machine, run, now, view, looking}
         this.order = [];
@@ -350,40 +352,78 @@ export class Wall {
         return entry;
     }
 
-    // ---- films ----
+    // ---- films: runs that were filmed, and loose ones ----
 
-    /** Everything about a film: when each frame shows, its notes and what came back. */
-    film(id) {
-        const film = this.films.get(id);
-        if (!film) return null;
-        this._mail().catch(() => {});
-        const { file: _, ...known } = film;
-        const letters = this.feedback.entries.filter(entry => entry.film?.id === id).map(({ id: letter, state, problem, answers, at }) => ({ id: letter, state, problem, answers, at }));
-        return { ...known, notes: this.films.notes(id), letters };
+    /** All of them, runs first: {id, name, at, seconds, notes, unsent, run, latest, best}. */
+    filmList() {
+        const { latest, best } = this.recordings.shown();
+        const runs = this.recordings.list().map(({ id, name, at, end }) => {
+            const notes = this.recordings.notes(id);
+            return { id, name, at, seconds: end, notes: notes.length, unsent: notes.filter(({ letter }) => !letter).length, run: true, latest: id === latest, best: id === best };
+        });
+        return [...runs, ...this.films.list().map(film => ({ ...film, unsent: 0, run: false }))];
     }
 
-    /** What a page does with the notes of a film. */
-    async noteFilm(id, what, { note, pictures, letter }) {
-        const film = this.films.get(id);
-        if (!film) throw new Error('This film is not there any more.');
-        if (what === 'keep') return { note: this.films.keep(film, note, pictures) };
-        if (what === 'drop') return this.films.drop(id, note.id) ?? {};
-        if (what === 'put-back') return this.films.putBack(id) ?? {};
+    /** A film, and who keeps its notes: {film, keeper}. */
+    _film(id) {
+        for (const keeper of [this.recordings, this.films]) {
+            const film = keeper.get(id);
+            if (film) return { film, keeper };
+        }
+        return null;
+    }
+
+    /** Everything about a film: when each frame shows, its notes and what came back. */
+    async film(id) {
+        const found = this._film(id);
+        if (!found) return null;
+        this._mail().catch(() => {});
+        const { file: _, run, ...known } = found.film;
+        const letters = this.feedback.entries.filter(entry => entry.film?.id === id).map(({ id: letter, state, problem, answers, at }) => ({ id: letter, state, problem, answers, at }));
+        return { ...known, notes: found.keeper.notes(id), letters, run: run ? await this.recordings.about(found.film) : null };
+    }
+
+    /** What a page does with a film and its notes. */
+    async noteFilm(id, what, { note, pictures, letter, number, state, text }) {
+        if (what === 'answer') return this._answer(number, state, text); // the film of an old note may be gone
+        const found = this._film(id);
+        if (!found) throw new Error('This film is not there any more.');
+        const { film, keeper } = found;
+        if (what === 'keep') return { note: keeper.keep(film, note, pictures) };
+        if (what === 'drop') return keeper.drop(id, note.id) ?? {};
+        if (what === 'put-back') return keeper.putBack(id) ?? {};
+        if (what === 'best' && film.run) return this.recordings.setBest(id) ?? {};
         if (what !== 'send') throw new Error('Not known');
         if (!letter) {
-            const notes = this.films.notes(id).filter(entry => !entry.letter);
+            const notes = keeper.notes(id).filter(entry => !entry.letter);
             if (!notes.length) throw new Error('There is no new note to send.');
-            const files = this.films.pictures(id, notes);
-            const told = notes.map(({ from, to, from_s, to_s, text, lines }, i) => ({ from, to, from_s, to_s, text, lines, pictures: files.map(({ name }) => name).filter(name => name.startsWith(`note-${i + 1}-`)) }));
-            const text = notes.length === 1 ? notes[0].text : `${notes.length} notes to a film: ${notes.map(entry => entry.text).filter(words => words).join(' / ')}`;
-            const entry = this.feedback.keep({ at: Date.now(), text, test: { about: `Film: ${film.name}`, part: null }, film: { id, name: film.name, file: film.file, frames: film.times.length, notes: told }, files });
-            this.films.sent(id, notes.map(kept => kept.id), entry.id);
+            const files = keeper.pictures(id, notes);
+            const told = notes.map(({ from, to, from_s, to_s, text: words, lines, number: name, chapter, rows }, i) => ({ from, to, from_s, to_s, text: words, lines, number: name, chapter, rows,
+                pictures: files.map(file => file.name).filter(file => file.startsWith(`note-${name ?? i + 1}-`)) }));
+            const summary = notes.length === 1 ? notes[0].text : `${notes.length} notes to a film: ${notes.map(entry => entry.text).filter(words => words).join(' / ')}`;
+            const entry = this.feedback.keep({ at: Date.now(), text: summary, test: { about: `Film: ${film.name}`, part: null }, files,
+                film: { id, name: film.name, file: film.file, frames: film.times.length, notes: told, ...film.run && { run: { id, commit: film.run.commit } } } });
+            keeper.sent(id, notes.map(kept => kept.id), entry.id);
             letter = entry.id;
         }
+        const sent = await this._mailOut(letter);
+        if (sent?.state === 'sent' && film.run) this.recordings.arrived(id, letter);
+        return { state: sent?.state, problem: sent?.problem };
+    }
+
+    async _mailOut(letter) {
         const sending = this.feedback.send(letter);
         this._tellFeedback();
         const sent = await sending;
         this._tellFeedback();
+        return sent;
+    }
+
+    /** What the owner says to a note that came back. It is kept, whether the mail goes out or not. */
+    async _answer(number, state, text) {
+        const { note, dir } = this.recordings.answer(number, state, text);
+        const entry = this.feedback.keep({ at: Date.now(), text: String(text ?? ''), test: { about: `Note ${number}: ${note.text.slice(0, 80)}`, part: null }, note: { number, state, text: note.text, dir } });
+        const sent = await this._mailOut(entry.id);
         return { state: sent?.state, problem: sent?.problem };
     }
 }
@@ -419,7 +459,7 @@ export function serve(wall, port) {
             const { id, state, problem } = await wall.say(await said(req, MOST_BODY));
             return json({ id, state, problem });
         }
-        const [, what, one, two, three] = pathname.split('/').map(decodeURIComponent);
+        const [, what, one, two, three, name] = pathname.split('/').map(decodeURIComponent);
         if (req.method === 'POST' && what === 'films') return json(await wall.noteFilm(one, two, await said(req, MOST_NOTE)));
         if (req.method !== 'GET') return res.writeHead(405).end();
         const jpeg = (body) => body ? res.writeHead(200, { ...HEADERS, 'content-type': 'image/jpeg' }).end(body) : res.writeHead(404, HEADERS).end();
@@ -427,10 +467,21 @@ export function serve(wall, port) {
             const [name, type] = FILES[pathname];
             return res.writeHead(200, { ...HEADERS, 'content-type': `${type}; charset=utf-8` }).end(readFileSync(path.join(here, 'page', name)));
         }
+        if (pathname === '/film') return res.writeHead(302, { location: '/' }).end(); // where the films were first
+        if (what === 'changed') return json(wall.recordings.changed());
         if (what === 'films') {
-            if (!one) return json(wall.films.list());
-            const film = two === 'video' ? wall.films.get(one) : wall.film(one);
-            if (film) return two === 'video' ? sendFilm(req, res, film, HEADERS) : json(film);
+            if (!one) return json(wall.filmList());
+            if (two === 'video') {
+                const found = wall._film(one);
+                if (found) return sendFilm(req, res, found.film, HEADERS);
+            } else if (two === 'note') {
+                const file = wall.recordings.file(one, three, name);
+                if (file?.endsWith('.mp4')) return sendFilm(req, res, { file, size: statSync(file).size }, HEADERS);
+                if (file) return res.writeHead(200, { ...HEADERS, 'content-type': file.endsWith('.png') ? 'image/png' : 'image/jpeg' }).end(readFileSync(file));
+            } else {
+                const film = await wall.film(one);
+                if (film) return json(film);
+            }
         }
         if (what === 'moment') return jpeg(wall.history.at(`${one}/${two}`, Number(three))?.body);
         if (what === 'kept' && wall.feedback.entries.some(({ id, picture }) => id === one && picture)) return jpeg(readFileSync(path.join(wall.feedback.dir, one, 'picture.jpg')));
@@ -450,7 +501,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
     const port = Number(process.env.TEST_WALL_PORT ?? 8600);
     const far = (process.env.TEST_WALL_FAR ?? 'nzxt').split(',').filter(name => name);
     serve(new Wall({ machines: [new Here(), ...far.map(name => new Far(name))] }), port).then(
-        () => console.log(`All running tests: http://127.0.0.1:${port}`),
+        () => console.log(`Films of the bot: http://127.0.0.1:${port}   Running tests: http://127.0.0.1:${port}/live`),
         error => {
             console.error(error.code === 'EADDRINUSE' ? `The page runs already: http://127.0.0.1:${port}` : error.message);
             process.exit(1);
