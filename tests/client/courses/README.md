@@ -48,15 +48,18 @@ before it if you like. The others are compared with the first. There can be 16 i
 - `--games 4` plays in four games at once. A course is played by all candidates before any goes far ahead, and candidates change
   games, so that none gets a quieter moment or a better game. `summary.md` says what company each had. A candidate with a mod of its
   own needs a game started with that mod, and its mod has to pass the input-only check.
-- **Fast counts once it is safe.** Of two runs of a course the better is the one that got there, then the one that was hurt less, and
-  only between two that are alike in this the faster, to the tick. The verdict comes from a permutation test on these places, within each course.
+- **Fast counts once it is safe.** Of two runs of a course the better is the one that got there, then the one that died less, then the one
+  that was hurt less, and only between two that are alike in this the faster, to the tick. Failures and deaths are also counted by themselves, over all
+  runs and course by course: a candidate with more of them is not better, however much it gains elsewhere. A course that got worse is named in the
+  verdict. One failure more on a course where the first fails as well is named too, and does not decide. The verdict comes from a permutation test on these places, within each course.
   `better` and `worse` mean that luck alone gives such a difference in fewer than 1 of 20 comparisons, or fewer still with several
   candidates. `too few runs` means that no result could have shown anything: one course needs at least 4 runs of each candidate.
 - What no person could do is not better: more presses of a key in a second, or faster turns, than `human_limits.json` of the first
   candidate allows (7 and 400° a second if it does not say). All candidates play with the file of the first, so none gets faster by
-  changing it.
+  changing it. A version from before there was such a file has hands of its own, so a race of one with a newer one stops with a message.
 - An idea that will be used by more than you belongs in an `IDEA.md` in the candidate's folder, with the lines `By: ...` and `Idea: ...`.
-- **Fix the number of repeats before you begin**, and read the verdict when all are done. If you look after every `--add` and stop
+- **Fix the number of repeats before you begin**, and read the verdict when all are done. A race that is stopped has no verdict; `--add` plays
+  what was left out first. If you look after every `--add` and stop
   when you like what you see, two copies of the same code come out different in 1 of 6 comparisons instead of 1 of 20.
 - `rough interval` is drawn from the runs there are. With 4 runs of one course the real difference lies outside it in about 15 of
   100 comparisons, with 8 runs of three courses in about 8. Go by the verdict, which does not use it.
@@ -77,7 +80,8 @@ node tests/client/courses/run.js --suite round --courses stair_down.1,trunk.1 --
 3. Race them. Each agent reads `results/<name>/numbers/<course>.md` for where the time went and `moments/<course>.md` for what was odd, not the
    recordings.
 4. `--exam 2` then plays up to three winners on two new courses of each kind, made from random numbers after the code was copied. Only what
-   is better there too is good at more than the courses it was made with. An exam that has been played is known: the next one needs new numbers, and gets them.
+   is better there too is good at more than the courses it was made with. An exam that has been played is known: the next one gets new numbers and a
+   folder of its own. No course of an exam has the blocks of one that was trained on in this race.
 5. `--round dig` adds the race to `rounds/dig.md`. Write under it what was learnt, and bring "What is known" up to date: the next
    round begins there. That file goes into git, the results do not.
 

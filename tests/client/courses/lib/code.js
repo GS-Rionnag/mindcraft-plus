@@ -3,7 +3,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -23,16 +23,15 @@ const STAND_IN = 'stand_in.json'; // see stand_in.js
 
 const git = (args, options = {}) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...options }).trim();
 
-function hashOf(dir) {
+/** @param {string[]} [parts] - only these files and folders of it. */
+function hashOf(dir, parts = null) {
     const hash = createHash('sha256');
-    const add = (at) => {
-        for (const entry of readdirSync(at, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : 1)) {
-            const file = path.join(at, entry.name);
-            if (entry.isDirectory()) add(file);
-            else hash.update(path.relative(dir, file).replaceAll('\\', '/') + '\0').update(readFileSync(file, 'utf8').replaceAll('\r\n', '\n'));
-        }
+    const add = (file) => {
+        if (!statSync(file).isDirectory()) hash.update(path.relative(dir, file).replaceAll('\\', '/') + '\0').update(readFileSync(file, 'utf8').replaceAll('\r\n', '\n'));
+        else for (const name of readdirSync(file).sort()) add(path.join(file, name));
     };
-    add(dir);
+    if (parts) parts.map(part => path.join(dir, part)).filter(existsSync).forEach(add);
+    else add(dir);
     return hash.digest('hex').slice(0, 10);
 }
 
@@ -92,8 +91,25 @@ export function copyCode({ name, where }) {
     }
     origin.src = hashOf(path.join(dir, 'src'));
     origin.mod = hashOf(path.join(dir, 'client-mod'));
+    origin.rest = hashOf(dir, [...PARTS.filter(part => part !== 'src' && !part.startsWith('client-mod')), LIMITS]);
     if (idea) Object.assign(origin, readIdea(idea));
     return { name, dir, origin };
+}
+
+/** Whether some code of a version reads the file with the owner's numbers for the hands. */
+function readsLimits(dir) {
+    return readdirSync(dir, { recursive: true, withFileTypes: true }).some(entry => entry.isFile() && /\.(js|java)$/.test(entry.name) && readFileSync(path.join(entry.parentPath, entry.name), 'utf8').includes(LIMITS));
+}
+
+/** Why the hands of the candidates cannot be made alike, or null. All play with the file of the first, but a version from before there was one has hands of its own. */
+export function unlikeHands(candidates) {
+    const reads = candidates.map(({ dir }) => readsLimits(path.join(dir, 'src')));
+    const names = (which) => candidates.filter((_, i) => which(i)).map(({ name }) => name).join(', ');
+    if (reads.some(one => one !== reads[0])) return `${names(i => reads[i])} takes its hands from ${LIMITS}, and ${names(i => !reads[i])} is from before there was such a file. ` +
+        'Whoever has the faster hands would win. Merge the file and what reads it into the older one, and play that.';
+    if (reads[0] && !existsSync(path.join(candidates[0].dir, LIMITS)) && candidates.some(({ dir }) => existsSync(path.join(dir, LIMITS))))
+        return `${candidates[0].name} comes first, and all are to play with its ${LIMITS}, but it has none.`;
+    return null;
 }
 
 function isAlive(pid) {
