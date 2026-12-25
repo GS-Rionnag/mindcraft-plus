@@ -1,0 +1,195 @@
+# What the mod may use of the game and its libraries. The build fails on anything else (InputOnly.java in buildSrc).
+#
+# Before adding a line, read what the member does. It belongs here only if it reads, or concerns the mod's own command,
+# key and label. Nothing that changes the player, the world, the camera, an option or a key, and nothing that sends.
+# Never use ".*" for a class that has such a member. Writing a field is refused even when the field is listed.
+
+[anywhere]
+
+# plain data and geometry, which nothing in the game follows
+com/google/gson/JsonArray.*
+com/google/gson/JsonElement.*
+com/google/gson/JsonObject.*
+com/google/gson/JsonParser.*
+net/minecraft/core/BlockPos.*
+net/minecraft/core/Direction.*
+net/minecraft/core/Direction$Axis.*
+net/minecraft/world/phys/AABB.*
+net/minecraft/world/phys/Vec3.*
+net/minecraft/world/phys/shapes/VoxelShape.*
+com/mojang/brigadier/builder/LiteralArgumentBuilder.*
+com/mojang/brigadier/builder/RequiredArgumentBuilder.*
+com/mojang/brigadier/arguments/StringArgumentType.*
+
+# reading, the mod's own command, key and label, and lines shown only to the owner
+com/mojang/blaze3d/platform/InputConstants$Key.equals
+com/mojang/blaze3d/platform/InputConstants$Key.getType
+com/mojang/blaze3d/platform/InputConstants$Key.getValue
+com/mojang/blaze3d/platform/InputConstants$Type.KEYSYM
+com/mojang/blaze3d/platform/InputConstants$Type.MOUSE
+com/mojang/blaze3d/platform/InputConstants$Type.SCANCODE
+com/mojang/blaze3d/platform/InputConstants$Type.getOrCreate
+com/mojang/blaze3d/platform/InputConstants$Type.ordinal
+com/mojang/blaze3d/platform/InputConstants$Type.values
+com/mojang/blaze3d/platform/InputConstants.UNKNOWN
+com/mojang/blaze3d/platform/Window.getHeight
+com/mojang/blaze3d/platform/Window.getWidth
+com/mojang/blaze3d/platform/Window.handle
+com/mojang/blaze3d/platform/Window.isFocused
+com/mojang/brigadier/CommandDispatcher.register
+net/fabricmc/fabric/api/client/command/v2/ClientCommandRegistrationCallback.EVENT
+net/fabricmc/fabric/api/client/command/v2/ClientCommands.argument
+net/fabricmc/fabric/api/client/command/v2/ClientCommands.literal
+net/fabricmc/fabric/api/client/event/lifecycle/v1/ClientTickEvents.END_CLIENT_TICK
+net/fabricmc/fabric/api/client/event/lifecycle/v1/ClientTickEvents.START_CLIENT_TICK
+net/fabricmc/fabric/api/client/keymapping/v1/KeyMappingHelper.getBoundKeyOf
+net/fabricmc/fabric/api/client/keymapping/v1/KeyMappingHelper.registerKeyMapping
+net/fabricmc/fabric/api/client/message/v1/ClientSendMessageEvents.ALLOW_COMMAND
+net/fabricmc/fabric/api/client/rendering/v1/hud/HudElementRegistry.addLast
+net/fabricmc/fabric/api/event/Event.register
+net/minecraft/client/Camera.getFov
+net/minecraft/client/KeyMapping$Category.register
+net/minecraft/client/KeyMapping.<init>
+net/minecraft/client/KeyMapping.consumeClick
+net/minecraft/client/KeyMapping.isDown
+net/minecraft/client/KeyMapping.isUnbound
+net/minecraft/client/KeyMapping.matches
+net/minecraft/client/Minecraft.font
+net/minecraft/client/Minecraft.gameMode
+net/minecraft/client/Minecraft.gameRenderer
+net/minecraft/client/Minecraft.getInstance
+net/minecraft/client/Minecraft.getUser
+net/minecraft/client/Minecraft.getWindow
+net/minecraft/client/Minecraft.gui
+net/minecraft/client/Minecraft.level
+net/minecraft/client/Minecraft.mouseHandler
+net/minecraft/client/Minecraft.options
+net/minecraft/client/Minecraft.player
+net/minecraft/client/Minecraft.screen
+net/minecraft/client/MouseHandler.isMouseGrabbed
+net/minecraft/client/MouseHandler.xpos
+net/minecraft/client/MouseHandler.ypos
+net/minecraft/client/OptionInstance.get
+net/minecraft/client/Options.getEffectiveRenderDistance
+net/minecraft/client/Options.invertMouseX
+net/minecraft/client/Options.invertMouseY
+net/minecraft/client/Options.keyAttack
+net/minecraft/client/Options.keyChat
+net/minecraft/client/Options.keyCommand
+net/minecraft/client/Options.keyDown
+net/minecraft/client/Options.keyJump
+net/minecraft/client/Options.keyLeft
+net/minecraft/client/Options.keyRight
+net/minecraft/client/Options.keyShift
+net/minecraft/client/Options.keySprint
+net/minecraft/client/Options.keyUp
+net/minecraft/client/Options.keyUse
+net/minecraft/client/Options.sensitivity
+net/minecraft/client/Options.toggleAttack
+net/minecraft/client/Options.toggleCrouch
+net/minecraft/client/Options.toggleSprint
+net/minecraft/client/Options.toggleUse
+net/minecraft/client/User.getName
+net/minecraft/client/gui/Font.width
+net/minecraft/client/gui/Gui.getChat
+net/minecraft/client/gui/GuiGraphicsExtractor.fill
+net/minecraft/client/gui/GuiGraphicsExtractor.text
+net/minecraft/client/gui/components/ChatComponent.addClientSystemMessage
+net/minecraft/client/input/KeyEvent.key
+net/minecraft/client/input/KeyEvent.modifiers
+net/minecraft/client/input/MouseButtonInfo.button
+net/minecraft/client/multiplayer/ClientChunkCache.hasChunk
+net/minecraft/client/multiplayer/ClientLevel.dimension
+net/minecraft/client/multiplayer/ClientLevel.entitiesForRendering
+net/minecraft/client/multiplayer/ClientLevel.getBlockState
+net/minecraft/client/multiplayer/ClientLevel.getChunkSource
+net/minecraft/client/multiplayer/ClientLevel.isInsideBuildHeight
+net/minecraft/client/multiplayer/MultiPlayerGameMode.getPlayerMode
+net/minecraft/client/player/LocalPlayer.getEyePosition
+net/minecraft/client/player/LocalPlayer.getEyeY
+net/minecraft/client/player/LocalPlayer.getFoodData
+net/minecraft/client/player/LocalPlayer.getHealth
+net/minecraft/client/player/LocalPlayer.getInventory
+net/minecraft/client/player/LocalPlayer.getX
+net/minecraft/client/player/LocalPlayer.getXRot
+net/minecraft/client/player/LocalPlayer.getY
+net/minecraft/client/player/LocalPlayer.getYRot
+net/minecraft/client/player/LocalPlayer.getZ
+net/minecraft/client/player/LocalPlayer.hasEffect
+net/minecraft/client/player/LocalPlayer.isDeadOrDying
+net/minecraft/client/player/LocalPlayer.isEyeInFluid
+net/minecraft/client/player/LocalPlayer.isInPowderSnow
+net/minecraft/client/player/LocalPlayer.isInWater
+net/minecraft/client/player/LocalPlayer.isUnderWater
+net/minecraft/client/player/LocalPlayer.onGround
+net/minecraft/client/renderer/GameRenderer.getMainCamera
+net/minecraft/core/DefaultedRegistry.getKey
+net/minecraft/core/registries/BuiltInRegistries.BLOCK
+net/minecraft/core/registries/BuiltInRegistries.ENTITY_TYPE
+net/minecraft/core/registries/BuiltInRegistries.ITEM
+net/minecraft/network/chat/Component.getString
+net/minecraft/network/chat/Component.literal
+net/minecraft/resources/Identifier.fromNamespaceAndPath
+net/minecraft/resources/Identifier.getNamespace
+net/minecraft/resources/Identifier.getPath
+net/minecraft/resources/Identifier.toString
+net/minecraft/resources/ResourceKey.identifier
+net/minecraft/tags/FluidTags.LAVA
+net/minecraft/world/effect/MobEffects.BLINDNESS
+net/minecraft/world/effect/MobEffects.DARKNESS
+net/minecraft/world/entity/Entity.distanceToSqr
+net/minecraft/world/entity/Entity.getBbHeight
+net/minecraft/world/entity/Entity.getBoundingBox
+net/minecraft/world/entity/Entity.getId
+net/minecraft/world/entity/Entity.getName
+net/minecraft/world/entity/Entity.getType
+net/minecraft/world/entity/Entity.getX
+net/minecraft/world/entity/Entity.getY
+net/minecraft/world/entity/Entity.getZ
+net/minecraft/world/entity/Entity.isInvisibleTo
+net/minecraft/world/entity/player/Inventory.getContainerSize
+net/minecraft/world/entity/player/Inventory.getItem
+net/minecraft/world/entity/player/Inventory.getSelectedSlot
+net/minecraft/world/food/FoodData.getFoodLevel
+net/minecraft/world/item/ItemStack.getCount
+net/minecraft/world/item/ItemStack.getItem
+net/minecraft/world/item/ItemStack.isEmpty
+net/minecraft/world/level/BlockGetter.traverseBlocks
+net/minecraft/world/level/GameType.getName
+net/minecraft/world/level/block/Blocks.END_GATEWAY
+net/minecraft/world/level/block/Blocks.END_PORTAL
+net/minecraft/world/level/block/Blocks.POWDER_SNOW
+net/minecraft/world/level/block/state/BlockState.canOcclude
+net/minecraft/world/level/block/state/BlockState.getBlock
+net/minecraft/world/level/block/state/BlockState.getCollisionShape
+net/minecraft/world/level/block/state/BlockState.getFluidState
+net/minecraft/world/level/block/state/BlockState.getShape
+net/minecraft/world/level/block/state/BlockState.is
+net/minecraft/world/level/block/state/BlockState.isAir
+net/minecraft/world/level/material/FluidState.is
+net/minecraft/world/level/material/FluidState.isEmpty
+org/spongepowered/asm/mixin/injection/callback/CallbackInfo.cancel
+org/spongepowered/asm/mixin/injection/callback/CallbackInfoReturnable.setReturnValue
+
+[input] # only for mindcraftplus/client/input
+
+net/minecraft/client/Minecraft.keyboardHandler
+net/minecraft/client/MouseHandler.setIgnoreFirstMove
+net/minecraft/client/input/KeyEvent.<init>
+net/minecraft/client/input/MouseButtonInfo.<init>
+
+[mixin] # where the mod hooks in, and the handlers it opens to emit input
+
+inject com/mojang/blaze3d/platform/Window.onFocus
+inject net/minecraft/client/KeyboardHandler.keyPress
+inject net/minecraft/client/Minecraft.isWindowActive
+inject net/minecraft/client/Minecraft.pauseIfInactive
+inject net/minecraft/client/MouseHandler.grabMouse
+inject net/minecraft/client/MouseHandler.handleAccumulatedMovement
+inject net/minecraft/client/MouseHandler.onButton
+inject net/minecraft/client/MouseHandler.onMove
+inject net/minecraft/client/MouseHandler.onScroll
+inject net/minecraft/client/MouseHandler.releaseMouse
+invoke net/minecraft/client/KeyboardHandler.keyPress
+invoke net/minecraft/client/MouseHandler.onButton
+invoke net/minecraft/client/MouseHandler.onMove

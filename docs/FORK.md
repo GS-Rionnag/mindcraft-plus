@@ -75,3 +75,12 @@ whoever resolves the next sync knows what to keep.
 - Node 24: `node-canvas-webgl` (and so `gl`) is an optional dependency that `src/agent/vision/camera.js` loads when a
   camera starts, so without it only the camera is missing. `vision_interpreter.js` tells the model so. The Node version
   in `README.md` follows from this.
+- Custom client, setting `body: "client"` (default `mineflayer`, unchanged). New and only ours: `client-mod/`, `src/body/`,
+  `tests/client/`, `tests/unit/client_body.test.js`. Hooks to keep in shared files:
+  - `src/agent/agent.js`: `start` ends by calling `startBody`, which holds everything that needs mineflayer.
+  - `src/process/init_agent.js`: picks `ClientAgent` or `Agent`.
+  - `src/agent/commands/index.js`: `replaceCommands`, and `exampleBlock` so that the docs never show a missing command.
+  - `src/agent/mindserver_proxy.js`: uses the agent's own `getFullState` if it has one.
+  - `src/mindcraft/mindcraft.js`: no server lookup with `client`.
+  - `settings.js` and `settings_spec.json`: the `body` setting. `package.json`: `ws` and `test:client`.
+  - `eslint.config.js`: leaves out `client-mod/`.

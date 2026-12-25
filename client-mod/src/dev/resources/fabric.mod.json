@@ -1,0 +1,9 @@
+{
+    "schemaVersion": 1,
+    "id": "mindcraft-client-dev",
+    "version": "1",
+    "name": "Mindcraft Client test driver",
+    "environment": "client",
+    "entrypoints": { "client": ["mindcraftplus.dev.DevDriver"] },
+    "mixins": ["mindcraft-client-dev.mixins.json"]
+}

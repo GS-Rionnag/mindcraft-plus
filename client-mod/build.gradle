@@ -1,0 +1,79 @@
+plugins {
+    id 'net.fabricmc.fabric-loom' version "${loom_version}"
+}
+
+sourceSets {
+    // code that acts in every way the input-only check must catch. Never part of the mod
+    violations {
+        compileClasspath += sourceSets.main.compileClasspath + sourceSets.main.output
+    }
+    // a second mod that sets up a test world and plays the owner. Only for tests/client
+    dev {
+        compileClasspath += sourceSets.main.compileClasspath + sourceSets.main.output
+        runtimeClasspath += sourceSets.main.runtimeClasspath + sourceSets.main.output
+    }
+}
+
+loom {
+    mods {
+        'mindcraft-client' { sourceSet sourceSets.main }
+        'mindcraft-client-dev' { sourceSet sourceSets.dev }
+    }
+    runs {
+        devClient {
+            client()
+            source sourceSets.dev
+            runDir 'run/dev' // its own game folder: worlds, options and logs of the test client stay here
+            programArgs '--username', 'TestOwner', '--width', '960', '--height', '540'
+        }
+    }
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.13.4'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(25)
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 25
+    options.encoding = 'UTF-8'
+}
+
+processResources {
+    def version = project.version
+    inputs.property 'version', version
+    filesMatching('fabric.mod.json') { expand 'version': version }
+}
+
+test {
+    useJUnitPlatform()
+}
+
+// The mod may act on the game only through keyboard and mouse input. See buildSrc/src/main/java/InputOnly.java.
+def allowed = file('input-only-allowed.txt')
+
+tasks.register('checkInputOnly', InputOnlyCheck) {
+    description = 'Fails if the mod reaches any part of the game that is not on the reviewed list.'
+    classes.from sourceSets.main.output.classesDirs
+    allowedList = allowed
+    report = layout.buildDirectory.file('reports/input-only.txt')
+}
+
+tasks.register('checkInputOnlyCatches', InputOnlyFixtures) {
+    description = 'Fails if the input-only check lets any of the deliberate violations through.'
+    classes.from sourceSets.violations.output.classesDirs
+    allowedList = allowed
+    report = layout.buildDirectory.file('reports/input-only-fixtures.txt')
+}
+
+tasks.named('check') { dependsOn 'checkInputOnly', 'checkInputOnlyCatches', 'devClasses' }
+// not even a jar comes out of code that breaks the rule
+tasks.named('jar') { dependsOn 'checkInputOnly' }

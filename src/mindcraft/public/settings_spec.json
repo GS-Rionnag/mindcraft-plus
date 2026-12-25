@@ -4,6 +4,12 @@
         "required": true,
         "description": "The profile object to use, including name, prompts, and examples"
     },
+    "body": {
+        "type": "string",
+        "description": "How the bot plays. mineflayer joins the server as a bot of its own. client plays through your own Minecraft client with the mod from client-mod/, and ignores the server settings here.",
+        "default": "mineflayer",
+        "options": ["mineflayer", "client"]
+    },
     "minecraft_version": {
         "type": "string",
         "description": "The version of Minecraft to use. Set to 'auto' to automatically detect the version.",

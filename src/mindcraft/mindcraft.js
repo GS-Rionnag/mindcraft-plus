@@ -43,7 +43,8 @@ export async function createAgent(settings, options = {}) {
     }
 
     try {
-        try {
+        // with body "client" the owner's own client is in the game, on whatever server they chose
+        if (settings.body !== 'client') try {
             const server = await getServer(settings.host, settings.port, settings.minecraft_version);
             settings.host = server.host;
             settings.port = server.port;

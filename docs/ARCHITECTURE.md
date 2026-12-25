@@ -1,8 +1,10 @@
 # Architecture
 
-How the code works today. It is plain JavaScript (ES modules) on Node, with no build step. A bot is a
-[mineflayer](https://github.com/PrismarineJS/mineflayer) client: it speaks the Minecraft protocol itself, and no
-Minecraft game client is involved.
+How the code works today. It is plain JavaScript (ES modules) on Node, with no build step, apart from the Java mod in
+`client-mod/`. A bot is normally a [mineflayer](https://github.com/PrismarineJS/mineflayer) client: it speaks the
+Minecraft protocol itself, and no Minecraft game client is involved. With the setting `body: "client"` it plays through
+the owner's own client instead, see [Playing through the owner's client](#playing-through-the-owners-client). The rest of
+this document is about mineflayer unless it says otherwise.
 
 ## Processes
 
@@ -46,6 +48,7 @@ main.js  (one process)                              one child process per agent
 | `src/models/` | LLM providers and `prompter.js` |
 | `src/mindcraft/` | MindServer, saved sessions, message log, web pages in `public/` |
 | `src/utils/mcdata.js`, `tick.js` | Creating the mineflayer bot, game data; the physics-tick loop |
+| `src/body/`, `client-mod/` | Playing through the owner's own client |
 | `src/mindcraft-py/` | Python wrapper that starts the MindServer |
 | `patches/` | Changes to npm packages, applied by `patch-package` after `npm install` |
 
@@ -165,6 +168,50 @@ Several places set the movement keys, and the last to write in a tick wins:
 - The base prompt (`conversing` in `profiles/defaults/_default.json`) tells the model it is an "AI Minecraft bot" and a
   "robot".
 - Bots talk to each other through the MindServer (`!messageBot`), not game chat. Speech is in `src/agent/speak.js`.
+
+## Playing through the owner's client
+
+Milestone 1 of [the design](superpowers/specs/2026-12-25-custom-client-design.md). For use, see
+[client-mod/README.md](../client-mod/README.md).
+
+```
+ClientAgent (LLM) ──► TaskRunner ──► skills ──► ClientBody ──► ClientLink ◄── WebSocket ── mod in the client
+  src/body/client_agent.js             src/body/skills/                       127.0.0.1, token   client-mod/
+```
+
+### Node side, `src/body/`
+
+- `ClientAgent` extends `Agent` and replaces `startBody`, chat output and the event handlers. `init_agent.js` picks it by
+  the `body` setting. mineflayer is still imported, through the shared command files, but no mineflayer bot is made, and
+  `mindcraft.js` does not look for a server. `agent.bot` is a small record for what shared code keeps there (`output`,
+  `interrupt_code`, an empty `modes`).
+- `client_commands.js` is the whole command list in this mode, put in place by `replaceCommands`. Names and params are
+  those of the mineflayer commands.
+- `TaskRunner` runs one task at a time: takes control, runs the skill, reports `{status, message}`. It does not know the
+  agent, so another driver can use it. After the owner stops it, it refuses tasks until `allow()` (a new request) or
+  `resume()`, which runs the unfinished task again.
+- Control goes back to the owner when a turn ends with no goal set.
+- `ClientLink` listens; the mod connects. Port and token are in `~/.mindcraft-plus/client.json`
+  (`MINDCRAFT_CLIENT_FILE` overrides the path). It refuses a wrong token, any browser, and a second mod.
+- `skills/ground.js` judges a straight walk by the blocks seen. Unseen is a problem of its own, never air.
+
+### The mod, `client-mod/`
+
+| Part | Role |
+| --- | --- |
+| `MindcraftClient` | Who has control, requests from Node, `/bot`, the label |
+| `input/InputOut` | The only code that acts: hands key, button and mouse-move events to the game's own handlers |
+| `control/Guard` | For each physical event: let it pass, swallow it, or stop the bot. An event is physical unless `InputOut` is sending |
+| `motor/` | Per tick makes the held keys match what was asked; per frame moves the mouse along `AimCurve` |
+| `reader/` | `Reader`: the player's own state. `Sight`: what a ray from the eye reaches inside the field of view |
+| `link/Link` | Connects, retries every 2 s, and drops a connection that is silent for 5 s |
+| `buildSrc/` | `checkInputOnly`: reads the compiled mod and allows only members listed in `input-only-allowed.txt`. `checkInputOnlyCatches` runs it on `src/violations/`, which must all be caught |
+| `src/dev/` | A second mod for `npm run test:client`. Not in the jar |
+
+- While the bot has control, `MinecraftMixin` tells the game its window is active, or it would pause and ignore the mouse
+  in the background. `Guard` reads the real focus.
+- Node gets the player's state every tick, and the world only on request: `view` (a grid of rays over the view) and
+  `blocks` (which of these positions are seen). Both answer from `Sight`, so nothing else leaves the client.
 
 ## Tests
 

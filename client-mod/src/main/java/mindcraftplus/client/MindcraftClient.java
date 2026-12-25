@@ -1,0 +1,379 @@
+package mindcraftplus.client;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Predicate;
+import mindcraftplus.client.control.Guard;
+import mindcraftplus.client.input.InputOut;
+import mindcraftplus.client.link.Link;
+import mindcraftplus.client.motor.Motor;
+import mindcraftplus.client.reader.Reader;
+import mindcraftplus.client.reader.Sight;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.screens.ChatScreen;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonInfo;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.phys.Vec3;
+
+/** Puts the parts together: who has control, what Node asks for, and what the owner sees. Runs on the game's thread. */
+public final class MindcraftClient implements ClientModInitializer {
+    private static final int PROTOCOL = 1;
+    private static final int MAX_POSITIONS = 512;
+    // ticks in which Escape may be pressed to get from a menu back into the game when the bot takes over
+    private static final int SETTLE_TICKS = 8;
+
+    private static final Link link = new Link();
+    private static final Guard guard = new Guard();
+    private static final Motor motor = new Motor();
+    private static final Map<Integer, Sight.Sweep> sweeps = new LinkedHashMap<>();
+    private static KeyMapping stopKey;
+    private static boolean botHasControl;
+    private static boolean wasConnected;
+    private static int settle;
+    private static String waitingFor;
+
+    @Override
+    public void onInitializeClient() {
+        KeyMapping.Category category = KeyMapping.Category.register(id("main"));
+        // not bound to begin with: any key stops the bot while it plays. This one also stops it while it thinks
+        stopKey = KeyMappingHelper.registerKeyMapping(
+            new KeyMapping("key.mindcraft-client.stop", InputConstants.UNKNOWN.getValue(), category));
+        ClientTickEvents.START_CLIENT_TICK.register(MindcraftClient::startTick);
+        ClientTickEvents.END_CLIENT_TICK.register(MindcraftClient::endTick);
+        HudElementRegistry.addLast(id("label"), (graphics, delta) -> label(graphics));
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, context) -> dispatcher.register(
+            ClientCommands.literal("bot")
+                .executes(command -> command(""))
+                .then(ClientCommands.literal("stop").executes(command -> command("stop")))
+                .then(ClientCommands.literal("resume").executes(command -> command("resume")))
+                .then(ClientCommands.argument("message", StringArgumentType.greedyString())
+                    .executes(command -> command(StringArgumentType.getString(command, "message"))))));
+        // /Bot is not a client command, so it would go to the server, with whatever the owner wrote to the bot
+        ClientSendMessageEvents.ALLOW_COMMAND.register(text -> {
+            String name = text.split(" ", 2)[0];
+            if (name.equals("bot") || !name.toLowerCase(Locale.ROOT).equals("bot")) return true;
+            command(text.substring(name.length()).trim());
+            return false;
+        });
+        link.start();
+    }
+
+    private static Identifier id(String path) {
+        return Identifier.fromNamespaceAndPath("mindcraft-client", path);
+    }
+
+    // ---- control ----
+
+    public static boolean botHasControl() {
+        return botHasControl;
+    }
+
+    private static String takeControl(Minecraft minecraft) {
+        if (minecraft.player == null) return "The game is not in a world.";
+        if (minecraft.player.isDeadOrDying()) return "The player is dead. The owner has to respawn first.";
+        if (!botHasControl) {
+            botHasControl = true;
+            settle = SETTLE_TICKS;
+            motor.stop(); // also lets go of what the owner was holding
+            sendControl("taken");
+        }
+        return null;
+    }
+
+    private static void dropControl(String reason) {
+        if (!botHasControl) return;
+        motor.stop();
+        InputOut.forgetCursor();
+        botHasControl = false;
+        waitingFor = null;
+        sendControl(reason);
+    }
+
+    private static void sendControl(String reason) {
+        JsonObject event = new JsonObject();
+        event.addProperty("event", "control");
+        event.addProperty("bot", botHasControl);
+        event.addProperty("reason", reason);
+        link.send(event);
+    }
+
+    private static Guard.Now now() {
+        Minecraft minecraft = Minecraft.getInstance();
+        return new Guard.Now(botHasControl, minecraft.getWindow().isFocused(), minecraft.screen instanceof ChatScreen);
+    }
+
+    private static boolean allow(Guard.Verdict verdict) {
+        if (verdict == Guard.Verdict.STOP) dropControl("input");
+        return verdict != Guard.Verdict.SWALLOW;
+    }
+
+    private static boolean opensChat(Predicate<KeyMapping> isEventKey) {
+        Minecraft minecraft = Minecraft.getInstance();
+        return minecraft.screen == null && (isEventKey.test(minecraft.options.keyChat) || isEventKey.test(minecraft.options.keyCommand));
+    }
+
+    public static boolean allowKey(int action, KeyEvent event) {
+        if (InputOut.emitting()) return true;
+        Predicate<KeyMapping> isEventKey = mapping -> mapping.matches(event);
+        return allow(guard.key(now(), action, event.key(), event.modifiers(), motor.holds(isEventKey), opensChat(isEventKey)));
+    }
+
+    public static boolean allowButton(int action, MouseButtonInfo button) {
+        if (InputOut.emitting()) return true;
+        InputConstants.Key key = InputConstants.Type.MOUSE.getOrCreate(button.button());
+        Predicate<KeyMapping> isEventKey = mapping -> KeyMappingHelper.getBoundKeyOf(mapping).equals(key);
+        return allow(guard.button(now(), action, motor.holds(isEventKey), opensChat(isEventKey)));
+    }
+
+    public static boolean allowScroll() {
+        return InputOut.emitting() || allow(guard.scroll(now()));
+    }
+
+    public static boolean allowMove() {
+        return InputOut.emitting() || allow(guard.move(now()));
+    }
+
+    public static void cursorWillJump() {
+        guard.cursorWillJump();
+    }
+
+    // ---- every tick and frame ----
+
+    private static void startTick(Minecraft minecraft) {
+        while (stopKey.consumeClick()) stopBot("key");
+        receive(minecraft);
+        if (!botHasControl) return;
+        if (minecraft.player == null) {
+            dropControl("left");
+        } else if (minecraft.player.isDeadOrDying()) {
+            dropControl("died");
+        } else if (minecraft.screen instanceof ChatScreen) {
+            waitingFor = "chat";
+            motor.rest();
+        } else if (minecraft.screen != null || !minecraft.mouseHandler.isMouseGrabbed()) {
+            waitingFor = "menu";
+            motor.rest();
+            // Escape closes a menu. With no menu but a free cursor it opens the game menu, and closing that takes the
+            // cursor: what is left when the game came up in the background
+            if (settle > 0) InputOut.tapEscape();
+        } else {
+            waitingFor = null;
+            motor.tick();
+        }
+        if (settle > 0) settle--;
+    }
+
+    public static void frame() {
+        Minecraft minecraft = Minecraft.getInstance();
+        receive(minecraft);
+        if (botHasControl && waitingFor == null && minecraft.screen == null) motor.frame();
+    }
+
+    private static void endTick(Minecraft minecraft) {
+        if (minecraft.player == null || minecraft.level == null) {
+            sweeps.clear();
+            return;
+        }
+        if (!link.connected()) return;
+        // one at a time, so that several cannot add up to a slow tick
+        sweeps.entrySet().stream().findFirst().ifPresent(first -> {
+            if (!first.getValue().tick()) return;
+            sweeps.remove(first.getKey());
+            reply(first.getKey(), first.getValue().result());
+        });
+        JsonObject state = Reader.self(minecraft);
+        state.addProperty("event", "state");
+        state.addProperty("bot", botHasControl);
+        state.addProperty("aimed", motor.aimed());
+        if (waitingFor != null) state.addProperty("waiting_for", waitingFor);
+        link.sendLatest(state);
+    }
+
+    private static void receive(Minecraft minecraft) {
+        boolean connected = link.connected();
+        if (connected != wasConnected) {
+            wasConnected = connected;
+            sweeps.clear();
+            if (connected) {
+                JsonObject hello = new JsonObject();
+                hello.addProperty("event", "hello");
+                hello.addProperty("protocol", PROTOCOL);
+                hello.addProperty("player", minecraft.getUser().getName());
+                link.send(hello);
+            } else {
+                dropControl("disconnected");
+            }
+        }
+        for (JsonObject request = link.poll(); request != null; request = link.poll()) {
+            int id = request.has("id") ? request.get("id").getAsInt() : -1;
+            JsonObject answer;
+            try {
+                answer = handle(minecraft, id, request);
+            } catch (RuntimeException bad) { // a request that does not hold what it should
+                answer = error(bad.toString());
+            }
+            if (answer != null) reply(id, answer);
+        }
+    }
+
+    private static void reply(int id, JsonObject answer) {
+        answer.addProperty("id", id);
+        link.send(answer);
+    }
+
+    private static JsonObject error(String message) {
+        JsonObject answer = new JsonObject();
+        answer.addProperty("error", message);
+        return answer;
+    }
+
+    // ---- what Node can ask ----
+
+    private static JsonObject handle(Minecraft minecraft, int id, JsonObject request) {
+        String op = request.get("op").getAsString();
+        switch (op) {
+            case "say" -> {
+                say(request.get("text").getAsString());
+                return new JsonObject();
+            }
+            case "take" -> {
+                String refused = takeControl(minecraft);
+                return refused == null ? new JsonObject() : error(refused);
+            }
+            case "release" -> {
+                dropControl("released");
+                return new JsonObject();
+            }
+            case "ping" -> {
+                return null;
+            }
+            default -> { }
+        }
+        if (minecraft.player == null || minecraft.level == null) return error("The game is not in a world.");
+        switch (op) {
+            case "inventory" -> {
+                return Reader.inventory(minecraft);
+            }
+            case "view" -> {
+                sweeps.put(id, new Sight.Sweep(Math.clamp(request.get("range").getAsDouble(), 1, 128)));
+                return null; // answered when the sweep is done
+            }
+            case "blocks" -> {
+                List<BlockPos> positions = new ArrayList<>();
+                for (JsonElement element : request.getAsJsonArray("at")) {
+                    JsonArray at = element.getAsJsonArray();
+                    positions.add(new BlockPos(at.get(0).getAsInt(), at.get(1).getAsInt(), at.get(2).getAsInt()));
+                    if (positions.size() > MAX_POSITIONS) return error("Too many positions.");
+                }
+                JsonObject answer = new JsonObject();
+                answer.add("blocks", Sight.now().blocksAt(positions));
+                return answer;
+            }
+            default -> { }
+        }
+        if (!botHasControl) return error("The owner has control.");
+        switch (op) {
+            case "aim" -> {
+                if (request.has("yaw")) motor.aimAlong(number(request, "yaw"), number(request, "pitch"));
+                else motor.aimAt(new Vec3(number(request, "x"), number(request, "y"), number(request, "z")));
+            }
+            case "hold" -> {
+                Set<Motor.Key> keys = EnumSet.noneOf(Motor.Key.class);
+                for (JsonElement key : request.getAsJsonArray("keys")) {
+                    keys.add(Motor.Key.valueOf(key.getAsString().toUpperCase(Locale.ROOT)));
+                }
+                motor.hold(keys);
+            }
+            default -> {
+                return error("Unknown request: " + op);
+            }
+        }
+        return new JsonObject();
+    }
+
+    private static double number(JsonObject request, String name) {
+        double value = request.get(name).getAsDouble();
+        if (!Double.isFinite(value)) throw new IllegalArgumentException(name + " is not a number");
+        return value;
+    }
+
+    // ---- the owner's side ----
+
+    /** Shows a line in the owner's chat window. Nobody else gets it. */
+    private static void say(String text) {
+        String plain = text.replace("\u00a7", "").replaceAll("\\p{Cntrl}+", " ");
+        Minecraft.getInstance().gui.getChat().addClientSystemMessage(Component.literal(plain));
+    }
+
+    /** What the owner wrote after /bot. */
+    private static int command(String text) {
+        if (text.isEmpty()) {
+            say("[bot] /bot <message> talks to the bot, /bot stop stops it, /bot resume lets it carry on.");
+        } else if (text.equals("stop")) {
+            stopBot("command");
+            say(link.connected() ? "[bot] Stopped. /bot resume lets it carry on." : "[bot] mindcraft is not connected.");
+        } else if (!link.connected()) {
+            say("[bot] mindcraft is not connected, so nobody read that. Start it with: node main.js");
+        } else {
+            JsonObject event = new JsonObject();
+            if (text.equals("resume")) {
+                event.addProperty("event", "resume");
+            } else {
+                say("[you to bot] " + text);
+                event.addProperty("event", "message");
+                event.addProperty("text", text);
+            }
+            link.send(event);
+        }
+        return 1;
+    }
+
+    private static void stopBot(String by) {
+        dropControl(by);
+        JsonObject event = new JsonObject();
+        event.addProperty("event", "stop");
+        link.send(event);
+    }
+
+    private static void label(GuiGraphicsExtractor graphics) {
+        if (!link.connected()) return;
+        String text;
+        int color;
+        if (!botHasControl) {
+            text = "You have control";
+            color = 0xFFC0C0C0;
+        } else if (waitingFor != null) {
+            text = "Bot waits: " + waitingFor + " open";
+            color = 0xFFFFD75F;
+        } else {
+            text = "Bot has control";
+            color = 0xFF7FE07F;
+        }
+        text += " | sight";
+        Minecraft minecraft = Minecraft.getInstance();
+        graphics.fill(2, 2, 8 + minecraft.font.width(text), 14, 0x90000000);
+        graphics.text(minecraft.font, text, 5, 4, color);
+    }
+}
