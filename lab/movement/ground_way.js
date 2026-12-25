@@ -10,6 +10,7 @@ const AROUND = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, Math.SQRT2]
 export const GROUND = {
     doubt: 1.15, // what a block of way through the unknown costs against one that is known
     climb: 0.6, // blocks of way that a step up costs on top
+    drop: 4, // and a step down that one cannot jump up again, since the way on may turn out to be none
 };
 
 /** The smallest first. */
@@ -86,19 +87,31 @@ export class GroundWay {
     }
 
     /** The floor one comes to in a column from a height, or null. */
-    _step(x, z, y) {
+    _step(x, z, y, down = DOWN) {
         const column = this._at(x, z);
         if (!column) return null;
         let best = null;
-        for (const floor of column.floors) if (floor.y - y <= UP && y - floor.y <= DOWN && (!best || floor.y > best.y)) best = floor;
+        for (const floor of column.floors) if (floor.y - y <= UP && y - floor.y <= down && (!best || floor.y > best.y)) best = floor;
         return best;
     }
 
     /** Works out the way from everywhere, after more became known. */
     plan() {
-        const { goal, settings, columns, blocks: { width } } = this;
+        const { columns, blocks: { width } } = this;
         for (const i of this.stale) columns[i] = this._column(i % width, Math.floor(i / width));
         this.stale.clear();
+        this._spread();
+    }
+
+    /** Where it is caught, with nothing left to look at, it asks again what it had given up. */
+    askAgain() {
+        if (!this.useless.size) return;
+        this.useless.clear();
+        this._spread();
+    }
+
+    _spread() {
+        const { goal, settings, columns, blocks: { width } } = this;
         const heap = new Heap(), done = new Set();
         for (let i = 0; i < columns.length; i++) {
             const x = i % width, z = Math.floor(i / width);
@@ -130,7 +143,7 @@ export class GroundWay {
                     if (up > UP || up < -DOWN || up > 0.6 && !floor.room || done.has(floor)) continue;
                     if (dx && dz && !(this._passes(x + dx, z, floor.y, here.y) && this._passes(x, z + dz, floor.y, here.y))) continue;
                     // straight on to where this one goes, if one can walk there in a line
-                    const beyond = here.to, climb = Math.max(0, up) * settings.climb;
+                    const beyond = here.to, climb = Math.max(0, up) * settings.climb + (up < -UP ? settings.drop : 0);
                     let left = here.left + far + climb, to = here;
                     if (beyond && !beyond.unknown) {
                         const straight = beyond.left + Math.hypot(beyond.x - floor.x, beyond.z - floor.z) + (here.climbs ?? 0) + climb;
@@ -194,12 +207,14 @@ export class GroundWay {
         const dx = to.x - from.x, dz = to.z - from.z, far = Math.hypot(dx, dz);
         const steps = Math.ceil(Math.min(far, longest) / 0.4);
         const sx = far ? -dz / far * HALF : 0, sz = far ? dx / far * HALF : 0;
+        // a drop is a step of its own, not something on the way to a far place
+        const down = far < 1.6 ? DOWN : UP;
         let { y } = from, last_x = Math.floor(from.x), last_z = Math.floor(from.z);
         for (let i = 1; i <= steps; i++) {
             const s = i * 0.4 / far, x = from.x + dx * Math.min(1, s), z = from.z + dz * Math.min(1, s);
             const cx = Math.floor(x), cz = Math.floor(z);
             if (cx !== last_x || cz !== last_z) {
-                const floor = this._step(cx, cz, y);
+                const floor = this._step(cx, cz, y, down);
                 if (!floor) return false;
                 y = floor.y;
                 last_x = cx;

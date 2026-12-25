@@ -101,6 +101,7 @@ export class GroundPlanner extends Planner {
     act(t, state) {
         this._feel(this.seen[t - this.delay] ?? this.course.start);
         if (this.way.stale.size && t % this.settings.again === 0) this.way.plan();
+        if (t % 40 === 0 && !this.way.floorUnder(state)) this.way.askAgain();
         const out = super.act(t, state);
         // the eyes go to what it wants to know next, and rest on the ground ahead when there is no such thing near
         const eye = state.y + 1.62, question = this.way.question(state);
@@ -147,6 +148,14 @@ export class GroundPlanner extends Planner {
         return false;
     }
 
+    /** How far down one may fall where nobody saw the ground: to the first block that is known. */
+    _bottom({ x, y, z }) {
+        const { blocks } = this;
+        let at = Math.ceil(y) - 1;
+        while (at > 0 && [AIR, UNKNOWN].includes(blocks.get(Math.floor(x), at, Math.floor(z)))) at--;
+        return at + 1;
+    }
+
     _try(plan, unsteady = null) {
         const { trial, way, course: { goal }, settings, did, later, before } = this, n = did.length;
         Object.assign(trial, this.now);
@@ -155,6 +164,7 @@ export class GroundPlanner extends Planner {
             before.x = trial.x;
             before.y = trial.y;
             before.z = trial.z;
+            before.fallen = trial.fallen;
             before.vx = trial.vx;
             before.vz = trial.vz;
             before.yaw = trial.yaw;
@@ -165,7 +175,10 @@ export class GroundPlanner extends Planner {
             if (touched.bad) return BAD + settings.ahead - t + way.left(trial) / settings.pace;
             // beside it, what was not seen is a wall. But nobody knows whether it holds a foot, or stops a head: a plan that
             // needs that ends before it
-            if (touched.unknown && (trial.hit_ceiling || trial.on_ground && !this._held(trial))) return t + settings.unseen + judged(this.table, way, before, settings.pace) + HURT * (trial.damage - hurt);
+            if (touched.unknown && (trial.hit_ceiling || trial.on_ground && !this._held(trial))) {
+                const deep = trial.on_ground ? Math.max(0, before.y + before.fallen - this._bottom(trial) - 3.2) : 0;
+                return t + settings.unseen + judged(this.table, way, before, settings.pace) + HURT * (trial.damage - hurt + deep);
+            }
             const part = arrival(goal, before.x, before.z, trial);
             if (part >= 0 && Math.abs(trial.y - this.up) < 1.3) return t + part + HURT * (trial.damage - hurt);
         }
