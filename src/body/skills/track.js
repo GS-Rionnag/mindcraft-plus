@@ -8,6 +8,7 @@ const TRAIL_STEP = 0.5;
 const MAX_TRAIL = 200;
 const IN_AIR = 20; // states. A jump is over sooner
 const UP_DOWN = 12; // blocks to look for ground above and below
+const NOTICE = 28; // states before they are here. To stop, and take a step aside, takes most of a second, and one sees them late
 const DEEP = 24; // blocks to look for the ground under somebody who is in the air
 
 /** How many states without a sighting mean that they are out of view. */
@@ -129,8 +130,9 @@ export class Track {
     /**
      * Whether they walk at a point and will be there soon: {along: their direction, side: how far it is off their line, to the left
      * when above 0}, or null.
+     * @param {number} [near] - blocks from it that count as soon. By itself that goes by how fast they are.
      */
-    comesAt(point, near = 3.5, wide = 0.9) {
+    comesAt(point, near = Math.max(3.5, this.speed * NOTICE), wide = 0.9) {
         if (!this.in_view || !this.moving || flatDistance(point, this.at) > near || Math.abs(point.y - this.at.y) > 1.9) return null;
         const along = { x: this.velocity.x / this.speed, z: this.velocity.z / this.speed };
         const off = { x: point.x - this.at.x, z: point.z - this.at.z };

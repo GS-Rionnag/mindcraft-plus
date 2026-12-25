@@ -30,6 +30,8 @@ export class SimCompany extends SimBody {
         this.player_state = null;
         this.friend = friend ? new Friend(world, friend, friend.name ?? 'Friend') : null;
         this.drive = friend?.drive;
+        this.late = friend?.late ?? 0; // ticks until what they do is seen, as in the game over a connection
+        this.was = []; // where they were in the last ticks
         this.random = random;
         this.own = Array.from({ length: 36 }, (_, slot) => ({ ...items.find(item => item.slot === slot) ?? EMPTY }));
         this.carried = { ...EMPTY };
@@ -49,6 +51,9 @@ export class SimCompany extends SimBody {
         if (friend) {
             this.drive?.(friend, this.ticks, this);
             friend.tick();
+            const { x, y, z } = friend.pos;
+            this.was.push({ x, y, z });
+            if (this.was.length > this.late + 1) this.was.shift();
         }
         this._fly();
         if (this.ticks % SIGHT_EVERY === 0) this._tellEntities();
@@ -87,7 +92,8 @@ export class SimCompany extends SimBody {
 
     _entities() {
         const list = this.lying.map(({ id, item, x, y, z }) => ({ id, type: 'item', item, x, y, z, height: 0.25 }));
-        if (this.friend) list.push({ id: this.friend.id, type: 'player', player: this.friend.name, x: this.friend.pos.x, y: this.friend.pos.y, z: this.friend.pos.z, height: 1.8 });
+        const { x, y, z } = this.was[0] ?? this.friend?.pos ?? {};
+        if (this.friend) list.push({ id: this.friend.id, type: 'player', player: this.friend.name, x, y, z, height: 1.8 });
         return list.filter(({ x, y, z, height }) => this._seen(x, y, z, height));
     }
 

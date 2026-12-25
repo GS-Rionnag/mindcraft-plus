@@ -90,6 +90,17 @@ test('it steps aside for somebody who walks at it', async () => {
     assert.equal(body.pushed, 0);
 });
 
+test('it is out of the way in time, also when both walk at each other', async () => {
+    // From further away than it keeps, so that it sets out towards them, and at once, when it has not seen the ground beside its feet.
+    // What they do is seen late, as in the game. Who begins to run at it from 4 blocks away still touches it: that is over too soon.
+    const wrong = [];
+    for (const [keys, waits] of [[['forward'], [1, 4, 8, 12, 16]], [['forward', 'sprint'], [1, 4]]]) for (const z of [6.5, 7.5, 9.5]) for (const begins of waits) {
+        const { body, gaps } = await followed(new SimWorld(), { x: 0.5, z, late: 4, drive: route([begins, [0, -8]], keys) }, { after: 20 });
+        if (body.pushed) wrong.push(`${keys.at(-1)} from ${z} after ${begins}: ${Math.min(...gaps).toFixed(2)}`);
+    }
+    assert.deepEqual(wrong, []);
+});
+
 test('in a passage one wide it backs off for them', async () => {
     const world = new SimWorld();
     for (const x of [-1, 1]) world.fill(x, 64, -14, x, 66, 14, 'stone');
