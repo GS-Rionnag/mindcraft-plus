@@ -42,6 +42,7 @@ import net.minecraft.world.phys.Vec3;
 /** Puts the parts together: who has control, what Node asks for, and what the owner sees. Runs on the game's thread. */
 public final class MindcraftClient implements ClientModInitializer {
     private static final int PROTOCOL = 3;
+    private static final double AIM_ROOM = 0.1; // blocks
     private static final int MAX_POSITIONS = 512;
     private static final int MAX_NAME = 24;
     // ticks in which Escape may be pressed to get from a menu back into the game when the bot takes over
@@ -314,7 +315,8 @@ public final class MindcraftClient implements ClientModInitializer {
         switch (op) {
             case "aim" -> {
                 if (request.has("yaw")) motor.aimAlong(number(request, "yaw"), number(request, "pitch"));
-                else motor.aimAt(new Vec3(number(request, "x"), number(request, "y"), number(request, "z")));
+                else motor.aimAt(new Vec3(number(request, "x"), number(request, "y"), number(request, "z")),
+                    request.has("room") ? Math.clamp(number(request, "room"), 0.005, 1) : AIM_ROOM);
             }
             case "hold" -> {
                 Set<Motor.Key> keys = EnumSet.noneOf(Motor.Key.class);

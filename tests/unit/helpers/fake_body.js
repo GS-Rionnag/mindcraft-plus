@@ -22,6 +22,7 @@ class FakeMemory extends EventEmitter {
         this.learned = 0;
     }
     get(x, y, z) { return this.world(x, y, z) ?? undefined; }
+    get names() { return []; }
     nearest() { return undefined; }
     entity(id) { return this.entities.find(entity => entity.id === id); }
 }

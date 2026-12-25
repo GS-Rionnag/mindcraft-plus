@@ -147,6 +147,11 @@ export class WorldMemory extends EventEmitter {
         return id === 0 ? undefined : { x, y, z, ...this.kinds[id], seen_at: this.began + section.times[cell] };
     }
 
+    /** The types of block seen so far. */
+    get names() {
+        return [...new Set(this.kinds.flatMap(kind => kind ? [kind.name] : []))];
+    }
+
     /** The nearest remembered block of a type to a point, or undefined. */
     nearest(name, from, range = Infinity) {
         const ids = new Set(this.kinds.flatMap((kind, id) => kind?.name === name ? [id] : []));

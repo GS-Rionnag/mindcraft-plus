@@ -1,8 +1,8 @@
 # Mindcraft client mod
 
 Lets mindcraft play through your own Minecraft client, with your keyboard and mouse. For Minecraft 26.1.2 with Fabric.
-So far it can look around, find its way to things it sees or has seen, and talk with you
-(milestones 1 and 2 of [the design](../docs/superpowers/specs/2026-12-25-custom-client-design.md)). You talk to it with `/bot`
+So far it can look around, find its way to things it sees or has seen, dig and collect blocks, eat, place blocks, and talk
+with you (milestones 1 and 2, and parts of 4 and 5, of [the design](../docs/superpowers/specs/2026-12-25-custom-client-design.md)). You talk to it with `/bot`
 in the game, or to your own agent, such as Claude or Codex, which then plays: see
 [Playing with your own agent](#playing-with-your-own-agent).
 
@@ -100,6 +100,17 @@ Any other app that can start a local (stdio) MCP server works the same way: comm
 - "Stop the bot" under Options, Controls, Mindcraft is an extra stop key, not bound at first. It also stops the bot
   while it is thinking.
 - The label says who has control. "sight" means the bot knows only what is in view.
+
+## Digging, eating and placing
+
+| | |
+| --- | --- |
+| `/bot collect 10 wood` | Digs what it sees with the best tool in the hotbar, and picks up the drops. "wood", "stone", "dirt", "grass" and "coal" work as well as exact names. It counts what arrived in the inventory |
+| `/bot eat something` | Eats or drinks one thing from the hotbar |
+| `/bot put down a torch` | Places one block on the ground in front of it |
+
+It uses only what is in the hotbar. It does not dig what it stands on, blocks with lava or water against them, or what would
+fall on it, and it leaves stone alone when it has no pickaxe.
 
 ## Getting around
 

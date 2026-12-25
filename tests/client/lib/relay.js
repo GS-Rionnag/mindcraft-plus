@@ -4,7 +4,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { AGENT_PORT, RELAY_PORT } from './places.js';
 
 export const relay = {
-    from_mod: [], // {text, message}
+    from_mod: [], asked: [], // {text, message}
     said: [], // what the bot showed to the owner
     sockets: [],
     views: new Map(),
@@ -30,6 +30,7 @@ export function startRelay() {
         to_agent.on('open', () => early.forEach(text => to_agent.send(text)));
         to_agent.on('message', data => {
             const { id, op, text } = JSON.parse(data.toString());
+            if (['aim', 'hold'].includes(op)) relay.asked.push({ after: relay.from_mod.length, message: JSON.parse(data.toString()) });
             if (op === 'say') relay.said.push(text);
             if (op === 'view') relay.views.set(id, Date.now());
             from_mod.send(data.toString());

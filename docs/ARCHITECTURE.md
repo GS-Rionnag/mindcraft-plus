@@ -198,6 +198,8 @@ OutsideAgents ─────┘                  src/body/skills/              
   for the owner in `problem`; `ClientAgent` shows that in place of "My brain disconnected".
 - `ClientLink` listens; the mod connects. Port and token are in `~/.mindcraft-plus/client.json`
   (`MINDCRAFT_CLIENT_FILE` overrides the path). It refuses a wrong token, any browser (an Origin header, or a Host that is not this PC), and a second mod.
+- `skills/mine.js` finds, digs and picks up; `use.js` eats and places; `names.js` knows what "wood" and "grass" mean. They
+  hold the buttons with `hold(keys, on)`, which ties them to one block. `digProblem` in `mine.js` decides what is not safe to dig.
 - `memory.js` (`body.memory`) keeps what was seen: `get(x, y, z)` is the newest look at a block with `seen_at`, or
   undefined for never seen, which is never treated as air. It is filled by the mod's `seen` messages alone. Each world and
   dimension has its own; the sections looked at longest ago are dropped when it is full. It emits `changed`.
@@ -250,15 +252,17 @@ that is all that holds it back.
 | `input/InputOut` | The only code that acts: hands key, button and mouse-move events to the game's own handlers |
 | `control/Guard` | For each physical event: let it pass, swallow it, or stop the bot. An event is physical unless `InputOut` is sending |
 | `motor/` | Per tick makes the held keys match what was asked; per frame moves the mouse along `AimCurve` |
-| `reader/` | `Reader`: the player's own state. `Sight`: what a ray from the eye reaches inside the field of view. `Seen`: looks along each tick, for 2 ms, and sends the blocks that are new, changed or not sent for 8 s |
+| `reader/` | `Reader`: the player's own state. `Sight`: what a ray from the eye reaches inside the field of view. `Seen`: looks along each tick, for 2 ms, and sends the blocks that are new, changed or not sent for 8 s. `Hands`: what the crosshair is on, where to aim at a block, how fast each tool breaks it |
 | `link/Link` | Connects, retries every 2 s, and drops a connection that is silent for 5 s |
 | `buildSrc/` | `checkInputOnly`: reads the compiled mod and allows only members listed in `input-only-allowed.txt`. `checkInputOnlyCatches` runs it on `src/violations/`, which must all be caught |
 | `src/dev/` | A second mod for `npm run test:client`. Not in the jar |
 
 - While the bot has control, `MinecraftMixin` tells the game its window is active, or it would pause and ignore the mouse
   in the background. `Guard` reads the real focus.
-- Node gets the player's state every tick, and the world only on request: `view` (a grid of rays over the view) and
-  `blocks` (which of these positions are seen). Both answer from `Sight`, so nothing else leaves the client.
+- Node gets the player's state every tick, and the world only on request: `view` (a grid of rays over the view),
+  `blocks` (which of these positions are seen), and `dig` and `part` about one seen block. All answer from `Sight`, as does
+  `target` in the state, so nothing else leaves the client.
+- `Motor` lets go of the mouse buttons in the tick the crosshair leaves the block they were asked for. Node would be late.
 
 ## Tests
 

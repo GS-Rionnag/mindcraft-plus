@@ -1,4 +1,6 @@
 import { lookAt } from './look.js';
+import { collectBlocks } from './mine.js';
+import { consume, placeHere } from './use.js';
 import { goTo } from './walk.js';
 
 const TARGET = {
@@ -39,5 +41,27 @@ export const TASKS = {
             range: { type: 'number', minimum: 10, maximum: 512, description: 'How far to look for the nearest of a type, in blocks. 64 if not given.' },
         },
         optional: ['closeness', 'range'],
+    },
+    collectBlocks: {
+        run: collectBlocks,
+        description: 'Dig the nearest blocks of a type that you can see, with the best tool in your hotbar, and pick up what they drop, until that ' +
+            'many items have arrived in your inventory. It leaves alone what is not safe to dig or needs a better tool, and says so.',
+        params: {
+            type: { type: 'string', description: 'A block type, such as "oak_log", or an everyday word: "wood", "stone", "dirt", "grass", "coal".' },
+            num: { type: 'integer', minimum: 1, maximum: 2304, description: 'How many items to collect. 1 if not given.' },
+        },
+        optional: ['num'],
+    },
+    consume: {
+        run: consume,
+        description: 'Eat or drink one of an item in your hotbar.',
+        params: { item_name: { type: 'string', description: 'The item, such as "bread", or "food" for whatever there is.' } },
+        optional: [],
+    },
+    placeHere: {
+        run: placeHere,
+        description: 'Place one block from your hotbar on the ground in front of you.',
+        params: { type: { type: 'string', description: 'The block or item, such as "dirt" or "torch".' } },
+        optional: [],
     },
 };
