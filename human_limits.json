@@ -2,7 +2,7 @@
     "about": [
         "What the bot can do of what a person's hands and eyes do. It goes as fast as it can within these.",
         "Change a number and save. It holds from the next time on, with nothing to restart.",
-        "run_view_down: how many degrees below straight ahead it looks while it runs over level ground. 35 is the most, and shows only the next few blocks.",
+        "run_view_up, run_view_down: how many degrees below straight ahead it looks while it walks or runs over level ground, at least and at most. With 35 only the next few blocks show.",
         "run_view_rest_ms: how long after a step down it keeps looking down, before it looks ahead again.",
         "glance_ is for a glance at something beside the way: the head turns until it is comfortably on the screen, and back. The crosshair does not go to it.",
         "glance_on_screen: how many degrees from the middle of the screen that is. glance_on_screen_varies: how much more or less, at most.",
@@ -13,7 +13,8 @@
         "hit_height_varies, hit_width_varies: how many percent more or less it is, at most. Another number for each blow, the same during one."
     ],
     "person": {
-        "run_view_down": 14,
+        "run_view_up": 0,
+        "run_view_down": 10,
         "run_view_rest_ms": 1250,
         "glance_on_screen": 28,
         "glance_on_screen_varies": 6,

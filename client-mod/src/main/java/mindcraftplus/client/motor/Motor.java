@@ -41,6 +41,7 @@ public final class Motor {
     private static final double ALONG = 1; // degrees a direction may be off
     private static final int LOST = 10; // ticks a creature that is out of sight is still aimed at where it was
     private static final double CHARGED = 0.95; // of the weapon. A hit before that does little
+    private static final double INSIDE = 0.05; // blocks within the edge of a creature, for a click to count
     private static final double NEAR = 0.05; // blocks beside the part of a creature that is aimed at, for a click to come
     private static final double SHORT = 0.1; // blocks within reach
     private static final double TICK_NANOS = 50e6;
@@ -207,7 +208,10 @@ public final class Motor {
         Vec3 eye = player.getEyePosition();
         Vec3 view = new Vec3(-Math.sin(yaw) * Math.cos(pitch), -Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
         // on the part it goes for: once over the edge of the hitbox the click would land too, but nobody hits that early
-        return HitPoint.part(creature, at.from, at.to, at.width).inflate(NEAR).clip(eye, eye.add(view.scale(player.entityInteractionRange() - SHORT)))
+        double[] to = HitPoint.nearest(creature, HitPoint.part(creature, at.from, at.to, at.width), eye, player.getYRot(), player.getXRot());
+        double off = Math.toDegrees(Math.atan2(NEAR, Math.sqrt(creature.distanceToSqr(eye))));
+        if (Math.abs(to[0] - player.getYRot()) > off || Math.abs(to[1] - player.getXRot()) > off) return false;
+        return creature.inflate(-INSIDE).clip(eye, eye.add(view.scale(player.entityInteractionRange() - SHORT)))
             .map(point -> Sight.now().first(at.id, point)).orElse(false);
     }
 
@@ -298,9 +302,10 @@ public final class Motor {
                 // where it is by now. The hand goes along as fast as it goes past: a lead for how far the view is behind was
                 // right only as long as nothing changed, and wrong when a husk came past close
                 double gone = Math.min((now - creatureAt) / TICK_NANOS, 1);
-                AABB part = HitPoint.part(creature, at.from, at.to, at.width).move(creatureMoves.scale(gone));
-                double[] to = HitPoint.nearest(part, eye, player.getYRot(), player.getXRot());
-                double[] next = HitPoint.nearest(part.move(creatureMoves), eye, to[0], to[1]);
+                AABB box = creature.move(creatureMoves.scale(gone));
+                AABB part = HitPoint.part(box, at.from, at.to, at.width);
+                double[] to = HitPoint.nearest(box, part, eye, player.getYRot(), player.getXRot());
+                double[] next = HitPoint.nearest(box.move(creatureMoves), part.move(creatureMoves), eye, to[0], to[1]);
                 yaw = to[0];
                 pitch = to[1];
                 yawRate = (next[0] - to[0]) * 20;

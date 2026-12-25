@@ -3,6 +3,7 @@ import { distance, flatDistance, yawTo } from './look.js';
 import { lineOver, swimOver } from './ground.js';
 import { Aside } from './aside.js';
 import { Steer, laneAhead, onLine } from './steer.js';
+import { runView } from './run_view.js';
 import { person } from '../practice/limits.js';
 import { AirSearch, SWIM_STATES, isDeep, swimLength, wayToLand, wayUp } from './air.js';
 
@@ -16,7 +17,6 @@ const REST_MS = 35; // and while it stands and waits for the plan, where nothing
 // further up than the most: in the lower part of the picture the floor still shows, from one and a half blocks on
 const WALKING = [5, 35];
 const DOWN_FAR = 8; // blocks ahead in which a step down is a reason to look down
-const UPHILL = [-15, 12]; // what is over the head further on has to be seen too
 const IN_VIEW = 28; // degrees up or down from the middle of the view that are surely in it
 const LOOK_FAR = 16; // blocks of a straight line judged ahead
 const SPARE = 0.08; // room kept from corners
@@ -1049,7 +1049,7 @@ class Traveller {
             const flat = flatDistance(look, state);
             if (flat < 12 && Math.abs(wrap(yawTo(state, look) - yaw)) < 40 && !this.memory.get(...blockOf(look))) return clamp(this.glimpse(look), -20, 50);
         }
-        const [low, high] = line?.rises[0] < 4 ? UPHILL : [WALKING[0], this._looksDown() ? WALKING[1] : this.view.run_view_down];
+        const [low, high] = runView(this.view, line?.rises[0] < 4, this._looksDown());
         // a way to something high up, such as a ladder, shows only with the head up
         const goal = this.planned_goal;
         const up = goal.y - state.y > 2 && flatDistance(goal, state) < 20 ? Math.atan2(goal.y - state.eye, flatDistance(goal, state)) * 180 / Math.PI : -90;

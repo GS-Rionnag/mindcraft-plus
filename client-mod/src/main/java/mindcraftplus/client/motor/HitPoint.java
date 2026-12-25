@@ -26,8 +26,12 @@ public final class HitPoint {
         return new AABB(box.minX + x, box.minY + box.getYsize() * low, box.minZ + z, box.maxX - x, box.minY + box.getYsize() * high, box.maxZ - z);
     }
 
-    /** The view, as {yaw, pitch}, that is on this part with the least turning. The present one when that is on it already. */
-    public static double[] nearest(AABB part, Vec3 eye, double yaw, double pitch) {
+    /**
+     * The view, as {yaw, pitch}, that is on this part of a hitbox with the least turning. The present one when that is on it already.
+     * The heights are those at which the view meets the hitbox: it goes down, so on a wide creature it comes in well above where it
+     * would meet a part in the middle.
+     */
+    public static double[] nearest(AABB box, AABB part, Vec3 eye, double yaw, double pitch) {
         double minX = part.minX - eye.x;
         double maxX = part.maxX - eye.x;
         double minZ = part.minZ - eye.z;
@@ -47,7 +51,7 @@ public final class HitPoint {
             double off = AimCurve.wrap(yaw - middle);
             toYaw = yaw + Math.clamp(off, left, right) - off;
         }
-        double away = Math.max(distance(minX, maxX, minZ, maxZ, toYaw), 1e-3);
+        double away = Math.max(distance(box.minX - eye.x, box.maxX - eye.x, box.minZ - eye.z, box.maxZ - eye.z, toYaw), 1e-3);
         double highest = Math.toDegrees(Math.atan2(eye.y - part.maxY, away));
         double lowest = Math.toDegrees(Math.atan2(eye.y - part.minY, away));
         return new double[] {toYaw, Math.clamp(pitch, highest, lowest)};

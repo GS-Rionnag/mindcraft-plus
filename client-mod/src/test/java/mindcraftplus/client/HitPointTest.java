@@ -42,26 +42,33 @@ class HitPointTest {
 
     @Test
     void doesNotTurnWhenItIsOnItAlready() {
-        assertArrayEquals(new double[] {2, 14}, HitPoint.nearest(middle(husk(0, 3)), EYE, 2, 14), 1e-9);
-        assertArrayEquals(new double[] {362, 14}, HitPoint.nearest(middle(husk(0, 3)), EYE, 362, 14), 1e-9);
+        assertArrayEquals(new double[] {2, 14}, HitPoint.nearest(husk(0, 3), middle(husk(0, 3)), EYE, 2, 14), 1e-9);
+        assertArrayEquals(new double[] {362, 14}, HitPoint.nearest(husk(0, 3), middle(husk(0, 3)), EYE, 362, 14), 1e-9);
     }
 
     @Test
     void neverGoesToTheHeadOrTheFeet() {
         for (double away = 1; away < 4; away += 0.5) {
-            double[] above = HitPoint.nearest(middle(husk(0, away)), EYE, 0, -40);
-            double[] below = HitPoint.nearest(middle(husk(0, away)), EYE, 0, 80);
+            double[] above = HitPoint.nearest(husk(0, away), middle(husk(0, away)), EYE, 0, -40);
+            double[] below = HitPoint.nearest(husk(0, away), middle(husk(0, away)), EYE, 0, 80);
             Vec3 high = husk(0, away).clip(EYE, EYE.add(view(above[0], above[1]).scale(8))).orElseThrow();
             Vec3 low = husk(0, away).clip(EYE, EYE.add(view(below[0], below[1]).scale(8))).orElseThrow();
-            assertTrue(high.y < 1.95 * 0.7, "too high: " + high.y);
-            assertTrue(low.y > 1.95 * 0.4, "too low: " + low.y);
+            assertTrue(high.y < 1.95 * 0.66, "too high: " + high.y);
+            assertTrue(low.y > 1.95 * 0.39, "too low: " + low.y);
         }
+    }
+
+    @Test
+    void hitsWideOnesInTheMiddleOfTheirHeightToo() {
+        AABB spider = new AABB(-0.7, 0, 1.3, 0.7, 0.9, 2.7);
+        double[] to = HitPoint.nearest(spider, middle(spider), EYE, 0, 0);
+        assertEquals(0.65 * 0.9, spider.clip(EYE, EYE.add(view(to[0], to[1]).scale(8))).orElseThrow().y, 0.01);
     }
 
     @Test
     void stopsAtTheNearSideOfTheMiddle() {
         // it is to the left, 39.6 degrees from the way
-        double[] point = HitPoint.nearest(middle(husk(-1.9, 2.3)), EYE, 0, 12);
+        double[] point = HitPoint.nearest(husk(-1.9, 2.3), middle(husk(-1.9, 2.3)), EYE, 0, 12);
         double center = Math.toDegrees(Math.atan2(1.9, 2.3));
         assertTrue(point[0] < center - 2 && point[0] > center - 5, "yaw " + point[0] + " of " + center);
         assertEquals(12, point[1], 1e-9);
@@ -76,7 +83,7 @@ class HitPointTest {
             AABB box = husk(Math.cos(angle) * away, Math.sin(angle) * away).move(0, random.nextDouble() * 3 - 1.5, 0);
             double yaw = random.nextDouble() * 720 - 360;
             double pitch = random.nextDouble() * 180 - 90;
-            double[] to = HitPoint.nearest(middle(box), EYE, yaw, pitch);
+            double[] to = HitPoint.nearest(box, middle(box), EYE, yaw, pitch);
             assertTrue(box.clip(EYE, EYE.add(view(to[0], to[1]).scale(8))).isPresent(), "missed " + box + " from " + yaw + ", " + pitch);
             double turn = Math.abs(to[0] - yaw);
             assertTrue(turn <= Math.abs(AimCurve.wrap(Math.toDegrees(Math.atan2(-box.getCenter().x, box.getCenter().z)) - yaw)) + 1e-9, "the long way: " + turn);
