@@ -25,6 +25,7 @@ export class SimMiner extends SimBody {
         this.pauses = []; // ticks from a block that broke to the first crack in the next
         this.next_id = 1;
         this.falling = []; // places whose block may come down
+        this.flying = []; // sand and gravel on their way
         this.buried = 0; // ticks with sand or gravel in the head
         this.turned = 0;
         this.gives_back = null; // ticks after which a server that protects the place puts a block back
@@ -54,19 +55,38 @@ export class SimMiner extends SimBody {
         this._items();
     }
 
-    /** Sand and gravel over a place that was dug come down a block, 9 ticks after what they lay on is gone, and hurt whoever has them in the head. */
+    /**
+     * Sand and gravel come down 2 ticks after what they lay on is gone. Until they land they are no block, and nothing
+     * shows in their place. They hurt whoever has them in the head.
+     */
     _fall() {
-        for (const [x, y, z, when = this.trace.length + 9] of this.falling.splice(0)) {
-            if (when > this.trace.length) {
+        const now = this.trace.length;
+        for (const [x, y, z, when = now + 2] of this.falling.splice(0)) {
+            if (when > now) {
                 this.falling.push([x, y, z, when]);
                 continue;
             }
             const { name } = this.world.kind(x, y, z).seen;
             if (!/^(sand|gravel)$/.test(name) || this.world.kind(x, y - 1, z).boxes.length) continue;
             this.world.set(x, y, z, 'air');
-            this.world.set(x, y - 1, z, name);
-            // what hangs beside it is told, too
-            this.falling.push([x, y - 1, z], ...FACES.map(([dx, dy, dz]) => [x + dx, y + dy, z + dz]));
+            this.flying.push({ x, y, z, name, speed: 0 });
+            // what lay on it or hangs beside it is told, too
+            this.falling.push(...FACES.map(([dx, dy, dz]) => [x + dx, y + dy, z + dz]));
+        }
+        for (const drop of this.flying.splice(0)) {
+            const { x, z, name } = drop;
+            drop.speed = (drop.speed + 0.04) * 0.98;
+            let left = drop.speed;
+            let landed = false;
+            while (left > 0 && !landed) {
+                const cell = Math.ceil(drop.y - 1e-9) - 1; // the one it comes into
+                const go = Math.min(left, drop.y - cell);
+                landed = this.world.kind(x, cell, z).boxes.length > 0;
+                if (!landed) drop.y -= go;
+                left -= go;
+            }
+            if (!landed) this.flying.push(drop);
+            else this.world.set(x, Math.round(drop.y), z, name);
         }
         const { x, y, z } = this.player.pos;
         if (/^(sand|gravel)$/.test(this.world.kind(Math.floor(x), Math.floor(y + 1.62), Math.floor(z)).seen.name)) this.buried++;

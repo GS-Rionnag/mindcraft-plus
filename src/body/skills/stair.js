@@ -16,7 +16,7 @@ const KNOWN_WAY = 96; // blocks. From further away than this it is quicker to di
 const WALLS_WITHIN = 12;
 const MOST_WALLS = 4;
 const MOST_FALLING = 24; // times that sand or gravel comes down into one step
-const FALLING = 12; // states until sand has come down a few blocks
+const FALLING = 18; // states until sand has come down three blocks
 const MOST_AGAIN = 2; // times that a block which does not fall is dug in one place. A server can put it back
 const HANGS_WITHIN = 5; // blocks over the feet
 const LANDS = 20; // states until one who is just stepping down stands
@@ -284,17 +284,33 @@ class Stair {
             }
         };
         let last = null;
+        const highest = Math.max(...cells.map(at => at[1])) + 1;
+        const free = (at) => !!this.memory.get(...at) && isFree(this.memory.get(...at));
+        const empty = new Set([...cells, [cells[0][0], highest, cells[0][2]]].filter(free).map(at => at.join()));
+        /** Whether sand may be coming down on a place that was dug. While it is on its way, nothing shows where it lay. */
+        const mayFall = ([x, y, z]) => {
+            empty.add([x, y, z].join());
+            let may = false;
+            for (let up = y + 1; up <= highest; up++) {
+                const block = this.memory.get(x, up, z);
+                if (block && !isFree(block)) return FALLS.test(block.name);
+                if (empty.has([x, up, z].join())) continue;
+                empty.add([x, up, z].join());
+                may = true;
+            }
+            return may;
+        };
         try {
             await digAll(ctx, async () => {
                 if (last) {
                     // what lay on it or behind it was perhaps not in view before
                     for (let i = 0; i < 2; i++) await ctx.nextState();
                     this.checkLiquid(last.at);
-                    const [x, y, z] = last.at;
-                    const down = FALLS.test(last.name) || FALLS.test(this.memory.get(x, y + 1, z)?.name);
+                    const may_fall = mayFall(last.at);
+                    const down = FALLS.test(last.name);
                     if (down && ++fell > MOST_FALLING) throw new Blocked(`more and more comes down at ${placeText(cells[0])}`);
                     if (!down) times.set(last.at.join(), (times.get(last.at.join()) ?? 0) + 1);
-                    falls = down ? FALLING : falls - 2;
+                    falls = down || may_fall ? FALLING : falls - 2;
                     last = null;
                 }
                 return ask();
