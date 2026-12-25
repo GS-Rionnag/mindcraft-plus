@@ -832,10 +832,11 @@ export class Planning {
 
     /**
      * Where to explore as far as it can tell now, while advance still looks for a way over what is known.
-     * @returns {Object | null} a partial plan, or null when it did not get to that yet.
+     * @param {boolean} rough - take what is nearest to the goal by the look of it, when it did not get to choosing yet.
+     * @returns {Object | null} a partial plan, or null when there is none so far.
      */
-    soFar() {
-        const { chosen } = this.search;
+    soFar(rough) {
+        const chosen = this.search.chosen ?? (rough ? this.search.frontier : null);
         return chosen ? this.explore(chosen) : null;
     }
 

@@ -85,6 +85,25 @@ test('round the corner of steps a block wide, high over the ground', async () =>
     }
 });
 
+test('up steps a block wide that shift to the side after every second one', async () => {
+    // it cut the corner, and the front of the step stopped it but not its way to the side
+    for (const [steps, side, x, z, yaw, known] of [[5, -1, -1.192, -2.409, 148.687, true], [4, 1, 2.514, -1.418, 64, true], [5, -1, -1.591, -1.439, -139.249, true],
+        [5, -1, -0.474, 1.535, -33.31, true], [6, 1, 2.162, 0.512, 106.503], [3, -1, -1.944, 0.491, -96.746]]) {
+        const world = new SimWorld(() => 40);
+        world.fill(-3, 63, -5, 3, 63, 3, 'stone');
+        for (let i = 0; i < steps; i++) {
+            const [sx, y, sz] = [side * i, 64 + 2 * i, 4 + 3 * i];
+            for (const at of [[sx, y, sz], [sx, y + 1, sz + 1], [sx, y + 1, sz + 2], [sx + side, y + 1, sz + 2]]) world.set(...at, 'stone');
+        }
+        const [ex, ey, ez] = [side * steps, 64 + 2 * steps, 4 + 3 * steps];
+        world.fill(ex - 1, ey - 1, ez, ex + 1, ey - 1, ez + 3, 'stone');
+        const before = ({ memory }) => { if (known) learnAll(memory, world, [-12, 60, -5], [12, 80, 28]); };
+        const { trace, reason } = await go(world, [ex, ey, ez + 2], { start: { x, z, yaw }, radius: 1, before });
+        assert.equal(reason, null);
+        assert.ok(deepestFall(trace) < 2, `fell, begun at ${x} ${z}`);
+    }
+});
+
 test('notices a hole in a bridge that it knew without one', async () => {
     for (const side of [0, 1]) for (const [x, z] of [[0.5, 0.5], [0.3, 0.2], [0.7, -0.1], [0.4, -0.4]]) {
         const world = new SimWorld(() => 40);

@@ -241,12 +241,18 @@ OutsideAgents ─────┘                  src/body/skills/              
 - After a task `TaskRunner` lets go of all keys, except in deep water, where it holds jump. After a stop it never does.
 - On an edge with a drop that hurts, `travel` turns while it sneaks, and does not jump while it still slides to the side. In
   the air it works out where it comes down with the keys it holds, and steers back to the way when that is beside it.
+- A plan begins at the middle of a block, and the player may hang half over its edge, or have moved on while it thought. With
+  a drop or lava under its middle it first sneaks to the block that holds it (`_homeFirst`). When it did not see what holds
+  it (`guess`), it only sneaks until it did. What a block over a drop hides is looked at from the edge, on the way there.
+- Close to the next block of a way, `travel` looks to where the way goes on and gets there with the keys, or its view would
+  swing at every block.
 - Onto a ladder from above it sneaks to the edge, taps forward once from a standstill, brakes, and goes on once it hangs
   there still.
 - `skills/ground.js` judges a straight walk by the blocks seen. Unseen is a problem of its own, never air.
 - `path/plan.js` plans a way over the blocks that were seen, with `Planning`, which the caller holds and gives a little
   time in every state until it has an answer. It knows no body: it gets the blocks through `get(x, y, z)` and gives moves,
-  or the point to look at when the way is not known. What each move means is in the comment on `Planning`.
+  or the point to look at when the way is not known. `soFar()` gives the best such point before the answer is there. What each move means is in the comment on `Planning`.
+  Where nothing was seen it takes ground to be there, and under a ladder more ladder.
   `path/blocks.js` says what a block is for a body, by name where its heights do not say enough: a new odd block goes there.
 
 ### Outside agents

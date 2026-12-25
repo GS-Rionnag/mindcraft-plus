@@ -321,7 +321,7 @@ class Traveller {
             let plan = planning.advance({ ms: this.speed < 0.02 && !walk_on ? REST_MS : THINK_MS });
             // a person does not stand for seconds to be sure of the best way, but goes and looks
             this.thinking.states++;
-            if (!plan && this.thinking.states > LONG_THOUGHT) plan = planning.soFar();
+            if (!plan && this.thinking.states > LONG_THOUGHT) plan = planning.soFar(this.thinking.states > 2 * LONG_THOUGHT);
             if (plan) {
                 const end = this._follow(plan);
                 if (end !== undefined) return end;
@@ -507,6 +507,7 @@ class Traveller {
         this.index = 0;
         this.homing = null;
         this.homed = false;
+        this.no_cut = undefined; // up to this move it goes from one to the next, and takes no shorter way
         this.sure = 0; // moves before this one are behind it. Those between it and index were left out for a straight line
         this.phase = null;
         this.leg = null;
@@ -885,6 +886,7 @@ class Traveller {
     _done(move) {
         this.start = move.to;
         this.index++;
+        this.no_cut = undefined;
         this.sure = this.index;
         this.phase = null;
         this.leg = null;
@@ -900,7 +902,7 @@ class Traveller {
         const { state, moves } = this;
         let line = null;
         if (state.on_ground) {
-            for (let i = this.index; i < moves.length && ON_FOOT.has(moves[i].type) && flatDistance(middle(moves[i].to), state) < LOOK_FAR && i < this.index + 7; i++) {
+            for (let i = this.index; i < moves.length && ON_FOOT.has(moves[i].type) && flatDistance(middle(moves[i].to), state) < LOOK_FAR && i < this.index + 7 && !(i > this.no_cut); i++) {
                 const clear = this._clearTo(moves[i]);
                 if (!clear) continue;
                 line = clear;
@@ -963,6 +965,15 @@ class Traveller {
         const lands = jump && line && !state.in_water && (this.speed > 0.05 || !lineOver(this.world, state, to, -0.1).rises.length)
             && this._comesDown(['forward', ...sprint ? ['sprint'] : []], JUMP_SPEED, true);
         const needless = lands && !this._holdsUp({ ...lands, y: state.y }, 3.1, 0.05);
+        if (jump && line && !state.in_water && this.index > this.sure && (needless || this._comesDownBeside())) {
+            // cutting the corner, the step would stop it and not its way to the side. So up the middle of the step first
+            const step = moves.findIndex(({ to: [, y] }, i) => i >= this.sure && y > state.y + 0.3);
+            if (step >= 0 && step < this.index) {
+                this.index = this.no_cut = step;
+                this.leg = null;
+                return this.hold(this._brake(middle(moves[step].to)));
+            }
+        }
         const slow = falling && left < 1.3 || care && left < (following.type === 'jump' ? 0.5 : 0.8);
         if (slow && this.speed > 0.13) return this.hold([]);
         // turning, it slides on as it went, and may slide over an edge
@@ -1162,6 +1173,12 @@ class Traveller {
             return sure && !this._holdsUp(short, 3.1, 0.05) ? short : null;
         }
         return { x, z };
+    }
+
+    /** Whether a jump from here with the view as it is would end in a fall that hurts. */
+    _comesDownBeside() {
+        const at = this._comesDown(['forward'], JUMP_SPEED, true);
+        return at && !this._holdsUp({ ...at, y: this.state.y }, 3.1, 0.05);
     }
 
     /** Whether its body would be in a block it knows, with the feet at a height. */
