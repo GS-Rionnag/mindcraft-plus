@@ -76,8 +76,9 @@ whoever resolves the next sync knows what to keep.
   camera starts, so without it only the camera is missing. `vision_interpreter.js` tells the model so. The Node version
   in `README.md` follows from this.
 - Custom client, setting `body: "client"` (default `mineflayer`, unchanged). New and only ours: `client-mod/`, `src/body/`,
-  `tests/client/`, `tests/unit/client_body.test.js`, `tests/unit/travel.test.js`, `tests/unit/mining.test.js`, `tests/unit/outside_agents.test.js`, `tests/unit/tricks*`,
-  `tests/unit/path*`, `tests/unit/helpers/`,
+  `tests/client/`, `tests/unit/client_body.test.js`, `tests/unit/travel.test.js`, `tests/unit/mining.test.js`, `tests/unit/screen.test.js`,
+  `tests/unit/recipes.test.js`, `tests/make_recipes.js`, `tests/unit/outside_agents.test.js`,
+  `tests/unit/client_courses.test.js`, `tests/unit/path*`, `tests/unit/tricks*`, `tests/unit/helpers/`,
   `human_limits.json`, `profiles/outside_agents.json`. Hooks to keep in shared files:
   - `src/agent/agent.js`: `start` ends by calling `startBody`, which holds everything that needs mineflayer.
   - `src/process/init_agent.js`: picks `ClientAgent` or `Agent`.
@@ -87,4 +88,6 @@ whoever resolves the next sync knows what to keep.
   - `settings.js` and `settings_spec.json`: the `body`, `tricks` and `tricks_race` settings. `package.json`: `ws`, `test:client`, and the
     MCP SDK (`@modelcontextprotocol/server`, and `client` for tests).
   - `src/models/claude_code.js`: keeps what is wrong, for the owner, in `problem`, and knows an expired sign-in.
-  - `eslint.config.js`: leaves out `client-mod/`.
+  - `eslint.config.js`: leaves out `client-mod/`, and the copies of the code in `tests/client/courses/candidates/`.
+  - `tests/challenges/` is as upstream has it, but `tests/client/courses/` uses `lib/cell.js`, `lib/job.js`, `lib/suite.js`
+    and `lib/parts.js` of it. After a sync that changes these, run `node tests/client/courses/run.js`.

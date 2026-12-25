@@ -41,6 +41,7 @@ export function start(command, args, options) {
 }
 
 export function kill(child) {
+    if (child.exitCode !== null || child.signalCode !== null) return; // its number may be another program's by now
     if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F']);
     else child.kill();
 }

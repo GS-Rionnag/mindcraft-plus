@@ -1,6 +1,13 @@
 import { EventEmitter } from 'events';
+import { isDeep, wayUp } from './skills/air.js';
 
 const MENU_MS = 10000;
+const AFLOAT = 'Keeping you afloat'; // which the owner sees
+const BOB_STATES = 20; // in which a swimmer who holds jump is in the water again
+const PROBE = 20;
+const COMES_DOWN = 50; // the most states from the top of a hop to the ground in low water
+const TOUCHES = 40; // the most it waits for a player in the air to come down
+const BY_OWNER = ['input', 'command', 'key']; // and not by a death, leaving the world or a lost connection
 
 class Interrupted extends Error {}
 
@@ -8,9 +15,11 @@ class Interrupted extends Error {}
  * Runs tasks such as "walk to this" on a body, one at a time, for whoever drives it. It knows nothing of the driver:
  * the LLM agent is one, and others can use it the same way.
  *
- * It takes control when a task starts. When the owner takes control back, or stops the bot, the task ends and no other
- * runs until the driver calls allow(), for a new request by the owner, or resume(). Emits 'stopped' with the reason and
- * the driver who had the body.
+ * It takes control when a task starts. When the owner takes control back, or stops the bot, the task ends, the owner has
+ * the controls, and no other task runs until the driver calls allow(), for a new request by the owner, or resume(). What
+ * was asked for before a stop does not run after it, even when it only waited. Emits 'stopped' with the reason and
+ * the driver who had the body, when it was not stopped yet, and before that 'owner_stop' with the reason each time the
+ * owner stops it, whatever state it is in.
  *
  * One driver has the body at a time, from its first task until release() or a stop. A driver is an object with a name,
  * which the owner sees, and yields: true if it must wait for others and not take over from them.
@@ -27,9 +36,14 @@ export class TaskRunner extends EventEmitter {
         this.tasks = tasks;
         this.book = book;
         this.driver = null; // who has the body
-        this.current = null; // {name, params, driver, interrupted, failed, log, done}
+        this.current = null; // {name, params, driver, interrupted, stopped, failed, log, done}
         this.unfinished = null; // the task the owner stopped, as {name, params, driver}
         this.stopped = false;
+        this.floating = false; // it has the controls for nobody, to keep the player from drowning
+        this.stops = 0; // how often it was stopped. A task belongs to the count it was asked for in
+        // bobbing on the water a swimmer is out of it for a few states
+        this.wet = 0;
+        body.on('state', ({ in_water, on_ground }) => { this.wet = in_water ? BOB_STATES : on_ground ? 0 : Math.max(0, this.wet - 1); });
         body.on('control', ({ bot, reason }) => {
             if (!bot && reason !== 'released') this.stop(reason);
         });
@@ -50,11 +64,13 @@ export class TaskRunner extends EventEmitter {
         const task = this.tasks[name];
         if (!task) throw new Error(`There is no task ${name}.`);
         const busy = () => driver?.yields && this.driver && this.driver !== driver;
-        while (this.current && !this.stopped && !busy()) {
+        const { stops } = this;
+        const stopped = () => this.stopped || this.stops !== stops;
+        while (this.current && !stopped() && !busy()) {
             this._cut(driver);
             await this.current.done;
         }
-        if (this.stopped) return { status: 'refused', message: 'The owner has stopped you.' };
+        if (stopped()) return { status: 'refused', message: 'The owner has stopped you.' };
         if (busy()) return { status: 'busy', message: `${this.driver.name} is playing.` };
         const run = { name, params, driver, interrupted: false, failed: false, log: [] };
         let finished;
@@ -65,7 +81,11 @@ export class TaskRunner extends EventEmitter {
         let status = 'done';
         try {
             await this.body.takeControl(driver?.name);
-            await task.run(new TaskContext(this.body, run, this.book), params);
+            const context = new TaskContext(this.body, run, this.book);
+            context.check();
+            await this._closeLeft();
+            context.check();
+            await task.run(context, params);
             if (run.failed) status = 'failed';
         } catch (error) {
             status = 'failed';
@@ -73,11 +93,23 @@ export class TaskRunner extends EventEmitter {
             if (!run.interrupted && !(error instanceof Interrupted)) console.error(`Task ${name} failed:`, error);
         }
         // the owner has the keys when the bot no longer has control, and the mod refuses this
-        if (this.body.has_control) await this.body.hold([]).catch(() => {});
+        // in deep water it goes on swimming until the next task, or it would sink and drown
+        if (this.body.has_control) await this.body.hold(!stopped() && this._sinks() ? ['jump'] : []).catch(() => {});
+        // the mod lets go by itself when it is stopped in the game, but not when that is done elsewhere, such as on the web
+        // page, or when it gave control only after the stop
+        if (stopped()) await this._giveBack();
         if (run.interrupted) status = 'interrupted';
         this.current = null;
         finished();
         return { status, message: run.log.join('\n'), by: run.by };
+    }
+
+    /** Closes a screen of the bot that is open from before. The mod neither moves nor turns while there is one. */
+    async _closeLeft() {
+        if (!this.body.state?.screen) return;
+        await this.body.closeScreen().catch(error => {
+            throw new Error(`An inventory screen is still open from before. ${error.message} The owner has to make room.`);
+        });
     }
 
     _cut(by) {
@@ -96,11 +128,17 @@ export class TaskRunner extends EventEmitter {
         if (this.current && !this.current.interrupted) {
             this.unfinished = { name: this.current.name, params: this.current.params, driver: this.current.driver };
             this._cut('owner');
+        } else if (!this.stopped) {
+            this.unfinished = null; // what an earlier stop cut off is no longer what there is to resume
         }
+        this.stops++;
+        if (this.current) this.current.stopped = true; // no task comes after it, so it need not leave things ready for one
+        if (BY_OWNER.includes(reason)) this.emit('owner_stop', reason);
         if (this.stopped) return;
         this.stopped = true;
         const { driver } = this;
         this.driver = null;
+        if (!this.current) this._giveBack().catch(err => console.error('Error giving control back:', err));
         this.emit('stopped', reason, driver);
     }
 
@@ -112,10 +150,103 @@ export class TaskRunner extends EventEmitter {
         return { ...await this.run(task.name, task.params, task.driver), ...task };
     }
 
-    /** Hands control to the owner when the driver has the body and nothing is running. */
+    /** Hands control to the owner when the driver has the body and nothing is running. In deep water, once that is safe. */
     async release(driver = null) {
-        if (this.current || this.driver !== driver) return;
+        if (this.current || this.driver !== driver || this.floating) return;
         this.driver = null;
+        if (!await this._landed()) return;
+        if (this.body.has_control && this._sinks()) return this._keepAfloat();
+        await this._giveBack();
+    }
+
+    /**
+     * Cut off on its way off a bank, the player is not in the water yet. So this waits until it shows where they come down.
+     * @returns {Promise<boolean>} false when somebody else has the body since, or the owner stopped it.
+     */
+    async _landed() {
+        const { body, stops } = this;
+        let before = null;
+        for (let i = 0; i < TOUCHES && body.has_control && body.state && !this._sinks(); i++) {
+            const { x, y, z, in_water, climbing, on_ground } = body.state;
+            if (in_water || climbing || on_ground && before && Math.hypot(x - before.x, y - before.y, z - before.z) < 0.03) break;
+            before = { x, y, z };
+            await body.nextState().catch(() => {});
+            if (this.current || this.driver || this.floating || this.stops !== stops) return false;
+        }
+        return true;
+    }
+
+    /** Whether the player goes under when all keys are let go. */
+    _sinks() {
+        const { in_water, on_ground, climbing, air } = this.body.state ?? {};
+        if (in_water && air < 300) return true;
+        // wading it is off the ground too while it holds jump
+        return !on_ground && (in_water || this.wet > 0 && !climbing) && this._deep() !== false;
+    }
+
+    /** Undefined when the ground was not seen. */
+    _deep() {
+        const { x, y, z } = this.body.state;
+        return isDeep(this.body.memory, x, y, z);
+    }
+
+    /** Seconds of air left when the player is under water and a roof keeps them from coming up, or else null. */
+    airUnderRoof() {
+        const { x, y, z, air } = this.body.state ?? {};
+        if (!(air < 300) || wayUp(this.body.memory, [x, y + 0.2, z].map(Math.floor))) return null;
+        return Math.max(0, Math.round(air / 20));
+    }
+
+    /**
+     * The owner may be away, and would drown. So the bot keeps the controls and only holds jump, until the player stands on
+     * something, another task begins, or the owner takes the controls or stops it, which works as always.
+     */
+    async _keepAfloat() {
+        const { body } = this;
+        this.floating = true;
+        const end = () => {
+            this.floating = false;
+            body.off('state', watch);
+            body.off('control', end);
+        };
+        const label = () => {
+            const seconds = this.airUnderRoof();
+            return seconds === null ? AFLOAT : `Under a roof, ${seconds} s of air: swim out!`; // the mod shows 40 characters
+        };
+        let held, shown;
+        const hold = (keys) => {
+            held = keys;
+            shown = label();
+            return body.hold(keys, undefined, shown).catch(() => {});
+        };
+        let states = 0, tries = false;
+        const watch = ({ on_ground, air }) => {
+            if (this.current || this.driver || this.stopped || !body.has_control) return end();
+            states++;
+            // with jump held it never comes down in low water. So where the ground was not seen it tries that once
+            if (states === PROBE && this._deep() === undefined) {
+                tries = true;
+                hold([]);
+            }
+            if (tries && (air < 295 || states > PROBE + COMES_DOWN)) {
+                tries = false;
+                hold(['jump']);
+            }
+            if ((!on_ground || air < 300) && (this._deep() !== false || air < 300)) {
+                if (label() !== shown) hold(held);
+                return;
+            }
+            end();
+            this._giveBack().catch(err => console.error('Error giving control back:', err));
+        };
+        body.on('state', watch);
+        body.on('control', end);
+        const { yaw, pitch } = body.state;
+        // not towards what it looked at last, which moves as it drifts. Neither takes control when the owner has it by now
+        await Promise.all([body.aimAlong(yaw, pitch), hold(['jump'])]).catch(() => {});
+    }
+
+    async _giveBack() {
         if (this.body.has_control) await this.body.releaseControl().catch(() => {});
     }
 }
@@ -155,7 +286,7 @@ class TaskContext {
             this.waited++;
             // chat closes when the owner is done with it, but nobody may be there to close a menu the server opened
             if (state.waiting_for !== 'chat' && Date.now() - began > MENU_MS)
-                throw new Error('A menu is open in the game, and you cannot use menus yet. The owner has to close it.');
+                throw new Error('A menu that you did not open is open in the game. The owner has to close it.');
         }
     }
 }

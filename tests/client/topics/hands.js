@@ -41,12 +41,29 @@ const collected = async (type, num, item) => {
 };
 const attacking = () => until('digging', async () => (await status()).down.includes('key.attack'), 20);
 
+/** In peaceful one gets saturated, and that has to go first. How long it takes depends on how long the world has run. */
+async function getHungry() {
+    const food = () => relay.from_mod.findLast(({ message }) => message.event === 'state').message.food;
+    await until('hunger', () => food() <= 14, 20);
+    await server('effect clear @a');
+}
+
+/** An oak as the game grows it. With 4 logs, as one in three has, its leaves hang at head height. */
+const oak = (x, z, logs) => [`fill ${x - 2} ${logs - 63} ${z - 2} ${x + 2} ${logs - 62} ${z + 2} oak_leaves`,
+    `fill ${x - 1} ${logs - 61} ${z - 1} ${x + 1} ${logs - 60} ${z + 1} oak_leaves`, `fill ${x} -60 ${z} ${x} ${logs - 61} ${z} oak_log`];
+
 /** What each builds, and what it does: null when it went well, else what went wrong. */
 const SCENES = {
     grass: [[], () => collected('grass', 3, 'dirt')],
     dirt: [['fill 2 -60 3 4 -60 3 dirt', 'setblock 3 -59 3 dirt'], () => collected('dirt', 4, 'dirt')],
-    tree: [['fill 2 -58 4 6 -57 8 oak_leaves', 'fill 3 -56 5 5 -55 7 oak_leaves', 'fill 4 -60 6 4 -56 6 oak_log'], () => collected('wood', 5, 'oak_log')],
+    tree: [oak(4, 6, 5), () => collected('wood', 5, 'oak_log')],
+    'low tree': [oak(4, 6, 4), () => collected('wood', 4, 'oak_log')],
+    'trees that touch': [[...oak(4, 6, 4), ...oak(8, 7, 5), ...oak(5, 10, 4)], () => collected('wood', 10, 'oak_log')],
     stone: [['fill -1 -60 4 1 -59 4 stone', 'give @a stick 1', 'give @a wooden_pickaxe 1'], () => collected('stone', 4, 'cobblestone')],
+    // nobody can stand where the drop lies then: it is picked up from in front of the hole
+    'ore in a wall': [['fill -6 -60 4 6 -55 4 stone', 'setblock 1 -59 4 iron_ore', 'give @a stone_pickaxe 1'], () => collected('iron_ore', 1, 'raw_iron')],
+    'ore in a tunnel': [['fill -3 -60 -3 3 -57 9 stone', 'fill 0 -60 -3 0 -59 8 air', 'setblock 1 -59 4 iron_ore', 'give @a stone_pickaxe 1'],
+        () => collected('iron_ore', 1, 'raw_iron')],
     sand: [['fill 0 -60 4 0 -58 4 sand'], () => collected('sand', 3, 'sand')],
     'stone without a pickaxe': [['fill -1 -60 4 1 -59 4 stone'], async () => {
         const { done, text } = await task('collectBlocks', { type: 'stone', num: 1 });
@@ -56,12 +73,28 @@ const SCENES = {
         const { done, text } = await task('collectBlocks', { type: 'birch_log', num: 1 });
         return !done && text.includes('lava is right') ? null : flat(text);
     }],
-    eat: [['give @a stone 1', 'give @a bread 3', 'difficulty easy', 'effect give @a hunger 3 255 true'], async () => {
-        await sleep(3300);
+    eat: [['give @a stone 1', 'give @a bread 3', 'difficulty easy', 'effect give @a hunger 30 255 true'], async () => {
+        await getHungry();
         const { done, text } = await task('consume', { item_name: 'bread' });
         await server('difficulty peaceful');
         const [, before, after] = text.match(/from (\d+) to (\d+)/) ?? [];
         return done && await has('bread') === 2 && Number(after) > Number(before) ? null : flat(text);
+    }],
+    'eat what does no harm': [['give @a potion 1', 'give @a pufferfish 1', 'give @a bread 2', 'difficulty easy', 'effect give @a hunger 30 255 true'], async () => {
+        await getHungry();
+        const { done, text } = await task('consume', { item_name: 'food' });
+        await server('difficulty peaceful');
+        const alone = await has('bread') === 1 && await has('pufferfish') === 1 && await has('potion') === 1;
+        return done && alone ? null : flat(text);
+    }],
+    'eat berries over grass': [['give @a sweet_berries 3', 'difficulty easy', 'effect give @a hunger 30 255 true'], async () => {
+        await getHungry();
+        await server('tp @a 0.5 -60 0.5 0 60'); // the crosshair on the grass, where a click plants them
+        await sleep(200);
+        const { done, text } = await task('consume', { item_name: 'sweet_berries' });
+        await server('difficulty peaceful');
+        const { text: view } = await app.call('view');
+        return done && await has('sweet_berries') === 2 && !view.includes('sweet_berry_bush') ? null : flat(text);
     }],
     place: [['give @a stick 1', 'give @a cobblestone 5'], async () => {
         const { done, text } = await task('placeHere', { type: 'cobblestone' });

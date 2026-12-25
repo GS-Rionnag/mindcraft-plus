@@ -35,13 +35,14 @@ Running bots needs a Minecraft server and, for real models, API keys in `keys.js
 | `node tests/client/terrain.js 5` | the same. Five walks of 100 blocks over natural terrain. `TRAVEL_REPEAT=5 npm run test:client -- travel` repeats the obstacle courses |
 | `npm run test:client -- tunnel` | the same. Tunnels with and without the trick for low roofs, some minutes; only when named |
 | `node tests/client/ten_trips.js low` | the same. There and back ten times, with a restart in between |
+| `node tests/client/courses/run.js` | a desktop, like the client test. Scores the bot on practice courses: `tests/client/courses/README.md` |
 | `npm run challenge` | a Paper server with RCON |
 
 There is no CI, so run lint and unit tests yourself and put the results in the PR.
 
 Baseline on 2026-12-24 (Node 22.24.0, Windows 11), so you can tell new failures from old ones:
 
-- `npm test`: 89 of 89 pass, and 35 more since for `src/body/`.
+- `npm test`: 89 of 89 pass, and 174 more since for `src/body/`.
 - `npx eslint .`: fails with 232 errors in 122 files checked. 32 are parse errors, because `eslint.config.js` sets
   ES2021 while the code uses static class fields and top-level `await`; files with one are not linted any further. 76
   are `no-undef`, nearly all Node globals such as `process`, because the config only declares browser globals. The rest

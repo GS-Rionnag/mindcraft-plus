@@ -52,7 +52,7 @@ export async function go(tunnel, { book, start, memory, world, to, on_tick, befo
     const [x, y, z] = to ?? end;
     let reason;
     try {
-        reason = await travel(ctx, () => ({ x: x + 0.5, y: GROUND + y, z: z + 0.5, radius: 0.6 }));
+        ({ reason } = await travel(ctx, () => ({ x: x + 0.5, y: GROUND + y, z: z + 0.5, radius: 0.6 })));
     } catch (error) {
         reason = error.message;
     } finally {
