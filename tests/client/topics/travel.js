@@ -18,7 +18,7 @@ const oak = (x, z, half) => `oak_door[facing=south,half=${half},open=false,hinge
 
 /** Each builds at an origin, facing south: commands with ~ replaced, the start, and where to go. halt: seconds it may stand still, wide: blocks it may stray to the side, nods: degrees the head may go up or down and back, alive: it is enough that it ends on land with its health, past: when it went at least this far south first. */
 export const COURSES = {
-    flat: { build: [], to: [20, 0, 98], halt: 0.3, limit: 40, nods: 4 },
+    flat: { build: [], to: [20, 0, 98], halt: 0.3, limit: 40, nods: 25 },
     wall: { build: ['fill -6 0 8 6 3 8 stone'], to: [0, 0, 14], halt: 1 },
     dead_end: { build: ['fill -5 0 8 5 3 8 stone', 'fill -5 0 0 -5 3 8 stone', 'fill 5 0 0 5 3 8 stone'], to: [0, 0, 14], halt: 2 },
     steps: {

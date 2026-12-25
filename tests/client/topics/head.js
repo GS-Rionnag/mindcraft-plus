@@ -8,8 +8,8 @@ import { game } from '../lib/places.js';
 import { relay } from '../lib/relay.js';
 import { goThere } from './travel.js';
 
-// The head moves only for a reason a person would have: it does not go down and up again around a walk, and does not go
-// back to some neutral height after a look.
+// The head moves only for a reason a person would have. While it walks the eyes rest near the horizon: they go down for ground it has not
+// seen, as where it first stands, and up again right after. Where it looks at a thing it stays.
 
 export const order = 59;
 
@@ -30,11 +30,14 @@ export async function run() {
     const said = (list) => `${nod(list.map(s => s.pitch)).toFixed(1)} back and forth, from ${list[0].pitch.toFixed(0)} to ${list.at(-1).pitch.toFixed(0)}, between ${Math.min(...list.map(s => s.pitch)).toFixed(0)} and ${Math.max(...list.map(s => s.pitch)).toFixed(0)}`;
     const still = (what, list) => check(what, list.length > 10 && nod(list.map(s => s.pitch)) <= MOST, said(list));
 
+    let walked = from;
     for (const [x, z] of [[0, 8], [6, 14], [-4, 18], [0, 20]]) {
+        if (x === 6) walked = relay.from_mod.length;
         const { answer } = await goThere(app, { block_loc: [X + x, G, Z + z] });
         if (!answer.text.includes('DONE')) check('it got there', false, answer.text.slice(0, 300));
     }
-    still('it does not nod over four walks one after the other', states());
+    check('the first look at the ground it stands on takes a moment only', states().filter(s => s.pitch > 20).length <= 45, said(states()));
+    still('it does not nod over the walks after that', states(walked));
 
     for (const [what, target, to] of [
         ['high', [X + 3, G + 9, Z + 30], [0, 28]], ['at its feet', [X, G - 1, Z + 29], [4, 38]], ['high again', [X + 3, G + 9, Z + 30], [-3, 22]],

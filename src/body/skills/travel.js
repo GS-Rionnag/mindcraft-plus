@@ -69,7 +69,8 @@ class Traveller {
         this.memory = ctx.body.memory;
         this.goal = goal;
         this.view = person();
-        this.calm = Infinity; // states since there was a reason to look down
+        this.states = 0; // since it set out
+        this.low_until = 0; // the state up to which there is a reason to look down, or was one a moment ago
         this.ignore = []; // points where looking taught nothing
         this.blocked = new Map(); // blocks a move to failed, and how often
         this.failures = 0;
@@ -1013,7 +1014,8 @@ class Traveller {
             const flat = flatDistance(look, state);
             if (flat < 12 && Math.abs(wrap(yawTo(state, look) - yaw)) < 40 && !this.memory.get(...blockOf(look))) {
                 const pitch = clamp(this.glimpse(look), -20, 50);
-                if (pitch > this.view.run_view_down) this.calm = 0; // more to see down there follows mostly. Up at once and down again is a nod
+                // more to see down there follows often, and up at once and down again is a nod
+                if (pitch > this.view.run_view_down) this.low_until = this.states + this.view.run_view_glimpse_ms / 50;
                 return pitch;
             }
         }
@@ -1033,8 +1035,9 @@ class Traveller {
             if (flatDistance(middle(moves[i].to), state) > DOWN_FAR) break;
             down = moves[i].to[1] < state.y - 0.6;
         }
-        this.calm = down ? 0 : this.calm + 1;
-        return this.calm * 50 < this.view.run_view_rest_ms;
+        this.states++;
+        if (down) this.low_until = Math.max(this.low_until, this.states + this.view.run_view_rest_ms / 50);
+        return this.states < this.low_until;
     }
 
     /** In the air: forwards, back or sideways, whatever brings it down on a point. */
