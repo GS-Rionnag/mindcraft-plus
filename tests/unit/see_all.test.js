@@ -379,3 +379,14 @@ test('ore that is closed in on all sides is left alone and reported, and the ope
         assert.deepEqual(body.broken, []);
     });
 });
+
+test('ore under the ground is not reached by standing over it', async () => {
+    // a room under the grass with no way in, so that all there is to do is to say so
+    const blocks = { '6,55,6': 'iron_ore', '7,55,6': 'air', '7,56,6': 'air' };
+    await withSeeing({ ...PICKAXE, blocks }, async (body, runner) => {
+        body.view = () => Promise.resolve({ blocks: { iron_ore: { count: 1, nearest: [[6, 55, 6]] } }, entities: [] });
+        const { message } = await runner.run('collectBlocks', { type: 'iron_ore', num: 1 });
+        assert.match(message, /1 left alone because you could not get to it/);
+        assert.ok(Math.hypot(body.state.x - 0.5, body.state.z - 0.5) < 1, 'and it did not walk there for nothing');
+    });
+});

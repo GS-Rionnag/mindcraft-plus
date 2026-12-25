@@ -101,6 +101,14 @@ async function main() {
     }
     if (see_all) {
         await server('give @a iron_pickaxe 1');
+        // whether there is coal in a cave with a way in is up to the world, so here is one: steps down to a room 9 blocks under the ground
+        const { x, y, z } = await status();
+        const [bx, by, bz] = [x, y, z].map(Math.floor);
+        for (let i = 1; i <= 9; i++) await server(`fill ${bx + i} ${by - i} ${bz} ${bx + i} ${by + 6} ${bz + 1} air`);
+        for (let i = 1; i <= 9; i++) await server(`fill ${bx + i} ${by - i - 1} ${bz} ${bx + i} ${by - i - 1} ${bz + 1} stone`);
+        await server(`fill ${bx + 10} ${by - 9} ${bz} ${bx + 14} ${by - 7} ${bz + 1} air`);
+        await server(`fill ${bx + 15} ${by - 9} ${bz} ${bx + 15} ${by - 8} ${bz + 1} coal_ore`);
+        await sleep(1000);
         await focus();
         const from = relay.from_mod.length;
         const text = await measured('digging coal', async () => {

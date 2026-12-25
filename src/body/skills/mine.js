@@ -149,6 +149,12 @@ async function dig(ctx, at, name, cleared = 0) {
 
 // ---- finding and collecting ----
 
+/**
+ * How near the feet have to come to a block for it to be within reach. However far below it is now: on the ground over a
+ * cave one is not near what is in it.
+ */
+const nearTo = (flat, at, state) => Math.hypot(flat, Math.min(Math.max(at[1] - state.y, -1.5), 3.5));
+
 /** The turn from where the player looks to a point, in degrees. */
 export function turnTo(state, point) {
     const [dx, dy, dz] = [point.x - state.x, point.y - state.eye, point.z - state.z];
@@ -347,14 +353,15 @@ class Collecting {
         const near = Math.min(2.5, Math.max(0.6, Math.sqrt(Math.max(0, REACH ** 2 - up ** 2)) - 0.4));
         let problem = null;
         if (far) {
-            if (up > REACH + 0.4 && flatDistance(point, state) < 4) throw new CannotDig(at[1] > state.y ? 'it is too high up' : 'it is too far down');
-            problem = await travelTo(ctx, { name, point, block: at }, Math.hypot(near, at[1] - state.y), ctx.body.sees_all ? SEARCH : undefined);
+            // what is under the feet can be in view only from here. With see-all it may be in a cave with a way in elsewhere
+            if (!ctx.body.sees_all && up > REACH + 0.4 && flatDistance(point, state) < 4) throw new CannotDig(at[1] > state.y ? 'it is too high up' : 'it is too far down');
+            problem = await travelTo(ctx, { name, point, block: at }, ctx.body.sees_all ? nearTo(near, at, state) : Math.hypot(near, at[1] - state.y), ctx.body.sees_all ? SEARCH : undefined);
             await ctx.body.hold([]);
         }
         let there = await ctx.nextState();
         const isBehind = () => ctx.body.sees_all && isHidden(ctx.body.memory, there, at);
         if (isBehind() && !problem) {
-            problem = await travelTo(ctx, { name, point, block: at }, Math.hypot(BESIDE, at[1] - there.y), SEARCH);
+            problem = await travelTo(ctx, { name, point, block: at }, nearTo(BESIDE, at, there), SEARCH);
             await ctx.body.hold([]);
             there = await ctx.nextState();
         }
