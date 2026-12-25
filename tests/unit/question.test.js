@@ -26,7 +26,7 @@ beforeEach(() => {
     mock.timers.enable({ apis: ['Date'], now: 1.7e12 });
     mock.method(Math, 'random', () => (seed = seed * 16807 % 2147483647) / 2147483647);
     errors.length = 0;
-    mock.method(console, 'error', (...text) => { errors.push(text.join(' ')); });
+    mock.method(console, 'error', (...text) => { if (!/ExperimentalWarning/.test(text[0])) errors.push(text.join(' ')); });
 });
 afterEach(() => {
     mock.timers.reset();
