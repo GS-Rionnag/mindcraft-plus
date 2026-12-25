@@ -23,6 +23,8 @@ export function inWater(world, state, wade = false) {
     const seen = {
         get(bx, by, bz) {
             const block = world.get(bx, by, bz);
+            // what is under the water by the feet is seldom seen. If it is deep, one swims
+            if (!block && isWater(world.get(bx, by + 1, bz))) return { name: 'water', bottom: 0, top: 1 };
             if (!isWater(block)) return block;
             const over = world.get(bx, by + 1, bz);
             return over && { name: block.name, ...isWater(over) && { bottom: 0, top: 1 } };

@@ -194,6 +194,7 @@ export class Fight {
     _choose() {
         const all = this.around().filter(({ id }) => !this.left_alone.has(id));
         this.all = all;
+        this.lit = all.find(({ id }) => id === this.lit?.id) ?? this.lit; // the last that was seen of it
         // seen to hiss once, it does until it is over
         this.hissing = new Set(all.filter(entity => isLit(entity) || entity.swelling > 0 && this.hissing.has(entity.id)).map(({ id }) => id));
         for (const { id } of all) if (!this.noticed.has(id)) this.noticed.set(id, this.states);
@@ -237,6 +238,10 @@ export class Fight {
         }
         this.drawn_for = 0;
         this.take(this.kit.melee.slot);
+        if (this._leavesLit()) {
+            this.way = null;
+            return undefined;
+        }
         this.in_air = state.on_ground ? 0 : this.in_air + 1;
         if (!free) {
             if (this.in_air && this.in_air < JUMP) return undefined; // from up there the ground looks like a drop
@@ -245,7 +250,6 @@ export class Fight {
             return undefined;
         }
         this.way = null;
-        if (this._leavesLit()) return undefined;
 
         const ready = Math.max((0.95 - (state.charge ?? 1)) * this.kit.melee.ticks, HURT_AGAIN - this.since_strike, 0);
         const shield = this._shields(foe, crowd, ready, reach);
@@ -448,14 +452,15 @@ export class Fight {
             if (state.health <= this.low || state.hurt?.count !== hurt?.count) return true;
             const at = this.memory.entity(foe.id);
             if (!at || Date.now() - at.seen_at > LOST_MS + 4000) return true;
+            if (this.around().some(entity => entity.type === 'creeper' && isLit(entity) && entity.away < CREEPER_OUT)) return true;
             const others = this.around().some(entity => entity.id !== foe.id && this.also(entity, entity.away) && entity.away < 4 && !this.left_alone.has(entity.id));
             const away = flatDistance(at, state);
-            there = state.on_ground && away < 6 && Date.now() - at.seen_at < FRESH_MS && lineTo(this.memory, state, at, 0.02, inShallows(this.memory, at)).length > away - 1.2;
+            there = (state.on_ground || state.in_water) && away < 6 && Date.now() - at.seen_at < FRESH_MS && lineTo(this.memory, state, at, 0.02, inShallows(this.memory, at)).length > away - 1.2;
             return others || there;
         };
         let reason = null, there = false;
         try {
-            reason = await travelTo(cutShort(this.ctx, comesUp), { name: foe.type, point: foe, entity: foe }, 1.5);
+            reason = await travelTo(cutShort(this.ctx, comesUp), { name: foe.type, point: foe, entity: foe }, foe.type === 'creeper' ? CREEPER_LIGHTS + 1 : 1.5);
         } catch (error) {
             if (!(error instanceof CutShort)) throw error;
         }
@@ -529,7 +534,7 @@ async function fightThem(ctx, target, wanted, what, { num = 1, min_health, once 
         const { hurt } = await ctx.nextState();
         try {
             // a look round is no time to be hit from behind
-            const own = again ? cutShort(ctx, state => state.hurt?.count !== hurt?.count) : ctx;
+            const own = cutShort(ctx, state => state.hurt?.count !== hurt?.count && (again || isBlow(state.hurt)));
             if (hurt_from === undefined && !await findOne(own, target, wanted, range)) return ctx.log(`${so_far()}${last ? `The ${last} got away. ` : ''}${await situation(ctx)}`);
         } catch (error) {
             if (!(error instanceof CutShort)) throw error;
@@ -546,7 +551,7 @@ async function fightThem(ctx, target, wanted, what, { num = 1, min_health, once 
         if (ended === 'hit') return ctx.log(`${so_far()}You hit the ${name} once. ${await situation(ctx)}`);
         if (ended === 'gone') {
             if (fight.fell_by_itself) return over(`The ${what} died, but not by your hand.`);
-            if (fight.blown_up || ctx.body.memory.entity(fight.lit?.id)?.swelling > 0.6) return over('The creeper blew up.'); // the last that was seen of it
+            if (fight.blown_up || fight.lit?.swelling > 0.6) return over('The creeper blew up.'); // the last that was seen of it
             last = fight.target && name; // one that was killed did not get away
             if (++losses < LOSSES) continue;
             return over(`The ${name} keeps getting out of view, so you stopped.`);

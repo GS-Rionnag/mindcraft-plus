@@ -91,6 +91,9 @@ test('in a river it does not stay with a creeper until it blows up', async () =>
     for (const seed of [1, 2, 3]) {
         const { body, log } = await among([at('creeper', 1, 10)], attack('creeper'), { world: RIVER(), start: { y: 63 }, known: true, seed });
         assert.ok(body.health >= 14, `health ${body.health}: ${log}`);
+        const unseen = await among([at('creeper', seed - 1, 8)], attack('creeper'), { world: RIVER(), start: { y: 63 }, seed });
+        assert.ok(unseen.body.health >= 11, `on a river it knows nothing of, health ${unseen.body.health}: ${unseen.log}`);
+        assert.doesNotMatch(unseen.log, /got away/);
         const both = await among([at('zombie', -2, 10), at('creeper', 4, 11)], attack('zombie'), { world: RIVER(), start: { y: 63 }, known: true, seed });
         assert.ok(both.body.health >= 10, `with a zombie, health ${both.body.health}: ${both.log}`);
     }
@@ -117,6 +120,11 @@ test('one that bites from behind is not ignored for the one in front', async () 
         const { body, log } = await among([at('zombie', 0.5, 6), at('spider', 0.5, -4.5)], attack('zombie'), { items: [], known: true, seed });
         assert.ok(!body.dead && body.health >= 5, `health ${body.health}: ${log}`);
         assert.ok(body.hits.some(({ type }) => type === 'spider'), 'it turned to it');
+    }
+    for (const [x, z] of [[4.5, 1.5], [4, 0], [4.5, -1]]) { // not seen yet, and it has to look for it first
+        const { body, log } = await among([at('spider', x, z)], attack('spider'), { known: true });
+        assert.match(log, /You killed 1 spider/);
+        assert.ok(body.health >= 14, `health ${body.health}`);
     }
     const shot = await among([at('skeleton', 0.5, 14, { damage: 0 }), at('zombie', 0.5, -4)], task('shoot', { target: { entity_type: 'skeleton' }, when_near: 'fight' }), { items: BOW, known: true });
     assert.ok(shot.body.health >= 14, `health ${shot.body.health}: ${shot.log}`);

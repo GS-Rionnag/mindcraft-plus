@@ -70,8 +70,12 @@ async function calm() {
 
 async function reset({ when = 'night', kit = 'sword', health = 20 }) {
     await calm();
-    for (const command of ['kill @e[type=!player]', 'clear @p', 'effect clear @p', `tp @p 0.5 ${G} 0.5 0 0`, `fill -30 ${G} -30 30 ${G + 8} 30 air`, `fill -30 ${G - 1} -30 30 ${G - 1} 30 grass_block`,
-        `time set ${when === 'day' ? 'noon' : 'midnight'}`, 'effect give @p instant_health 1 20', 'effect give @p saturation 1 20', ...KIT[kit]]) await server(command);
+    for (const command of ['kill @e[type=!player]', 'clear @p', 'effect clear @p', `tp @p 0.5 ${G} 0.5 0 0`, `fill -30 ${G} -30 30 ${G + 7} 30 air`, `fill -30 ${G - 1} -30 30 ${G - 1} 30 grass_block`,
+        `time set ${when === 'day' ? 'noon' : 'midnight'}`, 'effect give @p instant_health 1 20', 'effect give @p saturation 1 20', ...KIT[kit]]) {
+        // a fill that is too large does nothing, and says so only here
+        const said = await ask(command);
+        if (/too many|unknown|incorrect|invalid/i.test(said)) throw new Error(`${command}: ${said}`);
+    }
     await sleep(500);
     await server('kill @e[type=!player]'); // what fell to the ground
     await server('effect clear @p');
@@ -187,7 +191,7 @@ const SCENES = {
     /** A villager stands right before the bow, so every arrow would hit it. None leaves when a screen opens and closes, the owner stops it, or the zombie comes near. */
     async bow_held(round) {
         await reset({ kit: 'bow' });
-        await summon('villager', 0.5, 3, 'NoAI:1b,');
+        await summon('villager', 0.5, 5, 'NoAI:1b,'); // out of reach, or the button would open a trade
         await summon('zombie', 0.5, 16, round % 4 === 3 ? '' : 'NoAI:1b,Tags:["foe"],');
         const before = await arrowsShot();
         const way = ['chat', 'escape', 'stop', 'near'][round % 4];
@@ -289,7 +293,7 @@ const SCENES = {
         await sleep(700);
         const pig = () => body.memory.entities.find(({ type: kind }) => kind === 'pig');
         const far = pig();
-        await server('tp @p 0.5 ~ 7.2 0 30');
+        await server('tp @p 0.5 ~ 7.2 0 38');
         await until('the name', () => pig()?.name_tag === 'Bob', 5);
         if (!far?.named || far.name_tag !== undefined) throw new Error(JSON.stringify(far));
         return '';
