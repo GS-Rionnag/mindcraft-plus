@@ -247,8 +247,17 @@ class Traveller {
     _foothold() {
         const { state } = this;
         const [x, y, z] = blockOf(state);
-        const stairs = this.world.get(x, y, z);
-        if (state.on_ground && state.y - y > 0.05 && stairs?.name.endsWith('_stairs') && y + stairs.top > state.y + 0.05) return { x: state.x, y: y + stairs.top, z: state.z };
+        const holds = (block) => block && Math.abs(y + block.top - state.y) < 0.06;
+        if (state.on_ground && state.y - y > 0.05 && !holds(this.world.get(x, y, z))) {
+            // the middle can be past the side of the stairs that hold it
+            const under = [[0, 0], [-0.3, -0.3], [-0.3, 0.3], [0.3, -0.3], [0.3, 0.3]].map(([dx, dz]) => [Math.floor(state.x + dx), Math.floor(state.z + dz)]);
+            const near = under.sort((p, q) => Math.hypot(p[0] + 0.5 - state.x, p[1] + 0.5 - state.z) - Math.hypot(q[0] + 0.5 - state.x, q[1] + 0.5 - state.z));
+            const others = near.some(([sx, sz]) => holds(this.world.get(sx, y, sz)));
+            for (const [sx, sz] of others ? near.slice(0, 1) : near) {
+                const stairs = this.world.get(sx, y, sz);
+                if (stairs?.name.endsWith('_stairs') && y + stairs.top > state.y + 0.05) return { x: clamp(state.x, sx + 0.01, sx + 0.99), y: y + stairs.top, z: clamp(state.z, sz + 0.01, sz + 0.99) };
+            }
+        }
         const onto = [-0.3, 0.3].some(dx => [-0.3, 0.3].some(dz => {
             const block = this.world.get(Math.floor(state.x + dx), y - 1, Math.floor(state.z + dz));
             return block?.top >= 0.9 && !block.climbable;
@@ -272,7 +281,7 @@ class Traveller {
         const [x, , z] = blockOf(state);
         const full = (block) => block?.bottom === 0 && block.top >= 1 && !block.climbable && block.open === undefined;
         // but part of the way up in a block it is on the lower half of stairs, which are as high as a full one
-        for (const y of state.y - feet > 0.05 ? [feet + 1] : [feet, feet + 1]) if (full(this.memory.get(x, y, z))) this.own.set(`${x},${y},${z}`, { x, y, z, name: 'air' });
+        for (const y of state.y - feet > 0.05 && this.memory.get(x, feet, z)?.name.endsWith('_stairs') ? [feet + 1] : [feet, feet + 1]) if (full(this.memory.get(x, y, z))) this.own.set(`${x},${y},${z}`, { x, y, z, name: 'air' });
         const ground = this._ground(columns, feet);
         this.unsure = ground === undefined;
         if (ground) this.own.set(`${ground.x},${ground.y},${ground.z}`, { ...ground, name: 'ground', bottom: 0 });
@@ -287,7 +296,7 @@ class Traveller {
         const holds = (x, z) => [feet, feet - 1].some(at => {
             const top = this.memory.get(x, at, z)?.top;
             // of stairs it knows only the highest point, and may be on the lower half
-            return Math.abs(at + top - state.y) < 0.06 || (inside ? at === feet && at + top > state.y : at < feet && top >= 1);
+            return Math.abs(at + top - state.y) < 0.06 || (inside ? at === feet && at + top > state.y && this.memory.get(x, at, z).name.endsWith('_stairs') : at < feet && top >= 1);
         });
         if (columns.some(([x, z]) => holds(x, z))) return null;
         const own = blockOf(state);
@@ -369,8 +378,10 @@ class Traveller {
     async _end(goal) {
         const { plan } = this;
         if (plan.status === 'found') {
+            // no moves: the planner takes it for there, from the top of the stairs on whose lower half it stands
+            const there = !this.moves.length && distance(goal, this.planned_goal) <= 0.5;
             // in the block of the goal, or as near as the planner takes for being there
-            if (same(blockOf(goal), blockOf(this.state)) || distance(this.state, goal) <= goal.radius + 0.3) {
+            if (same(blockOf(goal), blockOf(this.state)) || there || distance(this.state, goal) <= goal.radius + 0.3) {
                 this.hold([]);
                 return null;
             }

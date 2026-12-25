@@ -282,6 +282,33 @@ test('over flights of stairs, planning again wherever it is on them', async () =
     for (const x of [0.5, 1.2]) near(await go(world, [0, 64, 20], { start: { x, y: 66.5, z: 6.2 } }), [0, 64, 20]);
 });
 
+test('on the lower half of stairs it is there when the planner takes it for there, half a block higher', async () => {
+    const world = new SimWorld();
+    for (let i = 0; i < 6; i++) {
+        world.fill(-3, 64, 4 + i, 3, 64 + i, 4 + i, 'stone');
+        world.fill(-3, 64 + i, 4 + i, 3, 64 + i, 4 + i, 'oak_stairs facing=south half=bottom');
+    }
+    for (const [up, radius] of [[1, 1.5], [2, 3]]) {
+        const { reason, trace } = await go(world, [0, 65 + up, 4 + up], { start: { y: 64.5, z: 4.1 }, radius });
+        assert.equal(reason, null);
+        assert.ok(trace.length < 100, `${trace.length} ticks`);
+    }
+});
+
+test('up stairs with open sides, also with its middle past the side', async () => {
+    const world = new SimWorld();
+    for (let i = 0; i < 6; i++) {
+        world.fill(-1, 64, 4 + i, 0, 64 + i, 4 + i, 'stone');
+        world.fill(-1, 64 + i, 4 + i, 0, 64 + i, 4 + i, 'oak_stairs facing=south half=bottom');
+    }
+    world.fill(-1, 64, 10, 0, 69, 14, 'stone');
+    for (const x of [1.05, 1.15, 1.25]) near(await go(world, [0, 70, 12], { start: { x, y: 66.5, z: 6.1 }, before: ({ memory }) => {
+        const cells = [], types = []; // it has seen the flight
+        for (let bx = -2; bx <= 2; bx++) for (let z = 3; z <= 11; z++) for (let y = 63; y <= 71; y++) cells.push(types.push(world.kind(bx, y, z).seen) - 1, bx, y, z);
+        memory.learn({ world: 'sim', dimension: 'overworld', types, cells });
+    } }), [0, 70, 12]);
+});
+
 test('gives up with a reason when the player hangs in the air, as in creative flight', async () => {
     const hover = ({ player }) => {
         player.pos.y = 70;
