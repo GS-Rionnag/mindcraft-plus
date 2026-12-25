@@ -191,7 +191,12 @@ OutsideAgents ─────┘                  src/body/skills/              
   those of the mineflayer commands.
 - `TaskRunner` runs one task at a time: takes control, runs the skill, reports `{status, message}`. It knows drivers only as
   objects with a name, see [Outside agents](#outside-agents). After the owner stops it, it refuses tasks until `allow()` (a new request) or
-  `resume()`, which runs the unfinished task again.
+  `resume()`, which runs the unfinished task again. A task that was asked for before the stop never runs after it, and the
+  owner gets the controls back whichever way the bot was stopped.
+- A stop ends a period, and only the owner's next request or `/bot resume` begins another. A turn, command, goal or timer of
+  the brain belongs to the period it was begun in (`AsyncLocalStorage` in `ClientAgent`) and can do nothing after it, however
+  late the model answers. New ways for the brain to act need no code of their own for stops, as long as they begin in
+  `_turn` and act through commands. `tests/unit/owner_stops.test.js` plays stops and everything else in random orders.
 - Control goes back to the owner when a turn ends with no goal set.
 - When no model can be made from the profile (`"model": "none"`, no API key), `ClientAgent` puts the mock model in its place,
   never asks it anything, and answers `/bot` with the reason. When a model fails while in use, a provider may leave a text
@@ -224,9 +229,10 @@ One driver has the body at a time:
 | `/bot` is only answered in words | The outside agent plays on |
 | An outside agent starts a task while the brain has the body (its turn or goal is not over) | Refused, with who is playing |
 | A second outside agent starts a task while the first has the body | Refused |
-| The owner's input, `/bot stop`, the stop key, or `!stop` on the web page | Stops whoever plays. Outside agents are refused until `resume` or `/bot resume` |
+| The owner's input, `/bot stop`, the stop key, or `!stop` on the web page | Stops whoever plays, gives the owner the controls, and holds for every driver in any state: idle, dead, stopped already, not connected to the game. Outside agents are refused until `resume` or `/bot resume`, the brain until it is asked for something |
 | `/bot resume` | Goes to the driver stopped last. Its task starts again. If that is an outside agent and the brain plays, it stays stopped and the owner is told |
-| The agent process restarts, by a crash or from the web page | Outside agents that were stopped stay so (`bots/<name>/outside_stop.json`). Starting `main.js` again forgets it |
+| The agent process restarts, by a crash or from the web page | Whoever was stopped stays so (`bots/<name>/stopped.json`). A file that cannot be read counts as a stop. Starting `main.js` again forgets it |
+| The model uses `!stop` | It ends only what it does itself. It cannot stop an outside agent |
 | `/bot <message>` after an outside agent was stopped | Is for the brain. The outside agent stays stopped |
 | An outside agent is quiet for 30 seconds, calls `stop`, has its call cancelled, or its app closes | The owner has control. Except for the quiet, its task ends |
 

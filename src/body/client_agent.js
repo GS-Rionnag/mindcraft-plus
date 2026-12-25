@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'async_hooks';
 import { EventEmitter } from 'events';
 import process from 'process';
 import { Agent } from '../agent/agent.js';
@@ -11,8 +12,9 @@ import { useVersion } from '../utils/mcdata.js';
 import { profileDefaults } from '../utils/profiles.js';
 import { handleTranslation } from '../utils/translator.js';
 import { ClientBody } from './client_body.js';
-import { clientActions, clientQueries } from './client_commands.js';
+import { clientActions, clientQueries, endedByStop } from './client_commands.js';
 import { ClientLink, clientConfig } from './client_link.js';
+import { KeptStops } from './kept_stops.js';
 import { MAY_ACT, OutsideAgents } from './outside_agents.js';
 import { TASKS } from './skills/index.js';
 import { TaskRunner } from './task_runner.js';
@@ -63,14 +65,16 @@ class AgentRecord extends EventEmitter {
 /**
  * The LLM agent, playing through the owner's Minecraft client and not mineflayer. One driver of a TaskRunner: the others
  * are OutsideAgents, which it lets in. Without a model it is there for them only, and says so when the owner talks to it.
+ *
+ * One rule decides whether the brain may act. Every stop ends the period it comes in, and only the owner's next request
+ * or /bot resume begins another. Whatever is begun, such as a turn, a command, a goal or a timer, belongs to the period it
+ * was begun in, and can do nothing once that is over: not when the model answers late, and not when a new period has
+ * begun since. So nothing has to be found and ended for a stop to hold.
  */
 export class ClientAgent extends Agent {
     async start(load_mem = false, init_message = null, note = null) {
         useVersion(GAME_DATA);
-        replaceCommands(clientQueries(), clientActions());
-        this.turns = 0; // prompts, and commands the owner gave, that are being worked on
-        this.stopped_goal = null;
-        this.stopped_turn = false;
+        replaceCommands(endedByStop(clientQueries()), endedByStop(clientActions()));
         this.last_stopped = null; // the driver the owner stopped last
         this.no_brain = modelProblem(settings.profile);
         if (this.no_brain) {
@@ -99,13 +103,13 @@ export class ClientAgent extends Agent {
         this.body = new ClientBody(link);
         this.runner = new TaskRunner(this.body, TASKS);
         this.driver = { name: this.name };
-        this.outside = new OutsideAgents(this.runner, target => convertTarget('this tool', 'target', ANY_TARGET, target).error,
-            { stop_file: `./bots/${this.name}/outside_stop.json` });
+        this.kept = new KeptStops(`./bots/${this.name}/stopped.json`);
+        this.outside = new OutsideAgents(this.runner, target => convertTarget('this tool', 'target', ANY_TARGET, target).error, { kept: this.kept });
+        this._startPeriods();
         link.on('agent', socket => this.outside.connect(socket));
         this.respondFunc = (from, message) => this.hear(from, message);
         if (note) this.bot.modes.behavior_log += note + '\n';
 
-        this.runner.on('stopped', (reason, driver) => this._stopped(reason, driver));
         this.body.on('message', ({ text }) => this.hear('owner', text));
         this.body.on('stop', () => this.stopByOwner());
         this.body.on('resume', () => {
@@ -132,8 +136,19 @@ export class ClientAgent extends Agent {
 
     async _begin(save_data, init_message) {
         if (this.no_brain) return;
+        if (!this.period) { // it was stopped before the restart. What the memory says was going on was ended by that
+            this.cut.goal ??= save_data?.self_prompt ?? null;
+            if (init_message) this.bot.modes.behavior_log += init_message + '\n';
+            console.log('Still stopped from before the restart.');
+            return;
+        }
+        await this._turn(() => this._carryOn(save_data, init_message));
+    }
+
+    async _carryOn(save_data, init_message) {
         if (save_data?.self_prompt) {
             if (init_message) await this.history.add('system', init_message);
+            if (!this.mayAct()) return;
             await this.self_prompter.handleLoad(save_data.self_prompt, save_data.self_prompting_state);
         }
         if (save_data?.timers?.length) this.restoreTimers(save_data.timers);
@@ -145,16 +160,58 @@ export class ClientAgent extends Agent {
         setInterval(() => {
             const now = Date.now();
             this.self_prompter.update(now - last);
-            if (!this.turns) this._letGo();
+            this._letGo();
             last = now;
         }, 300);
     }
 
     // ---- control ----
 
+    _startPeriods() {
+        const stopped = this.kept.get('brain');
+        this.period = stopped ? null : { turns: 0 }; // turns: the prompts, and commands the owner gave, being worked on. Null while stopped
+        this.begun = new AsyncLocalStorage(); // the period in which the code that asks was begun
+        this.cut = { task: null, goal: null, turn: false, ...stopped }; // what a stop cut off, for /bot resume
+        this.runner.on('stopped', (reason, driver) => this._stopped(reason, driver));
+
+        // an answer the model gives too late is dropped as a whole, so that it does not remember doing what it did not
+        const { prompter } = this;
+        const ask = prompter.promptConvo.bind(prompter);
+        prompter.promptConvo = async (messages) => {
+            const answer = this.mayAct() ? await ask(messages) : '';
+            return this.mayAct() ? answer : '';
+        };
+    }
+
+    /** Whether the code that asks was begun in the period that is going on. Timers too count from where they were set. */
+    mayAct() {
+        const period = this.begun.getStore() ?? this.period;
+        return period !== null && period === this.period;
+    }
+
+    /** The owner asked the brain for something, so it may act again. @returns {Object} the period that is for. */
+    _open() {
+        this.period ??= { turns: 0 };
+        this.kept.set('brain', null);
+        this.runner.allow();
+        return this.period;
+    }
+
+    /** Works on something for a period, or not at all when that is over. */
+    async _turn(work, period = this.begun.getStore() ?? this.period) {
+        if (!period || period !== this.period) return false;
+        period.turns++;
+        try {
+            return await this.begun.run(period, work);
+        } finally {
+            period.turns--;
+            this._letGo();
+        }
+    }
+
     /** Gives the controls back when there is nothing more to do. Between the actions of one turn or goal they are kept. */
     _letGo() {
-        if (this.turns || this.self_prompter.isActive() || !this.isIdle() || this.runner.driver !== this.driver) return;
+        if (this.period?.turns || this.self_prompter.isActive() || !this.isIdle() || this.runner.driver !== this.driver) return;
         this.runner.release(this.driver).catch(err => console.error('Error giving control back:', err));
     }
 
@@ -162,17 +219,31 @@ export class ClientAgent extends Agent {
     _stopped(reason, driver) {
         this.last_stopped = driver;
         this.bot.interrupt_code = true;
-        this.stopped_turn = this.turns > 0;
-        if (this.self_prompter.isActive()) {
-            this.stopped_goal = this.self_prompter.prompt;
-            this.self_prompter.stop(false).catch(err => console.error('Error stopping the goal:', err));
-        }
+        if (this.period) this._endPeriod();
         const why = { input: 'The owner took the controls', disconnected: 'The Minecraft client disconnected', died: 'You died', left: 'The owner left the world' }[reason]
             ?? 'The owner stopped you';
         if (driver && driver !== this.driver) return console.log(`Stopped ${driver.name}: ${reason}.`);
-        const task = this.runner.unfinished;
+        const { task } = this.cut;
         this.bot.modes.behavior_log += `${why}${task ? ` while you were busy with ${task.name}, which is not finished` : ''}. You stay stopped until asked for something or told to resume.\n`;
         console.log(`Stopped: ${why}${task ? ` (during ${task.name})` : ''}.`);
+    }
+
+    _endPeriod() {
+        const { unfinished } = this.runner;
+        const goal = this.self_prompter.isActive() ? this.self_prompter.prompt : this.cut.goal;
+        this.cut = { task: unfinished?.driver === this.driver ? unfinished : null, goal, turn: this.period.turns > 0 };
+        this.period = null;
+        this.kept.set('brain', { goal, turn: this.cut.turn || !!this.cut.task });
+
+        // none of these could act any more. They are ended so that they do not ask the model for nothing, or take the
+        // place of new ones
+        if (this.self_prompter.isActive()) this.self_prompter.stop(false).catch(err => console.error('Error stopping the goal:', err));
+        clearTimeout(this.player_message_timer);
+        this.player_message_timer = null;
+        this.player_messages = [];
+        for (const timer of this.timers) clearTimeout(timer.handle);
+        if (this.timers.length) this.bot.modes.behavior_log += `The timers you had set are gone: ${this.timers.map(({ message }) => `"${message}"`).join(', ')}.\n`;
+        this.timers = [];
     }
 
     /** The outside agent that has the body, if one has. */
@@ -182,10 +253,6 @@ export class ClientAgent extends Agent {
     }
 
     stopByOwner() {
-        // what the owner wrote just before, and has not been read yet, is stopped too
-        clearTimeout(this.player_message_timer);
-        this.player_message_timer = null;
-        this.player_messages = [];
         this.runner.stop('command');
     }
 
@@ -196,40 +263,26 @@ export class ClientAgent extends Agent {
     async resume() {
         if (this.outside.stopped && this.last_stopped && this.last_stopped !== this.driver) return this.outside.resumeByOwner();
         const outside_may_act = this.outside.allow();
-        const task = this.runner.unfinished?.driver === this.driver ? this.runner.unfinished : null;
-        const goal = this.stopped_goal;
-        const had_turn = this.stopped_turn;
-        this.runner.allow();
-        this.stopped_goal = null;
-        this.stopped_turn = false;
-        if (!task && !goal && !had_turn) return outside_may_act ? MAY_ACT : 'There is nothing to resume.';
+        const { task, goal, turn } = this.cut;
+        const period = this._open();
+        this.cut = { task: null, goal, turn: false }; // the goal stays until it goes on
+        if (!task && !goal && !turn) return outside_may_act ? MAY_ACT : 'There is nothing to resume.';
         await this._turn(async () => {
             let result = '';
             if (task) {
                 result = await this.runTask(task.name, task.params);
-                if (result === undefined) { // stopped again
-                    this.stopped_goal ??= goal;
-                    return;
-                }
+                if (result === undefined) return; // cut off again
             }
             const news = `The owner let you carry on.${task ? ` ${task.name} was done again from the start.\n${result}` : ''}`;
             if (goal) {
                 await this.history.add('system', news);
+                if (!this.mayAct()) return;
+                this.cut.goal = null;
                 this.self_prompter.start(goal);
             } else {
                 await this.handleMessage('system', news);
             }
-        });
-    }
-
-    async _turn(work) {
-        this.turns++;
-        try {
-            return await work();
-        } finally {
-            this.turns--;
-            this._letGo();
-        }
+        }, period);
     }
 
     requestInterrupt() {
@@ -243,7 +296,11 @@ export class ClientAgent extends Agent {
      */
     async runTask(name, params) {
         let result;
-        await this.actions.runAction(`action:${name}`, async () => { result = await this.runner.run(name, params, this.driver); });
+        await this.actions.runAction(`action:${name}`, async () => {
+            if (!this.mayAct()) return;
+            this.cut.task = null; // it does something else now
+            result = await this.runner.run(name, params, this.driver);
+        });
         if (result?.status === 'done' || result?.status === 'failed') return `Action output:\n${result.message}`;
     }
 
@@ -253,9 +310,12 @@ export class ClientAgent extends Agent {
     hear(from, message) {
         if (!message) return;
         this.shut_up = false;
-        this.runner.allow();
         console.log(this.name, 'received message from', from, ':', message);
-        Promise.resolve(this.gatherMessage(from, message)).catch(err => console.error('Error handling message:', err));
+        if (containsLegacyCommand(message) === '!stop') {
+            this.runUserCommand(from, { commandName: '!stop' }).catch(err => console.error('Error stopping:', err));
+            return;
+        }
+        Promise.resolve(this.begun.run(this._open(), () => this.gatherMessage(from, message))).catch(err => console.error('Error handling message:', err));
     }
 
     handleMessage(source, message, max_responses = null) {
@@ -276,9 +336,15 @@ export class ClientAgent extends Agent {
         return super.routeResponse(to_player, message, command);
     }
 
-    runUserCommand(source, command, message = null) {
-        this.runner.allow();
-        return this._turn(() => super.runUserCommand(source, command, message));
+    async runUserCommand(source, command, message = null) {
+        // given by the owner it is the same as /bot stop. The model has it too, to end what it is doing itself
+        if (command.commandName === '!stop' && !command.error) {
+            this.stopByOwner();
+            const answer = 'Stopped. /bot resume lets me carry on.';
+            await this.openChat(answer);
+            return answer;
+        }
+        return this._turn(() => super.runUserCommand(source, command, message), this._open());
     }
 
     /** Replies go to the owner's own screen and the web page. Nothing the agent says is sent to the server. */
@@ -306,7 +372,7 @@ export class ClientAgent extends Agent {
         if (!state) return null;
         const thinking = this.prompting > 0;
         const outside = this.outsideDriver();
-        const kind = !this.isIdle() || outside ? 'acting' : thinking ? 'thinking' : this.runner.stopped ? 'stopped' : 'idle';
+        const kind = !this.isIdle() || outside ? 'acting' : thinking ? 'thinking' : this.period ? 'idle' : 'stopped';
         const current = { acting: outside ? `${outside.name}: ${this.runner.current?.name ?? 'thinking'}` : this.actions.currentActionLabel, thinking: 'Thinking', stopped: 'Stopped by the owner', idle: 'Idle' }[kind];
         return {
             name: this.name,
