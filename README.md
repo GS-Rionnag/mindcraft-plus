@@ -1,3 +1,6 @@
+> [!Note]
+> This is mindcraft-plus, an independent fork of [mindcraft-bots/mindcraft](https://github.com/mindcraft-bots/mindcraft), whose authors wrote the project this builds on. See [docs/FORK.md](docs/FORK.md) for how the two relate. The rest of this README is upstream's, and its links and support channels are for the original project.
+
 <h1 align="center">🧠mindcraft⛏️</h1>
 <h1 align="center">
   <a href="https://trendshift.io/repositories/14816" target="_blank"><img src="https://trendshift.io/api/badge/repositories/14816" alt="mindcraft-bots%2Fmindcraft | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/></a>
