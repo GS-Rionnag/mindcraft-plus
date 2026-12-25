@@ -1,8 +1,0 @@
-{"n":0,"time":1798242056078,"from":"client_tester","text":"*lookAt target=emerald_block*"}
-{"n":1,"time":1798242068526,"from":"client_tester","text":"That is done."}
-{"n":2,"time":1798242071413,"from":"client_tester","text":"*lookAt target=stone_bricks*"}
-{"n":3,"time":1798242074777,"from":"client_tester","text":"That is done."}
-{"n":4,"time":1798242077826,"from":"client_tester","text":"*lookAt target=diamond_ore*"}
-{"n":5,"time":1798242085778,"from":"client_tester","text":"That is done."}
-{"n":6,"time":1798242089122,"from":"client_tester","text":"*lookAt target=diamond_ore*"}
-{"n":7,"time":1798242095462,"from":"client_tester","text":"That is done."}
