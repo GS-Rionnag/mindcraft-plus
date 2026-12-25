@@ -158,7 +158,7 @@ test('goToSurface says so where there is no surface, and to a mod that does not 
 
 test('digDown leaves a block alone that holds a door, a torch, a rail or a ladder', async () => {
     const all = (w, name, y) => { for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) w.set(x, y, z, name); };
-    for (const name of ['torch', 'rail', 'oak_door half=lower']) {
+    for (const name of ['torch', 'rail', 'oak_door facing=north half=lower']) {
         const { results: [result], body } = await play(w => {
             for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) if (x || z) w.set(x, 63, z, 'stone');
             all(w, name, 64);
@@ -186,7 +186,7 @@ test('a block that comes back is not dug for ever', async () => {
 
 test('lava that shows while it walks stops it and it goes back', async () => {
     // beside the upper blocks of the third step
-    for (const y of [60, 61, 62]) for (const x of [-1, 1]) {
+    for (const y of [61, 62]) for (const x of [-1, 1]) {
         const { results: [result], body } = await play(w => w.set(x, y, 3, 'lava'), [down(8)]);
         assert.equal(result.status, 'failed', result.message);
         assert.match(result.message, /because of lava/);

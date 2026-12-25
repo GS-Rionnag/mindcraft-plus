@@ -29,6 +29,7 @@ export class SimMiner extends SimBody {
         this.gives_back = null; // ticks after which a server that protects the place puts a block back
         this.flows = false; // whether lava does
         this.in_lava = 0; // ticks
+        this.tool = 1; // how much faster than by hand
         this.back = [];
         this.full = false; // no room in the inventory
     }
@@ -181,7 +182,7 @@ export class SimMiner extends SimBody {
     }
 
     _ticks(name) {
-        return /_leaves$/.test(name) ? 6 : /_log$/.test(name) ? 60 : 18;
+        return (/_leaves$/.test(name) ? 6 : /_log$/.test(name) ? 60 : 18) / this.tool;
     }
 
     _items() {
