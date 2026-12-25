@@ -615,7 +615,11 @@ class Traveller {
             swimmer.aimed = this.aimed;
             const reason = await swimmer.go();
             for (const key of ['state', 'held', 'aimed', 'under', 'airborne']) this[key] = swimmer[key];
-            if (reason === null) return 'land';
+            // what it remembered as land can be water by now, and in low water it takes a moment to come down on the ground
+            for (let j = 0; reason === null && j < 20 && !this.under; j++) {
+                if (this.state.on_ground) return 'land';
+                await this.next();
+            }
             this.felt.set(`${x},${y},${z}`, { name: 'barrier', bottom: 0, top: 1 });
         }
         if (this.under && !await this._toAir()) return 'no air';

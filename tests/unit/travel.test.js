@@ -356,6 +356,16 @@ test('far from land it stays afloat, and does not sink when the task is over', a
     assert.ok(body.state.air > 250 && body.state.health === 20 && body.state.y > 62);
 });
 
+test('does not say it is on land when that is gone by the time it gets there', async () => {
+    const world = new SimWorld();
+    world.fill(-60, 40, -60, 60, 63, 60, 'water');
+    world.fill(-3, 62, 12, 3, 62, 16, 'stone'); // in water so low that one stands in it
+    const on_tick = ({ player }) => { if (player.pos.z > 10.5) world.fill(-3, 62, 12, 3, 62, 16, 'water'); };
+    const { water, end } = await go(world, [0, 63, 5], { radius: 1, start: { y: 63 }, on_tick });
+    assert.ok(!end.on_ground);
+    assert.equal(water, 'afloat');
+});
+
 test('between tasks it swims on in deep water, and a stop lets go of every key', async () => {
     const world = new SimWorld();
     world.fill(-60, 40, -60, 60, 63, 60, 'water');
