@@ -28,6 +28,8 @@ const RISE_TICKS = 3.2; // a jump needs these to get a block up
 const FULL_AIR = 300; // states with the head under water
 const SPARE_AIR = 40; // states of air kept on top of what the way up takes
 const SEARCH_MS = 8; // of a state, for a shorter way to air than the one it came by
+// where to look for the rest of a ladder it hangs on, nearest first: of a long one it may have seen only the top
+const LADDER_NEAR = Array.from({ length: 32 }, (_, i) => i % 2 ? -(i + 1) / 2 : i / 2 + 1);
 const QUICK_STATES = 8; // for a block, when it swims on without stopping. SWIM_STATES is for setting off in time
 const EARLY = 60; // states of air before it has to go, for that search
 const MAX_RESCUE = 900; // states of looking for air, which is longer than anyone lives without
@@ -377,7 +379,7 @@ class Traveller {
         const columns = [-0.3, 0.3].flatMap(dx => [-0.3, 0.3].map(dz => [Math.floor(state.x + dx), Math.floor(state.z + dz)]));
         // it hangs on a ladder there, which is the one it saw over it or under it
         const [hx, , hz] = blockOf(state);
-        const ladder = state.climbing && [1, -1].map(up => this.memory.get(hx, feet + up, hz)).find(block => block?.climbable);
+        const ladder = state.climbing && LADDER_NEAR.map(up => this.memory.get(hx, feet + up, hz)).find(block => block?.climbable);
         if (ladder) put(hx, feet, hz, { ...ladder, y: feet });
         for (const [x, z] of columns) {
             if (this.own.has(`${x},${feet},${z}`)) continue;
@@ -1133,7 +1135,7 @@ class Traveller {
             // over it, but standing on its top still, it would walk on over the far side
             const on_top = move.to[1] <= from[1] && (state.on_ground || !state.climbing && state.y > from[1] - 0.02);
             // and it still drifts off the edge it came over
-            const drifts = this.phase?.startsWith('onto') && Math.hypot(this.velocity.x, this.velocity.z) > 0.03;
+            const drifts = this.phase === 'onto' && Math.hypot(this.velocity.x, this.velocity.z) > 0.03;
             if (left < 0.3 && !on_top && !drifts && Math.abs(state.y - move.to[1]) < 1.1) {
                 this.hold(['sneak']);
                 return this._done(move);
@@ -1143,20 +1145,24 @@ class Traveller {
                 const yaw = yawTo(middle(from), to);
                 this.aim(yaw, this.keep([-20, 45]));
                 const side = Math.abs((state.x - from[0] - 0.5) * Math.cos(yaw * Math.PI / 180) + (state.z - from[2] - 0.5) * Math.sin(yaw * Math.PI / 180));
-                if (!this.phase?.startsWith('onto') && (Math.abs(wrap(yaw - state.yaw)) > 20 || side > 0.2)) return void this._stepOnto(middle(from), 0.2);
-                if (this.phase !== 'onto off') {
-                    if (this.phase !== 'onto') this.states_still = 0;
-                    this.phase = 'onto';
-                    // as far as sneaking gets it, and from standing there it steps off the edge
-                    const along = this.velocity.x * (to.x - from[0] - 0.5) + this.velocity.z * (to.z - from[2] - 0.5);
-                    this.states_still = Math.abs(along) < 0.02 ? this.states_still + 1 : 0;
-                    if (this.states_still > 4) this.phase = 'onto off';
-                }
-                return this.hold([...keysTowards(state, { x: to.x - from[0] - 0.5, z: to.z - from[2] - 0.5 }), ...this.phase === 'onto' ? ['sneak'] : []]);
+                if (this.phase !== 'onto' && (Math.abs(wrap(yaw - state.yaw)) > 20 || side > 0.2)) return void this._stepOnto(middle(from), 0.2);
+                if (this.phase !== 'onto') this.states_still = 0;
+                this.phase = 'onto';
+                // as far as sneaking gets it, and from standing there one tap over the edge, or it slides past the ladder
+                const along = this.velocity.x * (to.x - from[0] - 0.5) + this.velocity.z * (to.z - from[2] - 0.5);
+                this.states_still = Math.abs(along) < 0.02 ? this.states_still + 1 : 0;
+                const tap = this.states_still > 4;
+                if (tap) this.states_still = -3; // until that shows
+                this.tapped = tap ? 4 : Math.max(0, (this.tapped ?? 0) - 1);
+                const ahead = keysTowards(state, { x: to.x - from[0] - 0.5, z: to.z - from[2] - 0.5 });
+                return this.hold(tap ? ahead : this.tapped ? [] : [...ahead, 'sneak']);
             }
-            if (this.phase?.startsWith('onto')) {
-                const soon = { x: state.x + this.velocity.x * 5, z: state.z + this.velocity.z * 5 };
-                return this.hold([...flatDistance(soon, to) > 0.15 ? keysTowards(state, { x: to.x - soon.x, z: to.z - soon.z }) : [], 'sneak']);
+            if (this.phase === 'onto') {
+                // sneaking it hardly steers, so it brakes first and holds on then
+                const { velocity } = this;
+                const soon = { x: state.x + velocity.x * 8, z: state.z + velocity.z * 8 };
+                const back = flatDistance(soon, to) > 0.12 ? keysTowards(state, { x: to.x - soon.x, z: to.z - soon.z }) : [];
+                return this.hold(Math.hypot(velocity.x, velocity.z) > 0.03 ? back : [...back, 'sneak']);
             }
             this.aim(yawTo(state, to), this.keep([-20, 25]));
             return this.hold([...left > 0.2 ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : [], ...move.to[1] > from[1] ? ['jump'] : []]);

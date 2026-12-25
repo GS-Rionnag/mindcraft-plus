@@ -667,9 +667,21 @@ test('onto a ladder of which it has seen only the top', async () => {
     const world = new SimWorld();
     world.fill(-3, 64, -6, 3, 69, 3, 'stone');
     world.fill(0, 64, 4, 0, 69, 4, 'ladder facing=south');
-    for (const [x, z, yaw] of [[0.5, -2.8, 0], [0.4, -0.6, -177], [0.2, -3.7, -30], [0.7, -1.5, 90], [0.5, 0.5, 180]]) {
+    const starts = [[0.5, -2.8, 0], [0.4, -0.6, -177], [0.2, -3.7, -30], [0.7, -1.5, 90], [0.5, 0.5, 180]];
+    // in the real game a key works a state or two after the state that asked for it
+    for (const [x, z, yaw, lag] of [0, 2].flatMap(states => starts.map(start => [...start, states]))) {
         let below = false, ticks = 0; // what is under the edge comes into view only when it has hung there and looked down
-        const before = ({ memory }) => {
+        const before = (body) => {
+            const { memory } = body;
+            const hold = body.hold.bind(body), tick = body.tick.bind(body), late = [];
+            body.hold = (keys) => {
+                late.push([body.trace.length + lag, keys]);
+                return Promise.resolve();
+            };
+            body.tick = () => {
+                while (late.length && late[0][0] <= body.trace.length) void hold(late.shift()[1]);
+                tick();
+            };
             const learn = memory.learn.bind(memory);
             memory.learn = (message) => {
                 const cells = [];
@@ -687,7 +699,7 @@ test('onto a ladder of which it has seen only the top', async () => {
         let from = 70;
         for (const { y, on_ground, climbing } of trace) {
             if (on_ground || climbing) from = y;
-            assert.ok(from - y < 1.5, `fell from ${from}, begun at ${x} ${z}`);
+            assert.ok(from - y < 1.5, `fell from ${from}, begun at ${x} ${z}, keys ${lag} late`);
         }
     }
 });

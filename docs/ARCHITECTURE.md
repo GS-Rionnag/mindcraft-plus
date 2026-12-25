@@ -229,14 +229,18 @@ OutsideAgents ─────┘                  src/body/skills/              
 - A long plan is spread over several states with `Planning`, while it walks on along the old one.
 - Travel does not wait for the answers to `hold` and `aim`: that would cost ticks. A refusal ends it at the next state.
 - `travel` watches the air in every state under water. It keeps the way it swam in by, and when the air left is only just
-  enough for the way to known air, it drops everything and swims there. Only when the way it came by gets long does it search
-  for a shorter one (`AirSearch` in `skills/air.js`), a few milliseconds in a state and no further than the air reaches. A
-  search that was cut short is not the same as one that found nothing. When it knows no air, it goes where it has not seen, upwards
+  enough for the way to air, it drops everything and swims there. Only when the way it came by gets long does it search for a
+  shorter one (`AirSearch` in `skills/air.js`), a few milliseconds in a state and no further than the air reaches. A search
+  that was cut short is not the same as one that found nothing. When it knows no air, it goes where it has not seen, upwards
   first. When it ends by itself in deep water it gets to air, then to land within 32 blocks, or stays afloat. `travelTo` may
   end in water when it got there, since the skill goes on from there: that skill has to mind the air.
+- The way it swam is sure, and what it remembers may be gone. Air it saw only before it set off does not replace that way,
+  and air beside or under water is taken as unseen, for the water would have flowed there.
 - After a task `TaskRunner` lets go of all keys, except in deep water, where it holds jump. After a stop it never does.
 - On an edge with a drop that hurts, `travel` turns while it sneaks, and does not jump while it still slides to the side. In
   the air it works out where it comes down with the keys it holds, and steers back to the way when that is beside it.
+- Onto a ladder from above it sneaks to the edge, taps forward once from a standstill, brakes, and goes on once it hangs
+  there still.
 - `skills/ground.js` judges a straight walk by the blocks seen. Unseen is a problem of its own, never air.
 - `path/plan.js` plans a way over the blocks that were seen, with `Planning`, which the caller holds and gives a little
   time in every state until it has an answer. It knows no body: it gets the blocks through `get(x, y, z)` and gives moves,
