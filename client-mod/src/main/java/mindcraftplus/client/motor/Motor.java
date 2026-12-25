@@ -32,7 +32,6 @@ public final class Motor {
     }
 
     private static final double ALONG = 1; // degrees a direction may be off
-    private static final double LAG = 3.6; // ticks the curve is behind something that moves past. It aims that much ahead
     private static final int LOST = 10; // ticks a creature that is out of sight is still aimed at where it was
     private static final double CHARGED = 0.95; // of the weapon. A hit before that does little
     private static final double INSIDE = 0.1; // blocks within the edge of a creature and of the reach, for a click to count
@@ -278,7 +277,8 @@ public final class Motor {
             case Aim.Creature at -> {
                 if (creature == null) return;
                 Vec3 eye = player.getEyePosition();
-                Vec3 middle = creature.getCenter().add(creatureMoves.scale(LAG));
+                // as far ahead as this turn is behind: one lead for all turns had the view beside a husk that came past close
+                Vec3 middle = creature.getCenter().add(creatureMoves.scale(curve.lag() * 20));
                 double dx = middle.x - eye.x;
                 double dz = middle.z - eye.z;
                 // at the height of the eyes when it is that tall, which takes the least turning
