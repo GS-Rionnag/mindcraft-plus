@@ -1,10 +1,33 @@
 # Baseline of 2026-12-25
 
-What the bot did on the courses before the movement work: it could only walk straight to a place in sight over open, level ground,
-and had no `collectBlocks`. Tick rate 20, `--patience 5`, Windows 11, 60 frames a second. How to read it: [README.md](README.md).
+Tick rate 20, `--patience 5`, Windows 11, 60 frames a second. How to read it: [README.md](README.md).
 
-To compare with this code, play it again beside the new one (`--candidates old=4e52249,new=base`), and do not compare with the
-numbers here: another PC, or the same one with more to do, gives others.
+To compare with one of these versions, play it again beside the new one (`--candidates old=f048c4f,new=base`), and do not compare
+with the numbers here: another PC, or the same one with more to do, gives others.
+
+## basic, with the walking of PR 10
+
+18 of 20, score 89.3, 2 runs a course, no errors. `walled_off` has to fail. So `basic` now only shows whether something broke, and
+progress has to be looked for in `pathfinder`. Commit f048c4f (src 9155f0d97a, mod e350e00b3e).
+
+| course | base |
+| --- | --- |
+| flat_walk | 2/2, 99.0 ± 0.0, 4.1 s, turned 35°, 0.0 nods, jitter 0.0 |
+| walled_off | 0/2, 0.9 ± 0.1, 18.8 of 20 blocks left, turned 396°, 0.0 nods, jitter 0.0 |
+| diagonal | 2/2, 98.8 ± 0.1, 4.8 s, turned 60°, 0.0 nods, jitter 0.0 |
+| flowers | 2/2, 99.0 ± 0.0, 4.0 s, turned 35°, 0.0 nods, jitter 0.0 |
+| around_wall | 2/2, 99.3 ± 0.0, 4.3 s, turned 105°, 0.0 nods, jitter 0.0 |
+| around_corner | 2/2, 99.3 ± 0.0, 4.0 s, turned 206°, 0.0 nods, jitter 0.0 |
+| steps_up | 2/2, 99.4 ± 0.0, 3.6 s, turned 47°, 1.0 nods, jitter 0.0 |
+| steps_down | 2/2, 99.2 ± 0.0, 5.1 s, turned 39°, 0.0 nods, jitter 0.0 |
+| one_gap | 2/2, 99.3 ± 0.1, 4.5 s, turned 39°, 0.0 nods, jitter 0.0 |
+| doorway | 2/2, 99.3 ± 0.0, 4.0 s, turned 85°, 0.0 nods, jitter 0.0 |
+
+`pathfinder` was not played with it yet.
+
+# Before the movement work
+
+It could only walk straight to a place in sight over open, level ground, and had no `collectBlocks`.
 
 ## basic
 
@@ -28,7 +51,7 @@ The same code as a second candidate got the same: difference +0.0 (interval -0.0
 ## pathfinder
 
 0 of 41, score 0.3, no errors, no deaths. Every course once, the first six twice: **one run says little about a course**, and more
-are to follow. Commit 4e52249 (src 9f89148552, mod 5f8d626db3).
+are to follow with the new walking. Commit 4e52249 (src 9f89148552, mod 5f8d626db3).
 
 | course | base |
 | --- | --- |

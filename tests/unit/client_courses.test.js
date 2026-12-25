@@ -75,11 +75,11 @@ test('a bot that crashes is not called better for the runs it finished', () => {
         score: (candidate === 'a' ? 60 : 90) + repeat, time: candidate === 'a' ? 20 : 10, deaths: 0, damage: 0, still: 0, note: '', error: null, turned: 80, nods: 1, jitter: 0 }))).flat();
     const run = (more) => summarize({ when: 'today', suite: 'basic', courses: ['flat'], candidates: [{ name: 'a' }, { name: 'b' }], options: { tick_rate: 20, patience: 5 }, minutes: 1, rows: [...rows, ...more] });
     assert.match(run([]), /\*\*better\*\* \| -10\.0 s .*faster/);
-    assert.match(run([{ candidate: 'b', course: 'flat', repeat: 6, error: 'the bot crashed' }]), /not settled: it had 1 errors, and a 0/);
+    assert.match(run([{ candidate: 'b', course: 'flat', repeat: 6, error: 'the bot crashed' }]), /not settled: it had more errors: 1 on flat, where a had 0/);
     // a mod can bring the game down or slow it, so it does not matter what the error says
     for (const error of ['the runner failed: console: the game closed', 'the runner failed: status: the game hung, with no answer for 60 s',
         'the PC was too slow: 9 frames a second', "someone used the game's window (input)"]) {
-        assert.match(run([{ candidate: 'b', course: 'flat', repeat: 6, error }]), /not settled: it had 1 errors/, error);
+        assert.match(run([{ candidate: 'b', course: 'flat', repeat: 6, error }]), /not settled: it had more errors/, error);
         assert.doesNotMatch(run([{ candidate: 'b', course: 'flat', repeat: 6, error }]), /\*\*better/, error);
         // as often with both: the PC, it seems
         assert.match(run(['a', 'b'].map(candidate => ({ candidate, course: 'flat', repeat: 6, error }))), /\*\*better\*\*/, error);
@@ -91,11 +91,24 @@ test('a bot that has no valid run of a course is not called better for the other
         ...(course === 'hard' && candidate === 'b' ? { error: 'the runner failed: console: the game closed' }
             : { success: true, score: (candidate === 'a' ? 60 : 90) + repeat, time: 9, deaths: 0, damage: 0, still: 0, note: '', error: null, turned: 80, nods: 1, jitter: 0 }) })))).flat();
     const run = (rows) => summarize({ when: 'today', suite: 'basic', courses: ['easy', 'hard'], candidates: [{ name: 'a' }, { name: 'b' }], options: { tick_rate: 20, patience: 5 }, minutes: 1, rows });
-    assert.match(run(rows), /not settled: it had 8 errors, and a 0/);
+    assert.match(run(rows), /not settled: it had more errors: 8 on hard, where a had 0/);
     assert.match(run(rows.filter(row => !row.error)), /not settled: it has no valid run of hard/);
     // the first with as many errors elsewhere does not make up for it
     const elsewhere = Array.from({ length: 8 }, (_, i) => ({ candidate: 'a', course: 'easy', repeat: 8 + i, error: 'the bot crashed' }));
-    assert.match(run([...rows, ...elsewhere]), /not settled: it has no valid run of hard/);
+    assert.match(run([...rows, ...elsewhere]), /not settled: it had more errors: 8 on hard, where a had 0/);
+    // nor when one of its runs there came through
+    const once = { ...rows.find(row => row.candidate === 'b' && row.course === 'easy'), course: 'hard', repeat: 9 };
+    assert.match(run([...rows, ...elsewhere, once]), /not settled: it had more errors: 8 on hard, where a had 0/);
+});
+
+test('a worse candidate is called so whatever else went wrong, but not for the errors of the first', () => {
+    const rows = Array.from({ length: 8 }, (_, repeat) => ['a', 'b'].flatMap(candidate => ['easy', 'hard'].map(course => ({ candidate, course, repeat, success: true,
+        score: (candidate === 'a' ? 90 : 60) + repeat, time: 9, deaths: 0, damage: 0, still: 0, note: '', error: null, turned: 80, nods: 1, jitter: 0 })))).flat();
+    const run = (...errors) => summarize({ when: 'today', suite: 'basic', courses: ['easy', 'hard'], candidates: [{ name: 'a' }, { name: 'b' }], options: { tick_rate: 20, patience: 5 }, minutes: 1,
+        rows: [...rows, ...errors.map(([candidate, course]) => ({ candidate, course, repeat: 9, error: 'the bot crashed' }))] });
+    assert.match(run(), /\*\*worse\*\*/);
+    assert.match(run(['a', 'hard']), /not settled: a had more errors: 1 on hard, where b had 0/);
+    assert.match(run(['a', 'easy'], ['b', 'hard']), /\*\*worse\*\*/);
 });
 
 test('a head nothing is known of is not called no worse', () => {
