@@ -72,7 +72,7 @@ export async function getAway(ctx, from, { far = SAFE, states = 400, till_hurt =
     // with nobody known to run from, first a look at who hit it, or it might run right into that one
     const lookFirst = async () => {
         const blow = approachOf(ctx.body).unseenBlow(LATELY_MS);
-        if (!blow || blow.stood !== undefined || others().length) return;
+        if (!blow || others().length) return;
         state = await lookAtBlow(stance, state, blow.from);
         if (!others().length) side_from = unseenAt(state, blow.from);
     };

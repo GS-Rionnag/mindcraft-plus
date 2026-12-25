@@ -240,7 +240,9 @@ const SCENES = {
         const { count = 0 } = body.state.hurt ?? {};
         await until('the blow', () => (body.state.hurt?.count ?? 0) > count, 15);
         const { message } = await run('flee', {});
-        if (!/did not see who hit you|hit you/.test(message)) throw new Error(message);
+        // far off and out of view there is nothing to tell of it
+        const near_by = /passed/i.test(await ask('execute at @p if entity @e[type=zombie,distance=..12]'));
+        if (near_by && !/zombie \(entity/.test(message)) throw new Error(`it is near: ${message}`);
         return message;
     },
     /** The owner takes over with the key of a slot while a bow is drawn: that slot it is, and no arrow leaves. */
