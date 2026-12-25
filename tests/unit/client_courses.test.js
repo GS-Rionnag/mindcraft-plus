@@ -278,7 +278,8 @@ test('every run is played once, and all candidates have as much company', () => 
         assert.equal(new Set(rows.map(({ candidate, course, repeat }) => [candidate, course, repeat].join())).size, jobs.length);
         const others = company(rows);
         const means = [...new Set(rows.map(({ candidate }) => candidate))].map(name => { const own = rows.filter(({ candidate }) => candidate === name); return own.reduce((sum, row) => sum + others.get(row), 0) / own.length; });
-        assert.ok(Math.max(...means) - Math.min(...means) < 0.15 * games, `${count} in ${games}: ${means.map(value => value.toFixed(1))}`);
+        // with a mod of its own each has a game of its own, and here the slowest needs 70% longer: it ends with less company
+        assert.ok(Math.max(...means) - Math.min(...means) < (mods ? 0.25 : 0.15) * games, `${count} in ${games}: ${means.map(value => value.toFixed(1))}`);
     }
 });
 
