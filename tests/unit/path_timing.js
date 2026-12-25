@@ -1,7 +1,7 @@
-// How long planPath takes on a large known world: node tests/unit/path_timing.js
+// How long planning takes on a large known world: node tests/unit/path_timing.js
 
 import process from 'node:process';
-import { Planning, planPath } from '../../src/body/path/plan.js';
+import { Planning } from '../../src/body/path/plan.js';
 import { SeenBlocks } from '../../src/body/skills/ground.js';
 import { largeWorld, wallAcross, wideWall } from './helpers/path_large.js';
 
@@ -46,14 +46,7 @@ function timed(calls, fn) {
 }
 for (const [name, where, from, goal] of CASES) {
     console.log(name);
-    measure('planPath', () => {
-        const calls = [];
-        let result;
-        do result = timed(calls, () => planPath(where, from, goal, { previous: result?.look }));
-        while (result.unfinished);
-        return [result, calls];
-    });
-    measure('Planning, 15 ms a call', () => {
+    measure('15 ms a call', () => {
         const calls = [];
         const planning = timed(calls, () => new Planning(where, from, goal));
         let result;
