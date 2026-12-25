@@ -85,6 +85,30 @@ test('one that is spared and never leaves the enemy does not make it helpless', 
     assert.deepEqual(types(body), ['zombie']);
 });
 
+test('under a ceiling too it kills the enemy and not the one beside it', async () => {
+    for (const high of [2, 3]) for (const beside of ['villager', 'player']) for (const seed of [1, 2, 3]) {
+        const world = new SimWorld();
+        world.fill(-20, 64 + high, -20, 20, 64 + high, 20, 'stone');
+        const { body, log, failed } = await among([at('zombie', 0.5, 7), at(beside, 1.2, 6)], attack('zombie'), {
+            world, known: true, seed, on_tick: ({ mobs }) => { const friend = mobs.find(({ type }) => type === beside); if (mobs[0].type === 'zombie') Object.assign(friend, { x: mobs[0].x + 0.9, z: mobs[0].z + 0.3 }); },
+        });
+        assert.equal(failed, false, `${high} high: ${log}`);
+        assert.deepEqual(types(body), ['zombie'], `${high} high`);
+        assert.ok(body.ticks < 20 * 25 && body.health >= 8, `${high} high: ${body.ticks} ticks, health ${body.health}`);
+    }
+});
+
+test('with nothing but the sword to hold it says whom it would hit', async () => {
+    const world = new SimWorld();
+    world.fill(-20, 66, -20, 20, 66, 20, 'stone');
+    const items = Array.from({ length: 9 }, (_, slot) => ({ slot, name: 'iron_sword', count: 1 }));
+    const { body, log } = await among([at('zombie', 0.5, 7, { damage: 0 }), at('villager', 1.2, 6)], attack('zombie'), {
+        world, items, known: true, on_tick: ({ mobs }) => { if (mobs[0].type === 'zombie') Object.assign(mobs[1], { x: mobs[0].x + 0.9, z: mobs[0].z + 0.3 }); },
+    });
+    assert.match(log, /cannot hit the zombie without hitting the villager/);
+    assert.deepEqual(types(body), []);
+});
+
 // ---- dying without need ----
 
 test('in a river it does not stay with a creeper until it blows up', async () => {

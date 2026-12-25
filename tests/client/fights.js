@@ -367,15 +367,16 @@ const SCENES = {
         return body.state.health < 20 ? `hurt: ${message}` : '';
     },
     /** A pet, a villager, a named zombie and a golem in the middle of the fight are not hit. */
-    async spare() {
+    async spare(round, high = 0) {
         await reset({});
+        if (high) await server(`fill -14 ${G + high} -10 14 ${G + high} 18 stone`); // a ceiling, which cuts a jump short
         await summon('villager', 1.5, 4, 'NoAI:1b,');
         await summon('wolf', -0.5, 4, 'Sitting:1b,Owner:[I;0,0,0,1],');
-        await summon('iron_golem', -4, 6, 'NoAI:1b,');
+        if (high !== 2) await summon('iron_golem', -4, 6, 'NoAI:1b,'); // which does not fit in
         await summon('zombie', 3, 5, 'NoAI:1b,CustomName:"Bob",');
         const health_of = async (kind) => Number(/data: ([\d.]+)f/.exec(await ask(`data get entity @e[type=${kind},tag=other,limit=1] Health`))?.[1] ?? 0);
         const before = [];
-        for (const kind of ['villager', 'wolf', 'iron_golem', 'zombie']) before.push([kind, await health_of(kind)]);
+        for (const kind of ['villager', 'wolf', ...high === 2 ? [] : ['iron_golem'], 'zombie']) before.push([kind, await health_of(kind)]);
         if (before.some(([, health]) => !health)) throw new Error(`not all are there: ${before}`);
         await summon('zombie', near(-3, 3), 9);
         const result = await fight('zombie', 1);
@@ -385,6 +386,8 @@ const SCENES = {
         }
         return result;
     },
+    spare_three_high: (round) => SCENES.spare(round, 3),
+    spare_two_high: (round) => SCENES.spare(round, 2),
     /** An enderman that stands by stays calm. */
     async enderman() {
         await reset({});
