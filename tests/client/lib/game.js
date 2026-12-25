@@ -7,6 +7,7 @@ import process from 'node:process';
 import { createInterface } from 'node:readline';
 import { kill, sleep, start, until } from './checks.js';
 import { DRIVER_PORT, RELAY_PORT, game, mod, tempFile, token } from './places.js';
+import { showGame } from './wall.js';
 
 export const KEY = { W: 87, T: 84, TAB: 258, ENTER: 257, ESCAPE: 256, SLASH: 47, LEFT_ALT: 342, LEFT_WINDOWS: 343 };
 export const ALT = 4;
@@ -16,6 +17,7 @@ let client = null;
 let world = null;
 let server_socket = null;
 let listening = false;
+const last = { at: 0, answer: null }; // the newest state of the game
 const ANSWER_S = 60; // the longest the game is given for one answer. It takes a second or so, and more only while a world loads
 
 function listen() {
@@ -39,10 +41,11 @@ function listen() {
             for (const settle of waiting.values()) settle({ error: why });
             waiting.clear();
         });
-        send = (op, params) => new Promise((resolve, reject) => {
+        send = (op, params, { patient = false } = {}) => new Promise((resolve, reject) => {
             if (socket.destroyed) return reject(new Error(`${op}: ${why}`));
-            // a game that hangs keeps its connection open, and would hold the test and its place in the queue for good
-            const hung = setTimeout(() => {
+            // a game that hangs keeps its connection open, and would hold the test and its place in the queue for good. Whoever
+            // only looks on (patient) does not end it
+            const hung = patient ? null : setTimeout(() => {
                 why = `the game hung, with no answer for ${ANSWER_S} s`;
                 socket.destroy(); // which tells all who wait
                 kill(client);
@@ -60,7 +63,14 @@ function listen() {
 
 /** Asks the second mod in the client for something. The ops are in client-mod/src/dev, DevDriver.java. */
 export function driver(op, params = {}) {
-    return send ? send(op, params) : Promise.reject(new Error(`${op}: the game is not running`));
+    return ask(op, params);
+}
+
+async function ask(op, params, options) {
+    if (!send) throw new Error(`${op}: the game is not running`);
+    const answer = await send(op, params, options);
+    if (op === 'status') Object.assign(last, { at: Date.now(), answer });
+    return answer;
 }
 
 /**
@@ -70,6 +80,8 @@ export function driver(op, params = {}) {
  */
 export async function startGame({ options = [], args = [] } = {}) {
     listen();
+    const look = (op, params) => ask(op, params, { patient: true });
+    showGame({ status: () => look('status', {}), last, look, screenshots: path.join(game, 'screenshots') });
     mkdirSync(game, { recursive: true });
     // quiet, no welcome screens, and pausing when unfocused as in a normal game
     writeFileSync(path.join(game, 'options.txt'), ['onboardAccessibility:false', 'pauseOnLostFocus:true', 'soundCategory_master:0.0',

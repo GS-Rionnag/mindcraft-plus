@@ -1,6 +1,8 @@
 import { check, section, sleep, until } from '../lib/checks.js';
 import { ALT, KEY, bot, driver, home, press, release, status, type, walking } from '../lib/game.js';
 
+export const about = 'The owner touches a key or the mouse, and the bot lets go at once';
+
 export async function run() {
     section('the owner takes over');
     for (const [name, input, after] of [

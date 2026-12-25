@@ -3,6 +3,8 @@ import { agent, ask, walkTo } from '../lib/agent.js';
 import { KEY, bot, home, status, tap, type, walking } from '../lib/game.js';
 import { relay } from '../lib/relay.js';
 
+export const about = 'The bot keeps working on a goal, stops when the owner takes over, and goes on when told to';
+
 export const rules = [{ match: 'with the goal', respond: walkTo('gold_block') }];
 
 export async function run() {

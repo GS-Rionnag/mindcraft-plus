@@ -1,0 +1,550 @@
+// The page: a tile for each test that runs, and one of them big. The server says what is, and sends pictures only of what
+// this page says it shows.
+
+const $ = (id) => document.getElementById(id);
+const runs = new Map(); // key: what the server says of it
+let keys = [];
+let notes = [];
+let socket = null;
+let connected = false;
+
+const tiles = new Map(); // key: {box, ...its parts}
+const pictures = new Map(); // key: {url, at, old}, the newest
+const nows = new Map(); // key: {doing, keys, health, food, ...}
+const in_view = new Set();
+
+/** An element: make('p', 'name of class', 'text or', children). */
+function make(tag, name = '', ...inside) {
+    const element = document.createElement(tag);
+    if (name) element.className = name;
+    element.append(...inside.filter(part => part !== null && part !== undefined));
+    return element;
+}
+
+/** Writes only what is different, so that nothing flickers and marked text stays marked. */
+function put(element, text) {
+    if (element.textContent !== text) element.textContent = text;
+}
+
+const two = (n) => String(n).padStart(2, '0');
+function length(ms) {
+    const s = Math.max(0, Math.round(ms / 1000));
+    return s < 3600 ? `${Math.floor(s / 60)}:${two(s % 60)}` : `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`;
+}
+function span(ms) {
+    const minutes = Math.round(ms / 60000);
+    if (minutes < 1) return 'less than a minute';
+    if (minutes < 90) return minutes === 1 ? '1 minute' : `${minutes} minutes`;
+    return `${Math.round(minutes / 60)} hours`;
+}
+const ago = (ms) => ms < 90000 ? `${Math.max(0, Math.round(ms / 1000))} s` : span(ms);
+/** Facts one after the other, each a sentence. */
+const facts = (...parts) => parts.filter(text => text).map(capital).join('. ');
+const clock = (at) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const capital = (text) => text ? text[0].toUpperCase() + text.slice(1) : '';
+
+const whoText = ({ whose, why }) => `${whose ?? 'not known who'}${why ? `, for: ${why}` : ''}`;
+
+const several = () => new Set([...runs.values()].map(({ machine }) => machine)).size > 1;
+
+function partText(part) {
+    if (!part) return '';
+    const about = part.about ?? (part.name && capital(part.name));
+    const which = part.of > 1 ? `Part ${part.n} of ${part.of}` : '';
+    return [which, about].filter(text => text).join(': ');
+}
+
+/** How one of several ways stands against the best. */
+function attemptText(part) {
+    const { name, by, score, best } = part?.attempt ?? {};
+    if (!name) return '';
+    const stands = score === null || score === undefined ? 'no score yet' : score >= best ? `${score} points, the best so far` : `${score} points, best ${best}`;
+    return `Try "${name}"${by ? ` by ${by}` : ''}: ${stands}`;
+}
+
+// ---- the wall ----
+
+const watcher = new IntersectionObserver(entries => {
+    for (const { target, isIntersecting } of entries) {
+        if (isIntersecting) in_view.add(target.dataset.key);
+        else in_view.delete(target.dataset.key);
+    }
+    look();
+}, { rootMargin: '50px' });
+
+function newTile(key) {
+    const box = make('button', 'tile');
+    box.type = 'button';
+    box.dataset.key = key;
+    const tile = { box, image: make('img'), none: make('p', 'none'), time: make('span', 'mark time'), machine: make('span', 'mark'), age: make('span', 'mark'), doing: make('p', 'doing'),
+        about: make('p', 'about'), part: make('p', 'part'), bar: make('i'), who: make('p', 'who') };
+    tile.image.alt = '';
+    tile.image.hidden = true;
+    tile.track = make('div', 'bar', tile.bar);
+    box.append(make('div', 'view', tile.image, tile.none, tile.time, make('div', 'marks', tile.machine, tile.age), tile.doing), make('div', 'words', tile.about, tile.part, tile.track, tile.who));
+    box.addEventListener('click', () => { location.hash = encodeURIComponent(key); });
+    watcher.observe(box);
+    tiles.set(key, tile);
+    return tile;
+}
+
+function noPicture(run) {
+    if (run.state === 'ended') return 'No picture of it was kept';
+    if (run.sees === 'live') return run.doing ? '' : 'The game is starting';
+    return 'This test has no picture yet';
+}
+
+function drawTile(key) {
+    const run = runs.get(key), tile = tiles.get(key);
+    const picture = pictures.get(key);
+    put(tile.about, run.about);
+    put(tile.doing, nows.get(key)?.doing ?? run.doing ?? '');
+    put(tile.none, picture ? '' : noPicture(run));
+    put(tile.machine, run.machine);
+    tile.machine.hidden = !several();
+    const attempt = attemptText(run.part);
+    const text = attempt || partText(run.part);
+    const wrong = run.failed ? `${run.failed} wrong` : '';
+    const say = `${wrong}|${text}`;
+    if (tile.said !== say) {
+        tile.said = say;
+        tile.part.replaceChildren(...[wrong && make('span', 'count', wrong), wrong && text ? '. ' : '', text].filter(part => part));
+        tile.part.title = text;
+    }
+    tile.track.style.visibility = run.part?.of > 1 ? '' : 'hidden';
+    tile.bar.style.width = run.part ? `${100 * (run.part.n - 1) / run.part.of}%` : '0';
+    const who = `${capital(run.whose ?? 'Not known who')}|${run.why ?? ''}`;
+    if (tile.who_said !== who) {
+        tile.who_said = who;
+        tile.who.replaceChildren(capital(run.whose ?? 'Not known who'), make('span', 'why', run.why ? `, for: ${run.why}` : ''));
+        tile.who.title = run.why ?? '';
+    }
+    tile.box.classList.toggle('faults', run.failed > 0);
+}
+
+const SORTS = {
+    started: (a, b) => b.started - a.started,
+    longest: (a, b) => a.started - b.started,
+    failed: (a, b) => b.failed - a.failed || b.started - a.started,
+    whose: (a, b) => (a.whose ?? '').localeCompare(b.whose ?? '') || b.started - a.started,
+};
+const sifted = (run) => (!$('whose').value || run.whose === $('whose').value) && (!$('where').value || run.machine === $('where').value);
+
+/** Fits all tiles on the screen, as large as they can be. */
+function layOut(count) {
+    if (!count) return;
+    const wall = $('wall');
+    const width = wall.clientWidth - 32;
+    const height = innerHeight - wall.getBoundingClientRect().top - scrollY - 14;
+    let best = { size: 0, columns: 1, tight: false };
+    for (const [tight, words] of [[false, 108], [true, 88]]) {
+        for (let columns = 1; columns <= count; columns++) {
+            const rows = Math.ceil(count / columns);
+            const across = (width - 10 * (columns - 1)) / columns;
+            const down = ((height - 10 * (rows - 1)) / rows - words) * 16 / 9;
+            const size = Math.min(across, down, 720);
+            if (size > best.size * (tight ? 1.08 : 1)) best = { size, columns, tight: size < 270 };
+        }
+        if (best.size >= 270) break;
+    }
+    // on a small screen it scrolls rather than show tiles nobody can read
+    const size = Math.floor(Math.max(best.size, Math.min(190, width)));
+    const columns = best.size >= 190 ? best.columns : Math.max(1, Math.floor((width + 10) / (size + 10)));
+    wall.style.gridTemplateColumns = `repeat(${columns}, ${size}px)`;
+    wall.classList.toggle('tight', best.tight);
+}
+
+function drawWall() {
+    const running = keys.map(key => runs.get(key)).filter(run => run?.state === 'runs' && sifted(run)).sort(SORTS[$('sort').value]);
+    const shown = new Set(running.map(({ key }) => key));
+    for (const [key, { box }] of tiles) {
+        if (shown.has(key)) continue;
+        watcher.unobserve(box);
+        in_view.delete(key);
+        box.remove();
+        tiles.delete(key);
+    }
+    running.forEach(({ key }, i) => {
+        const { box } = tiles.get(key) ?? newTile(key);
+        if ($('wall').children[i] !== box) $('wall').insertBefore(box, $('wall').children[i] ?? null);
+        drawTile(key);
+        if (pictures.has(key)) showIn(tiles.get(key), pictures.get(key));
+    });
+    $('nothing').hidden = running.length > 0;
+    layOut(running.length);
+    tick();
+}
+
+function fillSelect(select, first, values) {
+    const now = [...select.options].slice(1).map(({ value }) => value);
+    if (now.join('|') === values.join('|')) return;
+    const { value } = select;
+    select.replaceChildren(new Option(first, ''), ...values.map(name => new Option(capital(name), name)));
+    select.value = values.includes(value) ? value : '';
+}
+
+const WORDS = { passed: 'Passed', failed: 'Failed', stopped: 'Stopped', scored: 'Finished', unknown: 'Ended' };
+
+function row(run, ...inside) {
+    const open = make('button', 'open', ...inside);
+    open.type = 'button';
+    open.addEventListener('click', () => { location.hash = encodeURIComponent(run.key); });
+    return make('li', run.how ?? '', open);
+}
+
+function drawBelow() {
+    const all = keys.map(key => runs.get(key)).filter(run => run && sifted(run));
+    const now = Date.now();
+    const waiting = all.filter(({ state }) => state === 'waits').sort((a, b) => a.machine.localeCompare(b.machine) || a.place - b.place);
+    put($('waiting_count'), waiting.length ? String(waiting.length) : '');
+    $('waiting').replaceChildren(...waiting.map(run => make('li', '', make('b', '', run.about), make('p', '', facts(
+        whoText(run), `waits ${span(now - run.queued)}`, run.alone && 'needs the computer for itself', run.first && 'goes before the others',
+        run.last && 'only when nothing else waits', several() && run.machine)))));
+    if (!waiting.length) $('waiting').append(make('li', 'empty', 'Nobody waits.'));
+    const ended = all.filter(({ state }) => state === 'ended').sort((a, b) => b.ended - a.ended);
+    $('ended').replaceChildren(...ended.map(run => row(run, make('span', 'how', WORDS[run.how]), ' ', make('b', '', run.about), make('p', '', run.reason),
+        make('p', '', facts(whoText(run), run.started && `took ${length(run.ended - run.started)}`, `${span(now - run.ended)} ago`, several() && run.machine)))));
+    if (!ended.length) $('ended').append(make('li', 'empty', 'No test has ended yet.'));
+    const count = (state) => [...runs.values()].filter(run => run.state === state).length;
+    const [run_now, wait] = [count('runs'), count('waits')];
+    put($('summary'), `${run_now === 1 ? '1 test runs' : `${run_now || 'No'} tests run`}${wait ? `, ${wait} ${wait === 1 ? 'waits' : 'wait'}` : ''}`);
+    fillSelect($('whose'), 'all agents', [...new Set([...runs.values()].map(({ whose }) => whose).filter(name => name))].sort());
+    fillSelect($('where'), 'all computers', [...new Set([...runs.values()].map(({ machine }) => machine))].sort());
+    $('where_label').hidden = !several();
+}
+
+const STATES = { kept: 'Kept, and not sent yet', sending: 'Being sent', sent: 'Sent to mindcraft+. No answer yet', failed: 'Not sent' };
+
+function drawNotes() {
+    $('said').replaceChildren(...notes.map(note => {
+        const words = make('div', '', make('b', '', note.text || 'This looks wrong'), make('p', '', `${note.test.about}${note.test.part ? `. ${partText(note.test.part)}` : ''}. ${new Date(note.at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}`));
+        if (note.answers.length) for (const { text } of note.answers) words.append(make('blockquote', '', text));
+        else words.append(make('p', note.state === 'failed' ? 'bad' : '', `${STATES[note.state]}${note.problem ? `: ${note.problem}` : ''}`));
+        if (['kept', 'failed'].includes(note.state)) {
+            const send = make('button', 'act', 'Send');
+            send.type = 'button';
+            send.addEventListener('click', () => { say({ id: note.id }).catch(() => {}); });
+            words.append(send);
+        }
+        const picture = note.picture ? make('img') : null;
+        if (picture) {
+            picture.src = `/kept/${encodeURIComponent(note.id)}`;
+            picture.alt = 'The moment you marked';
+            picture.loading = 'lazy';
+        }
+        return make('li', '', picture, words);
+    }));
+    if (!notes.length) $('said').append(make('li', 'empty', 'Open a test and tell what looks wrong. The answers come here.'));
+}
+
+/** What goes with the time. */
+function tick() {
+    const now = Date.now();
+    for (const [key, tile] of tiles) {
+        const picture = pictures.get(key);
+        put(tile.time, length(now - runs.get(key).started));
+        put(tile.age, picture?.old ? `Picture of ${ago(now - picture.at)} ago` : '');
+        tile.age.hidden = !picture?.old;
+    }
+    drawBig();
+}
+
+function showIn(tile, { url }) {
+    if (tile.image.src === url) return;
+    tile.image.src = url;
+    tile.image.hidden = false;
+    put(tile.none, '');
+}
+
+// ---- one test, big ----
+
+const big = { key: null, moments: [], at: null, more: null, note: null, typed_at: null, strip: '' };
+
+function openBig(key) {
+    if (big.key === key) return;
+    if (!key) {
+        big.key = null;
+        if ($('big').open) $('big').close();
+        return look();
+    }
+    Object.assign(big, { key, moments: [], at: null, more: null, note: null, typed_at: null, strip: '' });
+    $('note_text').value = '';
+    put($('note_state'), '');
+    $('strip').replaceChildren();
+    if (!$('big').open) $('big').showModal();
+    $('big').scrollTop = 0;
+    look();
+    drawBig();
+}
+
+function timeText(moment) {
+    return `${clock(moment.at)}, ${ago(Date.now() - moment.at)} ago`;
+}
+
+const MOUSE = ['Left button', 'Right button'];
+const KEYS = [['W'], ['A'], ['S'], ['D'], ['Shift'], ['Ctrl'], ['Space', 'wide']];
+
+function drawKeys(held) {
+    const others = held.filter(key => !MOUSE.includes(key) && !KEYS.some(([name]) => name === key));
+    const rows = [...KEYS, ...others.map(name => [name])].map(([name, wide]) => [name, wide ?? '']).concat(MOUSE.map(name => [name, 'half']));
+    const text = JSON.stringify([rows, held]);
+    if (big.keys_drawn === text) return;
+    big.keys_drawn = text;
+    $('keys').replaceChildren(...rows.map(([name, wide]) => make('kbd', `${wide}${held.includes(name) ? ' down' : ''}`, name)));
+}
+
+function gauge(name, value) {
+    put($(name), value === null || value === undefined ? 'not known' : `${Math.round(value * 10) / 10} of 20`);
+    $(`${name}_bar`).style.width = `${5 * (value ?? 0)}%`;
+}
+
+const SPEAKERS = { bot: 'Bot', owner: 'Owner in the test', report: 'What came of it' };
+
+function drawBig() {
+    const run = runs.get(big.key);
+    if (!big.key) return;
+    if (!run) {
+        if (connected && keys.length) put($('big_doing'), 'This test is gone from the list.');
+        return;
+    }
+    const past = big.at !== null ? big.moments.find(({ at }) => at === big.at) : null;
+    const shown = past ?? nows.get(big.key);
+    const live = pictures.get(big.key);
+    put($('big_about'), run.about);
+    const time = run.state === 'ended' ? `${WORDS[run.how]}. ${run.reason}` : run.started ? `runs for ${length(Date.now() - run.started)}` : 'waits for its turn';
+    put($('big_who'), facts(whoText(run), `on ${run.machine}`, time));
+    const newest = big.moments.at(-1);
+    const from_past = past ?? (run.state === 'ended' ? newest : null);
+    const url = from_past ? `/moment/${big.key.split('/').map(encodeURIComponent).join('/')}/${from_past.at}` : live?.url;
+    const image = $('big_picture');
+    image.hidden = !url;
+    if (url && image.getAttribute('src') !== url) image.src = url;
+    put($('big_no_picture'), url ? '' : noPicture(run) || 'The picture comes in a moment');
+    put($('big_doing'), (shown?.doing ?? run.doing ?? (run.state === 'ended' ? newest?.doing : '')) || '');
+
+    $('past').hidden = !big.moments.length;
+    $('time').max = Math.max(0, big.moments.length - 1);
+    if (!past) $('time').value = $('time').max;
+    put($('time_text'), from_past ? timeText(from_past) : live?.old ? `Picture of ${clock(live.at)}` : 'Now');
+    $('live').hidden = !past || run.state === 'ended';
+    drawStrip();
+
+    const part = past?.part ?? run.part;
+    $('big_part_box').hidden = !part;
+    if (part) {
+        put($('big_part_n'), part.of > 1 ? `Part ${part.n} of ${part.of}` : 'What it is about');
+        put($('big_part'), [part.about ?? capital(part.name ?? ''), attemptText(part)].filter(text => text).join('. '));
+        $('big_bar').style.width = `${100 * (run.state === 'ended' ? part.n : part.n - 1) / (part.of || 1)}%`;
+    }
+    $('body_box').hidden = !shown && !from_past;
+    drawKeys((shown ?? from_past)?.keys ?? []);
+    gauge('health', (shown ?? from_past)?.health);
+    gauge('food', (shown ?? from_past)?.food);
+    drawMore(run);
+}
+
+function drawMore(run) {
+    const { more } = big;
+    if (!more || big.more_drawn === more) return;
+    big.more_drawn = more;
+    $('messages_box').hidden = !more.messages.length;
+    $('messages').replaceChildren(...[...more.messages].reverse().map(({ at, who, text }) => make('li', '', make('span', 'from', `${clock(at)} ${SPEAKERS[who] ?? who}: `), text)));
+    const checks = [...more.checks].reverse();
+    put($('checks_count'), checks.length ? `${run.passed} good${run.failed ? `, ${run.failed} wrong` : ''}` : 'none yet');
+    // what went wrong first
+    checks.sort((a, b) => a.ok - b.ok);
+    $('checks').replaceChildren(...checks.map(({ what, ok, detail }) => make('li', '', make('span', ok ? 'good' : 'bad', ok ? 'Good: ' : 'Wrong: '), what, detail ? make('p', '', detail) : null)));
+    put($('command'), more.command);
+    put($('lines'), more.lines.join('\n'));
+}
+
+/** A few pictures from all of the time that is kept, to find a moment by. */
+function drawStrip() {
+    const count = Math.min(10, big.moments.length);
+    const chosen = Array.from({ length: count }, (_, i) => big.moments[Math.round(i * (big.moments.length - 1) / Math.max(1, count - 1))]);
+    // not anew each second
+    const text = big.moments.length < 20 ? String(big.moments.length) : String(Math.floor(big.moments.at(-1)?.at / 10000));
+    if (big.strip === text) return;
+    big.strip = text;
+    $('strip').replaceChildren(...chosen.map(({ at }) => {
+        const button = make('button');
+        const image = make('img');
+        image.src = `/moment/${big.key.split('/').map(encodeURIComponent).join('/')}/${at}`;
+        image.alt = clock(at);
+        button.type = 'button';
+        button.title = clock(at);
+        button.append(image);
+        button.addEventListener('click', () => goTo(at));
+        return button;
+    }));
+}
+
+function goTo(at) {
+    big.at = at;
+    if (at !== null) $('time').value = big.moments.findIndex(moment => moment.at === at);
+    drawBig();
+}
+
+$('time').addEventListener('input', () => {
+    const i = Number($('time').value);
+    const last = i >= big.moments.length - 1;
+    goTo(last && runs.get(big.key)?.state === 'runs' ? null : big.moments[i]?.at ?? null);
+});
+$('live').addEventListener('click', () => goTo(null));
+$('big_close').addEventListener('click', () => { location.hash = ''; });
+$('big').addEventListener('close', () => { if (big.key) location.hash = ''; });
+
+// ---- feedback ----
+
+async function say(what) {
+    const answer = await fetch('/feedback', { method: 'POST', body: JSON.stringify(what) });
+    if (!answer.ok) throw new Error(await answer.text());
+    return answer.json();
+}
+
+/** The moment the owner sees now. */
+const seenAt = () => big.at ?? pictures.get(big.key)?.at ?? big.moments.at(-1)?.at ?? Date.now();
+
+function hold(at) {
+    if (big.moments.length) goTo(big.moments.reduce((best, moment) => Math.abs(moment.at - at) < Math.abs(best.at - at) ? moment : best).at);
+}
+
+$('wrong').addEventListener('click', async () => {
+    const { key } = big;
+    const at = seenAt();
+    hold(at);
+    $('wrong').disabled = true;
+    try {
+        const { id } = await say({ key, at, text: $('note_text').value, send: false });
+        if (big.key !== key) return;
+        big.note = id;
+        put($('note_state'), `The moment of ${clock(at)} is kept. Say what is wrong, or send it as it is.`);
+        $('note_text').focus();
+    } catch (error) {
+        put($('note_state'), `It could not be kept: ${error.message}`);
+    } finally {
+        $('wrong').disabled = false;
+    }
+});
+
+// who begins to write means what is on the screen then, not when they are done
+$('note_text').addEventListener('input', () => {
+    if (!$('note_text').value) big.typed_at = null;
+    else big.typed_at ??= seenAt();
+});
+
+$('note').addEventListener('submit', async event => {
+    event.preventDefault();
+    const text = $('note_text').value.trim();
+    if (!text && !big.note) return put($('note_state'), 'Write something first, or press "This looks wrong".');
+    $('send').disabled = true;
+    put($('note_state'), 'Being sent');
+    try {
+        const { state, problem } = await say(big.note ? { id: big.note, text } : { key: big.key, at: big.typed_at ?? seenAt(), text });
+        put($('note_state'), state === 'sent' ? 'Sent to mindcraft+. The answer comes under "What you said".' : `It is kept, but was not sent: ${problem}. You can send it again under "What you said".`);
+        $('note_text').value = '';
+        Object.assign(big, { note: null, typed_at: null });
+    } catch (error) {
+        put($('note_state'), `It could not be sent: ${error.message}`);
+    } finally {
+        $('send').disabled = false;
+    }
+});
+
+// ---- the server ----
+
+/** Tells the server what is on the screen: only of that does it want pictures. */
+function look() {
+    clearTimeout(look.timer);
+    look.timer = setTimeout(() => {
+        if (socket?.readyState !== WebSocket.OPEN) return;
+        const wanted = {};
+        const sharp = Math.min(devicePixelRatio, 2);
+        if (!document.hidden) {
+            if (big.key) wanted[big.key] = Math.min(1280, Math.ceil(($('big_picture').parentElement.clientWidth || 960) * sharp / 160) * 160);
+            else for (const key of in_view) if (tiles.has(key)) wanted[key] = Math.min(640, Math.ceil(tiles.get(key).box.clientWidth * sharp / 160) * 160);
+        }
+        const text = JSON.stringify({ look: { tiles: wanted, big: document.hidden ? null : big.key } });
+        if (look.said === text) return;
+        look.said = text;
+        socket.send(text);
+    }, 50);
+}
+
+function gotPicture(data) {
+    const size = new DataView(data).getUint32(0);
+    const { key, at, old, kept } = JSON.parse(new TextDecoder().decode(new Uint8Array(data, 4, size)));
+    const before = pictures.get(key);
+    const picture = { url: URL.createObjectURL(new Blob([new Uint8Array(data, 4 + size)], { type: 'image/jpeg' })), at, old };
+    pictures.set(key, picture);
+    if (before) setTimeout(() => URL.revokeObjectURL(before.url), 2000);
+    if (key === big.key) {
+        if (kept && kept.at > (big.moments.at(-1)?.at ?? 0)) big.moments.push(kept);
+        drawBig();
+    }
+    if (tiles.has(key)) showIn(tiles.get(key), picture);
+}
+
+function got(message) {
+    if (message.keys) {
+        for (const run of message.runs) runs.set(run.key, run);
+        keys = message.keys;
+        const there = new Set(keys);
+        for (const key of [...runs.keys()]) if (!there.has(key)) runs.delete(key);
+        for (const [key, { url }] of pictures) {
+            if (there.has(key) && (runs.get(key).state === 'runs' || key === big.key)) continue;
+            URL.revokeObjectURL(url);
+            pictures.delete(key);
+            nows.delete(key);
+        }
+        put($('trouble'), message.problems.map(({ label, problem }) => `${capital(label)} ${problem}`).join('. '));
+        drawBelow();
+        drawWall();
+    }
+    if (message.now) {
+        nows.set(message.now.key, message.now);
+        if (tiles.has(message.now.key)) drawTile(message.now.key);
+        if (message.now.key === big.key) drawBig();
+    }
+    if (message.big?.key === big.key) {
+        big.more = message.big;
+        drawBig();
+    }
+    if (message.history?.key === big.key) {
+        big.moments = message.history.moments;
+        drawBig();
+    }
+    if (message.feedback) {
+        notes = message.feedback;
+        drawNotes();
+    }
+}
+
+function connect() {
+    socket = new WebSocket(`ws://${location.host}/live`);
+    socket.binaryType = 'arraybuffer';
+    socket.addEventListener('open', () => {
+        connected = true;
+        look.said = null;
+        put($('trouble'), '');
+        look();
+    });
+    socket.addEventListener('message', ({ data }) => { if (typeof data === 'string') got(JSON.parse(data)); else gotPicture(data); });
+    socket.addEventListener('close', () => {
+        connected = false;
+        put($('trouble'), 'The page has lost its server. Start it again with: npm run wall');
+        setTimeout(connect, 2000);
+    });
+}
+
+const fromHash = () => openBig(decodeURIComponent(location.hash.slice(1)) || null);
+addEventListener('hashchange', fromHash);
+addEventListener('resize', () => { layOut(tiles.size); look(); });
+document.addEventListener('visibilitychange', look);
+for (const id of ['whose', 'where', 'sort']) {
+    $(id).addEventListener('change', () => { drawBelow(); drawWall(); });
+}
+setInterval(tick, 1000);
+drawNotes();
+connect();
+fromHash();

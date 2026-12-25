@@ -7,6 +7,9 @@ import { connectApp, first } from '../lib/outside.js';
 import { nod } from '../lib/nod.js';
 import { game } from '../lib/places.js';
 import { relay } from '../lib/relay.js';
+import { doing } from '../lib/wall.js';
+
+export const about = 'The bot finds its way around obstacles it has never seen: walls, gaps, water, stairs, doors';
 
 // Getting around obstacles, each on ground the bot has never seen, so that it has to find its way.
 //   TRAVEL=wall,door   only these courses        TRAVEL_REPEAT=5   each this often
@@ -113,6 +116,7 @@ export async function run() {
         const course = COURSES[name];
         let worked = 0;
         for (let i = 0; i < repeat; i++) {
+            doing(`Course "${name.replaceAll('_', ' ')}"${repeat > 1 ? `, try ${i + 1} of ${repeat}` : ''}`);
             const { origin, start, to: [x, y, z] } = await build(course);
             const { answer, states, from } = await goThere(app, { block_loc: [x, y, z] }, course.limit);
             const now = await status();

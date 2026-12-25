@@ -1,0 +1,381 @@
+// The page that shows every test that runs, live. For this computer only: http://127.0.0.1:8600
+//
+// Usage: npm run wall            TEST_WALL_FAR=nzxt,other  computers to look at through ssh, none if empty
+//
+// README.md here says how it works. While no page is open it does nothing at all.
+
+import { Buffer } from 'node:buffer';
+import { readFileSync, realpathSync } from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import process from 'node:process';
+import { fileURLToPath } from 'node:url';
+import { createCanvas, loadImage } from 'canvas';
+import { WebSocketServer } from 'ws';
+import { Feedback } from './feedback.js';
+import { History } from './history.js';
+import { Far, Here } from './machines.js';
+import { workspaces } from './orca.js';
+import { commandWords, keyWords, momentWords, outcome, partWords } from './words.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const SCAN_MS = 1000;
+const WHO_MS = 60000;
+const MAIL_MS = 15000;
+const LEFT_OPEN_MS = 20000; // a page that is loaded again finds everything still there
+const TILE = { fps: 1, now_ms: 1000 };
+const BIG = { fps: 12, now_ms: 250 };
+const SLOW_LINK = 512 * 1024; // bytes on the way to a page, above which it gets no more pictures
+const FILES = { '/': ['index.html', 'text/html'], '/page.js': ['page.js', 'text/javascript'], '/page.css': ['page.css', 'text/css'] };
+const HEADERS = { 'content-security-policy': "default-src 'self'; img-src 'self' blob: data:; frame-ancestors 'none'", 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' };
+
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const folder = (text) => String(text ?? '').replaceAll('\\', '/').toLowerCase().replace(/\/$/, '');
+const whoseName = (text) => String(text).replaceAll(/[^A-Za-z0-9]/g, '_');
+
+/** Any picture as a small JPEG. */
+async function small(body, width) {
+    const image = await loadImage(body);
+    const by = Math.min(1, width / image.width);
+    const canvas = createCanvas(Math.round(image.width * by), Math.round(image.height * by));
+    canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+    return new Promise((resolve, reject) => { canvas.toBuffer((error, data) => error ? reject(error) : resolve(data), 'image/jpeg', { quality: 0.75 }); });
+}
+
+export class Wall {
+    constructor({ machines = [new Here()], feedback = new Feedback(), history = new History(), who = workspaces } = {}) {
+        this.machines = machines;
+        this.feedback = feedback;
+        this.history = history;
+        this.who = who;
+        this.runs = new Map(); // key: {machine, run, now, view, looking}
+        this.order = [];
+        this.pages = new Map(); // socket: {tiles: {key: width}, big: key, told: what it was told of each run}
+        this.places = []; // workspaces and their agents
+        this.timers = [];
+        this.closing = null;
+    }
+
+    // ---- only while a page is open ----
+
+    _wake() {
+        clearTimeout(this.closing);
+        this.closing = null;
+        if (this.timers.length) return;
+        for (const machine of this.machines) machine.open();
+        const every = (ms, work) => {
+            let busy = false;
+            const run = async () => {
+                if (busy) return;
+                busy = true;
+                try { await work(); } catch (error) { if (process.env.TEST_WALL_DEBUG) console.error(error); }
+                busy = false;
+            };
+            this.timers.push(setInterval(run, ms));
+            run().catch(() => {});
+        };
+        every(WHO_MS, async () => {
+            this.places = await this.who();
+            const local = this.machines[0].source;
+            if (local) local.root_of = whose => this.places.find(({ path: at }) => whoseName(path.basename(at)) === whose)?.path ?? null;
+        });
+        for (const machine of this.machines) every(SCAN_MS, () => this._scan(machine));
+        every(MAIL_MS, async () => { if (this.feedback.waits && await this.feedback.look()) this._tellFeedback(); });
+    }
+
+    _sleepSoon() {
+        if (this.pages.size || this.closing) return;
+        this.closing = setTimeout(() => {
+            this.closing = null;
+            this.timers.splice(0).forEach(clearInterval);
+            for (const machine of this.machines) machine.close();
+        }, LEFT_OPEN_MS);
+    }
+
+    // ---- what runs ----
+
+    async _scan(machine) {
+        machine.open();
+        const got = await machine.scan();
+        if (got) {
+            const keys = new Set(got.ids.map(id => `${machine.name}/${id}`));
+            for (const [key, entry] of this.runs) if (entry.machine === machine && !keys.has(key)) this.runs.delete(key);
+            for (const run of got.changed) {
+                const key = `${machine.name}/${run.id}`;
+                if (!this.runs.has(key)) this.runs.set(key, { key, machine, now: null, looking: false });
+                Object.assign(this.runs.get(key), { run });
+            }
+        }
+        for (const entry of this.runs.values()) if (entry.machine === machine) entry.view = this._view(entry);
+        this._tellRuns();
+        this._look();
+    }
+
+    /** Whose run it is: the workspace, the agent and what it works on. */
+    _whose({ by, for: for_whom, whose, root, why }) {
+        const place = this.places.find(({ path: at, agents }) => root && folder(at) === folder(root) || by && agents.some(({ id }) => id === by))
+            ?? this.places.find(({ path: at, name }) => for_whom === name || whose && whoseName(path.basename(at)) === whose);
+        const agent = place?.agents.find(({ id }) => id === by) ?? place?.agents.find(({ works, does }) => works && does) ?? place?.agents.find(({ does }) => does);
+        const name = place?.name ?? for_whom ?? whose ?? (root ? path.basename(root) : null);
+        return { whose: name && name.replaceAll(/[_-]+/g, ' '), session: by ?? agent?.id ?? null, why: why ?? agent?.does ?? null };
+    }
+
+    _view({ key, machine, run, now }) {
+        const { about, parts } = commandWords(run.command ?? [], run.root);
+        const known = { ...run, parts };
+        const ended = run.state === 'ended' ? { ended: run.ended, ...outcome(known) } : {};
+        const told = run.test?.passed || run.test?.failed ? run.test : run.log;
+        return {
+            key, machine: machine.label, far: machine.name !== 'here', state: run.state, place: run.place, alone: run.alone, about: run.test?.about ?? about, part: partWords(known),
+            doing: run.state === 'runs' ? momentWords(known, now) : null, ...this._whose(run),
+            queued: run.queued, started: run.started, first: run.kind === 0, last: run.kind === 3, passed: told?.passed ?? 0, failed: told?.failed ?? 0,
+            sees: run.live ? 'live' : run.shot_at ? 'shot' : null, told: !!(run.test || run.log?.lines.length), ...ended,
+        };
+    }
+
+    // ---- what a page is told ----
+
+    _tellRuns() {
+        const order = [...this.runs.values()].filter(({ view }) => view);
+        const problems = this.machines.filter(({ problem }) => problem).map(({ label, problem }) => ({ label, problem }));
+        const keys = order.map(({ key }) => key);
+        for (const [socket, page] of this.pages) {
+            const changed = [];
+            for (const { key, view } of order) {
+                const text = JSON.stringify(view);
+                if (page.told.get(key) === text) continue;
+                page.told.set(key, text);
+                changed.push(view);
+            }
+            const state = JSON.stringify([keys, problems]);
+            if (changed.length || page.state !== state) this._send(socket, { runs: changed, keys, problems, time: Date.now() });
+            page.state = state;
+            this._tellBig(socket, page);
+        }
+    }
+
+    /** The one that is open gets everything. */
+    _tellBig(socket, page) {
+        const entry = page.big && this.runs.get(page.big);
+        if (!entry?.run) return;
+        const { run, now } = entry;
+        const source = run.test?.checks?.length ? run.test : run.log;
+        const big = { key: page.big, checks: source?.checks ?? [], lines: run.log?.lines ?? [], messages: now?.messages ?? [], waits_for: now?.waits_for ?? null, command: (run.command ?? []).join(' '), result: run.log?.result ?? null };
+        const text = JSON.stringify(big);
+        if (page.big_told === text) return;
+        page.big_told = text;
+        this._send(socket, { big });
+    }
+
+    _tellFeedback(only = null) {
+        for (const socket of only ? [only] : this.pages.keys()) this._send(socket, { feedback: [...this.feedback.entries].reverse() });
+    }
+
+    _send(socket, message) {
+        if (socket.readyState === 1) socket.send(JSON.stringify(message));
+    }
+
+    // ---- pictures, of what somebody looks at ----
+
+    /** How a run is looked at now: {width, fps, now_ms}, or null when nobody does. */
+    _wanted(key) {
+        let wanted = null;
+        for (const { tiles, big } of this.pages.values()) {
+            if (!tiles[key]) continue;
+            const { fps, now_ms } = big === key ? BIG : TILE;
+            wanted = { width: Math.max(tiles[key], wanted?.width ?? 0), fps: Math.max(fps, wanted?.fps ?? 0), now_ms: Math.min(now_ms, wanted?.now_ms ?? Infinity) };
+        }
+        return wanted;
+    }
+
+    _look() {
+        for (const entry of this.runs.values()) {
+            if (entry.looking || entry.run?.state !== 'runs' || !entry.view?.sees || !this._wanted(entry.key)) continue;
+            entry.looking = true;
+            Promise.all([this._watchState(entry), this._watchPicture(entry)]).catch(() => {}).finally(() => { entry.looking = false; });
+        }
+    }
+
+    /** Calls work again and again, as often as it says, while somebody looks at the run. */
+    async _while(entry, work) {
+        while (this.runs.get(entry.key) === entry && entry.run.state === 'runs' && this._wanted(entry.key)) {
+            const began = Date.now();
+            const wanted = this._wanted(entry.key);
+            let rest;
+            try {
+                rest = await work(wanted);
+            } catch {
+                rest = 1000; // the game is starting, or going
+            }
+            // when the answers take long the PC has much to do, and is asked less
+            const took = Date.now() - began;
+            await new Promise(resolve => { setTimeout(resolve, Math.max(rest - took, took / 2, 5)); });
+        }
+    }
+
+    _watchState(entry) {
+        return this._while(entry, async ({ now_ms }) => {
+            if (!entry.run.live) return 2000;
+            const now = await entry.machine.now(entry.run.id);
+            entry.now = now;
+            entry.view = this._view(entry);
+            const moment = this._moment(entry);
+            if (!same(entry.moment_told, moment)) {
+                entry.moment_told = moment;
+                for (const [socket, { tiles }] of this.pages) if (tiles[entry.key]) this._send(socket, { now: { key: entry.key, ...moment } });
+            }
+            for (const [socket, page] of this.pages) if (page.big === entry.key) this._tellBig(socket, page);
+            return now_ms;
+        });
+    }
+
+    _moment({ view, now }) {
+        const { status } = now ?? {};
+        const keys = keyWords(status?.down);
+        const at = status?.x === undefined ? null : [status.x, status.y, status.z].map(value => Math.round(value * 10) / 10);
+        return { doing: view.doing, keys, bot: status?.bot ?? null, health: status?.health ?? null, food: status?.food ?? null, at_place: at };
+    }
+
+    _watchPicture(entry) {
+        return this._while(entry, async ({ width, fps }) => {
+            const got = await entry.machine.picture(entry.run.id, { width, fps, have: entry.have });
+            const rest = 1000 / fps;
+            // it can show nothing yet, or nothing new
+            if (!got) return entry.run.live ? Math.max(rest, 60) : 2000;
+            entry.have = got.n;
+            const body = got.type === 'image/jpeg' ? got.body : await small(got.body, width);
+            const { doing, keys, health, food, at_place } = this._moment(entry);
+            const { part } = entry.view;
+            const moment = { at: got.at, doing, keys, health, food, at_place, part, old: !!got.old };
+            const kept = this.history.add(entry.key, { ...moment, body });
+            const head = Buffer.from(JSON.stringify({ key: entry.key, at: got.at, old: !!got.old, kept: kept && moment }));
+            const size = Buffer.alloc(4);
+            size.writeUInt32BE(head.length);
+            entry.last = Buffer.concat([size, head, body]);
+            for (const [socket, { tiles }] of this.pages) if (tiles[entry.key] && socket.readyState === 1 && socket.bufferedAmount < SLOW_LINK) socket.send(entry.last);
+            // without the small pictures of the game, each costs it a whole one
+            return got.type === 'image/jpeg' ? rest : Math.max(rest, 500);
+        });
+    }
+
+    // ---- what a page says ----
+
+    connect(socket) {
+        const page = { tiles: {}, big: null, told: new Map() };
+        this.pages.set(socket, page);
+        this._wake();
+        this._tellFeedback(socket);
+        this._tellRuns();
+        socket.on('message', data => {
+            let message;
+            try { message = JSON.parse(data.toString()); } catch { return; }
+            if (message.look) this._pageLooks(socket, page, message.look);
+        });
+        socket.on('close', () => {
+            this.pages.delete(socket);
+            this._sleepSoon();
+        });
+        socket.on('error', () => {});
+    }
+
+    /** @param {{tiles: Object<string, number>, big}} look - the runs in view with the width of their pictures, and the open one. */
+    _pageLooks(socket, page, { tiles = {}, big = null }) {
+        const before = page.tiles;
+        page.tiles = {};
+        for (const [key, width] of Object.entries(tiles)) if (this.runs.has(key)) page.tiles[key] = Math.min(1920, Math.max(160, Math.round(width) || 320));
+        // the last picture, so that nothing is black for a second
+        for (const key of Object.keys(page.tiles)) if (!before[key] && this.runs.get(key).last && socket.readyState === 1) socket.send(this.runs.get(key).last);
+        if (page.big !== big) {
+            page.big = big;
+            page.big_told = null;
+            if (big) this._send(socket, { history: { key: big, moments: this.history.list(big) } });
+            this._tellBig(socket, page);
+        }
+        this._look();
+    }
+
+    /** Keeps a moment of a test for the owner, and sends it if asked to. */
+    async say({ key, at, text = null, send = true, id = null }) {
+        let entry;
+        if (id) {
+            entry = this.feedback.entries.find(kept => kept.id === id);
+        } else {
+            const known = this.runs.get(key);
+            if (!known) throw new Error('This test is not known any more.');
+            const when = Number(at) || Date.now();
+            const { view, run, now } = known;
+            const moment = this.history.at(key, when);
+            const { port, token, ...told } = run;
+            entry = this.feedback.keep({
+                at: when, text: String(text ?? ''), moment, before: this.history.before(key, moment?.at ?? when, 5),
+                test: { about: view.about, part: moment?.part ?? view.part, whose: view.whose, session: view.session, why: view.why, machine: view.machine, command: (run.command ?? []).join(' ') },
+                more: { run: told, now },
+            });
+        }
+        if (!entry) throw new Error('This moment is not known any more.');
+        this._tellFeedback();
+        if (send) {
+            const sending = this.feedback.send(entry.id, id ? text : null);
+            this._tellFeedback();
+            await sending;
+            this._tellFeedback();
+        }
+        return entry;
+    }
+}
+
+/** Serves the page. Only for browsers on this computer that opened it from here. */
+export function serve(wall, port) {
+    const server = http.createServer((req, res) => {
+        answer(req, res).catch(error => {
+            if (!res.headersSent) res.writeHead(400, HEADERS);
+            res.end(error.message);
+        });
+    });
+    const hosts = () => [`127.0.0.1:${server.address().port}`, `localhost:${server.address().port}`];
+    // another page in the browser can send requests here, and a name that points to this computer would be in Host
+    const ours = (req, must_say) => hosts().includes(req.headers.host) && (req.headers.origin ? hosts().some(host => req.headers.origin === `http://${host}`) : !must_say);
+
+    async function answer(req, res) {
+        const { pathname } = new URL(req.url, 'http://127.0.0.1');
+        if (!ours(req, req.method !== 'GET')) return res.writeHead(403).end();
+        if (req.method === 'POST' && pathname === '/feedback') {
+            let body = '';
+            for await (const part of req) {
+                body += part;
+                if (body.length > 100000) throw new Error('too long');
+            }
+            const { id, state, problem } = await wall.say(JSON.parse(body));
+            return res.writeHead(200, { ...HEADERS, 'content-type': 'application/json' }).end(JSON.stringify({ id, state, problem }));
+        }
+        if (req.method !== 'GET') return res.writeHead(405).end();
+        const jpeg = (body) => body ? res.writeHead(200, { ...HEADERS, 'content-type': 'image/jpeg' }).end(body) : res.writeHead(404, HEADERS).end();
+        if (FILES[pathname]) {
+            const [name, type] = FILES[pathname];
+            return res.writeHead(200, { ...HEADERS, 'content-type': `${type}; charset=utf-8` }).end(readFileSync(path.join(here, 'page', name)));
+        }
+        const [, what, one, two, three] = pathname.split('/').map(decodeURIComponent);
+        if (what === 'moment') return jpeg(wall.history.at(`${one}/${two}`, Number(three))?.body);
+        if (what === 'kept' && wall.feedback.entries.some(({ id, picture }) => id === one && picture)) return jpeg(readFileSync(path.join(wall.feedback.dir, one, 'picture.jpg')));
+        return res.writeHead(404, HEADERS).end();
+    }
+
+    const sockets = new WebSocketServer({ server, path: '/live', maxPayload: 100000, verifyClient: ({ req }) => ours(req, true) });
+    sockets.on('error', () => {}); // the server below tells it
+    sockets.on('connection', socket => wall.connect(socket));
+    return new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(port, '127.0.0.1', () => resolve(server));
+    });
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+    const port = Number(process.env.TEST_WALL_PORT ?? 8600);
+    const far = (process.env.TEST_WALL_FAR ?? 'nzxt').split(',').filter(name => name);
+    serve(new Wall({ machines: [new Here(), ...far.map(name => new Far(name))] }), port).then(
+        () => console.log(`All running tests: http://127.0.0.1:${port}`),
+        error => {
+            console.error(error.code === 'EADDRINUSE' ? `The page runs already: http://127.0.0.1:${port}` : error.message);
+            process.exit(1);
+        });
+}

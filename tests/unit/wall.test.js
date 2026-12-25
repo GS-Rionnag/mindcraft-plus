@@ -1,0 +1,276 @@
+// The page that shows the running tests, and the queue that writes down what it shows. With made-up tests, and no game.
+
+import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import process from 'node:process';
+import { after, test } from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { WebSocket } from 'ws';
+import { Feedback } from '../wall/feedback.js';
+import { History } from '../wall/history.js';
+import { Here } from '../wall/machines.js';
+import { Wall, serve } from '../wall/server.js';
+import { Log, Source } from '../wall/source.mjs';
+import { commandWords, keyWords, momentWords, outcome, partWords } from '../wall/words.js';
+
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const queue = path.join(root, 'tests/wall/client-slot.mjs');
+const temp = mkdtempSync(path.join(tmpdir(), 'wall-test-'));
+after(() => rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+
+let made = 0;
+function folders() {
+    const dir = path.join(temp, String(made++));
+    const [runs, slots] = [path.join(dir, 'runs'), path.join(dir, 'slots')];
+    for (const at of [path.join(runs, 'runs'), path.join(runs, 'tests'), slots]) mkdirSync(at, { recursive: true });
+    return { dir, runs, slots, env: { ...process.env, MINDCRAFT_TESTS_DIR: runs, CLIENT_SLOT_DIR: slots, ORCA_AGENT_SESSION_ID: 'agent-1', TEST_RUN_BY: '', TEST_RUN_WHY: '' } };
+}
+
+const until = async (what, fn, limit = 8000) => {
+    for (const end = Date.now() + limit; Date.now() < end;) {
+        const value = await fn();
+        if (value) return value;
+        await new Promise(resolve => { setTimeout(resolve, 30); });
+    }
+    throw new Error(`waited for ${what}`);
+};
+
+function start(args, env, cwd = root) {
+    const child = spawn(process.execPath, args, { env, cwd });
+    child.out = '';
+    child.stdout.on('data', data => { child.out += data; });
+    child.stderr.on('data', data => { child.err = (child.err ?? '') + data; });
+    child.done = new Promise(resolve => { child.on('close', resolve); });
+    return child;
+}
+
+test('the output of a test tells its section, checks and result', () => {
+    const log = new Log();
+    log.add('-- walking, and what it looks like (41 s)\nPASS  it walked to the gold block  [z 13.2, gold at 15]\nFAIL  no key is held aft');
+    log.add('erwards  [key.jump]\r\n      walk took 12 s\n\u001b[32m\n-- a pit in the way (50 s)\n1 FAILED, 2 checks in 61 s. Screenshots: x\n');
+    const { section, passed, failed, topics, checks, result } = log.told;
+    assert.deepEqual([section, passed, failed, topics], ['a pit in the way', 1, 1, 1]);
+    assert.deepEqual(checks[1], { what: 'no key is held afterwards', ok: false, detail: 'key.jump' });
+    assert.match(result, /^1 FAILED/);
+});
+
+test('the output of practice courses tells which one runs', () => {
+    const log = new Log();
+    log.add('[2/6] base       steps_up         ok     5.6 s  score    98  turned 30\n[3/6] idea       one_gap          FAIL  40 s  score 9\n[4/6] idea  thin  ERROR no\n');
+    assert.deepEqual([log.part.n, log.part.of, log.passed, log.failed], [5, 6, 1, 1]);
+    assert.equal(log.checks[1].what, 'one gap, version idea');
+});
+
+test('commands are told in plain words, from every way to start them', () => {
+    const about = (command) => commandWords(command.split(' '), root).about;
+    assert.match(about('npm run test:client -- walk'), /^The bot walks to a block/);
+    assert.equal(about('node tests/client/run.js travel head gaze'), 'The bot in the real game: travel, head and gaze');
+    assert.match(about('npm --prefix scratch/pr2 run test:client -- use'), /uses things/);
+    assert.match(about('node tests/client/fights.js --times 3 zombie:night:sword'), /a zombie at night with a sword/);
+    assert.match(about('node tests/client/courses/run.js --candidates a,b=x --courses one_gap'), /^2 versions .*one gap$/);
+    assert.match(about('node lab/some_thing.js 3'), /some thing/);
+    assert.ok(about(''));
+});
+
+test('what goes on is said from the task, the keys and the test, in that order', () => {
+    const run = { state: 'runs', parts: [], log: null, test: { section: 'a pit in the way', doing: null } };
+    const status = { x: 1, bot: true, screen: null, down: ['key.forward', 'key.sprint', 'key.jump'] };
+    assert.equal(momentWords(run, { status, task: { name: 'goTo', params: { target: { block_type: 'gold_block' } } } }), 'The bot goes to the gold block, running and jumping');
+    assert.equal(momentWords(run, { status }), 'The bot is running and jumping: a pit in the way');
+    assert.equal(momentWords(run, null), 'A pit in the way');
+    assert.equal(momentWords({ ...run, test: null, log: null }), null);
+    assert.deepEqual(keyWords(['key.forward', 'key.attack', 'key.hotbar.3']), ['W', 'Left button', '3']);
+});
+
+test('an end is passed, failed with the first reason, stopped or scored', () => {
+    const checks = [{ what: 'a', ok: true }, { what: 'it fell', ok: false }];
+    const run = { id: '1', code: 1, test: { checks, passed: 1, failed: 1 } };
+    assert.deepEqual(outcome(run), { how: 'failed', reason: '1 of 2 checks failed. It: it fell' });
+    assert.equal(outcome({ ...run, code: 0 }).how, 'scored');
+    assert.equal(outcome({ ...run, code: null }).how, 'stopped');
+    assert.equal(outcome({ id: '1', code: 0, test: null, log: null }).how, 'passed');
+    assert.equal(outcome({ id: 'old-1', code: null, test: null, log: null }).how, 'unknown');
+    assert.deepEqual(partWords({ test: null, log: { topics: 1, section: 'x' }, parts: ['a', 'b', 'c'] }), { n: 2, of: 3, name: null });
+});
+
+test('history never grows past its limits, and finds a moment', () => {
+    const history = new History({ run_bytes: 1000, all_bytes: 1500 });
+    for (let i = 0; i < 50; i++) for (const key of ['a', 'b']) history.add(key, { at: 1000 * i, body: Buffer.alloc(100) });
+    assert.ok(history.bytes <= 1500 && history.runs.get('a').bytes <= 1000);
+    assert.equal(history.add('a', { at: 49100, body: Buffer.alloc(100) }), false); // too soon after the last
+    assert.equal(history.at('a', 47400).at, 47000);
+    assert.deepEqual(history.before('a', 49000, 2).map(({ at }) => at), [45000, 47000]);
+    assert.equal(history.at('none', 1), null);
+});
+
+test('the queue writes a run down, passes its output and exit code on, and says who and why', async () => {
+    const { runs, slots, env } = folders();
+    const child = start([queue, '--why', 'to see it', '--', 'node', '-e', 'console.log("out");console.error("bad");process.exit(3)'], env);
+    assert.equal(await child.done, 3);
+    assert.equal(child.out.trim(), 'out');
+    assert.match(child.err, /bad/);
+    const [name] = readdirSync(path.join(runs, 'runs')).filter(file => file.endsWith('.json'));
+    const record = JSON.parse(readFileSync(path.join(runs, 'runs', name), 'utf8'));
+    assert.deepEqual([record.code, record.why, record.by, record.command[0], path.resolve(record.root)], [3, 'to see it', 'agent-1', 'node', path.resolve(root)]);
+    assert.ok(record.queued <= record.started && record.started <= record.ended);
+    assert.deepEqual(readdirSync(slots).filter(file => /^(slot|wait)/.test(file)), []);
+    const { changed: [run] } = new Source({ runs, slots }).scan();
+    assert.equal(run.state, 'ended');
+    assert.ok(run.log.lines.includes('out'));
+});
+
+test('the queue runs on when nothing can be written down', async () => {
+    const { dir, env } = folders();
+    writeFileSync(path.join(dir, 'file'), '');
+    const child = start([queue, '--', 'node', '-e', 'console.log("fine")'], { ...env, MINDCRAFT_TESTS_DIR: path.join(dir, 'file') });
+    assert.equal(await child.done, 0);
+    assert.equal(child.out.trim(), 'fine');
+});
+
+test('the output is kept from the start and the end, and not all of it', async () => {
+    const { runs, env } = folders();
+    const child = start([queue, '--', 'node', '-e', 'for(let i=0;i<60000;i++)console.log("line",i,"x".repeat(40))'], env);
+    await child.done;
+    assert.match(child.out, /line 59999 /);
+    const [name] = readdirSync(path.join(runs, 'runs')).filter(file => file.endsWith('.log'));
+    const log = readFileSync(path.join(runs, 'runs', name), 'utf8');
+    assert.ok(log.length < 1.3 * 2 ** 20 && log.startsWith('line 0 ') && log.trimEnd().endsWith('x'));
+    assert.match(log, /line 59999 /);
+});
+
+test('runs of the queue without records are known by its tickets and slots', () => {
+    const { runs, slots } = folders();
+    const now = Date.now();
+    // this process runs, its parent waits
+    writeFileSync(path.join(slots, 'slot-1'), String(process.pid));
+    writeFileSync(path.join(slots, 'ran-combat'), '');
+    writeFileSync(path.join(slots, 'ran-players'), '');
+    utimesSync(path.join(slots, 'ran-players'), new Date(now - 60000), new Date(now - 60000));
+    writeFileSync(path.join(slots, `wait-2-${String(now).padStart(15, '0')}-${process.ppid}-players`), '');
+    writeFileSync(path.join(slots, `wait-2-${String(now).padStart(15, '0')}-999999-gone`), '');
+    const source = new Source({ runs, slots });
+    source._askCommands = () => {};
+    const { changed } = source.scan();
+    assert.deepEqual(changed.map(({ state, whose, place }) => [state, whose, place]), [['waits', 'players', 1], ['runs', 'combat', null]]);
+    assert.equal(source.scan().changed.length, 0); // nothing new
+    rmSync(path.join(slots, 'slot-1'));
+});
+
+// a test that says what it does, with a game that is made up
+const PLAYED = `
+import { about, checked, doing, part, said, showGame, task } from ${JSON.stringify(pathToFileURL(path.join(root, 'tests/client/lib/wall.js')).href)};
+let views = 0;
+const last = { at: 0, answer: null };
+const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64');
+about('The bot is made up');
+part({ n: 3, of: 8, name: 'walk', about: 'It walks' });
+task('goTo', { target: { block_type: 'gold_block' } });
+said('bot', 'On my way');
+checked('it stands', true, 'z 3');
+showGame({ last, screenshots: '.', status: async () => { last.at = Date.now(); last.answer = { x: 1, y: 2, z: 3, bot: true, screen: null, down: ['key.forward'], health: 17, food: 20 }; },
+    look: async op => { views++; process.stdout.write('view '); return { jpeg, n: views }; } });
+setTimeout(() => { checked('it arrives', false, 'too late'); process.exit(1); }, Number(process.argv[2]));
+`;
+
+test('a page sees a running test, gets pictures only of what it shows, and the owner can say what is wrong', async () => {
+    const { dir, runs, slots, env } = folders();
+    const script = path.join(dir, 'played.mjs');
+    writeFileSync(script, PLAYED);
+    const sent = [];
+    let mail = [];
+    const mailbox = { handle: 'term_x', send: (to, subject, file) => { sent.push({ to, subject, text: readFileSync(file, 'utf8') }); return Promise.resolve('msg_1'); }, mail: () => Promise.resolve(mail) };
+    const wall = new Wall({ machines: [new Here({ runs, slots })], feedback: new Feedback(path.join(dir, 'feedback'), mailbox),
+        who: () => Promise.resolve([{ path: root, name: 'test-wall', agents: [{ id: 'agent-1', does: 'One screen', works: true }] }]) });
+    const server = await serve(wall, 0);
+    const { port } = server.address();
+    const child = start([queue, '--', 'node', script, '6000'], env);
+    const seen = { runs: new Map(), pictures: 0, now: null, big: null, feedback: [] };
+    const page = new WebSocket(`ws://127.0.0.1:${port}/live`, { origin: `http://127.0.0.1:${port}` });
+    page.on('message', (data, binary) => {
+        if (binary) return seen.pictures++;
+        const message = JSON.parse(data.toString());
+        for (const run of message.runs ?? []) seen.runs.set(run.key, run);
+        Object.assign(seen, Object.fromEntries(['now', 'big', 'feedback'].filter(name => message[name]).map(name => [name, message[name]])));
+    });
+    try {
+        const run = await until('the run', () => [...seen.runs.values()].find(({ sees, whose }) => sees === 'live' && whose === 'test wall'));
+        assert.deepEqual([run.about, run.part.n, run.part.of, run.why, run.passed, run.failed], ['The bot is made up', 3, 8, 'One screen', 1, 0]);
+        assert.ok(!JSON.stringify(run).includes('token'));
+        await new Promise(resolve => { setTimeout(resolve, 1200); });
+        assert.equal(child.out, '', 'nothing is drawn while nobody looks');
+        page.send(JSON.stringify({ look: { tiles: { [run.key]: 320 }, big: run.key } }));
+        await until('pictures', () => seen.pictures > 3);
+        await until('what goes on', () => seen.now?.health === 17 && seen.big?.messages.length);
+        assert.equal(seen.now.doing, 'The bot goes to the gold block, walking');
+        assert.deepEqual(seen.now.keys, ['W']);
+
+        const say = (body, headers = { origin: `http://127.0.0.1:${port}` }) => new Promise((resolve, reject) => {
+            const req = request({ host: '127.0.0.1', port, path: '/feedback', method: 'POST', headers }, res => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
+            req.on('error', reject);
+            req.end(JSON.stringify(body));
+        });
+        assert.equal(await say({ key: run.key, text: 'x' }, { origin: 'http://evil.example' }), 403);
+        assert.equal(await say({ key: run.key, text: 'x' }, {}), 403);
+        assert.equal(sent.length, 0);
+        assert.equal(await say({ key: run.key, at: Date.now(), text: 'It turns "round"' }), 200);
+        assert.match(sent[0].text, /It turns "round"[\s\S]*Part: 3 of 8, walk[\s\S]*goes to the gold block[\s\S]*orca_session_id:agent-1/);
+        const [kept] = wall.feedback.entries;
+        assert.equal(kept.state, 'sent');
+        assert.ok(existsSync(path.join(wall.feedback.dir, kept.id, 'picture.jpg')));
+        assert.ok(!readFileSync(path.join(wall.feedback.dir, kept.id, 'test.json'), 'utf8').includes('"token"'));
+        mail = [{ id: 'msg_2', thread: 'msg_1', text: 'It is fixed', at: 'now' }, { id: 'msg_3', thread: 'other', text: 'no', at: 'now' }];
+        assert.equal(await wall.feedback.look(), true);
+        assert.equal(await wall.feedback.look(), false);
+        assert.deepEqual(kept.answers.map(({ text }) => text), ['It is fixed']);
+
+        page.send(JSON.stringify({ look: { tiles: {}, big: null } }));
+        await new Promise(resolve => { setTimeout(resolve, 400); });
+        const drawn = child.out;
+        await new Promise(resolve => { setTimeout(resolve, 700); });
+        assert.equal(child.out, drawn, 'nothing is drawn when nobody looks any more');
+        assert.equal(await child.done, 1);
+        const ended = await until('the end', () => [...seen.runs.values()].find(({ state }) => state === 'ended'));
+        assert.deepEqual([ended.how, ended.reason], ['failed', '1 of 2 checks failed. It: it arrives']);
+        assert.ok(wall.history.list(run.key).length > 0, 'the last minutes are still there');
+    } finally {
+        page.close();
+        await until('the page to be gone', () => !wall.pages.size);
+        clearTimeout(wall.closing);
+        wall.timers.forEach(clearInterval);
+        server.close();
+        server.closeAllConnections();
+    }
+});
+
+test('a page of another site gets nothing', async () => {
+    const { dir, runs, slots } = folders();
+    const wall = new Wall({ machines: [new Here({ runs, slots })], feedback: new Feedback(path.join(dir, 'feedback'), {}), who: () => Promise.resolve([]) });
+    const server = await serve(wall, 0);
+    const { port } = server.address();
+    const status = (headers) => new Promise(resolve => { request({ host: '127.0.0.1', port, path: '/', headers }, res => { res.resume(); resolve(res.statusCode); }).end(); });
+    assert.equal(await status({}), 200);
+    assert.equal(await status({ host: 'evil.example' }), 403);
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/live`, { origin: 'http://evil.example' });
+    await new Promise(resolve => { socket.on('error', resolve); });
+    assert.equal(wall.pages.size, 0);
+    server.close();
+    server.closeAllConnections();
+});
+
+test('a test that fails to feedback keeps the moment', async () => {
+    const { dir } = folders();
+    let works = false;
+    const feedback = new Feedback(path.join(dir, 'feedback'), { handle: 't', send: () => works ? Promise.resolve('msg_9') : Promise.reject(new Error('Orca is closed')) });
+    const { id } = feedback.keep({ at: Date.now(), text: '', test: { about: 'x', command: 'y', machine: 'this PC' } });
+    await feedback.send(id);
+    assert.deepEqual([feedback.entries[0].state, feedback.entries[0].problem], ['failed', 'Orca is closed']);
+    works = true;
+    const again = new Feedback(path.join(dir, 'feedback'), feedback.mailbox); // the page was started anew
+    await again.send(id, 'now with words');
+    assert.deepEqual([again.entries[0].state, again.entries[0].text], ['sent', 'now with words']);
+});

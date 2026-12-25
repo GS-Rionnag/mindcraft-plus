@@ -11,6 +11,7 @@ import { endGame, driver, focus, newWorld, removeWorld, server, startGame, statu
 import { connectApp } from './lib/outside.js';
 import { game, removeTemp } from './lib/places.js';
 import { relay, startRelay } from './lib/relay.js';
+import { about, part } from './lib/wall.js';
 import { goThere, movement } from './topics/travel.js';
 
 const walks = Number(process.argv[2] ?? 5);
@@ -42,6 +43,7 @@ async function drop(x, z) {
 }
 
 async function main() {
+    about(`The bot walks ${LENGTH} blocks over hills and rivers it has never seen`);
     startRelay();
     startAgent([]);
     await startGame();
@@ -61,6 +63,7 @@ async function main() {
         const start = goal && await drop(x, z);
         if (!start) continue;
         i++;
+        part({ n: i, of: walks, name: `walk ${i}` });
         const to = [goal.x, goal.y + 0.01, goal.z].map(Math.floor);
         const { answer, states, from } = await goThere(app, { block_loc: to }, 90, 3);
         const now = await status();

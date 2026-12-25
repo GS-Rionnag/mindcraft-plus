@@ -2,6 +2,8 @@ import { check, section, sleep, until } from '../lib/checks.js';
 import { ask } from '../lib/agent.js';
 import { bot, driver, home, status, walking } from '../lib/game.js';
 
+export const about = 'The bot goes on with its work while the game is in the background or minimised';
+
 export const order = 80; // it leaves the window minimized, and bringing it back could take the focus of this computer
 
 export async function run() {
