@@ -21,14 +21,14 @@ const at = (...parts) => path.join(HOME, ...parts);
 const REPO = at('repo.git');
 const ORIGIN = 'https://github.com/GS-Rionnag/mindcraft-plus.git';
 
-// The machine is somebody's own. Cores 14 and 15 stay free for them, whatever runs here
-const OWN_CORES = 2;
-const GAME_CORES = 6; // only test games get these, or they would wait behind long simulations. They get others too when nothing waits for those
-const SHARED = 2; // commands to a core, where no game is
+// The machine is somebody's own. One core stays free, whatever runs here
+const OWN_CORES = 1;
+const SHARED = 2; // simulations and other commands to a core
 const SHARED_WHEN_IDLE = 4; // while less than half of the machine is busy: most ask for more than they use
+const GAME_THREADS = 4; // the processors a game believes it has, or each would start a thread for all of them
 const FIRST_SLOT = 1000; // of the test games
-const LEAVE_MEMORY_GB = 12;
-const STOP_MEMORY_GB = 9; // the youngest run ends when others have used up what was left
+const LEAVE_MEMORY_GB = 8;
+const STOP_MEMORY_GB = 5; // the youngest run ends when others have used up what was left
 const LEAVE_DISK_GB = 40;
 const SILENCE_S = 60; // without a word from remote.mjs, which speaks every 5 s
 const KEEP_RUN_MS = 6 * 3600 * 1000; // of results nobody took
@@ -108,7 +108,7 @@ const goesFirst = (a, b) => (!!b.first - !!a.first || !!a.last - !!b.last || beg
 
 // Goes up with every change of who goes before whom. Copies of this script by other rules run at the same time, and two that each
 // let the other go first would wait for ever, with everybody behind them: so a run waits only behind those by its own rules
-const RULES = 3;
+const RULES = 4;
 const PASS_AFTER_MS = 5000, PASS_UNTIL_MS = 10 * 60000;
 
 /** Whether this one waits behind the other. A larger one that does not fit yet lets smaller ones go, but not for ever. */
@@ -117,6 +117,57 @@ function waitsBehind(me, other) {
     const waited = Date.now() - other.since;
     const larger = other.memory > me.memory || !!me.game && other.wants > me.wants;
     return !larger || waited < PASS_AFTER_MS || waited > PASS_UNTIL_MS;
+}
+
+// ---- how the games run ----
+
+const PACE = at('state', 'pace');
+const MOST_TICK_MS = 58, MOST_FRAME_MS = 36; // 95% of them come within this in a game that runs evenly. They should take 50 and 16.7
+const APART_MS = 10000; // from one start to the next, so that what the last one did to the others can be seen
+const MOST_STARTING = 3; // a start takes three cores for half a minute
+
+/** Why no other game can start now, or null. Every game writes down how it runs, see tellPace in client-mod/src/dev. */
+function gamesLag(others) {
+    const games = others.filter(place => place.cores && place.game);
+    const youngest = Math.max(0, ...games.map(place => place.started));
+    if (Date.now() - youngest < APART_MS) return 'another game has just started';
+    const running = [];
+    let starting = 0;
+    for (const place of games) {
+        let playing = 0;
+        const dir = path.join(PACE, place.id);
+        for (const name of existsSync(dir) ? readdirSync(dir) : []) {
+            try {
+                if (Date.now() - statSync(path.join(dir, name)).mtimeMs > 15000) continue;
+                const pace = JSON.parse(readFileSync(path.join(dir, name), 'utf8'));
+                if (!pace.playing) continue;
+                playing++;
+                running.push(pace);
+            } catch { /* being written, or gone */ }
+        }
+        if (Date.now() - place.started < 60000) starting += Math.max(0, place.games - playing);
+    }
+    if (starting >= MOST_STARTING) return `${starting} games are starting`;
+    const middle = (what) => running.map(pace => pace[what]).sort((a, b) => a - b)[running.length >> 1] ?? 0;
+    if (middle('ticks') > MOST_TICK_MS || middle('frames') > MOST_FRAME_MS) return `${games.length} games run and are no longer even: 95% of their ticks within ${middle('ticks')} ms, of their frames within ${middle('frames')}`;
+    return null;
+}
+
+// Each ssh connection is a group of its own to the processor, and nice counts only within a group. So the runs are put into two groups of
+// ours: games, and the rest, which gets only what the games leave. Together they have half the weight of what the owner starts by hand.
+// It is all gone after a restart of the machine, and nothing is installed for it
+const SLICES = { 'mindcrafttests.slice': '50', 'mindcrafttests-games.slice': '1000', 'mindcrafttests-other.slice': 'idle' };
+
+/** What goes before a command so that it runs in its group. Nothing where that does not work. */
+function group(game) {
+    const env = { ...process.env, XDG_RUNTIME_DIR: `/run/user/${process.getuid()}` };
+    const scope = ['systemd-run', '--user', '--scope', '--quiet', '--collect', `--slice=mindcrafttests-${game ? 'games' : 'other'}.slice`];
+    if (spawnSync(scope[0], [...scope.slice(1), 'true'], { env }).status !== 0) {
+        note('there are no groups for the processor here, so games and simulations get the same share');
+        return [];
+    }
+    for (const [name, weight] of Object.entries(SLICES)) spawnSync('systemctl', ['--user', 'set-property', '--runtime', name, `CPUWeight=${weight}`], { env });
+    return ['env', `XDG_RUNTIME_DIR=${env.XDG_RUNTIME_DIR}`, ...scope, 'env', '-u', 'XDG_RUNTIME_DIR'];
 }
 
 /** Waits until there is room, and returns the cores this run may use. */
@@ -134,21 +185,18 @@ async function takePlace(spec) {
             const before = others.filter(place => waitsBehind(me, place));
             if (before.length) return `${before.length} before this one`;
             const shared = os.loadavg()[0] < all.flat().length / 2 ? SHARED_WHEN_IDLE : SHARED;
-            // the first cores are for games. They get others too while nothing else waits for those
-            const wanted = others.some(place => !place.cores && !place.game);
-            const mine = all.map((_, i) => i).filter(i => me.game ? i < Math.max(GAME_CORES, me.wants) || !wanted : i >= GAME_CORES);
-            // a game has its cores for itself, or its ticks get longer. Other commands ask for more than they use most of the time,
-            // so several get the same core
-            const taken = (i) => others.reduce((sum, place) => sum + (place.cores?.includes(i) ? place.game ? Infinity : 1 : 0), 0);
-            const free = mine.map(i => ({ i, taken: taken(i) })).filter(core => core.taken < (me.game ? 1 : shared)).sort((a, b) => a.taken - b.taken || a.i - b.i);
-            // a game needs all it asks for. Another command only gets slower with fewer cores than it asked for, and waiting is slower still
-            const wants = me.game ? Math.min(me.wants, mine.length) : Math.max(1, Math.min(me.wants, free.length));
-            if (free.length < wants) return `${free.length} of ${mine.length} cores are free, it wants ${wants}`;
+            // games have no cores of their own: they run on all of them and go before everything else (see SLICES), so another can start
+            // while those that play keep even ticks. The other commands share cores, since most ask for more than they use
+            const uneven = me.game && gamesLag(others);
+            if (uneven) return uneven;
+            const taken = (i) => others.reduce((sum, place) => sum + (place.cores?.includes(i) ? 1 : 0), 0);
+            const free = me.game ? [] : all.map((_, i) => ({ i, taken: taken(i) })).filter(core => core.taken < shared).sort((a, b) => a.taken - b.taken || a.i - b.i);
+            if (!me.game && !free.length) return 'all cores are busy';
             // those that have just begun do not use all of theirs yet
             const coming = others.filter(place => place.cores && Date.now() - place.started < 60000).reduce((sum, place) => sum + place.memory, 0);
             if (memoryFree() - coming < LEAVE_MEMORY_GB + me.memory) return `only ${memoryFree().toFixed(0)} GB of memory are free`;
             if (diskFree() < LEAVE_DISK_GB) return `only ${diskFree().toFixed(0)} GB of disk are free`;
-            me.cores = free.slice(0, wants).map(({ i }) => i);
+            me.cores = free.slice(0, me.wants).map(({ i }) => i);
             me.started = Date.now();
             // each game has ten ports by the number of its slot, and these are far from those other programs use
             const used = others.filter(place => place.cores && place.game).map(place => [place.slot, place.slot + place.games]);
@@ -158,7 +206,7 @@ async function takePlace(spec) {
             writeFileSync(at('state', 'began', me.who), '');
             return null;
         });
-        if (!wait) return { cpus: me.cores.flatMap(i => all[i]), slot: me.slot };
+        if (!wait) return { cpus: (me.game ? all : me.cores.map(i => all[i])).flat(), slot: me.slot };
         if (wait !== said && !said) note(`waiting: ${wait}`);
         said = wait;
         await sleep(400 + Math.random() * 300);
@@ -253,6 +301,7 @@ function forget(id) {
 function cleanUp() {
     const now = Date.now();
     const running = new Set(places().map(place => place.id));
+    for (const id of existsSync(PACE) ? readdirSync(PACE) : []) if (!running.has(id)) rmSync(path.join(PACE, id), { recursive: true, force: true });
     for (const id of readdirSync(at('runs'))) {
         try { if (!running.has(id) && now - statSync(runDir(id)).mtimeMs > KEEP_RUN_MS) forget(id); } catch { /* somebody else did */ }
     }
@@ -352,13 +401,17 @@ async function run(spec, lines) {
     await sleep(20); // so that the results are younger than the code
     const began = Date.now();
     note(`running on ${cpus.length} threads of ${os.hostname()}`);
-    child = spawn('nice', ['-n', '10', 'taskset', '-c', cpus.join(','), ...spec.command], { cwd: path.join(dir, spec.folder), detached: true, stdio: ['ignore', 'inherit', 'inherit'],
-        env: surroundings(temp, { ...spec.env, ...(spec.games ? { CLIENT_TEST_SLOT: String(slot) } : {}), MINDCRAFT_TESTS_RUN: spec.id }) });
+    const pace = path.join(PACE, spec.id);
+    if (spec.games) mkdirSync(pace, { recursive: true });
+    const before = [...group(!!spec.games), 'nice', '-n', '10', 'taskset', '-c', cpus.join(',')];
+    child = spawn(before[0], [...before.slice(1), ...spec.command], { cwd: path.join(dir, spec.folder), detached: true, stdio: ['ignore', 'inherit', 'inherit'],
+        env: surroundings(temp, { ...spec.env, ...(spec.games ? { CLIENT_TEST_SLOT: String(slot), MINDCRAFT_TESTS_PACE: pace, JAVA_TOOL_OPTIONS: `-XX:ActiveProcessorCount=${GAME_THREADS}` } : {}), MINDCRAFT_TESTS_RUN: spec.id }) });
     const code = await new Promise(resolve => {
         child.on('error', error => { note(error.message); resolve(127); });
         child.on('exit', (code, signal) => resolve(code ?? 128 + (os.constants.signals[signal] ?? 0)));
     });
     killRun(spec.id, child.pid); // what it left running
+    rmSync(pace, { recursive: true, force: true });
     clearInterval(watch);
     const { found, changed } = results(dir, began);
     rmSync(temp, { recursive: true, force: true });
