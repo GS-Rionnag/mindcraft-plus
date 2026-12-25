@@ -15,7 +15,8 @@ const SEARCH_OUT = 40; // and to find the way out that one came in by
 const KNOWN_WAY = 96; // blocks. From further away than this it is quicker to dig
 const WALLS_WITHIN = 12;
 const MOST_WALLS = 4;
-const MOST_FALLING = 16; // sand and gravel that come down into one place
+const MOST_FALLING = 24; // times that sand or gravel comes down into one step
+const FALLING = 12; // states until sand has come down a few blocks
 const MOST_LEVEL = 3; // steps in a row
 const MOST_STEPS = 400;
 const BACK_OFF = 6; // steps back from lava
@@ -62,6 +63,7 @@ class Stair {
         this.torches = 0;
         this.no_torch = 0; // steps until it tries again to place one
         this.trail = []; // where it stood
+        this.since = Date.now();
         this.direction = null;
     }
 
@@ -138,13 +140,14 @@ class Stair {
     /** A block that is in view, or was a moment ago, or comes into view by looking at it. */
     async see(at) {
         const { body } = this.ctx;
-        // one does not look again at what one just saw, unless it was dug since
         const key = at.join();
-        const since = Math.max(Date.now() - FRESH_MS, this.dug_at.get(key) ?? 0);
-        for (const known of [this.memory.get(...at), this.looked.get(key)]) if (known?.seen_at > since) return known;
         let [block] = await body.blocksAt([at]);
         this.ctx.check();
         if (!block) {
+            // one does not turn to look again at what one just saw, unless it was dug since. What it was before this began
+            // says nothing: somebody may have filled it up
+            const since = Math.max(Date.now() - FRESH_MS, this.dug_at.get(key) ?? 0, this.since);
+            for (const known of [this.memory.get(...at), this.looked.get(key)]) if (known?.seen_at > since) return known;
             await aim(this.ctx, wholeOf(at));
             [block] = await body.blocksAt([at]);
             this.ctx.check();
@@ -154,28 +157,35 @@ class Stair {
         return block;
     }
 
-    /** Digs what is in one place, and what falls into it, and looks at what shows behind it. */
+    /** Digs what is in one place, and looks at what shows behind it. @returns whether something may come down there now. */
     async open(at) {
         const { ctx } = this;
-        for (let i = 0; i < MOST_FALLING; i++) {
-            const block = await this.see(at);
-            this.checkLiquid(at);
-            if (isFree(block)) return;
-            if (!this.mayDig(block)) throw new Blocked(this.notMine(block, at));
-            try {
-                await dig(ctx, at, block.name, 0, this.any_tool);
-            } catch (error) {
-                if (error instanceof CannotDig) throw new Blocked(`${block.name} at ${placeText(at)}: ${error.message}`);
-                throw error;
-            }
-            this.dug[block.name] = (this.dug[block.name] ?? 0) + 1;
-            this.dug_at.set(at.join(), Date.now());
-            // what was behind it comes into view, and what lay on it falls
-            const above = this.memory.get(at[0], at[1] + 1, at[2]);
-            for (let n = above && FALLS.test(above.name) ? 10 : 3; n > 0; n--) await ctx.nextState();
-            this.checkLiquid(at);
+        const block = await this.see(at);
+        this.checkLiquid(at);
+        if (isFree(block)) return false;
+        if (!this.mayDig(block)) throw new Blocked(this.notMine(block, at));
+        try {
+            await dig(ctx, at, block.name, 0, this.any_tool);
+        } catch (error) {
+            if (error instanceof CannotDig) throw new Blocked(`${block.name} at ${placeText(at)}: ${error.message}`);
+            throw error;
         }
-        throw new Blocked(`more and more comes down at ${placeText(at)}`);
+        this.dug[block.name] = (this.dug[block.name] ?? 0) + 1;
+        this.dug_at.set(at.join(), Date.now());
+        const falls = FALLS.test(block.name) || FALLS.test(this.memory.get(at[0], at[1] + 1, at[2])?.name);
+        for (let n = falls ? FALLING : 3; n > 0; n--) await ctx.nextState();
+        this.checkLiquid(at);
+        // what lay on it was perhaps not in view before
+        return falls || FALLS.test(this.memory.get(at[0], at[1] + 1, at[2])?.name);
+    }
+
+    /** Opens all places of a step. When sand or gravel comes down it begins again, for that can be in any of them. */
+    async openAll(cells) {
+        for (let left = MOST_FALLING, i = 0; i < cells.length; i++) {
+            if (!await this.open(cells[i])) continue;
+            if (!left--) throw new Blocked(`more and more comes down at ${placeText(cells[0])}`);
+            i = -1;
+        }
     }
 
     /** Walks to the middle of a block beside this one, or of this one. The way is known to be free. */
@@ -260,13 +270,17 @@ class Stair {
             if (!carries(ground)) throw new Blocked(this.noGround(ground, under), kind === 'down');
         };
         if (kind !== 'down') await checkGround(); // it shows before anything is dug
-        for (const cell of cells) await this.open(cell);
+        await this.openAll(cells);
         await checkGround();
         await this.light(direction, rise + 1);
-        for (const cell of cells) await this.open(cell); // sand may have come after
-        this.at = this.column(direction, rise);
+        // what is over it may be sand that comes down a moment later
+        const over = this.column(direction, Math.max(...open) + 1);
+        if (!this.memory.get(...over)) for (let n = FALLING; n > 0; n--) await this.ctx.nextState();
+        await this.openAll(cells);
+        const next = this.column(direction, rise);
+        await this.walk(next);
+        this.at = next;
         this.direction = direction;
-        await this.walk(this.at);
         this.trail.push(this.at);
     }
 
@@ -324,6 +338,8 @@ class Stair {
     }
 }
 
+const blocksText = (count) => count === 1 ? '1 block' : `${count} blocks`;
+
 const here = async (ctx) => {
     const { x, y, z } = await ctx.nextState();
     return placeText([Math.floor(x), Math.round(y), Math.floor(z)]);
@@ -341,8 +357,8 @@ export async function digDown(ctx, { distance: blocks = 10 }) {
     const back = stair.lava && down;
     if (back) await stair.backOff();
     const way = down ? ` The stair begins at ${placeText(top)}, and you can walk back up.` : '';
-    if (why) ctx.fail(`You stopped ${down} blocks down, because of ${why}${back ? ', and went back up from it' : ''}. You are at ${await here(ctx)}.${way} ${stair.done()}`);
-    else ctx.log(`You are ${down} blocks further down, at ${await here(ctx)}.${way} ${stair.done()}`);
+    if (why) ctx.fail(`You stopped ${blocksText(down)} down, because of ${why}${back ? ', and went back up from it' : ''}. You are at ${await here(ctx)}.${way} ${stair.done()}`);
+    else ctx.log(`You are ${blocksText(down)} further down, at ${await here(ctx)}.${way} ${stair.done()}`);
 }
 
 /** Places seen nearby to stand on, from which a stair can go up into a wall, the nearest first. */
@@ -420,6 +436,6 @@ export async function goToSurface(ctx) {
     for (let i = 0; i < 2 && !why && stair.isOpenUp(); i++) if (await stair.advance('up')) break;
     state = await ctx.nextState();
     const up = Math.round(state.y) - stair.began[1];
-    if (isOutside(state, body.memory)) ctx.log(`You are in the open, at ${await here(ctx)}. You came up ${up} blocks by a stair that begins at ${placeText(stair.began)}. ${stair.done()}${why_not}`);
-    else ctx.fail(`You did not get into the open${why ? `, because of ${why}` : ''}. You are at ${await here(ctx)}, ${up} blocks further up than before. ${stair.done()}${why_not}`);
+    if (isOutside(state, body.memory)) ctx.log(`You are in the open, at ${await here(ctx)}. You came up ${blocksText(up)} by a stair that begins at ${placeText(stair.began)}. ${stair.done()}${why_not}`);
+    else ctx.fail(`You did not get into the open${why ? `, because of ${why}` : ''}. You are at ${await here(ctx)}, ${blocksText(up)} further up than before. ${stair.done()}${why_not}`);
 }

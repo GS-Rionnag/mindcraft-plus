@@ -19,6 +19,8 @@ export class SimMiner extends SimBody {
         this.lying = [];
         this.broken = [];
         this.next_id = 1;
+        this.falling = []; // places whose block may come down
+        this.buried = 0; // ticks with sand or gravel in the head
         this.turned = 0;
         this.full = false; // no room in the inventory
     }
@@ -33,7 +35,22 @@ export class SimMiner extends SimBody {
         super.tick();
         this.turned += Math.hypot((this.yaw - before[0]) * Math.cos(this.pitch * Math.PI / 180), this.pitch - before[1]);
         this._dig();
+        this._fall();
         this._items();
+    }
+
+    /** Sand and gravel over a place that was dug come down, a block in 7 ticks, and hurt whoever has them in the head. */
+    _fall() {
+        if (this.trace.length % 7) return;
+        for (const [x, y, z] of this.falling.splice(0)) {
+            const { name } = this.world.kind(x, y, z).seen;
+            if (!/^(sand|gravel)$/.test(name) || this.world.kind(x, y - 1, z).boxes.length) continue;
+            this.world.set(x, y, z, 'air');
+            this.world.set(x, y - 1, z, name);
+            this.falling.push([x, y - 1, z], [x, y + 1, z]);
+        }
+        const { x, y, z } = this.player.pos;
+        if (/^(sand|gravel)$/.test(this.world.kind(Math.floor(x), Math.floor(y + 1.62), Math.floor(z)).seen.name)) this.buried++;
     }
 
     _dig() {
@@ -49,6 +66,7 @@ export class SimMiner extends SimBody {
         this.progress = 0;
         this.broken.push([...block, name].join());
         this.world.set(...block, 'air');
+        this.falling.push([block[0], block[1] + 1, block[2]]);
         if (/_leaves$/.test(name)) return;
         const [x, y, z] = block;
         const off = () => 0.5 + (this.random() - 0.5) * 0.5;

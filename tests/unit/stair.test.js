@@ -84,11 +84,12 @@ test('goToSurface digs a stair up out of a cave, a tunnel, a shaft and from unde
         gravel: w => { cave(w); w.fill(-20, 55, -20, 20, 58, 20, 'gravel'); },
     };
     const results = await Promise.all(Object.entries(scenes).map(async ([name, build]) => ({ name, ...await play(build, [UP], { start: { y: 50 } }) })));
-    for (const { name, results: [result], fell } of results) {
+    for (const { name, results: [result], fell, body } of results) {
         assert.equal(result.status, 'done', `${name}: ${result.message}`);
         assert.ok(result.y > 62.9, `${name}: y ${result.y}`);
         assert.ok(result.turned < 1700, `${name}: turned ${result.turned.toFixed(0)}`);
         assert.ok(fell < 1.1, `${name}: fell ${fell}`);
+        assert.equal(body.buried, 0, `${name}: gravel came down on it`);
     }
 });
 
@@ -98,6 +99,25 @@ test('goToSurface does not dig into water or lava that it sees, nor into a house
         assert.equal(result.status, 'failed');
         assert.match(result.message, text);
         assert.ok(!body.broken.some(line => line.includes('planks')));
+    }
+});
+
+test('digDown digs again where a stair was filled up since', async () => {
+    const world = new SimWorld();
+    const body = new SimMiner(world);
+    const runner = new TaskRunner(body, TASKS);
+    try {
+        assert.equal((await runner.run('digDown', { distance: 4 })).status, 'done');
+        world.fill(-1, 58, 0, 1, 63, 8, 'stone');
+        Object.assign(body.player.pos, { x: 0.5, y: 64, z: 0.5 });
+        body.yaw = body.pitch = 0;
+        body.aim = null; // as the mod, which forgets it between tasks
+        await body.nextState();
+        const { status, message } = await runner.run('digDown', { distance: 4 });
+        assert.equal(status, 'done', message);
+        assert.match(message, /4 blocks further down.*You dug .*stone/);
+    } finally {
+        body.stop();
     }
 });
 
