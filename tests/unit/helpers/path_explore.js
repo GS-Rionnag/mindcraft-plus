@@ -50,10 +50,9 @@ export function explore({ world, from, goal }, { most = 200 } = {}) {
     let here = from;
     look(here, { ...goal, y: goal.y + 1 });
     let ignore = [], learned = false;
-    let previous, calls = 0, steps = 0, turns = 0, furthest = { [-1]: from.x, 1: from.x }, heading = 0;
+    let previous, steps = 0, turns = 0, furthest = { [-1]: from.x, 1: from.x }, heading = 0;
     for (let plans = 1; plans <= most; plans++) {
         const plan = planAll(known, here, goal, { previous, ignore });
-        calls += plan.calls;
         checkMoves(known, here, plan.moves);
         for (const { type, to: [x, y, z] } of plan.moves) {
             if (type !== 'door') continue;
@@ -82,7 +81,7 @@ export function explore({ world, from, goal }, { most = 200 } = {}) {
             learned = false;
             continue;
         }
-        if (plan.status !== 'partial') return { status: plan.status, plans, steps, turns, calls, here };
+        if (plan.status !== 'partial') return { status: plan.status, plans, steps, turns, here };
         // from the edge of the block, when the middle shows nothing
         const lean = 0.35 / Math.max(1, Math.hypot(plan.look.x - here.x, plan.look.z - here.z));
         const edge = { x: here.x + (plan.look.x - here.x) * lean, y: here.y, z: here.z + (plan.look.z - here.z) * lean };
@@ -90,5 +89,5 @@ export function explore({ world, from, goal }, { most = 200 } = {}) {
         else ignore.push(plan.look);
         previous = plan.look;
     }
-    return { status: 'endless', plans: most, steps, turns, calls, here };
+    return { status: 'endless', plans: most, steps, turns, here };
 }

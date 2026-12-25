@@ -6,6 +6,7 @@ const HEIGHT = 1.8;
 const STEP_UP = 0.6; // higher than this needs a jump
 const JUMP_UP = 1.1; // and higher than this cannot be jumped with ease
 const MAX_DROP = 1.01;
+const STAND = 0.5; // blocks from one jump up to the next, at least
 const HURTS = new Set(['lava', 'fire', 'soul_fire', 'campfire', 'soul_campfire', 'magma_block', 'cactus', 'sweet_berry_bush', 'wither_rose',
     'pointed_dripstone', 'powder_snow', 'cobweb', 'nether_portal', 'end_portal']);
 
@@ -107,6 +108,8 @@ export function lineOver(world, from, to, spare = 0) {
                         return { problem: `${block ? block.name : 'space you have not seen'} over your head at ${at([x, y, z])}`, unseen: !block, at: [x, y, z], length: d - STEP, floor, rises };
                 }
             }
+            // it has to stand on the one before to jump again, or the two are a wall
+            if (d - rises.at(-1) < STAND) return { problem: `two steps up at once at ${at([middle[0], Math.floor(next - 0.01), middle[1]])}`, at: [middle[0], Math.floor(next - 0.01), middle[1]], length: d - STEP, floor, rises };
             rises.push(d);
         }
         floor = next;

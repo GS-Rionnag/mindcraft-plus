@@ -13,11 +13,6 @@ const EPS = 0.001;
 
 /** Blocks swum with the head under water before air is needed. A breath lasts 15 seconds, twice this at an easy pace. */
 const BREATH = 20;
-/** What one call may take: places looked at, and time, well within one of the game's states of 50 ms. */
-const MAX_NODES = 2000;
-const MAX_MS = 25;
-/** An unfinished search left alone for this many ms belongs to a journey that was given up. The world has changed since. */
-const FORGOTTEN = 5000;
 /** A known way is taken when it costs no more than this much of what the way through the unknown might. */
 const DETOUR = 2;
 const DETOUR_MORE = 20;
@@ -325,7 +320,7 @@ class Search {
 
     begin(start) {
         this.offer(null, start, null, 0);
-        const seen = this.goal_seen = this.goalSeen();
+        const seen = this.goalSeen();
         this.detour = seen ? DETOUR : 1;
         this.detour_more = seen ? DETOUR_MORE : 0;
     }
@@ -432,16 +427,6 @@ class Search {
             else if (!beside.hurts && this.place(x + ax, y + 1, z + az)) go(x + ax, y + 1, z + az, 2 + flying);
         }
         return false;
-    }
-
-    /** Where to explore when there is no time to finish: the most promising place so far. */
-    likeliest() {
-        if (this.guess?.heap.length) return this.guess.heap[0].node.edge;
-        if (this.frontier) return this.frontier;
-        const promise = (edge) => edge.cost + this.left(...edge.at) * UNSEEN;
-        let best = null;
-        for (const edge of this.edges.values()) if (!best || promise(edge) < promise(best)) best = edge;
-        return best;
     }
 
     // ---- moves ----
@@ -776,7 +761,16 @@ function movesTo(node) {
 }
 
 /**
- * Plans a way through the blocks that were seen. It never leads through or onto a block that was not.
+ * Plans a way through the blocks that were seen. It never leads through or onto a block that was not. A long way takes more
+ * than one of the game's states, so give it a little time in every state until it has an answer:
+ *
+ *     const planning = new Planning(memory, state, goal);
+ *     let plan;
+ *     while (!(plan = planning.advance({ ms: 15 }))) await ctx.nextState();
+ *
+ * Until then there is nothing to act on. Going as near to the goal as it has got makes one swing, or give up in front of a
+ * wide wall. The answer is for the start, the goal and the blocks as they were: blocks are looked up once. So stand still
+ * meanwhile, or be sure to be back on the way when it comes, and begin anew when the goal has moved far.
  *
  * Every move goes from the middle of one block to the middle of the next. `to` is the block the feet end in: over a full
  * block that is the block above it, on a slab, chest or path it is that block itself, on a fence the one above it.
@@ -793,69 +787,24 @@ function movesTo(node) {
  * edge of the block. Then plan again, with `previous: look`. If looking there taught nothing at all, add it to `ignore`,
  * or it is proposed for ever.
  *
- * partial with `unfinished: true`: something at the goal was seen, and whether a known way leads there takes more time than
- * one call may. There is nothing to do or to look at yet. Stand still and call again in the next state, with the same
- * world and with `previous: look`: it goes on where it was, and needs a number of calls that depends only on how much was
- * seen. From another block, or for another goal, it starts anew, so one world can serve one journey at a time.
- *
- * none: no way, and nothing left to explore. Before believing that, empty `ignore` and plan once more if anything was
- * learned since it was filled: what cannot be seen from one place may be seen from another.
+ * none: no way, and nothing left to explore. Before believing that, plan once more if the goal has moved since it began, or
+ * with `ignore` emptied if anything was learned since that was filled: what cannot be seen from one place may be seen from
+ * another.
  *
  * Plan from a stand. A step, drop or jump begins in the middle of the block before, so go there first. Exploring may lead
  * down a drop that cannot be climbed again, when nothing else is left.
- *
- * @param {{get: (x: number, y: number, z: number) => Object | undefined}} world - undefined is never seen, not air.
- * @param {{x, y, z}} from - where the feet are.
- * @param {{x, y, z, radius}} goal - a point, reached when the feet are within radius of it or in its block.
- * @param {Object} [options]
- * @param {{x, y, z}} [options.previous] - `look` of the plan before, to not swing between two places alike.
- * @param {{x, y, z}[]} [options.ignore] - points where looking taught nothing.
- * @param {number} [options.breath] - blocks to swim under water at most, 20 with full air.
- * @param {number} [options.max_nodes] - places to look at in this call at most, 2,000 if not given.
- * @param {number} [options.ms] - time for this call, 25 if not given.
- * @returns {{status: 'found' | 'partial' | 'none', moves: {type: string, to: number[]}[], reason?: string, look?: {x, y, z}, unfinished?: boolean}}
- */
-export function planPath(world, from, goal, options = {}) {
-    const now = performance.now();
-    let before = unfinished.get(world);
-    if (now - before?.when > FORGOTTEN) before = undefined;
-    unfinished.delete(world);
-    let { planning } = before ?? {};
-    // it was not `look` that was explored before, but what came before it
-    const previous = before && options.previous === before.look ? before.previous : options.previous;
-    if (!planning?.fits(from, goal)) planning = new Planning(world, from, goal, { ...options, previous });
-    const plan = planning.advance({ ms: options.ms ?? MAX_MS, max_nodes: options.max_nodes ?? MAX_NODES });
-    const look = { x: goal.x, y: goal.y, z: goal.z };
-    if (!plan) {
-        // With nothing seen at the goal there is no known way to find, and going to look anywhere teaches something, so it
-        // comes to an end. Else half a search is not to be acted on. Going as near to the goal as it got makes one swing:
-        // from there the other half looks better, and from the other half the goal does
-        const edge = !planning.search.goal_seen && planning.search.likeliest();
-        if (edge) return planning.explore(edge);
-        unfinished.set(world, { planning, look, previous, when: now });
-        return { status: 'partial', moves: [], look, unfinished: true, reason: 'planning the way takes a moment more' };
-    }
-    if (plan.status === 'found' && !planning.leadsTo(goal)) return { ...plan, status: 'partial', look, reason: 'the goal has moved' };
-    return plan;
-}
-
-/** The search that ran out of time last, for each world. */
-const unfinished = new WeakMap();
-
-/**
- * One search, which planPath goes on with from call to call. To hold it oneself, give it a little time in every state
- * until it has an answer:
- *
- *     const planning = new Planning(memory, state, goal);
- *     let plan;
- *     while (!(plan = planning.advance({ ms: 15 }))) await ctx.nextState();
- *
- * The player should stand still meanwhile. Blocks are looked up once, so what is learned in between is not in the plan.
  */
 export class Planning {
+    /**
+     * @param {{get: (x: number, y: number, z: number) => Object | undefined}} world - undefined is never seen, not air.
+     * @param {{x, y, z}} from - where the feet are.
+     * @param {{x, y, z, radius}} goal - a point, reached when the feet are within radius of it or in its block.
+     * @param {Object} [options]
+     * @param {{x, y, z}} [options.previous] - `look` of the plan before, to not swing between two places alike.
+     * @param {{x, y, z}[]} [options.ignore] - points where looking taught nothing.
+     * @param {number} [options.breath] - blocks to swim under water at most, 20 with full air.
+     */
     constructor(world, from, goal, options = {}) {
-        this.goal = goal;
-        this.from = from;
         this.search = new Search(world, from, { ...goal, radius: goal.radius ?? 0 }, options);
         this.start = startPlace(this.search, from);
         if (this.start) this.search.begin(this.start);
@@ -863,7 +812,8 @@ export class Planning {
 
     /**
      * @param {{ms?: number, max_nodes?: number}} limits - of this call.
-     * @returns {Object | null} what planPath gives, or null when it needs more time.
+     * @returns {{status: 'found' | 'partial' | 'none', moves: {type: string, to: number[]}[], reason?: string, look?: {x, y, z}} | null}
+     *   null when it needs more time: call again.
      */
     advance({ ms = Infinity, max_nodes = Infinity } = {}) {
         if (!this.start) return { status: 'none', moves: [], reason: 'you are not standing on anything you have seen' };
@@ -872,20 +822,6 @@ export class Planning {
         if (found) return { status: 'found', moves: this.moves(found) };
         if (frontier) return this.explore(frontier);
         return { status: 'none', moves: [], reason: `there is no way there that you can walk, jump, swim or climb: ${this.close()}` };
-    }
-
-    /** Whether this is still the search to go on with: from the same block, to a goal that has not moved much for its distance. */
-    fits(from, goal) {
-        const moved = Math.hypot(goal.x - this.goal.x, goal.y - this.goal.y, goal.z - this.goal.z);
-        const away = Math.hypot(goal.x - from.x, goal.y - from.y, goal.z - from.z);
-        return ['x', 'z'].every(axis => Math.floor(from[axis]) === Math.floor(this.from[axis])) && Math.abs(from.y - this.from.y) < 0.1 &&
-            (goal.radius ?? 0) === (this.goal.radius ?? 0) && moved <= Math.max(1.5, away / 8);
-    }
-
-    /** Whether the way found gets to this goal, which may have moved since. */
-    leadsTo(goal) {
-        this.search.goal = { ...goal, radius: goal.radius ?? 0 };
-        return this.search.reached(this.search.found.place);
     }
 
     explore({ at: [x, y, z], node }) {

@@ -2,7 +2,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { planPath } from '../../src/body/path/plan.js';
+import { Planning } from '../../src/body/path/plan.js';
 import { checkMoves } from './helpers/path_check.js';
 import { largeWorld, wallAcross, wideWall } from './helpers/path_large.js';
 import { planAll } from './helpers/path_plan.js';
@@ -13,22 +13,21 @@ import { planAll } from './helpers/path_plan.js';
  */
 function follow({ world, from, goal }, few) {
     const been = new Set([[from.x, from.y, from.z].map(Math.floor).join()]);
-    let here = from, previous, turns = 0, steps = 0, calls = 0;
+    let here = from, previous, turns = 0, steps = 0;
     for (let plans = 1; plans <= 200; plans++) {
         const plan = planAll(world, here, goal, { previous });
-        calls += plan.calls;
         previous = plan.look;
         checkMoves(world, here, plan.moves);
-        if (plan.status === 'none' || !plan.moves.length) return { status: plan.status, plans, turns, steps, calls };
+        if (plan.status === 'none' || !plan.moves.length) return { status: plan.status, plans, turns, steps };
         for (const { to } of plan.moves.slice(0, few)) {
             if (been.has(to.join())) turns++;
             been.add(to.join());
             steps++;
             here = { x: to[0] + 0.5, y: to[1], z: to[2] + 0.5 };
         }
-        if (plan.moves.length <= few && plan.status === 'found') return { status: 'found', plans, turns, steps, calls };
+        if (plan.moves.length <= few && plan.status === 'found') return { status: 'found', plans, turns, steps };
     }
-    return { status: 'endless', turns, steps, calls };
+    return { status: 'endless', turns, steps };
 }
 
 for (const wide of [60, 80, 90]) test(`goes round a known wall ${wide} wide`, () => {
@@ -53,36 +52,27 @@ test('follows its plans through a large maze and over large hills without turnin
 
 // ---- one search over several calls ----
 
-test('a call that runs out says so, and the next goes on where it was', () => {
+test('a search over many short calls finds the same way as one long call', () => {
     const { world, from, goal } = wideWall(90, 5);
-    const first = planPath(world, from, goal, { max_nodes: 500 });
-    assert.deepEqual([first.status, first.unfinished, first.moves.length], ['partial', true, 0]);
-    let calls = 1, plan = first;
-    for (; plan.unfinished; calls++) {
+    const planning = new Planning(world, from, goal);
+    let calls = 0, plan = null;
+    while (!plan) {
         const asked = world.asked;
-        plan = planPath(world, from, goal, { max_nodes: 500, previous: plan.look });
+        plan = planning.advance({ max_nodes: 500 });
         assert.ok(world.asked - asked < 8000, `${world.asked - asked} blocks in one call`);
+        calls++;
     }
     assert.ok(calls > 3 && calls < 60, `${calls} calls`);
-    assert.deepEqual(plan.moves, planAll(world, from, goal).moves, 'the same way in smaller pieces');
+    assert.deepEqual(plan, planAll(world, from, goal));
 });
 
-test('a search is not gone on with from another place or for another goal', () => {
+test('nothing is kept between plans: a new one sees what changed', () => {
     const { world, from, goal } = wideWall(90, 5);
-    planPath(world, from, goal, { max_nodes: 500 });
-    const near = { ...from, z: from.z - 3 };
-    assert.equal(planPath(world, from, { ...near, radius: 0.4 }).status, 'found');
-    planPath(world, from, goal, { max_nodes: 500 });
-    const there = planAll(world, near, goal);
-    assert.equal(there.status, 'found');
-    checkMoves(world, near, there.moves);
-});
-
-test('planning to somebody who walks on comes to an end', () => {
-    const { world, from, goal } = wideWall(90, 5);
-    let plan, calls = 0;
-    do plan = planPath(world, from, { ...goal, z: goal.z + 0.25 * calls++ }, { previous: plan?.look });
-    while (plan.unfinished && calls < 100);
-    assert.ok(plan.moves.length > 40, `${plan.status} after ${calls} calls`);
-    checkMoves(world, from, plan.moves);
+    assert.equal(new Planning(world, from, goal).advance({ max_nodes: 500 }), null);
+    const [x, y, z] = planAll(world, from, goal).moves.at(-5).to;
+    world.set(x, y - 1, z, 'lava');
+    const { status, moves } = planAll(world, from, goal);
+    assert.equal(status, 'found');
+    assert.ok(moves.every(({ to }) => to.join() !== [x, y, z].join()));
+    checkMoves(world, from, moves);
 });
