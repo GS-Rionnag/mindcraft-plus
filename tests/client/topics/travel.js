@@ -51,6 +51,7 @@ export async function build(course) {
     const origin = [300 + 150 * places++, 0];
     const start = G + (course.start ?? 0);
     await server('gamerule max_block_modifications 200000');
+    await server('gamerule spawn_mobs false'); // slimes come by themselves in a flat world, and push the player about
     await server(`tp @a ${origin[0] + 0.5} ${G + 12} ${origin[1] - 25.5} 180 0`); // looking away while it is built
     await server('effect give @a slow_falling 4 0 true');
     await sleep(1500);

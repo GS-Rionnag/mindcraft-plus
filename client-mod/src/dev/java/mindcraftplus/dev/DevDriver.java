@@ -70,6 +70,7 @@ public final class DevDriver implements ClientModInitializer {
             row.addProperty("swing", minecraft.player.swinging);
             row.addProperty("bot", MindcraftClient.botHasControl());
             if (minecraft.hitResult instanceof EntityHitResult hit) row.addProperty("on", hit.getEntity().getId());
+            hands(row);
             var options = minecraft.options;
             StringBuilder keys = new StringBuilder();
             if (options.keyUp.isDown()) keys.append('W');
@@ -210,6 +211,30 @@ public final class DevDriver implements ClientModInitializer {
             default -> throw new IllegalArgumentException("unknown op");
         }
         return answer;
+    }
+
+    /** What the mod knows of the creature it aims at. It tells nobody else, so this looks inside it. */
+    private static void hands(JsonObject row) {
+        try {
+            Object motor = inside(null, MindcraftClient.class, "motor");
+            Object aim = inside(motor, motor.getClass(), "aim");
+            if (aim == null || !aim.getClass().getSimpleName().equals("Creature")) return;
+            row.addProperty("aim", String.valueOf(aim));
+            row.addProperty("unseen", (Integer) inside(motor, motor.getClass(), "unseen"));
+            row.addProperty("creature", String.valueOf(inside(motor, motor.getClass(), "creature")));
+            var can = motor.getClass().getDeclaredMethod("canStrike", int.class);
+            can.setAccessible(true);
+            int id = (Integer) inside(aim, aim.getClass(), "id");
+            row.addProperty("can", (Boolean) can.invoke(motor, id));
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static Object inside(Object of, Class<?> type, String name) throws ReflectiveOperationException {
+        var field = type.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(of);
     }
 
     private static int number(JsonObject request, String name) {
