@@ -534,10 +534,11 @@ class Traveller {
             }
             return plan.reason;
         }
-        // from the edge of a block the first move may not be free, though it is from the middle
+        // from the edge of a block the first move may not be free, though it is from the middle. Swimming needs no such start,
+        // and wading it hops, so it would circle around the middle for ever
         const own = blockOf(this._foothold());
         this.start = own; // not where the last move of the old plan ended
-        if (state.on_ground && this.moves.length && !this._clearTo(this.moves[0]) && flatDistance(middle(own), state) > 0.2 && !same(this.moves[0].to, own))
+        if (state.on_ground && this.moves.length && !(state.in_water && this.moves[0].type === 'swim') && !this._clearTo(this.moves[0]) && flatDistance(middle(own), state) > 0.2 && !same(this.moves[0].to, own))
             this.moves = [{ type: 'walk', to: own }, ...this.moves];
         return undefined;
     }
@@ -1370,6 +1371,9 @@ class Traveller {
         if (up) {
             const facing = Math.abs(wrap(yaw - state.yaw)) < 30;
             if (!facing) return state.on_ground ? void this._stepOnto(to, 0.2) : this.hold(['sneak']);
+            // from the water under a ladder that starts higher up: pressing on, its head would stay under the ladder's edge
+            const beside = [0, 1, 1.75].some(height => this.world.get(move.to[0], Math.floor(state.y + height), move.to[2])?.climbable);
+            if (state.in_water && !beside) return this.hold([...left > 0.05 ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : [], 'jump']);
             // pressed against it, and moved back to its middle
             const aside = keysTowards(state, { x: to.x - state.x, z: to.z - state.z }).filter(key => key === 'left' || key === 'right');
             return this.hold(['forward', 'jump', ...left > 0.25 ? aside : []]);

@@ -770,7 +770,8 @@ test('begun under water without having seen anything, it does not swim against a
 });
 
 test('out of a pool by the ladder at its side, without sneaking down beside it', async () => {
-    for (const [deep, top, foot, x, y, z, yaw] of [[3, 66, 61, 2.81, 64, 7.377, 30.1], [2, 66, 63, 2.528, 63, 8.313, 171.6]]) {
+    for (const [deep, top, foot, x, y, z, yaw] of [[3, 66, 61, 2.81, 64, 7.377, 30.1], [2, 66, 63, 2.528, 63, 8.313, 171.6],
+        [1, 66, 63, 2.953, 63, 6.027, -131.1], [1, 65, 63, -2.11, 63, 8.695, 48], [1, 66, 63, 0.1, 63, 7.374, 10.7]]) {
         const world = new SimWorld();
         world.fill(-4, 64 - deep, 3, 4, 63, 9, 'water');
         world.fill(-4, 64, 10, 4, top - 1, 14, 'stone');
