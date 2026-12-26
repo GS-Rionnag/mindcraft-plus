@@ -18,6 +18,7 @@ import { killAll, seconds, sleep, until } from './lib/checks.js';
 import { KEY, driver, endGame, newWorld, press, release, removeWorld, server, startGame, status, type } from './lib/game.js';
 import { nod } from './lib/nod.js';
 import { RELAY_PORT, game, removeTemp, token } from './lib/places.js';
+import { about, part, watchRunner } from './lib/wall.js';
 
 const args = process.argv.slice(2);
 const tracing = args.includes('--trace') && args.splice(args.indexOf('--trace'), 1).length > 0;
@@ -27,6 +28,7 @@ const times = args.includes('--times') ? Number(args.splice(args.indexOf('--time
 const link = new ClientLink({ port: RELAY_PORT, token });
 const body = new ClientBody(link);
 const runner = new TaskRunner(body, TASKS);
+watchRunner(runner);
 let trace = [];
 body.on('state', state => { if (body.has_control) trace.push(state); });
 
@@ -471,10 +473,39 @@ for (const kind of ['zombie', 'skeleton', 'spider', 'creeper']) for (const when 
 
 const MAIN = Object.keys(SCENES).filter(name => !/:(axe|shield|bow|crossbow|miner)$/.test(name));
 
+// what a case is about, for the page with the running tests
+const ABOUT = {
+    three_zombies: 'Three zombies come at the bot at once',
+    zombie_skeleton: 'A zombie comes, and a skeleton shoots at the bot meanwhile',
+    zombie_creeper: 'A zombie and a creeper come at once',
+    flee: 'With little health and bare hands the bot has to run from four, and live',
+    hit_once: 'The bot gives one blow, and no more',
+    from_behind: 'Something hits the bot from behind',
+    beside: 'The bot fights with somebody beside it',
+    river_creeper: 'A creeper comes while the bot stands in a river',
+    river_flee: 'The bot flees across a river',
+    room: 'In a closed room with a zombie the bot has to say that it cannot keep away',
+    fenced: 'Cows stand inside a block of fence, and the bot has to see that it cannot get to them',
+    pen: 'The bot is to kill one cow of eight in a pen',
+    behind_shield: 'The bot stands behind its shield while a skeleton shoots',
+    spare: 'The bot kills a zombie and must not hit the villager, the wolf and the golem beside it',
+    spare_three_high: 'The same in a room three blocks high, where a jump is cut short',
+    spare_two_high: 'The same in a room two blocks high, where there is hardly a jump',
+    enderman: 'The bot fights beside an enderman and must not make it angry',
+    dig: 'The bot digs, a zombie comes, the bot fights it and digs on',
+    owner: 'The owner takes over in the middle of a fight, and every key has to be let go',
+};
+const HANDS = { sword: 'a sword', axe: 'an axe', shield: 'a sword and a shield', bow: 'a bow', crossbow: 'a crossbow', fists: 'bare hands', miner: 'a sword' };
+function aboutCase(name) {
+    const [kind, when, kit] = name.split(':');
+    return ABOUT[name] ?? (kit ? `The bot fights a ${kind} by ${when} with ${HANDS[kit]}` : `A fight: ${name.replaceAll('_', ' ')}`);
+}
+
 async function main() {
     const chosen = args.length ? args : MAIN;
     const unknown = chosen.filter(name => !SCENES[name]);
     if (unknown.length) throw new Error(`No such case: ${unknown}`);
+    about('The bot fights creatures in the real game, and must not die');
     await link.listen();
     await startGame();
     await driver('pause_unfocused', { on: false }); // the server stands still in a paused game
@@ -485,7 +516,8 @@ async function main() {
         'gamerule immediate_respawn true', 'gamerule keep_inventory true', 'weather clear', 'scoreboard objectives add deaths deathCount', 'scoreboard objectives add arrows minecraft.used:minecraft.bow']) await server(command);
     console.log(`the world is ready after ${seconds()} s`);
     let bad = 0;
-    for (const name of chosen) {
+    for (const [i, name] of chosen.entries()) {
+        part({ n: i + 1, of: chosen.length, name: name.replaceAll(/[_:]/g, ' '), about: aboutCase(name) });
         const count = { won: 0, died: 0, failed: 0 };
         const lines = [];
         let disturbed = 0;
