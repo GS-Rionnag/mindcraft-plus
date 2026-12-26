@@ -24,6 +24,8 @@ const UNSEEN = 2;
 const SHORTCUT = 10;
 /** For going to look somewhere down a drop that cannot be climbed again, which may be a trap. */
 const ONE_WAY = 15;
+/** For diving to look somewhere when the goal is higher up. Hardly any way there begins on the ground of a lake. */
+const DIVE = 30;
 /** Under what was not seen there is ground far more often than a hole. */
 const HOLE = 4;
 /** For each block crossed with nothing to stand on, which a jump may do. */
@@ -269,7 +271,7 @@ class Search {
         const { place } = node;
         const { previous } = this.options;
         const key = this.key(x, y, z);
-        let cost = node.g + Math.hypot(x - place.x, z - place.z) + more + (node.one_way ? ONE_WAY : 0);
+        let cost = node.g + Math.hypot(x - place.x, z - place.z) + more + (node.one_way ? ONE_WAY : 0) + (place.under && this.goal.y > place.y + 1 ? DIVE : 0);
         if (previous && Math.hypot(x + 0.5 - previous.x, y + 0.5 - previous.y, z + 0.5 - previous.z) <= STAY) cost -= STAY;
         if (this.edges.get(key)?.cost <= cost) return;
         const edge = { cost, node, at: [x, y, z], score: cost + this.left(x, y, z) };
@@ -347,10 +349,10 @@ class Search {
             this.guess = { heap: [], done: new Set(), count: 0 };
             for (const edge of this.edges.values()) {
                 const [x, y, z] = edge.at;
-                // unseen ground is most likely ground. Under a ladder is more of the ladder, and the block over it leads nowhere new
-                const over = this.cell(x, y + 1, z);
-                const at = over?.free && !over.climb ? [x, y + 1, z] : edge.at;
-                this.push(edge.cost + this.left(...at) * UNSEEN, { at, g: edge.cost, edge }, this.guess.heap);
+                const above = this.cell(x, y + 1, z);
+                const ladder = !!above?.climb; // which most likely goes on down
+                const at = above?.free && !ladder ? [x, y + 1, z] : edge.at; // unseen ground is most likely ground
+                this.push(edge.cost + this.left(...at) * UNSEEN, { at, g: edge.cost, edge, ladder }, this.guess.heap);
             }
             return false;
         }
@@ -388,6 +390,14 @@ class Search {
                 this.bound = Math.max(this.bound * 2, this.heap[0].f) + 1;
                 return false;
             }
+            // unseen, what is under water was taken for its ground. Before it gives up: there may be more water
+            const deeper = this.deeper ? [] : [...this.edges.values()].filter(({ at: [x, y, z] }) => this.cell(x, y + 1, z)?.water);
+            this.deeper = true;
+            if (deeper.length) {
+                this.guess = { heap: [], done: new Set(), count: 0 };
+                for (const edge of deeper) this.push(edge.cost + this.left(...edge.at) * UNSEEN, { at: edge.at, g: edge.cost, edge }, this.guess.heap);
+                return false;
+            }
             this.frontier = null;
             return true;
         }
@@ -400,11 +410,11 @@ class Search {
         if (left <= 1) return over(node.edge, node.g);
         if (++this.guess.count > MAX_GUESSES) return over(node.edge, node.g + left); // the most promising of those still open
 
-        const go = (nx, ny, nz, cost) => {
+        const go = (nx, ny, nz, cost, ladder = false) => {
             if (Math.abs(nx - this.origin[0]) > REACH - 10 || Math.abs(nz - this.origin[2]) > REACH - 10 || Math.abs(ny - this.origin[1]) > REACH_Y - 10) return;
             if (done.has(this.key(nx, ny, nz))) return;
             const g = node.g + cost * (this.cell(nx, ny, nz) === null ? UNSEEN : 1);
-            this.push(g + this.left(nx, ny, nz) * UNSEEN, { at: [nx, ny, nz], g, edge: node.edge }, heap);
+            this.push(g + this.left(nx, ny, nz) * UNSEEN, { at: [nx, ny, nz], g, edge: node.edge, ladder }, heap);
         };
         const cell = this.cell(x, y, z);
         if (cell === null && this.ignored.has(key)) return false;
@@ -413,7 +423,8 @@ class Search {
         if (this.index.get(key)?.g <= node.g + SHORTCUT) return false;
         if (cell === null || cell.climb || cell.water || !place || place.unknown) {
             const below = this.cell(x, y - 1, z);
-            if (below === null || below.free) go(x, y - 1, z, below ? 1 : HOLE);
+            const ladder = cell ? cell.climb : node.ladder;
+            if (below === null || below.free) go(x, y - 1, z, below || ladder ? 1 : HOLE, ladder);
         }
         const flying = cell && !place ? OVER_A_GAP : 0;
         const above = this.cell(x, y + 1, z);
@@ -481,7 +492,8 @@ class Search {
         }
         const next = this.place(nx, y, nz);
         if (next?.unknown) {
-            this.unseen(node, next.unknown);
+            // no body fits in below a block, whatever is there. To look, it jumped into a hole that it could not leave
+            if (this.cell(nx, y + 1, nz)?.door || this.cell(nx, y, nz)?.door || this.clear(nx, nz, y + 1, y + HEIGHT) !== false) this.unseen(node, next.unknown);
             return null;
         }
         if (next) return this.across(node, next, d) ? next : null;
@@ -763,14 +775,15 @@ function startPlace(search, from) {
     }
     const off = (place) => Math.hypot(place.x + 0.5 - from.x, place.z + 0.5 - from.z);
     if (near.length) return near.sort((a, b) => off(a) - off(b))[0];
-    // in something that hurts or holds: any way out is a good one. And on the very edge of a block that is no
+    // in something that hurts or holds, or on it: any way out is a good one. And on the very edge of a block that is no
     // place to stand itself, such as leaves with a vine over them, it can get off
     const cell = search.cell(x, y, z);
-    if (!cell.hurts && !((middle || holders.size) && cell.free)) return null;
+    const hurts = cell.hurts || !!below?.hurts;
+    if (!hurts && !((middle || holders.size) && cell.free)) return null;
     const place = {
         x, y, z, key: search.key(x, y, z), height, stand: true, swim: false, climb: false, door: false, narrow: 0,
-        floor: { ...floorOf(1), holds_back: cell.hurts }, under: false, cost: 0,
-        edge: cell.hurts || middle ? undefined : holders,
+        floor: { ...floorOf(1), holds_back: hurts }, under: false, cost: 0,
+        edge: hurts || middle ? undefined : holders,
     };
     search.places.set(place.key, place);
     return place;

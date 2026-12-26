@@ -19,7 +19,7 @@ const THIN = 3 / 16;
 
 /** The boxes of a block, as [x1, y1, z1, x2, y2, z2]. */
 function shapes({ name, facing, open, half, hinge }) {
-    if (/^(air|water|lava|(soul_)?fire|short_grass|vine|(wall_)?torch)$/.test(name)) return [];
+    if (/^(air|water|lava|(soul_)?fire|short_grass|vine|snow|(wall_)?torch)$/.test(name)) return [];
     if (/^(farmland|dirt_path)$/.test(name)) return [[0, 0, 0, 1, 15 / 16, 1]];
     if (/^(mud|soul_sand)$/.test(name)) return [[0, 0, 0, 1, 14 / 16, 1]];
     if (name.endsWith('_slab')) return [half === 'top' ? [0, 0.5, 0, 1, 1, 1] : [0, 0, 0, 1, 0.5, 1]];
@@ -31,6 +31,7 @@ function shapes({ name, facing, open, half, hinge }) {
     }
     const panel = ([x, , z]) => [[x < 0 ? 1 - THIN : 0, 0, z < 0 ? 1 - THIN : 0, x > 0 ? THIN : 1, 1, z > 0 ? THIN : 1]];
     if (name === 'ladder') return panel(FACE[facing]);
+    if (name.endsWith('_trapdoor')) return open ? panel(FACE[facing]) : [half === 'top' ? [0, 1 - THIN, 0, 1, 1, 1] : [0, 0, 0, 1, THIN, 1]];
     if (name.endsWith('_door')) {
         const [x, , z] = FACE[facing];
         const side = hinge === 'right' ? -1 : 1;
@@ -76,6 +77,7 @@ export class SimWorld {
             const boxes = shapes({ name, ...properties });
             kind = { seen: { name, ...properties }, boxes, type: data.blocksByName[name].id, opaque: boxes.length === 1 && boxes[0].join() === '0,0,0,1,1,1' && name !== 'glass' };
             if (boxes.length) Object.assign(kind.seen, { bottom: boxes[0][1], top: Math.max(...boxes.map(box => box[4])) }); // as the mod, which tells the highest point
+            if (name === 'snow') kind.outline = [[0, 0, 0, 1, 0.125, 1]]; // one layer: the feet go through it, a look does not
             if (name === 'water' || name === 'lava') kind.seen.liquid = true;
             if (name === 'ladder' || name === 'vine') kind.seen.climbable = true;
             this.kinds.set(text, kind);
@@ -87,7 +89,7 @@ export class SimWorld {
     getBlock(pos) {
         const [x, y, z] = [pos.x, pos.y, pos.z].map(Math.floor);
         const { type, boxes } = this.kind(x, y, z);
-        return { position: new Vec3(x, y, z), type, shapes: boxes, metadata: 0, _properties: {}, boundingBox: 'empty' }; // which is read only for currents, and makes one along walls over water that is not in the game
+        return { position: new Vec3(x, y, z), type, shapes: boxes, metadata: 0, _properties: this.kind(x, y, z).seen, boundingBox: 'empty' }; // which is read only for currents, and makes one along walls over water that is not in the game
     }
 }
 
@@ -172,6 +174,7 @@ export class SimBody extends EventEmitter {
         if (player.isInWater && holds('sneak')) player.vel.y -= 0.04; // swims down, which the simulation leaves out
         const held_back = holds('sneak') && player.onGround && this._supported(before);
         this.physics.simulatePlayer(player, this.world);
+        if (!player.isInWater && player.isCollidedHorizontally) this._lifted();
         if (held_back) this._stayOnEdge(before);
         if (holds('use')) this._use();
         else this.used = false;
@@ -183,15 +186,29 @@ export class SimBody extends EventEmitter {
         this.emit('state', this.state);
     }
 
+    /**
+     * Whoever swims against a wall at the surface is pushed up. The simulation lets go of the water 0.4 blocks too early
+     * for that on the way down, so it sank under a rock that the game lifts it against again and again.
+     */
+    _lifted() {
+        const { player } = this;
+        const { x, y, z } = player.pos;
+        const at = (height) => this.world.kind(Math.floor(x), Math.floor(height), Math.floor(z));
+        const free = [0.6, 1.5, 2.39].every(up => !at(y + up).boxes.length && !at(y + up).seen.liquid);
+        if (at(y).seen.liquid && y - Math.floor(y) < 0.88 && free) player.vel.y = 0.3;
+    }
+
     _state() {
         const { x, y, z } = this.player.pos;
         const target = this._aimedBlock();
         return {
             x, y, z, eye: y + 1.62, yaw: this.yaw, pitch: this.pitch, on_ground: this.player.onGround, in_water: this.player.isInWater,
-            climbing: /ladder|vine/.test(this.world.kind(...[x, y, z].map(Math.floor)).seen.name), air: this.air, health: this.health, food: 20,
+            climbing: this.climbs(...[x, y, z].map(Math.floor)), air: this.air, health: this.health, food: 20,
             world: 'sim', dimension: 'overworld', aimed: this.aimed, half_view: 51, target,
         };
     }
+
+    climbs(x, y, z) { const k = this.world.kind(x, y, z).seen; if (/ladder|vine/.test(k.name)) return true; const b = this.world.kind(x, y - 1, z).seen; return k.name.endsWith('_trapdoor') && k.open === true && b.name === 'ladder' && b.facing === k.facing; }
 
     /** Whether something is under the body, less than a step down. */
     _supported({ x, y, z }) {
@@ -300,10 +317,11 @@ export class SimBody extends EventEmitter {
             const kind = this.world.kind(cell[0], cell[1], cell[2]);
             const out = Math.min(next[0], next[1], next[2]);
             let hit = kind.opaque;
+            const shape = kind.outline ?? kind.boxes;
             // thin shapes, by points a little apart
-            if (!hit && kind.boxes.length) {
+            if (!hit && shape.length) {
                 for (let e = d; e <= out && e <= length && !hit; e += 0.04)
-                    hit = kind.boxes.some(box => [0, 1, 2].every(i => { const v = eye[i] + direction[i] * e - cell[i]; return v >= box[i] && v <= box[i + 3]; }));
+                    hit = shape.some(box => [0, 1, 2].every(i => { const v = eye[i] + direction[i] * e - cell[i]; return v >= box[i] && v <= box[i + 3]; }));
             }
             if (each(cell, kind, hit)) return;
             const axis = next.indexOf(out);
@@ -358,9 +376,10 @@ export class SimBody extends EventEmitter {
             const known = this.memory.get(...cell);
             if (known && known.name === kind.seen.name && known.open === kind.seen.open && known.joined === kind.seen.joined && !this._due(cell)) return;
             if (kind.opaque && [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].every(([x, y, z]) => this.world.kind(cell[0] + x, cell[1] + y, cell[2] + z).opaque)) return;
-            const points = kind.boxes.length ? [0, 1, 2].flatMap(axis => {
-                const point = cell.map((v, i) => v + (kind.boxes[0][i] + kind.boxes[0][i + 3]) / 2);
-                point[axis] = cell[axis] + (base[axis] > cell[axis] ? kind.boxes[0][axis + 3] : kind.boxes[0][axis]);
+            const shape = kind.outline ?? kind.boxes;
+            const points = shape.length ? [0, 1, 2].flatMap(axis => {
+                const point = cell.map((v, i) => v + (shape[0][i] + shape[0][i + 3]) / 2);
+                point[axis] = cell[axis] + (base[axis] > cell[axis] ? shape[0][axis + 3] : shape[0][axis]);
                 return [point];
             }) : [0, 0.35, -0.35].map(off => [cell[0] + 0.5, cell[1] + 0.5 + off, cell[2] + 0.5]); // as Sight.java
             for (const point of points) {
