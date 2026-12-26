@@ -638,7 +638,7 @@ class Traveller {
                     still = 0;
                 }
                 // water that was open may have ice or a lid on it since. It looks up at what stops it, and takes no way that it sees is closed
-                if (still > 5 && cells?.[0]?.[1] > from[1]) looks_up = i + LOOKS_UP;
+                if (still > 5 && known && cells?.length && flatDistance(middle(cells.at(-1)), state) < 0.6) looks_up = i + LOOKS_UP;
                 const closed = known && cells?.length && this.waters.get(cells.at(-1)[0], cells.at(-1)[1] + 1, cells.at(-1)[2])?.top !== undefined;
                 if (closed) this.trail = cells = search = null;
                 const lost = cells?.length && distance(middle(cells[0]), state) > 2.5;
