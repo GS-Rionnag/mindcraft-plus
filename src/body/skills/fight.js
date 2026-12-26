@@ -29,11 +29,13 @@ const DRAW_STATES = 80; // of a bow that finds no free way
 const SPARED_MS = 3000; // where one to spare was seen counts for so long
 const HELD_BACK = 6; // states a blow is held back for one to spare, before it jumps for it
 const NO_REASON = 15; // states a blow with a sword does not come and nobody to spare is seen. The mod does not say whether somebody is
+const ALONE = 10; // blocks to the next enemy, for a jump that is only a try
 const BESIDE = 3; // blocks from the enemy at which one to spare can be what holds it back
 const BEHIND = 40; // states for which one that hit and was not seen is taken to be there yet
 const TURN = 14; // states to turn round to it
 const JUMP = 14; // states
 const FALLS = 10; // states from the jump key to the one in which the mod lets the blow fall, low on the way down
+const COMES_BACK = 14; // states after a blow in which the enemy is thrown up and back, which shows only a moment later. A jump in between comes down out of reach
 const OFF_GROUND = 0.5; // blocks the eyes are higher then
 const EARLY = 2; // states before the jump in which it walks to where it is to be
 const OTHERS = 4; // blocks at which another enemy could hit it in the air. Within twice that there may be one: among more, a sweep and a push are worth more
@@ -92,6 +94,8 @@ export class Fight {
         this.no_ways = 0;
         this.in_air = 0; // states
         this.hissing = new Set(); // ids of creepers
+        this.going_out = new Set(); // of these, whose fuse burns back
+        this.swollen = new Map(); // id: how far, when last looked at
         this.noticed = new Map(ctx.body.memory.entities.map(({ id }) => [id, -REACTION_TICKS])); // id: the state in which it was first seen
     }
 
@@ -221,6 +225,11 @@ export class Fight {
         this.all = all;
         this.lit = all.find(({ id }) => id === this.lit?.id) ?? this.lit; // the last that was seen of it
         // seen to hiss once, it does until it is over
+        this.going_out = new Set(all.filter(({ id, swelling = 0 }) => { // its fuse burns back: it does so only once the player is out of its reach
+            const before = this.swollen.get(id) ?? 0;
+            this.swollen.set(id, swelling);
+            return swelling < before || swelling === before && this.going_out.has(id);
+        }).map(({ id }) => id));
         this.hissing = new Set(all.filter(entity => isLit(entity) || entity.swelling > 0 && this.hissing.has(entity.id)).map(({ id }) => id));
         for (const { id } of all) if (!this.noticed.has(id)) this.noticed.set(id, this.states);
         const all_noticed = all.filter(({ id }) => this.states - this.noticed.get(id) >= REACTION_TICKS);
@@ -264,6 +273,7 @@ export class Fight {
             if (this.shoot === 'leave' && [foe, ...crowd].some(({ away }) => away < SHOOT_FROM)) return { ended: 'near', name: this.name };
         }
         this.drawn_for = 0;
+        this.friend = this._besideIt(foe);
         this.take(this.kit.melee.slot);
         if (this._leavesLit()) {
             this.way = null;
@@ -292,7 +302,7 @@ export class Fight {
         if (ready <= 0 && !shield && foe.away < reach) this.no_blow++;
         if (this.no_blow > GIVES_UP) {
             this.no_blow = 0;
-            return this._leaves(foe, UNHIT) ? undefined : { ended: 'no blow', name: this.name };
+            return this._leaves(foe, UNHIT) ? undefined : { ended: 'no blow', name: this.name, friend: this.friend };
         }
         // the mod lets go of one it did not see for half a second, and has to be asked again
         if (foe.fresh && state.creature?.id !== foe.id && this.states % 4 === 0) stance.aimed = null;
@@ -364,9 +374,16 @@ export class Fight {
     /** Where one to spare stays beside the enemy a sword would never be let go. A blow that falls out of a jump has no sweep. */
     _jumpsForIt(foe) {
         if (this.held_back <= HELD_BACK) return false;
-        if (this.held_back % (2 * NO_REASON) >= NO_REASON && this.held_back % NO_REASON < 3 && this.state.creature?.id === foe.id && /sword/.test(this.kit.melee.name)) return true;
+        if (this.friend) return true;
+        // nobody is seen who could be the reason, so it is a try. Not with another enemy near, since one cannot get out of the way in the air
+        if (this.threats.some(({ id, away }) => id !== foe.id && away < ALONE)) return false;
+        return this.held_back % (2 * NO_REASON) >= NO_REASON && this.held_back % NO_REASON < 3 && this.state.creature?.id === foe.id && /sword/.test(this.kit.melee.name);
+    }
+
+    /** One to spare who is beside the enemy. */
+    _besideIt(foe) {
         const fair = new Set(this.fair().map(({ id }) => id));
-        return this.toSpare().some(entity => entity.id !== foe.id && !fair.has(entity.id) && flatDistance(entity, foe) < BESIDE);
+        return this.toSpare().find(entity => entity.id !== foe.id && !fair.has(entity.id) && flatDistance(entity, foe) < BESIDE);
     }
 
     /**
@@ -384,9 +401,9 @@ export class Fight {
         this.then = foe.away - this.closes * left;
         if (this.jumped) return state.on_ground;
         this.from = reachTo(foe, { ...state, eye: state.eye + OFF_GROUND });
-        this.critical = HABITS.criticals && state.on_ground && !state.in_water && !state.climbing && foe.fresh && foe.type !== 'creeper' && !foe.baby && !TOO_QUICK.test(foe.type) && !this.hissing.size
+        this.critical = HABITS.criticals && this.no_blow < NO_BLOW && state.on_ground && !state.in_water && !state.climbing && foe.fresh && foe.type !== 'creeper' && !foe.baby && !TOO_QUICK.test(foe.type) && !this.hissing.size
             && crowd.every(({ away }) => away > OTHERS) && this.threats.filter(({ id, away }) => id !== foe.id && away < 2 * OTHERS).length <= 1 && foe.away < this.from + 2 && this._hasRoom();
-        if (!this.critical || this.runs || ready > FALLS || this.then > this.from - 0.1 || this.then < hitsAt(foe) + 0.2 || foe.away < reachTo(foe, state) && ready <= 0) return false;
+        if (!this.critical || this.runs || this.since_strike < COMES_BACK || ready > FALLS || this.then > this.from - 0.1 || this.then < hitsAt(foe) + 0.2 || foe.away < reachTo(foe, state) && ready <= 0) return false;
         this.jumped = this.states;
         return true;
     }
@@ -426,7 +443,7 @@ export class Fight {
         const { state, stance } = this;
         const lit = this.all.find(({ id }) => this.hissing.has(id));
         if (lit) this.lit = lit;
-        if (!lit || lit.away > CREEPER_OUT) {
+        if (!lit || lit.away > CREEPER_OUT || lit.away > BLAST && this.going_out.has(lit.id)) {
             this.running_to = undefined;
             return this.running = false;
         }
@@ -434,7 +451,13 @@ export class Fight {
         if (!this.running && step(this.memory, state, off, { least: 0.6 })) return false;
         const out = wayOut(this.memory, state, this.threats.filter(({ away }) => away < 10), this.running_to);
         const end = out?.ends && { x: state.x + along(out.yaw).x * out.room, z: state.z + along(out.yaw).z * out.room };
-        if (!this.running && end && lit.away > BLAST && flatDistance(end, lit) < CREEPER_OUT + 0.7) return false; // a corner that is hardly far enough is not worth turning round
+        // a corner that is hardly far enough, or hardly further off than here, is not worth turning round
+        const enough = lit.away > BLAST ? CREEPER_OUT + 0.7 : Math.min(CREEPER_OUT + 0.7, lit.away + (this.running ? 0.2 : 1.5));
+        const past = out && -(off.x * along(out.yaw).x + off.z * along(out.yaw).z) > lit.away * 0.4; // nor is a way that leads past it, right through the blast
+        if (past || end && flatDistance(end, lit) < enough && !(this.running && lit.away > BLAST)) {
+            this.running_to = undefined;
+            return this.running = false;
+        }
         this.running = true;
         // where nothing is known yet, a look there tells
         const yaw = out?.yaw ?? Math.atan2(-off.x, off.z) * 180 / Math.PI;
@@ -499,11 +522,11 @@ export class Fight {
             if (foe.away > 6) return { wish: mix(to, across, 0.45), sprint: true };
             return { wish: foe.away > Math.min(reach, 2.2) ? to : across, sprint: foe.away > reach + 0.5 };
         }
-        if (foe.away > reach + 1.5) return { wish: pushed(to), sprint: line.length > 3 };
+        if (foe.away > reach + 1.5) return { wish: pushed(to), sprint: line.length > 3 && !this.critical };
         // a post, or one to spare, stands in the way, and not from every side: a few steps round it, and a moment for the view to settle
         if (this.no_blow >= NO_BLOW && this.no_blow % NO_BLOW < ROUND) return { wish: pushed(mix(across, to, foe.away > reach - 0.4 ? 0.5 : 0)) };
         // for a blow out of a jump it walks: one that runs hits no harder for falling
-        if (this.jumped || this.critical && ready <= FALLS + EARLY && ready > 0)
+        if (this.jumped || this.critical && ready <= FALLS + EARLY)
             return { wish: this.then > this.from - 0.3 ? to : this.then < hits + 0.6 ? pushed(back) : crowd.length ? pushed({ x: 0, z: 0 }) : null };
         // in to be there when the weapon is, and out of its reach until then
         if (ready <= 3) return { wish: foe.away > reach - 0.2 ? to : foe.away < hits ? pushed(back) : crowd.length ? pushed({ x: 0, z: 0 }) : null, sprint: true };
@@ -701,7 +724,7 @@ async function fightThem(ctx, target, wanted, what, { num = 1, min_health, once 
             hurt_from = (await ctx.nextState()).hurt?.from;
         }
         const fight = new Fight(ctx, wanted, { low: min_health, left_alone, once, shoot, hurt_from });
-        const { ended, name = what } = await fight.run(num - mine);
+        const { ended, name = what, friend } = await fight.run(num - mine);
         hurt_from = undefined;
         again = true;
         mine += fight.done ?? 0;
@@ -721,6 +744,7 @@ async function fightThem(ctx, target, wanted, what, { num = 1, min_health, once 
         if (ended === 'near') return over(`The ${name} came too near to shoot. ${await backOut(ctx, from)}`);
         if (ended === 'no shot') return over(`You have no free shot at the ${name}: something is in the way, or one that must not be hit.`);
         if (ended === 'no arrows') return over('You have no bow or crossbow in your hotbar, or no arrows.');
+        if (ended === 'no blow' && friend) return over(`You cannot hit the ${name} without hitting the ${nameOf(friend)} beside it.`);
         if (ended === 'no blow') return over(`You cannot hit the ${name}: something is in the way, or one that must not be hit.`);
         if (ended === 'no way') return over(`You cannot get to the ${name}${fight.why ? `: ${fight.why}` : ''}.`);
         return over(`You fought the ${name} for three minutes and it is still alive, so you stopped.`);

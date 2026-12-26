@@ -90,6 +90,44 @@ class MiddlePartTest {
         }
     }
 
+    /** As the game throws a zombie: {blocks back, blocks up} for each tick. */
+    private static double nods(double[] kind, double step) {
+        MiddlePart part = new MiddlePart(0.05, 0.02, 0.5);
+        Stood stood = new Stood();
+        double pitch = 0, high = 90, low = -90;
+        for (int tick = -20; tick <= 24; tick++) {
+            double at = Math.clamp(tick / 12.0, 0, 1);
+            AABB it = creature(kind, 2.4 + 1.2 * Math.sin(Math.clamp(tick / 24.0, 0, 1) * Math.PI), step + 0.95 * Math.sin(at * Math.PI));
+            stood.tick(it.minY);
+            pitch = part.pitch(it, EYE, 0, stood.height(it.minY), pitch, tick >= 0 && tick < 22);
+            if (tick < 0) continue;
+            high = Math.min(high, pitch);
+            low = Math.max(low, pitch);
+        }
+        return low - high;
+    }
+
+    @Test
+    void norOnAStepAboveOrBelow() {
+        for (double[] kind : new double[][] {KINDS[0], KINDS[1], KINDS[2]}) for (double step : new double[] {-1, 0, 0.5, 1}) {
+            double nod = nods(kind, step);
+            assertTrue(nod < 5, kind[1] + " high, " + step + " up: " + nod);
+        }
+    }
+
+    @Test
+    void whereItStoodIsForgottenAfterAWhile() {
+        Stood stood = new Stood();
+        assertEquals(70, stood.height(70));
+        stood.tick(64);
+        for (int i = 0; i < 15; i++) stood.tick(65);
+        assertEquals(64, stood.height(0));
+        stood.tick(65);
+        assertEquals(65, stood.height(0));
+        stood.forget();
+        assertEquals(70, stood.height(70));
+    }
+
     @Test
     void theViewIsLowBeforeAQuickOneIsThere() {
         // a spider that runs in: a tick before it can be hit, the view that has kept up is at its middle where it is a tick later

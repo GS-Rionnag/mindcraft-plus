@@ -96,6 +96,27 @@ test('nobody is swept over who was never seen, and the enemy dies all the same',
     }
 });
 
+test('under a ceiling too it kills the enemy and not the one beside it', async () => {
+    for (const high of [2, 3]) for (const beside of ['villager', 'player']) for (const seed of [1, 2, 3]) {
+        const world = new SimWorld();
+        world.fill(-20, 64 + high, -20, 20, 64 + high, 20, 'stone');
+        const { body, log, failed } = await among([at('zombie', 0.5, 7), at(beside, 1.2, 6)], attack('zombie'), {
+            world, known: true, seed, on_tick: ({ mobs }) => { const friend = mobs.find(({ type }) => type === beside); if (mobs[0].type === 'zombie') Object.assign(friend, { x: mobs[0].x + 0.9, z: mobs[0].z + 0.3 }); },
+        });
+        assert.equal(failed, false, `${high} high: ${log}`);
+        assert.deepEqual(types(body), ['zombie'], `${high} high`);
+        assert.ok(body.ticks < 20 * 25 && body.health >= 8, `${high} high: ${body.ticks} ticks, health ${body.health}`);
+    }
+});
+
+test('when no blow can spare the one beside it says whom it would hit', async () => {
+    const { body, log } = await among([at('zombie', 0.5, 7, { damage: 0 }), at('villager', 1.2, 6)], attack('zombie'), {
+        known: true, on_tick: (own) => { own._free = () => false; if (own.mobs[0].type === 'zombie') Object.assign(own.mobs[1], { x: own.mobs[0].x + 0.9, z: own.mobs[0].z + 0.3 }); },
+    });
+    assert.match(log, /cannot hit the zombie without hitting the villager/);
+    assert.deepEqual(types(body), []);
+});
+
 // ---- dying without need ----
 
 test('in a river it does not stay with a creeper until it blows up', async () => {

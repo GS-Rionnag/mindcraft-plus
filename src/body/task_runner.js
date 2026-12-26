@@ -22,7 +22,11 @@ class Ended extends Error {} // by a reflex, with the reason in the log
  * the controls, and no other task runs until the driver calls allow(), for a new request by the owner, or resume(). What
  * was asked for before a stop does not run after it, even when it only waited. Emits 'stopped' with the reason and
  * the driver who had the body, when it was not stopped yet, and before that 'owner_stop' with the reason each time the
- * owner stops it, whatever state it is in.
+ * owner stops it, whatever state it is in. Emits 'ran' with the name of each task that has ended,
+ * and who ended it if somebody did.
+ *
+ * When the owner switches the vision mode the task ends too and is forgotten, because it goes by what was known in the other
+ * mode. That is no stop, and the next task can run at once.
  *
  * With reflexes it does what those say before a task goes on, see TaskContext, and between tasks as long as the driver has the
  * body. Never without control. What was done in between is told in the message of the task, or emitted as 'reflex'.
@@ -53,8 +57,9 @@ export class TaskRunner extends EventEmitter {
         this.wet = 0;
         body.on('state', ({ in_water, on_ground }) => { this.wet = in_water ? BOB_STATES : on_ground ? 0 : Math.max(0, this.wet - 1); });
         body.on('control', ({ bot, reason }) => {
-            if (!bot && reason !== 'released') this.stop(reason);
+            if (!bot && reason !== 'released' && reason !== 'vision') this.stop(reason);
         });
+        body.on('vision', () => this._forget());
     }
 
     /** The owner asked for something new, so tasks may run again. */
@@ -65,7 +70,7 @@ export class TaskRunner extends EventEmitter {
     /**
      * Runs a task. One that is running already is ended first.
      * @returns {Promise<{status: 'done' | 'failed' | 'interrupted' | 'refused' | 'busy', message: string, by}>} The message
-     *   says what came of it. 'interrupted' has by: 'owner', or the driver who ended it. 'refused' means the owner has
+     *   says what came of it. 'interrupted' has by: 'owner', 'vision', or the driver who ended it. 'refused' means the owner has
      *   stopped the bot, and 'busy' that another driver has the body.
      */
     async run(name, params = {}, driver = null) {
@@ -109,6 +114,7 @@ export class TaskRunner extends EventEmitter {
         if (stopped()) await this._giveBack();
         if (run.interrupted) status = 'interrupted';
         this.current = null;
+        this.emit('ran', name, run.by);
         finished();
         return { status, message: run.log.join('\n'), by: run.by };
     }
@@ -199,6 +205,15 @@ export class TaskRunner extends EventEmitter {
         this.driver = null;
         if (!this.current) this._giveBack().catch(err => console.error('Error giving control back:', err));
         this.emit('stopped', reason, driver);
+    }
+
+    _forget() {
+        this._cut('vision');
+        if (this.current) this.current.stopped = true;
+        this.unfinished = null;
+        this.stops++; // so that a task that waits does not start
+        this.driver = null;
+        if (!this.current) this._giveBack().catch(err => console.error('Error giving control back:', err));
     }
 
     /** Runs the task the owner stopped again, from where the world now stands. Null when there is none. */
@@ -348,7 +363,7 @@ class TaskContext {
 
     /** Tells the driver something, in words meant for a model. */
     log(text) {
-        this.run.log.push(text);
+        if (this.run.by !== 'vision') this.run.log.push(text); // after that it may know of things of the other mode
     }
 
     /** The same, for a task that could not do what was asked. */

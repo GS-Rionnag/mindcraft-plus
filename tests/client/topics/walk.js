@@ -3,6 +3,8 @@ import { ask } from '../lib/agent.js';
 import { bot, driver, home, status, type, walking } from '../lib/game.js';
 import { relay } from '../lib/relay.js';
 
+export const about = 'The bot walks to a block it sees, and around a pit in the way';
+
 export async function run() {
     section('walking, and what it looks like');
     await type('/bot walk to the gold');

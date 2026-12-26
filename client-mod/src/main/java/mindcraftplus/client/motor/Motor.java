@@ -47,10 +47,11 @@ public final class Motor {
     private static final double SWEEP = 1.4; // blocks around it that a sword reaches too, with some room
     private static final double LANDS = 0.55; // blocks over the ground under which a blow falls out of a jump
     private static final double LOOKS = 0.2; // blocks over the ground from where it looks in a jump
+    private static final double LOOKS_BESIDE = 0.5; // the same with one to spare beside, when the blow has to fall higher up
     private static final double SOON_CHARGED = 0.75; // of the weapon, from where the view gets ready
     private static final int RED = 7; // ticks after a blow. For 10 another does nothing
     private static final double HOP = 1.4; // blocks a jump goes up at most
-    private static final int PATIENCE = 4; // ticks
+    private static final int PATIENCE = 2; // ticks. With more a spider or a slime gets its own blow in first
     private static final double STARE = 12; // degrees kept from the eyes of an enderman
     private static final int DRAWN = 21; // ticks
     private static final double ARROW_ROOM = 1; // blocks between an arrow and what is to be spared
@@ -65,7 +66,8 @@ public final class Motor {
     private final BowInHand bow = new BowInHand();
     private boolean screenOpens;
     private boolean selected; // a slot was asked for since the last tick
-    private BlockPos on; // the only block the mouse buttons are for, or null
+    private Set<BlockPos> on; // the only blocks the mouse buttons are for, or null
+    private final AttackHold<BlockPos> attack = new AttackHold<>();
     private Aim aim;
     private boolean aimed;
     private long lastFrame;
@@ -76,6 +78,7 @@ public final class Motor {
     private AABB creatureWas;
     private final Random random = new Random();
     private MiddlePart part = new MiddlePart(0, 0, 0); // of the creature to aim at, until the next blow
+    private final Stood stood = new Stood(); // that creature
     private Vec3 eyeWas;
     private List<Vec3> stares = List.of();
     private int unseen;
@@ -87,12 +90,14 @@ public final class Motor {
     private int sinceClick = 1000;
     private int strikes;
     private int shots;
+    private static boolean changing; // of the item in hand. The game does it in its next tick, before it looks at attack
 
     /**
-     * @param on when not null, the mouse buttons are down only while the crosshair is on this block. A block breaks between
-     *     two messages from Node, and what is behind it, or an animal that walks into the way, must not be hit.
+     * @param on when not null, the mouse buttons are only for these blocks. A block breaks between two messages from Node, and
+     *     what is behind it, or an animal that walks into the way, must not be hit. Use is down only while the crosshair is
+     *     on one of them, and for attack see AttackHold.
      */
-    public void hold(Set<Key> keys, BlockPos on) {
+    public void hold(Set<Key> keys, Set<BlockPos> on) {
         this.on = on;
         wanted.clear();
         wanted.addAll(keys);
@@ -116,6 +121,7 @@ public final class Motor {
             creatureMoves = creatureWalks = Vec3.ZERO;
             unseen = seen = 0;
             part = MiddlePart.any(random);
+            stood.forget();
             waited = 0;
             over = false;
         }
@@ -168,6 +174,7 @@ public final class Motor {
         on = null;
         aim = null;
         aimed = false;
+        attack.comesUp();
         rest();
     }
 
@@ -206,22 +213,18 @@ public final class Motor {
     }
 
     public void tick() {
-        Set<Key> now = wanted;
-        jump.tick(Minecraft.getInstance().player.getY(), Minecraft.getInstance().player.onGround());
+        Set<Key> now = EnumSet.copyOf(CARRIED);
+        now.retainAll(wanted);
+        jump.tick(Minecraft.getInstance().player.getY(), Minecraft.getInstance().player.onGround(), Minecraft.getInstance().options.keyJump.isDown());
         // after a screen the game ignores attack until it has seen the button up for a tick
-        LocalPlayer player = Minecraft.getInstance().player;
+        Minecraft minecraft = Minecraft.getInstance();
+        LocalPlayer player = minecraft.player;
         boolean pause = rested || screenOpens;
         boolean buttons_up = pause || bow.isAway();
         rested = screenOpens = false;
-        if (buttons_up || on != null && !on.equals(Hands.targetBlock(Minecraft.getInstance()))) {
-            now = EnumSet.copyOf(CARRIED);
-            now.retainAll(wanted);
-        }
+        BlockPos target = Hands.targetBlock(minecraft);
         // a click shoots a loaded crossbow, and only the one below looks who is there. On a block the button does something else
-        if (on == null && now.contains(Key.USE) && Hands.holdsLoadedCrossbow(player)) {
-            now = EnumSet.copyOf(now);
-            now.remove(Key.USE);
-        }
+        if (!buttons_up && wanted.contains(Key.USE) && (on == null ? !Hands.holdsLoadedCrossbow(player) : on.contains(target))) now.add(Key.USE);
         boolean strike = false;
         boolean shoot = false;
         boolean let_go = false;
@@ -237,7 +240,7 @@ public final class Motor {
                 shoot = true;
             } else if (!buttons_up && at.orders.speed > 0 && now.contains(Key.USE) && canShoot(at.orders)) {
                 wanted.remove(Key.USE); // until asked for again
-                now = EnumSet.copyOf(wanted);
+                now.remove(Key.USE);
                 shots++;
                 let_go = true;
             }
@@ -249,6 +252,10 @@ public final class Motor {
             default -> { }
         }
         selected = false;
+        // on a creature the button is not held but clicked. In a fight that begins while it digs it lets go of the block first
+        if (buttons_up || aim instanceof Aim.Creature || !wanted.contains(Key.ATTACK)) attack.comesUp();
+        else if (on == null || mayAttack(minecraft, target)) now.add(Key.ATTACK);
+        changing = false;
         matchKeys(now);
         Options options = Minecraft.getInstance().options;
         if (strike && click(options.keyAttack)) {
@@ -261,6 +268,20 @@ public final class Motor {
             shots++;
             sinceClick = 0;
         }
+    }
+
+    private boolean mayAttack(Minecraft minecraft, BlockPos seen) {
+        // the game works out the crosshair again before it looks at the button, from where the player is by then
+        BlockPos target = Hands.nextTarget(minecraft);
+        if (changing) {
+            // how fast the next item breaks what is to stay is not known yet, and a crack begins anew
+            attack.clear();
+            return target == null ? minecraft.options.keyAttack.isDown()
+                : on.contains(target) && (minecraft.options.keyAttack.isDown() || target.equals(seen));
+        }
+        BlockPos before = attack.under();
+        return attack.allows(minecraft.options.keyAttack.isDown(), target, on.contains(target), Hands.breakingSpeed(minecraft, target),
+            before != null && minecraft.level.getBlockState(before).isAir(), Hands.isCreative(minecraft), seen == null || !seen.equals(target));
     }
 
     /** Both in one tick, which the game takes for one click. */
@@ -280,6 +301,7 @@ public final class Motor {
         AABB now = sight.creature(orders.id);
         if (now == null) {
             creatureWas = null;
+            stood.forget();
             creatureMoves = creatureWalks = Vec3.ZERO;
             seen = 0;
             if (++unseen > LOST) aim = null;
@@ -293,6 +315,7 @@ public final class Motor {
             creatureWalks = creatureWalks.scale(0.7).add(walked.scale(0.3));
         }
         creatureWas = creature = now;
+        stood.tick(now.minY);
         eyeWas = eye;
         unseen = 0;
         seen++;
@@ -314,7 +337,10 @@ public final class Motor {
         // nobody clicks on what came into view just now, or faster than a finger goes
         if (seen < human.reactionTicks() || sinceClick < human.clickTicks()) return false;
         // with a shield up, or a bow drawn, the game throws the click away
-        if (unseen > 0 || creature == null || player.isUsingItem() || player.getAttackStrengthScale(0) < CHARGED) return false;
+        if (unseen > 0 || creature == null || player.isUsingItem()) return false;
+        double charge = player.getAttackStrengthScale(0);
+        boolean beside = beside(orders);
+        if (charge < CHARGED) return false;
         Sight sight = Sight.now();
         if (sight.stillHurt(orders.id)) return false;
         Vec3 eye = player.getEyePosition();
@@ -322,13 +348,22 @@ public final class Motor {
         if (on == null) return false;
         AABB space = creature.inflate(SWEEP, 0.5, SWEEP);
         boolean beside = Hands.sweeps(player) && (spared.boxes(orders.spare).stream().anyMatch(space::intersects) || sight.bystander(space, orders.known));
+        boolean air = !player.onGround() && !player.isInWater() && !player.onClimbable();
         // Out of a jump the blow comes late on the way down: that does half as much again, and the view need not go up and down with the jump. With one to spare beside it
-        // the blow must fall in the air, where a sword has no sweep
-        if (!player.onGround() && !player.isInWater() && !player.onClimbable() && (!jump.falls() || !beside && player.getY() > jump.ground() + LANDS)) return false;
-        if (beside) return !player.onGround() && jump.falls() && !jump.lands();
-        if (!player.onGround() && jump.falls() && !jump.lands()) return true; // one tick later it is no longer a critical
+        // any tick of the way down will do, and the one in which the head meets a ceiling, since a sword has no sweep in the air
+        if (air && jump.own() && (beside ? !jump.falls() && !jump.stopped() : !jump.falls() || player.getY() > jump.ground() + LANDS)) return false;
+        boolean free = !player.onGround() && !jump.lands(sight.floor(player.getBoundingBox()));
+        if (beside) return free;
+        if (free && jump.falls()) return true; // one tick later it is no longer a critical
         // one that runs in is under the crosshair before the view is where it goes. Nobody hits that early, but nobody waits for long either
         return MiddlePart.isOn(creature, on) || Math.abs(player.getXRot() - toPitch) <= ALONG || ++waited > PATIENCE;
+    }
+
+    /** Whether a sweep would reach one to spare. */
+    private boolean beside(Orders orders) {
+        if (!Hands.sweeps(Minecraft.getInstance().player)) return false;
+        AABB space = creature.inflate(SWEEP, 0.5, SWEEP);
+        return spared.boxes(orders.spare).stream().anyMatch(space::intersects);
     }
 
     /** Whether an arrow let go of now flies free and hits the creature where it will be then, with nothing to spare near its way. */
@@ -380,8 +415,9 @@ public final class Motor {
 
     /** Selects a slot of the hotbar with its key. */
     private static boolean select(int slot) {
-        KeyMapping key = Minecraft.getInstance().options.keyHotbarSlots[slot];
-        return click(key);
+        boolean done = click(Minecraft.getInstance().options.keyHotbarSlots[slot]);
+        changing |= done;
+        return done;
     }
 
     /** Presses and lets go of keys until the game sees exactly these held. */
@@ -490,8 +526,9 @@ public final class Motor {
         Vec3 eyes = player.getEyePosition();
         // in a jump it looks from about where the blow will fall, or the head would nod with every jump
         double above = player.getY() - jump.ground();
-        boolean jumps = !player.onGround() && above > 0 && above < HOP;
-        Vec3 eye = jumps ? eyes.subtract(0, Math.max(0, above - LOOKS), 0) : eyes;
+        boolean beside = aim instanceof Aim.Creature at && beside(at.orders);
+        boolean jumps = jump.own() && !player.onGround() && above > 0 && above < HOP;
+        Vec3 eye = jumps ? eyes.subtract(0, Math.max(0, above - (beside ? LOOKS_BESIDE : LOOKS)), 0) : eyes;
         double reach = player.entityInteractionRange();
         boolean near = Heights.near(creature, eye, reach);
         // sideways as far ahead as this turn is behind
@@ -505,15 +542,16 @@ public final class Motor {
         boolean waits = !near || !due;
         // up and down by where it is now: one that is knocked back and charges again would have the head nod
         double[] body = Heights.of(creature, eye, aside, 0.3, 0.85);
-        double pitch = part.pitch(creature, eye, aside, jumps ? jump.ground() : player.getY(), player.getXRot(), waits);
+        double pitch = part.pitch(creature, eye, aside, stood.height(creature.minY), player.getXRot(), waits);
         Predicate<Vec3> away = way -> stares.stream().noneMatch(stare -> stare.subtract(eye).normalize().dot(way) > Math.cos(Math.toRadians(STARE)));
         if (!away.test(Heights.way(aside, pitch))) pitch = body[1];
         // over the fence it stands behind, and not into it
         if (near && waits && over) pitch = player.getXRot();
         if (!waits) {
             Sight sight = Sight.now();
-            double top = Math.min(body[0], pitch);
-            double bottom = Math.max(body[1], pitch);
+            double[] whole = Heights.whole(creature, eye, aside);
+            double top = Math.min(whole[0], pitch);
+            double bottom = Math.max(whole[1], pitch);
             double there = Heights.onto(creature, eye, aside, pitch, top, bottom, reach, sight::open, away);
             if (!Heights.hits(creature, eye, aside, there, reach, sight::open, away)) {
                 // a post before the one side of it

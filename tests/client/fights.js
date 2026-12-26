@@ -19,6 +19,7 @@ import { killAll, seconds, sleep, until } from './lib/checks.js';
 import { KEY, driver, endGame, newWorld, press, release, removeWorld, server, startGame, status, type } from './lib/game.js';
 import { nod } from './lib/nod.js';
 import { RELAY_PORT, game, removeTemp, token } from './lib/places.js';
+import { about, part, watchRunner } from './lib/wall.js';
 
 const args = process.argv.slice(2);
 const tracing = args.includes('--trace') && args.splice(args.indexOf('--trace'), 1).length > 0;
@@ -35,6 +36,7 @@ const modes = new ClientModes();
 const runner = new TaskRunner(body, { ...TASKS, stay: { run: stay } }, new Reflexes(body, modes));
 const told = []; // what reflexes did between tasks
 runner.on('reflex', text => told.push(text));
+watchRunner(runner);
 let trace = [];
 body.on('state', state => { if (body.has_control) trace.push(state); });
 
@@ -68,6 +70,7 @@ const KIT = {
     crossbow: ['item replace entity @p hotbar.0 with iron_sword', 'item replace entity @p hotbar.1 with crossbow', 'item replace entity @p inventory.0 with arrow 64'],
     fists: [],
     bucket: ['item replace entity @p hotbar.2 with water_bucket'],
+    miner: ['item replace entity @p hotbar.0 with iron_sword', 'item replace entity @p hotbar.1 with iron_pickaxe'],
 };
 
 async function calm() {
@@ -336,6 +339,13 @@ const SCENES = {
         if (end !== 'done' && !/You cannot (hit|get to)/.test(message) || took > 80) throw new Error(`${end} after ${took} s: ${message}`);
         return end === 'done' ? `${took} s` : `not won after ${took} s: ${message}`;
     },
+    /** The zombie comes down a slope of steps two blocks deep. The view must not go up and down with each blow. */
+    async slope() {
+        await reset({});
+        for (let i = 0; i < 4; i++) await server(`fill -8 ${G + i} ${3 + 2 * i} 8 ${G + i} 14 grass_block`);
+        await server(`summon zombie ${near(-3, 3).toFixed(2)} ${G + 4} 11.5 {${NBT.zombie}PersistenceRequired:1b,Tags:["foe"],equipment:{${HELMET}}}`);
+        return fight('zombie', 1);
+    },
     /** One cow of eight in a pen. */
     async pen() {
         await reset({ when: 'day' });
@@ -378,15 +388,16 @@ const SCENES = {
         return body.state.health < 20 ? `hurt: ${message}` : '';
     },
     /** A pet, a villager, a named zombie and a golem in the middle of the fight are not hit. */
-    async spare() {
+    async spare(round, high = 0) {
         await reset({});
+        if (high) await server(`fill -14 ${G + high} -10 14 ${G + high} 18 stone`); // a ceiling, which cuts a jump short
         await summon('villager', 1.5, 4, 'NoAI:1b,');
         await summon('wolf', -0.5, 4, 'Sitting:1b,Owner:[I;0,0,0,1],');
-        await summon('iron_golem', -4, 6, 'NoAI:1b,');
+        if (high !== 2) await summon('iron_golem', -4, 6, 'NoAI:1b,'); // which does not fit in
         await summon('zombie', 3, 5, 'NoAI:1b,CustomName:"Bob",');
         const health_of = async (kind) => Number(/data: ([\d.]+)f/.exec(await ask(`data get entity @e[type=${kind},tag=other,limit=1] Health`))?.[1] ?? 0);
         const before = [];
-        for (const kind of ['villager', 'wolf', 'iron_golem', 'zombie']) before.push([kind, await health_of(kind)]);
+        for (const kind of ['villager', 'wolf', ...high === 2 ? [] : ['iron_golem'], 'zombie']) before.push([kind, await health_of(kind)]);
         if (before.some(([, health]) => !health)) throw new Error(`not all are there: ${before}`);
         await summon('zombie', near(-3, 3), 9);
         const result = await fight('zombie', 1);
@@ -396,6 +407,8 @@ const SCENES = {
         }
         return result;
     },
+    spare_three_high: (round) => SCENES.spare(round, 3),
+    spare_two_high: (round) => SCENES.spare(round, 2),
     /** An enderman that stands by stays calm. */
     async enderman() {
         await reset({});
@@ -404,6 +417,36 @@ const SCENES = {
         const result = await fight('zombie', 1);
         const angry = body.memory.entities.some(entity => entity.type === 'enderman' && entity.angry);
         if (angry) throw new Error('the enderman is angry');
+        return result;
+    },
+    /** It digs, a zombie comes, it hits that, and digs on. The button it holds for digging is up during the fight, and no block breaks. */
+    async dig() {
+        await reset({ kit: 'miner' });
+        await server(`fill -3 ${G} 3 3 ${G + 2} 5 stone`);
+        await sleep(500);
+        const stones = async () => Number(/\d+/.exec(await ask(`execute if blocks -3 ${G} 3 3 ${G + 2} 5 -3 ${G} 3 masked`))?.[0] ?? 0);
+        const all = await stones();
+        const digs = run('collectBlocks', { type: 'stone', num: 30 });
+        await until('the first blocks to be gone', async () => await stones() < all - 1, 20);
+        await summon('zombie', near(-4, 4), -7);
+        await sleep(700 + Math.random() * 600); // somewhere in the middle of a block
+        await driver('digging');
+        const result = await fight('zombie', 1);
+        const { ticks } = await driver('digging');
+        const { status: end } = await digs;
+        if (end !== 'interrupted') throw new Error(`the digging was ${end}`);
+        const held = [], broke = [];
+        for (let i = 0; i < ticks.length; i += 5) {
+            held.push(ticks[i]);
+            broke.push(ticks[i + 2]);
+        }
+        const up = held.indexOf(0);
+        if (up < 0 || up > 10) throw new Error(`the button came up after ${up} ticks`);
+        if (held.includes(1, up) || broke.includes(1, up + 1)) throw new Error(`in the fight the button was held for ${held.slice(up).filter(Boolean).length} ticks, and ${broke.slice(up + 1).filter(Boolean).length} blocks broke`);
+        if (!trace.some(({ strikes }) => strikes > trace[0].strikes)) throw new Error('it did not hit');
+        const before = await stones();
+        const { message } = await run('collectBlocks', { type: 'stone', num: 5 }); // whether it finds all that drops is not for this scene
+        if (before - await stones() < 5) throw new Error(`it did not dig on: ${message}`);
         return result;
     },
     /** The owner's hand in the middle of a fight, each in turn. Every key and button must be let go at once. */
@@ -493,7 +536,7 @@ const SCENES = {
         return `${choice} a ${kind}, health ${Math.round(body.state.health)}: ${message.replaceAll('\n', ' ')}`;
     },
     /** Two zombies come while it digs: it goes on after the fight, and gets as many as it was asked for and no more. */
-    async dig() {
+    async two_come() {
         await reset({});
         await server(`fill -3 ${G} 5 3 ${G} 5 oak_log`);
         const task = run('collectBlocks', { type: 'oak_log', num: 5 });
@@ -552,12 +595,50 @@ for (const kind of ['zombie', 'skeleton', 'spider', 'creeper']) for (const when 
         return fight(kind, 1, { may_flee: true, .../bow$/.test(kit) && { task: 'shoot', when_near: 'fight' } });
     };
 
-const MAIN = Object.keys(SCENES).filter(name => !/:(axe|shield|bow|crossbow|bucket)$/.test(name));
+const MAIN = Object.keys(SCENES).filter(name => !/:(axe|shield|bow|crossbow|miner|bucket)$/.test(name));
+
+// what a case is about, for the page with the running tests
+const ABOUT = {
+    three_zombies: 'Three zombies come at the bot at once',
+    zombie_skeleton: 'A zombie comes, and a skeleton shoots at the bot meanwhile',
+    zombie_creeper: 'A zombie and a creeper come at once',
+    flee: 'With little health and bare hands the bot has to run from four, and live',
+    hit_once: 'The bot gives one blow, and no more',
+    from_behind: 'Something hits the bot from behind',
+    beside: 'The bot fights with somebody beside it',
+    river_creeper: 'A creeper comes while the bot stands in a river',
+    river_flee: 'The bot flees across a river',
+    room: 'In a closed room with a zombie the bot has to say that it cannot keep away',
+    fenced: 'Cows stand inside a block of fence, and the bot has to see that it cannot get to them',
+    slope: 'A zombie comes down a slope, and the head has to hold still',
+    pen: 'The bot is to kill one cow of eight in a pen',
+    behind_shield: 'The bot stands behind its shield while a skeleton shoots',
+    spare: 'The bot kills a zombie and must not hit the villager, the wolf and the golem beside it',
+    spare_three_high: 'The same in a room three blocks high, where a jump is cut short',
+    spare_two_high: 'The same in a room two blocks high, where there is hardly a jump',
+    enderman: 'The bot fights beside an enderman and must not make it angry',
+    dig: 'The bot digs, a zombie comes, the bot fights it and digs on',
+    fire: 'The ground burns under the bot, and it has to put itself out',
+    lava: 'The bot is pushed into lava and has to get out',
+    air: 'The bot stands at the bottom of a pool and has to come up for air',
+    chosen: 'An enemy is on the way, and the bot does what was chosen beforehand: kill it, get away or go on',
+    two_come: 'Two zombies come while the bot digs, and it digs on after the fight',
+    creeper: 'A creeper is on the way, and the bot has to get clear when it hisses',
+    player: 'A player hits the bot, and it must not hit back',
+    owners_turn: 'While the owner plays, the bot does nothing by itself',
+    owner: 'The owner takes over in the middle of a fight, and every key has to be let go',
+};
+const HANDS = { sword: 'a sword', axe: 'an axe', shield: 'a sword and a shield', bow: 'a bow', crossbow: 'a crossbow', fists: 'bare hands', miner: 'a sword', bucket: 'bare hands' };
+function aboutCase(name) {
+    const [kind, when, kit] = name.split(':');
+    return ABOUT[name] ?? (kit ? `The bot fights a ${kind} by ${when} with ${HANDS[kit]}` : `A fight: ${name.replaceAll('_', ' ')}`);
+}
 
 async function main() {
     const chosen = args.length ? args : MAIN;
     const unknown = chosen.filter(name => !SCENES[name]);
     if (unknown.length) throw new Error(`No such case: ${unknown}`);
+    about('The bot fights creatures in the real game, and must not die');
     await link.listen();
     await startGame();
     await driver('pause_unfocused', { on: false }); // the server stands still in a paused game
@@ -568,7 +649,8 @@ async function main() {
         'gamerule immediate_respawn true', 'gamerule keep_inventory true', 'weather clear', 'scoreboard objectives add deaths deathCount', 'scoreboard objectives add arrows minecraft.used:minecraft.bow']) await server(command);
     console.log(`the world is ready after ${seconds()} s`);
     let bad = 0;
-    for (const name of chosen) {
+    for (const [i, name] of chosen.entries()) {
+        part({ n: i + 1, of: chosen.length, name: name.replaceAll(/[_:]/g, ' '), about: aboutCase(name) });
         const count = { won: 0, died: 0, failed: 0 };
         const lines = [];
         let disturbed = 0;
