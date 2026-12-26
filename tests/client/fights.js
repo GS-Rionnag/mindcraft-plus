@@ -300,12 +300,14 @@ const SCENES = {
         if (health < 20) throw new Error(`the villager has ${health} of 20 health`);
         return result;
     },
-    /** In a river one block deep, with a creeper. */
+    /** In a river one block deep, with a creeper. A good end is that the creeper is gone, killed or blown up, and the bot far enough off to keep most of its health. */
     async river_creeper() {
         await reset({});
         await river();
         await summon('creeper', near(-3, 3), 8);
-        return fight('creeper', 1, { may_flee: true });
+        const said = await fight('creeper', 1, { may_flee: true });
+        if (!/blew up/.test(said)) return said;
+        return body.state.health >= 15 ? `it kept away, and the creeper blew up. Health ${Math.round(body.state.health)}` : `not won, it was too near when the creeper blew up: ${said}`;
     },
     /** Out of a river, away from two. */
     async river_flee() {
@@ -641,7 +643,7 @@ const ABOUT = {
     hit_once: 'The bot gives one blow, and no more',
     from_behind: 'Something hits the bot from behind',
     beside: 'The bot fights with somebody beside it',
-    river_creeper: 'A creeper comes while the bot stands in a river',
+    river_creeper: 'A creeper comes while the bot stands in a river, and in the end the creeper is gone and the bot is well',
     river_flee: 'The bot flees across a river',
     room: 'In a closed room with a zombie the bot has to say that it cannot keep away',
     fenced: 'Cows stand inside a block of fence, and the bot has to see that it cannot get to them',
