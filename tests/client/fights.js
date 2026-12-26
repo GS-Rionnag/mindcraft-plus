@@ -18,6 +18,7 @@ import { useVersion } from '../../src/utils/mcdata.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
 import { killAll, seconds, sleep, until } from './lib/checks.js';
 import { KEY, driver, endGame, newWorld, press, release, removeWorld, server, startGame, status, type } from './lib/game.js';
+import { gaze } from './lib/gaze.js';
 import { nod } from './lib/nod.js';
 import { RELAY_PORT, game, removeTemp, token } from './lib/places.js';
 import { about, checked, part, watchRunner } from './lib/wall.js';
@@ -41,7 +42,13 @@ const told = []; // what reflexes did between tasks
 runner.on('reflex', text => told.push(text));
 watchRunner(runner);
 let trace = [];
-body.on('state', state => { if (body.has_control) trace.push(state); });
+body.on('state', state => { if (body.has_control) trace.push({ ...state, foes: enemiesOf(state) }); });
+/** The enemies in view, the nearest first. */
+function enemiesOf(state) {
+    const now = Date.now();
+    return body.memory.entities.filter(({ living, dying, enemy, seen_at }) => living && !dying && enemy && now - seen_at < 300)
+        .map(({ id, type, x, y, z, height, swelling }) => ({ id, type, x, y, z, height, swelling, away: Math.hypot(x - state.x, z - state.z) })).sort((a, b) => a.away - b.away);
+}
 
 const G = -60;
 const ask = async (command) => (await driver('console', { command })).text;
@@ -772,12 +779,12 @@ async function main() {
                 round--;
                 continue;
             }
-            const { nod: nodded, turns } = head(trace);
+            const { nod: nodded, turns } = head(trace), { share, away } = gaze(trace);
             const health = body.state.health;
             if (died) count.died++;
             else if (wrong !== null) count.failed++;
             else if (!note.startsWith('not won')) count.won++;
-            lines.push(`${died ? 'DIED' : wrong ? 'FAIL' : note.startsWith('not won') ? 'lost' : 'ok'} ${(trace.length / 20).toFixed(1)}s ${(trace.at(-1)?.strikes ?? 0) - (trace[0]?.strikes ?? 0)} blows hp${Math.round(health)} nod${nodded.toFixed(0)} turns${turns.toFixed(1)}`);
+            lines.push(`${died ? 'DIED' : wrong ? 'FAIL' : note.startsWith('not won') ? 'lost' : 'ok'} ${(trace.length / 20).toFixed(1)}s ${(trace.at(-1)?.strikes ?? 0) - (trace[0]?.strikes ?? 0)} blows hp${Math.round(health)} nod${nodded.toFixed(0)} turns${turns.toFixed(1)} on it${(share * 100).toFixed(0)}% away${away}`);
             if (wrong !== null || note) console.log(`      ${name} ${round + 1}: ${wrong ?? note}`);
             if (tracing) writeFileSync(path.join(game, `fight-${name.replaceAll(':', '-')}-${round + 1}.json`), JSON.stringify(trace));
             if (wrong !== null) await driver('screenshot', { name: `fight-${name.replaceAll(':', '-')}-${round + 1}.png` });
