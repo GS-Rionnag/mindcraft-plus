@@ -18,6 +18,7 @@ const DEEP = 24; // blocks to look for the ground under somebody who is in the a
 export const OUT_OF_VIEW = 9;
 
 const LATELY = 10000; // ms since somebody was seen, after which they no longer count
+const TAG_SHOWS = 3000; // ms after which a name tag that was not told of again is gone, as when they sneak
 const NO_BODY = /^(item|experience_orb|arrow|spectral_arrow|item_frame|glow_item_frame|painting|leash_knot|marker|.*_display)$/;
 
 /** The creatures and people that were seen lately, where they were last. */
@@ -36,14 +37,14 @@ export function groundAt({ get }, x, y, z, up_down = UP_DOWN) {
 }
 
 /**
- * The columns one can get to on foot by the ground that was seen, stepping up one block and down three: a Set of "x,z".
+ * The columns one can get to on foot by the ground that was seen, stepping up one block and down three: a Map of "x,z" to the y there.
  * @param {{x, z}} around - looks no further than most from there.
  */
 export function onFoot(world, from, around, most) {
     const start = [Math.floor(from.x), groundAt(world, from.x, from.y, from.z), Math.floor(from.z)];
-    const found = new Set();
+    const found = new Map();
     if (start[1] === null) return found;
-    found.add(`${start[0]},${start[2]}`);
+    found.set(`${start[0]},${start[2]}`, start[1]);
     for (const queue = [start]; queue.length;) {
         const [x, y, z] = queue.pop();
         for (const [nx, nz] of [[x + 1, z], [x - 1, z], [x, z + 1], [x, z - 1]]) {
@@ -51,7 +52,7 @@ export function onFoot(world, from, around, most) {
             if (found.has(key) || Math.abs(nx - around.x) > most || Math.abs(nz - around.z) > most) continue;
             const ny = groundAt(world, nx, y, nz);
             if (ny === null || ny > y + 1 || ny < y - 3) continue;
-            found.add(key);
+            found.set(key, ny);
             queue.push([nx, ny, nz]);
         }
     }
@@ -92,7 +93,7 @@ export class Track {
 
     /** The point over their head where the name tag is, or undefined when none was shown lately, as always with see-all. */
     get tag_at() {
-        if (!this.memory.tags?.some(tag => this._owns(tag))) return undefined;
+        if (!this.memory.tags?.some(tag => this._owns(tag) && Date.now() - tag.seen_at < TAG_SHOWS)) return undefined;
         const { x, y, z, height = 1.8 } = this.at;
         return { x, y: y + height + 0.5, z };
     }

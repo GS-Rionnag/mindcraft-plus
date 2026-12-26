@@ -328,7 +328,8 @@ OutsideAgents ─────┘                  src/body/skills/              
   whether they come at the bot. `Companion` walks with `travel`, ends a walk when they do something that calls for another,
   steps aside, and looks for them where they went out of view. Somebody whose name tag is on the screen is `found` though not `in_view`: it walks
   on towards them and does not look round, and `shows` in the goal of `travel` keeps the head from going down so far that the tag leaves the
-  screen. Where nothing is in the way it walks towards them by itself, since
+  screen. After three tries without a way to a tag it goes back to where it got nearest, says so once, and stands there with its eyes on the name.
+  It goes on by itself when they are in view with nothing in between, or on ground that leads to it. Where nothing is in the way it walks towards them by itself, since
   `travel` looks at the next block of its way, which so near sways. `skills/give.js` is built on it, and throws only when `skills/toss.js`,
   which flies the item by the game's rules, says that it lands at their feet. `skills/place.js` has `stay` and `moveAway`.
 - `skills/creature.js` gets the crosshair on a creature that walks about. `skills/use_on.js` clicks once and tells what was seen

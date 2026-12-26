@@ -274,7 +274,7 @@ test('it does not wait long for somebody who came nearer and is gone', async () 
 for (const tag of [null, () => 'Friend']) test(`behind somebody who walks it goes at their pace, without standing still in between${tag ? ', with a name tag' : ''}`, async () => {
     for (const to of [[0.5, 200], [-60, 150]]) {
         let stops = 0, moved = true;
-        const { gap } = await followed(new SimWorld(), { x: 0.5, z: 4.5, late: 3, smooth: true, drive: (friend, tick) => {
+        const { gap } = await followed(new SimWorld(), { x: 0.5, z: 4.5, late: 3, smooth: true, tag, drive: (friend, tick) => {
             Object.assign(friend, { yaw: Math.atan2(0.5 - to[0], to[1] - 4.5) * 180 / Math.PI, keys: ['forward'], arrived: tick > 400 });
         } }, { after: 1, each: ({ ticks, player }) => {
             const moves = Math.hypot(player.vel.x, player.vel.z) > 0.02;
@@ -410,7 +410,7 @@ for (const tag of [null, () => 'Friend']) test(`it goes round a creature that th
     for (const z of [10, 12, 14]) for (const side of [-2, 2]) for (const keys of [['forward'], ['forward', 'sprint']]) {
         const cow = { id: 500, type: 'cow', x: 0.5, y: 64, z: z + 0.5, height: 1.4 };
         let inside = 0;
-        await followed(new SimWorld(), { x: 0.5, z: 4.5, late: 3, smooth: true, drive: route([[0, z - 4], [side, z], [0, z + 4], [0, z + 16]], keys) }, { after: 20, each: (body) => {
+        await followed(new SimWorld(), { x: 0.5, z: 4.5, late: 3, smooth: true, tag, drive: route([[0, z - 4], [side, z], [0, z + 4], [0, z + 16]], keys) }, { after: 20, each: (body) => {
             shows(body, cow);
             if (Math.abs(body.player.pos.x - cow.x) < 0.7 && Math.abs(body.player.pos.z - cow.z) < 0.7) inside++;
         } });
@@ -422,7 +422,7 @@ for (const tag of [null, () => 'Friend']) test(`it goes round a creature that th
 for (const tag of [null, () => 'Friend']) test(`it is not in the way of somebody who turns round${tag ? ', with a name tag' : ''}`, async () => {
     const wrong = [];
     for (const [x, z] of [[0, 22], [0, 27], [10, 20]]) for (const wait of [0, 30]) for (const keys of [['forward'], ['forward', 'sprint']]) {
-        const { body } = await followed(new SimWorld(), { x: 0.5, z: 4.5, late: 3, smooth: true, drive: route([[x, z], wait, [-x, -12]], keys) }, { after: 10 });
+        const { body } = await followed(new SimWorld(), { x: 0.5, z: 4.5, late: 3, smooth: true, tag, drive: route([[x, z], wait, [-x, -12]], keys) }, { after: 10 });
         if (body.pushed) wrong.push(`${keys.at(-1)} to ${x}, ${z}, stands ${wait}: ${body.pushed} states`);
     }
     assert.deepEqual(wrong, []);

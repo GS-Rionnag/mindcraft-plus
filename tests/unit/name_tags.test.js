@@ -5,12 +5,14 @@ import { ClientBody } from '../../src/body/client_body.js';
 import { WorldMemory } from '../../src/body/memory.js';
 import { gameData } from '../../src/body/outside_agents.js';
 import { attackPlayer } from '../../src/body/skills/fight.js';
+import { follow } from '../../src/body/skills/follow.js';
 import { givePlayer } from '../../src/body/skills/give.js';
 import { find, findSomebody, lookAt, tagsText } from '../../src/body/skills/look.js';
 import { goTo } from '../../src/body/skills/walk.js';
 import { SimWorld } from './helpers/sim_body.js';
 import { SimCompany, runOn } from './helpers/sim_company.js';
-import { play } from './helpers/tag_scenes.js';
+import { Track } from '../../src/body/skills/track.js';
+import { play, route } from './helpers/tag_scenes.js';
 
 const STATE = { x: 0, y: 64, z: 0, eye: 65.62, yaw: 0, pitch: 0 };
 const EYE = [0, 65.62, 0];
@@ -170,4 +172,77 @@ test('a tag is no target: whoever is asked to attack somebody behind a wall stri
     const { failed, message } = await runOn(body, attackPlayer, { player_name: 'Friend', min_health: 6 });
     assert.ok(failed && /only the name tag of Friend/.test(message), message);
     assert.deepEqual(asked, []);
+});
+
+for (const [where, build, open, out] of [
+    ['a closed room', (world) => {
+        for (const z of [8, 19]) world.fill(-6, 64, z, 6, 67, z, 'stone');
+        for (const x of [-6, 6]) world.fill(x, 64, 8, x, 67, 19, 'stone');
+    }, (world) => world.fill(-3, 64, 8, -3, 65, 8, 'air'), [[-2.5, 10], [-2.5, 5], [-14, 3]]],
+    // the door is on the far side, where the bot does not see them come out
+    ['a closed room, out at the back', (world) => {
+        for (const z of [8, 19]) world.fill(-6, 64, z, 6, 67, z, 'stone');
+        for (const x of [-6, 6]) world.fill(x, 64, 8, x, 67, 19, 'stone');
+    }, (world) => world.fill(-3, 64, 19, -3, 65, 19, 'air'), [[-2.5, 17], [-2.5, 24], [14, 26]]],
+    ['a floor above', (world) => {
+        world.fill(-6, 68, 8, 6, 68, 19, 'stone');
+    }, () => {}, [[-2.5, 9], [-2.5, 5], [-14, 3]]],
+]) {
+    test(`to somebody who walks about ${where.startsWith('a floor') ? 'on' : 'in'} ${where} it finds no way: it waits near by, says so once, and goes on when they come out`, async () => {
+        const world = new SimWorld();
+        build(world);
+        const y = where === 'a floor above' ? 69 : 64;
+        // for two and a half minutes to and fro, and then out
+        const paces = route(Array.from({ length: 200 }, (_, i) => [[-3.5, 10.5], [4, 16.5], [-3.5, 16.5], [4, 10.5]][i % 4]).flatMap(point => [point, 20]));
+        const goes = route(out);
+        let left = false;
+        const body = new SimCompany(world, { friend: { x: 0.5, y, z: 12.5, tag: () => 'Friend', drive: (friend, tick) => {
+            if (tick < 3000) return paces(friend);
+            if (!left) open(world);
+            left = true;
+            return goes(friend);
+        } } });
+        const said = [];
+        body.say = (text) => { said.push(text); return Promise.resolve(); };
+        body.most = 6000;
+        const way = [];
+        let after = 0;
+        body.on_tick = () => {
+            if (!body.ctx) return;
+            const { x, z } = body.player.pos;
+            way.push({ x, z, yaw: body.yaw, them: { ...body.friend.pos } });
+            if (body.friend.arrived && left && ++after > 400) body.ctx.interrupted = true;
+        };
+        const { failed, message } = await runOn(body, follow, { target: { player: 'Friend' } });
+        const walked = (steps) => steps.reduce((sum, { x, z }, i) => sum + (i ? Math.hypot(x - steps[i - 1].x, z - steps[i - 1].z) : 0), 0);
+        // where it stood longest, until they come out
+        let stood = [0, 0];
+        for (let i = 0, since = 0; i < Math.min(2900, way.length); i++) {
+            if (Math.hypot(way[i].x - way[since].x, way[i].z - way[since].z) > 0.5) since = i;
+            if (i - since > stood[1] - stood[0]) stood = [since, i];
+        }
+        const stand = way.slice(...stood);
+        const watched = stand.filter(({ x, z, yaw, them }) => Math.abs((((Math.atan2(x - them.x, them.z - z) * 180 / Math.PI - yaw + 180) % 360) + 360) % 360 - 180) < 50).length / stand.length;
+        assert.ok(!failed, message);
+        // before, it walked all the time: some 690 blocks. Who shows at the edge of the floor above is tried again after a minute
+        const all = walked(way.slice(0, 2900));
+        assert.ok(all < (where === 'a floor above' ? 500 : 350), `it walked ${all} blocks`);
+        assert.ok(stand.length > 900, `it stood for ${stand.length} states`);
+        const { x, z } = stand[0];
+        assert.ok(Math.hypot(x, z - 13.5) < 18, `it waits at ${x}, ${z}`);
+        assert.ok(watched > 0.6, `with the eyes on the name for ${watched} of that`);
+        assert.equal(said.length, 1);
+        assert.equal(message.match(/only the name tag of Friend/g).length, 1);
+        const end = way.at(-1);
+        assert.ok(Math.hypot(end.x - end.them.x, end.z - end.them.z) < 6, 'it is with them again');
+    });
+}
+
+test('a name tag that is gone no longer keeps the head up', () => {
+    const { memory } = told({ tags: [tagAt(0, 9)] });
+    const entity = memory.whereabouts(7);
+    const track = new Track({ memory }, { entity, seen: false, name: 'Steve' });
+    assert.ok(track.tag_at);
+    memory.tags[0].seen_at -= 4000;
+    assert.equal(track.tag_at, undefined);
 });
