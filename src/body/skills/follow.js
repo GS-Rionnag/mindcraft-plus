@@ -547,7 +547,8 @@ class Follower extends Companion {
             const gap = this.gap(state);
             // they turned and it cut the corner. To leave here would be to stand until they are some way off, and to run after them
             const slow = track.speed < SNEAKS;
-            rests = gap <= this.keep - SLIDES || rests && slow && gap < this.keep;
+            // with no space between letting go and going on, it tapped the key several times a second
+            rests = gap <= this.keep - SLIDES || rests && gap < this.keep - (slow ? 0 : SLIDES - 0.3);
             if (!left && rests && track.moving && track.in_view && state.on_ground && !track.nears(state, COMING)) {
                 await this.hold([]);
                 await this.keepInView(state);
@@ -580,7 +581,7 @@ class Follower extends Companion {
             // the game goes on running until forward is let go. It came too near then, stood still, and ran again
             else if (this.held.includes('sprint')) keys.length = 0;
             if (rise <= (runs ? 1.3 : 0.8)) keys.push('jump');
-            // It tapped the key four times a second behind somebody who sneaks. Who sneaks does not get down a step
+            // At its own pace it would stand most of the time behind somebody who sneaks. Who sneaks does not get down a step
             else if (keys.length && slow && track.moving && gap < this.keep + SETS_OFF && Math.abs(track.ground.y - state.y) < 0.1) keys.push('sneak');
             await this.hold(keys);
         }
