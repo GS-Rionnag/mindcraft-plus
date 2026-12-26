@@ -33,6 +33,8 @@ When the owner says to leave a chest, barrel, furnace or crafting table alone, u
 <REMEMBERED>
 `;
 const REMEMBERED = '<REMEMBERED>'; // where that goes in a prompt
+const REFUSES = /\b(no|nope|not|never|don['’]?t|won['’]?t|shut|closed|nee|niet|nooit)\b/i; // "yes, no problem" is asked once more
+const AGREES = /^\W*(yes|yeah|yep|ok|okay|sure|fine|ja|go ahead)\b/i;
 const SPOKEN = 3; // of the owner's latest messages say what is being talked about
 
 const BRAIN_FAILED = 'My brain disconnected, try again.'; // what every provider in src/models answers when it fails
@@ -108,7 +110,7 @@ export class ClientAgent extends Agent {
         this.bot = new AgentRecord();
         const link = new ClientLink(clientConfig());
         // not in bots/, where loading an older session deletes what is newer
-        this.body = new ClientBody(link, new Notebook(`./memories/${this.name}`));
+        this.body = new ClientBody(link, new Notebook(`./memories/${this.name}`, undefined, './memories'));
         this.runner = new TaskRunner(this.body, TASKS);
         this.driver = { name: this.name };
         this.kept = new KeptStops(`./bots/${this.name}/stopped.json`);
@@ -205,6 +207,11 @@ export class ClientAgent extends Agent {
         return this.for_goal.getStore()?.words ?? null;
     }
 
+    /** The same, and in a turn of a goal what they said last: with a goal going on, the turn they began is over after one answer. */
+    latestWords() {
+        return this.ownersWords() ?? (this.for_goal.getStore()?.goal ? this.last_words : null);
+    }
+
     /** Whether the owner gave the command that runs themselves, typed or picked on the web page, and not the model. */
     ownerDidIt() {
         return this.for_goal.getStore()?.by_hand === true;
@@ -218,7 +225,7 @@ export class ClientAgent extends Agent {
         this.begun = new AsyncLocalStorage(); // the period in which the code that asks was begun
         this.heard = []; // what the owner said and was not begun to be answered
         this.last_words = null; // what they said last, for a ban that takes the model a look first
-        this.lift = { asked: null, answered: null }; // the block of which the owner was asked whether it may be opened, and that of the question their latest message came after
+        this.lift = { asked: new Set(), answered: new Set(), requests: new Set() }; // the blocks of which the owner was asked whether they may be opened, those their latest message can have said yes to, and the messages that led to such a question
         this.for_goal = new AsyncLocalStorage(); // {goal, next, words}: the SelfPrompter a turn was begun by, null when it was not a goal, the one after it when the turn itself ended the goal, and what the owner said when they began it
         this.cut = { task: null, goal: null, turn: false, ...stopped }; // what a stop cut off, for /bot resume
         this.runner.on('stopped', (reason, driver) => this._stopped(reason, driver));
@@ -422,8 +429,10 @@ export class ClientAgent extends Agent {
         const last = source === 'system' ? -1 : this.heard.lastIndexOf(message);
         const words = last < 0 ? null : this.heard.splice(0, last + 1).join(' ');
         if (words !== null) {
+            // a no is no yes, and neither is a request that led to the question, said once more
+            const yes = !REFUSES.test(words) && (AGREES.test(words) || !this.lift.requests.has(words.trim().toLowerCase()));
             this.last_words = words;
-            this.lift = { asked: null, answered: this.lift.asked };
+            this.lift = { ...this.lift, asked: new Set(), answered: yes ? this.lift.asked : new Set() };
         }
         // only the goal's loop asks without a limit
         return this.for_goal.run({ goal: max_responses === -1 ? this.self_prompter : null, next: null, words }, () => this._turn(() => super.handleMessage(source, message, max_responses)));

@@ -9,6 +9,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { buildCommand } from '../../src/agent/commands/index.js'; // from the list the client has put in place
 import { ClientBody } from '../../src/body/client_body.js';
+import { clientActions } from '../../src/body/client_commands.js';
 import { Notebook, roughly, when } from '../../src/body/remember/notebook.js';
 import { KeptFile } from '../../src/body/remember/store.js';
 import { brainAgent, until, use, withOutside } from './helpers/drivers.js';
@@ -32,8 +33,8 @@ function folder(t) {
 const opened = [];
 
 /** Notes in a world in which chests and barrels are where blocks says. */
-function open(dir, { world = OWN, dimension = 'overworld', blocks = {} } = {}) {
-    const notes = new Notebook(dir, (...at) => blocks[at.join()]);
+function open(dir, { world = OWN, dimension = 'overworld', blocks = {}, all } = {}) {
+    const notes = new Notebook(dir, (...at) => blocks[at.join()], all);
     notes.enter(world, dimension);
     opened.push(notes);
     return notes;
@@ -331,10 +332,85 @@ test('a ban holds for a small chest that becomes half of a double one, whichever
 test('it says which others of the kind are not left alone', () => {
     const blocks = Object.fromEntries([-2, 0, 2].map(x => [`${x},64,5`, { name: 'barrel' }]));
     const notes = open(null, { blocks });
-    notes.nearest = (name, from, range, except) => [[-2, 64, 5], [0, 64, 5], [2, 64, 5]].filter(at => !except(at)).map(([x, y, z]) => ({ x, y, z }))[0];
+    notes.nearest = (name, from, range, except) => [[-2, 64, 5], [0, 64, 5], [2, 64, 5]].filter(at => name === 'barrel' && !except(at)).map(([x, y, z]) => ({ x, y, z }))[0];
     assert.match(notes.forbid([0, 64, 5], 'never take from my barrels').text, /Not left alone: barrel \(-2, 64, 5\), \(2, 64, 5\)\. If more than one was meant/);
     assert.match(notes.forbid([-2, 64, 5], 'never take from my barrels').text, /Not left alone: barrel \(2, 64, 5\)\./);
     assert.doesNotMatch(notes.forbid([2, 64, 5], 'never take from my barrels').text, /Not left alone/);
+});
+
+test('it names every kind of box near there that is not left alone, also from an earlier day', () => {
+    const blocks = { '0,64,5': 'chest', '0,64,-5': 'barrel', '3,64,-5': 'barrel', '1,64,8': 'trapped_chest', '2,64,8': 'furnace' };
+    const notes = open(null, { blocks: Object.fromEntries(Object.entries(blocks).map(([at, name]) => [at, { name }])) });
+    notes.nearest = (name, from, range, except) => Object.entries(blocks).map(([at, kind]) => ({ kind, at: at.split(',').map(Number) }))
+        .filter(({ kind, at }) => kind === name && !except(at)).map(({ at: [x, y, z] }) => ({ x, y, z }))[0];
+    notes.noteChest(chestAt(-6, 64, 5), { iron_ingot: 2 }, false);
+    const { text } = notes.forbid([0, 64, 5], 'everything here is Tom\'s, leave it alone');
+    for (const other of ['trapped_chest (1, 64, 8)', 'furnace (2, 64, 8)', 'chest (-6, 64, 5)', 'barrel (0, 64, -5), (3, 64, -5)']) assert.ok(text.includes(other), `${other}: ${text}`);
+});
+
+test('what the owner told one bot to leave alone holds for all, and is lifted for all', async t => {
+    const all = folder(t), blocks = { [BARREL.join()]: { name: 'barrel' } };
+    const bot = (name, world = OWN) => open(path.join(all, name), { all, blocks, world });
+    const andy = bot('andy');
+    andy.forbid(BARREL, 'never take from my barrel');
+    andy.noteChest(chestAt(...IRON), { iron_ingot: 3 }, false);
+    await andy.saved();
+    const claude = bot('claude');
+    assert.equal(claude.banOn(BARREL, 'barrel').words, 'never take from my barrel');
+    assert.match(claude.lines(HERE, ''), /never take from my barrel/);
+    assert.equal(claude.chest(IRON), null, 'the other notes stay with the bot');
+    assert.equal(bot('claude', 'single:Other#5').banOn(BARREL, 'barrel'), null);
+    assert.equal(claude.permit(BARREL, 'go on', 'Codex').done, false);
+    assert.ok(claude.permit(BARREL, 'you can use it').done);
+    for (const notes of [claude, andy, bot('andy'), bot('third')]) assert.equal(notes.banOn(BARREL, 'barrel'), null);
+    assert.deepEqual([...andy.news, ...claude.news], []);
+
+    const visiting = bot('andy', `${TOMS}#5`);
+    visiting.forbid(BARREL, 'that is Tom\'s');
+    await visiting.saved();
+    const same = bot('claude', `${TOMS}#6`);
+    assert.ok(same.banOn(BARREL, 'barrel'), 'of a visit without a name');
+    same.permit(BARREL, 'it is mine now');
+    assert.equal(bot('andy', `${TOMS}#7`).banOn(BARREL, 'barrel'), null);
+});
+
+test('the notes of another bot are never put right or written over', async t => {
+    const all = folder(t), blocks = { [BARREL.join()]: { name: 'barrel' } }, file = path.join(all, 'andy', 'yours.txt');
+    const andy = open(path.join(all, 'andy'), { all, blocks });
+    andy.forbid(BARREL, 'never take from my barrel');
+    await andy.saved();
+    writeFileSync(file, '');
+    const claude = open(path.join(all, 'claude'), { all, blocks });
+    assert.ok(claude.banOn(BARREL, 'barrel'), 'by the copy');
+    assert.equal(readFileSync(file, 'utf8'), '');
+    assert.deepEqual(claude.news, []);
+});
+
+test('that a banned barrel is gone is not said again on the next day, unless it was back', async t => {
+    const dir = folder(t), blocks = { [BARREL.join()]: { name: 'barrel' } };
+    const first = open(dir, { blocks });
+    first.forbid(BARREL, 'not my barrel');
+    const day = async (name) => {
+        const now = { [BARREL.join()]: undefined };
+        const notes = open(dir, { blocks: now });
+        notes.see(seen([1, 64, 1], 'air')); // before it comes into view
+        now[BARREL.join()] = { name };
+        notes.see(seen(BARREL, name));
+        await notes.saved();
+        return notes.news.length;
+    };
+    const told = [];
+    for (const name of ['air', 'air', 'air', 'barrel', 'air', 'air']) told.push(await day(name));
+    assert.deepEqual(told, [1, 0, 0, 0, 1, 0]);
+});
+
+test('an address that an old mod sends in place of the mark is not kept', async t => {
+    const dir = folder(t);
+    const notes = open(dir, { world: 'server:play.example.test:25566#3' });
+    notes.nameServer('Tom');
+    notes.noteChest(chestAt(...IRON), { coal: 1 }, false);
+    await notes.saved();
+    assert.doesNotMatch(readFileSync(path.join(dir, 'servers.txt'), 'utf8'), /example/);
 });
 
 test('a banned barrel that is gone from its place is said once, and shulker boxes can be banned too', () => {
@@ -577,6 +653,44 @@ test('the model cannot lift a ban by itself: the program asks the owner, and onl
         assert.equal(notes.banOn(BARREL, 'barrel'), null);
         await next('Fine.');
     }, {}, { [BARREL.join()]: 'barrel' });
+});
+
+test('a no and the same request once more lift nothing, and one yes is for all that was asked, also with a goal', { timeout: 20000 }, async () => {
+    const barrels = [BARREL, [6, 64, 5], [7, 64, 5]];
+    await withOutside(async t => {
+        const agent = brainAgent(t);
+        const { notes } = t.body;
+        for (const at of barrels) notes.forbid(at, 'never take from my barrels');
+        const shut = () => barrels.filter(at => notes.banOn(at, 'barrel')).length;
+        const lift = (at) => use('mayOpenAgain', { block: { block_loc: at } });
+        const turn = async (text, ...answers) => {
+            for (const answer of [...answers, 'Fine.']) {
+                const count = agent.asked.length;
+                if (text) agent.hear('owner', text);
+                text = null;
+                await until(t.body, () => agent.asked.length > count || agent.asked.some(({ answered }) => !answered));
+                agent.asked.find(({ answered }) => !answered).answer(answer);
+            }
+            await until(t.body, () => !agent.period.turns);
+        };
+        await turn('get me 5 iron', lift(BARREL));
+        for (const text of ['no, leave it shut!', 'get me 5 iron', 'Get me 5 iron', 'don\u2019t']) {
+            await turn(text, lift(BARREL));
+            assert.equal(shut(), 3, text);
+        }
+        await turn('what are you doing?');
+        await turn('you can use my barrels again', ...barrels.map(lift));
+        assert.equal(shut(), 3);
+        await turn('yes', ...barrels.map(lift));
+        assert.equal(shut(), 0);
+        assert.equal(agent.said.filter(text => /told me/.test(text)).length, 8);
+
+        // a goal's turn asks about the ones that the owner's own turn had no room for
+        notes.forbid(BARREL, 'never take from my barrels');
+        agent.for_goal.run({ goal: agent.self_prompter }, () => { agent.last_words = 'you can use my barrels again'; });
+        await agent.for_goal.run({ goal: agent.self_prompter }, () => clientActions().find(({ name }) => name === '!mayOpenAgain').perform(agent, { block_loc: BARREL }));
+        assert.ok(agent.lift.asked.has(String(BARREL)));
+    }, {}, Object.fromEntries(barrels.map(at => [at.join(), 'barrel'])));
 });
 
 test('with a goal going on, a ban that takes a look first is made in the owner\'s words', { timeout: 20000 }, async () => {

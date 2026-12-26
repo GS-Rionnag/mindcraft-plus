@@ -233,7 +233,8 @@ OutsideAgents ─────┘                  src/body/skills/              
 - `remember/yours.js` has what the owner told it to leave alone, in their words, in `yours.txt`. The program only adds lines, and the
   owner may edit it. The model says which block is meant, but the ban holds in code: `atBlock` opens nothing that is under one, and `mine.js` does
   not dig it. The brain's commands take the words from the owner's own message, and work only in a turn that it began. Only `leaveAlone` also takes their latest words later,
-  since a goal can go on after one look at the block. `mayOpenAgain` first has the program ask the owner, and lifts the ban only in the turn that their next message begins. What
+  since a goal can go on after one look at the block. `mayOpenAgain` first has the program ask the owner, and lifts the ban only in the turn that their next message begins, unless that is a refusal or the same request again. `Notebook` reads the bans of
+  all bots, from every folder in `memories/`, and lifts one in the file it is in. The other notes are the bot's own. What
   an outside agent says is marked as told by it, and it cannot lift what the owner said.
 - `remember/store.js` writes a file beside the old one, forces it to disk, and keeps the one before for when it is damaged.
 - A server is a new world at every visit, because another world may be behind the same address. The mod names it

@@ -20,13 +20,15 @@ const MOST_LINES = 10;
 const MOST_BANS = 3; // lines of those
 const MOST_CHANGES = 2;
 const DIFFERENT = 2; // noted chests that are not there, and it is not the server it was taken for
+const OTHERS_MS = 5000; // how often it looks whether there are notes of another bot
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const CHESTS = ['chest', 'trapped_chest', 'barrel'];
 const PAIRS = ['chest', 'trapped_chest']; // two of these make a double one
 const OPENS = [...CHESTS, 'furnace', 'blast_furnace', 'smoker', 'crafting_table', 'ender_chest', 'hopper', 'dropper', 'dispenser'];
 const OPENS_TOO = /(^|_)(shulker_box|copper_chest)$/; // in every colour and state. The bot opens none of these, but it could dig them
-const MOST_OTHERS = 4; // blocks of the same kind that are said not to be left alone
+const OTHERS = [...CHESTS, 'furnace', 'blast_furnace', 'smoker'];
+const MOST_OTHERS = 6; // blocks that are said not to be left alone
 const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const TOWARDS = { east: [1, 0], west: [-1, 0], south: [0, 1], north: [0, -1] };
 const ALONG = { north: 0, south: 0, east: 2, west: 2 }; // the axis on which the halves of a chest lie, by where it faces
@@ -34,6 +36,7 @@ const SAY_NOTHING = new Set('the and for you get with from into some all any wha
 
 const beside = (a, b) => a[1] === b[1] && Math.abs(a[0] - b[0]) + Math.abs(a[2] - b[2]) === 1;
 const awayFrom = ({ x, y, z }, at) => Math.hypot(at[0] + 0.5 - x, at[1] + 0.5 - y, at[2] + 0.5 - z);
+const middle = ([x, y, z]) => ({ x: x + 0.5, y: y + 0.5, z: z + 0.5 });
 const column = (x, z) => x * 2 ** 26 + z; // no two are the same within the 30 million blocks of a world
 /** Whether a block that is joined to another, as the mod says it, is joined to the one at b. */
 const joins = (joined, a, b) => !!joined && a[0] + TOWARDS[joined][0] === b[0] && a[2] + TOWARDS[joined][1] === b[2];
@@ -88,9 +91,13 @@ export class Notebook {
     /**
      * @param {string | null} folder - where the notes are kept. Without one they last until the program ends.
      * @param {function(number, number, number): Object} [block] - the block seen last at a place, as WorldMemory.get.
+     * @param {string | null} [all] - the folder with those of all bots. What the owner told any of them to leave alone, all do.
      */
-    constructor(folder = null, block = () => undefined) {
+    constructor(folder = null, block = () => undefined, all = null) {
         this.folder = folder;
+        this.all = all;
+        this.others = new Map(); // of the other bots, by folder: {yours, had}
+        this.others_at = 0; // when it last looked which there are
         this.block = block;
         this.nearest = () => undefined; // the nearest block of a name that was seen, as WorldMemory.nearest
         this.news = []; // what the owner has to be told
@@ -104,7 +111,8 @@ export class Notebook {
         this.place = this._empty(); // what is noted there
         this.older = null; // what was noted under the name of a server that is not certain. Only read
         this.against = new Set(); // the notes in it that were seen to be wrong
-        this.moved = new Set(); // the bans of which was said that the block is gone
+        this.moved_file = new KeptFile(folder && path.join(folder, 'moved.txt'));
+        this.moved = new Set(this._parse(this.moved_file.read())); // the bans of which was said that the block is gone
         this.forgetting = null;
         this.server_file = new KeptFile(folder && path.join(folder, 'servers.txt'));
         this.servers = {
@@ -132,6 +140,21 @@ export class Notebook {
         }
     }
 
+    /** The bans that hold, of all bots. from: the Yours each is in, as it has to be lifted there. */
+    _bans() {
+        if (this.all && Math.abs(Date.now() - this.others_at) > OTHERS_MS) {
+            this.others_at = Date.now();
+            const names = existsSync(this.all) ? readdirSync(this.all) : [];
+            for (const name of names) {
+                const folder = path.join(this.all, name);
+                if (this.others.has(folder) || path.resolve(folder) === path.resolve(this.folder)) continue;
+                const servers = this._parse(new KeptFile(path.join(folder, 'servers.txt')).read());
+                this.others.set(folder, { yours: new Yours(path.join(folder, 'yours.txt'), null), had: servers?.had ?? {} });
+            }
+        }
+        return [this.yours, ...[...this.others.values()].map(({ yours }) => yours)].flatMap(from => from.bans().map(ban => ({ ...ban, from })));
+    }
+
     // ---- where one is ----
 
     /** The player is in this dimension of this world now. */
@@ -149,7 +172,7 @@ export class Notebook {
     _knownBefore() {
         const name = this.world.replace(/^single:|#\d*$/g, '');
         if (!this.folder || !slug(name) || existsSync(path.join(this.folder, this.key))) return;
-        const bans = this.yours.bans();
+        const bans = this._bans();
         const before = bans.filter(({ world }) => world !== this.key && world.replace(/-[^-]*$/, '') === `world-${slug(name)}`);
         if (!before.length || bans.some(({ world }) => world === this.key)) return;
         const some = before.slice(0, MOST_BANS).map(ban => `"${ban.words}" (${ban.name} ${placeText(ban.at)})`).join(', ');
@@ -165,7 +188,7 @@ export class Notebook {
             return;
         }
         this.visit = `visit-${hash(world)}`;
-        if (this.servers.visit !== this.visit) this._newVisit(world.slice('server:'.length, world.lastIndexOf('#')));
+        if (this.servers.visit !== this.visit) this._newVisit(/^server:([0-9a-f]{32})#/.exec(world)?.[1] ?? '');
         this.key = this.servers.matched ? this.servers.current : this.visit;
     }
 
@@ -332,9 +355,9 @@ export class Notebook {
 
     /** Has the bans of a visit hold under the name of the server. One line each holds then, for the owner to take out. */
     _moveBans(visit, key) {
-        for (const ban of this.yours.bans().filter(({ world }) => world === visit)) {
-            this.yours.add({ ...ban, world: key });
-            this.yours.add({ ...ban, words: 'it is under the name of the server now', open: true });
+        for (const { from, ...ban } of this._bans().filter(({ world }) => world === visit)) {
+            from.add({ ...ban, world: key });
+            from.add({ ...ban, words: 'it is under the name of the server now', open: true });
             this.servers.given.push({ ...ban, world: key });
         }
     }
@@ -477,14 +500,22 @@ export class Notebook {
             if (world !== this.key && !(this.is_certain && world === this.servers.current)) continue; // it may be of another server
             const now = this.block(...at);
             const id = `${world} ${this._idOf({ at })} ${name}`;
-            if (!now || now.name === name || name.endsWith('copper_chest') && now.name.endsWith('copper_chest')) this.moved.delete(id); // copper goes green
-            else if (!this.moved.has(id)) {
+            if (!now) continue;
+            if (now.name === name || name.endsWith('copper_chest') && now.name.endsWith('copper_chest')) { // copper goes green
+                if (this.moved.delete(id)) this._saveMoved();
+            } else if (!this.moved.has(id)) {
                 this.moved.add(id);
+                this._saveMoved();
                 const text = `The ${name} at ${placeText(at)}, of which ${by ?? 'the owner'} said "${words}", is gone.`;
                 this.news.push(`The ${name} at ${placeText(at)}, of which ${by ?? 'you'} said "${words}", is gone. If it was moved, tell me which one to leave alone now.`);
                 this.changes.push({ at: Date.now(), text });
             }
         }
+    }
+
+    /** It is said once, and not on every day again. */
+    _saveMoved() {
+        this.moved_file.save(JSON.stringify([...this.moved]));
     }
 
     /** The notes of what is seen now: [{note, same}]. */
@@ -527,12 +558,13 @@ export class Notebook {
 
     _bansHere() {
         const { visit, servers } = this;
+        const bans = this._bans();
         // While it is not certain which server it is, it may be any of those the owner spoke of. A chest too many stays shut then.
         // Bans of a visit without a name hold until they are lifted, as nothing says which server that was, and so do those under
         // any name that this address had: no naming may end a ban
-        const had = visit && servers.had[servers.mark] || [];
+        const had = visit ? [servers, ...this.others.values()].flatMap(({ had }) => had[servers.mark] ?? []) : [];
         const any = visit && !this.is_certain;
-        return this.yours.bans().filter(({ world, dimension }) => dimension === this.dimension &&
+        return bans.filter(({ world, dimension }) => dimension === this.dimension &&
             (world === this.key || visit && (world === servers.current || world.startsWith('visit-') || had.includes(world) || any && world.startsWith('server-'))));
     }
 
@@ -552,26 +584,36 @@ export class Notebook {
         if (problem) return { done: false, text: problem };
         const name = this._opens(at);
         if (!name) return { done: false, text: `You have not seen a chest, barrel, furnace or anything else that opens at ${placeText(at)}. Look at it first, or ask the owner which one is meant.` };
-        if (by && this.yours.bans().filter(ban => ban.by).length >= MOST_TOLD) return { done: false, text: `Outside agents have had ${MOST_TOLD} things left alone already, which is as many as they can. The owner can say it with /bot.` };
+        if (by && this._bans().filter(ban => ban.by).length >= MOST_TOLD) return { done: false, text: `Outside agents have had ${MOST_TOLD} things left alone already, which is as many as they can. The owner can say it with /bot.` };
         const old = this.banOn(at, name);
         if (by && old && !old.by) return { done: true, text: `The owner said so already: "${old.words}".` };
         const ban = { name, at, world: this.key, dimension: this.dimension, by, words };
         const kept = this.yours.add(ban);
         if (this.visit && this.key !== this.visit) this._saveServers({ given: [...this.servers.given, ban] });
-        return { done: true, text: `The ${name} at ${placeText(at)} stays shut from now on: "${oneLine(words)}".${this._othersText(name, at)}${kept ? '' : ' It could not be written down, so say it again after mindcraft was closed.'}` };
+        return { done: true, text: `The ${name} at ${placeText(at)} stays shut from now on: "${oneLine(words)}".${this._othersText(at)}${kept ? '' : ' It could not be written down, so say it again after mindcraft was closed.'}` };
     }
 
-    /** The other blocks of a kind that were seen near one, and are not left alone: "my barrels" may have meant them too. */
-    _othersText(name, [x, y, z]) {
-        const others = [];
-        const except = (at) => others.some(other => other.join() === at.join()) || this.banOn(at, name) !== null;
-        while (others.length <= MOST_OTHERS) {
-            const next = this.nearest(name, { x: x + 0.5, y: y + 0.5, z: z + 0.5 }, NEAR, except);
-            if (!next) break;
-            others.push([next.x, next.y, next.z]);
+    /**
+     * The chests, barrels and furnaces that it knows near a block and that are not left alone, of whatever kind: "never take from
+     * my barrels" and "everything here is Tom's" may have meant them too, and what is not said to be open the owner takes to be shut.
+     */
+    _othersText(at) {
+        const from = middle(at);
+        const others = this.near(from, NEAR).filter(note => !this.banOn(note.at, note.name)).flatMap(note => halves(note).map(half => ({ name: note.name, at: half, noted: note.at })));
+        const known = (name, place) => others.some(other => other.at.join() === place.join()) || this.banOn(place, name) !== null;
+        for (const name of OTHERS) {
+            for (let i = 0; i <= MOST_OTHERS; i++) {
+                const next = this.nearest(name, from, NEAR, place => known(name, place));
+                if (!next) break;
+                const place = [next.x, next.y, next.z], half = this.halfOf(place, name);
+                for (const one of half ? [place, half] : [place]) others.push({ name, at: one, noted: place });
+            }
         }
-        if (!others.length) return '';
-        return ` Only that one. Not left alone: ${name} ${others.slice(0, MOST_OTHERS).map(placeText).join(', ')}${others.length > MOST_OTHERS ? ' and more' : ''}. If more than one was meant, each has to be named.`;
+        const once = others.filter(other => other.at.join() === other.noted.join()).sort((a, b) => awayFrom(from, a.at) - awayFrom(from, b.at));
+        if (!once.length) return '';
+        const kinds = Map.groupBy(once.slice(0, MOST_OTHERS), ({ name }) => name);
+        const text = [...kinds].map(([name, places]) => `${name} ${places.map(({ at }) => placeText(at)).join(', ')}`).join(', ');
+        return ` Only that one. Not left alone: ${text}${once.length > MOST_OTHERS ? ' and more' : ''}. If more than one was meant, each has to be named.`;
     }
 
     /**
@@ -595,7 +637,7 @@ export class Notebook {
         if (!bans.length) return { done: false, text: `Nothing was said about a block at ${placeText(at)}.` };
         const own = by && bans.find(ban => !ban.by);
         if (own) return { done: false, text: `The owner told the bot themselves: "${own.words}". Only they can lift that, with /bot in the game.` };
-        const kept = bans.map(ban => this.yours.add({ ...ban, by, words, open: true })).every(written => written);
+        const kept = bans.map(({ from, ...ban }) => from.add({ ...ban, by, words, open: true })).every(written => written);
         const { given } = this.servers;
         if (this.visit && given.length) this._saveServers({ given: given.filter(ban => !bans.some(({ at: lifted, dimension }) => lifted.join() === ban.at.join() && dimension === ban.dimension)) });
         return { done: true, text: `The ${bans[0].name} at ${placeText(bans[0].at)} may be opened again.${kept ? '' : ' That could not be written down, so it will be shut again after mindcraft was closed.'}` };
@@ -686,6 +728,6 @@ export class Notebook {
     /** Resolves when all is on disk. */
     async saved() {
         await this.forgetting;
-        await Promise.all([this.server_file, this.yours.copy, ...[...this.places.values()].map(({ file }) => file)].map(file => file.saved()));
+        await Promise.all([this.server_file, this.moved_file, this.yours.copy, ...[...this.places.values()].map(({ file }) => file)].map(file => file.saved()));
     }
 }

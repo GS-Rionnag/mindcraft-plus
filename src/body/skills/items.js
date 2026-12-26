@@ -10,6 +10,7 @@ import { Misclick, OUTSIDE, PLAYER, REFUSED, inInventory, roomIn, settleMoved } 
 export const CHESTS = ['chest', 'trapped_chest', 'barrel'];
 const CHEST_SCREENS = [/^generic_9x\d$/];
 const MAX_CHESTS = 6; // looked into for one request
+const FAR = 3 * NEAR; // blocks from itself to a chest that is near where it was asked: looking for a way to another can lead it far off
 const MAX_FAILED = 4; // chests that did not open. One it found no way to counts as two, since that takes far longer
 const PICKED_UP_AFTER = 50; // states. What was thrown can be picked up again after 40 ticks
 const OPENING = 30; // degrees. What is thrown through a slit may not get through
@@ -201,9 +202,9 @@ async function* likely(ctx, wanted, start) {
     }
     yield* again(({ items }) => wanted().some(name => items[name]));
     const noted = (name, at) => notes.chest(at) !== null || !isNear(start, at);
-    const found = await search(ctx, CHESTS, NEAR, [], noted);
+    const found = await search(ctx, CHESTS, FAR, [], noted);
     yield* found;
-    if (found.length) yield* await search(ctx, CHESTS, NEAR, found, noted);
+    if (found.length) yield* await search(ctx, CHESTS, FAR, found, noted);
     yield* again(note => !notes.isFresh(note));
 }
 
@@ -220,17 +221,18 @@ const beside = (a, b) => a[1] === b[1] && Math.abs(a[0] - b[0]) + Math.abs(a[2] 
  * Opens one chest after the other until the work is done.
  * @param {Object[] | AsyncIterable<Object>} places
  * @param {function(Work, Object): Promise<boolean>} fn - returns whether that was all.
+ * @returns {Promise<Object[]>} the chests that did not open, {place, problem}, when others did. When none did it says so itself.
  */
 async function eachChest(ctx, places, fn) {
     let opened = 0, failed = 0;
     const { notes } = ctx.body;
     const done = [];
-    const problems = [];
+    const not_opened = []; // {place, problem}, a double chest once
     let gave_up = null;
     for await (const place of places) {
         // the other half of a double chest that was looked into
         if (done.some(({ big, name, block, half }) => big && name === place.name && (half ? half.join() === place.block.join() : beside(block, place.block)))) continue;
-        const { problem, no_way, result } = await atBlock(ctx, place, CHEST_SCREENS, async work => {
+        const { problem, no_way, in_the_way, result } = await atBlock(ctx, place, CHEST_SCREENS, async work => {
             done.push({ ...place, big: work.screen.type === 'generic_9x6', half: notes.halfOf(place.block, place.name) });
             try {
                 return { finished: await fn(work, place) };
@@ -239,17 +241,22 @@ async function eachChest(ctx, places, fn) {
             }
         });
         if (problem) {
-            problems.push(problem);
+            const half = notes.halfOf(place.block, place.name);
+            // what is before one half need not be before the other
+            if (half && !in_the_way) done.push({ ...place, big: true, half });
+            if (half && not_opened.some(other => other.place.block.join() === half.join())) continue;
+            not_opened.push({ place, problem });
             failed += no_way ? 2 : 1;
             if (failed < MAX_FAILED) continue;
-            gave_up = `You did not try any others, after ${problems.length} chests that you could not open.`;
+            gave_up = `You did not try any others, after ${not_opened.length} chests that you could not open.`;
             break;
         }
         opened++;
         if (result.finished || opened >= MAX_CHESTS) break;
     }
-    if (!opened) problems.forEach(problem => ctx.fail(problem));
+    if (!opened) not_opened.forEach(({ problem }) => ctx.fail(problem));
     if (gave_up) ctx.log(gave_up);
+    return opened ? not_opened : [];
 }
 
 /** What went from one side to the other, in all chests of a task. */
@@ -330,6 +337,7 @@ export async function takeFromChest(ctx, { items, chest }) {
     const { notes } = ctx.body;
     const { x, y, z } = ctx.body.state;
     const start = { x, y, z };
+    let not_opened = [];
     let tried = false; // a chest that did not open is told by eachChest
     async function* each() {
         for await (const place of chest ? await chests(ctx, chest) : likely(ctx, () => names.filter(name => got.of(name) < wanted.get(name)), start)) {
@@ -337,7 +345,7 @@ export async function takeFromChest(ctx, { items, chest }) {
             yield place;
         }
     }
-    await got.during(() => eachChest(ctx, each(), async (work, place) => {
+    await got.during(async () => { not_opened = await eachChest(ctx, each(), async (work, place) => {
         const thought = notes.chest(place.block);
         for (const name of names) {
             if (thought?.items[name] && !work.count(['container'], name))
@@ -361,7 +369,7 @@ export async function takeFromChest(ctx, { items, chest }) {
         got.add(taken);
         for (const name of names) seen[name] = (seen[name] ?? 0) + work.count(['container'], name);
         return full || refused.size > 0 || [...wanted].every(([name, count]) => got.of(name) >= count);
-    }));
+    }); });
     const lacking = names.filter(name => got.of(name) < wanted.get(name));
     // what else it knows of, which the driver may want to go to or ask about
     const known = () => chest || full || refused.size || !lacking.length ? [] : [...notes.shutNear(ctx.body.state), notes.farther(lacking, ctx.body.state, start)].filter(text => text);
@@ -379,6 +387,10 @@ export async function takeFromChest(ctx, { items, chest }) {
         if (refused.has(name)) ctx.fail(`${REFUSED} ${name} stayed in ${where}.`);
         else if (full && seen[name]) ctx.fail(`Your inventory is full: ${seen[name]} ${name} stayed in ${where}.`);
         else ctx.fail(has ? `There were only ${has} of the ${count} ${name} in ${where}.` : `There is no ${name} in ${where}.`);
+    }
+    for (const { place, problem } of not_opened) {
+        const held = lacking.filter(name => notes.chest(place.block)?.items[name]);
+        if (held.length) ctx.log(`You remember ${held.join(' and ')} in one that you did not get open. ${problem}`);
     }
     known().forEach(text => ctx.log(text));
 }

@@ -39,27 +39,29 @@ const toldBoth = (change) => async (agent, ...args) => {
 
 /**
  * Lifts a ban. The model may misread what the owner wants, or what somebody wrote on a chest, so the program asks the owner
- * itself, and only when they have written again can the model lift it. What they pick on the web page needs no question.
+ * itself, and only when they have written again, and no refusal, can the model lift it. One answer is for all that was asked. What they pick on the web page needs no question.
  */
 async function mayOpenAgain(agent, { block_loc }) {
     if (!agent.body.state) return pad('The Minecraft client is not connected, or not in a world.');
     const { notes } = agent.body;
-    const words = agent.ownersWords();
+    const words = agent.latestWords();
+    const block = String(block_loc);
     if (!words) return pad('Only the owner decides that. Do it when they have just said so.');
-    if (agent.ownerDidIt() || agent.lift.answered === String(block_loc)) {
+    if (agent.ownerDidIt() || agent.lift.answered.has(block)) {
         const { text, done } = notes.permit(block_loc, words);
         if (!done) return pad(text);
-        agent.lift.answered = null;
+        agent.lift.answered.delete(block);
         await agent.openChat(text);
         return pad(`${text} The owner was told this.`);
     }
     const { text, done } = notes.askToLift(block_loc);
     if (!done) return pad(text);
-    if (agent.lift.asked !== String(block_loc)) {
-        agent.lift.asked = String(block_loc);
+    if (!agent.lift.asked.has(block)) {
+        agent.lift.asked.add(block);
+        agent.lift.requests.add(words.trim().toLowerCase());
         await agent.openChat(text);
     }
-    return pad(`It stays shut for now. The owner was asked: ${text} Say nothing more about it and wait. Only when their next message says yes, use mayOpenAgain for this block again.`);
+    return pad(`It stays shut for now. The owner was asked: ${text} Say nothing more about it and wait. Only when their next message says yes, use mayOpenAgain again, for each block that was asked about.`);
 }
 
 /** The commands, which do nothing for a turn of the model that a stop has ended. Its answer can come long after that. */

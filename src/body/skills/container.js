@@ -119,7 +119,11 @@ export async function given(ctx, target, names, what) {
     return { place: { name: block?.name ?? what, block: at, point: middleOf(at), problem } };
 }
 
-/** Goes to a block and gets the crosshair on it. @returns {Promise<{problem, no_way} | null>} why that did not work. no_way: it looked for a way there. */
+/**
+ * Goes to a block and gets the crosshair on it.
+ * @returns {Promise<{problem, no_way, in_the_way} | null>} why that did not work. no_way: it looked for a way there. in_the_way: it was
+ *   there and could not click on it, which says nothing of the other half of a double chest.
+ */
 async function reach(ctx, place) {
     const { body } = ctx;
     const where = `the ${place.name} at ${placeText(place.block)}`;
@@ -140,9 +144,11 @@ async function reach(ctx, place) {
         ctx.check();
     }
     let no_way = !!problem;
-    if (part.x === undefined && !problem && !part.behind) {
-        // the nearest place to a chest at the back wall of a house is outside, behind that wall
-        problem = await travelTo(ctx, place, BESIDE);
+    if (part.x === undefined && !problem) {
+        // the nearest place to a chest at the back wall of a house is outside, behind that wall or before its window. Beside
+        // it means on its floor: for one right under a ceiling that is two blocks lower, and not on the floor above
+        const [, y] = place.block;
+        problem = await travelTo(ctx, { point: { ...place.point, y: y - 1 } }, BESIDE);
         await body.hold([]);
         await aim(ctx, place.point);
         part = await body.partOf(place.block);
@@ -151,10 +157,10 @@ async function reach(ctx, place) {
     }
     if (part.x === undefined) {
         if (problem) return { no_way, problem: `You could not get to ${where}: ${problem}.` };
-        return { no_way, problem: `You cannot click on ${where}: ${part.behind ? `${part.name} is in the way` : 'no side of it is in view and within reach'}.` };
+        return { no_way, in_the_way: true, problem: `You cannot click on ${where}: ${part.behind ? `${part.name} is in the way` : 'no side of it is in view and within reach'}.` };
     }
     const { target } = await aim(ctx, part);
-    return sameBlock(target?.block, place.block) ? null : { no_way: false, problem: `You cannot click on ${where}: something is in the way.` };
+    return sameBlock(target?.block, place.block) ? null : { no_way: false, in_the_way: true, problem: `You cannot click on ${where}: something is in the way.` };
 }
 
 /**
@@ -183,7 +189,7 @@ async function clickOpen(ctx, block) {
 /**
  * Goes to a block that has a screen, opens it, works in it and closes it.
  * @param {string[]} types - the screens it may have. Any other is closed again.
- * @returns {Promise<{problem: string, no_way: boolean} | {result}>}
+ * @returns {Promise<{problem: string, no_way: boolean, in_the_way: boolean} | {result}>}
  */
 export async function atBlock(ctx, place, types, fn) {
     // whatever wants to open something comes by here. It may also be said on the way there
