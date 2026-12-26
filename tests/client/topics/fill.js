@@ -89,7 +89,8 @@ const SCENES = {
 export async function run() {
     section('building with blocks');
     const app = await connectApp();
-    const clean = [`fill -8 ${F} -8 8 ${F + 8} 8 air`, `fill -8 ${F - 1} -8 8 ${F - 1} 8 grass_block`, 'kill @e[type=!player]'];
+    // not the wall at z -8, which hides the ore from it
+    const clean = [`fill -8 ${F} -7 8 ${F + 8} 8 air`, `fill -8 ${F - 1} -7 8 ${F - 1} 8 grass_block`, 'kill @e[type=!player]'];
     for (const [name, [commands, play]] of Object.entries(SCENES)) {
         if (only && !only.includes(name)) continue;
         let good = 0;
