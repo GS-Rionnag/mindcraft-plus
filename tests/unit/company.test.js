@@ -240,6 +240,20 @@ test('it does not get into the way of somebody who comes through a passage', asy
     assert.deepEqual(wrong, []);
 });
 
+test('it does not wait long for somebody who came nearer and is gone', async () => {
+    for (const keys of [['forward'], ['forward', 'sneak']]) {
+        const gone = 12;
+        const body = new SimCompany(new SimWorld(), { friend: { x: 0.5, z: 9.8, late: 3, smooth: true, drive: (friend, tick) => {
+            Object.assign(friend, { yaw: 180, keys });
+            if (tick > gone) Object.assign(friend.player.pos, { y: 400 });
+        } } });
+        let went = null; // when it set out to look for them
+        body.on_tick = () => { if (body.ticks > gone + 25 && body.keys.includes('forward')) went ??= body.ticks; };
+        await runOn(body, follow, { target: FRIEND });
+        assert.ok(went && went - gone < 80, `${keys.at(-1)}: it went to look ${went - gone} states after`);
+    }
+});
+
 test('it follows round corners and over a gap by its own way', async () => {
     const world = new SimWorld();
     world.fill(-20, 64, 10, 3, 67, 10, 'stone');

@@ -20,6 +20,7 @@ const OPEN = 8; // states with a clear way to them, before it leaves the way tra
 const STUCK = 30; // states without getting on
 const ASIDE = 1.2; // blocks off the line of somebody who comes by. Two bodies are 0.6 wide
 const COMING = 10; // blocks. From nearer it lets somebody who comes to it come, as walking at each other leaves no time to get aside
+const LETS_COME = 40; // states at most that it waits for somebody out of view. Who sneaks would take 7 seconds
 const LATE = 10; // states more than they need to get here
 const DOWN = 55; // degrees, to see the ground beside its own feet and as much as can be of who comes
 const GLANCE = 14; // states at most
@@ -226,7 +227,7 @@ export class Companion {
         const { track } = this;
         let state = await this.ctx.nextState();
         if (!track.nears(state, COMING)) return track.in_view;
-        for (let left = flatDistance(state, track.at) / track.speed + LATE; left > 0 && !track.in_view && !over(state); left--) {
+        for (let left = Math.min(flatDistance(state, track.at) / track.speed + LATE, LETS_COME); left > 0 && !track.in_view && !over(state); left--) {
             await this.rest(state);
             state = await this.ctx.nextState();
         }
