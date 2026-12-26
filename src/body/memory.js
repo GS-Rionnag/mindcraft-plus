@@ -7,6 +7,7 @@ const CELLS = SIZE ** 3;
 const MAX_SECTIONS = 1500; // 48 MB, or a walk of some 5 km over open ground
 const MAX_ENTITIES = 300;
 const ENTITY_MS = 10 * 60 * 1000; // a creature seen longer ago than this can be anywhere
+const CHANGED_MS = 5 * 60 * 1000; // how long it is known where something changed
 const FAR = 2 ** 21;
 const BEHIND = { north: [0, 0, 1], south: [0, 0, -1], west: [1, 0, 0], east: [-1, 0, 0] }; // a ladder, by where it faces
 
@@ -22,6 +23,7 @@ class Place {
     constructor() {
         this.sections = new Map(); // by sectionOf: {x, y, z, types, times, kinds, last}
         this.entities = new Map(); // by id
+        this.changes = new Map(); // when a block was seen to be another one than before, by place
         this.found = null; // the section looked in last, since the next question is mostly about the same one
         this.found_key = null;
     }
@@ -54,6 +56,7 @@ export class WorldMemory extends EventEmitter {
         this.count = 0; // sections in all places
         this.place = new Place(); // where the player is
         this.place_name = null;
+        this.back_at = 0; // since when the player is here without a break: what was seen before that may be gone
         this.learned = 0; // goes up with every block that is new or another than before
     }
 
@@ -72,6 +75,7 @@ export class WorldMemory extends EventEmitter {
         if (name === this.place_name) return;
         this.place_name = name;
         this.place = this._placeOf(name);
+        this.back_at = Date.now();
         this.place.entities.clear(); // a server hands out their ids anew
     }
 
@@ -94,7 +98,11 @@ export class WorldMemory extends EventEmitter {
         const changed = [];
         for (let i = 0; i < cells.length; i += 4) {
             const [x, y, z] = [cells[i + 1], cells[i + 2], cells[i + 3]];
-            if (this._put(place, ids[cells[i]], x, y, z, now)) changed.push([x, y, z]);
+            if (this._put(place, ids[cells[i]], x, y, z, now)) {
+                changed.push([x, y, z]);
+                place.changes.delete(`${x},${y},${z}`); // to the end: the first are the oldest
+                place.changes.set(`${x},${y},${z}`, now);
+            }
             const kind = types[cells[i]];
             const holds = kind.name === 'ladder' ? BEHIND[kind.facing] : kind.half === 'lower' && kind.name.endsWith('_door') ? [0, -1, 0] : null;
             if (holds) this._forgetPassable(place, x + holds[0], y + holds[1], z + holds[2], now);
@@ -106,6 +114,10 @@ export class WorldMemory extends EventEmitter {
         for (const [id, { seen_at }] of place.entities) {
             if (place.entities.size <= MAX_ENTITIES && now - seen_at < ENTITY_MS) break;
             place.entities.delete(id);
+        }
+        for (const [at, time] of place.changes) {
+            if (now - time < CHANGED_MS) break;
+            place.changes.delete(at);
         }
         if (this.count > this.max_sections) this._shrink();
         if (place === this.place) this.emit('seen', { types, cells, entities });
@@ -166,6 +178,13 @@ export class WorldMemory extends EventEmitter {
         const cell = cellOf(x, y, z);
         const id = section.types[cell];
         return id === 0 ? undefined : { x, y, z, ...this.kinds[id], seen_at: this.began + section.times[cell] };
+    }
+
+    /** Whether a block within so many of a place was seen to change at this time or later, in the last minutes. */
+    changedNear([x, y, z], range, since) {
+        for (let dx = -range; dx <= range; dx++) for (let dy = -range; dy <= range; dy++) for (let dz = -range; dz <= range; dz++)
+            if (this.place.changes.get(`${x + dx},${y + dy},${z + dz}`) >= since) return true;
+        return false;
     }
 
     /** The types of block seen so far. */
