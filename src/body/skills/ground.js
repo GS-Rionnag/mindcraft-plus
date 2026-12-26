@@ -11,6 +11,20 @@ const STAND = 0.5; // blocks from one jump up to the next, at least
 export const HURTS = new Set(['lava', 'fire', 'soul_fire', 'campfire', 'soul_campfire', 'magma_block', 'cactus', 'sweet_berry_bush', 'wither_rose',
     'pointed_dripstone', 'powder_snow', 'cobweb', 'nether_portal', 'end_portal']);
 
+/**
+ * A memory that knows what is under a layer of snow. That hides the block it lies on from everywhere, and lies on full blocks
+ * only. Without this a snowy slope is a row of holes, and it looks for ground in each of them.
+ */
+export function underSnow(memory) {
+    return Object.create(memory, { get: { value: (x, y, z) => {
+        const block = memory.get(x, y, z);
+        if (block) return block;
+        const above = memory.get(x, y + 1, z);
+        // thicker snow has a height of its own, and is stood on as it is
+        return above?.name === 'snow' && above.top === undefined ? { x, y, z, name: 'ground', bottom: 0, top: 1, seen_at: above.seen_at } : undefined;
+    } } });
+}
+
 const key = (x, y, z) => `${x},${y},${z}`;
 const at = ([x, y, z]) => `(${x}, ${y}, ${z})`;
 
@@ -136,4 +150,23 @@ export function swimOver(world, from, to, y) {
         }
     }
     return true;
+}
+
+/** Whether nothing shows through a block, as far as is known. */
+export const isOpaque = (block) => block?.bottom === 0 && block.top >= 1 && !block.climbable && block.open === undefined && !/glass|leaves/.test(block.name);
+
+/** Whether known blocks hide the block at a position from the player's eye. */
+export function isHidden(world, state, [x, y, z]) {
+    const eye = [state.x, state.eye, state.z];
+    // the middle and the six sides, those on the far side too, which does no harm
+    return [[0.5, 0.5, 0.5], [0.05, 0.5, 0.5], [0.95, 0.5, 0.5], [0.5, 0.05, 0.5], [0.5, 0.95, 0.5], [0.5, 0.5, 0.05], [0.5, 0.5, 0.95]].every(([ax, ay, az]) => {
+        const way = [x + ax - eye[0], y + ay - eye[1], z + az - eye[2]];
+        const steps = Math.ceil(Math.hypot(...way) / 0.15);
+        for (let i = 1; i < steps; i++) {
+            const cell = way.map((v, axis) => Math.floor(eye[axis] + v * i / steps));
+            if (cell[0] === x && cell[1] === y && cell[2] === z) return false;
+            if (isOpaque(world.get(...cell))) return true;
+        }
+        return false;
+    });
 }

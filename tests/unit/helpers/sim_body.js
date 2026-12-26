@@ -14,7 +14,7 @@ const THIN = 3 / 16;
 
 /** The boxes of a block, as [x1, y1, z1, x2, y2, z2]. */
 function shapes({ name, facing, open, half }) {
-    if (/^(air|water|lava|short_grass|vine)$/.test(name)) return [];
+    if (/^(air|water|lava|short_grass|vine|snow|(wall_)?torch)$/.test(name)) return [];
     if (name.endsWith('_slab')) return [half === 'top' ? [0, 0.5, 0, 1, 1, 1] : [0, 0, 0, 1, 0.5, 1]];
     if (name.endsWith('_fence')) return [[0.375, 0, 0.375, 0.625, 1.5, 0.625]];
     if (name.endsWith('_stairs')) {
@@ -66,6 +66,7 @@ export class SimWorld {
             const boxes = shapes({ name, ...properties });
             kind = { seen: { name, ...properties }, boxes, type: data.blocksByName[name].id, opaque: boxes.length === 1 && boxes[0].join() === '0,0,0,1,1,1' && name !== 'glass' };
             if (boxes.length) Object.assign(kind.seen, { bottom: boxes[0][1], top: Math.max(...boxes.map(box => box[4])) }); // as the mod, which tells the highest point
+            if (name === 'snow') kind.outline = [[0, 0, 0, 1, 0.125, 1]]; // one layer: the feet go through it, a look does not
             if (name === 'water' || name === 'lava') kind.seen.liquid = true;
             if (name === 'ladder' || name === 'vine') kind.seen.climbable = true;
             this.kinds.set(text, kind);
@@ -112,7 +113,10 @@ export class SimBody extends EventEmitter {
         this.air = 300;
         this.health = 20;
         this.on_tick = null; // called with this every tick
-        this._run().catch(error => { this.failed = error; });
+        this._run().catch(error => {
+            this.failed = error;
+            this.emit('state', this.state); // or whoever waits for the next would wait for ever
+        });
     }
 
     async _run() {
@@ -232,10 +236,11 @@ export class SimBody extends EventEmitter {
             const kind = this.world.kind(cell[0], cell[1], cell[2]);
             const out = Math.min(next[0], next[1], next[2]);
             let hit = kind.opaque;
+            const shape = kind.outline ?? kind.boxes;
             // thin shapes, by points a little apart
-            if (!hit && kind.boxes.length) {
+            if (!hit && shape.length) {
                 for (let e = d; e <= out && e <= length && !hit; e += 0.04)
-                    hit = kind.boxes.some(box => [0, 1, 2].every(i => { const v = eye[i] + direction[i] * e - cell[i]; return v >= box[i] && v <= box[i + 3]; }));
+                    hit = shape.some(box => [0, 1, 2].every(i => { const v = eye[i] + direction[i] * e - cell[i]; return v >= box[i] && v <= box[i + 3]; }));
             }
             if (each(cell, kind, hit)) return;
             const axis = next.indexOf(out);
@@ -290,11 +295,12 @@ export class SimBody extends EventEmitter {
             const known = this.memory.get(...cell);
             if (known && known.name === kind.seen.name && known.open === kind.seen.open) return;
             if (kind.opaque && [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].every(([x, y, z]) => this.world.kind(cell[0] + x, cell[1] + y, cell[2] + z).opaque)) return;
-            const points = kind.boxes.length ? [0, 1, 2].flatMap(axis => {
-                const point = cell.map((v, i) => v + (kind.boxes[0][i] + kind.boxes[0][i + 3]) / 2);
-                point[axis] = cell[axis] + (base[axis] > cell[axis] ? kind.boxes[0][axis + 3] : kind.boxes[0][axis]);
+            const shape = kind.outline ?? kind.boxes;
+            const points = shape.length ? [0, 1, 2].flatMap(axis => {
+                const point = cell.map((v, i) => v + (shape[0][i] + shape[0][i + 3]) / 2);
+                point[axis] = cell[axis] + (base[axis] > cell[axis] ? shape[0][axis + 3] : shape[0][axis]);
                 return [point];
-            }) : [cell.map(v => v + 0.5)];
+            }) : [0, 0.35, -0.35].map(off => [cell[0] + 0.5, cell[1] + 0.5 + off, cell[2] + 0.5]); // as Sight.java
             for (const point of points) {
                 const to = [point[0] - eye.x, point[1] - eye.y, point[2] - eye.z];
                 const depth = dot(to, forward);

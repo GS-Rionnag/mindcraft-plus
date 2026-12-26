@@ -17,7 +17,7 @@ In PowerShell, in this folder:
 ```
 
 This needs any Java 17 or newer. The first time it downloads Gradle, Minecraft and a Java 25 for itself into
-`%USERPROFILE%\.gradle`; nothing is installed on the system. The mod is `build\libs\mindcraft-client-0.3.0.jar`.
+`%USERPROFILE%\.gradle`; nothing is installed on the system. The mod is `build\libs\mindcraft-client-0.4.0.jar`.
 
 ## 2. Install it in Prism
 
@@ -25,7 +25,7 @@ This needs any Java 17 or newer. The first time it downloads Gradle, Minecraft a
 2. Edit the instance, Mods, Download mods: **Fabric API**.
 3. Same page, Add file: the jar from step 1.
 
-After a change to the mod, build again and replace the jar. If you have version 0.2.0 or older, replace it: mindcraft no longer talks
+After a change to the mod, build again and replace the jar. If you have version 0.3.0 or older, replace it: mindcraft no longer talks
 to it, and says so in its window.
 
 ## 3. Start mindcraft
@@ -90,6 +90,7 @@ Any other app that can start a local (stdio) MCP server works the same way: comm
 | `/bot walk to that tree` | Talk to the bot. Only you see this and the answers; the server gets neither |
 | `/bot stop` | Stop it |
 | `/bot resume` | Let it carry on with what it was doing |
+| `/bot see-all`, `/bot sight` | Let it know what is behind walls too, or only what you could see: see [See-all](#see-all) |
 | any key, click, scroll or mouse movement | You have control again, at once |
 | T or / | Chat: the bot waits, and goes on when you close it |
 | Alt, Alt+Tab, Windows key | Switch to another app. The bot plays on, also when the game is minimized |
@@ -99,7 +100,30 @@ Any other app that can start a local (stdio) MCP server works the same way: comm
 - The page on http://localhost:8080 works too, also while you are in another app.
 - "Stop the bot" under Options, Controls, Mindcraft is an extra stop key, not bound at first. It also stops the bot
   while it is thinking.
-- The label says who has control. "sight" means the bot knows only what is in view.
+- The label says who has control. "sight" means the bot knows only what is in view, and "SEE-ALL" that it
+  knows everything around, through walls.
+
+## See-all
+
+The bot starts in sight each time you start the game: it knows only what you could see. Type `/bot see-all` and it knows
+every block and creature your game has loaded, also behind walls and underground. That includes players, by name, who are
+behind walls, sneaking or invisible. `/bot sight` ends it. **Many servers forbid this and may ban you for it.** The server
+cannot see the switch itself, but it can see a player walk straight to hidden ore.
+
+- Only you can switch it on, by typing the command in the game. The bot, your own agent, other players, signs and links in
+  chat cannot. What a link wrote into the chat field does not count as typed: empty the field or open the chat anew. The web
+  page shows the mode and can switch back to sight; for see-all it only tells you what to type.
+- The label shows "SEE-ALL" in orange as long as it is on. F1 hides the label with the rest of the screen.
+- See-all has a conversation, goal and memory of its own, which begin empty. When you go back to sight they are deleted, and
+  the bot goes on where it was before, with one note of which tasks it did meanwhile and no places.
+- Your own agent, such as Claude, is told of each switch. What it was told in see-all cannot be taken out of its
+  conversation, so afterwards it is refused the places and creatures it was told of there, and what is within 3 blocks
+  of them, unless you named the place before it was told of anything near it, or it saw it in sight. Start a new
+  conversation in its app to be sure that it has forgotten them.
+- A task that is running when you switch ends.
+- The bot still walks, digs and looks with your keyboard and mouse, knows nothing of what is in a chest, and does not dig its way to
+  ore that is closed in on all sides.
+- What you type yourself stays in the game's own list of commands (`command_history.txt`), as everything you type does.
 
 ## Digging, eating and placing
 
@@ -108,6 +132,11 @@ Any other app that can start a local (stdio) MCP server works the same way: comm
 | `/bot collect 10 wood` | Digs what it sees with the best tool in the hotbar, and picks up the drops. "wood", "stone", "dirt", "grass" and "coal" work as well as exact names. It counts what arrived in the inventory |
 | `/bot eat something` | Eats one food from the hotbar that does no harm: no rotten flesh, raw chicken or pufferfish unless you name it |
 | `/bot put down a torch` | Places one block on the ground in front of it |
+
+It digs as you would: the button stays down from the first block to the last, and the crosshair goes where several blocks lie
+behind each other. Blocks that it passes on the way to the next one get a crack but do not break.
+In the game's options under Controls, leave Attack/Destroy on Hold: on Toggle, letting go is a click of its own, which breaks a torch
+or flower that is just then under the crosshair.
 
 It uses only what is in the hotbar; it can move things there, see below. It does not dig what it stands on, blocks with lava or water against them, or what would
 fall on it, and it leaves stone alone when it has no pickaxe.
@@ -131,6 +160,23 @@ open first, unless that would drop something. Screens do not work while the game
 (behind other windows is fine), in creative mode, or with the touchscreen option on. Chests, crafting tables and furnaces also
 need the option Use Item/Place Block set to Hold, as it is by default.
 
+## Fighting
+
+| | |
+| --- | --- |
+| `/bot kill the zombie` | Fights the nearest of a kind with the best sword or axe in the hotbar, else with its fists. It steps in to hit and back out |
+| `/bot shoot the skeleton` | Shoots with the bow or crossbow in the hotbar |
+| `/bot hit it once`, `keep away from it`, `run`, `hold up your shield` | Does just that. What to do about an enemy is the model's choice when you do not say |
+| `/bot attack Steve` | Attacks a player. It does so only when you write the name yourself |
+
+It leaves alone what has a name, an owner or a lead, and villagers and golems, unless you ask for exactly that one, and does not hit or
+shoot when one of them is in the way. An enemy with a name that hits it during a fight is hit back. From a player who hits it, it gets away and tells
+who it was, but it does not hit back. It backs off from a creeper that hisses and does not look endermen in the eyes. With a shield in
+the off hand it blocks arrows. At the health the model chose for this fight it stops, backs off and tells the model.
+
+When you take over or open chat while it draws a bow, it changes to another hotbar slot first, so that no arrow flies off. When chat closes it takes
+the bow again.
+
 ## Getting around
 
 It goes to things in view and to things it saw earlier, and finds a way over what it has seen: around walls, up and down
@@ -147,12 +193,14 @@ leave and come back, because it cannot tell whether that is the same world.
 
 ## What it cannot do yet
 
-Dig or build its way, use an anvil, enchanting table or villager, or fight. If you die you have to press Respawn. It does not defend itself.
+Dig or build its way, or use an anvil, enchanting table or villager. If you die you have to press Respawn. It fights when you ask for it, and does not
+defend itself.
 
 ## For developers
 
 - `gradlew build` also runs the unit tests and the check that the mod acts only through input. The check's list is
   `input-only-allowed.txt`.
 - `node tests/client/screens.js --times 5` in the main folder does inventory work in a real client and counts the items.
+- `node tests/client/fights.js --times 5` in the main folder fights in a real client and counts wins and deaths.
 - `npm run test:client` in the main folder plays through all of this, outside agents too, in
-  a separate test client. It never touches your instances.
+  a separate test client that has no window. It never touches your instances. `CLIENT_TEST_WINDOW=1` gives it a window.

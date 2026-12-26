@@ -1,6 +1,6 @@
 import { Planning } from '../path/plan.js';
 import { distance, flatDistance, yawTo } from './look.js';
-import { HURTS, lineOver, swimOver } from './ground.js';
+import { HURTS, isHidden, lineOver, swimOver, underSnow } from './ground.js';
 import { AT_ONCE, LEAST, chooseHeading } from './heading.js';
 import { AirSearch, SWIM_STATES, isDeep, swimLength, wayToLand, wayUp } from './air.js';
 
@@ -22,11 +22,14 @@ const MAX_FAILURES = 12;
 const MAX_FEET_LOOKS = 5;
 const MAX_HOVER = 40; // states in the air at one height
 const MAX_FALL = 600; // states in the air at all, which slow falling can make long
-const MAX_SEARCH = 150; // blocks walked, on top of twice the way there, without getting nearer than before
+export const MAX_SEARCH = 150; // blocks walked, on top of twice the way there, without getting nearer than before, unless told otherwise
 const LONG_THOUGHT = 8; // states, after which the way chosen so far is good enough
 const JUMP_SPEED = 0.42; // up, in the first state of a jump
 const JUMP_SLIDE = 6.5; // how much further a speed carries in a jump up a block than in one state
 const GROUND_SLIDE = 2.2; // how much further a speed carries on the ground, with a state to spare
+const KNOWN_AHEAD = 48; // with see-all: as far as walk.js asks for what is there
+/** Why it gave up a target near by, by what is known around it with see-all. */
+export const NO_WAY = 'no way leads there from around here';
 const RISE_TICKS = 3.2; // a jump needs these to get a block up
 const FULL_AIR = 300; // states with the head under water
 const SPARE_AIR = 40; // states of air kept on top of what the way up takes
@@ -75,7 +78,7 @@ class Traveller {
         this.max_search = max_search;
         this.ctx = ctx;
         this.body = ctx.body;
-        this.memory = ctx.body.memory;
+        this.memory = underSnow(ctx.body.memory);
         this.goal = goal;
         this.ignore = []; // points where looking taught nothing
         this.blocked = new Map(); // blocks a move to failed, and how often
@@ -279,7 +282,7 @@ class Traveller {
     async _glanceAhead() {
         const goal = this.goal();
         const left = flatDistance(goal, this.state);
-        if (left < 1 || !this.state.on_ground) return;
+        if (left < 1 || !this.state.on_ground || this.body.sees_all) return;
         this._feel();
         const reach = Math.min(left, 4);
         const ahead = { x: this.state.x + (goal.x - this.state.x) / left * reach, z: this.state.z + (goal.z - this.state.z) / left * reach };
@@ -558,6 +561,12 @@ class Traveller {
             }
             return plan.reason;
         }
+        // with see-all what is between here and there is known, so a way that is not there would only be found far around.
+        // Not when the goal itself is not known yet: a player walks out of what was asked for, and a tree can be farther than that
+        if (plan.status === 'partial' && this.body.sees_all && this.max_search !== undefined && distance(state, goal) < KNOWN_AHEAD && this.memory.get(...blockOf(goal))) {
+            this.hold([]);
+            return NO_WAY;
+        }
         // from the edge of a block the first move may not be free, though it is from the middle. Swimming needs no such start,
         // and wading it hops, so it would circle around the middle for ever
         const own = blockOf(this._foothold());
@@ -591,6 +600,14 @@ class Traveller {
     async _lookFor(point) {
         const at = blockOf(point);
         const learned = this.memory.learned;
+        if (this.body.sees_all) { // there is nothing to look for with the head
+            this.rest();
+            await this.body.learnRegion(at.map(n => n - 8), at.map(n => n + 8), () => this.ctx.check());
+            await this.next();
+            if (!this.memory.get(...at)) this._ignore(point); // it is not loaded
+            else if (this.memory.learned === learned) this.failures++;
+            return;
+        }
         const over_edge = this.standing && point.y < this.state.y - 0.5 && flatDistance(point, this.state) < 3;
         if (!over_edge && this._behindKnown(at)) {
             this._ignore(point);
@@ -624,24 +641,8 @@ class Traveller {
     }
 
     /** Whether blocks it knows hide a block from here, so that there is no use in stopping to look. */
-    _behindKnown([x, y, z]) {
-        const { state } = this;
-        const eye = [state.x, state.eye, state.z];
-        const hides = (cx, cy, cz) => {
-            const block = this.memory.get(cx, cy, cz);
-            return block?.bottom === 0 && block.top >= 1 && !block.climbable && block.open === undefined && !/glass|leaves/.test(block.name);
-        };
-        // the middle and the six sides, those on the far side too, which does no harm
-        return [[0.5, 0.5, 0.5], [0.05, 0.5, 0.5], [0.95, 0.5, 0.5], [0.5, 0.05, 0.5], [0.5, 0.95, 0.5], [0.5, 0.5, 0.05], [0.5, 0.5, 0.95]].every(([ax, ay, az]) => {
-            const way = [x + ax - eye[0], y + ay - eye[1], z + az - eye[2]];
-            const steps = Math.ceil(Math.hypot(...way) / 0.15);
-            for (let i = 1; i < steps; i++) {
-                const cell = way.map((v, axis) => Math.floor(eye[axis] + v * i / steps));
-                if (same(cell, [x, y, z])) return false;
-                if (hides(...cell)) return true;
-            }
-            return false;
-        });
+    _behindKnown(at) {
+        return isHidden(this.memory, this.state, at);
     }
 
     async _sneakTo(point, seen = () => false) {
@@ -1276,6 +1277,15 @@ class Traveller {
         const yaw = state.yaw * Math.PI / 180;
         let { x, y, z } = state, { x: vx, z: vz } = velocity;
         const lowest = (this.stood ?? y) - 1.1; // not of where the way began: steps up, that is the ground far below
+        if (sure) { // off the ground, where a key does more, and at a sprint a jump pushes forwards
+            const push = (force === 0 ? 0 : force === 0.02 ? 0.1 : 0.33);
+            [vx, vz] = [vx * 0.546 - Math.sin(yaw) * push, vz * 0.546 + Math.cos(yaw) * push];
+            y += vy;
+            if (this._inTheWay(x + vx, state.y, z)) vx = 0;
+            x += vx;
+            if (this._inTheWay(x, state.y, z + vz)) vz = 0;
+            z += vz;
+        }
         for (let i = 0; i < 30 && y > lowest; i++) {
             vy = (vy - 0.08) * 0.98;
             vx = vx * 0.91 - Math.sin(yaw) * force;
@@ -1330,6 +1340,7 @@ class Traveller {
     /** As it is, if that shows the ground ahead, or as little up or down as shows what has to be seen. */
     _pitch(yaw, line) {
         const { state, plan } = this;
+        if (this.body.sees_all) return this.keep(WALKING);
         if (plan.status === 'partial') {
             const { look } = plan;
             const flat = flatDistance(look, state);
