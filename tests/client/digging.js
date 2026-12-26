@@ -1,5 +1,6 @@
 // Measures how it digs in a real client: how long from one block that broke to the first crack in the next, how much the button is
-// down, and how far the view turns for a block. With --film it also takes a picture every tick.
+// down, and how far the view turns for a block. With --film it also takes a picture every tick,
+// which needs CLIENT_TEST_WINDOW=1.
 //
 // Usage: node tests/client/digging.js [--times 3] [--out file.json] [--film name] [scene ...]
 

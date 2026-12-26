@@ -172,7 +172,6 @@ test('the firehose is saved by adding to its copy, and carried on from a save', 
 
 // ---- the MindServer ----
 
-const PORT = 8141;
 /** Stands in for what starts and stops agent processes: it only notes what it was asked, and registers the agent. */
 const control = {
     created: [], destroyed: [],
@@ -184,7 +183,10 @@ const control = {
     },
     async destroyAgentAndWait(name) { this.destroyed.push(name); },
 };
-mindserver.createMindServer(false, PORT, { agent_control: control, autosave_ms: 60 });
+// a free port: with a fixed one, two runs on one machine met on it and hung
+const server = mindserver.createMindServer(false, 0, { agent_control: control, autosave_ms: 60 });
+await new Promise((resolve, reject) => { server.once('listening', resolve); server.once('error', reject); });
+const PORT = server.address().port;
 const socket = connect(`http://localhost:${PORT}`);
 await new Promise(resolve => socket.on('connect', resolve));
 const ask = (event, ...args) => new Promise(resolve => socket.emit(event, ...args, resolve));
