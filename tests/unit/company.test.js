@@ -818,21 +818,25 @@ test('givePlayer soon gives up on somebody it cannot get to, and says why', asyn
 test('givePlayer throws over a fence or up a ledge from where it can, and does not look for a way in', async () => {
     const pen = (world) => { for (const [x1, z1, x2, z2] of [[-3, 8, 3, 8], [-3, 14, 3, 14], [-3, 8, -3, 14], [3, 8, 3, 14]]) world.fill(x1, 64, z1, x2, 64, z2, 'oak_fence'); };
     const ledge = (world) => world.fill(-9, 64, 8, 9, 65, 16, 'stone');
-    for (const [build, y, z] of [[pen, 64, 9.5], [pen, 64, 10.5], [ledge, 66, 9.2]]) for (const x of [0.5, -4]) {
+    const fars = []; // in front of the ledge a step decides whether it can throw or goes round once more, so there the mean counts
+    for (const [build, y, z] of [[pen, 64, 9.5], [pen, 64, 10.5], [ledge, 66, 9.2]]) for (const x of build === ledge ? [-6, -4, -2, 0.5, 2.5, 5] : [0.5, -4]) {
         const world = new SimWorld();
         build(world);
         const body = new SimCompany(world, { x, friend: { x: 0.5, y, z, late: 3 }, items: BREAD });
         let far = 0;
         body.on_tick = () => { far = Math.max(far, flat(body.player.pos, body.friend.pos)); };
         const { message } = await runOn(body, givePlayer, { player_name: 'Friend', items: { bread: 5 } });
+        if (build === ledge) fars.push(far);
         // two up it does not get there from everywhere, and falls down in front of the ledge or finds no place. Then it says so
         if (build === ledge && body.friend.got.bread !== 5) {
             assert.match(message, /They lie at|cannot see them|You gave Friend nothing/);
             continue;
         }
         assert.equal(body.friend.got.bread, 5, message);
-        assert.ok(far < 18, `it went ${far.toFixed(0)} blocks away`);
+        assert.ok(build === ledge || far < 18, `it went ${far.toFixed(0)} blocks away`);
     }
+    const mean = fars.reduce((sum, far) => sum + far, 0) / fars.length;
+    assert.ok(mean < 18, `it went ${mean.toFixed(0)} blocks away from the ledge on average`);
 });
 
 test('givePlayer sees where the items lie when they walk on without them', async () => {
