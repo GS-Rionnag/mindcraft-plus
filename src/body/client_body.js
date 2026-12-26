@@ -109,7 +109,8 @@ export class ClientBody extends EventEmitter {
      * A creature also has living, width and, where that shows: enemy,
      * baby, tame, leashed, named (that it has a name, which is for sparing it and not to be told on), name_tag (the name, when it shows), angry, dying, burning, wears (items, from head to feet), holds (an item), using (for how many ticks it has drawn a bow), swelling (0 to 1).
      * @param {number} [range]
-     * @param {string[]} [only] - the types of block that matter. Only see-all goes by it, and then needs much less time.
+     * @param {string[]} [only] - the types of block that matter. They are looked at first, and noticed also while the head turns. See-all
+     *   leaves out the others, and then needs much less time.
      * @param {boolean} [open] - with see-all: nearest has only blocks with a side that is not closed in. count has all.
      * @param {boolean} [while_bot] - nobody wants it any more when the bot loses control. It fails then.
      */

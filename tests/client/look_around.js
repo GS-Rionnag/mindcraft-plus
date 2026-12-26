@@ -6,6 +6,7 @@
 //   block, chest, cow   one at each of 12 directions
 //   exact               the same for a block that it is asked to look at, so that the crosshair goes onto it
 //   nothing             a whole circle for what is not there
+//   passes              how many single blocks cross the screen and leave it unnoticed, by how far away they are
 //   notice              how many of twelve blocks around it are noticed while the head goes round
 //   owner               the owner takes over at 20 random moments of a sweep, and lets it go on
 //   film                pictures for a film of block, chest and cow, with --film. Only when named, and only with a window
@@ -31,7 +32,7 @@ const option = (name, value) => args.includes(name) ? args.splice(args.indexOf(n
 const against = option('--against', null);
 const rounds = Number(option('--rounds', 1));
 const film = option('--film', null);
-const chosen = args.length ? args : ['block', 'chest', 'cow', 'exact', 'nothing', 'notice', 'owner'];
+const chosen = args.length ? args : ['block', 'chest', 'cow', 'exact', 'nothing', 'passes', 'notice', 'owner'];
 const results = path.join(game, 'look_around');
 
 const HOME = [0.5, -60, 0.5];
@@ -135,6 +136,23 @@ async function play(name, params) {
     return { found: task?.found ?? null, message, ...motion };
 }
 
+/** Notes the way of the head from now on, and whether what stands in a direction crosses the screen and leaves it before it is told. */
+function watchPassing(at, isTold) {
+    const to = Math.atan2(HOME[0] - at[0] - 0.5, at[2] + 0.5 - HOME[2]) * 180 / Math.PI;
+    let was_in = false, went_by = false;
+    const onState = ({ yaw }) => {
+        if (isTold()) return;
+        const off = Math.abs(wrap(to - yaw));
+        if (off < 48) was_in = true; // the edge is at 51
+        else if (off > 54 && was_in) went_by = true;
+    };
+    body.on('state', onState);
+    return () => {
+        body.off('state', onState);
+        return went_by;
+    };
+}
+
 const THINGS = {
     block: { put: (at) => `setblock ${at.join(' ')} gold_block`, away: (at) => `setblock ${at.join(' ')} air`, task: 'find', params: { target: { block_type: 'gold_block' }, range: 64 } },
     chest: { put: (at) => `setblock ${at.join(' ')} chest`, away: (at) => `setblock ${at.join(' ')} air`, task: 'search', params: { name: 'chest' } },
@@ -179,13 +197,15 @@ async function around(name) {
                 link.on('event', onSeen);
                 await server(put(at));
                 await sleep(350);
+                const passing = watchPassing(at, () => told !== null);
                 const { at: path_of_head, ...row } = await play(`${way} ${task}`, params);
                 const end = path_of_head.at(-1);
                 const off = Math.abs(wrap(Math.atan2(HOME[0] - at[0] - 0.5, at[2] + 0.5 - HOME[2]) * 180 / Math.PI - end.yaw));
+                const went_by = passing();
                 link.off('event', onSeen);
                 // how far the head had turned on, when it was told, since the edge of the view came to the thing
                 const late = told === null ? null : 51 - Math.abs(wrap(end.yaw - told));
-                rows.push({ way, angle, far, late, in_view: Math.abs(wrap(angle)) < 51, off, ...row, head: path_of_head.map(({ ms, yaw, pitch }) => [ms, yaw, pitch]) });
+                rows.push({ way, angle, far, late, went_by, in_view: Math.abs(wrap(angle)) < 51, off, ...row, head: path_of_head.map(({ ms, yaw, pitch }) => [ms, yaw, pitch]) });
                 await server(away(at));
             }
         }
@@ -195,9 +215,10 @@ async function around(name) {
     check(`${name}: found in every direction`, now.every(row => row.found), now.filter(row => !row.found).map(row => `${row.angle} degrees, ${row.far} away`).join('; '));
     const most = name === 'exact' ? 3 : 37; // what was on the screen at first is not turned to
     check(`${name}: ${name === 'exact' ? 'the crosshair is on it' : 'it is well on the screen'} at the end`, now.every(row => !row.found || row.off < (row.in_view && name !== 'exact' ? 51 : most)), Math.max(...now.map(row => row.off)).toFixed(1));
-    // a small thing can go by unnoticed on a slow computer. The head has come to rest then, before it turns to it or goes round again
-    const again = now.filter(row => row.turned > 300);
-    check(`${name}: no stop on the way`, now.every(row => row.stops <= (again.includes(row) ? 1 : 0)), again.length ? `${again.length} found only after the whole circle` : undefined);
+    const missed = now.filter(row => row.went_by);
+    check(`${name}: none crosses the screen unnoticed`, !missed.length, missed.map(row => `${row.angle} degrees, ${row.far} away`).join('; ') || undefined);
+    // the head has come to rest before it turns back to one of those, or to one that comes into view at the very end
+    check(`${name}: no stop on the way`, now.every(row => row.stops <= (row.turned > 300 ? 1 : 0)));
 }
 
 const ABOUT = {
@@ -206,6 +227,7 @@ const ABOUT = {
     cow: 'A cow stands somewhere around the bot, and it looks around until it sees it',
     exact: 'The bot is asked to look at a gold block, and looks right at it',
     nothing: 'What the bot looks for is not there, and it looks around once and stops',
+    passes: 'One block stands somewhere behind the bot, and we count how often it crosses the screen and the bot does not notice it',
     notice: 'The bot looks around, and we count how much of what goes by it notices',
     owner: 'The owner takes over while the bot looks around, and the view has to stop at once',
     film: 'Pictures for a film of the bot looking around',
@@ -239,6 +261,34 @@ const SCENES = {
         writeFileSync(path.join(results, 'nothing.json'), JSON.stringify(rows));
         const now = rows.filter(row => row.way === 'now');
         check('a circle with nothing there has no stop on the way', now.every(row => !row.stops));
+    },
+
+    /** One thing that is looked for, out of view at first. A person notices it as it comes onto the screen, and not after the whole circle. */
+    async passes() {
+        for (const [from, to] of [[4, 12], [12, 24], [24, 40]]) {
+            const times = 16 * rounds, missed = [], seconds_each = [];
+            let lost = 0;
+            for (let i = 0; i < times; i++) {
+                const angle = 60 + (i + Math.random()) / times * 240, far = from + Math.random() * (to - from);
+                const at = [Math.floor(0.5 - Math.sin(angle * Math.PI / 180) * far), -60, Math.floor(0.5 + Math.cos(angle * Math.PI / 180) * far)];
+                await home();
+                forget();
+                let told = false;
+                const onSeen = ({ event, types }) => { if (event === 'seen' && types.some(({ name }) => name === 'gold_block')) told = true; };
+                link.on('event', onSeen);
+                await server(`setblock ${at.join(' ')} gold_block`);
+                await sleep(200);
+                const passing = watchPassing(at, () => told);
+                const { found, ends, begins } = await play('now find', { target: { block_type: 'gold_block' }, range: 64 });
+                if (passing()) missed.push(Math.round(far));
+                if (!found) lost++;
+                seconds_each.push((ends - begins) / 1000);
+                link.off('event', onSeen);
+                await server(`setblock ${at.join(' ')} air`);
+            }
+            console.log(`      ${from} to ${to} blocks away: ${missed.length} of ${times} crossed the screen unnoticed${missed.length ? ` (${missed.join(', ')} away)` : ''}, ${lost} not found, seconds ${inWords(seconds_each, 2)}`);
+            check(`${from} to ${to} blocks away: none crosses the screen unnoticed`, !missed.length, `${missed.length} of ${times}`);
+        }
     },
 
     /** How much of what goes by is noticed: twelve things of their own kind around it, near and far, and a look for another. */

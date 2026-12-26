@@ -343,11 +343,14 @@ public final class Sight {
         private final double range;
         private final Map<BlockPos, String> found = new HashMap<>();
         private final Seen memory;
+        private final Wanted wanted;
         private int next;
         private static final int[] order = order();
 
-        public Sweep(double range, Seen memory) {
+        /** @param wanted what is looked for, to look at that first, or null */
+        public Sweep(double range, Wanted wanted, Seen memory) {
             this.range = range;
+            this.wanted = wanted;
             this.memory = memory;
         }
 
@@ -369,6 +372,12 @@ public final class Sight {
         public boolean tick() {
             Sight sight = now();
             long start = System.nanoTime();
+            if (wanted != null) {
+                wanted.look(sight, (pos, state) -> {
+                    memory.record(sight, pos, state);
+                    found.putIfAbsent(pos, name(BuiltInRegistries.BLOCK.getKey(state.getBlock())));
+                });
+            }
             while (next < COLUMNS * ROWS) {
                 if ((next & 63) == 0 && System.nanoTime() - start > NANOS_PER_TICK) return false;
                 double x = ((order[next] % COLUMNS) + 0.5) / COLUMNS * 2 - 1;
