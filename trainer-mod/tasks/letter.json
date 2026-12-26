@@ -1,0 +1,32 @@
+{
+  "id": "letter",
+  "title": "A letter from the beach",
+  "text": "The fishers on the beach have written a letter, and somebody has to take the news round. That is you, this morning.\n\nThe first to hear it is the hermit, who lives in the hollow hill just north of here. The next is the shepherd, whose fire smokes high up on the green mountain, north again and over the river. The last are the people in the village, far to the south-east, on the flat land behind the little lake.\n\nIf you like, sit down with each of them for a moment. When you have found the village, the day is yours.",
+  "seed": 13,
+  "start": { "at": [-40, 205], "facing": "north" },
+  "minutes": 10,
+  "hidden": {
+    "looks_at": ["sand and open land", "a steep hill", "a tunnel one wide and two high with a bend", "crossing a river", "up and down a mountain", "a light wood", "coming into a village"],
+    "places": [
+      { "name": "beach", "at": [-40, 205], "build": [
+        "setblock ~3 ~ ~ campfire", "setblock ~4 ~ ~2 barrel", "setblock ~4 ~ ~3 barrel",
+        "setblock ~-2 ~ ~-3 oak_sign[rotation=0]{front_text:{messages:[\"\",\"The hermit:\",\"in the hill,\",\"to the north\"]}}"] },
+      { "name": "hermit, south door", "at": [-12, 103], "build": [
+        "setblock ~3 ~ ~ hay_block", "setblock ~3 ~1 ~ campfire[signal_fire=true]",
+        "fill -13 85 72 -11 88 97 stone_bricks outline", "fill -16 85 82 -10 89 88 stone_bricks outline", "fill -15 86 83 -11 88 87 air",
+        "fill -12 86 88 -12 87 101 air", "fill -12 86 68 -12 87 82 air",
+        "setblock -15 86 87 red_bed[facing=south,part=head]", "setblock -15 86 86 red_bed[facing=south,part=foot]", "setblock -15 86 83 crafting_table", "setblock -11 86 87 lantern"] },
+      { "name": "hermit, north door", "at": [-12, 66], "build": [
+        "setblock ~2 ~ ~ oak_sign[rotation=8]{front_text:{messages:[\"\",\"The shepherd:\",\"north, over the\",\"river and up\"]}}"] },
+      { "name": "river", "at": [5, -15] },
+      { "name": "shepherd", "at": [102, -190], "build": [
+        "setblock ~3 ~ ~ hay_block", "setblock ~3 ~1 ~ campfire[signal_fire=true]", "summon sheep ~-2 ~ ~2 {PersistenceRequired:1b}", "summon sheep ~-3 ~ ~-2 {PersistenceRequired:1b}",
+        "setblock ~ ~ ~3 oak_sign[rotation=0]{front_text:{messages:[\"\",\"The village:\",\"far south-east,\",\"past the lake\"]}}"] },
+      { "name": "east bank", "at": [190, -60] },
+      { "name": "village", "at": [276, 184], "build": [
+        "place structure minecraft:village_plains"] },
+      { "name": "village fire", "at": [272, 150], "build": [
+        "setblock ~ ~ ~ hay_block", "setblock ~ ~1 ~ campfire[signal_fire=true]"] }
+    ]
+  }
+}

@@ -3,3 +3,4 @@ build/
 run/
 buildSrc/build/
 buildSrc/.gradle/
+worlds/
