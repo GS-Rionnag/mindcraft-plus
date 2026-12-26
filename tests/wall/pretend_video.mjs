@@ -8,7 +8,7 @@
 import { Buffer } from 'node:buffer';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -117,8 +117,10 @@ server.listen(0, '127.0.0.1', () => {
     const dir = path.join(process.env.MINDCRAFT_TESTS_DIR || path.join(tmpdir(), 'mindcraft-plus-tests'), 'tests');
     const file = path.join(dir, `${began}-${process.pid}.json`);
     mkdirSync(dir, { recursive: true });
-    writeFileSync(file, JSON.stringify({ pid: process.pid, run: process.env.CLIENT_TEST_RUN ?? null, sent_by: process.env.TEST_RUN_ID || null, slot: process.env.CLIENT_TEST_SLOT ?? null, root: process.cwd(), args: process.argv.slice(1), by: process.env.TEST_RUN_BY || null,
-        for: process.env.TEST_RUN_FOR || null, why: 'Trying the video of an opened test', began, ended: null, code: null, port: server.address().port, token, about: 'Numbered pictures, to try the video of an opened test', tool: true, part: null, section: null, doing: null, passed: 0, failed: 0, checks: [], video: true }));
-    process.on('exit', () => rmSync(file, { force: true }));
+    const told = { pid: process.pid, run: process.env.CLIENT_TEST_RUN ?? null, sent_by: process.env.TEST_RUN_ID || null, slot: process.env.CLIENT_TEST_SLOT ?? null, root: process.cwd(), args: process.argv.slice(1), by: process.env.TEST_RUN_BY || null,
+        for: process.env.TEST_RUN_FOR || null, why: 'Trying the video of an opened test', began, ended: null, code: null, port: server.address().port, token, about: 'Numbered pictures, to try the video of an opened test', tool: true, part: null, section: null, doing: null, passed: 0, failed: 0, checks: [], video: true };
+    writeFileSync(file, JSON.stringify(told));
+    // as a real one does
+    process.on('exit', () => writeFileSync(file, JSON.stringify({ ...told, ended: Date.now(), code: 0, port: null })));
     setTimeout(() => process.exit(0), 1000 * Number(process.argv[2] ?? 60));
 });

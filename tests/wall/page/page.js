@@ -360,12 +360,26 @@ function gauge(name, value) {
 
 const SPEAKERS = { bot: 'Bot', owner: 'Owner in the test', report: 'What came of it' };
 
+/** The video is on top while it comes. */
+function drawPicture(run) {
+    const picture = pictures.get(big.key);
+    const image = $('big_picture');
+    $('big_video').hidden = !video.shows;
+    image.hidden = !picture || video.shows;
+    if (picture && image.src !== picture.url) image.src = picture.url;
+    put($('big_no_picture'), picture || video.shows || !run ? '' : noPicture(run));
+}
+
 function drawBig() {
     const run = runs.get(big.key);
     if (!big.key) return;
     if (!run) {
         $('send').disabled = on_way.has(big.key);
-        if (connected && keys.length) put($('big_doing'), 'This test is gone from the list.');
+        if (!connected || !keys.length) return;
+        drawPicture(null);
+        if (video.shows) return;
+        put($('big_who'), facts(big.test?.whose, big.test?.machine && `on ${big.test.machine}`));
+        put($('big_doing'), 'This test is gone from the list.');
         return;
     }
     big.test = testOf(big.key);
@@ -378,13 +392,7 @@ function drawBig() {
     // the video shows its end first, and only then how it came out
     const time = run.state === 'ended' && !video.shows ? `${WORDS[run.how]}. ${run.reason}` : run.started ? `runs for ${length(Date.now() - run.started)}` : 'waits for its turn';
     put($('big_who'), facts(whoText(run), `on ${run.machine}`, time, stands && !video.shows && `picture of ${ago(stands)} ago`, howShown(run)));
-    const image = $('big_picture');
-    // the video is on top while it comes
-    const moves = video.shows;
-    $('big_video').hidden = !moves;
-    image.hidden = !picture || moves;
-    if (picture && image.src !== picture.url) image.src = picture.url;
-    put($('big_no_picture'), picture || moves ? '' : noPicture(run));
+    drawPicture(run);
     put($('big_doing'), now?.doing ?? run.doing ?? '');
 
     const { part } = run;
