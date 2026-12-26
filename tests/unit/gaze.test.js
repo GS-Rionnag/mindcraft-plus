@@ -35,6 +35,15 @@ test('while a zombie comes down a slope it waits, with its eyes on it', async ()
     }
 });
 
+test('a creeper that comes from the side is not waited for until it blows up', async () => {
+    for (const x of [-3, 4]) {
+        const { share, body, log } = await watched([at('creeper', x, 9.5)], 'creeper');
+        assert.match(log, /You killed 1 creeper/, `from ${x}`);
+        assert.equal(body.health, 20);
+        assert.ok(share > 0.75, `on it for ${(share * 100).toFixed(0)}% from ${x}`);
+    }
+});
+
 test('a view that wanders off a zombie that comes is noticed by the measure, and a hop of the zombie is not', () => {
     const state = (yaw, y = 64) => ({ x: 0, y: 64, z: 0, eye: 65.6, yaw, pitch: 5, hurt: { count: 0 }, foes: [{ id: 1, x: 0, y, z: 6, height: 1.95 }] });
     const still = Array.from({ length: 60 }, (_, i) => state(3, i % 20 < 6 ? 65 : 64));
