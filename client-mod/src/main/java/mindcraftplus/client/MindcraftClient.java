@@ -430,7 +430,7 @@ public final class MindcraftClient implements ClientModInitializer {
             case "view" -> {
                 double range = request.get("range").getAsDouble();
                 looks.put(id, vision.seesAll() ? new Everything.Look(Math.clamp(range, 1, 512), names(request), request.has("open") && request.get("open").getAsBoolean(), seen)
-                    : new Sight.Sweep(Math.clamp(range, 1, 128), wanted(names(request), Math.clamp(range, 1, 128)), seen));
+                    : new Sight.Sweep(Math.clamp(range, 1, 128), wanted(names(request), Math.clamp(range, 1, 128)), request.has("while_bot"), seen));
                 if (botHasControl && request.has("while_bot")) botLooks.add(id);
                 return null; // answered when it is done
             }

@@ -26,7 +26,8 @@ test('a prompt that asks for the view twice takes one look, however long that ta
     for (const ms of [100, 1400, 3000, 6000]) {
         const agent = looker(ms);
         let answers = null;
-        (async () => { answers = [await agent.recent(), await agent.recent()]; })();
+        const twice = async () => { answers = [await agent.recent(), await agent.recent()]; };
+        twice().catch(assert.ifError);
         await passes(ms + 50);
         assert.deepEqual(answers, [1, 1], `a look of ${ms} ms`);
         // what is asked for later is about how it is then

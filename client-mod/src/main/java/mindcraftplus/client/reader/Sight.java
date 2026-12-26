@@ -389,22 +389,28 @@ public final class Sight {
     }
 
     /**
-     * Looks over the whole view with a grid of rays, a few milliseconds of it per tick. They go all over the view from the
-     * beginning, so that what is in it is noticed soon, and also while the head turns: line by line, most of the view would
-     * have gone by before the rays came to it.
+     * Looks over the whole view with a grid of rays, a few milliseconds of it per tick. For a search they go all over the view
+     * from the beginning, so that what is in it is noticed soon, and also while the head turns: line by line, most of the view
+     * would have gone by before the rays came to it. Otherwise they go line by line, which takes a fraction of the time, since
+     * each ray meets what the one before it did.
      */
     public static final class Sweep implements Work {
         private final double range;
         private final Map<BlockPos, String> found = new HashMap<>();
         private final Seen memory;
         private final Wanted wanted;
+        private final boolean search;
         private int next;
         private static final int[] order = order();
 
-        /** @param wanted what is looked for, to look at that first, or null */
-        public Sweep(double range, Wanted wanted, Seen memory) {
+        /**
+         * @param wanted what is looked for, to look at that first, or null
+         * @param search whether something is looked for, and the head may turn meanwhile
+         */
+        public Sweep(double range, Wanted wanted, boolean search, Seen memory) {
             this.range = range;
             this.wanted = wanted;
+            this.search = search;
             this.memory = memory;
         }
 
@@ -434,8 +440,9 @@ public final class Sight {
             }
             while (next < COLUMNS * ROWS) {
                 if ((next & 63) == 0 && System.nanoTime() - start > NANOS_PER_TICK) return false;
-                double x = ((order[next] % COLUMNS) + 0.5) / COLUMNS * 2 - 1;
-                double y = 1 - ((order[next] / COLUMNS) + 0.5) / ROWS * 2;
+                int place = search ? order[next] : next;
+                double x = ((place % COLUMNS) + 0.5) / COLUMNS * 2 - 1;
+                double y = 1 - ((place / COLUMNS) + 0.5) / ROWS * 2;
                 next++;
                 sight.follow(sight.towards(x, y, range), (pos, state) -> {
                     memory.record(sight, pos, state);
