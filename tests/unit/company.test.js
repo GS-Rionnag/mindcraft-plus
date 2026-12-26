@@ -216,7 +216,7 @@ for (const tag of [null, () => 'Friend']) test(`in a passage one wide it backs o
 for (const tag of [null, () => 'Friend']) test(`it does not get into the way of somebody who comes through a passage${tag ? ', with a name tag' : ''}`, async () => {
     // It may not have seen the ground behind it. Or it has, steps round the end of the wall, and does not see them from there.
     const wrong = [];
-    for (const looked of [false, true]) for (const begins of [1, 6, 12, 20]) for (const end of [0, 1]) for (const smooth of [false, true]) {
+    for (const knows of ['little', 'some', 'all']) for (const begins of [1, 6, 12, 20]) for (const end of [0, 1]) for (const smooth of [false, true]) {
         const world = new SimWorld();
         for (const x of [-1, 1]) world.fill(x, 64, end, x, 66, 12, 'stone');
         let from = Infinity;
@@ -224,14 +224,19 @@ for (const tag of [null, () => 'Friend']) test(`it does not get into the way of 
         const body = new SimCompany(world, { friend: { x: 0.5, z: 9.5, late: 4, smooth, tag, drive: (friend, tick) => { if (tick > from) walks(friend); } } });
         body.on_tick = () => { if (body.friend.arrived) body.ctx.interrupted = true; };
         await runOn(body, async (ctx, params) => {
-            if (looked) for (const yaw of [120, 240, 0]) {
+            if (knows === 'all') {
+                const types = [], cells = [];
+                for (let x = -5; x <= 5; x++) for (let y = 62; y <= 67; y++) for (let z = -9; z <= 14; z++) cells.push(types.push(world.kind(x, y, z).seen) - 1, x, y, z);
+                body.memory.learn({ world: 'sim', dimension: 'overworld', types, cells });
+            }
+            if (knows === 'some') for (const yaw of [120, 240, 0]) {
                 await ctx.body.aimAlong(yaw, 30);
                 for (let i = 0; i < 20; i++) await ctx.nextState();
             }
             from = body.ticks;
             await follow(ctx, params);
         }, { target: FRIEND });
-        if (body.pushed > 2) wrong.push(`${looked ? 'looked, ' : ''}after ${begins}, wall from ${end}${smooth ? ', smoothed' : ''}: ${body.pushed} ticks in each other`);
+        if (body.pushed > 2) wrong.push(`knows ${knows}, after ${begins}, wall from ${end}${smooth ? ', smoothed' : ''}: ${body.pushed} ticks in each other`);
     }
     assert.deepEqual(wrong, []);
 });
@@ -509,7 +514,8 @@ test('givePlayer soon gives up on somebody it cannot get to, and says why', asyn
         const { failed, message } = await runOn(body, givePlayer, { player_name: 'Friend', items: { bread: 5 } });
         assert.ok(failed);
         assert.match(message, /You gave Friend nothing, and still have it all: there is no place from which you can throw/);
-        assert.ok(body.ticks < 700 && far < 25, `${body.ticks} states, ${far.toFixed(0)} blocks away`);
+        // travel() looks for a way for 20 blocks from up to 12 off, and by its processor time, so not the same way each time
+        assert.ok(body.ticks < 700 && far < 33, `${body.ticks} states, ${far.toFixed(0)} blocks away`);
     }
 });
 

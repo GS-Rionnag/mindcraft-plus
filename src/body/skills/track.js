@@ -178,6 +178,12 @@ export class Track {
         return this.trail.findLast(point => distance(point, this.ground) >= away) ?? null;
     }
 
+    /** Whether they were getting nearer to a point when they were seen last, also if they will pass beside it. */
+    nears(point, within) {
+        const off = { x: point.x - this.at.x, z: point.z - this.at.z }, away = Math.hypot(off.x, off.z);
+        return this.moving && away < within && off.x * this.velocity.x + off.z * this.velocity.z > away * this.speed * 0.7;
+    }
+
     /**
      * Whether they walk at a point and will be there soon: {along: their direction, side: how far it is off their line, to the left
      * when above 0}, or null.

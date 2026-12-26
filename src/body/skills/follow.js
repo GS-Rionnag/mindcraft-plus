@@ -23,6 +23,7 @@ const COMING = 10; // blocks. From nearer it lets somebody who comes to it come,
 const LATE = 10; // states more than they need to get here
 const DOWN = 55; // degrees, to see the ground beside its own feet and as much as can be of who comes
 const GLANCE = 14; // states at most
+const AT_FEET = 40; // degrees down, to see the next block from its feet too. Without that it stood there, as it did not know of it
 const KNOWS = 3; // blocks behind it
 const AHEAD = 10; // blocks it goes on in front of them before it looks back
 const SEARCH = 60; // blocks walked for a way to somebody who stands still
@@ -225,19 +226,12 @@ export class Companion {
     async _letCome(over) {
         const { track } = this;
         let state = await this.ctx.nextState();
-        if (!this._isOnTheWay(state)) return track.found;
+        if (!track.nears(state, COMING)) return track.found;
         for (let left = flatDistance(state, track.at) / track.speed + LATE; left > 0 && !track.found && !over(state); left--) {
             await this.rest(state);
             state = await this.ctx.nextState();
         }
         return track.found;
-    }
-
-    /** Whether they were going about in its direction when last seen, from near. */
-    _isOnTheWay(state) {
-        const { track } = this;
-        const off = { x: state.x - track.at.x, z: state.z - track.at.z }, away = Math.hypot(off.x, off.z);
-        return track.moving && away <= COMING && (off.x * track.velocity.x + off.z * track.velocity.z) / track.speed >= away * 0.7;
     }
 
     /** A place a little further the way they went, by the ground that was seen there, or null. */
@@ -332,7 +326,7 @@ export class Companion {
     /** Turns round and goes along in front of them, until there is room at the side. */
     async _goAhead(along) {
         const { at: from } = this.track;
-        await this.body.aimAlong(yawTo({ x: 0, z: 0 }, along), 20);
+        await this.body.aimAlong(yawTo({ x: 0, z: 0 }, along), AT_FEET);
         for (let i = 0, went = 0, before = null; i < 80 && went < AHEAD; i++) {
             const state = await this.ctx.nextState();
             went += before ? flatDistance(before, state) : 0;
@@ -434,9 +428,13 @@ class Follower extends Companion {
         this.ctx.log(`You followed ${track.name} for ${this.seconds} seconds. They are at ${at(track.at)}, ${distance(track.at, state).toFixed(0)} blocks from you.`);
     }
 
-    /** Behind a wall they are not near, however few blocks it is. But whose name tag comes nearer is let come, as in _letCome. */
+    /**
+     * Whether to set out after them. Behind a wall they are not near, however few blocks it is. But who comes nearer is let come: it may
+     * have stepped out of their way just now, and would step back into it.
+     */
     _isAway(state) {
-        return this.track.in_view ? this.gap(state) > this.keep + SETS_OFF : !this._isOnTheWay(state);
+        const { track } = this;
+        return (!track.in_view || this.gap(state) > this.keep + SETS_OFF) && !track.nears(state, COMING);
     }
 
     /** It found no way to them, and nothing has changed since. */
@@ -515,7 +513,7 @@ class Follower extends Companion {
             if (before) walked += flatDistance(before, state);
             before = state;
             if (track.moving && distance(from, track.ground) > 3) [from, walked] = [track.ground, 0];
-            if (track.in_view ? track.comesAt(state, COMING) || distance(track.at, state) < TOO_NEAR : track.found && this._isOnTheWay(state)) return 'near';
+            if (track.in_view ? track.comesAt(state, COMING) || distance(track.at, state) < TOO_NEAR : track.found && track.nears(state, COMING)) return 'near';
             return walked > SEARCH + 2 * this.keep ? 'far' : this.over();
         };
         let open = 0;
