@@ -203,7 +203,7 @@ test('a page sees a running test, gets pictures only of what it shows, and the o
         Object.assign(seen, Object.fromEntries(['now', 'big', 'feedback'].filter(name => message[name]).map(name => [name, message[name]])));
     });
     try {
-        const run = await until('the run', () => [...seen.runs.values()].find(({ sees, whose }) => sees === 'live' && whose === 'test wall'));
+        const run = await until('the run', () => [...seen.runs.values()].find(({ sees, whose, part, passed }) => sees === 'live' && whose === 'test wall' && part && passed)); // the test says one after the other
         assert.deepEqual([run.about, run.part.n, run.part.of, run.why, run.passed, run.failed], ['The bot is made up', 3, 8, 'One screen', 1, 0]);
         assert.ok(!JSON.stringify(run).includes('token'));
         await new Promise(resolve => { setTimeout(resolve, 1200); });
