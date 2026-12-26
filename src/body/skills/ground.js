@@ -161,7 +161,7 @@ const AROUND = [...SIDES, [1, 1], [1, -1], [-1, 1], [-1, -1]];
  * there. This is the only thing that is taken for something without having been seen, for ground and never for air, and only when
  * - the step is one block high and the strip one block wide, and the edge, the air over the strip and the ground beyond were seen,
  * - no liquid and nothing that hurts was seen around it or beyond, nor anything of what is under it, which would show through a hole,
- * - the strip was not seen to be a hole, two deep or more, one block to either side: a trench goes on,
+ * - it was not seen to be open one block to either side, unless the ground was seen right under that: a trench goes on,
  * - nothing was dug or blown up there since the bot came.
  * If there is a hole after all, it goes over it: it leaves the edge at a walk and is down only beyond. From two blocks up it fell in,
  * since it is careful there and drops right beside the edge.
@@ -178,7 +178,7 @@ export function behindStep(world, x, y, z) {
     const [dx, dz] = side;
     for (const [ax, az] of [[0, 0], ...AROUND, [2 * dx, 2 * dz]]) for (const at of [y, y + 1])
         if (hurts(world.get(x + ax, at, z + az)) || world.wasOpened(x + ax, at, z + az)) return undefined;
-    if ([-1, 1].some(s => air(x + s * dz, y, z + s * dx) && air(x + s * dz, y - 1, z + s * dx))) return undefined;
+    if ([-1, 1].some(s => air(x + s * dz, y, z + s * dx) && !ground(world.get(x + s * dz, y - 1, z + s * dx)))) return undefined;
     const { name, bottom, top } = world.get(x + dx, y, z + dz);
     return { x, y, z, name, bottom, top, guessed: true, beyond: side };
 }

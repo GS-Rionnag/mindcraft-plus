@@ -118,11 +118,12 @@ class Traveller {
             get: (x, y, z) => this.own.get(`${x},${y},${z}`) ?? this.memory.get(x, y, z),
             wasOpened: (x, y, z) => this.memory.wasOpened(x, y, z),
         };
+        this.looked_at = new Set(); // those of the strips below that it looked at, since the way ends or turns on them
         this.guesses = new Map(); // the strips behind a step that it took for ground, and what is beyond each
-        this.looked_at = new Set(); // those of them that it looked at, since the way ends or turns on them
         this.crossing = null; // the point beyond one that is a hole after all, on the way over it
         const guess = (x, y, z, key) => {
-            const strip = behindStep(seen, x, y, z);
+            // a look at it that did not show it leaves it unknown
+            const strip = this.looked_at.has(key) ? undefined : behindStep(seen, x, y, z);
             if (strip && !this.guesses.has(key)) {
                 if (this.guesses.size > 5000) this.guesses.clear();
                 this.guesses.set(key, strip.beyond);
@@ -338,7 +339,7 @@ class Traveller {
         if (this._hanging()) return 'you are in the air and do not come down. You may be flying, or sitting on something';
         if (this._overHole()) return undefined;
         const guess = this.standing && !this.replan && this._turnsOnGuess();
-        if (guess && !this.looked_at.has(guess.key)) { // once: when it does not show, looking on does not help
+        if (guess && !this.looked_at.has(guess.key)) {
             this.looked_at.add(guess.key);
             await this._lookFor(guess);
             this.replan = true;
@@ -1142,6 +1143,8 @@ class Traveller {
         let [low, high] = this._towardsBelow(runView(this.view, line?.rises[0] < 4 || this.came < this.up_to, this._staysLow(), this.came < this.deep_to));
         // a way to something high up, such as a ladder, shows only with the head up
         const up = goal.y - state.y > 2 && flatDistance(goal, state) < 20 ? Math.atan2(goal.y - state.eye, flatDistance(goal, state)) * 180 / Math.PI : -90;
+        // on a steep slope one step hides the next, so after a look down it does not come up at once
+        if (this.came < this.steep_to) high = Math.max(high, this.view.run_view_slope + 10);
         const most = Math.max(IN_VIEW - up, -15);
         [low, high] = [Math.min(low, most), Math.min(high, most)];
         // eyes that are low, as after digging, do not come up past the near thing it goes to, only to go down to it again a moment later
@@ -1178,12 +1181,11 @@ class Traveller {
 
     /**
      * Whether the way goes down in a tunnel, or did a few steps ago, or it had to look down there. The view rests lower for the whole of it
-     * and does not go down at every step. Under the sky what a step down hides is mostly known by behindStep. Where it is not, on a steep
-     * slope, it stays low for a few blocks after each look.
+     * and does not go down at every step. Under the sky what a step down hides is mostly known by behindStep.
      */
     _staysLow() {
         const { state, moves } = this;
-        if (!this._underRoof()) return this.came < this.steep_to;
+        if (!this._underRoof()) return false;
         const far = this.came < this.low_to ? 2 * DOWN_FAR : DOWN_FAR; // up again only for a longer stretch
         for (let i = this.index; i < moves.length; i++) {
             if (flatDistance(middle(moves[i].to), state) > far) break;
