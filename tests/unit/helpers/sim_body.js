@@ -4,6 +4,7 @@ import minecraftData from 'minecraft-data';
 import prismarine_physics from 'prismarine-physics';
 import { Vec3 } from 'vec3';
 import { WorldMemory } from '../../../src/body/memory.js';
+import { GameClock } from './game_clock.js';
 
 // A player that moves as in the game, sees only what is in view, and turns as the mod turns it. No game needed, and a
 // hundred times quicker than one.
@@ -91,6 +92,7 @@ export class SimBody extends EventEmitter {
     constructor(world, { x = 0.5, y = 64, z = 0.5, yaw = 0, pitch = 0 } = {}) {
         super();
         this.setMaxListeners(50);
+        this.game_clock = new GameClock(); // for all that plays it
         this.world = world;
         this.physics = prismarine_physics.Physics(data, world);
         this.player = {
@@ -119,7 +121,9 @@ export class SimBody extends EventEmitter {
     }
 
     async _run() {
+        this.game_clock.start(); // not for one that only moves with another, which has its own _run
         while (this.running) {
+            this.game_clock.tick();
             this.tick();
             // whoever waits for the state acts on it before the next tick, as the socket is far quicker than a tick
             await new Promise(resolve => { this.tick_ms ? setTimeout(resolve, this.tick_ms) : setImmediate(resolve); });
@@ -128,6 +132,7 @@ export class SimBody extends EventEmitter {
 
     stop() {
         this.running = false;
+        this.game_clock.stop();
     }
 
     tick() {

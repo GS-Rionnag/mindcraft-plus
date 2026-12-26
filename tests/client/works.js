@@ -1,11 +1,11 @@
 // Digging on the way, in a real client: each scene is walked with it and, for comparison, with change "nothing", each time at a
 // new place so that nothing is remembered. Says what it dug, whether that was the quicker way, and what the job took against
-// what was reckoned. With --film it also makes a film of each scene, both ways side by side, which needs CLIENT_TEST_WINDOW=1 and ffmpeg.
+// what was reckoned. With --film it also makes a film of each scene, both ways side by side, which needs ffmpeg and a window or a graphics card.
 //
 // Usage: node tests/client/works.js [--times 5] [--out file.json] [--film folder] [scene ...]
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { AGENT, connected, startAgent } from './lib/agent.js';
@@ -22,7 +22,6 @@ import { F, SCENES } from './works_scenes.js';
 const args = process.argv.slice(2);
 const option = (name) => args.includes(name) ? args.splice(args.indexOf(name), 2)[1] : null;
 const times = Number(option('--times') ?? 5), out = option('--out'), film = option('--film');
-const FONT = process.env.FILM_FONT ?? 'C\\:/Windows/Fonts/arial.ttf';
 const HALF = 60; // blocks of ground to each side
 const LOG = path.join(root, 'bots', AGENT, 'works.jsonl');
 
@@ -82,11 +81,11 @@ async function walk(app, name, change, picture) {
     }
     const to = back ? [x, F, 0] : there, before = await blocks(x), jobs = logged().length, from = relay.from_mod.length, ops = relay.ops.length;
     await focus();
-    if (picture) await driver('film', { name: picture });
+    if (picture) await driver('tape', { folder: picture, film: { width: 960, height: 540, per_tick: 2 } });
     await driver('digging');
     const result = await task(app, 'goTo', { target: { block_loc: to }, closeness: 1, change });
     const { ticks: keys } = await driver('digging');
-    if (picture) await driver('film');
+    if (picture) await driver('tape', { stop: true });
     const after = await blocks(x), states = relay.from_mod.slice(from).filter(({ message }) => message.event === 'state').map(({ message }) => message);
     const began = states.findIndex((state, i) => i && Math.hypot(state.x - states[0].x, state.z - states[0].z) > 0.1);
     const came = states.findIndex(state => Math.hypot(state.x - to[0] - 0.5, state.z - to[2] - 0.5) < 1.5 && Math.abs(state.y - to[1]) < 0.6);
@@ -128,18 +127,19 @@ function judge(name, rows) {
     }
 }
 
+/** Both ways side by side, each with its clock. When one is there its picture and its clock stand, and the other goes on four times as quick. */
 function makeFilm(name, takes) {
-    const text = (line, y, more = '') => `drawtext=fontfile='${FONT}':${more}text='${line}':x=20:y=h-${y}:fontsize=26:fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=8`;
-    const pictures = path.join(game, 'screenshots'), input = takes.flatMap(({ picture }) => ['-framerate', '20', '-i', path.join(pictures, `${picture}%05d.png`)]);
-    const weighed = ({ row: { change, jobs } }) => change === 'nothing' ? 'walks only' : jobs.length ? `reckoned\\: ${jobs[0].kind} and walk ${(jobs[0].way / 20).toFixed(1)} s, walk round ${jobs[0].round ? `${(jobs[0].round / 20).toFixed(1)} s` : 'not known'}` : 'reckoned\\: nothing to dig is worth it';
-    // the clock stands when it is there, while the other goes on
-    const each = takes.map((take, i) => `[${i}]${text("%{eif\\:t\\:d}.%{eif\\:mod(t*10\\,10)\\:d} s", 90)},${text(weighed(take), 46)},tpad=stop_mode=clone:stop_duration=60[v${i}]`);
-    const long = Math.max(...takes.map(({ picture }) => readdirSync(pictures).filter(file => file.startsWith(picture)).length)) / 20 + 1.5;
+    const long = (row) => (row.ticks + row.stands.task) / 20 + 0.5, ends = takes.map(({ row }) => long(row)), [first, last] = [Math.min(...ends), Math.max(...ends)];
+    const text = (line, y) => `drawtext=text='${line}':x=20:y=h-${y}:fontsize=26:fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=8`;
+    const each = takes.map(({ row }, i) => {
+        const says = row.change === 'nothing' ? 'before\\: walks round' : `now\\: may dig where that is quicker`, clock = `%{eif\\:min(t\\,${ends[i]})\\:d}.%{eif\\:mod(min(t\\,${ends[i]})*10\\,10)\\:d} s`;
+        return `[${i}]fps=40,trim=end=${ends[i]},setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=${last - ends[i] + 2},${text(says, 90)},${text(clock, 46)}[v${i}]`;
+    });
+    const speed = `setpts='if(lt(T,${first + 1}),PTS,(${first + 1}+(T-${first + 1})/4)/TB)',fps=40,drawtext=text='4 times as quick':enable='gt(t,${first + 1})':x=(w-tw)/2:y=20:fontsize=26:fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=8`;
     mkdirSync(film, { recursive: true });
-    const made = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', ...input, '-filter_complex', `${each.join(';')};${takes.map((_, i) => `[v${i}]`).join('')}hstack=inputs=${takes.length},scale=1600:-2`,
-        '-t', long.toFixed(2), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '26', path.join(film, `${name}.mp4`)], { encoding: 'utf8' });
+    const made = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', ...takes.flatMap(({ folder }) => ['-i', path.join(folder, 'film.mkv')]), '-filter_complex',
+        `${each.join(';')};${takes.map((_, i) => `[v${i}]`).join('')}hstack=inputs=${takes.length},${speed},tpad=stop_mode=clone:stop_duration=1.5[out]`, '-map', '[out]', '-c:v', 'libx264', '-g', '40', '-pix_fmt', 'yuv420p', '-crf', '24', path.join(film, `${name}.mp4`)], { encoding: 'utf8' });
     check(`${name}: the film`, made.status === 0, made.stderr || String(made.error));
-    if (made.status === 0) for (const file of readdirSync(pictures)) if (takes.some(({ picture }) => file.startsWith(picture))) rmSync(path.join(pictures, file));
 }
 
 /** All scenes one after the other, for who has a minute. */
@@ -157,7 +157,7 @@ async function main() {
     about('The bot digs through natural ground only where that is quicker than walking round');
     startRelay();
     startAgent([], { client_walk: 'calm' });
-    await startGame();
+    await startGame({ film: !!film });
     await newWorld();
     await connected();
     await focus();
@@ -168,15 +168,14 @@ async function main() {
         part({ n: n + 1, of: wanted.length, name: name.replaceAll('_', ' '), about: SCENES[name].about });
         for (let i = 0; i < times; i++) for (const change of ['dig', 'nothing']) {
             doing(change === 'dig' ? 'The bot may dig on its way' : 'To compare, the bot walks round and may not dig');
-            const picture = film && i === 0 ? `works-${name}-${change}-` : null, row = await walk(app, name, change, picture);
+            const picture = film && i === 0 ? path.join(game, 'films', `works-${name}-${change}`) : null;
+            if (picture) rmSync(picture, { recursive: true, force: true });
+            const row = await walk(app, name, change, picture);
             rows.push(row);
             console.log(`      ${name}, ${change}, time ${i + 1}: ${row.arrived ? inSeconds(row.ticks) : 'did not arrive'}, ${row.jobs.map(job => `${job.kind} at ${job.stand.join(' ')}: ${job.blocks.length} blocks in ${job.taken} of ${job.reckoned} ticks, ${job.end}`).join('; ') || 'nothing dug'}${row.answer === undefined ? '' : `. Its first answer came after ${row.answer} ticks, its first step after ${row.step}`}. Stands: ${JSON.stringify(row.stands)}`);
-            if (picture) takes.push({ picture, row });
+            if (picture) takes.push({ folder: picture, row });
         }
-        if (film) {
-            await sleep(3000); // the last pictures are still being written
-            makeFilm(name, takes);
-        }
+        if (film) makeFilm(name, takes.reverse());
         judge(name, rows);
     }
     if (film) joinFilms(wanted);

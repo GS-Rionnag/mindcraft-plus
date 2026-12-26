@@ -142,12 +142,21 @@ public final class DevDriver implements ClientModInitializer {
     // how the head moved, a tick after the other: yaw, pitch and flags. Up to an hour, in case nobody asks for it
     private static final int MOST_MOTION = 3 * 20 * 3600;
     private static final int ACTING = 1;
-    private static final int BREAK = 2;
+    static final int BREAK = 2;
     private static final double MOVED_BY_SERVER = 8; // blocks in a tick, which no player walks or falls
     private static JsonArray motion = new JsonArray();
     private static LocalPlayer watched;
     private static Vec3 watchedAt = Vec3.ZERO;
     private static boolean moved;
+    // of the last tick in which the player lived
+    private static JsonArray last_head;
+    private static JsonArray last_body;
+
+    private static void watchTick(Minecraft minecraft) {
+        JsonArray before = last_body;
+        watchHead(minecraft);
+        Tape.tick(minecraft, last_head, last_body, last_body != before);
+    }
 
     private static void watchHead(Minecraft minecraft) {
         LocalPlayer player = minecraft.player;
@@ -157,13 +166,18 @@ public final class DevDriver implements ClientModInitializer {
         if (player == null) return;
         moved |= other || player.isDeadOrDying() || player.position().distanceTo(watchedAt) > MOVED_BY_SERVER;
         watchedAt = player.position();
-        if (player.isDeadOrDying() || motion.size() >= MOST_MOTION) return;
+        if (player.isDeadOrDying()) return;
         boolean acting = player.swinging || player.isUsingItem() || minecraft.options.keyAttack.isDown() || minecraft.options.keyUse.isDown();
-        motion.add(Math.round(player.getYRot() * 100) / 100.0);
-        motion.add(Math.round(player.getXRot() * 100) / 100.0);
-        motion.add((acting ? ACTING : 0) | (moved ? BREAK : 0));
+        last_head = new JsonArray();
+        last_head.add(Math.round(player.getYRot() * 100) / 100.0);
+        last_head.add(Math.round(player.getXRot() * 100) / 100.0);
+        last_head.add((acting ? ACTING : 0) | (moved ? BREAK : 0));
         moved = false;
-        watchBody(minecraft, player);
+        last_body = new JsonArray();
+        watchBody(minecraft, player, last_body);
+        if (motion.size() >= MOST_MOTION) return;
+        motion.addAll(last_head);
+        body.addAll(last_body);
     }
 
     // what the body did in the same ticks: milliseconds, x, y, z, keys, health, the drop under the middle of the feet, whether it
@@ -173,7 +187,7 @@ public final class DevDriver implements ClientModInitializer {
     private static JsonArray body = new JsonArray();
     private static String counted = "";
 
-    private static void watchBody(Minecraft minecraft, LocalPlayer player) {
+    private static void watchBody(Minecraft minecraft, LocalPlayer player, JsonArray body) {
         var options = minecraft.options;
         int keys = 0;
         var watched_keys = List.of(options.keyUp, options.keyDown, options.keyLeft, options.keyRight, options.keyJump, options.keyShift,
@@ -192,14 +206,14 @@ public final class DevDriver implements ClientModInitializer {
         body.add(player.onGround() ? 1 : 0);
         body.add(carried);
         body.add(player.level().getGameTime());
-        watchChances(minecraft, player);
+        watchChances(minecraft, player, body);
     }
 
     private static final double FAR = 6; // blocks, beyond which no foe is looked for
     private static final double HIGHEST = 4; // blocks above the feet, from which a ceiling no longer matters
 
     /** State bits, the free height above the feet or -1, the slipperiness and the slowness of the ground, food, the charge of a blow, and how far off a foe is or -1. */
-    private static void watchChances(Minecraft minecraft, LocalPlayer player) {
+    private static void watchChances(Minecraft minecraft, LocalPlayer player, JsonArray body) {
         boolean[] states = {player.isSprinting(), player.isInWater(), player.onClimbable(), player.horizontalCollision && !player.minorHorizontalCollision,
             player.verticalCollision && !player.verticalCollisionBelow, player.isUsingItem(), minecraft.screen != null, minecraft.gameMode.isDestroying(),
             player.isSwimming(), player.isCrouching(), minecraft.hitResult instanceof EntityHitResult hit && isFoe(hit.getEntity())};
@@ -267,7 +281,9 @@ public final class DevDriver implements ClientModInitializer {
     private static void watchFrame() {
         LocalPlayer player = Minecraft.getInstance().player;
         frame_pace.beat();
-        if (player == null || frames.size() >= MOST_FRAMES) return;
+        if (player == null) return;
+        Tape.frame(player);
+        if (frames.size() >= MOST_FRAMES) return;
         frames.add(System.nanoTime() / 1_000_000);
         frames.add(Math.round(player.getYRot() * 1000) / 1000.0);
         frames.add(Math.round(player.getXRot() * 1000) / 1000.0);
@@ -306,7 +322,7 @@ public final class DevDriver implements ClientModInitializer {
         if (port == null) return;
         ClientTickEvents.END_CLIENT_TICK.register(DevDriver::writeDown);
         FineTimer.keep();
-        ClientTickEvents.END_CLIENT_TICK.register(DevDriver::watchHead);
+        ClientTickEvents.END_CLIENT_TICK.register(DevDriver::watchTick);
         Happenings.watch();
         ClientTickEvents.END_CLIENT_TICK.register(minecraft -> tick_pace.beat());
         String pace_file = System.getenv("MINDCRAFT_DEV_PACE_FILE");
@@ -315,7 +331,11 @@ public final class DevDriver implements ClientModInitializer {
         ServerTickEvents.END_SERVER_TICK.register(server -> server_pace.add(System.nanoTime() - server_tick));
         ClientTickEvents.END_CLIENT_TICK.register(DevDriver::watchDigging);
         ClientTickEvents.END_CLIENT_TICK.register(DevDriver::takePicture);
-        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("mindcraft-client-dev", "frames"), (graphics, delta) -> watchFrame());
+        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("mindcraft-client-dev", "frames"), (graphics, delta) -> {
+            watchFrame();
+            String number = Film.number();
+            if (number != null) graphics.text(Minecraft.getInstance().font, number, 4, 4, 0xFFFFFFFF);
+        });
         Thread thread = new Thread(() -> serve(Integer.parseInt(port)), "mindcraft-dev");
         thread.setDaemon(true);
         thread.start();
@@ -334,6 +354,22 @@ public final class DevDriver implements ClientModInitializer {
                     String op = request.get("op").getAsString();
                     if (op.equals("console")) console(minecraft.getSingleplayerServer(), request, answer);
                     else if (op.equals("view")) Drawing.view(request, answer);
+                    else if (op.equals("survey")) Survey.make(minecraft.getSingleplayerServer(), request, answer);
+                    else if (op.equals("digest")) Survey.digest(minecraft.getSingleplayerServer(), request, answer);
+                    else if (op.equals("save_world")) {
+                        // all of it, with the player, while it goes on
+                        MinecraftServer server = minecraft.getSingleplayerServer();
+                        server.submit(() -> server.saveEverything(true, true, true)).join();
+                    } else if (op.equals("tape")) {
+                        tape(minecraft, request, answer, out);
+                        if (!request.has("stop")) continue;
+                    } else if (op.equals("video")) {
+                        try {
+                            Video.start(request);
+                        } catch (OutOfMemoryError e) { // the test goes on without it
+                            throw new IllegalStateException("no memory for a video", e);
+                        }
+                    }
                     else if (op.equals("screenshot") && Drawing.WINDOWLESS) {
                         // it has to be drawn first. The answer comes when it is taken, and other requests go on meanwhile
                         minecraft.execute(() -> {
@@ -358,6 +394,41 @@ public final class DevDriver implements ClientModInitializer {
         minecraft.execute(minecraft::stop);
     }
 
+    /**
+     * Writes the run down in a folder while it is played, see Tape, until stop. With film {width, height, per_tick} also what the player
+     * sees, see Film: then it begins, and the answer comes, when the chunks around can be seen. Stop answers when the film is a whole file.
+     */
+    private static void tape(Minecraft minecraft, JsonObject request, JsonObject answer, PrintWriter out) {
+        if (request.has("stop")) {
+            Film film = minecraft.submit(() -> {
+                answer.addProperty("rows", Tape.stop());
+                return Film.stop();
+            }).join();
+            if (film != null) film.finish(answer);
+            return;
+        }
+        Path folder = Path.of(request.get("folder").getAsString());
+        Runnable begin = () -> {
+            JsonObject begun = new JsonObject();
+            try {
+                if (request.has("film")) Film.start(folder, request.getAsJsonObject("film"));
+                Tape.start(folder);
+            } catch (RuntimeException failed) {
+                begun.addProperty("error", failed.toString());
+            }
+            begun.add("id", request.get("id"));
+            out.println(begun);
+        };
+        minecraft.execute(() -> {
+            if (!request.has("film") || !Drawing.later(begin)) begin.run();
+        });
+    }
+
+    /** Whether what is drawn goes into a film. */
+    public static boolean filming() {
+        return Film.on();
+    }
+
     /** Runs a command on the world's console and gives what it said, as RCON does on a server. */
     private static void console(MinecraftServer server, JsonObject request, JsonObject answer) {
         if (server == null) throw new IllegalStateException("no world is open");
@@ -377,13 +448,18 @@ public final class DevDriver implements ClientModInitializer {
         long window = minecraft.getWindow().handle();
         JsonObject answer = new JsonObject();
         switch (request.get("op").getAsString()) {
-            case "status" -> status(minecraft, answer);
+            case "status" -> {
+                status(minecraft, answer);
+                answer.addProperty("card", Change.onCard() || Change.busy() || Video.waits());
+            }
             case "world" -> minecraft.createWorldOpenFlows().createFreshLevel(request.get("name").getAsString(),
                 new LevelSettings("test", GameType.SURVIVAL,
                     new LevelSettings.DifficultySettings(Difficulty.PEACEFUL, false, false), true, WorldDataConfiguration.DEFAULT),
                 new WorldOptions(request.has("seed") ? request.get("seed").getAsLong() : 1, false, false),
                 // with a seed it has hills and rivers
                 request.has("seed") ? WorldPresets::createNormalWorldDimensions : WorldPresets::createFlatWorldDimensions, new TitleScreen());
+            case "open_world" -> minecraft.createWorldOpenFlows().openWorld(request.get("name").getAsString(), () -> minecraft.setScreen(new TitleScreen()));
+            case "leave" -> minecraft.disconnectFromWorld(net.minecraft.network.chat.Component.literal("test")); // saves it
             case "server" -> {
                 MinecraftServer server = minecraft.getSingleplayerServer();
                 server.execute(() -> server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), request.get("command").getAsString()));
@@ -489,9 +565,17 @@ public final class DevDriver implements ClientModInitializer {
             }
             // how evenly it ran since this was last asked
             case "pace" -> {
+                answer.add("video", Video.rate());
                 answer.add("frames", frame_pace.take());
                 answer.add("ticks", tick_pace.take());
                 answer.add("server", server_pace.take());
+                answer.addProperty("drawn", Drawing.count());
+                answer.add("draws", Drawing.draw_pace.take()); // work of this thread for a picture
+                answer.add("fetches", Drawing.fetch_pace.take()); // and for bringing one of a video
+                JsonArray changes = new JsonArray(); // between the processor and the graphics card
+                Video.changes.forEach(changes::add);
+                Video.changes.clear();
+                answer.add("changes", changes);
             }
             case "record" -> {
                 if (record != null) answer.add("ticks", record);
