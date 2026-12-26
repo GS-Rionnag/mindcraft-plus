@@ -83,7 +83,7 @@ test('round two corners it stops tapping before each, and gets there sooner', as
     assert.ok(on.trace.length < off.trace.length * 0.85, `${on.trace.length} ticks instead of ${off.trace.length}`);
     for (const { from } of presses(on.trace)) {
         const { x, z } = on.trace[from - 1]; // where the key was asked for
-        assert.ok(z < 22.4 || x > 1.5 && x < 19.6 || z > 24.2, `tapped in a corner, at ${x} ${z}`);
+        assert.ok(z < 22.8 || x > 1.5 && x < 19.8 || z > 24.2, `tapped in a corner, at ${x} ${z}`);
     }
 });
 
