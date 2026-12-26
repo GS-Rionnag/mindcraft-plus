@@ -21,11 +21,14 @@
         "setblock ~-2 ~ ~ oak_sign[rotation=0]{front_text:{messages:[\"\",\"The old bell:\",\"far to the east,\",\"inside the hill\"]}}"] },
       { "name": "hill, west door", "at": [282, -138], "build": [
         "setblock ~-2 ~ ~-3 hay_block", "setblock ~-2 ~1 ~-3 campfire[signal_fire=true]",
-        "fill 288 87 -139 310 90 -137 stone_bricks outline", "fill 285 88 -138 313 89 -138 air",
+        "fill 288 87 -139 310 90 -137 stone_bricks outline", "fill 284 88 -138 314 89 -138 air",
+        "fill 286 87 -139 286 89 -139 spruce_log", "fill 286 87 -137 286 89 -137 spruce_log", "fill 286 90 -139 286 90 -137 spruce_planks", "setblock 286 91 -138 lantern",
+        "fill 313 87 -139 313 89 -139 spruce_log", "fill 313 87 -137 313 89 -137 spruce_log", "fill 313 90 -139 313 90 -137 spruce_planks", "setblock 313 91 -138 lantern",
         "fill 296 87 -141 302 92 -135 stone_bricks outline", "fill 297 88 -140 301 91 -136 air", "fill 294 88 -138 304 89 -138 air",
         "setblock 299 88 -140 bell[attachment=floor]", "setblock 297 88 -136 lantern", "setblock 301 88 -140 lantern"] },
+      { "name": "old bell", "at": [299, -138], "y": 88 },
       { "name": "hill, east door", "at": [315, -138], "build": [
-        "setblock 313 90 -138 stone_bricks", "setblock ~ ~ ~2 lantern"] },
+        "setblock ~ ~ ~2 lantern"] },
       { "name": "lake", "at": [212, 17] },
       { "name": "home again", "at": [30, 200] }
     ]

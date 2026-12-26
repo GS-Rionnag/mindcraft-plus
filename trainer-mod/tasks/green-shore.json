@@ -28,7 +28,10 @@
         "fill 134 72 252 136 77 252 terracotta", "setblock 135 73 252 sandstone_stairs[facing=north]", "fill 135 74 252 135 76 252 air",
         "fill 134 71 253 136 76 253 terracotta", "setblock 135 72 253 sandstone_stairs[facing=north]", "fill 135 73 253 135 75 253 air",
         "fill 134 70 254 136 75 254 terracotta", "setblock 135 71 254 sandstone_stairs[facing=north]", "fill 135 72 254 135 74 254 air",
-        "fill 135 85 207 135 86 241 air", "fill 135 71 254 135 72 264 air", "setblock 135 84 220 sea_lantern", "setblock 135 84 233 sea_lantern", "setblock 135 70 256 sea_lantern"] },
+        "fill 134 84 206 134 86 206 spruce_log", "fill 136 84 206 136 86 206 spruce_log", "fill 134 87 206 136 87 206 spruce_planks", "setblock 135 88 206 lantern",
+        "fill 134 70 263 134 72 263 spruce_log", "fill 136 70 263 136 72 263 spruce_log", "fill 134 73 263 136 73 263 spruce_planks", "setblock 135 74 263 lantern",
+        "fill 135 85 205 135 86 241 air", "fill 135 71 254 135 72 264 air", "setblock 135 84 220 sea_lantern", "setblock 135 84 233 sea_lantern", "setblock 135 70 256 sea_lantern"] },
+      { "name": "in the tunnel", "at": [135, 230], "y": 85 },
       { "name": "red hill, south door", "at": [135, 264], "build": [
         "setblock ~2 ~ ~ hay_block", "setblock ~2 ~1 ~ campfire[signal_fire=true]"] },
       { "name": "green shore", "at": [30, 310], "build": [

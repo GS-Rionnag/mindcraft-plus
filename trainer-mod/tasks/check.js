@@ -17,7 +17,7 @@ export function readTask(file) {
     must(Number.isSafeInteger(task.seed), 'seed: of the world, a whole number');
     must(at(task.start?.at) && ['north', 'east', 'south', 'west'].includes(task.start.facing), 'start: {"at": [x, z], "facing": "north"}');
     must(task.minutes > 0, 'minutes: how long about');
-    must(task.hidden?.looks_at?.length && task.hidden.places?.length && task.hidden.places.every(place => place.name && at(place.at)), 'hidden: {"looks_at": [...], "places": [{"name", "at": [x, z]}]}');
+    must(task.hidden?.looks_at?.length && task.hidden.places?.length && task.hidden.places.every(place => place.name && at(place.at) && (place.y === undefined || Number.isInteger(place.y))), 'hidden: {"looks_at": [...], "places": [{"name", "at": [x, z]}]}');
     const hint = HINTS.exec(`${task.title} ${task.text}`);
     must(!hint, `title and text may not hint at what is looked at: "${hint?.[0]}"`);
     if (wrong.length) throw new Error(`${file}:\n  ${wrong.join('\n  ')}`);

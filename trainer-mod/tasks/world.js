@@ -46,11 +46,11 @@ async function build() {
     for (const [rule, value] of Object.entries(RULES)) await must(`gamerule ${rule} ${value}`);
     await must('weather clear');
     await must(`time set ${MORNING}`);
-    for (const { name, at: [x, z], build = [] } of task.hidden.places.filter(place => place.build)) {
+    for (const { name, at: [x, z], y, build = [] } of task.hidden.places.filter(place => place.build)) {
         const area = `${x - AROUND} ${z - AROUND} ${x + AROUND} ${z + AROUND}`;
         await must(`forceload add ${area}`);
         await until(`the land at ${name}`, async () => (await Promise.all([[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0]].map(([i, j]) => lib.driver('console', { command: `execute if loaded ${x + i * AROUND} 0 ${z + j * AROUND}` })))).every(({ text }) => /passed/.test(text)) || await sleep(500), 90);
-        const ground = await heightAt(x, z); // before anything is built there
+        const ground = y ?? await heightAt(x, z); // before anything is built there
         for (const command of build) await must(`execute positioned ${x} ${ground} ${z} run ${command}`);
         await must(`forceload remove ${area}`);
         console.log(`built: ${name}`);
@@ -104,16 +104,16 @@ async function tryIt(body, runner) {
     await lib.tap(F8);
     const began = Date.now();
     let number = 0, short = 0;
-    for (const { name, at: [x, z] } of task.hidden.places) {
+    for (const { name, at: [x, z], y: given } of task.hidden.places) {
         await must(`forceload add ${x} ${z}`);
-        const y = await heightAt(x, z);
+        const y = given ?? await heightAt(x, z);
         const leg = Date.now();
         let said = '', left = Infinity;
         for (let again = 0; again < 3 && left > 6; again++) {
             runner.allow();
-            said = await runner.run('goTo', { target: { block_loc: [x, y, z] }, closeness: 4 }).catch(error => error.message);
+            said = await runner.run('goTo', { target: { block_loc: [x, y, z] }, closeness: 3 }).catch(error => error.message);
             const now = await lib.status();
-            left = Math.hypot(now.x - x, now.z - z);
+            left = Math.hypot(now.x - x, given === undefined ? 0 : now.y - y, now.z - z);
         }
         if (left > 6) short++;
         console.log(`${left > 6 ? 'NOT THERE' : 'there'}: ${name}, ${Math.round((Date.now() - leg) / 1000)} s, ${left.toFixed(1)} blocks away. ${left > 6 ? JSON.stringify(said).slice(0, 400) : ''}`);

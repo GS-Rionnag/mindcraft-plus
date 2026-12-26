@@ -48,7 +48,7 @@ A task is a JSON file in `tasks/`. `tasks/letter.json` is a good one to copy.
 | `start` | `at` as `[x, z]`, and which side the player is `facing` |
 | `minutes` | how long about |
 | `hidden.looks_at` | what the study looks at |
-| `hidden.places` | the places on the way, in order: a `name`, `at` as `[x, z]`, and `build` if something is to be there |
+| `hidden.places` | the places on the way, in order: a `name`, `at` as `[x, z]`, `y` if it is not on the ground, and `build` if something is to be there |
 
 `build` is a list of commands as in the game's console. `~ ~ ~` is on the ground at that place, below the leaves. The places
 themselves and `hidden` stay in this repository: the world gets only `id`, `title` and `text`.

@@ -15,7 +15,10 @@
         "setblock ~3 ~ ~ hay_block", "setblock ~3 ~1 ~ campfire[signal_fire=true]",
         "fill -13 85 72 -11 88 97 stone_bricks outline", "fill -16 85 82 -10 89 88 stone_bricks outline", "fill -15 86 83 -11 88 87 air",
         "fill -12 86 88 -12 87 101 air", "fill -12 86 68 -12 87 82 air",
+        "fill -13 85 100 -13 87 100 spruce_log", "fill -11 85 100 -11 87 100 spruce_log", "fill -13 88 100 -11 88 100 spruce_planks", "setblock -12 89 100 lantern",
+        "fill -13 85 71 -13 87 71 spruce_log", "fill -11 85 71 -11 87 71 spruce_log", "fill -13 88 71 -11 88 71 spruce_planks", "setblock -12 89 71 lantern",
         "setblock -15 86 87 red_bed[facing=south,part=head]", "setblock -15 86 86 red_bed[facing=south,part=foot]", "setblock -15 86 83 crafting_table", "setblock -11 86 87 lantern"] },
+      { "name": "hermit", "at": [-13, 85], "y": 86 },
       { "name": "hermit, north door", "at": [-12, 66], "build": [
         "setblock ~2 ~ ~ oak_sign[rotation=8]{front_text:{messages:[\"\",\"The shepherd:\",\"north, over the\",\"river and up\"]}}"] },
       { "name": "river", "at": [5, -15] },
