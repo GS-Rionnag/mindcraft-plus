@@ -1,11 +1,15 @@
-import { itemCounts, placeText, plain } from './hands.js';
-import { atBlock, given, search } from './container.js';
+import { HOTBAR, itemCounts, middleOf, placeText, plain } from './hands.js';
+import { atBlock, given, knowsOf, search } from './container.js';
+import { toHotbar } from './items.js';
+import { placeOnGround } from './use.js';
 import { distance } from './look.js';
 import { PLAYER, REFUSED, inInventory } from './screen.js';
-import { FUEL, SMELTING, groups, missing, needs, planText, recipesFor } from '../recipes.js';
+import { FUEL, SMELTING, groups, lacking, needs, planText, recipesFor, withParts } from '../recipes.js';
 
 // Crafting and smelting, by putting the items into the slots.
 
+const TABLE = 'crafting_table';
+const AROUND = 32; // blocks to a table it knows
 const FURNACES = ['furnace', 'blast_furnace', 'smoker'];
 const STACK = 64;
 const RESULT_STATES = 60; // the server works out the result, and may be far away
@@ -114,8 +118,18 @@ function roomFor(work, times) {
     return times;
 }
 
-/** Crafts in the open screen. @returns {Promise<{made: number, problem: string | null}>} made counts crafts. */
-async function craftIn(work, recipe, item, num) {
+/** The stacks without a number of some items, which are kept for something else. */
+function without(stacks, keep) {
+    const left = { ...keep };
+    return stacks.map(stack => {
+        const kept = Math.min(stack.count, left[stack.name] ?? 0);
+        if (kept) left[stack.name] -= kept;
+        return { ...stack, count: stack.count - kept };
+    }).filter(({ count }) => count);
+}
+
+/** Crafts in the open screen. keep: {item: count} not to use up. @returns {Promise<{made: number, problem: string | null}>} made counts crafts. */
+async function craftIn(work, recipe, item, num, keep = {}) {
     let made = 0;
     let limit = STACK;
     let misses = 0;
@@ -127,7 +141,7 @@ async function craftIn(work, recipe, item, num) {
         await clearGrid(work);
         recount();
         if (made >= num) break;
-        const layout = layOut(recipe, work.stacks(PLAYER), Math.min(num - made, limit));
+        const layout = layOut(recipe, without(work.stacks(PLAYER), keep), Math.min(num - made, limit));
         if (!layout) return { made, problem: 'missing' };
         const { times } = layout;
         await work.retry(async () => {
@@ -160,55 +174,186 @@ async function craftIn(work, recipe, item, num) {
     return { made, problem: null };
 }
 
-/** The recipe that can be made most often, the simplest first, and what the best of the rest lacks. */
-function choose(recipes, have, num) {
-    const able = (recipe) => {
-        let times = 0;
-        while (times < num && times < STACK && !missing(recipe, have, times + 1).length) times++;
-        return times;
-    };
-    const rated = recipes.map(recipe => ({ recipe, times: able(recipe), lacks: missing(recipe, have) }));
-    return rated.sort((a, b) => b.times - a.times || a.recipe.size - b.recipe.size ||
-        a.lacks.reduce((sum, { count }) => sum + count, 0) - b.lacks.reduce((sum, { count }) => sum + count, 0))[0];
+/** The least work to craft in this way: what is made before it, and the walk to a table. */
+const effort = ({ recipe, steps }) => steps.length + (recipe.size === 3 ? 1 : 0);
+
+/** The recipe with the fewest steps that can be made, else the one that lacks the least: {recipe, steps, missing}. own: whether it takes a table of the player's own. */
+function choose(recipes, have, num, own) {
+    const total_of = (lacks) => lacks.reduce((sum, { count }) => sum + count, 0);
+    const rated = recipes.map(recipe => {
+        if (!own || recipe.size === 2) return { recipe, ...withParts(recipe, num, have) };
+        // the one that is placed is no ingredient
+        return { recipe, ...have[TABLE] ? withParts(recipe, num, { ...have, [TABLE]: have[TABLE] - 1 }) : withParts(recipe, num, have, true) };
+    });
+    return rated.sort((a, b) => !!a.missing.length - !!b.missing.length || total_of(a.missing) - total_of(b.missing) || effort(a) - effort(b) || a.recipe.size - b.recipe.size)[0];
 }
 
-const lacking = (lacks) => lacks.map(({ words, count }) => `${count} ${words}`).join(' and ');
+/** How many times it could be crafted, for num that is too many. */
+function mostTimes(recipes, have, num, own) {
+    let [can, cannot] = [0, num];
+    while (cannot - can > 1) {
+        const half = Math.floor((can + cannot) / 2);
+        if (choose(recipes, have, half, own).missing.length) cannot = half;
+        else can = half;
+    }
+    return can;
+}
 
-/** Task: craft something a number of times. Params: recipe_name, num. */
-export async function craftRecipe(ctx, { recipe_name, num = 1 }) {
-    const item = plain(recipe_name);
-    const recipes = recipesFor(item);
-    if (!recipes.length) return ctx.fail(`There is no crafting recipe for ${item}.`);
-    const have = await itemCounts(ctx);
-    const { recipe, times, lacks } = choose(recipes, have, num);
-    if (!times) return ctx.fail(`You cannot craft ${item}. It takes ${needs(recipe)}, and you still need ${lacking(lacks)}.`);
+/** What can be put into the slots of a recipe: neither what is worn nor what is in the off hand. */
+async function bag(ctx, slots = 36) {
+    const { items } = await ctx.body.inventory();
+    ctx.check();
+    const have = {};
+    for (const { slot, name, count } of items) if (slot < slots) have[name] = (have[name] ?? 0) + count;
+    return have;
+}
 
-    let done;
-    if (recipe.size === 2) {
-        done = await inInventory(ctx, work => craftIn(work, recipe, item, num));
-    } else {
-        let tables = await search(ctx, ['crafting_table'], 32);
-        if (!tables.length) {
-            return ctx.fail(`Crafting ${item} takes a crafting table, and you looked around and see none. ` +
-                (have.crafting_table ? 'You have one: place it with placeHere.' : 'Craft one from 4 planks and place it with placeHere.'));
+/** Crafting one thing, with the planks, sticks and table it takes. */
+class Craft {
+    constructor(ctx, item, num) {
+        this.ctx = ctx;
+        this.item = item;
+        this.num = num;
+        this.recipes = recipesFor(item);
+        this.parts = {}; // what was made on the way, as {name: count}
+        this.table = null; // the one it was crafted at: {block, own}
+        this.crafts = 0;
+        this.had = 0; // of the item, before
+        this.placing = null; // where it is about to place its own table
+    }
+
+    /** Says why not, with nothing touched, when something is missing. @returns {Promise<{recipe, steps} | null>} */
+    async plan() {
+        const { ctx, item, num, recipes } = this;
+        const have = await bag(ctx);
+        // the head turns for a table only once there is something to craft at it
+        this.known = recipes.some(({ size }) => size === 3) && await knowsOf(ctx, [TABLE], AROUND);
+        const makes = () => !this.known && !have[TABLE];
+        let best = choose(recipes, have, num, !this.known);
+        let looked = '';
+        if (best.missing.length && makes() && !choose(recipes, have, num, false).missing.length) {
+            this.known = (await search(ctx, [TABLE], AROUND)).length > 0;
+            looked = this.known ? '' : ' You looked around and see no crafting table.';
+            best = choose(recipes, have, num, !this.known);
         }
+        if (!best.missing.length) return best;
+        if (!choose(recipes, await bag(ctx, 41), num, !this.known).missing.length) {
+            ctx.fail(`You could not craft ${item}: some of what it takes is in your off hand. Take it in hand with equip first.`);
+            return null;
+        }
+        const most = mostTimes(recipes, have, num, !this.known);
+        const at = best.recipe.size === 2 ? '' : makes() ? ', at a crafting table, which takes 4 planks of any kind' : ', at a crafting table';
+        ctx.fail(`You cannot craft ${item}${num > 1 ? ` ${num} times` : ''}, and made nothing. It takes ${needs(best.recipe)}${num > 1 ? ' each time' : ''}${at}.${looked} ` +
+            `You still need ${lacking(best.missing)}.${most ? ` What you have is enough for ${most} times.` : ''}`);
+        return null;
+    }
+
+    /** Does the steps before the craft, and the craft too when it needs no table, in one opening of the inventory. @returns {Promise<string | null>} why it stopped. */
+    async byHand({ recipe, steps }) {
+        const { ctx, item, num } = this;
+        const here = recipe.size === 2;
+        const { items, selected } = await ctx.body.inventory();
+        ctx.check();
+        const tables = items.filter(({ name, slot }) => name === TABLE && slot < 36).sort((a, b) => a.slot - b.slot);
+        const carried = tables.find(({ plain: ordinary }) => ordinary) ?? tables[0];
+        const takes_up = !here && !this.known && !(carried?.slot < HOTBAR); // the table to be placed, which has to be in the hotbar
+        if (!here && !steps.length && !takes_up) return null;
+        return inInventory(ctx, async work => {
+            for (const step of steps) {
+                const { made, problem } = await craftIn(work, step.recipe, step.item, step.times, step.keep);
+                if (made) this.parts[step.item] = (this.parts[step.item] ?? 0) + made * step.recipe.count;
+                if (made < step.times) return `the ${step.item} for it did not get made: ${this.why(problem)}`;
+            }
+            if (takes_up && await toHotbar(work, TABLE, selected, true) === null) return `the ${TABLE} is not where it was`;
+            return here ? this.take(await craftIn(work, recipe, item, num)) : null;
+        });
+    }
+
+    why(problem) {
+        return problem === 'missing' ? 'what it takes is not there any more' : problem;
+    }
+
+    take({ made, problem }) {
+        this.crafts = made;
+        return made < this.num ? this.why(problem) : null;
+    }
+
+    /** Crafts at a table: one it knows, else its own, which it places. */
+    async atTable(recipe) {
+        const { ctx, item, num } = this;
+        const work = (screen) => craftIn(screen, recipe, item, num);
         const problems = [];
-        while (!done && tables.length && problems.length < MAX_TABLES) {
+        // when the one it knows is gone it looks round for another only if it cannot make one
+        const needed = this.known && choose([recipe], await bag(ctx), num, true).missing.length > 0;
+        for (let tables = this.known ? await search(ctx, [TABLE], AROUND, [], undefined, needed) : []; tables.length && problems.length < MAX_TABLES;) {
             const [table] = tables;
-            const { problem, result } = await atBlock(ctx, table, ['crafting'], work => craftIn(work, recipe, item, num));
-            done = result;
-            if (problem) problems.push(problem);
+            const { problem, result } = await atBlock(ctx, table, ['crafting'], work);
+            if (result) {
+                this.table = { block: table.block };
+                return this.take(result);
+            }
+            problems.push(problem);
             tables = tables.filter(({ point }) => distance(point, table.point) > APART);
         }
-        if (!done) return ctx.fail(`Crafting ${item} takes a crafting table. ${problems.join(' ')}`);
+        if (this.known) { // it was gone, or could not be used
+            this.known = false;
+            const again = choose([recipe], await bag(ctx), num, true);
+            if (again.missing.length) return [...problems, `To make one of your own you still need ${lacking(again.missing)}`].join(' ');
+            const problem = await this.byHand(again);
+            if (problem) return problem;
+        }
+        const { problem: unplaced, spot } = await placeOnGround(ctx, TABLE, at => { this.placing = at; });
+        if (unplaced) return [...problems, unplaced].join(' ');
+        this.table = { block: spot, own: true };
+        const { problem, result } = await atBlock(ctx, { name: TABLE, block: spot, point: middleOf(spot), named: true }, ['crafting'], work);
+        return result ? this.take(result) : problem;
     }
-    const now = (await itemCounts(ctx))[item] ?? 0;
-    const text = `You crafted ${done.made * recipe.count} ${item}, and have ${now} now.`;
-    if (done.made >= num) return ctx.log(text);
-    const still = missing(recipe, await itemCounts(ctx), num - done.made);
-    const why = done.problem !== 'missing' ? done.problem : still.length ? `for ${num} times you still need ${lacking(still)}`
-        : 'some of what it takes is in your off hand. Take it in hand with equip first';
-    ctx.fail(`${done.made ? text : `You could not craft ${item}.`} It stopped there: ${why}.`);
+
+    /** Tells what there is when it was cut off at any point, by a stop or an error. Nothing here may wait for the controls. */
+    async cutOff() {
+        const { ctx: { body }, item } = this;
+        if (!this.table && this.placing) { // the table can stand there though it did not come to see that it does
+            const [there] = await body.blocksAt([this.placing]).catch(() => []);
+            if ((there ?? body.memory.get(...this.placing))?.name === TABLE) this.table = { block: this.placing, own: true };
+        }
+        const has = await body.inventory().then(({ items }) => items.reduce((sum, { name, count }) => sum + (name === item ? count : 0), 0), () => null);
+        if (!(has > this.had) && !this.table && !Object.keys(this.parts).length) return;
+        const now = has === null ? '' : ` You had ${this.had} ${item} before, and have ${has} now.`;
+        this.ctx.log(`Crafting ${item} was cut off.${now}${this.onTheWay({})}`); // what is there now is not all there was: some may be on its way back
+    }
+
+    /** What it made on the way, what is left of that, and where the table stands. have: what there is now. */
+    onTheWay(have) {
+        const parts = Object.entries(this.parts);
+        const left = parts.map(([name]) => [name, have[name] ?? 0]).filter(([name, count]) => count && name !== this.item);
+        const words = (some) => some.map(([name, count]) => `${count} ${name}`).join(', ');
+        return [
+            parts.length ? ` Made for it: ${words(parts)}.` : '',
+            left.length ? ` Of these you have left: ${words(left)}.` : '',
+            this.table ? ` ${this.table.own ? 'You placed a crafting table, and it stands' : 'The crafting table you used stands'} at ${placeText(this.table.block)}.` : '',
+        ].join('');
+    }
+}
+
+/** Task: craft something a number of times, with the planks, sticks and table that takes. Params: recipe_name, num. */
+export async function craftRecipe(ctx, { recipe_name, num = 1 }) {
+    const item = plain(recipe_name);
+    const craft = new Craft(ctx, item, num);
+    if (!craft.recipes.length) return ctx.fail(`There is no crafting recipe for ${item}.`);
+    const plan = await craft.plan();
+    if (!plan) return;
+    craft.had = (await itemCounts(ctx))[item] ?? 0;
+    let problem;
+    try {
+        problem = await craft.byHand(plan) ?? (plan.recipe.size === 3 ? await craft.atTable(plan.recipe) : null);
+    } catch (error) {
+        await craft.cutOff();
+        throw error;
+    }
+    const have = await itemCounts(ctx);
+    const text = `You crafted ${craft.crafts * plan.recipe.count} ${item}, and have ${have[item] ?? 0} now.`;
+    if (!problem) return ctx.log(text + craft.onTheWay(have));
+    ctx.fail(`${craft.crafts ? text : `You could not craft ${item}.`} It stopped there: ${problem.replace(/\.$/, '')}.${craft.onTheWay(have)}`);
 }
 
 // ---- smelting ----

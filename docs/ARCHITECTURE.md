@@ -307,6 +307,9 @@ OutsideAgents ─────┘                  src/body/skills/              
   steps aside, and looks for them where they went out of view. Where nothing is in the way it walks towards them by itself, since
   `travel` looks at the next block of its way, which so near sways. `skills/give.js` is built on it, and throws only when `skills/toss.js`,
   which flies the item by the game's rules, says that it lands at their feet. `skills/place.js` has `stay` and `moveAway`.
+- `skills/creature.js` gets the crosshair on a creature that walks about. `skills/use_on.js` clicks once and tells what was seen
+  to come of it: in the inventory, in the blocks around, and on the ground. `skills/trade.js` clicks a row of a trader's list
+  (`clickOffer`) and takes one result at a time, so that it makes no trade more than asked.
 - `travel` watches the air in every state under water. It keeps the way it swam in by, and when the air left is only just
   enough for the way to air, it drops everything and swims there. Only when the way it came by gets long does it search for a
   shorter one (`AirSearch` in `skills/air.js`), a few milliseconds in a state and no further than the air reaches. A search

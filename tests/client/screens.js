@@ -156,6 +156,63 @@ const SCENES = {
         expect('at the end', own, { oak_planks: 3, stick: 2, crafting_table: 1, wooden_pickaxe: 1 });
         expect('in all', sum, own);
     },
+    /** One task from ten logs to the pickaxe. In every second round it sees a table, in the others it makes its own. */
+    async from_logs(round) {
+        const sees = round % 2 === 1;
+        if (sees) await server('setblock 2 -60 5 crafting_table');
+        await give('oak_log 10');
+        let opened = 0;
+        const { openInventory } = body;
+        body.openInventory = () => { opened++; return openInventory.call(body); };
+        let message;
+        try {
+            message = await good('craftRecipe', { recipe_name: 'wooden_pickaxe' });
+        } finally {
+            delete body.openInventory;
+        }
+        const { own, sum } = await all();
+        expect('at the end', own, { oak_log: sees ? 8 : 7, oak_planks: 3, stick: 2, wooden_pickaxe: 1 });
+        expect('in all', sum, own);
+        if (opened !== 1) throw new Error(`the inventory was opened ${opened} times`);
+        const [, ...at] = message.match(/stands at \((-?\d+), (-?\d+), (-?\d+)\)/) ?? [];
+        const [table] = await body.blocksAt([at.map(Number)]);
+        if (table?.name !== 'crafting_table') throw new Error(`no table there: ${message}`);
+        if (/You placed a crafting table/.test(message) === sees) throw new Error(message);
+    },
+    /** The owner stops it somewhere between the logs and the pickaxe. */
+    async owner_from_logs(round) {
+        const sees = round % 2 === 1;
+        if (sees) await server('setblock 2 -60 5 crafting_table');
+        await give('oak_log 10');
+        const hands = Object.keys(OWNER), hand = hands[round % hands.length], click = 1 + round * 2 % 17;
+        const start = clicks;
+        const task = run('craftRecipe', { recipe_name: 'wooden_pickaxe' });
+        await until(`click ${click}`, () => clicks - start >= click || !runner.current, 25);
+        await sleep(Math.random() * 120);
+        await driver('focus_event', { focused: true });
+        await OWNER[hand]();
+        const { status: end } = await task;
+        if (end !== 'interrupted') throw new Error(`${end}, not stopped by ${hand} at click ${click}`);
+        const now = await status();
+        if (now.bot || now.down.length || now.screen && now.screen !== 'PauseScreen') throw new Error(`after ${hand}: bot ${now.bot}, held ${now.down}, ${now.screen}`);
+        await sleep(300);
+        const { sum, ground, screen } = await all();
+        expect(`on the ground after ${hand} at click ${click}`, ground, {});
+        expect(`in the screen after ${hand} at click ${click}`, screen, {});
+        const { oak_log = 0, oak_planks = 0, stick = 0, crafting_table = 0, wooden_pickaxe = 0 } = sum;
+        const own_table = !sees && body.memory.nearest('crafting_table', body.state, 6) ? 1 : 0;
+        const planks = oak_log * 4 + oak_planks + stick / 2 + (crafting_table + own_table + wooden_pickaxe) * 4;
+        if (planks !== 40) throw new Error(`${planks} planks and not 40 after ${hand} at click ${click}: ${text(sum)}`);
+    },
+    /** What is missing is told, and nothing is touched. */
+    async no_wood() {
+        await give('oak_log 5', 'iron_block 1');
+        const before = clicks;
+        const { status: end, message } = await run('craftRecipe', { recipe_name: 'iron_pickaxe' });
+        if (end !== 'failed' || !/still need 3 iron_ingot/.test(message)) throw new Error(`${end}: ${message}`);
+        if (clicks !== before) throw new Error('it clicked');
+        expect('at the end', (await all()).own, { oak_log: 5, iron_block: 1 });
+    },
     async slips() {
         body.slips = true;
         try {
@@ -569,6 +626,9 @@ async function reset({ width, height, scale, book }) {
 /** What each scene is about, for the page that shows running tests. */
 const ABOUT = {
     craft: 'Crafts in the inventory and at a table',
+    from_logs: 'Makes a pickaxe out of ten logs in one go, with the table that takes',
+    owner_from_logs: 'The owner stops it on the way from logs to the pickaxe, and nothing is lost',
+    no_wood: 'Says what is missing and makes nothing',
     slips: 'Crafts although its hand slips now and then',
     armour: 'Puts on armour and a shield',
     chest: 'Takes things out of a chest and puts others in',
