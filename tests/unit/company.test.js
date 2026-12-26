@@ -426,7 +426,7 @@ test('moveAway does not walk into who stands there, and finds the gap between th
         assert.ok(!failed, message);
         assert.ok(least > Math.min(z - 0.5, 3) - 0.6, `${least.toFixed(1)} from somebody at ${z}, going ${distance}`);
     }
-    const ring = Array.from({ length: 6 }, (_, i) => ({ id: 200 + i, type: 'zombie', x: 0.5 + 5 * Math.sin(i / 3 * Math.PI), y: 64, z: 0.5 + 5 * Math.cos(i / 3 * Math.PI), height: 1.95 }));
+    const ring = Array.from({ length: 6 }, (_, i) => ({ id: 200 + i, type: 'zombie', enemy: true, x: 0.5 + 5 * Math.sin(i / 3 * Math.PI), y: 64, z: 0.5 + 5 * Math.cos(i / 3 * Math.PI), height: 1.95 }));
     const body = new SimCompany(new SimWorld());
     body.memory.learn({ world: 'sim', dimension: 'overworld', types: [], cells: [], entities: ring });
     let least = Infinity;
@@ -439,7 +439,7 @@ test('moveAway turns its back on a creeper before that goes off', async () => {
     const wrong = [];
     for (const from of [3, 5, 7]) for (const distance of [5, 10, 20]) {
         const body = new SimCompany(new SimWorld());
-        const creeper = { id: 300, type: 'creeper', x: 0.5, y: 64, z: 0.5 + from, height: 1.7 };
+        const creeper = { id: 300, type: 'creeper', enemy: true, x: 0.5, y: 64, z: 0.5 + from, height: 1.7 };
         let fuse = 0, blast = Infinity; // how far off it goes off. That reaches 6 blocks
         body.on_tick = () => {
             const off = flat(creeper, body.player.pos);
@@ -476,7 +476,7 @@ test('moveAway does not go towards a creeper that is still some way off', async 
     const wrong = [];
     for (const from of [9, 11, 13, 15]) for (const x of [0.5, 2.5]) for (const distance of [10, 15, 20]) {
         let fuse = 0, blast = Infinity;
-        await flees(new SimWorld(), { id: 300, type: 'creeper', x, y: 64, z: 0.5 + from, height: 1.7 }, distance, (_, off) => {
+        await flees(new SimWorld(), { id: 300, type: 'creeper', enemy: true, x, y: 64, z: 0.5 + from, height: 1.7 }, distance, (_, off) => {
             fuse = Math.max(0, off < 3 || fuse && off < 7 ? fuse + 1 : fuse - 1);
             if (fuse === 30) blast = Math.min(blast, off);
             return fuse ? 'stands' : null;
@@ -490,7 +490,7 @@ test('moveAway does not stay at an edge with a zombie at its back', async () => 
     const wrong = [];
     for (const behind of [2, 3, 6]) for (const deep of [5, 23]) for (const distance of [6, 10, 20]) {
         let at_edge = 0;
-        const { failed, message, body } = await flees(new SimWorld((x, z) => z < -behind ? 63 - deep : 63), { id: 300, type: 'zombie', x: 0.5, y: 64, z: 5.5, height: 1.9 }, distance, ({ player }, off) => {
+        const { failed, message, body } = await flees(new SimWorld((x, z) => z < -behind ? 63 - deep : 63), { id: 300, type: 'zombie', enemy: true, x: 0.5, y: 64, z: 5.5, height: 1.9 }, distance, ({ player }, off) => {
             if (player.pos.z < 0.8 - behind && off < 1.6 && flat(player.pos, { x: 0.5, z: 0.5 }) < distance) at_edge++;
         });
         if (failed || at_edge > 5 || body.player.pos.y < 63.9) wrong.push(`${behind} behind, ${deep} deep, going ${distance}: ${at_edge} states. ${message}`);

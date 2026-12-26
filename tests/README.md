@@ -42,7 +42,17 @@ server has must add up. `client/hands.js` does the same kind of thing for diggin
 `client/topics/players.js` has a second player in the world, played by mineflayer (`client/lib/friend.js`). The world is opened for it
 on loopback alone. `PLAYERS_TIMES=5 PLAYERS_SCENES=walk,give npm run test:client -- players` does two of its scenes five times each.
 
+`client/fights.js` fights zombies, skeletons, spiders and creepers by day and night, one and several, in survival on normal difficulty,
+and is stopped by the owner halfway: `node tests/client/fights.js [--times 5] [case ...]`, and `--list` names the cases. It says for each how
+often the bot won and died. `tests/unit/fight.test.js` plays the same decisions against simulated creatures in seconds, and `fight_hard.test.js` what went wrong once.
+`helpers/sim_fight.js` does what the mod and the game do with an order: keep it so when they change.
+
 To run test clients from two worktrees at once, give each another `CLIENT_TEST_SLOT` (0, 1, ...), which moves its ports.
+
+## Watching the tests
+
+`npm run wall` serves a page on http://127.0.0.1:8600 with every client test that runs on this PC and on the second test machine:
+a live picture, what it is about, what the bot does, and a way to say what looks wrong. It also plays films of the bot frame by frame, for notes to stretches of them. See [wall/README.md](wall/README.md).
 
 ## Practice courses
 

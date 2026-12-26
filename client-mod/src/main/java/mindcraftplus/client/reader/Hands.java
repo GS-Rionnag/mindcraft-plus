@@ -10,8 +10,11 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.tags.ItemTags;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.BowItem;
+import net.minecraft.world.item.CrossbowItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.state.BlockState;
@@ -31,6 +34,21 @@ public final class Hands {
     /** The block the crosshair is on, within reach, or null. For the mod itself: it does not ask whether sight allows it. */
     public static BlockPos targetBlock(Minecraft minecraft) {
         return minecraft.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK ? hit.getBlockPos() : null;
+    }
+
+    /** Whether the player holds a bow drawn, which shoots when let go. */
+    public static boolean drawsBow(LocalPlayer player) {
+        return player.isUsingItem() && player.getUseItem().getItem() instanceof BowItem;
+    }
+
+    /** Whether the player holds a crossbow with a bolt in it, which the next click shoots. */
+    public static boolean holdsLoadedCrossbow(LocalPlayer player) {
+        return CrossbowItem.isCharged(player.getMainHandItem());
+    }
+
+    /** Whether a blow with what is in hand also reaches those beside the one that is hit. */
+    public static boolean sweeps(LocalPlayer player) {
+        return player.getMainHandItem().is(ItemTags.SWORDS);
     }
 
     /** The block the crosshair is on in the tick that begins now, creatures left out, or null. As targetBlock. */
