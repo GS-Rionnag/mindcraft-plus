@@ -136,6 +136,9 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .75rem/1.4 "Cascadia
 #public a { color: inherit; }
 #public button { background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; }
 #public .waits { color: var(--warm); font-weight: 600; }
+#public label, #public .look { flex-basis: 100%; }
+#public .look { color: var(--warm); overflow-wrap: anywhere; }
+#public .look:empty { display: none; }
 #public small { font-size: .82rem; }
 #public_list { border: 1px solid var(--edge); border-radius: 8px; margin: 0 16px 16px; padding: 4px 16px 16px; max-height: 75vh; overflow: auto; }
 #public_list ul { list-style: none; margin: 12px 0; padding: 0; }

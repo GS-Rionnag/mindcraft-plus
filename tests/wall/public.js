@@ -47,7 +47,7 @@ const HEADERS = {
 };
 const forever = { 'cache-control': `public, max-age=${30 * DAYS}, immutable` }; // the page's own files
 // films and pictures: five minutes at Cloudflare and an hour in a browser, so that what the owner takes back is gone soon
-const a_while = { 'cache-control': 'public, max-age=3600, s-maxage=300', 'cdn-cache-control': 'public, max-age=300' };
+const a_while = { 'cache-control': 'public, max-age=3600, s-maxage=300', 'cdn-cache-control': 'public, max-age=300, must-revalidate, stale-if-error=0' };
 
 const made_up = () => randomBytes(8).toString('hex');
 const etagOf = (body) => `"${createHash('sha256').update(body).digest('hex').slice(0, 24)}"`;
@@ -96,6 +96,7 @@ export class PublicPage {
         this.inner = { listed: [], known: new Map(), changed: [], wishes: {} }; // the last that was read
         this.read_at = 0;
         this.reading = null;
+        this.shows_live = false;
         this.has_read = false; // whether the last time went well
         this.watching = null;
         this.timer = null;
@@ -147,6 +148,12 @@ export class PublicPage {
             this.shown_known = shown;
             this.read_at = 0; // the pictures that were allowed are fetched
         } else if (this.films.refresh()) this._build();
+        if (settings.live !== this.shows_live) {
+            this.shows_live = settings.live;
+            this.live.clear();
+            this.live_pictures.clear();
+            this.now_at = 0;
+        }
         const watching = this.on ? this.limits.count('seen', STAYS_MS) : 0;
         if (watching !== this.watching) {
             this.watching = watching;
@@ -176,7 +183,8 @@ export class PublicPage {
 
     // ---- what is live ----
 
-    _shownRuns() { return [...this.owner.runs.values()].map(({ view }) => view).filter(isShown).sort((a, b) => (b.started ?? 0) - (a.started ?? 0)); }
+    /** None before the owner said yes: they show the game's chat, and nobody has read that. */
+    _shownRuns() { return !this.state.settings().live ? [] : [...this.owner.runs.values()].map(({ view }) => view).filter(isShown).sort((a, b) => (b.started ?? 0) - (a.started ?? 0)); }
 
     _forgetPictures(key) {
         for (const name of this.live.get(key)?.pictures ?? []) this.live_pictures.delete(name);
@@ -186,7 +194,7 @@ export class PublicPage {
     _picture(key, { old, body }) {
         const view = this.owner.runs.get(key)?.view;
         // an old one is a file that lay somewhere, and nobody knows surely what it shows
-        if (!this.on || old || !view || !isShown(view) || !isSure(view) || body.length > MOST_LIVE) return;
+        if (!this.on || !this.state.settings().live || old || !view || !isShown(view) || !isSure(view) || body.length > MOST_LIVE) return;
         const known = this.live.get(key) ?? { pictures: [], at: 0 };
         if (Date.now() - known.at < PICTURE_MS) return;
         const clean = cleanJpeg(body, WIDTH);
@@ -194,7 +202,7 @@ export class PublicPage {
         const name = made_up();
         known.pictures.push(name);
         known.at = Date.now();
-        this.live_pictures.set(name, ready(clean.body, 'image/jpeg', { 'cache-control': 'public, max-age=60, immutable' }));
+        this.live_pictures.set(name, ready(clean.body, 'image/jpeg', { 'cache-control': 'public, max-age=60, must-revalidate' }));
         if (known.pictures.length > PICTURES_KEPT) this.live_pictures.delete(known.pictures.shift());
         this.live.set(key, known);
         this.now_at = 0;
@@ -206,7 +214,7 @@ export class PublicPage {
         // one that gives no picture for some seconds has none
         const hopes = ({ key, sees }) => sees === 'live' && Date.now() - (this.asked.get(key) ?? Infinity) < HOPE_MS;
         const runs = all.filter(view => isSure(view) && (this.live.has(view.key) || !this.asked.has(view.key) && view.sees === 'live' || hopes(view))).slice(0, MOST_GAMES);
-        this.now = this._ready(NOW, { reached: this.owner.reached, more: all.length - runs.length,
+        this.now = this._ready(NOW, { live: this.state.settings().live, reached: this.owner.reached, more: all.length - runs.length,
             runs: runs.map(view => runForAll({ id: this._id(view.key), view, names: this.state.names(), now: this.owner.runs.get(view.key).now, picture: this.live.get(view.key)?.pictures.at(-1) ?? null })) });
         this.now_at = Date.now();
         return this.now;
@@ -243,10 +251,10 @@ export class PublicPage {
 
     _yesToFilm(film) {
         const known = this.inner.known.get(film.id);
-        return known ? yesToFilm(this.state.settings().shown, film, known.run) : null;
+        return known ? yesToFilm(this.state.settings().shown, film, known.run, this.state.names()) : null;
     }
 
-    _yesToAsk(entry) { return yesToAsk(this.state.settings().shown, entry, this.inner.known.get(entry.film?.id)?.notes ?? []); }
+    _yesToAsk(entry) { return yesToAsk(this.state.settings().shown, entry, this.inner.known.get(entry.film?.id)?.notes ?? [], this.state.names()); }
 
     async _readStills() {
         for (const entry of this._letters()) {
@@ -293,7 +301,7 @@ export class PublicPage {
             ask_ids.set(entry.id, { id: ask.id, texts: quotesOf(entry).map(({ text }) => text) });
         }
         const films = listed.filter(({ id }) => copies.has(id)).map(film => filmForAll({ listed: film, known: known.get(film.id), kept: copies.get(film.id), asks: ask_ids }));
-        const allowed = Object.fromEntries(Object.entries(wishes).map(([group, all]) => [group, all.filter(wish => yesToWish(shown, wish))]));
+        const allowed = Object.fromEntries(Object.entries(wishes).map(([group, all]) => [group, all.filter(wish => yesToWish(shown, wish, names))]));
         const page = gate(PAGE, { films, asks, wishes: allowed }, names);
         for (const group of Object.values(page.wishes)) group.splice(0, group.length, ...group.filter(({ say }) => say));
         this.page = ready(JSON.stringify(page), 'application/json; charset=utf-8');
@@ -411,7 +419,9 @@ export function servePublic(page, port, { hosts = (process.env.TEST_PUBLIC_HOSTS
         if (!visitor) return busy(req, res);
         if (!['GET', 'HEAD'].includes(req.method)) return nothing(req, res, visitor);
         if (![...hosts, `127.0.0.1:${server.address()?.port}`, `localhost:${server.address()?.port}`].includes(req.headers.host)) return nothing(req, res, visitor);
-        if (!page.on) return /^\/(?:style|icon)-[0-9a-f]{12}\.(?:css|svg)$/.test(req.url) ? send(req, res, visitor, 200, page.page_files.files.get(req.url) ?? said.nothing) : off(req, res, visitor);
+        if (!page.on) return /^\/(?:style|icon)-[0-9a-f]{12}\.(?:css|svg)$/.test(req.url) ? send(req, res, visitor, 200, page.page_files.files.get(req.url) ?? said.nothing)
+            // not 503: with that Cloudflare may go on giving out the copy it has
+            : /^\/(?:film|picture|live)\//.test(req.url) ? nothing(req, res, visitor) : off(req, res, visitor);
         const found = page.find(req.url, visitor);
         if (!found) return nothing(req, res, visitor);
         if (!found.film) return send(req, res, visitor, 200, found);

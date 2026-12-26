@@ -7,6 +7,7 @@
 
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { answersOf, quotesOf, aboutOfLetter, hasPicture } from './public_view.js';
+import { secretIn } from './public_words.js';
 
 export const hashOf = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 32);
 /** The public address of something, which tells nothing about it. */
@@ -21,23 +22,36 @@ export const filmWords = ({ name }, run) => [name, run?.summary, ...run?.warning
     .filter(text => typeof text === 'string' && text);
 export const filmTextsHash = (listed, run) => hashOf(['film', filmWords(listed, run)]);
 
+/**
+ * Which of these texts are held back now. It belongs to a yes: the owner was told that they stay off, so when one of them would not any
+ * more, because a list of words or names has changed, they are asked again.
+ */
+const offOf = (texts, names) => hashOf(texts.filter(text => text && secretIn(text, names)));
+export const askOff = (entry, answers, names) => offOf([aboutOfLetter(entry), ...[...quotesOf(entry), ...answers].map(({ text }) => text)], names);
+export const filmOff = (listed, run, names) => offOf(filmWords(listed, run), names);
+export const wishOff = ({ say }, names) => offOf([say], names);
+
 /** The yes for a letter: {key, answers: those that may be shown}, or null. */
-export function yesToAsk(shown, entry, notes) {
+export function yesToAsk(shown, entry, notes, names) {
     const yes = shown[`ask ${entry.id}`];
     if (!yes?.key || yes.what !== askHash(entry)) return null;
-    return { key: yes.key, answers: answersOf(entry, notes).filter(answer => yes.answers?.includes(answerHash(entry, answer))) };
+    const answers = answersOf(entry, notes).filter(answer => yes.answers?.includes(answerHash(entry, answer)));
+    return yes.off === askOff(entry, answers, names) ? { key: yes.key, answers } : null;
 }
 
 /** The yes for a film: {key, sha}, where sha is the hash its file must have, or null. */
-export function yesToFilm(shown, listed, run) {
+export function yesToFilm(shown, listed, run, names) {
     const yes = shown[`film ${listed.id}`];
-    return yes?.key && typeof yes.what === 'string' && yes.texts === filmTextsHash(listed, run) ? { key: yes.key, sha: yes.what } : null;
+    return yes?.key && typeof yes.what === 'string' && yes.texts === filmTextsHash(listed, run) && yes.off === filmOff(listed, run, names) ? { key: yes.key, sha: yes.what } : null;
 }
 
 /** Which films may be copied: the hash each file must have, and its id. */
 export const filmsAllowed = (shown) => new Map(Object.entries(shown).filter(([name, yes]) => name.startsWith('film ') && yes?.key && /^[0-9a-f]{64}$/.test(yes.what)).map(([name, { what }]) => [what, name.slice(5)]));
 
-export const yesToWish = (shown, wish) => !!shown[`wish ${wishHash(wish)}`]?.key;
+export function yesToWish(shown, wish, names) {
+    const yes = shown[`wish ${wishHash(wish)}`];
+    return !!yes?.key && yes.off === wishOff(wish, names);
+}
 
 /**
  * Something the owner is asked about: {id, kind, title, texts, answers, picture, parts, see}. see changes with anything of it.
@@ -52,7 +66,7 @@ export function standOf(shown, { id, parts }) {
     const was = shown[id];
     if (was?.no) return 'no';
     if (!was?.key) return 'new';
-    return was.what === parts.what && was.texts === parts.texts && (parts.answers ?? []).every(answer => was.answers?.includes(answer)) ? 'yes' : 'more';
+    return was.what === parts.what && was.texts === parts.texts && was.off === parts.off && (parts.answers ?? []).every(answer => was.answers?.includes(answer)) ? 'yes' : 'more';
 }
 
 /** What a yes writes down. The addresses stay when only answers were added. */

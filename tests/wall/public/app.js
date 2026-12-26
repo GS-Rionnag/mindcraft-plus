@@ -7,7 +7,7 @@ const HAND = [['W'], ['A'], ['S'], ['D'], ['Shift'], ['Ctrl'], ['Space', 'wide']
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 let page = { films: [], asks: [], wishes: { there: [], checked: [], built: [] } };
-let now = { runs: [], more: 0, reached: false };
+let now = { runs: [], more: 0, reached: false, live: false };
 let drawn = ''; // the page as it was drawn last
 let all_asks = false;
 let live_seen = true; // whether the live tests are on the screen
@@ -103,7 +103,7 @@ function drawNow() {
     $('more').hidden = !runs.length || !quiet;
     put($('more'), quiet);
     $('live_none').hidden = !!runs.length;
-    put($('live_none'), !now.reached ? 'Looking for tests.' : `${quiet || 'The bot plays in no test at the moment.'} The next one you can watch shows up here by itself. Until then, here are the last films.`);
+    put($('live_none'), !now.reached ? 'Looking for tests.' : !now.live ? 'The running tests are not shown at the moment. Here are the last films.' : `${quiet || 'The bot plays in no test at the moment.'} The next one you can watch shows up here by itself. Until then, here are the last films.`);
     if (game) drawGame();
 }
 

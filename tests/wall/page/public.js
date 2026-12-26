@@ -5,9 +5,11 @@
 import { make, put } from '/make.js';
 
 const REST_MS = 5000;
+const SURE_MS = 1000;
 const KINDS = { ask: 'What you wrote', film: 'A film', wish: 'A wish' };
 let told = null;
 let drawn = '';
+let asked = null; // what "Yes, show these" is for
 
 const act = (text, does) => {
     const button = make('button', '', text);
@@ -26,14 +28,37 @@ link.target = '_blank';
 link.rel = 'noopener';
 const turn = act('Turn off', () => ask({ on: !told.on }));
 const open = act('', () => { panel.hidden = !panel.hidden; draw(); return Promise.resolve(); });
-line.append(words, link, turn, make('small', '', 'A visitor may have saved what they saw.'), open);
+const live = make('input'), live_label = make('label', '', live, ' Show live tests publicly. They show the chat in the game, so also all that the bot says'), unnamed = make('p', 'look');
+live.type = 'checkbox';
+live.addEventListener('change', () => {
+    ask({ live: live.checked }).catch(error => {
+        live.checked = told.live;
+        put(unnamed, error.message);
+    });
+});
+line.append(words, link, turn, make('small', '', 'A visitor may have saved what they saw.'), open, live_label, unnamed);
 document.querySelector('header').append(line);
 
-const panel = make('section'), problem = make('p', 'bad'), all = act('', () => ask({ show: fresh().map(({ id, see }) => ({ id, see })) })), lists = make('div');
+const panel = make('section'), problem = make('p', 'bad'), all = act('', () => {
+    // asked a second time, for those the owner had before them. What arrives now waits, and a double click does not say yes
+    asked = fresh().map(({ id, see }) => ({ id, see }));
+    sure.disabled = true;
+    setTimeout(() => { sure.disabled = false; }, SURE_MS);
+    draw();
+    return Promise.resolve();
+}), sure = act('', () => {
+    const these = asked;
+    asked = null;
+    return ask({ show: these });
+}), not_now = act('Not now', () => {
+    asked = null;
+    draw();
+    return Promise.resolve();
+}), lists = make('div');
 panel.id = 'public_list';
 panel.hidden = true;
 problem.setAttribute('role', 'status');
-panel.append(make('p', '', 'Nothing you write and no film is on the public page before you say so here. What changes later, such as a new answer, waits for you again.'), all, problem, lists);
+panel.append(make('p', '', 'Nothing you write and no film is on the public page before you say so here. What changes later, such as a new answer, waits for you again.'), all, sure, not_now, problem, lists);
 document.querySelector('header').after(panel);
 
 const fresh = () => told.items.filter(({ stand }) => stand === 'new' || stand === 'more');
@@ -87,7 +112,11 @@ function draw() {
     const many = fresh().length;
     open.className = many ? 'waits' : '';
     put(open, panel.hidden ? many ? `${many} new, not public yet` : 'What is public' : 'Close the list');
-    all.hidden = !many;
+    live.checked = told.live;
+    put(unnamed, told.unnamed ? `Your own name and the name you play under are not on the list of names that never show.${on ? '' : ' So the page stays off until you turn it on yourself.'} They belong into "names" in ${told.unnamed}` : '');
+    all.hidden = !many || !!asked;
+    sure.hidden = not_now.hidden = !asked;
+    put(sure, `Yes, show these ${asked?.length}`);
     put(all, `Show all of these publicly (${many})`);
     const now = JSON.stringify(items);
     if (!panel.hidden && now !== drawn) {

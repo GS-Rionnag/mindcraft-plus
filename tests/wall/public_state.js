@@ -1,7 +1,7 @@
 // What the owner's page and the public page tell each other, in two files, each written by one of them. So neither has to ask the
 // other, and nothing for the owner can be reached through the public page.
 //
-// settings.json, by the owner's page: {on, shown: what the owner allowed (public_yes.js), names: [never shown], places: [workspaces and
+// settings.json, by the owner's page: {on, sure: the owner turned it on themselves, live: whether tests that run are shown, shown: what the owner allowed (public_yes.js), names: [never shown], places: [workspaces and
 //   projects], own: [those of them of this project], address}
 // state.json, by the public page: {pid, port, watching}
 
@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { namesIn } from './public_words.js';
 
 export const public_folder = process.env.TEST_PUBLIC_DIR || path.join(process.env.LOCALAPPDATA || path.join(homedir(), '.local/share'), 'mindcraft-plus-tests', 'public');
-const FIRST = { on: true, shown: {}, names: [], places: [], own: [] };
+const FIRST = { on: true, sure: false, live: false, shown: {}, names: [], places: [], own: [] };
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..');
 export const docs = ['README.md', 'AGENTS.md', 'docs/ARCHITECTURE.md', 'docs/FORK.md', 'tests/README.md', 'tests/wall/README.md', 'tests/client/README.md', 'client-mod/README.md'].map(name => path.join(root, name));
 
@@ -32,8 +32,10 @@ const PLAIN = /^(?:computer|desktop|laptop|pc|localhost|user|admin|root|owner|mi
 export class PublicState {
     constructor(dir = public_folder) {
         this.dir = dir;
-        this.read = { at: null, settings: null };
+        this.read = { at: null, on: false, settings: null };
     }
+
+    get file() { return this._file('settings.json'); }
 
     _file(name) { return path.join(this.dir, name); }
 
@@ -45,20 +47,24 @@ export class PublicState {
         renameSync(fresh, this._file(name));
     }
 
-    /** The settings. Off when they are missing or cannot be read. */
+    /**
+     * The settings. Off when they are missing or cannot be read, and also while the list of the owner's own names is empty, unless they
+     * turned it on themselves: nothing would hold their name back.
+     */
     settings() {
         const off = { ...FIRST, on: false, missing: true };
         try {
             const { mtimeMs, size } = statSync(this._file('settings.json'));
             const at = `${mtimeMs} ${size}`;
             if (at !== this.read.at) {
-                const { on, shown, names, places, own, address } = JSON.parse(readFileSync(this._file('settings.json'), 'utf8'));
+                const { on, sure, live, shown, names, places, own, address } = JSON.parse(readFileSync(this._file('settings.json'), 'utf8'));
                 const list = (value) => { if (!Array.isArray(value)) throw new Error('not a list'); return value.map(String); };
-                this.read = { at, settings: { on: on === true, shown: shown && typeof shown === 'object' && !Array.isArray(shown) ? shown : {}, names: list(names ?? []), places: list(places ?? []), own: list(own ?? []), address: typeof address === 'string' ? address : null } };
+                const unnamed = !list(names ?? []).some(name => name.trim());
+                this.read = { at, on: on === true, settings: { on: on === true && (!unnamed || sure === true), unnamed, sure: sure === true, live: live === true, shown: shown && typeof shown === 'object' && !Array.isArray(shown) ? shown : {}, names: list(names ?? []), places: list(places ?? []), own: list(own ?? []), address: typeof address === 'string' ? address : null } };
             }
             return this.read.settings;
         } catch {
-            this.read = { at: null, settings: null };
+            this.read = { at: null, on: false, settings: null };
             return off;
         }
     }
@@ -69,21 +75,24 @@ export class PublicState {
     }
 
     change(news) {
-        const { missing, ...now } = this.settings();
+        const { missing, unnamed: _, ...now } = this.settings();
         // the owner has to look at the file, or what they allowed and the names in it would be gone
         if (missing && this._there()) throw new Error('The settings of the public page cannot be read, so it stays off.');
-        this._write('settings.json', { ...now, ...news });
+        this._write('settings.json', { ...now, on: missing ? now.on : this.read.on, ...news }); // on as it stands there, not as it counts
     }
 
     _there() { try { statSync(this._file('settings.json')); return true; } catch { return false; } }
 
     /** Who may not be named, as a search for secretIn. */
     names() {
-        const { names, places, own } = this.settings();
+        const settings = this.settings();
+        if (this.named?.settings === settings) return this.named.names;
+        const { names, places, own } = settings;
         let user = '';
         try { user = userInfo().username; } catch { /* it has none */ }
         const people = [user, hostname(), ...(process.env.TEST_WALL_FAR ?? 'nzxt').split(',')].filter(name => !PLAIN.test(name));
-        return namesIn({ people: [...people, ...names], places: places.filter(name => !PLAIN.test(name)), own, ordinary: ordinaryWords() });
+        this.named = { settings, names: namesIn({ people: [...people, ...names], places: places.filter(name => !PLAIN.test(name)), own, ordinary: ordinaryWords() }) };
+        return this.named.names;
     }
 
     tell(state) { this._write('state.json', state); }

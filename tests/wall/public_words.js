@@ -71,6 +71,8 @@ export const namesSeen = (text, names) => {
 /** Why a text may not be shown: {why, found}, or null when it may. names is what namesIn gives. */
 export function secretIn(text, names = null) {
     const all = plain(text);
+    // nobody writes one, and the searches below take seconds for it
+    if (/\S{400}/.test(all)) return { why: 'a very long word', found: `${all.match(/\S{400}/)[0].slice(0, 30)}...` };
     const name = names?.never && all.match(names.never);
     if (name) return { why: 'a name', found: name[0] };
     // text can also come in the form it has in an address

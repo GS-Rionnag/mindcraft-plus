@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream, statSync } from 'node:fs';
 import { PublicState } from './public_state.js';
 import { aboutOfLetter, answersOf, hasPicture, heldBack, isAsk, quotesOf, seenIn } from './public_view.js';
-import { answerHash, askHash, filmTextsHash, filmWords, itemOf, standOf, wishHash, yesFor } from './public_yes.js';
+import { answerHash, askHash, askOff, filmOff, filmTextsHash, filmWords, itemOf, standOf, wishHash, wishOff, yesFor } from './public_yes.js';
 import { secretIn } from './public_words.js';
 
 const PROJECT = 'mindcraft-plus';
@@ -65,7 +65,7 @@ export class PublicSwitch {
             const notes = entry.film?.run ? recordings.notes(entry.film.id) : [];
             const answers = answersOf(entry, notes);
             add(itemOf('ask', entry.id, { title: aboutOfLetter(entry), texts: quotes, answers: answers.map(({ text }) => text), picture: hasPicture(entry),
-                parts: { what: askHash(entry), answers: answers.map(answer => answerHash(entry, answer)) } }),
+                parts: { what: askHash(entry), off: askOff(entry, answers, names), answers: answers.map(answer => answerHash(entry, answer)) } }),
             heldBack(entry, notes, names).map(({ what, why, found }) => `Stays off the public page: ${what} holds ${why} ("${found}").`));
         }
         const look = (what, texts) => texts.flatMap(text => { const secret = secretIn(text, names); return secret ? [`Stays off the public page: ${what} "${text}" holds ${secret.why} ("${secret.found}").`] : []; });
@@ -75,31 +75,33 @@ export class PublicSwitch {
             if (!sha) continue;
             const run = film.run ? recordings.about(film) : null;
             const [, ...texts] = filmWords(listed, run);
-            add(itemOf('film', listed.id, { title: listed.name, texts, parts: { what: sha, texts: filmTextsHash(listed, run) } }), look('in the film,', filmWords(listed, run)));
+            add(itemOf('film', listed.id, { title: listed.name, texts, parts: { what: sha, texts: filmTextsHash(listed, run), off: filmOff(listed, run, names) } }), look('in the film,', filmWords(listed, run)));
         }
-        for (const wish of wishes.list()) add(itemOf('wish', wishHash(wish), { texts: [wish.say], parts: { what: wishHash(wish) } }), look('the wish', [wish.say]));
+        for (const wish of wishes.list()) add(itemOf('wish', wishHash(wish), { texts: [wish.say], parts: { what: wishHash(wish), off: wishOff(wish, names) } }), look('the wish', [wish.say]));
         return items;
     }
 
     /**
      * What the owner's page draws.
-     * @returns {{on, running, watching, address, items}} items: {id, kind, title, texts, answers, picture, see, held, seen, stand}. stand is
+     * @returns {{on, live, unnamed, running, watching, address, items}} live: whether tests that run are shown. unnamed: the file where the owner's
+     *   own names are missing, or null. items: {id, kind, title, texts, answers, picture, see, held, seen, stand}. stand is
      *   "yes", "no", "new" or "more", see public_yes.js.
      */
     told(wall) {
-        const { on, address, shown } = this.state.settings();
+        const { on, address, shown, live, unnamed } = this.state.settings();
         const now = this.state.told();
-        return { on, running: !!now, watching: now?.watching ?? 0, address: address ?? (now ? `http://127.0.0.1:${now.port}/` : null),
+        return { on, live, unnamed: unnamed ? this.state.file : null, running: !!now, watching: now?.watching ?? 0, address: address ?? (now ? `http://127.0.0.1:${now.port}/` : null),
             items: this._items(wall).map(({ parts, ...item }) => ({ ...item, stand: standOf(shown, { id: item.id, parts }) })) };
     }
 
     /**
-     * What the owner's page asks for: {on}, or {show: [{id, see}]} or {hide: [id]}.
+     * What the owner's page asks for: {on}, or {live}, or {show: [{id, see}]} or {hide: [id]}.
      * @returns {number} how many could not be shown, because they are not any more as the owner saw them
      */
     change(what, wall) {
-        const { on, show, hide } = what ?? {};
-        if (typeof on === 'boolean') return this.state.change({ on });
+        const { on, live, show, hide } = what ?? {};
+        if (typeof on === 'boolean') return this.state.change({ on, sure: on });
+        if (typeof live === 'boolean') return this.state.change({ live });
         const list = show ?? hide;
         if (!Array.isArray(list) || list.length > MOST_ITEMS) throw new Error('Not known');
         const { shown: before, missing } = this.state.settings();

@@ -28,6 +28,7 @@ export const NOW = {
     runs: [{ id: name, about: text, part: { n: number, of: number, about: text }, doing: text, hands: yes, keys: [key], health: number, food: number, seconds: number, picture: name }],
     more: number, // that run without a picture
     reached: yes,
+    live: yes, // whether the owner shows them at all
 };
 
 /** The rest of the page. */

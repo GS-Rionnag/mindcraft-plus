@@ -86,7 +86,9 @@ this PC, so neither program ever decides by a visitor's address what they may se
 - Films, pictures and letters have made-up names. The copies of films lose their sound, chapters and other data, and pictures all that is not the picture.
 - **Nothing the owner wrote and no film goes out before they said yes**, on their own page. A yes holds for what they saw: the words, and the
   whole file of a film. A new answer or a film made again waits for a new yes, and what was allowed stays as it was. `public_yes.js`
-  has the rules; the public program checks them itself, and does not even copy a film without a yes. Live test games need none.
+  has the rules; the public program checks them itself, and does not even copy a film without a yes. A yes to a text that stays off does not count any more once that text would be shown.
+- **Live test games wait for one yes for all of them**, "Show live tests publicly", since they show the chat in the game. It is off until the owner clicks it.
+- **While `names` in the settings is empty the page stays off** until the owner turns it on themselves: nothing would hold their own name back. Their page says so beside the switch.
 - If somebody took it over all the same, node (`--permission`, `public_start.js`) lets it read only `tests/wall`, the public folder and the docs of this
   repository, write only `state.json`, and start no program. It is not told the rest of the environment it is started from, in which there may be
   keys. The copies of films need ffmpeg, so `public_copies.js` makes them: it goes by the owner's settings, and the public program cannot tell it
@@ -100,9 +102,9 @@ this PC, so neither program ever decides by a visitor's address what they may se
 - **What stands in a picture or film is not checked.** The chat and the names in the game show as they are.
 
 **The owner's side** is on the pages on 8600: whether it is on, how many watch, and a switch that turns it off within half a second and cuts off
-films under way. "New, not public yet" opens the list of what waits, with "Show all of these publicly" above it. Each note and film also has a
+films under way. "New, not public yet" opens the list of what waits, with "Show all of these publicly" above it, which asks a second time. Each note and film also has a
 box "Show publicly"; notes that were sent together go together. It writes `%LOCALAPPDATA%\mindcraft-plus-tests\public\settings.json`
-(`TEST_PUBLIC_DIR`): `on`, `shown`, `places`, `own`, and by hand `names`, more words that must never show, and `address`, where the link leads. If the file
+(`TEST_PUBLIC_DIR`): `on`, `sure`, `live`, `shown`, `places`, `own`, and by hand `names`, more words that must never show, and `address`, where the link leads. If the file
 cannot be read, the page is off.
 
 **Many visitors** (`public_limits.js`): one picture a second of each game for all, 640 pixels wide, and none when nobody looks. A test that a visitor
@@ -118,7 +120,7 @@ as one. Who is over it gets an empty 503, and at `/` "Many people are watching, 
   commands and ids of this PC, for numbers like a telephone's, times of the day and tags in films. It prints all texts that go out: whether one is
   private in ordinary words only a person can tell.
 - `node tests/wall/public_crowd.js [visitors] [seconds] [--flood]` sends many visitors; `--flood` adds 20 who ask as fast as they can.
-- `node tests/wall/measure.js 2 --crowd`, through the queue, does so while a bot walks:
+- `node tests/wall/measure.js 2 --crowd`, through the queue, does so while a bot walks. Live tests have to be shown publicly for it, best in a `TEST_PUBLIC_DIR` of its own:
 
   | page (2026-12-26, a game on this PC that visitors see) | walks that arrived | seconds a walk | ticks of the game: mean, 1 of 100, longest | ticks of the world took: the same |
   | --- | --- | --- | --- | --- |
@@ -137,13 +139,19 @@ terminal of Orca for the owner's page to send mail. Its logs are beside the sett
 
 - The tunnel may lead to `http://127.0.0.1:8610` and nothing else. The page answers only to the hosts in `TEST_PUBLIC_HOSTS` (`mindcraft.rionnag.net`) and
   to this PC.
-- Cloudflare needs a rule that keeps `/film/*` and `/picture/*` as long as the page says, which is 5 minutes, and `/live/*` a minute. It must not keep
-  `/`, `/page.json` or `/now.json`. After the 5 minutes it asks whether the film is the same, and does not get it again.
-- Cloudflare needs a rate limiting rule for each address, for example 100 requests in 10 s. A refusal of this program is small, but only Cloudflare keeps
+- Cloudflare keeps `.mp4` and `.jpg` by itself, for as long as the page says: 5 minutes, and a live picture one. It must not keep `/`, `/page.json` or
+  `/now.json`. So no rule may set a time of its own ("Ignore cache-control header"), since that also takes away that it has to ask again. Try it once: with the
+  page switched off, a film that was watched before has to be gone after 5 minutes.
+- "Always Online" stays off. It hands the pages to the Internet Archive and shows them from there.
+- Without a paid service for it, Cloudflare's terms do not allow films on its network, and it may slow or stop them. The owner decides: accept that, or put the copies of the films in R2.
+- "Always Use HTTPS" is on. The name leads to the tunnel only, with no address of this PC beside it, and the last rule of the tunnel is `http_status:404`.
+- cloudflared runs from a Windows user of its own, without rights, and its token stands in no file of this repository.
+- `names` in the settings holds the owner's own name and the name they play under, and `places` those of all workspaces, before anything is allowed.
+- Cloudflare needs a rate limiting rule for each address, for example 200 requests in 10 s (each live game is one a second, and the free plan counts over 10 s only). A refusal of this program is small, but only Cloudflare keeps
   thousands of them a second off this PC and its line.
 - What the owner takes back is gone here at once, at Cloudflare after 5 minutes, and in a browser that has it after an hour. Shown again it has
   new addresses. A visitor may have saved it.
-- Cloudflare must not add scripts of its own (Web Analytics, Rocket Loader, email obfuscation): the content policy refuses them.
+- Cloudflare must not add scripts of its own (Web Analytics, Rocket Loader, email obfuscation, the JavaScript of Bot Fight Mode): the content policy refuses them.
 
 ## What a test has to do
 

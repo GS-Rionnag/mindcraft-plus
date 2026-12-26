@@ -73,14 +73,14 @@ function whatWasSeen({ at, old, doing, keys, part, jpeg }) {
 }
 
 export class Wall {
-    constructor({ machines = [new Here()], feedback = new Feedback(), who = workspaces, films = new Films(), recordings = new Recordings(), wishes = new Wishes(), for_all = new PublicSwitch() } = {}) {
+    constructor({ machines = [new Here()], feedback = new Feedback(), who = workspaces, films = new Films(), recordings = new Recordings(), wishes = new Wishes(), for_all = null } = {}) {
         this.machines = machines;
         this.feedback = feedback;
         this.who = who;
         this.films = films;
         this.recordings = recordings;
         this.wishes = wishes;
-        this.for_all = for_all; // what of it the public page may show
+        this.for_all = for_all; // what of it the public page may show. Only the program itself gives it, so that no test writes into the owner's settings
         this.mail_at = 0;
         this.video = new LiveVideo(this);
         this.runs = new Map(); // key: {machine, run, now, view, watched}
@@ -117,7 +117,7 @@ export class Wall {
         };
         every(WHO_MS, async () => {
             this.places = await this.who();
-            this.for_all.places(this.places);
+            this.for_all?.places(this.places);
             const local = this.machines[0].source;
             if (local) local.root_of = whose => this.places.find(({ path: at }) => whoseName(path.basename(at)) === whose)?.path ?? null;
         });
@@ -599,7 +599,7 @@ export function serve(wall, port) {
             return json({ id, state, problem });
         }
         const [, what, one, two, three, name] = pathname.split('/').map(decodeURIComponent);
-        if (pathname === '/public') {
+        if (pathname === '/public' && wall.for_all) {
             if (req.method === 'POST') await wall.for_all.change(await said(req, MOST_BODY), wall);
             return json(await wall.for_all.told(wall));
         }
@@ -647,7 +647,7 @@ export function serve(wall, port) {
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
     const port = Number(process.env.TEST_WALL_PORT ?? 8600);
     const far = (process.env.TEST_WALL_FAR ?? 'nzxt').split(',').filter(name => name);
-    serve(new Wall({ machines: [new Here(), ...far.map(name => new Far(name))] }), port).then(
+    serve(new Wall({ machines: [new Here(), ...far.map(name => new Far(name))], for_all: new PublicSwitch() }), port).then(
         () => console.log(`Films of the bot: http://127.0.0.1:${port}   Running tests: http://127.0.0.1:${port}/live`),
         error => {
             console.error(error.code === 'EADDRINUSE' ? `The page runs already: http://127.0.0.1:${port}` : error.message);

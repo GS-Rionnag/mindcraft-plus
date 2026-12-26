@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -22,7 +22,7 @@ import { PublicState } from '../wall/public_state.js';
 import { PublicSwitch } from '../wall/public_switch.js';
 import { NOW, PAGE, gate, isShown, isSure, runForAll } from '../wall/public_view.js';
 import { namesIn, namesSeen, secretIn } from '../wall/public_words.js';
-import { itemOf, standOf, yesFor } from '../wall/public_yes.js';
+import { itemOf, standOf, wishHash, yesFor, yesToAsk, yesToFilm, yesToWish } from '../wall/public_yes.js';
 import { Recordings } from '../wall/recordings.js';
 import { Wall, serve } from '../wall/server.js';
 import { Wishes } from '../wall/wishes.js';
@@ -94,7 +94,7 @@ test('only fields that are named go out, each of its kind', () => {
     const run = runForAll({ id: 'a'.repeat(16), view: view(), now: { doing: 'It walks on', keys: ['W', 'LEAK', { LEAK: 1 }], health: 20, food: 'LEAK', at_place: ['LEAK'], LEAK: 1 }, picture: 'LEAK' });
     const out = gate(NOW, { runs: [{ ...run, LEAK: 'x' }], more: 2, reached: 'LEAK', LEAK: 1 });
     assert.doesNotMatch(JSON.stringify(out), /LEAK/);
-    assert.deepEqual(out, { runs: [{ id: 'a'.repeat(16), about: 'The bot walks', part: { n: 1, of: 3, about: 'Around a wall' }, doing: 'It walks on', hands: true, keys: ['W'], health: 20, food: null, seconds: 5, picture: null }], more: 2, reached: false });
+    assert.deepEqual(out, { runs: [{ id: 'a'.repeat(16), about: 'The bot walks', part: { n: 1, of: 3, about: 'Around a wall' }, doing: 'It walks on', hands: true, keys: ['W'], health: 20, food: null, seconds: 5, picture: null }], more: 2, reached: false, live: false });
     // every field of the page, given something else than it takes
     const poison = (form) => typeof form === 'function' ? { LEAK: 'LEAK' } : Array.isArray(form) ? [poison(form[0]), 'in C:\\LEAK', null] : { ...Object.fromEntries(Object.entries(form).map(([name, inner]) => [name, poison(inner)])), LEAK: 'LEAK' };
     for (const form of [NOW, PAGE]) assert.doesNotMatch(JSON.stringify(gate(form, poison(form))), /LEAK/);
@@ -150,6 +150,44 @@ test('a yes counts for what was seen, and a new part of it waits again', () => {
 });
 
 // ---- the program has nothing else in it ----
+
+test('the public page itself shows only what the yes was for, and asks again when a text that stayed off would not any more', () => {
+    const entry = { id: 'a', at: 1, state: 'sent', text: 'like in the greenhouse', test: { about: 'The bot walks', about_told: true }, answers: [{ at: '2026-12-25T20:45:15Z', text: 'It does.' }] };
+    const film = { id: 'f', name: 'calm' }, wish = { say: 'Digs with the button held' }, sha = 'a'.repeat(64);
+    const state = new PublicState(folder());
+    state.begin();
+    const wall = { feedback: { entries: [entry] }, films: { get: () => ({ file: 'x' }) }, recordings: { get: () => null }, wishes: { list: () => [wish] }, filmList: () => [film] };
+    const owner = new PublicSwitch(state);
+    owner._hashOf = () => sha;
+    const allow = () => { owner.change({ show: owner.told(wall).items.map(({ id, see }) => ({ id, see })) }, wall); return state.settings().shown; };
+    let shown = allow();
+    const none = namesIn();
+    assert.equal(yesToAsk(shown, entry, [], none).answers.length, 1);
+    assert.equal(yesToAsk(shown, { ...entry, text: 'other words' }, [], none), null);
+    assert.equal(yesToAsk(shown, { ...entry, answers: [...entry.answers, { at: '2026-12-26T20:45:15Z', text: 'New.' }] }, [], none).answers.length, 1, 'a new answer waits');
+    assert.ok(yesToFilm(shown, film, null, none) && yesToWish(shown, wish, none));
+    assert.equal(yesToFilm(shown, { ...film, name: 'another' }, null, none), null);
+    assert.equal(yesToFilm(shown, film, { summary: 'new words' }, none), null);
+    assert.equal(yesToWish(shown, { say: 'Something else' }, none), false);
+    // the owner is told that it stays off, and presses "Show all"
+    state.change({ places: ['greenhouse'] });
+    assert.match(owner.told(wall).items[0].held.join(), /greenhouse/);
+    shown = allow();
+    assert.equal(owner.told(wall).items[0].stand, 'yes');
+    assert.equal(yesToAsk(shown, entry, [], none), null, 'the name is an ordinary word now');
+    state.change({ places: [] });
+    assert.equal(owner.told(wall).items[0].stand, 'more', 'and the owner is asked');
+    assert.ok(shown[`wish ${wishHash(wish)}`].key);
+});
+
+test('no page makes HTML of a text, and none can be framed or run what is not its own', async () => {
+    for (const dir of ['page', 'public']) for (const name of readdirSync(path.join(wall_dir, dir)).filter(file => file.endsWith('.js'))) assert.doesNotMatch(readFileSync(path.join(wall_dir, dir, name), 'utf8'), /innerHTML|outerHTML|insertAdjacentHTML|document\.write|srcdoc|\beval\(|new Function/, name);
+    const { get, close } = await site();
+    try {
+        assert.match(await get('/'), /content-security-policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r/);
+    } finally { await close(); }
+    assert.match(readFileSync(path.join(wall_dir, 'server.js'), 'utf8'), /^const HEADERS = .*default-src 'self'; img-src 'self' blob: data:; frame-ancestors 'none'"/m);
+});
 
 test('no code that writes notes, sends mail or gives orders is loaded', () => {
     const seen = new Set();
@@ -223,6 +261,7 @@ test('the public program runs with what it is allowed, and could not start a pro
     const dir = folder();
     const state = new PublicState(dir);
     state.begin();
+    state.change({ names: ['somebody'] });
     const flags = publicFlags(dir), env = { ...publicEnv(process.env), TEST_PUBLIC_DIR: dir, TEST_WALL_PORT: '1' };
     const probe = `
         const fs = require('node:fs'), tries = {
@@ -256,6 +295,41 @@ test('the public program runs with what it is allowed, and could not start a pro
     }
 });
 
+test('a word without an end is held back at once', () => {
+    for (const text of ['a'.repeat(20000), 'a-'.repeat(10000), '1.'.repeat(10000), `see ${'a/b.'.repeat(5000)}`]) {
+        const began = performance.now();
+        assert.equal(secretIn(text)?.why, 'a very long word');
+        assert.ok(performance.now() - began < 200);
+    }
+    const began = performance.now();
+    secretIn(`${'a'.repeat(390)} `.repeat(15));
+    assert.ok(performance.now() - began < 500, 'and just below that it does not take long');
+    assert.equal(secretIn('the bot walks '.repeat(400)), null);
+});
+
+test('without the owner\'s own names the page does not start by itself, and running tests wait for a yes', () => {
+    const state = new PublicState(folder());
+    state.begin();
+    const owner = new PublicSwitch(state), wall = { feedback: { entries: [] }, films: {}, recordings: {}, wishes: { list: () => [] }, filmList: () => [] };
+    const told = () => { const { on, live, unnamed } = owner.told(wall); return [on, live, unnamed]; };
+    const file = path.join(state.dir, 'settings.json');
+    assert.deepEqual(told(), [false, false, file]);
+    state.change({ places: ['x-y'] });
+    state.change({ names: [' '] });
+    assert.deepEqual(told(), [false, false, file], 'also after something else was written');
+    state.change({ names: ['somebody'] });
+    assert.deepEqual(told(), [true, false, null]);
+    state.change({ names: [] });
+    owner.change({ on: true }, wall);
+    assert.deepEqual(told(), [true, false, file], 'the owner turned it on themselves, and is still told');
+    owner.change({ on: false }, wall);
+    state.change({ names: ['somebody'] });
+    assert.deepEqual(told(), [false, false, null], 'off stays off');
+    owner.change({ live: true }, wall);
+    assert.deepEqual(told(), [false, true, null]);
+    assert.throws(() => owner.change({ live: 'yes' }, wall), /Not known/);
+});
+
 // ---- the server ----
 
 /** A request as it is written, so that it can be an odd one. */
@@ -274,7 +348,7 @@ async function site({ settings = {}, limits, hosts } = {}) {
     const dir = folder();
     const state = new PublicState(dir);
     state.begin();
-    state.change(settings);
+    state.change({ names: ['somebody'], live: true, ...settings });
     const page = new PublicPage({ state, limits, owner_port: 1 });
     const server = await servePublic(page, 0, { hosts });
     const { port } = server.address();
@@ -365,7 +439,8 @@ test('too many are told to come back, and the switch turns it off at once', asyn
         page.limits.word_bytes.per_s = 1e6;
         state.change({ on: false });
         await until('it is off', () => !page.on, 2000);
-        for (const where of ['/', '/page.json', '/now.json', '/film/x.mp4']) {
+        assert.equal(status(await get('/film/x.mp4', { 'cf-connecting-ip': '3.3.3.3' })), 404, 'so that Cloudflare gives its copy up');
+        for (const where of ['/', '/page.json', '/now.json']) {
             const answer = await get(where, { 'cf-connecting-ip': `3.3.3.${where.length}` });
             assert.equal(status(answer), 503, where);
             assert.match(answer, /resting/);
@@ -383,7 +458,7 @@ test('too many are told to come back, and the switch turns it off at once', asyn
 });
 
 test('one picture a second for all, and none when nobody looks or it is not sure', async () => {
-    const { page, get, close } = await site();
+    const { page, state, get, close } = await site();
     try {
         const sent = [];
         page.owner.open = () => {};
@@ -415,6 +490,18 @@ test('one picture a second for all, and none when nobody looks or it is not sure
         assert.doesNotMatch(picture, /LEAK|Exif/);
         for (let i = 0; i < 9; i++) { page.live.get(sure).at = 0; page._picture(sure, { old: false, body: jpeg() }); }
         assert.equal(page.live_pictures.size, 4, 'only the last ones are kept');
+        // the owner takes the running tests back
+        const last = JSON.parse((await get('/now.json')).split('\r\n\r\n')[1]).runs[0].picture;
+        state.change({ live: false });
+        assert.equal(status(await get(`/live/${last}.jpg`)), 200, 'for at most half a second');
+        await until('it is gone', async () => status(await get(`/live/${last}.jpg`)) === 404, 1500);
+        page._picture(sure, { old: false, body: jpeg() });
+        assert.equal(page.live_pictures.size, 0, 'one that was on its way');
+        const none = await now();
+        assert.deepEqual([none.runs, none.more, none.live], [[], 0, false]);
+        await until('no picture is asked for', () => sent.at(-1).length === 0, 2000);
+        state.change({ live: true });
+        await until('they are there again', async () => (await now()).runs.length === 1, 2000);
         for (const visitor of page.limits.visitors.values()) visitor.looked = 0;
         await until('nobody looks', () => sent.at(-1).length === 0 && page.live_pictures.size === 0, 3000);
     } finally {
@@ -574,6 +661,10 @@ test('a page that was started before the owner\'s has everything soon after that
     }
 });
 
+test('a page that a test makes has nothing to do with the owner\'s settings', () => {
+    assert.equal(new Wall({ machines: [], feedback: new Feedback(folder(), {}) }).for_all, null);
+});
+
 test('the owner\'s page knows by the message that small pictures are enough', () => {
     const state = new PublicState(folder());
     state.begin();
@@ -611,6 +702,7 @@ test('a letter and a film go from the owner\'s page to everyone, without anythin
     const [{ id }] = films.list();
     const state = new PublicState(dir);
     state.begin();
+    state.change({ names: ['somebody'] });
     const wall = new Wall({ machines: [], feedback, films, recordings: new Recordings(folder()), wishes: new Wishes(wishes_file), who: () => Promise.resolve([{ path: 'C:/x/LEAK-place', name: 'LEAK-place', agents: [] }]), for_all: new PublicSwitch(state) });
     const owner = await serve(wall, 0);
     const owner_port = owner.address().port;
@@ -675,7 +767,7 @@ test('a letter and a film go from the owner\'s page to everyone, without anythin
         const where = `http://127.0.0.1:${port}/film/${got.films[0].id}.mp4`;
         const whole = await fetch(where);
         assert.match(whole.headers.get('cache-control'), /public, max-age=3600, s-maxage=300/);
-        assert.match(whole.headers.get('cdn-cache-control'), /max-age=300/);
+        assert.match(whole.headers.get('cdn-cache-control'), /max-age=300, must-revalidate, stale-if-error=0/);
         const same = await fetch(where, { headers: { 'if-none-match': whole.headers.get('etag') } });
         assert.equal(same.status, 304, 'who has it does not get it again');
         const body = Buffer.from(await whole.arrayBuffer());
@@ -703,6 +795,7 @@ test('a letter and a film go from the owner\'s page to everyone, without anythin
         wall._tellFeedback();
         const stale = told.items.find(one => one.id === `ask ${first.id}`).see;
         await wait(700);
+        page._build(); // as every 30 s
         assert.deepEqual((await read()).asks.find(one => one.id === about_film.id).answers, [{ text: 'It does now.' }]);
         told = await ask('/public');
         assert.equal(item(told, `ask ${first.id}`).stand, 'more');
@@ -733,8 +826,10 @@ test('a letter and a film go from the owner\'s page to everyone, without anythin
         await until('it is not shown', async () => !(await read()).films.length, 3000);
         await until('it was tried', () => copier.films.failed.size, 8000);
         assert.equal((await read()).films.length, 0);
-        const refused = await fetch(`http://127.0.0.1:${owner_port}/public`, { method: 'POST', body: '{"on":true}' });
-        assert.equal(refused.status, 403, 'another page in the browser cannot turn it on');
+        for (const origin of [null, 'null', 'http://evil.example', `http://127.0.0.1:${port}`]) {
+            const refused = await fetch(`http://127.0.0.1:${owner_port}/public`, { method: 'POST', headers: origin ? { origin } : {}, body: '{"on":true}' });
+            assert.equal(refused.status, 403, `another page in the browser cannot turn it on: ${origin}`);
+        }
     } finally {
         copier.stop();
         await copier.busy;
