@@ -10,8 +10,8 @@ import { list, readRecording } from '../../recording/store.js';
 import { KINDS, findMoments } from '../lib/moments.js';
 import { CHAPTERS } from './index.js';
 
-const FAILED = /^(You (cannot|could not|looked around and see no )|There is no |Crafting \w+ takes )/;
-const WEIGHTS = { died: 400, stuck: 300, away: 200, failed: 20 }; // of what an odd moment is not. Theirs are 1 to 10
+const FAILED = /^(You (cannot|could not|looked around and see no |looked all around and (do not )?see |do not see any )|There is no |Crafting \w+ takes |The \w+ is in your inventory and not in your hotbar|\w+ is not a command|\w+ has no param |Param |The command )/;
+const WEIGHTS = { died: 400, stuck: 300, ended: 200, failed: 20 }; // of what an odd moment is not. Theirs are 1 to 10
 
 /** What a report says went wrong, without the numbers and names, so that two of the same fault are the same text. Null when it went well. */
 export function failureOf(report) {
@@ -42,7 +42,8 @@ export function faultsOf(days) {
             const failure = kind === 'report' && failureOf(text);
             if (failure) add(day, n, 'failed', failure, WEIGHTS.failed);
         }
-        if (run.result === 'ended away from home') add(day, rows.length - 1, 'away', 'ended away from home', WEIGHTS.away);
+        // died twice and stuck are there already
+        if (!/^(home$|went on to |stuck$|died twice$)/.test(run.result)) add(day, rows.length - 1, 'ended', run.result, WEIGHTS.ended);
         for (const { kind, from, to } of findMoments(rows, events)) {
             const { name, each, second } = KINDS[kind];
             if (kind !== 'died') add(day, from, kind, name, each + second * (to - from + 1) / 20); // which the events have
@@ -57,7 +58,19 @@ export const neverCame = (days) => CHAPTERS.map(({ id }) => id).filter(id => !da
 
 if (fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
     const argv = yargs(hideBin(process.argv)).option('most', { type: 'number', default: 15 }).demandCommand(1).strict().parse();
-    const days = list(path.resolve(String(argv._[0]))).map(dir => readRecording(dir));
+    const left_out = [];
+    const days = list(path.resolve(String(argv._[0]))).flatMap(dir => {
+        // without chapters all its faults would be of the first, and without rows there is nothing to read
+        try {
+            const day = readRecording(dir);
+            if (day.run.ended !== null && day.rows.length) return [day];
+        } catch (error) {
+            console.error(`${path.basename(dir)}: ${error.message}`);
+        }
+        left_out.push(path.basename(dir));
+        return [];
+    });
+    if (left_out.length) console.log(`Left out, as they broke off: ${left_out.join(', ')}`);
     console.log(`${days.length} days: ${days.map(({ run }) => run.result).join(', ')}`);
     for (const { chapter, what, days: in_days, times, example } of faultsOf(days).slice(0, argv.most)) console.log(`  ${chapter.padEnd(8)} in ${in_days} of ${days.length} days, ${String(times).padStart(3)} times: ${what} (${example.id}, row ${example.n})`);
     console.log(`Never came: ${neverCame(days).join(', ') || 'nothing'}`);

@@ -3,6 +3,9 @@
 One long day in one piece of natural land. The bot is told one thing, `/bot !goal("Get ready for your first night.")`, and nearly everything that the
 small courses check comes up by itself: a chest, a jump, felling, crafting, rough ground, a mine, digging down, a furnace, and the way home.
 
+**It is easier than a normal game.** No monsters come, also not underground, the sun stands still in the morning, and who dies stands at the house again with everything
+it carried. So nothing here shows how the bot fights or what it does when it gets dark.
+
 ```
 node tests/client/courses/run.js --suite big --courses day --repeats 4 --games 2
 node tests/client/courses/run.js --suite big --courses day --repeats 4 --games 2 --starts --name good
@@ -10,9 +13,10 @@ node tests/client/courses/run.js --suite big --courses mine,home --repeats 5 --g
 ```
 
 Each day gives a recording in `results/<name>/recordings/` ([recording](../../recording/README.md)) and a line that says how it ended, how long it thought,
-which chapters came and what was odd. A day takes 10 to 12 minutes and is ended after 15, when the bot dies twice, or when it gained nothing for 90 seconds.
+which chapters came and what was odd. Only a day without a death that ends at the house counts as home. A day takes 10 to 12 minutes and is ended after 15, when the bot dies twice, or when it gained nothing for 90 seconds.
 
-`--film` films the days and puts them where the owner's page finds them. It shows the middle one of those that were played, never the luckiest.
+`--film` films the days, for the page of recordings. It shows the middle one of those that were played, never the luckiest. On another machine they stay in `results/<name>/recordings`,
+which comes back with the run: at most 300 MB, so **no more than three filmed days in a run**. `node tests/client/courses/big/to_page.js results/<name>` then puts them on the page.
 
 `--starts` saves the world, the player, what the bot remembered and what it had seen at the start of each chapter. Of the days that came home the one with the
 most chapters is kept in `results/land/worlds/starts/`, and its chapters can then be named in `--courses`. One ends when the next begins, and the last lines
@@ -22,6 +26,8 @@ compare it with how it went in the whole day.
 | --- | --- |
 | `index.js` | the goal, and the chapters: found afterwards in what was written down. Another order, or one that never comes, is a result and no fault |
 | `brain.js` | decides in place of a model |
+| `listen.js` | writes down what was asked, answered and told, and reads the commands as the bot does |
+| `to_page.js` | puts filmed days that came back from another machine on the page |
 | `claude.js`, `claude_day.js` | the real model in place of the stand-in, its limits, and the count of its days |
 | `day.js`, `days.js` | play one day in one game, and several at once |
 | `starts.js` | saves the starts of chapters, and gives the bot back what it knew |
@@ -64,8 +70,20 @@ node tests/client/courses/big/claude_day.js
 ```
 
 That books the day in `claude_days.json` beside the recordings on this PC, refuses a fourth, plays on nzxt through the bot's own class for Claude Code, and writes
-down how many questions it took. Of all that runs there only the program `claude` gets the owner's home folder, for its sign-in. If it is not signed in, the
-day ends: ask the owner, and do not try another way. What Claude said, which model it was and how long it took are the `answer` events of the recording.
+down how many questions it took. `there.mjs` on nzxt counts too, when a day begins, in `~/mindcraft-tests/state/claude_days.json`, whoever starts it. The
+wrapper through which `claude` is started there sets its flags itself and refuses a 61st question. These are guards against mistakes. Code in a workspace that
+wants around them could get around them.
+
+Of all that runs there only the program `claude` gets the owner's home folder, for its sign-in. If it is not signed in, the day ends: ask the owner, and do not
+try another way. What Claude said, which model it was and how long it took are the `answer` events of the recording. A question without an answer after a
+minute has failed. Its event is by `nobody` and says why, and nothing is decided in Claude's place: the stand-in never takes over. After three in a row the day
+ends, with the reason as its result.
+
+**What Claude is told of the owner:** the bot's prompt has nothing of them. But Claude Code itself adds the e-mail address of its account to what it sends to
+Claude, and there is no documented way to leave it out. The bot's class asks the model not to use it. If it does all the same, `withoutOwner` in `claude.js`
+takes addresses, home folders and the names of that machine's user out of an answer before the bot, the film, the log or the page get it. What stands before the
+@ is known only after the whole address was said once, so said alone it can still show on the page while the day plays. `claude_day.js` takes it out of
+the results that came back, and says so. Read the answers of a day before its film is shown.
 
 ## The land
 

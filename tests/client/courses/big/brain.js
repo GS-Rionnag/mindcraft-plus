@@ -280,7 +280,7 @@ export async function serve(tell, { port = 0, faster = 1, think = null } = {}) {
     const server = createServer((request, response) => {
         const parts = [];
         request.on('data', part => parts.push(part));
-        request.on('end', async () => {
+        const answer = async () => {
             const { messages, model } = JSON.parse(Buffer.concat(parts).toString());
             const kept = text(messages[0].content).includes('Update your memory by compacting');
             const pause = PAUSES[asked++ % PAUSES.length] / faster;
@@ -289,11 +289,21 @@ export async function serve(tell, { port = 0, faster = 1, think = null } = {}) {
             // how the last task ended, which is why it is asked
             if (!kept && messages.length > 2) tell({ kind: 'report', wall: began, text: text(messages.at(-1).content), data: { n } });
             tell({ kind: 'question', wall: began, text: kept ? 'shorten the conversation' : 'what next', data: { n, messages: messages.length } });
-            const { text: content, by } = think ? await think(messages) : await sleep(pause * 1000, { text: decide(messages), by: 'stand-in' });
+            const { text: content, by, failed = null } = think ? await think(messages) : await sleep(pause * 1000, { text: decide(messages), by: 'stand-in' });
             const now = Date.now();
-            tell({ kind: 'answer', wall: now, text: content.replace(/```command\n([\s\S]*?)\n```/, '$1'), data: { n, by, made_up: !think, seconds: think ? (now - began) / 1000 : pause } });
+            // the bot hears that its brain is gone, and the film says why
+            const said = failed ? `Claude gave no answer: ${failed}. Nobody decided in its place` : content.replace(/```command\n([\s\S]*?)\n```/, '$1');
+            tell({ kind: 'answer', wall: now, text: said, data: { n, by, ...failed && { failed }, made_up: !think, seconds: think ? (now - began) / 1000 : pause }, raw: content });
             response.writeHead(200, { 'Content-Type': 'application/json' });
             response.end(JSON.stringify({ id: String(n), object: 'chat.completion', model, choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }] }));
+        };
+        // nothing that goes wrong with one answer may end the day, and with it what was asked before
+        request.on('end', () => {
+            answer().catch(error => {
+                console.error(error);
+                if (!response.headersSent) response.writeHead(500);
+                response.end();
+            });
         });
     });
     await new Promise((resolve, reject) => {

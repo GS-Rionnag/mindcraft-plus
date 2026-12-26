@@ -11,11 +11,12 @@
 import { Buffer } from 'node:buffer';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, statfsSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, statfsSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
 
 const HOME = path.join(os.homedir(), 'mindcraft-tests');
 const at = (...parts) => path.join(HOME, ...parts);
@@ -146,7 +147,7 @@ const MOST_STALLED = 10; // percent, in the last ten seconds
 
 // The groups are the user's, and a copy of this script tried out in another home folder must not take the runs of this one for its own
 const NAME = `mindcrafttests${os.homedir() === os.userInfo().homedir ? '' : createHash('sha256').update(HOME).digest('hex').slice(0, 6)}`;
-const GROUPS = `/sys/fs/cgroup/user.slice/user-${process.getuid()}.slice/user@${process.getuid()}.service/${NAME}.slice`;
+const GROUPS = `/sys/fs/cgroup/user.slice/user-${process.getuid?.()}.slice/user@${process.getuid?.()}.service/${NAME}.slice`;
 const unitOf = (id) => `${NAME}-run-${id}`;
 /** The folder the system keeps for the group of a run, or null. */
 const groupOf = (id) => ['games', 'other'].map(kind => `${GROUPS}/${NAME}-${kind}.slice/${unitOf(id)}.scope`).find(folder => existsSync(folder)) ?? null;
@@ -365,21 +366,84 @@ function surroundings(temp, more = {}) {
 const CLAUDE_LAND = 'tests/client/courses/results/land/worlds/';
 const CLAUDE_DAY = /^node tests\/client\/courses\/run\.js --suite big --courses day --film --claude --name claude-[\w-]+$/;
 // Claude Code finds its sign-in by the home folder, and a run has another one. Only this program gets the owner's, and nothing here looks into it or
-// writes down where it is. It tells the model which folder it runs in, so that is an empty one whose name says nothing
+// writes down where it is. It tells the model which folder it runs in, so that is an empty one whose name says nothing.
+//
+// All of this is a guard against mistakes. It does not hold off code that wants around it: a run is the same user as we are.
+const MOST_CLAUDE_DAYS = 3; // on one day of the calendar, over all agents
+const CLAUDE_DAYS = at('state', 'claude_days.json');
+// The flags are those of src/models/claude_code.js. It takes only the prompt and the model from what it is called with, and ends 124 when no
+// answer came in time, 127 when there is no claude, 64 when it is called in another way and 65 after 60 questions
 const SIGNED_IN = `#!/bin/sh
+prompt= model=
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --system-prompt-file) prompt=$2; shift ;;
+        --model) model=$2; shift ;;
+        --input-format|--output-format) [ "$2" = stream-json ] || { echo "no such format here: $2" >&2; exit 64; }; shift ;;
+        --tools) [ -z "$2" ] || { echo "it gets no tools" >&2; exit 64; }; shift ;;
+        --print|--verbose|--safe-mode|--strict-mcp-config|--disable-slash-commands|--no-session-persistence) ;;
+        *) echo "not for a day of the bot: $1" >&2; exit 64 ;;
+    esac
+    shift
+done
+case "$prompt" in
+    */../*) prompt= ;;
+    */mindcraft-claude-code/system-*.txt) ;;
+    *) prompt= ;;
+esac
+[ -n "$prompt" ] && [ -n "$model" ] || { echo "a prompt of the bot and a model are needed" >&2; exit 64; }
+printf x >> "$0.asked" || exit 1
+[ "$(wc -c < "$0.asked")" -le 60 ] || { echo "60 questions were asked" >&2; exit 65; }
 HOME=$(getent passwd "$(id -u)" | cut -d: -f6)
 export HOME
+unset NODE_OPTIONS
 cd "$MINDCRAFT_CLAUDE_FOLDER" || exit 1
-PATH="$HOME/.local/bin:$PATH" exec claude "$@"
+PATH="$HOME/.local/bin:$PATH"
+command -v claude >/dev/null || { echo "claude is not there" >&2; exit 127; }
+exec timeout -k 5 60 claude --print --input-format stream-json --output-format stream-json --verbose --system-prompt-file "$prompt" --tools "" \\
+    --safe-mode --strict-mcp-config --disable-slash-commands --no-session-persistence --model "$model"
 `;
 
+/** The day of the calendar on this machine. */
+const today = (now) => `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+
+/** Changes the list of days that Claude played. A file that cannot be read is an error, and never a reason to go on without counting. */
+function claudeDays(file, how) {
+    const days = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : [];
+    how(days);
+    writeFileSync(`${file}.new`, JSON.stringify(days, null, 1));
+    renameSync(`${file}.new`, file);
+}
+
+/** Counts a day as it begins, or refuses it. Only for who holds the lock. One in which nothing was asked does not count, and one that broke off does. */
+export function countClaudeDay(file, { id, name, by = null, now = new Date() }) {
+    claudeDays(file, days => {
+        const played = days.filter(day => day.date === today(now) && day.questions !== 0);
+        if (played.length >= MOST_CLAUDE_DAYS) throw new Error(`Claude has played ${played.length} days today: ${played.map(day => day.name).join(', ')}. The owner allowed ${MOST_CLAUDE_DAYS}`);
+        days.push({ date: today(now), id, name, by, questions: null });
+    });
+}
+
+export const claudeDayEnded = (file, id, questions) => claudeDays(file, days => { days.find(day => day.id === id).questions = questions; });
+
 /** What a run needs to ask Claude, for its surroundings. end removes it. */
-function claudeFor(spec, temp) {
+async function claudeFor(spec, temp) {
     if (!spec.claude) return { env: {}, end() {} };
+    await locked(() => countClaudeDay(CLAUDE_DAYS, { id: spec.id, name: spec.command.at(-1), by: spec.env.TEST_RUN_BY }));
     const folder = mkdtempSync('/tmp/day-');
     const program = path.join(temp, 'claude');
     writeFileSync(program, SIGNED_IN, { mode: 0o700 });
-    return { env: { MINDCRAFT_CLAUDE: program, MINDCRAFT_CLAUDE_FOLDER: folder }, end: () => rmSync(folder, { recursive: true, force: true }) };
+    // the names of the user here, which a film must not show. They are in the system's list of users, and not in the home folder
+    const [login, , , , full = ''] = execFileSync('getent', ['passwd', String(process.getuid())], { encoding: 'utf8' }).trim().split(':');
+    const names = [login, full.split(',')[0], ...full.split(',')[0].split(' ')].filter(name => name).join('\n');
+    return {
+        env: { MINDCRAFT_CLAUDE: program, MINDCRAFT_CLAUDE_FOLDER: folder, MINDCRAFT_CLAUDE_NAMES: names },
+        async end() {
+            const asked = existsSync(`${program}.asked`) ? Math.min(60, statSync(`${program}.asked`).size) : 0;
+            await locked(() => claudeDayEnded(CLAUDE_DAYS, spec.id, asked));
+            rmSync(folder, { recursive: true, force: true });
+        },
+    };
 }
 
 // ---- cleaning up ----
@@ -526,7 +590,7 @@ async function run(spec, lines) {
     note(`running on ${cpus.length} threads of ${os.hostname()}`);
     const pace = path.join(PACE, spec.id);
     if (spec.games) mkdirSync(pace, { recursive: true });
-    const claude = claudeFor(spec, temp);
+    const claude = await claudeFor(spec, temp);
     const before = [...group(!!spec.games, spec.id, spec.memory), 'nice', '-n', '10', 'taskset', '-c', cpus.join(',')];
     child = spawn(before[0], [...before.slice(1), ...spec.command], { cwd: path.join(dir, spec.folder), detached: true, stdio: ['ignore', 'inherit', 'inherit'],
         env: surroundings(temp, { ...spec.env, ...claude.env, ...(spec.games ? { CLIENT_TEST_SLOT: String(slot), MINDCRAFT_TESTS_PACE: pace, JAVA_TOOL_OPTIONS: `-XX:ActiveProcessorCount=${GAME_THREADS}` } : {}), MINDCRAFT_TESTS_RUN: spec.id }) });
@@ -536,7 +600,7 @@ async function run(spec, lines) {
     });
     if (code === 137 && !over) note(`something was killed. If it grew very fast, it may have gone over ${spec.memory * WALL_MEMORY} GB, ${WALL_MEMORY} times what it asked for with --memory`);
     killRun(spec.id, child.pid); // what it left running
-    claude.end();
+    await claude.end();
     rmSync(pace, { recursive: true, force: true });
     clearInterval(watch);
     const { found, changed } = results(dir, began);
@@ -588,7 +652,8 @@ async function main() {
     process.exit(0);
 }
 
-main().catch(error => {
+// the tests take parts of it
+if (realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) main().catch(error => {
     note(error.message);
     process.exit(70);
 });
