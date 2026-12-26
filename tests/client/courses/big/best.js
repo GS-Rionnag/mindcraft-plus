@@ -75,7 +75,10 @@ export function judge(old, fresh, limits = readLimits(path.join(root, LIMITS))) 
     const errors = rows.filter(({ error }) => error).map(({ candidate, course, error }) => `${candidate}, ${course}: ${error}`);
     const lands = days.map(course => ({ land: course.split(' ')[0], ...compare([course]) }));
     const alone = chapters.length ? compare(chapters) : null;
-    const says = [alone ? `chapters: ${alone.verdict}` : 'no chapter was played alone', ...lands.map(({ land, verdict }) => `whole days on land ${land}: ${verdict}`)];
+    const against = ({ verdict, but }) => `${verdict}${but && !verdict.includes(but) ? `. Against it: ${but}` : ''}`;
+    // a chapter that takes one minute or six by luck hides what happened in the others, so each is said by itself too. It decides nothing
+    const each = chapters.length > 1 ? chapters.map(course => `  only ${course.split(' ')[1]} on land ${course.split(' ')[0]}: ${against(compare([course]))}`) : [];
+    const says = [alone ? `chapters: ${against(alone)}` : 'no chapter was played alone', ...each, ...lands.map(land => `whole days on land ${land.land}: ${against(land)}`)];
     const lost = lands.find(({ kind }) => kind === 'worse' || kind === 'none');
     // what was never played there cannot be no worse
     const better = alone?.kind === 'better' && lands.some(({ land }) => land === LAND) && !lost;

@@ -49,7 +49,7 @@ test('the same code twice is no better, and neither is another one that plays th
 test('a version that lets go of its key between blocks is worse, and the one without that is better than it', () => {
     const worse = judge(version(), version({ src: 'y', lets_go: true }), limits);
     assert.equal(worse.better, false);
-    assert.match(worse.says[0], /worse/);
+    assert.match(worse.says[0], /worse.*lets go of keys more/);
     assert.equal(judge(version({ lets_go: true }), version({ src: 'y' }), limits).better, true);
 });
 
