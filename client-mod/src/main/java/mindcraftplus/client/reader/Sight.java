@@ -77,6 +77,11 @@ public final class Sight {
         return new Sight(Minecraft.getInstance());
     }
 
+    /** How many degrees one sees to either side of the middle of the view. */
+    public double halfWidth() {
+        return Math.toDegrees(Math.atan(tanSide));
+    }
+
     /** How far one can see through what is over the eyes. Rounded down from the game's fog. */
     private static double clearDistance(LocalPlayer player) {
         if (player.isEyeInFluid(FluidTags.LAVA)) return 1;
@@ -122,10 +127,13 @@ public final class Sight {
         }, world -> null);
     }
 
-    /** Whether nothing opaque is between the eye and the point, leaving out the block at target itself. */
+    /**
+     * Whether nothing opaque is between the eye and the point, leaving out the block at target itself. A chunk that is not there
+     * reads as air, but the game may not draw what is behind it, so nothing is clear through one.
+     */
     boolean clear(Vec3 point, BlockPos target) {
         return BlockGetter.traverseBlocks(eye, point, level,
-            (world, pos) -> pos.equals(target) ? Boolean.TRUE : stops(world.getBlockState(pos), pos, eye, point) ? Boolean.FALSE : null,
+            (world, pos) -> pos.equals(target) ? Boolean.TRUE : !hasChunk(pos) || stops(world.getBlockState(pos), pos, eye, point) ? Boolean.FALSE : null,
             world -> Boolean.TRUE);
     }
 
@@ -141,7 +149,11 @@ public final class Sight {
     }
 
     boolean loaded(BlockPos pos) {
-        return level.isInsideBuildHeight(pos.getY()) && level.getChunkSource().hasChunk(pos.getX() >> 4, pos.getZ() >> 4);
+        return level.isInsideBuildHeight(pos.getY()) && hasChunk(pos);
+    }
+
+    private boolean hasChunk(BlockPos pos) {
+        return level.getChunkSource().hasChunk(pos.getX() >> 4, pos.getZ() >> 4);
     }
 
     boolean sees(BlockPos pos, BlockState state) {
@@ -329,26 +341,54 @@ public final class Sight {
         return id.getNamespace().equals("minecraft") ? id.getPath() : id.toString();
     }
 
-    /** Looks over the whole view with a grid of rays, a few milliseconds of it per tick. */
+    /**
+     * Looks over the whole view with a grid of rays, a few milliseconds of it per tick. They go all over the view from the
+     * beginning, so that what is in it is noticed soon, and also while the head turns: line by line, most of the view would
+     * have gone by before the rays came to it.
+     */
     public static final class Sweep implements Work {
         private final double range;
         private final Map<BlockPos, String> found = new HashMap<>();
         private final Seen memory;
+        private final Wanted wanted;
         private int next;
+        private static final int[] order = order();
 
-        public Sweep(double range, Seen memory) {
+        /** @param wanted what is looked for, to look at that first, or null */
+        public Sweep(double range, Wanted wanted, Seen memory) {
             this.range = range;
+            this.wanted = wanted;
             this.memory = memory;
+        }
+
+        /** Every place of the grid once, each next one in the widest gap the ones before left. */
+        private static int[] order() {
+            int[] order = new int[COLUMNS * ROWS];
+            boolean[] taken = new boolean[order.length];
+            int count = 0;
+            for (long n = 1; count < order.length; n++) {
+                int place = (int) (n * 0.7548776662466927 % 1 * COLUMNS) + (int) (n * 0.5698402909980532 % 1 * ROWS) * COLUMNS;
+                if (taken[place]) continue;
+                taken[place] = true;
+                order[count++] = place;
+            }
+            return order;
         }
 
         @Override
         public boolean tick() {
             Sight sight = now();
             long start = System.nanoTime();
+            if (wanted != null) {
+                wanted.look(sight, (pos, state) -> {
+                    memory.record(sight, pos, state);
+                    found.putIfAbsent(pos, name(BuiltInRegistries.BLOCK.getKey(state.getBlock())));
+                });
+            }
             while (next < COLUMNS * ROWS) {
                 if ((next & 63) == 0 && System.nanoTime() - start > NANOS_PER_TICK) return false;
-                double x = ((next % COLUMNS) + 0.5) / COLUMNS * 2 - 1;
-                double y = 1 - ((next / COLUMNS) + 0.5) / ROWS * 2;
+                double x = ((order[next] % COLUMNS) + 0.5) / COLUMNS * 2 - 1;
+                double y = 1 - ((order[next] / COLUMNS) + 0.5) / ROWS * 2;
                 next++;
                 sight.follow(sight.towards(x, y, range), (pos, state) -> {
                     memory.record(sight, pos, state);
