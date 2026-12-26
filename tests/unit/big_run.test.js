@@ -7,7 +7,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { decide, serve } from '../client/courses/big/brain.js';
 import { failureOf, faultsOf, neverCame } from '../client/courses/big/faults.js';
-import { Story, chaptersOf, howItEnded, isHome } from '../client/courses/big/index.js';
+import { Story, chaptersOf, howItEnded, isHome, wentWell } from '../client/courses/big/index.js';
 import { commandIn, knowCommands, listen } from '../client/courses/big/listen.js';
 import { keepStarts, savedIn, starts_folder, withAnswer } from '../client/courses/big/starts.js';
 import { bring } from '../client/courses/big/to_page.js';
@@ -245,6 +245,7 @@ test('who died comes home only by walking there, and a mine under the house is n
     assert.equal(howItEnded(at, WAY, { deaths: 1, out: true }), 'home, after dying');
     assert.equal(isHome([1, 40, 1], WAY), false);
     assert.equal(howItEnded([1, 40, 1], WAY, { deaths: 0, out: true }), 'ended away from home');
+    assert.deepEqual(['home', 'went on to hill', 'home, after dying', 'stuck'].map(wentWell), [true, true, false, false]);
 });
 
 test('the starts of a day are kept only where all of one was saved, and the first answer of the bot is in it', () => {
