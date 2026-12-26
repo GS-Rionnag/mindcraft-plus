@@ -7,8 +7,8 @@ export const F = -50; // the height of the feet. The flat world's own ground is 
 const fill = (x1, y1, z1, x2, y2, z2, block) => ({ x1, y1: F + y1, z1, x2, y2: F + y2, z2, block });
 /** Ground two higher from z 14 on. At the sides, from so far out, one gets up by a step. */
 const bank = (half) => [
-    fill(-50, 0, 14, 50, 0, 40, 'dirt'), fill(-50, 1, 15, 50, 1, 40, 'grass_block'), fill(-half, 1, 14, half, 1, 14, 'grass_block'),
-    fill(-50, 0, 14, -half - 1, 0, 14, 'grass_block'), fill(half + 1, 0, 14, 50, 0, 14, 'grass_block'),
+    fill(-60, 0, 14, 60, 0, 40, 'dirt'), fill(-60, 1, 15, 60, 1, 40, 'grass_block'), fill(-half, 1, 14, half, 1, 14, 'grass_block'),
+    fill(-60, 0, 14, -half - 1, 0, 14, 'grass_block'), fill(half + 1, 0, 14, 60, 0, 14, 'grass_block'),
 ];
 /** Uneven, of stone, with a piece of dirt 12 blocks to the side. Nearer, that is quicker for an iron pickaxe too, since stone wears it. */
 const ridge = () => Array.from({ length: 93 }, (_, i) => i - 46).flatMap(x => {

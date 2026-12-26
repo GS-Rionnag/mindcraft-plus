@@ -22,6 +22,8 @@ const args = process.argv.slice(2);
 const option = (name) => args.includes(name) ? args.splice(args.indexOf(name), 2)[1] : null;
 const times = Number(option('--times') ?? 5), out = option('--out'), film = option('--film');
 const FONT = process.env.FILM_FONT ?? 'C\\:/Windows/Fonts/arial.ttf';
+const HALF = 60; // blocks of ground to each side
+const END = 50; // there one gets round everything
 const LOG = path.join(root, 'bots', AGENT, 'works.jsonl');
 
 // ---- one walk ----
@@ -30,7 +32,7 @@ const logged = () => existsSync(LOG) ? readFileSync(LOG, 'utf8').split('\n').fil
 
 /** The blocks of the scene, one text for each place. */
 async function blocks(x) {
-    const { types, runs } = await driver('blocks', { x1: x - 50, y1: F - 2, z1: -8, x2: x + 50, y2: F + 6, z2: 40 }), list = [];
+    const { types, runs } = await driver('blocks', { x1: x - HALF, y1: F - 2, z1: -8, x2: x + HALF, y2: F + 6, z2: 40 }), list = [];
     for (let i = 0; i < runs.length; i += 2) for (let n = 0; n < runs[i + 1]; n++) list.push(types[runs[i]].name);
     return list;
 }
@@ -41,11 +43,11 @@ async function walk(app, name, change, picture) {
     const { build, goal, back, hotbar } = SCENES[name], x = 256 * ++places;
     await app.call('stop');
     await server('gamemode creative @a');
-    await server(`forceload add ${x - 50} -8 ${x + 50} 40`);
+    await server(`forceload add ${x - HALF} -8 ${x + HALF} 40`);
     await server(`tp @a ${x + 0.5} ${F + 12} -6 180 -80`); // where it sees nothing of what is built
     await sleep(1500);
-    await server(`fill ${x - 50} ${F - 3} -8 ${x + 50} ${F - 2} 40 dirt`);
-    await server(`fill ${x - 50} ${F - 1} -8 ${x + 50} ${F - 1} 40 grass_block`);
+    await server(`fill ${x - HALF} ${F - 3} -8 ${x + HALF} ${F - 2} 40 dirt`);
+    await server(`fill ${x - HALF} ${F - 1} -8 ${x + HALF} ${F - 1} 40 grass_block`);
     for (const { x1, y1, z1, x2, y2, z2, block } of build) await server(`fill ${x + x1} ${y1} ${z1} ${x + x2} ${y2} ${z2} ${block}`);
     await server('clear @a');
     for (const item of hotbar) await server(`give @a ${item} 1`);
@@ -56,7 +58,9 @@ async function walk(app, name, change, picture) {
     await sleep(picture ? 11000 : 800); // what stands in the chat fades
     const there = [x + goal[0], F + goal[1], goal[2]];
     if (back) { // on the way there it gets to know the other side
-        const { text } = await task(app, 'goTo', { target: { block_loc: there }, closeness: 1, change: 'nothing' }), { x: at_x, z: at_z } = await status();
+        const by = (to) => task(app, 'goTo', { target: { block_loc: to }, closeness: 1, change: 'nothing' });
+        for (const z of [8, 22]) await by([x + END, F, z]);
+        const { text } = await by(there), { x: at_x, z: at_z } = await status();
         if (Math.hypot(at_x - there[0] - 0.5, at_z - there[2] - 0.5) > 3) throw new Error(`${name}: it did not get to the other side: ${text.slice(0, 400)}`);
     }
     const to = back ? [x, F, 0] : there, before = await blocks(x), jobs = logged().length, from = relay.from_mod.length;

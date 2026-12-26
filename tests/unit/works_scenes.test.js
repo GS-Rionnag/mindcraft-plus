@@ -7,7 +7,7 @@ import { bestOf, made } from './helpers/works_world.js';
 
 // What it would choose in the scenes of the film, with the whole scene known. The real client shows the rest: tests/client/works.js
 for (const [name, { build, goal, back, hotbar, fits }] of Object.entries(SCENES)) test(`the scene ${name} gets the right choice`, () => {
-    const low = [-50, F - 3, -8], blocks = made([101, 16, 49], (dx, dy, dz) => {
+    const low = [-60, F - 3, -8], blocks = made([121, 16, 49], (dx, dy, dz) => {
         const [x, y, z] = [low[0] + dx, low[1] + dy, low[2] + dz];
         const piece = build.findLast(({ x1, y1, z1, x2, y2, z2 }) => x >= x1 && x <= x2 && y >= y1 && y <= y2 && z >= z1 && z <= z2);
         return piece?.block ?? (y >= F ? 'air' : y === F - 1 ? 'grass_block' : 'dirt');
