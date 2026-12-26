@@ -366,6 +366,7 @@ test('one video at a time: pages share it, the slowest says what has arrived, an
     assert.deepEqual([one.got.filter(what => what === 'picture').length, two.got.filter(what => what === 'picture').length], [2, 0], 'a page begins with a key picture');
     assert.ok(live.comes('a') && live.tells('a') && !live.comes('b'));
     assert.deepEqual(calls.splice(0), ['open a 1280', 'now x', 'key', 'got 0']);
+    for (const nonsense of [null, 5, { open: null }]) says(three, nonsense); // which must not end the server
     says(three, { open: { key: 'c' } });
     assert.equal(three.got.at(-1).again, true, 'a test without a video leaves the others alone');
     says(three, { open: { key: 'b' } });

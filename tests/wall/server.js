@@ -308,9 +308,11 @@ export class Wall {
         this._tellFeedback(socket);
         this._tellRuns();
         socket.on('message', data => {
-            let message;
-            try { message = JSON.parse(data.toString()); } catch { return; }
-            if (message.look) this._pageLooks(socket, page, message.look);
+            // whatever else comes must not end the server
+            try {
+                const { look } = JSON.parse(data.toString()) ?? {};
+                if (look) this._pageLooks(socket, page, { tiles: look.tiles ?? {}, big: look.big ?? null });
+            } catch { /* not ours */ }
         });
         socket.on('close', () => {
             this.pages.delete(socket);
