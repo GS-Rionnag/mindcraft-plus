@@ -50,13 +50,15 @@ export function shortWalks(terrain, seed, count, [least, most]) {
 
 /** Where it is on its way on foot after so many ticks. The table for walking has to be the last that was worked out. */
 function further(way, start, ticks) {
-    let node = way.standsOn(start), at = start, left = ticks * PRICES.pace;
-    while (node?.next.to && node.next.to !== way.end && !node.next.to.unknown && left > 0) {
-        const { to } = node.next, far = Math.hypot(to.x - at.x, to.z - at.z), part = Math.min(1, left / (far || 1)), [x, z] = [at.x + (to.x - at.x) * part, at.z + (to.z - at.z) * part];
-        const y = at.y + (to.y - at.y) * part, floors = way._at(Math.floor(x), Math.floor(z))?.floors ?? [];
-        at = { x, y: floors.length ? floors.reduce((a, b) => Math.abs(b.y - y) < Math.abs(a.y - y) ? b : a).y : y, z };
+    let node = way.standsOn(start), left = ticks * PRICES.pace, at = { ...start, y: node.y };
+    while (left > 0 && node.next.to && node.next.to !== way.end && !node.next.to.unknown) {
+        const { to } = node.next, far = Math.hypot(to.x - at.x, to.z - at.z), steps = Math.ceil(Math.min(far, left) / 0.2), part = Math.min(1, left / far) / steps, [dx, dz] = [to.x - at.x, to.z - at.z];
+        for (let i = 0; i < steps; i++) {
+            const [x, z] = [at.x + dx * part, at.z + dz * part], floor = way._step(Math.floor(x), Math.floor(z), at.y);
+            at = { x, y: floor?.y ?? at.y, z };
+        }
         left -= far;
-        if (part === 1) node = to;
+        if (left > 0) [node, at] = [to, { x: to.x, y: to.y, z: to.z }];
     }
     return at;
 }
