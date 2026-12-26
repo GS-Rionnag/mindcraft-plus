@@ -30,6 +30,7 @@ export class Games {
         this.logs = {}; // what each candidate wrote
         this.lanes = slotsFor(games, slot).map(slot => ({ slot, child: null, job: null }));
         this.stopping = false;
+        this.page = null; // gives what the page that shows running tests is told of a job, see lane.js
         // by candidate and by mod, over all games
         this.games_lost = new Map();
         this.failed = new Map();

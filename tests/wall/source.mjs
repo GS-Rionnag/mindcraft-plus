@@ -23,6 +23,14 @@ const SHOT_MAX_AGE = 15 * 60 * 1000;
 const names = (dir) => { try { return readdirSync(dir); } catch { return []; } };
 const modified = (file) => { try { return statSync(file).mtimeMs; } catch { return 0; } };
 
+/** The commit of a folder that was made for one commit, as each run on another computer has one. null for one that is on a branch. */
+export function ownCommit(folder) {
+    try {
+        const git = readFileSync(path.join(folder, '.git'), 'utf8').match(/^gitdir: (.+)/)[1].trim();
+        return readFileSync(path.join(path.resolve(folder, git), 'HEAD'), 'utf8').match(/^[0-9a-f]{40}/)?.[0] ?? null;
+    } catch { return null; }
+}
+
 /** When a process began, where that can be read at once. null on Windows, where source.mjs asks once for many. */
 function beganAt(pid) {
     try {
@@ -116,6 +124,7 @@ export class Source {
         this.old = new Map(); // pid: what is known of a run the queue in use wrote no record of
         this.told = new Map(); // id: what scan() gave last, as text
         this.shots = new Map(); // folder: {file, at}
+        this.commits = new Map(); // folder: the commit it was made for, which is still known when the folder is gone
         this.gone = new Set(); // names of runs whose process has ended. Its number may belong to another one by now
         this.asked = new Set(); // names of runs whose process was looked at
         this.current = new Map(); // id: run
@@ -301,7 +310,7 @@ export class Source {
         const places = this._folder(this.places_dir).filter(({ pid }) => alive(pid)).sort((a, b) => a.since - b.since);
         let waits = 0;
         return places.map(({ id, pid, since, started, who, by, why, what, slot, game, run }) => ({
-            id: `place-${id}`, pid, command: String(what ?? '').split(' '), root: null, whose: null, by: by || null, for: who ?? null, why: why || null, alone: false, kind: 2, game: !!game, slot, sent_by: run ?? null,
+            id: `place-${id}`, pid, command: String(what ?? '').split(' '), root: null, made_in: path.join(this.places_dir, '../../runs', String(id), 'code'), whose: null, by: by || null, for: who ?? null, why: why || null, alone: false, kind: 2, game: !!game, slot, sent_by: run ?? null,
             queued: since, started: started ?? null, ended: null, code: null, state: started ? 'runs' : 'waits', place: started ? null : ++waits }));
     }
 
@@ -354,12 +363,19 @@ export class Source {
         return { ids: [...this.current.keys()], changed };
     }
 
-    _run(run, test) {
+    /** The commit of the folder a run has for itself. It is asked once, since the folder goes when the run ends. */
+    _commit(folder) {
+        if (!folder) return null;
+        if (!this.commits.get(folder)) this.commits.set(folder, ownCommit(folder));
+        return this.commits.get(folder);
+    }
+
+    _run({ made_in = null, ...run }, test) {
         const log = run.state === 'waits' || /^(old|test|place)-/.test(run.id) ? null : this._log(run.id);
         const { port, token, pid: _, args: __, run: ___, by, for: for_whom, why, ...tells } = test ?? {};
         const live = run.state === 'runs' && !!port;
         const shot = run.state === 'runs' && !live && run.root ? this._shot(run.root, run.started) : null;
-        return { ...run, by: run.by ?? by ?? null, for: run.for ?? for_whom ?? null, why: run.why ?? why ?? null, log, test: test ? tells : null, live, shot_at: shot && Math.round(shot.at), port, token };
+        return { ...run, by: run.by ?? by ?? null, for: run.for ?? for_whom ?? null, why: run.why ?? why ?? null, log, test: test ? tells : null, commit: this._commit(made_in ?? run.root ?? test?.root), live, shot_at: shot && Math.round(shot.at), port, token };
     }
 
     /** Everything is told again at the next scan, to whoever begins to listen. */

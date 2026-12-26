@@ -3,8 +3,11 @@ import { setImmediate } from 'node:timers';
 import minecraftData from 'minecraft-data';
 import prismarine_physics from 'prismarine-physics';
 import { Vec3 } from 'vec3';
+import { useVersion } from '../../../src/utils/mcdata.js';
 import { WorldMemory } from '../../../src/body/memory.js';
 import { GameClock } from './game_clock.js';
+
+useVersion('26.1'); // the names of all blocks, which ClientAgent gives the skills in play
 
 // A player that moves as in the game, sees only what is in view, and turns as the mod turns it. No game needed, and a
 // hundred times quicker than one.
@@ -16,6 +19,8 @@ const THIN = 3 / 16;
 /** The boxes of a block, as [x1, y1, z1, x2, y2, z2]. */
 function shapes({ name, facing, open, half, hinge }) {
     if (/^(air|water|lava|short_grass|vine|(wall_)?torch)$/.test(name)) return [];
+    if (/^(farmland|dirt_path)$/.test(name)) return [[0, 0, 0, 1, 15 / 16, 1]];
+    if (/^(mud|soul_sand)$/.test(name)) return [[0, 0, 0, 1, 14 / 16, 1]];
     if (name.endsWith('_slab')) return [half === 'top' ? [0, 0.5, 0, 1, 1, 1] : [0, 0, 0, 1, 0.5, 1]];
     if (name === 'dirt_path' || name === 'farmland') return [[0, 0, 0, 1, 15 / 16, 1]];
     if (name.endsWith('_carpet')) return [[0, 0, 0, 1, 1 / 16, 1]];
@@ -93,8 +98,15 @@ const NEAR = OFFSETS.findIndex(at => Math.hypot(...at) > 7);
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
 
 export class SimBody extends EventEmitter {
-    constructor(world, { x = 0.5, y = 64, z = 0.5, yaw = 0, pitch = 0 } = {}) {
+    /**
+     * @param {number} [start.view_ticks] - how long a look over the whole view takes. With it the body also tells only blocks
+     *   in view when asked for some, and those that stay in view again after 160 ticks, as the mod does.
+     */
+    constructor(world, { x = 0.5, y = 64, z = 0.5, yaw = 0, pitch = 0, view_ticks = 0 } = {}) {
         super();
+        this.view_ticks = view_ticks;
+        this.told_at = new Map(); // the tick at which each block was told last
+        this.lived = 0;
         this.setMaxListeners(50);
         this.game_clock = new GameClock(); // for all that plays it
         this.world = world;
@@ -140,6 +152,7 @@ export class SimBody extends EventEmitter {
     }
 
     tick() {
+        this.lived++;
         this._turn();
         const { player } = this;
         const holds = (key) => this.has_control && this.keys.includes(key);
@@ -169,7 +182,7 @@ export class SimBody extends EventEmitter {
         return {
             x, y, z, eye: y + 1.62, yaw: this.yaw, pitch: this.pitch, on_ground: this.player.onGround, in_water: this.player.isInWater,
             climbing: /ladder|vine/.test(this.world.kind(...[x, y, z].map(Math.floor)).seen.name), air: this.air, health: this.health, food: 20,
-            world: 'sim', dimension: 'overworld', aimed: this.aimed, target,
+            world: 'sim', dimension: 'overworld', aimed: this.aimed, half_view: 51, target,
         };
     }
 
@@ -215,13 +228,8 @@ export class SimBody extends EventEmitter {
     _turn() {
         this.aimed = false;
         if (!this.aim || !this.has_control) return;
-        const eye = this.player.pos.offset(0, 1.62, 0);
-        let { yaw, pitch } = this.aim;
-        if (this.aim.point) {
-            const [dx, dy, dz] = ['x', 'y', 'z'].map(axis => this.aim.point[axis] - eye[axis]);
-            yaw = Math.atan2(-dx, dz) * 180 / Math.PI;
-            pitch = -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI;
-        }
+        if (this.round) return this._round();
+        const [yaw, pitch] = this.aim.point ? this._angles(this.aim.point) : [this.aim.yaw, this.aim.pitch];
         for (let i = 0; i < 12; i++) {
             const off = [wrap(yaw - this.yaw), pitch - this.pitch];
             for (const axis of [0, 1]) this.speed[axis] += (121 * off[axis] - 22 * this.speed[axis]) * 0.05 / 12;
@@ -231,6 +239,47 @@ export class SimBody extends EventEmitter {
             this.pitch += this.speed[1] * 0.05 / 12;
         }
         this.aimed = Math.hypot(wrap(yaw - this.yaw), pitch - this.pitch) < 0.6;
+    }
+
+    /** As LookRound.java. Without an aim it goes round, and with one it comes to rest there. */
+    _round() {
+        const { round, aim } = this;
+        const jerk = (way, axis, left) => 60 * way / left ** 3 - 36 * this.speed[axis] / left ** 2 - 9 * round.pull[axis] / left;
+        const way = Math.sign(round.turn);
+        const from = this.yaw;
+        for (let t = 0; t < 12; t++) {
+            const dt = 0.05 / 12;
+            const [yaw, pitch] = aim.point ? this._angles(aim.point) : [aim.yaw ?? round.from + round.turn, aim.pitch ?? round.pitch];
+            const to_go = aim.round ? way * (yaw - this.yaw) : 0;
+            if (!round.left && to_go > Math.abs(this.speed[0]) * round.slow_down / 2) {
+                const quick = 4 / round.speed_up;
+                round.pull = [round.pull[0] + (quick ** 2 * (way * round.speed - this.speed[0]) - 2 * quick * round.pull[0]) * dt, 0];
+                this.speed[1] = 6 * (pitch - this.pitch);
+            } else {
+                const ahead = (aim.round ? yaw - this.yaw : wrap(yaw - this.yaw)) * way;
+                const brakes = ahead / (0.42 * Math.abs(this.speed[0]));
+                round.left ||= brakes >= round.slow_down / 2 && brakes < round.slow_down ? brakes : ahead > 0 ? Math.max(round.slow_down, 2 * ahead / Math.max(Math.abs(this.speed[0]), round.speed)) : round.slow_down - ahead / 600;
+                round.pull = [round.pull[0] + jerk(ahead * way, 0, round.left) * dt, round.pull[1] + jerk(pitch - this.pitch, 1, round.left) * dt];
+                round.left -= dt;
+            }
+            for (const axis of [0, 1]) this.speed[axis] += round.pull[axis] * dt;
+            this.yaw += this.speed[0] * dt;
+            this.pitch += this.speed[1] * dt;
+            if (round.left && round.left < 0.03) {
+                this.aimed = !!aim.round; // on a thing it is the spring that comes to rest
+                this.round = null;
+                this.speed = [0, 0];
+                if (aim.round) this.aim = { yaw: this.yaw, pitch: this.pitch };
+                break;
+            }
+        }
+        this.fastest = Math.max(this.fastest ?? 0, Math.abs(this.yaw - from) * 20);
+    }
+
+    _angles(point) {
+        const eye = this.player.pos.offset(0, 1.62, 0);
+        const [dx, dy, dz] = ['x', 'y', 'z'].map(axis => point[axis] - eye[axis]);
+        return [Math.atan2(-dx, dz) * 180 / Math.PI, -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI];
     }
 
     /** What a ray along the view meets, up to a distance: calls each(x, y, z, kind) and ends when that returns true. */
@@ -300,7 +349,7 @@ export class SimBody extends EventEmitter {
             if (ahead <= 0 || Math.abs(dot(off, right)) > ahead * 1.24 + 2 || Math.abs(dot(off, up)) > ahead * 0.7 + 1.5) return;
             const kind = this.world.kind(...cell);
             const known = this.memory.get(...cell);
-            if (known && known.name === kind.seen.name && known.open === kind.seen.open) return;
+            if (known && known.name === kind.seen.name && known.open === kind.seen.open && !this._due(cell)) return;
             if (kind.opaque && [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].every(([x, y, z]) => this.world.kind(cell[0] + x, cell[1] + y, cell[2] + z).opaque)) return;
             const points = kind.boxes.length ? [0, 1, 2].flatMap(axis => {
                 const point = cell.map((v, i) => v + (kind.boxes[0][i] + kind.boxes[0][i + 3]) / 2);
@@ -320,6 +369,7 @@ export class SimBody extends EventEmitter {
                 if (!seen) continue;
                 types.push(kind.seen);
                 cells.push(types.length - 1, ...cell);
+                if (this.view_ticks) this.told_at.set(placeKey(...cell), this.lived);
                 return;
             }
         };
@@ -335,14 +385,33 @@ export class SimBody extends EventEmitter {
             const way = forward.map((v, axis) => v + right[axis] * across + up[axis] * upwards);
             const length = Math.hypot(...way);
             this._ray(way.map(v => v / length), 30, (cell, kind, hit) => {
-                if ((hit || !kind.boxes.length) && this.memory.get(...cell)?.name !== kind.seen.name) {
+                if ((hit || !kind.boxes.length) && (this.memory.get(...cell)?.name !== kind.seen.name || this._due(cell))) {
                     types.push(kind.seen);
                     cells.push(types.length - 1, ...cell);
+                    if (this.view_ticks) this.told_at.set(placeKey(...cell), this.lived);
                 }
                 return hit && kind.seen.name !== 'glass';
             });
         }
         if (cells.length) this.memory.learn({ world: 'sim', dimension: 'overworld', types, cells });
+    }
+
+    _due(cell) {
+        return this.view_ticks > 0 && this.lived - (this.told_at.get(placeKey(...cell)) ?? -Infinity) >= 160;
+    }
+
+    /** Whether a ray to the middle of a block reaches it, inside the view. */
+    _seesBlock(at) {
+        const eye = this.player.pos.offset(0, 1.62, 0);
+        const way = [at[0] + 0.5 - eye.x, at[1] + 0.5 - eye.y, at[2] + 0.5 - eye.z], away = Math.hypot(...way);
+        const [yaw, pitch] = this._angles({ x: at[0] + 0.5, y: at[1] + 0.5, z: at[2] + 0.5 });
+        if (Math.abs(wrap(yaw - this.yaw)) > 51 || Math.abs(pitch - this.pitch) > 35) return false;
+        let seen = false;
+        this._ray(way.map(v => v / away), away, (cell, kind, hit) => {
+            seen = cell.every((n, i) => n === at[i]);
+            return seen || hit && kind.seen.name !== 'glass';
+        });
+        return seen;
     }
 
     // ---- as ClientBody ----
@@ -351,17 +420,42 @@ export class SimBody extends EventEmitter {
         if (this.failed) return Promise.reject(this.failed);
         return new Promise(resolve => { this.once('state', resolve); });
     }
-    view() {
-        return Promise.resolve({ blocks: {}, entities: [] });
+    /** Of what was set in the world, that is, and not the ground: whatever a ray to its middle reaches. */
+    async view(range = 64) {
+        for (let i = 0; i < this.view_ticks; i++) await this.nextState();
+        const blocks = {};
+        const eye = this.player.pos.offset(0, 1.62, 0);
+        for (const place of this.world.blocks.keys()) {
+            const at = place.split(',').map(Number);
+            const { boxes, seen: { name } } = this.world.kind(...at);
+            const middle = { x: at[0] + 0.5, y: at[1] + 0.5, z: at[2] + 0.5 };
+            const [yaw, pitch] = this._angles(middle);
+            const away = Math.hypot(middle.x - eye.x, middle.y - eye.y, middle.z - eye.z);
+            if (!boxes.length || away > range || Math.abs(wrap(yaw - this.yaw)) > 51 || Math.abs(pitch - this.pitch) > 35) continue;
+            let seen = false;
+            this._ray([middle.x - eye.x, middle.y - eye.y, middle.z - eye.z].map(v => v / away), away, (cell, kind, hit) => {
+                seen = cell.every((n, i) => n === at[i]);
+                return seen || hit && kind.seen.name !== 'glass';
+            });
+            if (seen) (blocks[name] ??= { count: 0, nearest: [] }).nearest.push(at);
+        }
+        for (const type of Object.values(blocks)) type.count = type.nearest.length;
+        return { blocks, entities: [] };
     }
     blocksAt(positions) {
-        return Promise.resolve(positions.map(at => this.memory.get(...at)).filter(block => block));
+        return Promise.resolve(positions.filter(at => !this.view_ticks || this._seesBlock(at)).map(at => this.memory.get(...at)).filter(block => block));
     }
     aimAt(point) { return this._act(() => { this.aim = { point }; }); }
     aimAlong(yaw, pitch) { return this._act(() => { this.aim = { yaw, pitch }; }); }
+    lookRound({ turn, pitch, speed, speed_up, slow_down }) {
+        return this._act(() => {
+            this.aim = { round: true };
+            this.round = { turn, pitch, speed, speed_up, slow_down, from: this.yaw, pull: [0, 0], left: 0 };
+        });
+    }
     hold(keys) { return this._act(() => { this.keys = keys; }); }
     takeControl() { this.has_control = true; return Promise.resolve(); }
-    releaseControl() { this.has_control = false; return Promise.resolve(); }
+    releaseControl() { this.has_control = false; this.aim = this.round = null; this.speed = [0, 0]; return Promise.resolve(); }
     _act(act) {
         if (!this.has_control) return Promise.reject(new Error('The owner has control.'));
         act();
