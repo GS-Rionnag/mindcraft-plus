@@ -55,7 +55,8 @@ const SCENES = {
         const up = await run('goToSurface');
         return up.done && (await status()).y > TOP - 2.1 ? null : tell(up);
     }],
-    'the foot of a pit': [[`fill -2 -50 -2 2 ${TOP} 2 air`], 'tp @a 0.5 -50 0.5 0 0', async (run) => {
+    // beside the other scenes, for of those it remembers what was there
+    'the foot of a pit': [[`fill 14 -50 14 18 ${TOP} 18 air`], 'tp @a 16.5 -50 16.5 0 0', async (run) => {
         const up = await run('goToSurface');
         return !up.done && up.text.includes('but in a pit') && up.turned < 400 ? null : tell(up);
     }],
