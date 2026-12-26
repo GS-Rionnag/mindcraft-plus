@@ -33,7 +33,8 @@ async function stay(ctx, { seconds: time }) {
     for (let i = 0; i < time * 20; i++) await ctx.nextState();
 }
 const modes = new ClientModes();
-const runner = new TaskRunner(body, { ...TASKS, stay: { run: stay } }, new Reflexes(body, modes));
+const reflexes = new Reflexes(body, modes);
+const runner = new TaskRunner(body, { ...TASKS, stay: { run: stay } }, reflexes);
 const told = []; // what reflexes did between tasks
 runner.on('reflex', text => told.push(text));
 watchRunner(runner);
@@ -87,6 +88,7 @@ async function reset({ when = 'night', kit = 'sword', health = 20 }) {
     await calm();
     for (const { name } of modes.getList()) modes.setOn(name, true);
     told.length = 0;
+    reflexes.players.clear(); // who hit it is told once in 10 seconds
     for (const command of ['kill @e[type=!player]', 'clear @p', 'effect clear @p', `tp @p 0.5 ${G} 0.5 0 0`, `fill -30 ${G} -30 30 ${G + 7} 30 air`, `fill -30 ${G - 1} -30 30 ${G - 1} 30 grass_block`,
         `time set ${when === 'day' ? 'noon' : 'midnight'}`, 'effect give @p instant_health 1 20', 'effect give @p saturation 1 20', ...KIT[kit]]) {
         // a fill that is too large does nothing, and says so only here
@@ -520,9 +522,11 @@ const SCENES = {
         await reset({ kit: 'fists' });
         await server(`fill -3 ${G - 2} 6 3 ${G - 1} 9 lava`);
         await server(`fill 7 ${G - 1} 4 9 ${G - 1} 8 water`);
-        await until('it to see the lava', () => body.memory.get(0, G - 1, 7)?.name === 'lava', 5);
+        // as anybody does who walks up to a pool
+        await server('tp @p 0.5 ~ 2.5 0 20');
+        await until('it to see the lava', () => [-3, 0, 3].every(x => [6, 7, 8, 9].every(z => body.memory.get(x, G - 1, z)?.name === 'lava')), 8);
         const task = run('goTo', { target: { block_loc: [12, G, 20] }, closeness: 2 });
-        await until('it to walk', () => runner.current && body.state.z > 1.5, 10);
+        await until('it to walk', () => runner.current && body.state.x > 1, 10);
         await server(`tp @p ${near(-1, 1).toFixed(1)} ${G - 1} 8`);
         const { status: end, message } = await task;
         if (body.state.in_lava || !/lava/.test(message)) throw new Error(`${end}: ${message}`);

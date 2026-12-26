@@ -21,6 +21,8 @@ const WATER = 12; // blocks to go to put out a fire. It burns out by itself in t
 const RISES = 0.12; // blocks a tick, of a swimmer with jump held
 const SWIMS = 0.09; // blocks a tick to the side
 const SPARE_AIR = 40; // ticks
+const LEAST_AIR = 100; // of 300. With so little it goes up however near the air seems, since what it remembers over it can be wrong
+const OUT_OF_FIRE = 3; // ticks. For a moment the game shows no flames in between
 const UNSEEN_ABOVE = 60; // ticks more when what is over the water was not seen: it may be a lid
 const LOOKS_FOR_AIR = 100; // ticks more under a lid, when no way out is known
 const DOUSES = 14; // ticks water needs to run over the flames around
@@ -208,7 +210,7 @@ export class Reflexes {
         const [x, y, z] = [state.x, state.eye, state.z].map(Math.floor);
         let up = 0;
         while (up < 24 && memory.get(x, y + up, z)?.liquid) up++;
-        const need = up / RISES + SPARE_AIR;
+        const need = Math.max(LEAST_AIR, up / RISES + SPARE_AIR);
         const over = memory.get(x, y + up, z);
         if (!over) return need + UNSEEN_ABOVE;
         if (over.top === undefined || state.air > need + 12 / SWIMS + LOOKS_FOR_AIR) return need;
@@ -258,8 +260,10 @@ export class Reflexes {
         let state = await ctx.nextState();
         // every half second costs two hearts, so it keeps to one shore, and goes there with the keys while the view still turns
         let to = null;
+        const been = new Set(); // where it was in lava there is no ground, whatever it remembers
         for (let i = 0, out = 0; i < 200 && out < OUT && !(state.on_ground && !state.in_lava); i++) {
-            if (!to || !this._stands(to)) to = this._shore(state) ?? this.safe;
+            if (state.in_lava) been.add(`${Math.floor(state.x)},${Math.floor(state.z)}`);
+            if (!to || !this._stands(to) || been.has(`${Math.floor(to.x)},${Math.floor(to.z)}`)) to = this._shore(state, been) ?? this.safe;
             if (to && i % 4 === 0) await body.aimAlong(yawTo(state, to), Math.min(Math.max(state.pitch, -10), 10));
             await body.hold(to ? ['jump', ...keysTo(state, to)] : ['jump']);
             state = await ctx.nextState();
@@ -279,14 +283,14 @@ export class Reflexes {
         return ground?.top !== undefined && !HOT.test(ground.name) && free(0) && free(1);
     }
 
-    _shore(state) {
+    _shore(state, been = new Set()) {
         const [x0, y0, z0] = [state.x, state.y, state.z].map(Math.floor);
         let best = null, least = Infinity;
         for (let x = x0 - 8; x <= x0 + 8; x++) for (let z = z0 - 8; z <= z0 + 8; z++) for (let y = y0 - 1; y <= y0 + 2; y++) {
             const away = Math.hypot(x + 0.5 - state.x, z + 0.5 - state.z) + Math.max(0, y - y0) * 1.5;
             if (away >= least) continue;
             const at = { x: x + 0.5, y, z: z + 0.5 };
-            if (this._stands(at)) [best, least] = [at, away];
+            if (!been.has(`${x},${z}`) && this._stands(at)) [best, least] = [at, away];
         }
         return best;
     }
@@ -320,9 +324,11 @@ export class Reflexes {
             const middle = { x: water.x + 0.5, y: water.y, z: water.z + 0.5 };
             // it stops when it is out
             const own = Object.create(ctx);
+            let out = 0;
             own.nextState = async () => {
                 state = await ctx.nextState();
-                if (!state.on_fire) throw new Out();
+                out = state.on_fire ? 0 : out + 1;
+                if (out >= OUT_OF_FIRE) throw new Out();
                 return state;
             };
             try {
