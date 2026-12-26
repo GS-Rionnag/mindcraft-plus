@@ -127,10 +127,13 @@ public final class Sight {
         }, world -> null);
     }
 
-    /** Whether nothing opaque is between the eye and the point, leaving out the block at target itself. */
+    /**
+     * Whether nothing opaque is between the eye and the point, leaving out the block at target itself. A chunk that is not there
+     * reads as air, but the game may not draw what is behind it, so nothing is clear through one.
+     */
     boolean clear(Vec3 point, BlockPos target) {
         return BlockGetter.traverseBlocks(eye, point, level,
-            (world, pos) -> pos.equals(target) ? Boolean.TRUE : stops(world.getBlockState(pos), pos, eye, point) ? Boolean.FALSE : null,
+            (world, pos) -> pos.equals(target) ? Boolean.TRUE : !hasChunk(pos) || stops(world.getBlockState(pos), pos, eye, point) ? Boolean.FALSE : null,
             world -> Boolean.TRUE);
     }
 
@@ -146,7 +149,11 @@ public final class Sight {
     }
 
     boolean loaded(BlockPos pos) {
-        return level.isInsideBuildHeight(pos.getY()) && level.getChunkSource().hasChunk(pos.getX() >> 4, pos.getZ() >> 4);
+        return level.isInsideBuildHeight(pos.getY()) && hasChunk(pos);
+    }
+
+    private boolean hasChunk(BlockPos pos) {
+        return level.getChunkSource().hasChunk(pos.getX() >> 4, pos.getZ() >> 4);
     }
 
     boolean sees(BlockPos pos, BlockState state) {

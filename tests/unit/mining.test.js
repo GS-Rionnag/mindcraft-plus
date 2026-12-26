@@ -260,6 +260,21 @@ test('three ores apart from each other in a wall are all picked up', async () =>
     }
 });
 
+test('the mod is told all kinds of tree to look for, also when none was seen yet', async () => {
+    const asked = [];
+    const watch = (sim, body) => {
+        const { view } = body;
+        body.view = (range, names) => {
+            asked.push(names);
+            return view.call(body, range, names);
+        };
+    };
+    const { status, message } = await collectIn(sim => sim.fill(-1, 64, -8, -1, 65, -8, 'oak_log'), 'wood', 1, 1, {}, watch);
+    assert.equal(status, 'done', message);
+    assert.ok(asked[0].includes('oak_log') && asked[0].includes('birch_log'), `${asked[0]}`);
+    assert.ok(!asked[0].includes('stone'));
+});
+
 test('a log on a ledge two blocks up is picked up from under it', async () => {
     const build = sim => { sim.fill(-1, 64, 4, 1, 65, 4, 'stone'); sim.set(0, 66, 4, 'oak_log'); };
     for (const { status, message, states } of await Promise.all([1, 3].map(n => collectIn(build, 'wood', 1, n * 7919 + 17, 'anywhere')))) {
