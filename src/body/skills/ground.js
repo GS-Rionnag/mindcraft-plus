@@ -165,7 +165,7 @@ const AROUND = [...SIDES, [1, 1], [1, -1], [-1, 1], [-1, -1]];
  * If there is a hole after all, it goes over it: it leaves the edge at a walk and is down only beyond. From two blocks up it fell in,
  * since it is careful there and drops right beside the edge.
  * @param {{get, wasOpened}} world - only what was seen, as WorldMemory. The answer is not written into it.
- * @returns {Object | undefined} the block as it has to be, with guessed: true.
+ * @returns {Object | undefined} the block as it has to be, with guessed: true and beyond, the way to the ground behind it.
  */
 export function behindStep(world, x, y, z) {
     const hurts = (block) => !!block && (block.liquid || HURTS.has(block.name));
@@ -178,5 +178,5 @@ export function behindStep(world, x, y, z) {
     for (const [ax, az] of [[0, 0], ...AROUND, [2 * dx, 2 * dz]]) for (const at of [y, y + 1])
         if (hurts(world.get(x + ax, at, z + az)) || world.wasOpened(x + ax, at, z + az)) return undefined;
     const { name, bottom, top } = world.get(x + dx, y, z + dz);
-    return { x, y, z, name, bottom, top, guessed: true };
+    return { x, y, z, name, bottom, top, guessed: true, beyond: side };
 }

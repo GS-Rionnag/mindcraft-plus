@@ -115,13 +115,23 @@ class Traveller {
             get: (x, y, z) => this.own.get(`${x},${y},${z}`) ?? this.memory.get(x, y, z),
             wasOpened: (x, y, z) => this.memory.wasOpened(x, y, z),
         };
+        this.guesses = new Map(); // the strips behind a step that it took for ground, and what is beyond each
+        this.crossing = null; // the point beyond one that is a hole after all, on the way over it
+        const guess = (x, y, z, key) => {
+            const strip = behindStep(seen, x, y, z);
+            if (strip && !this.guesses.has(key)) {
+                if (this.guesses.size > 5000) this.guesses.clear();
+                this.guesses.set(key, strip.beyond);
+            }
+            return strip;
+        };
         this.world = {
             get: (x, y, z) => {
                 const key = `${x},${y},${z}`;
                 // a way that failed twice is not tried a third time
                 if (this.blocked.get(key) >= 2) return { x, y, z, name: 'barrier', bottom: 0, top: 1 };
                 const block = seen.get(x, y, z);
-                return block?.half === 'lower' && block.open !== undefined ? wholeDoor(block, seen.get(x, y + 1, z)) : block ?? behindStep(seen, x, y, z);
+                return block?.half === 'lower' && block.open !== undefined ? wholeDoor(block, seen.get(x, y + 1, z)) : block ?? guess(x, y, z, key);
             },
         };
     }
@@ -322,6 +332,7 @@ class Traveller {
             return null;
         }
         if (this._hanging()) return 'you are in the air and do not come down. You may be flying, or sitting on something';
+        if (this._overHole()) return undefined;
         // what is walked to has moved
         if (this.plan && distance(goal, this.planned_goal) > 1.5) this.replan = true;
         if (this.plan?.status === 'partial' && this.memory.learned !== this.learned && this._careless()) {
@@ -364,6 +375,52 @@ class Traveller {
         if (this.index >= this.moves.length) return this._end(goal);
         this._move();
         return undefined;
+    }
+
+    /**
+     * The strip behind a step was taken for ground, and shows to be a hole when it is all but over it. To brake then is what makes it
+     * fall in: at the speed it has it comes down beyond. Only when it is slow enough does it hold on to the edge.
+     * @returns {boolean} whether that is what it does now.
+     */
+    _overHole() {
+        const { state, velocity } = this;
+        if (this.crossing) {
+            const { to, from, states } = this.crossing;
+            if (state.on_ground && state.y < from - 0.5 || state.y < to.y - 0.3 || states > 25) {
+                this.crossing = null;
+                this.replan = true;
+                return false;
+            }
+            this.crossing.states++;
+        } else {
+            if (this.guesses.size === 0 || this.stood === undefined || state.in_water || state.climbing || state.y > this.stood + 0.01 || state.y < this.stood - 0.6) return false;
+            const y = Math.floor(this.stood + 0.01) - 1;
+            const at = { x: state.x + velocity.x * GROUND_SLIDE, z: state.z + velocity.z * GROUND_SLIDE };
+            const holds = [-0.3, 0.3].some(dx => [-0.3, 0.3].some(dz => {
+                const block = this.memory.get(Math.floor(at.x + dx), y, Math.floor(at.z + dz));
+                return !block || block.top !== undefined;
+            }));
+            if (holds) return false;
+            const [x, z] = [Math.floor(at.x), Math.floor(at.z)];
+            const beyond = this.guesses.get(`${x},${y - 1},${z}`);
+            const strip = this.memory.get(x, y - 1, z);
+            if (!beyond || !strip || strip.top !== undefined) return false;
+            if (this.speed < 0.1 && state.on_ground) {
+                this.hold(['sneak']);
+                this.replan = true;
+                return this.speed > 0.01;
+            }
+            // straight over it as it runs, onto the middle of what is beyond
+            const [dx, dz] = beyond;
+            const aside = (now, speed, along, cell) => clamp(now + speed / Math.max(Math.abs(along), 0.05), cell + 0.2, cell + 0.8);
+            const to = { x: dx ? x + dx + 0.5 : aside(state.x, velocity.x, velocity.z, x), y, z: dz ? z + dz + 0.5 : aside(state.z, velocity.z, velocity.x, z) };
+            this.crossing = { to, from: this.stood, states: 0 };
+            this.thinking = null;
+        }
+        const { to } = this.crossing;
+        if (state.on_ground) this.hold([...keysTowards(state, { x: to.x - state.x, z: to.z - state.z }), ...this.held.includes('sprint') ? ['sprint'] : []]);
+        else this._steerInAir(to);
+        return true;
     }
 
     /** Whether it has been in the air without falling for longer than a jump has it, or for longer than any fall takes. */

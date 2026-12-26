@@ -339,6 +339,18 @@ test('it does not fall into a hole that a step down hides', async () => {
     }
 });
 
+test('over a hidden hole that shows only as it runs off the edge it goes on, and does not brake', async () => {
+    // steps every three blocks, each with a trench behind it. It once let go of the keys on the last state on the edge and fell in from these starts
+    await Promise.all([[2, 0.623, 0.7148], [2, 0.4547, 0.3149], [0, 0.6022, 0.1152]].map(async ([off, x, z]) => {
+        const level = (at) => 110 - Math.max(0, Math.floor((at + off - 3) / 3));
+        const world = new SimWorld((_, at) => at > 1 && level(at) !== level(at - 1) ? level(at) - 12 : level(at));
+        const end = [38, 39, 37].find(at => level(at) === level(at - 1));
+        const { trace, reason } = await go(world, [0, level(end) + 1, end], { radius: 1, start: { x, y: level(0) + 1, z } });
+        assert.equal(reason, null);
+        for (const state of trace) assert.ok(state.y > level(Math.floor(state.z)) - 1, `it fell in at ${state.z.toFixed(1)}`);
+    }));
+});
+
 test('past the corner of a flight of steps is no straight line up it', () => {
     const world = new SimWorld();
     for (let i = 0; i < 5; i++) world.fill(-1, 64, 5 + i, 1, 64 + i, 5 + i, 'stone');
