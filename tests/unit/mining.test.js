@@ -59,13 +59,24 @@ test('what is not safe to dig is left alone', () => {
     assert.equal(problem([0, 64, 2], { '0,64,2': 'sand', '0,65,2': 'sand' }), null, 'sand that falls beside one');
 });
 
-test('the best tool in the hotbar is taken, and none is worn for nothing', () => {
-    const tool = (slot, speed, correct, wears = true) => ({ slot, speed, correct, wears });
-    assert.deepEqual(bestTool({ needs_tool: true, tools: [tool(0, 1, false), tool(3, 2, true), tool(5, 6, true), tool(12, 8, true)] }, 0), { slot: 5 });
-    assert.match(bestTool({ needs_tool: true, tools: [tool(0, 1, false), tool(12, 8, true)] }, 0).problem, /not in your hotbar/);
-    assert.match(bestTool({ needs_tool: true, tools: [tool(0, 1, false)] }, 0).problem, /better tool/);
-    assert.deepEqual(bestTool({ needs_tool: false, tools: [tool(0, 1, false), tool(1, 1, false, false), tool(2, 1, false, false)] }, 0), { slot: 1 });
-    assert.deepEqual(bestTool({ needs_tool: false, tools: [tool(1, 1, false, false), tool(2, 1, false, false)] }, 2), { slot: 2 });
+test('the tool in hand stays, unless another saves a second or gives what the first does not', () => {
+    const tool = (slot, speed, correct = false) => ({ slot, speed, correct });
+    const [PICKAXE, SHOVEL, SWORD, BREAD] = [0, 1, 2, 3];
+    const dirt = { needs_tool: false, ticks: 15, tools: [tool(PICKAXE, 1), tool(SHOVEL, 6, true), tool(SWORD, 1), tool(BREAD, 1)] };
+    for (const [more, slot] of [[1, PICKAXE], [2, PICKAXE], [3, SHOVEL], [20, SHOVEL]]) assert.deepEqual(bestTool(dirt, PICKAXE, { more }), { slot }, `${more} dirt`);
+    const leaf = { needs_tool: false, ticks: 6, tools: [tool(0, 1), tool(1, 1), tool(SWORD, 1.5), tool(BREAD, 1)] };
+    assert.deepEqual(bestTool(leaf, 0), { slot: 0 });
+    // nothing is faster than what is in hand, though that wears
+    assert.deepEqual(bestTool({ needs_tool: false, ticks: 1, tools: [tool(0, 1), tool(1, 1)] }, 0, { more: 50 }), { slot: 0 });
+    const stone = { needs_tool: true, ticks: 150, tools: [tool(PICKAXE, 6, true), tool(SHOVEL, 1), tool(4, 2, true), tool(12, 8, true)] };
+    assert.deepEqual(bestTool(stone, SHOVEL), { slot: PICKAXE });
+    assert.deepEqual(bestTool(stone, SHOVEL, { any_tool: true }), { slot: PICKAXE });
+    // by hand it is slow, but a tool of the wrong kind that is as fast gives nothing
+    assert.deepEqual(bestTool({ needs_tool: true, ticks: 2, tools: [tool(0, 8), tool(1, 2, true)] }, 0), { slot: 1 });
+    assert.deepEqual(bestTool(stone, 4, { worn: new Set([4]) }), { slot: PICKAXE });
+    assert.deepEqual(bestTool({ ...stone, ticks: 8 }, PICKAXE, { worn: new Set([PICKAXE, 4]) }), { slot: PICKAXE }, 'there is no other');
+    assert.match(bestTool({ needs_tool: true, tools: [tool(0, 1), tool(12, 8, true)] }, 0).problem, /not in your hotbar/);
+    assert.match(bestTool({ needs_tool: true, tools: [tool(0, 1)] }, 0).problem, /better tool/);
 });
 
 test('collectBlocks counts what arrived, lets go of the button and does not dig where it stands', async () => {

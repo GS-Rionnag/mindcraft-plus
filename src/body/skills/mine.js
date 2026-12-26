@@ -13,6 +13,8 @@ const RANGE = 48; // how far to look for blocks
 const FAR_RANGE = 128; // with see-all, when there is none in that
 const IN_FRONT = 1.5; // from the middle of a block to that of the one beside it, where no wall is in between
 const LOOKS_AROUND = 5; // views that make a full circle
+const WORTH_A_CHANGE = 26; // ticks. A tool that saves less stays where it is
+const NEARLY_BROKEN = 5; // uses that are left
 const LONGEST = 1200; // ticks. What takes longer is not worth standing there for
 const NOTHING_CAME = 14; // blocks broken in a row with nothing to show for it. More than AT_ONCE, or one batch out of reach would be the end
 const MAX_SKIPPED = 12;
@@ -83,20 +85,28 @@ const around = ([x, y, z]) => [[x, y, z], [x, y + 1, z], [x, y - 1, z], [x + 1, 
 // ---- one block ----
 
 /**
- * The slot of the hotbar to dig with: {slot} or {problem}. digging is the body's answer. any_tool: the block only has to go,
- * and may give nothing.
+ * The slot of the hotbar to dig a block with: what is in hand, unless another saves a second or more over all of its kind that
+ * come next. Nobody takes out the shovel for one block of dirt.
+ * @param {{ticks, needs_tool, tools}} digging - as ClientBody.digging gives it: ticks is with what is in hand.
+ * @param {boolean} [options.any_tool] - what the block gives does not matter.
+ * @param {number} [options.more] - blocks of this kind to dig, with this one.
+ * @param {Set<number>} [options.worn] - slots with something that is about to break.
+ * @returns {{slot} | {problem}}
  */
-export function bestTool({ needs_tool, tools }, selected, any_tool = false) {
+export function bestTool({ ticks, needs_tool, tools }, selected, { any_tool = false, more = 1, worn = new Set() } = {}) {
     const usable = needs_tool && !any_tool ? tools.filter(tool => tool.correct) : tools;
     const hotbar = usable.filter(tool => tool.slot < HOTBAR);
     if (!hotbar.length) {
         return { problem: usable.length ? 'the tool for it is in your inventory and not in your hotbar, so take it in hand with equip first'
             : 'it gives nothing without a better tool than you have' };
     }
-    const fastest = Math.max(...hotbar.map(tool => tool.speed));
-    // of equal ones not a tool that would wear for nothing, then what is in hand already
-    const rank = (tool) => (tool.wears ? 2 : 0) + (tool.slot === selected ? 0 : 1);
-    return { slot: hotbar.filter(tool => tool.speed === fastest).sort((a, b) => rank(a) - rank(b) || a.slot - b.slot)[0].slot };
+    // as the game has it: more than three times as slow with one it gives nothing to
+    const pace = ({ speed, correct }) => speed / (needs_tool && !correct ? 100 : 30);
+    const good = hotbar.some(({ slot }) => !worn.has(slot)) ? hotbar.filter(({ slot }) => !worn.has(slot)) : hotbar;
+    const best = good.reduce((a, b) => pace(b) > pace(a) ? b : a);
+    const held = good.find(({ slot }) => slot === selected);
+    if (held && ticks !== undefined && ticks * (1 - pace(held) / pace(best)) * more <= WORTH_A_CHANGE) return { slot: selected };
+    return { slot: best.slot };
 }
 
 async function blockAt(ctx, at) {
@@ -106,12 +116,13 @@ async function blockAt(ctx, at) {
 }
 
 /** Puts a tool for a block in hand, and gives how many ticks it takes. Throws CannotDig. */
-async function tooledUp(ctx, at, any_tool) {
+async function tooledUp(ctx, at, any_tool, more) {
     const { body } = ctx;
-    const [digging, { selected }] = await Promise.all([body.digging(at), body.inventory()]);
+    const [digging, { items, selected }] = await Promise.all([body.digging(at), body.inventory()]);
     ctx.check();
     if (!digging.tools) throw new CannotDig('it is out of view', true);
-    const tool = bestTool(digging, selected, any_tool);
+    const worn = new Set(items.filter(({ uses_left }) => uses_left <= NEARLY_BROKEN).map(({ slot }) => slot));
+    const tool = bestTool(digging, selected, { any_tool, more, worn });
     if (tool.problem) throw new CannotDig(tool.problem);
     let { ticks } = digging;
     if (tool.slot !== selected) {
@@ -129,9 +140,10 @@ async function tooledUp(ctx, at, any_tool) {
  * @param {{yaw, pitch}} [options.view] - that has the crosshair on it. Without one it goes to a part of it that is seen.
  * @param {function(Object): Object | null} [options.next] - the view for the block after it. The crosshair goes there as far as
  *   it can stay on this one.
+ * @param {number} [options.more] - blocks of its kind that are to be dug now, with this one.
  * @returns {Promise<boolean>} false for one that was gone before it broke, such as sand that fell out of its place.
  */
-async function digOne(ctx, { at, name }, { cleared = 0, any_tool = false, view = null, next = null } = {}) {
+async function digOne(ctx, { at, name }, { cleared = 0, any_tool = false, view = null, next = null, more = 1 } = {}) {
     const { body } = ctx;
     let state = body.state ?? await ctx.nextState();
     let part = null;
@@ -153,7 +165,7 @@ async function digOne(ctx, { at, name }, { cleared = 0, any_tool = false, view =
             const [way, way_name] = part.behind ? [part.behind, part.name] : [state.target?.block, state.target?.name];
             if (cleared < MAX_CLEARED && way && !sameBlock(way, at) && SOFT.test(way_name)) {
                 await digOne(ctx, { at: way, name: way_name }, { cleared: cleared + 1 });
-                return digOne(ctx, { at, name }, { cleared: cleared + 1, any_tool });
+                return digOne(ctx, { at, name }, { cleared: cleared + 1, any_tool, more });
             }
             throw new CannotDig(way && !sameBlock(way, at) ? `${way_name} is in the way` : 'no part of it is in view and within reach', true);
         }
@@ -166,7 +178,7 @@ async function digOne(ctx, { at, name }, { cleared = 0, any_tool = false, view =
     if (above && !seen.has(key([x, y + 1, z]))) seen.set(key([x, y + 1, z]), above);
     const problem = digProblem(state, name, at, (...where) => seen.get(key(where)));
     if (problem) throw new CannotDig(problem);
-    const ticks = await tooledUp(ctx, at, any_tool);
+    const ticks = await tooledUp(ctx, at, any_tool, more);
 
     if (part) await body.aimAt(part);
     // on this one only: the next is looked at when it shows. The game waits a little after each, which is time enough
@@ -201,7 +213,7 @@ async function digOne(ctx, { at, name }, { cleared = 0, any_tool = false, view =
         const { block, name: other } = state.target ?? {};
         if (aims && block && SOFT.test(other) && cleared < MAX_CLEARED) {
             await digOne(ctx, { at: block, name: other }, { cleared: cleared + 1 });
-            return digOne(ctx, { at, name }, { cleared: cleared + 1, any_tool });
+            return digOne(ctx, { at, name }, { cleared: cleared + 1, any_tool, more });
         }
         if (++aims > 5) throw new CannotDig('something keeps getting in between', true);
         if (part.x === undefined) continue;
@@ -248,7 +260,7 @@ export async function digAll(ctx, ask, { broke = () => {}, fell = () => {}, any_
             const next = (now) => others.length ? bestView(now, others, body.memory, empty) : null;
             let dug;
             try {
-                dug = await digOne(ctx, block, { any_tool, view, next });
+                dug = await digOne(ctx, block, { any_tool, view, next, more: blocks.filter(({ name }) => name === block.name).length });
             } catch (error) {
                 if (error instanceof CannotDig) error.block = block;
                 throw error;
