@@ -5,11 +5,6 @@ import { SimBody } from './sim_body.js';
 
 // What the tests of the walk share.
 
-// The walker thinks for some milliseconds a state. On a busy machine it got little done in those, and then took other ways
-// than the ones a test is about. So here time goes by with what it does: as on the PC, about 80 places to a millisecond
-let clock = 0;
-performance.now = () => clock += 0.2;
-
 /** Goes somewhere in a simulated world, and gives {reason, end, trace, body}. */
 export async function go(world, [x, y, z], { radius = 0.6, start, states = 1200, on_tick, before } = {}) {
     const body = new SimBody(world, start);
