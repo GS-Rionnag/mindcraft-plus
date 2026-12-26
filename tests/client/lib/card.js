@@ -1,9 +1,10 @@
 // Who may use the graphics card of the machine without a screen. Somebody else needs it for other work, so a game has it only while
 // somebody watches it as a video. At any other time the processor draws what is left to draw.
 
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
+import path from 'node:path';
 import process from 'node:process';
 import { promisify } from 'node:util';
 
@@ -18,6 +19,8 @@ const FREE_MB = 2048; // stays free for whoever else needs the card
 const ENCODER_PORT = 27320; // one of ours at a time
 
 let ticket = null;
+let asks = null;
+let went_first = false;
 
 /** A ticket is a port held open, not a file: two can never have the same one, and it is free again the moment this process ends, however that happens. */
 const take = (port) => new Promise(resolve => {
@@ -26,29 +29,49 @@ const take = (port) => new Promise(resolve => {
     server.listen(port, '127.0.0.1', () => resolve(server.unref()));
 });
 
-/** Free memory of the card in MB, 0 if nobody can tell. */
+/** Free memory of the card in MB, null if nobody can tell. */
 async function free() {
     try {
-        return Number((await run('nvidia-smi', ['--query-gpu=memory.free', '--format=csv,noheader,nounits'], { timeout: 5000 })).stdout.split('\n')[0]) || 0;
+        return Number((await run('nvidia-smi', ['--query-gpu=memory.free', '--format=csv,noheader,nounits'], { timeout: 5000 })).stdout.split('\n')[0]) || null;
     } catch {
-        return 0;
+        return null;
     }
 }
 
 /** Whether this computer has a card for that. */
 export const hasCard = () => existsSync(CARD);
 
-/** Whether the game gets the card now, for somebody who watches it. It keeps it until giveCardBack. */
-export async function takeCard({ first = FIRST_PORT, room = free } = {}) {
-    if (ticket) return true; // it has not left it yet
-    for (let i = 0; i < MOST_WATCHED && !ticket; i++) {
-        const got = await take(first + i);
-        if (ticket) got?.close(); // asked for twice at once
-        else ticket = got;
-    }
+/** Whether the game gets the card now, for somebody who watches it. It keeps it until giveCardBack. Two who ask at once get the same answer. */
+export function takeCard({ first = FIRST_PORT, room = free } = {}) {
+    asks ??= ask(first, room).finally(() => { asks = null; });
+    return asks;
+}
+
+async function ask(first, room) {
+    let got = ticket; // it may not have left it yet
+    for (let i = 0; i < MOST_WATCHED && !got; i++) got = await take(first + i);
+    if (!got) return false;
     // for all places at once: a game takes its memory only after this, and several may be opened together
-    if (ticket && await room() < FREE_MB + MOST_WATCHED * GAME_MB + ENCODER_MB) giveCardBack();
-    return !!ticket;
+    if ((await room() ?? 0) < FREE_MB + (ticket ? 1 : MOST_WATCHED) * GAME_MB + ENCODER_MB) {
+        if (!ticket) got.close();
+        return false;
+    }
+    ticket = got;
+    return true;
+}
+
+/** Calls once when others need the card while it is used. Returns how to end that. */
+export function whenNeeded(call, { every = 4000, room = free } = {}) {
+    let timer = setTimeout(async function look() {
+        const now = await room();
+        if (!timer) return;
+        if (now !== null && now < FREE_MB) call(); // it does not end because nobody could tell
+        else timer = setTimeout(look, every).unref();
+    }, every).unref();
+    return () => {
+        clearTimeout(timer);
+        timer = null;
+    };
 }
 
 /** Whether the card's own encoder is free. Returns how to give it back, or null: then the processor makes the video. */
@@ -62,10 +85,41 @@ export async function takeEncoder(port = ENCODER_PORT) {
  * tests/remote/there.mjs gives each run a group of the system, and in this one all of it counts more. Elsewhere this does nothing.
  */
 export async function goFirst(on) {
+    const group = ownGroup();
+    if (!group) return;
+    went_first = on;
     try {
-        const unit = readFileSync('/proc/self/cgroup', 'utf8').match(/\/(mindcrafttests\w*-run-[\w-]+\.scope)$/m)[1];
-        await run('systemctl', ['--user', 'set-property', '--runtime', unit, `CPUWeight=${on ? 10000 : 100}`], { timeout: 5000, env: { ...process.env, XDG_RUNTIME_DIR: `/run/user/${process.getuid()}` } });
-    } catch { /* there are no groups here */ }
+        await run(...weighs(group, on), { timeout: 5000, env: for_systemd() });
+    } catch { /* then it runs like all others */ }
+}
+
+const MANY = 10000, ALL = 100;
+const for_systemd = () => ({ ...process.env, XDG_RUNTIME_DIR: `/run/user/${process.getuid()}` });
+const weighs = (group, on) => ['systemctl', ['--user', 'set-property', '--runtime', path.basename(group), `CPUWeight=${on ? MANY : ALL}`]];
+
+/** The group of this run, or null: elsewhere there are none. */
+export function ownGroup() {
+    try {
+        return readFileSync('/proc/self/cgroup', 'utf8').match(/^0::(\/.*\/mindcrafttests\w*-run-[\w-]+\.scope)$/m)?.[1] ?? null;
+    } catch {
+        return null;
+    }
+}
+
+// a run goes on with its next test in the same group
+process.on('exit', () => {
+    if (!went_first) return;
+    try {
+        execFileSync(...weighs(ownGroup(), false), { timeout: 3000, stdio: 'ignore', env: for_systemd() });
+    } catch { /* the next test sees to it */ }
+});
+
+/** For a test that begins: the one before it may have been killed while somebody watched it. */
+export async function likeOthers() {
+    const group = ownGroup();
+    try {
+        if (group && Number(readFileSync(`/sys/fs/cgroup${group}/cpu.weight`, 'utf8')) !== ALL) await goFirst(false);
+    } catch { /* it has no weight */ }
 }
 
 /** For when the game has left it, or is gone. */

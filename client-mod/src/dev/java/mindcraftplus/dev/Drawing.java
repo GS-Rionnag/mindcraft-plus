@@ -141,6 +141,11 @@ public final class Drawing {
         }
     }
 
+    /** Waits for the next frame, if somebody watches a video. */
+    public static boolean paced(int limit) {
+        return Video.pace(limit);
+    }
+
     /** Whether this frame is drawn. */
     public static boolean on() {
         return drawing;
@@ -153,7 +158,7 @@ public final class Drawing {
 
     /** Whether anyone looks, so that what moves in the pictures of blocks has to move. */
     public static boolean active() {
-        return !WINDOWLESS || active && !Video.waits(); // while the graphics card gets ready they would be copied again and again
+        return !WINDOWLESS || active && !Video.waits() && !Change.busy(); // while the game changes they would be copied again and again
     }
 
     /**
