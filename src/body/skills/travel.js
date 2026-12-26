@@ -52,6 +52,8 @@ const ON_FOOT = new Set(['walk', 'step', 'drop']);
 const SMALL_DROP = 1.1; // blocks, which are walked down without a look at where one lands
 const MOMENT_MS = 3000; // for which a landing that was in view is taken to be there still
 const LOOK_BEFORE = 2; // blocks before the edge at which the eyes go down for it, so that they are there in time
+const LANDING_IN_VIEW = 32; // degrees from the middle of the view, which ends at 35. With more the eyes go down further than they have to
+const STAY_DOWN = 8; // blocks to the next landing within which the eyes stay down after a look
 const AT_EDGE = 0.8; // blocks from the middle of the landing under a drop, where it comes into view
 
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
@@ -162,7 +164,7 @@ class Traveller {
 
     /** The pitch nearest to the present one that is between two. */
     keep([low, high]) {
-        return clamp(this.pitch_before ?? this.aimed?.pitch ?? this.state.pitch, low, high);
+        return clamp(this.aimed?.pitch ?? this.state.pitch, low, high);
     }
 
     /** The pitch nearest to the present one that has a point in view. */
@@ -952,7 +954,7 @@ class Traveller {
             return this.rest();
         }
         this[`_${move.type}`](move, from);
-        if (move.type !== 'jump') this.pitch_before = undefined; // the view is on its way back to that
+        if (move.type !== 'jump') this.looked = false; // the eyes went elsewhere since
     }
 
     /**
@@ -971,7 +973,8 @@ class Traveller {
         if (!this.landing) return;
         const { to } = this.landing;
         const own = this.memory.get(...to);
-        const cells = own?.top !== undefined || own?.liquid ? [to] : [to, [to[0], to[1] - 1, to[2]]];
+        // a layer of snow has no top either, and hides the block under it
+        const cells = own?.top !== undefined || own?.liquid || own?.name === 'snow' ? [to] : [to, [to[0], to[1] - 1, to[2]]];
         const known = cells.map(at => this.memory.get(...at));
         const at = Math.min(...known.map(block => block?.seen_at ?? 0));
         if (Date.now() - at < MOMENT_MS) this.landing_seen = { to, at };
@@ -986,19 +989,25 @@ class Traveller {
         return !!landing && !(seen && same(seen.to, landing.to) && Date.now() - seen.at < MOMENT_MS);
     }
 
-    /** The pitch, but for a look at the landing ahead in the same movement, mostly down over an edge, and back to where the view was. */
+    /**
+     * The usual pitch, but no less than shows the landing ahead from the edge. Where a view already does, it stays as it is. After a
+     * look the eyes stay down until the landing, and on to the next one if that is near: up between two is a nod.
+     */
     _overEdge(usual) {
-        if (this.landing?.near && this._unsure()) {
-            const { to: [x, y, z], type } = this.landing;
+        const { landing, state } = this;
+        const before = this.aimed?.pitch ?? state.pitch;
+        const pitch = usual(); // in any case, since it counts how far it has come
+        if (landing?.near && this._unsure()) {
+            this.looked = true;
+            const { to: [, y], type } = landing;
             // under a drop it shows only from the edge, so the eyes go at once to where it will be then
-            const flat = Math.min(flatDistance(middle([x, y, z]), this.state), type === 'drop' ? AT_EDGE : Infinity);
-            const down = Math.atan2(this.state.eye - y, flat) * 180 / Math.PI;
-            this.pitch_before ??= this.aimed?.pitch ?? this.state.pitch;
-            return this.keep([down - IN_VIEW, down + IN_VIEW]);
+            const flat = Math.min(flatDistance(middle(landing.to), state), type === 'drop' ? AT_EDGE : Infinity);
+            // the top of the block to stand in, and the far part of the floor under it
+            const down = [[y + 0.85, flat], [y, flat + 0.4]].map(([height, on]) => this._down({ x: state.x + on, y: height, z: state.z }));
+            return clamp(before, Math.max(...down) - LANDING_IN_VIEW, Math.min(...down) + LANDING_IN_VIEW);
         }
-        const pitch = usual();
-        this.pitch_before = undefined;
-        return pitch;
+        this.looked &&= !!landing && flatDistance(middle(landing.to), state) < STAY_DOWN;
+        return this.looked ? Math.max(before, pitch) : pitch;
     }
 
     _done(move) {

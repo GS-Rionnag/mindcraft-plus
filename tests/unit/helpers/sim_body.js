@@ -18,6 +18,7 @@ function shapes({ name, facing, open, half }) {
     if (/^(air|water|lava|short_grass|vine|(wall_)?torch)$/.test(name)) return [];
     if (/^(farmland|dirt_path)$/.test(name)) return [[0, 0, 0, 1, 15 / 16, 1]];
     if (/^(mud|soul_sand)$/.test(name)) return [[0, 0, 0, 1, 14 / 16, 1]];
+    if (name === 'snow') return [[0, 0, 0, 1, 1 / 8, 1]];
     if (name.endsWith('_slab')) return [half === 'top' ? [0, 0.5, 0, 1, 1, 1] : [0, 0, 0, 1, 0.5, 1]];
     if (name.endsWith('_fence')) return [[0.375, 0, 0.375, 0.625, 1.5, 0.625]];
     if (name.endsWith('_stairs')) {
@@ -33,6 +34,7 @@ function shapes({ name, facing, open, half }) {
     return [[0, 0, 0, 1, 1, 1]];
 }
 
+const solidOf = ({ boxes, solid = boxes }) => solid; // what holds the feet up
 const placeKey = (x, y, z) => ((x + 4096) * 8192 + z + 4096) * 512 + y + 64;
 
 /** A world to fill: flat grass with its top at y 64, and what set() puts there. Names are like 'ladder facing=south'. */
@@ -68,7 +70,8 @@ export class SimWorld {
             const properties = Object.fromEntries(rest.map(part => part.split('=')).map(([key, value]) => [key, value === 'true' || value !== 'false' && value]));
             const boxes = shapes({ name, ...properties });
             kind = { seen: { name, ...properties }, boxes, type: data.blocksByName[name].id, opaque: boxes.length === 1 && boxes[0].join() === '0,0,0,1,1,1' && name !== 'glass' };
-            if (boxes.length) Object.assign(kind.seen, { bottom: boxes[0][1], top: Math.max(...boxes.map(box => box[4])) }); // as the mod, which tells the highest point
+            if (name === 'snow') kind.solid = []; // one layer hides what is under it, and the feet go through it
+            else if (boxes.length) Object.assign(kind.seen, { bottom: boxes[0][1], top: Math.max(...boxes.map(box => box[4])) }); // as the mod, which tells the highest point
             if (name === 'water' || name === 'lava') kind.seen.liquid = true;
             if (name === 'ladder' || name === 'vine') kind.seen.climbable = true;
             this.kinds.set(text, kind);
@@ -79,8 +82,8 @@ export class SimWorld {
     // for prismarine-physics
     getBlock(pos) {
         const [x, y, z] = [pos.x, pos.y, pos.z].map(Math.floor);
-        const { type, boxes } = this.kind(x, y, z);
-        return { position: new Vec3(x, y, z), type, shapes: boxes, metadata: 0, _properties: {}, boundingBox: 'empty' }; // which is read only for currents, and makes one along walls over water that is not in the game
+        const kind = this.kind(x, y, z);
+        return { position: new Vec3(x, y, z), type: kind.type, shapes: solidOf(kind), metadata: 0, _properties: {}, boundingBox: 'empty' }; // which is read only for currents, and makes one along walls over water that is not in the game
     }
 }
 
@@ -176,7 +179,7 @@ export class SimBody extends EventEmitter {
     /** Whether something is under the body, less than a step down. */
     _supported({ x, y, z }) {
         for (const bx of new Set([Math.floor(x - 0.3), Math.floor(x + 0.3)])) for (const bz of new Set([Math.floor(z - 0.3), Math.floor(z + 0.3)])) for (const by of [Math.floor(y), Math.floor(y) - 1]) {
-            if (this.world.kind(bx, by, bz).boxes.some(([x1, , z1, x2, y2, z2]) => bx + x1 < x + 0.3 && bx + x2 > x - 0.3 && bz + z1 < z + 0.3 && bz + z2 > z - 0.3 && by + y2 <= y + 0.01 && by + y2 > y - 0.6)) return true;
+            if (solidOf(this.world.kind(bx, by, bz)).some(([x1, , z1, x2, y2, z2]) => bx + x1 < x + 0.3 && bx + x2 > x - 0.3 && bz + z1 < z + 0.3 && bz + z2 > z - 0.3 && by + y2 <= y + 0.01 && by + y2 > y - 0.6)) return true;
         }
         return false;
     }
