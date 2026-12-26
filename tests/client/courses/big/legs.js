@@ -84,7 +84,7 @@ async function makeWorld() {
         console.log(`${other.length} of ${one[key].length} ${what} differ${other.length ? `, such as ${other.filter((_, i) => i % Math.ceil(other.length / 8) === 0).join('; ')}` : ''}`);
     }
     one.bare.flatMap((column, i) => column === two.bare[i] ? [] : [[column, two.bare[i]]]).filter((_, i) => i % 12 === 0).forEach(pair => console.log(`  ${pair.join('\n    or ')}`));
-    console.log(`made twice: ${one.hash === two.hash ? 'the same blocks' : 'OTHER BLOCKS'}, ${JSON.stringify(one.creatures) === JSON.stringify(two.creatures) ? 'the same creatures' : `OTHER CREATURES ${one.creatures.length} ${two.creatures.length}`}`);
+    console.log(`made twice: ${one.hash === two.hash ? 'the same blocks' : one.bare.every((column, i) => column === two.bare[i]) ? 'the same blocks but for some plants' : 'OTHER BLOCKS'}, ${JSON.stringify(one.creatures) === JSON.stringify(two.creatures) ? 'the same creatures' : `OTHER CREATURES ${one.creatures.length} ${two.creatures.length}`}`);
 }
 
 /** One leg from where the player is or, when the one before failed, from where it should be. */
