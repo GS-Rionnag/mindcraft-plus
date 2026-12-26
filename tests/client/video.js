@@ -26,8 +26,8 @@ const fps = Number(given('fps', 60));
 const KEY_W = 87;
 const GOT_MS = 100;
 const CHANGE_S = 8; // for changing to the graphics card, and for staying there a while and changing back
-const LONGEST_MS = 50; // between two pictures. Beside fifteen other games the frames of a game are no more even than that
-const STILL_MS = { 'to the graphics card': 50, back: 120 }; // the game may stand while it changes. On the way back nobody watches, and a test loses a tick or two once
+const LONGEST_MS = 40; // between two pictures: it begins with 30 a second
+const STILL_MS = 50; // the game may stand while it changes between the processor and the graphics card
 const CARD_MS = 20_000; // until it is off it again
 const MOST_KEY_MB = 10 / 8 / 4; // a key picture is a quarter of a second long at most, on a line of 10 Mbit/s
 
@@ -48,7 +48,7 @@ async function paced(change) {
     if (change) {
         const [took] = changes;
         check(`it goes ${change}`, changes.length === 1 && !took.failed, JSON.stringify(took));
-        if (took && !took.failed) check('it stands still for a moment only', took.stood_still <= STILL_MS[change], `${took.stood_still} ms, and ${took.slices} frames before took at most ${took.longest_slice} longer`);
+        if (took && !took.failed) check('it stands still for a moment only', took.stood_still <= STILL_MS, `${took.stood_still} ms, and ${took.slices} frames before took at most ${took.longest_slice} longer`);
     }
     return ticks.p95;
 }
@@ -78,7 +78,7 @@ function look(got, asked, name) {
     const run = (program, ...args) => execFileSync(program, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
     const [read, ...colours] = run('ffprobe', '-v', 'error', '-count_frames', '-show_entries', 'stream=nb_read_frames,color_space,color_range,has_b_frames', '-of', 'default=nw=1', file).split('\n').reverse();
     run('ffmpeg', '-loglevel', 'error', '-y', '-i', file, '-vf', `select=eq(n\\,${Math.floor(all.length / 2)})`, '-frames:v', '1', path.join(game, 'videos', `${name}.png`));
-    // how many in each 4 s: it may go down to half as many, and has to come back
+    // how many in each 4 s: it begins with half as many, and has to go up soon
     const each = Array.from({ length: Math.floor(lasted / 4) }, (_, i) => Math.round(all.filter(({ at: when }) => Math.floor((when - all[0].at) / 4000) === i).length / 4));
     console.log(`      made by ${all[0].encoder}, pictures a second in each 4 s: ${each.join(' ')}`);
     console.log(`      ${(all.length / lasted).toFixed(1)} pictures a second, apart: half ${at(between, 0.5)} ms, 95% ${at(between, 0.95)}, 99% ${at(between, 0.99)}, all ${at(between, 1)}; the first after ${all[0].at - asked} ms; ` +
@@ -132,6 +132,16 @@ async function main() {
     await sleep(2000);
     check('a second one ends the first, and says so', first.end === 'Somebody else opened it' && second.packets.length > 20, `${first.end}, ${second.packets.length} pictures`);
     second.close();
+    doing('The video is opened and closed many times');
+    for (let i = 0; i < 20; i++) {
+        const one = watch();
+        await sleep(500);
+        one.close();
+    }
+    const last = watch();
+    await sleep(4000);
+    check('opened twenty times in ten seconds, the game goes on and gives a video', (await driver('status')).x !== undefined && last.packets.length > 20, `${last.packets.length} pictures`);
+    last.close();
     await sleep(500);
 }
 
