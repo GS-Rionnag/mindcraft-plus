@@ -25,8 +25,8 @@ This needs any Java 17 or newer. The first time it downloads Gradle, Minecraft a
 2. Edit the instance, Mods, Download mods: **Fabric API**.
 3. Same page, Add file: the jar from step 1.
 
-After a change to the mod, build again and replace the jar. If you have version 0.3.0 or older, replace it: mindcraft no longer talks
-to it, and says so in its window.
+After a change to the mod, build again and replace the jar. An older jar has to be replaced too, also one
+named like the new one: mindcraft does not talk to it, and says so in its window.
 
 ## 3. Start mindcraft
 
@@ -201,6 +201,21 @@ Under water with no way up it says so and goes on trying to rise. It does not di
 
 It remembers what it saw until mindcraft is closed, for each world and dimension by itself. On a server it forgets when you
 leave and come back, because it cannot tell whether that is the same world.
+
+## How it looks around
+
+When it does not see what it looks for, it turns its head round in one movement, and as soon as the thing comes into view the
+head slows down and rests with it well on the screen. The crosshair goes onto it only when you ask to look at exactly that
+thing, or when it digs or clicks it. It also hears creatures. When it looks for one that made a sound in the last ten seconds, it turns to that side first, the
+short way. It hears no more than you do: whether the sound came from the left or the right and roughly how far away, but not
+whether from ahead or behind, nor how high. It hears with the volume at 0 too, as the game's captions do. An enderman it looks
+at by the legs, so that it does not get angry.
+
+How quick its eyes and hands are is in `human_limits.json` in the main folder: the reaction time, how
+fast the head turns, how much that varies, how long it takes to speed up and to come to rest, how soon and how long it goes by a sound, and how far from the middle of
+the screen a thing may stay. Each number is explained at the
+top of that file. Change one and save: it holds from the next look on, with nothing to restart. If something in the file is
+wrong, mindcraft says what in its window and goes on with the numbers from before.
 
 ## What it cannot do yet
 

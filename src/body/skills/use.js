@@ -1,4 +1,5 @@
 import { flatDistance, settle } from './look.js';
+import { lookAround } from './look_around.js';
 import { HOTBAR, aim, placeText, plain, sameBlock, selectSlot } from './hands.js';
 import { turnTo } from './mine.js';
 import { meant } from './names.js';
@@ -112,19 +113,24 @@ export async function placeHere(ctx, { type }) {
     const { item, problem } = await inHotbar(ctx, type, ({ block }) => block, 'place');
     if (problem) return ctx.fail(problem);
     await selectSlot(ctx, item.slot);
-    const start = await ctx.nextState();
     let tries = 0;
-    for (let turn = 0; turn < 4 && tries < 5; turn++) {
+    const tried = new Set();
+    for (let looked = false; tries < 5;) {
+        const untried = async (state) => (await spots(ctx, state)).filter(({ spot }) => !tried.has(spot.join()));
         let state = await ctx.nextState();
-        let free = await spots(ctx, state);
+        let free = await untried(state);
         if (!free.length) { // the ground around is not known: look at it
-            await body.aimAlong(start.yaw + turn * 90, 45);
-            await settle(ctx);
+            if (looked) break;
+            looked = true;
+            await lookAround(ctx, { height: [45, 45], notice: async now => {
+                free = await untried(now);
+                return free.length ? { ...free[0], point: { x: free[0].spot[0] + 0.5, y: free[0].spot[1], z: free[0].spot[2] + 0.5 } } : null;
+            } });
             state = await ctx.nextState();
-            free = await spots(ctx, state);
         }
         for (const { spot, ground } of free) {
             if (++tries > 5) break;
+            tried.add(spot.join());
             let part = await body.partOf(ground, 'up');
             if (part.x === undefined) {
                 await aim(ctx, { x: ground[0] + 0.5, y: spot[1], z: ground[2] + 0.5 });

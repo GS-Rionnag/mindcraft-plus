@@ -77,6 +77,11 @@ public final class Sight {
         return new Sight(Minecraft.getInstance());
     }
 
+    /** How many degrees one sees to either side of the middle of the view. */
+    public double halfWidth() {
+        return Math.toDegrees(Math.atan(tanSide));
+    }
+
     /** How far one can see through what is over the eyes. Rounded down from the game's fog. */
     private static double clearDistance(LocalPlayer player) {
         if (player.isEyeInFluid(FluidTags.LAVA)) return 1;
@@ -329,16 +334,35 @@ public final class Sight {
         return id.getNamespace().equals("minecraft") ? id.getPath() : id.toString();
     }
 
-    /** Looks over the whole view with a grid of rays, a few milliseconds of it per tick. */
+    /**
+     * Looks over the whole view with a grid of rays, a few milliseconds of it per tick. They go all over the view from the
+     * beginning, so that what is in it is noticed soon, and also while the head turns: line by line, most of the view would
+     * have gone by before the rays came to it.
+     */
     public static final class Sweep implements Work {
         private final double range;
         private final Map<BlockPos, String> found = new HashMap<>();
         private final Seen memory;
         private int next;
+        private static final int[] order = order();
 
         public Sweep(double range, Seen memory) {
             this.range = range;
             this.memory = memory;
+        }
+
+        /** Every place of the grid once, each next one in the widest gap the ones before left. */
+        private static int[] order() {
+            int[] order = new int[COLUMNS * ROWS];
+            boolean[] taken = new boolean[order.length];
+            int count = 0;
+            for (long n = 1; count < order.length; n++) {
+                int place = (int) (n * 0.7548776662466927 % 1 * COLUMNS) + (int) (n * 0.5698402909980532 % 1 * ROWS) * COLUMNS;
+                if (taken[place]) continue;
+                taken[place] = true;
+                order[count++] = place;
+            }
+            return order;
         }
 
         @Override
@@ -347,8 +371,8 @@ public final class Sight {
             long start = System.nanoTime();
             while (next < COLUMNS * ROWS) {
                 if ((next & 63) == 0 && System.nanoTime() - start > NANOS_PER_TICK) return false;
-                double x = ((next % COLUMNS) + 0.5) / COLUMNS * 2 - 1;
-                double y = 1 - ((next / COLUMNS) + 0.5) / ROWS * 2;
+                double x = ((order[next] % COLUMNS) + 0.5) / COLUMNS * 2 - 1;
+                double y = 1 - ((order[next] / COLUMNS) + 0.5) / ROWS * 2;
                 next++;
                 sight.follow(sight.towards(x, y, range), (pos, state) -> {
                     memory.record(sight, pos, state);

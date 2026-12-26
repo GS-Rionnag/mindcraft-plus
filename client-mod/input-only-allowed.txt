@@ -67,6 +67,7 @@ net/minecraft/client/Minecraft.gameRenderer
 net/minecraft/client/Minecraft.getCurrentServer
 net/minecraft/client/Minecraft.getInstance
 net/minecraft/client/Minecraft.getSingleplayerServer
+net/minecraft/client/Minecraft.getSoundManager
 net/minecraft/client/Minecraft.getOverlay
 net/minecraft/client/Minecraft.getUser
 net/minecraft/client/Minecraft.getWindow
@@ -156,7 +157,17 @@ net/minecraft/client/player/LocalPlayer.isUsingItem
 net/minecraft/client/player/LocalPlayer.onClimbable
 net/minecraft/client/player/LocalPlayer.onGround
 net/minecraft/client/renderer/GameRenderer.getMainCamera
+net/minecraft/client/resources/sounds/SoundInstance.getIdentifier
+net/minecraft/client/resources/sounds/SoundInstance.getSource
+net/minecraft/client/resources/sounds/SoundInstance.getVolume
+net/minecraft/client/resources/sounds/SoundInstance.getX
+net/minecraft/client/resources/sounds/SoundInstance.getY
+net/minecraft/client/resources/sounds/SoundInstance.getZ
 net/minecraft/client/server/IntegratedServer.getWorldPath
+# the one line here that is no pure read: it puts our own object on the list of those the game tells when a sound begins, as
+# the captions are told. It plays, stops and changes nothing
+net/minecraft/client/sounds/SoundManager.addListener
+net/minecraft/client/sounds/WeighedSoundEvents.getSubtitle
 net/minecraft/core/DefaultedRegistry.getKey
 net/minecraft/core/NonNullList.get
 net/minecraft/core/NonNullList.iterator
@@ -177,6 +188,8 @@ net/minecraft/resources/Identifier.getNamespace
 net/minecraft/resources/Identifier.getPath
 net/minecraft/resources/Identifier.toString
 net/minecraft/resources/ResourceKey.identifier
+net/minecraft/sounds/SoundSource.HOSTILE
+net/minecraft/sounds/SoundSource.NEUTRAL
 net/minecraft/tags/BlockTags.CLIMBABLE
 net/minecraft/tags/FluidTags.LAVA
 net/minecraft/tags/ItemTags.SWORDS

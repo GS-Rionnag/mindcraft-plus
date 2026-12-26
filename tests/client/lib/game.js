@@ -87,8 +87,8 @@ function surroundings() {
 }
 
 function drawing() {
-    if (!windowless) return {};
-    // sound goes nowhere, by the sound library's own way for that
+    // sound goes nowhere, by the sound library's own way for that. The game plays it all the same, so the mod hears it
+    if (!windowless) return { ALSOFT_DRIVERS: 'null' };
     const env = { MINDCRAFT_DEV_WINDOWLESS: '1', ALSOFT_DRIVERS: 'null' };
     if (!no_display) return env;
     // for films, where the owner of the machine allows it

@@ -1,4 +1,5 @@
 import { EventEmitter } from 'events';
+import { Ears } from './ears.js';
 import { HUMAN } from './human.js';
 import { WorldMemory } from './memory.js';
 
@@ -38,6 +39,7 @@ export class ClientBody extends EventEmitter {
         this.vision_id = 0; // another one after each switch
         this.regions = new Map(); // when each part of the world was asked for, by place
         this.memory = this.sight_memory = new WorldMemory(); // what was seen, also what is out of view now
+        this.ears = new Ears(); // what was heard lately, by name, side and rough distance only
         link.on('connected', hello => {
             this.player = hello.player;
             this._vision(hello);
@@ -52,10 +54,13 @@ export class ClientBody extends EventEmitter {
         link.on('event', event => {
             if (event.event === 'state') {
                 this.memory.enter(event.world, event.dimension);
+                this.ears.enter(event.world, event.dimension);
                 this.state = event.creature ? { ...event, creature: named(event.creature) } : event;
                 this.emit('state', this.state);
             } else if (event.event === 'seen') {
                 this.memory.learn({ ...event, entities: event.entities?.map(named) });
+            } else if (event.event === 'heard') {
+                this.ears.hear(event, this.state);
             } else if (event.event === 'vision') {
                 this._vision(event);
             } else if (event.event === 'control') {
@@ -86,7 +91,7 @@ export class ClientBody extends EventEmitter {
 
     // ---- sensing ----
 
-    /** The next state from the client. */
+    /** The next state from the client. half_view in it is how many degrees one sees to either side. */
     nextState() {
         return new Promise((resolve, reject) => {
             const done = (settle, value) => {
@@ -111,9 +116,10 @@ export class ClientBody extends EventEmitter {
      * @param {number} [range]
      * @param {string[]} [only] - the types of block that matter. Only see-all goes by it, and then needs much less time.
      * @param {boolean} [open] - with see-all: nearest has only blocks with a side that is not closed in. count has all.
+     * @param {boolean} [while_bot] - nobody wants it any more when the bot loses control. It fails then.
      */
-    async view(range = this.sees_all ? AROUND : VIEW, only = undefined, open = undefined) {
-        const { blocks, entities } = await this.link.ask('view', { range, only, open });
+    async view(range = this.sees_all ? AROUND : VIEW, only = undefined, open = undefined, while_bot = undefined) {
+        const { blocks, entities } = await this.link.ask('view', { range, only, open, while_bot });
         return { blocks, entities: entities.map(named) };
     }
 
@@ -262,6 +268,17 @@ export class ClientBody extends EventEmitter {
     /** Turns to a direction, in degrees as the game shows them. */
     aimAlong(yaw, pitch) {
         return this.link.ask('aim', { yaw, pitch });
+    }
+
+    /**
+     * Turns the head round in one movement, until something else is aimed at, which it then turns to out of that movement.
+     * With nothing found it comes to rest at the end, and state.aimed tells when.
+     * @param {Object} round - turn: degrees, to the right when above 0. pitch: the height of the view on the way. speed:
+     *   degrees a second. varies: how far it wanders from that speed, as a part of it. drift: how far it wanders up and
+     *   down, in degrees. speed_up and slow_down: seconds.
+     */
+    lookRound({ turn, pitch, speed, varies, drift, speed_up, slow_down }) {
+        return this.link.ask('aim', { turn, pitch, speed, varies, drift, speed_up, slow_down });
     }
 
     /** Shows a line to the owner only. What is said with see-all is kept out of the game's log file. */

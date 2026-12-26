@@ -116,8 +116,8 @@ The mod filters what leaves the reader, so nothing on the Node side can see past
   reaches some part of it, passing through see-through blocks. Entities need a ray to some part of their body. Seen
   blocks go into a **memory** with the time seen; that memory may be wrong if the world changed. The pathfinder,
   skills, commands and prompts use only current sight and memory. Unknown space counts as unknown, never as air.
-  The player's own state, inventory, HUD, chat and coordinates are always available. Sounds give what the game's
-  subtitles would: a name and rough direction, never a position **(my call)**.
+  The player's own state, inventory, HUD, chat and coordinates are always available. Sounds give a name, a rough
+  side and a rough distance, never a position **(my call)**.
 - **See-all:** every block and entity in the chunks the client has loaded. It cannot see further than that, and some
   servers send fake ores.
 - Only the owner can switch. The LLM has no command for it. Actions are input-only in both.

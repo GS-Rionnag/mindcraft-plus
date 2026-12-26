@@ -1,5 +1,6 @@
 import { getAllBlocks } from '../../utils/mcdata.js';
-import { distance, flatDistance, settle, yawTo } from './look.js';
+import { distance, flatDistance, glanceAt, settle, yawTo } from './look.js';
+import { Lookout } from './look_around.js';
 import { HURTS, isHidden, isOpaque, lineOver } from './ground.js';
 import { apart, bestView, leanTo } from './line.js';
 import { travel } from './travel.js';
@@ -10,9 +11,9 @@ import { isLeaves, isLog, meant } from './names.js';
 const REACH = 4.2; // the game allows 4.5 from the eye to the side of a block
 const HALF_WIDTH = 0.3; // of the player
 const RANGE = 48; // how far to look for blocks
+const HEIGHT = [0, 25]; // of the view when it looks around
 const FAR_RANGE = 128; // with see-all, when there is none in that
 const IN_FRONT = 1.5; // from the middle of a block to that of the one beside it, where no wall is in between
-const LOOKS_AROUND = 5; // views that make a full circle
 const LONGEST = 1200; // ticks. What takes longer is not worth standing there for
 const NOTHING_CAME = 14; // blocks broken in a row with nothing to show for it. More than AT_ONCE, or one batch out of reach would be the end
 const MAX_SKIPPED = 12;
@@ -508,7 +509,7 @@ class Collecting {
         state = await ctx.nextState();
         this.recallNear(state);
         if (this.choices(state).some(({ cost }) => cost < 100)) return;
-        await aim(ctx, wholeOf(up));
+        await glanceAt(ctx, middleOf(up));
         for (let i = 0; i < 4; i++) await ctx.nextState(); // what is seen arrives every tick or so
         this.recallNear(await ctx.nextState());
     }
@@ -535,7 +536,7 @@ class Collecting {
         await this.goFor(beside ?? { x: x + 0.5, y: level ?? height, z: z + 0.5 }, level === null ? 1 : BESIDE, Infinity);
         this.recallNear(await ctx.nextState());
         if (!unknown(hidden)) return;
-        await aim(ctx, wholeOf(hidden));
+        await glanceAt(ctx, middleOf(hidden));
         this.recallNear(await ctx.nextState());
     }
 
@@ -570,13 +571,6 @@ class Collecting {
         }).sort((a, b) => flatDistance(a, state) - flatDistance(b, state))[0] ?? null;
     }
 
-    async view() {
-        const { blocks } = await this.ctx.body.view(RANGE);
-        this.ctx.check();
-        for (const [name, { nearest }] of Object.entries(blocks)) for (const at of nearest) this.add(at, name);
-        return this.best(await this.ctx.nextState());
-    }
-
     best(state) {
         const [first] = this.choices(state);
         return first && first.cost < 100 ? first : null;
@@ -595,18 +589,33 @@ class Collecting {
         await this.stepBeside();
         state = await ctx.nextState();
         if (this.best(state)) return this.best(state);
-        for (const name of memory.names.filter(this.wanted)) this.remember(memory.nearest(name, state, RANGE));
-        const found = this.best(state) ?? await this.view();
-        if (found) return found;
-        if (this.again()) return this.best(state); // before turning all round for others
-        const pitch = Math.max(0, Math.min(25, state.pitch));
-        for (let i = 1; i < LOOKS_AROUND; i++) {
-            await ctx.body.aimAlong(state.yaw + i * 360 / LOOKS_AROUND, pitch);
-            await settle(ctx);
-            const seen = await this.view();
-            if (seen) return seen;
+        // the nearest may be one that was given up on. Another can be on the screen, which is no reason to look around
+        const usable = (at) => {
+            const gone = this.gone.get(key(at));
+            return !this.skipped.has(key(at)) && (gone === undefined || memory.get(...at).seen_at > gone + SETTLED_MS);
+        };
+        for (const name of memory.names.filter(this.wanted)) this.remember(memory.nearest(name, state, RANGE, usable));
+        if (this.best(state)) return this.best(state);
+        const noticed = (name, at) => {
+            this.add(at, name);
+            return this.wanted(name) && !this.skipped.has(key(at)) ? { point: middleOf(at) } : null;
+        };
+        const eyes = new Lookout(ctx, { block: noticed }, RANGE);
+        try {
+            await eyes.glance();
+            state = await ctx.nextState();
+            if (this.best(state)) return this.best(state);
+            if (this.again()) return this.best(state); // before turning all round for others
+            const best = (_, now) => {
+                const block = this.best(now);
+                return block && { point: middleOf(block.at) };
+            };
+            const [last] = memory.names.filter(this.wanted).map(name => memory.nearest(name, state, Infinity, usable)).filter(block => block);
+            await eyes.around({ height: HEIGHT, last, best });
+            return this.best(await ctx.nextState());
+        } finally {
+            eyes.close();
         }
-        return null;
     }
 
     /** Goes to a block and breaks it. Throws CannotDig. */
@@ -811,7 +820,7 @@ class Collecting {
         await travelTo(ctx, { name: 'the hole', point: { ...point, y: Math.floor(state.y + 0.01) } }, 1.3, SEARCH);
         await ctx.body.hold([]);
         if (ctx.body.memory.get(x, y - 1, z)) return;
-        await aim(ctx, point);
+        await glanceAt(ctx, point);
         for (let i = 0; i < 4 && !ctx.body.memory.get(x, y - 1, z); i++) await ctx.nextState(); // what is seen arrives every tick or so
     }
 
@@ -919,7 +928,7 @@ class Collecting {
                 problem = failed ?? problem;
                 await ctx.body.hold([]);
             } else if (radius !== BESIDE && this.arrived === before && !this.lying(state).length) {
-                await aim(ctx, place);
+                await glanceAt(ctx, place);
             }
             if (!await this.more(before, 6) && radius === BESIDE && there) await this.stepUp(place, before);
         }

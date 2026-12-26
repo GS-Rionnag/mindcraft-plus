@@ -3,8 +3,10 @@ import { setImmediate } from 'node:timers';
 import minecraftData from 'minecraft-data';
 import prismarine_physics from 'prismarine-physics';
 import { Vec3 } from 'vec3';
+import { Ears } from '../../../src/body/ears.js';
 import { WorldMemory } from '../../../src/body/memory.js';
 import { GameClock } from './game_clock.js';
+import { hears } from './sim_ears.js';
 
 // A player that moves as in the game, sees only what is in view, and turns as the mod turns it. No game needed, and a
 // hundred times quicker than one.
@@ -104,6 +106,10 @@ export class SimBody extends EventEmitter {
         };
         this.memory = new WorldMemory();
         this.memory.enter('sim', 'overworld');
+        this.heard_ticks = 0; // not ticks, which the simulated fight counts by itself
+        this.ears = new Ears(() => this.heard_ticks * 50);
+        this.ears.enter('sim', 'overworld');
+        this.creatures = []; // {id, type, x, y, z, height}, seen as blocks are
         this.has_control = false;
         this.keys = [];
         this.yaw = yaw;
@@ -138,6 +144,7 @@ export class SimBody extends EventEmitter {
     }
 
     tick() {
+        this.heard_ticks++;
         this._turn();
         const { player } = this;
         const holds = (key) => this.has_control && this.keys.includes(key);
@@ -167,7 +174,7 @@ export class SimBody extends EventEmitter {
         return {
             x, y, z, eye: y + 1.62, yaw: this.yaw, pitch: this.pitch, on_ground: this.player.onGround, in_water: this.player.isInWater,
             climbing: /ladder|vine/.test(this.world.kind(...[x, y, z].map(Math.floor)).seen.name), air: this.air, health: this.health, food: 20,
-            world: 'sim', dimension: 'overworld', aimed: this.aimed, target,
+            world: 'sim', dimension: 'overworld', aimed: this.aimed, half_view: 51, target,
         };
     }
 
@@ -213,13 +220,8 @@ export class SimBody extends EventEmitter {
     _turn() {
         this.aimed = false;
         if (!this.aim || !this.has_control) return;
-        const eye = this.player.pos.offset(0, 1.62, 0);
-        let { yaw, pitch } = this.aim;
-        if (this.aim.point) {
-            const [dx, dy, dz] = ['x', 'y', 'z'].map(axis => this.aim.point[axis] - eye[axis]);
-            yaw = Math.atan2(-dx, dz) * 180 / Math.PI;
-            pitch = -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI;
-        }
+        if (this.round) return this._round();
+        const [yaw, pitch] = this.aim.point ? this._angles(this.aim.point) : [this.aim.yaw, this.aim.pitch];
         for (let i = 0; i < 12; i++) {
             const off = [wrap(yaw - this.yaw), pitch - this.pitch];
             for (const axis of [0, 1]) this.speed[axis] += (121 * off[axis] - 22 * this.speed[axis]) * 0.05 / 12;
@@ -229,6 +231,47 @@ export class SimBody extends EventEmitter {
             this.pitch += this.speed[1] * 0.05 / 12;
         }
         this.aimed = Math.hypot(wrap(yaw - this.yaw), pitch - this.pitch) < 0.6;
+    }
+
+    /** As LookRound.java. Without an aim it goes round, and with one it comes to rest there. */
+    _round() {
+        const { round, aim } = this;
+        const jerk = (way, axis, left) => 60 * way / left ** 3 - 36 * this.speed[axis] / left ** 2 - 9 * round.pull[axis] / left;
+        const way = Math.sign(round.turn);
+        const from = this.yaw;
+        for (let t = 0; t < 12; t++) {
+            const dt = 0.05 / 12;
+            const [yaw, pitch] = aim.point ? this._angles(aim.point) : [aim.yaw ?? round.from + round.turn, aim.pitch ?? round.pitch];
+            const to_go = aim.round ? way * (yaw - this.yaw) : 0;
+            if (!round.left && to_go > Math.abs(this.speed[0]) * round.slow_down / 2) {
+                const quick = 4 / round.speed_up;
+                round.pull = [round.pull[0] + (quick ** 2 * (way * round.speed - this.speed[0]) - 2 * quick * round.pull[0]) * dt, 0];
+                this.speed[1] = 6 * (pitch - this.pitch);
+            } else {
+                const ahead = (aim.round ? yaw - this.yaw : wrap(yaw - this.yaw)) * way;
+                const brakes = ahead / (0.42 * Math.abs(this.speed[0]));
+                round.left ||= brakes >= round.slow_down / 2 && brakes < round.slow_down ? brakes : ahead > 0 ? Math.max(round.slow_down, 2 * ahead / Math.max(Math.abs(this.speed[0]), round.speed)) : round.slow_down - ahead / 600;
+                round.pull = [round.pull[0] + jerk(ahead * way, 0, round.left) * dt, round.pull[1] + jerk(pitch - this.pitch, 1, round.left) * dt];
+                round.left -= dt;
+            }
+            for (const axis of [0, 1]) this.speed[axis] += round.pull[axis] * dt;
+            this.yaw += this.speed[0] * dt;
+            this.pitch += this.speed[1] * dt;
+            if (round.left && round.left < 0.03) {
+                this.aimed = !!aim.round; // on a thing it is the spring that comes to rest
+                this.round = null;
+                this.speed = [0, 0];
+                if (aim.round) this.aim = { yaw: this.yaw, pitch: this.pitch };
+                break;
+            }
+        }
+        this.fastest = Math.max(this.fastest ?? 0, Math.abs(this.yaw - from) * 20);
+    }
+
+    _angles(point) {
+        const eye = this.player.pos.offset(0, 1.62, 0);
+        const [dx, dy, dz] = ['x', 'y', 'z'].map(axis => point[axis] - eye[axis]);
+        return [Math.atan2(-dx, dz) * 180 / Math.PI, -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI];
     }
 
     /** What a ray along the view meets, up to a distance: calls each(x, y, z, kind) and ends when that returns true. */
@@ -340,7 +383,28 @@ export class SimBody extends EventEmitter {
                 return hit && kind.seen.name !== 'glass';
             });
         }
-        if (cells.length) this.memory.learn({ world: 'sim', dimension: 'overworld', types, cells });
+        const entities = this._seenCreatures();
+        if (cells.length || entities.length) this.memory.learn({ world: 'sim', dimension: 'overworld', types, cells, entities });
+    }
+
+    _seenCreatures(range = 64) {
+        const { pos } = this.player;
+        return this.creatures.filter(({ x, y, z, height }) => {
+            const middle = { x, y: y + height / 2, z };
+            const [yaw, pitch] = this._angles(middle);
+            const way = [middle.x - pos.x, middle.y - pos.y - 1.62, middle.z - pos.z], away = Math.hypot(...way);
+            if (away > range || Math.abs(wrap(yaw - this.yaw)) > 51 || Math.abs(pitch - this.pitch) > 35) return false;
+            let hidden = false;
+            this._ray(way.map(v => v / away), away, (cell, kind, hit) => { hidden ||= hit; return hit; });
+            return !hidden;
+        }).map(creature => ({ ...creature }));
+    }
+
+    /** A sound at a place, of which the body hears what the mod would tell. */
+    play(sound, [x, y, z], volume = 1, range = 16) {
+        const { pos } = this.player;
+        const heard = hears([x - pos.x, y - pos.y - 1.62, z - pos.z], this.yaw, volume, range);
+        if (heard) this.ears.hear({ sound, ...heard, yaw: this.yaw }, this._state());
     }
 
     // ---- as ClientBody ----
@@ -349,17 +413,41 @@ export class SimBody extends EventEmitter {
         if (this.failed) return Promise.reject(this.failed);
         return new Promise(resolve => { this.once('state', resolve); });
     }
-    view() {
-        return Promise.resolve({ blocks: {}, entities: [] });
+    /** Of what was set in the world, that is, and not the ground: whatever a ray to its middle reaches. */
+    view(range = 64) {
+        const blocks = {};
+        const eye = this.player.pos.offset(0, 1.62, 0);
+        for (const place of this.world.blocks.keys()) {
+            const at = place.split(',').map(Number);
+            const { boxes, seen: { name } } = this.world.kind(...at);
+            const middle = { x: at[0] + 0.5, y: at[1] + 0.5, z: at[2] + 0.5 };
+            const [yaw, pitch] = this._angles(middle);
+            const away = Math.hypot(middle.x - eye.x, middle.y - eye.y, middle.z - eye.z);
+            if (!boxes.length || away > range || Math.abs(wrap(yaw - this.yaw)) > 51 || Math.abs(pitch - this.pitch) > 35) continue;
+            let seen = false;
+            this._ray([middle.x - eye.x, middle.y - eye.y, middle.z - eye.z].map(v => v / away), away, (cell, kind, hit) => {
+                seen = cell.every((n, i) => n === at[i]);
+                return seen || hit && kind.seen.name !== 'glass';
+            });
+            if (seen) (blocks[name] ??= { count: 0, nearest: [] }).nearest.push(at);
+        }
+        for (const type of Object.values(blocks)) type.count = type.nearest.length;
+        return Promise.resolve({ blocks, entities: this._seenCreatures(range) });
     }
     blocksAt(positions) {
         return Promise.resolve(positions.map(at => this.memory.get(...at)).filter(block => block));
     }
     aimAt(point) { return this._act(() => { this.aim = { point }; }); }
     aimAlong(yaw, pitch) { return this._act(() => { this.aim = { yaw, pitch }; }); }
+    lookRound({ turn, pitch, speed, speed_up, slow_down }) {
+        return this._act(() => {
+            this.aim = { round: true };
+            this.round = { turn, pitch, speed, speed_up, slow_down, from: this.yaw, pull: [0, 0], left: 0 };
+        });
+    }
     hold(keys) { return this._act(() => { this.keys = keys; }); }
     takeControl() { this.has_control = true; return Promise.resolve(); }
-    releaseControl() { this.has_control = false; return Promise.resolve(); }
+    releaseControl() { this.has_control = false; this.aim = this.round = null; this.speed = [0, 0]; return Promise.resolve(); }
     _act(act) {
         if (!this.has_control) return Promise.reject(new Error('The owner has control.'));
         act();
