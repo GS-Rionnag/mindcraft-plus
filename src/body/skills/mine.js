@@ -162,6 +162,8 @@ async function digOne(ctx, { at, name }, { cleared = 0, any_tool = false, view =
     if (above && !seen.has(key([x, y + 1, z]))) seen.set(key([x, y + 1, z]), above);
     const problem = digProblem(state, name, at, (...where) => seen.get(key(where)));
     if (problem) throw new CannotDig(problem);
+    const ban = body.notes.banOn(at, name);
+    if (ban) throw new CannotDig(`it is to be left alone: "${ban.words}"`);
     const ticks = await tooledUp(ctx, at, any_tool);
 
     if (part) await body.aimAt(part);

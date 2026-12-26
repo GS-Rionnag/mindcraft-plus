@@ -1,5 +1,5 @@
 import { setImmediate } from 'node:timers';
-import { readLimits } from '../practice/limits.js';
+import { person as limits } from '../practice/limits.js';
 
 // Looking around for something, in one movement of the head. Whatever looks for a thing or a place uses this and has no
 // loop of its own.
@@ -292,17 +292,22 @@ export class Lookout {
     }
 }
 
-let good = null;
-
-/** The numbers of the person. The owner changes them while the bot plays, and a slip in the file must not stop it. */
-function limits() {
-    try {
-        good = readLimits().person;
-    } catch (error) {
-        if (!good) throw new Error(`human_limits.json cannot be used: ${error.message}`, { cause: error });
-        console.error(`human_limits.json cannot be used, so the numbers before still hold: ${error.message}`);
+/**
+ * Whether a place that is not in view can come into view by turning the head: near enough to make it out, and with nothing
+ * known in between. Nobody turns to a thing behind a hill, though they know that it is there.
+ */
+export function maySee(memory, state, point) {
+    const from = [state.x, state.eye, state.z], way = [point.x - state.x, point.y - state.eye, point.z - state.z];
+    const length = Math.hypot(...way);
+    if (length > SURE) return false;
+    const at = [point.x, point.y, point.z].map(Math.floor).join();
+    for (let d = 0; d < length; d += 0.1) {
+        const cell = from.map((v, i) => Math.floor(v + way[i] * d / length));
+        if (cell.join() === at) return true;
+        const { top } = memory.get(...cell) ?? {};
+        if (top >= 1) return false;
     }
-    return good;
+    return true;
 }
 
 /** 1 to go round to the right, -1 to the left. */

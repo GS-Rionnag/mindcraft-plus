@@ -353,7 +353,7 @@ export class ScreenBody extends MiningBody {
         if (this.has_control && !this.open && !this.use_delay && this.keys.includes('use') && target?.block) {
             this.use_delay = 4;
             this.uses++;
-            const type = { crafting_table: 'crafting', chest: 'generic_9x3', furnace: 'furnace' }[target.name];
+            const type = this.boxes[target.block.join()]?.length === 54 ? 'generic_9x6' : { crafting_table: 'crafting', chest: 'generic_9x3', barrel: 'generic_9x3', furnace: 'furnace' }[target.name];
             if (type && !this.stuck_lid) this.coming.push({ left: this.lag, type, at: target.block.join() });
         }
         for (const screen of this.coming) screen.left--;

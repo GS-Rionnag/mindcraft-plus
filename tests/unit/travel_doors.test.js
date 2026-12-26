@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SimWorld } from './helpers/sim_body.js';
 import { go, near } from './helpers/travel.js';
+import { nod } from '../client/lib/nod.js';
 
 /** A house with its floor at a height and its door at z 5, on the side it comes from. */
 function house(world, floor, { name = 'oak_door', facing, hinge, open, double }) {
@@ -94,5 +95,44 @@ test('past the leaf of an open door, which leaves little more room than it is wi
         const { reason, trace } = await go(world, [1, 64, 10], { start: { x: 0.5 + off, z: -3.5 }, radius: 1, states: 400 });
         assert.equal(reason, null, `${facing} ${hinge} ${off}`);
         assert.ok(trace.length < 130, `${trace.length} ticks: ${facing} ${hinge} ${off}`);
+    }
+});
+
+test('a door is opened with one click and without a nod, also from a step below or above it', async () => {
+    // it once took a door that it had opened for shut, since only the upper half was in the picture, and shut it again
+    const results = await Promise.all([63, 62, 64].map(ground => {
+        // down to it with some ground in front, since what lies right between a step and a wall has to be looked at
+        const world = new SimWorld((x, z) => z < (ground > 63 ? 3 : 5) ? ground : 63);
+        world.fill(-20, 64, 6, 20, 67, 6, 'stone');
+        world.set(0, 64, 6, 'oak_door facing=south open=false half=lower');
+        world.set(0, 65, 6, 'oak_door facing=south open=false half=upper');
+        return go(world, [0, 64, 14], { start: { y: ground + 1, pitch: 10 } });
+    }));
+    for (const result of results) {
+        near(result, [0, 64, 14]);
+        const { trace } = result;
+        const clicks = trace.filter(({ keys }, i) => /use/.test(keys) && !/use/.test(trace[i - 1]?.keys ?? '')).length;
+        assert.equal(clicks, 1);
+        assert.ok(nod(trace.slice(20).map(({ pitch }) => pitch)) < 8, `nodded ${nod(trace.slice(20).map(({ pitch }) => pitch)).toFixed(0)}`);
+    }
+});
+
+test('out of a house and back in, with a door that stands otherwise than it was left, and in a narrow window', async () => {
+    for (const [wide, facing] of [[0.4, 'south'], [0.4, 'north'], [1.24, 'south']]) {
+        const world = new SimWorld();
+        world.fill(-4, 64, 0, 4, 67, 9, 'oak_planks');
+        world.fill(-3, 64, 1, 3, 66, 8, 'air');
+        const door = (open) => ['lower', 'upper'].forEach((half, up) => world.set(0, 64 + up, 0, `oak_door facing=${facing} open=${open} half=${half}`));
+        door(false);
+        const out = await go(world, [6, 64, -12], { start: { z: 5.5, pitch: 10 }, before: (body) => { body.wide = wide; } });
+        near(out, [6, 64, -12]);
+        for (const open of [false, true]) { // it left it open
+            door(open);
+            const { x, y, z, yaw, pitch } = out.end;
+            const back = await go(world, [1, 64, 6], { start: { x, y, z, yaw, pitch }, before: (body) => { body.wide = wide; body.memory = out.body.memory; } });
+            near(back, [1, 64, 6]);
+            const blocks = back.trace.reduce((sum, { moved }) => sum + moved, 0);
+            assert.ok(blocks < 26, `${blocks.toFixed(0)} blocks back in, with the door ${open ? 'open' : 'shut'}`);
+        }
     }
 });

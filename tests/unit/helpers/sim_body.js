@@ -5,6 +5,7 @@ import prismarine_physics from 'prismarine-physics';
 import { Vec3 } from 'vec3';
 import { useVersion } from '../../../src/utils/mcdata.js';
 import { WorldMemory } from '../../../src/body/memory.js';
+import { Notebook } from '../../../src/body/remember/notebook.js';
 import { GameClock } from './game_clock.js';
 
 useVersion('26.1'); // the names of all blocks, which ClientAgent gives the skills in play
@@ -100,10 +101,11 @@ const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
 
 export class SimBody extends EventEmitter {
     /**
+     * @param {Notebook} [notes] - what it remembers from an earlier day.
      * @param {number} [start.view_ticks] - how long a look over the whole view takes. With it the body also tells only blocks
      *   in view when asked for some, and those that stay in view again after 160 ticks, as the mod does.
      */
-    constructor(world, { x = 0.5, y = 64, z = 0.5, yaw = 0, pitch = 0, view_ticks = 0 } = {}) {
+    constructor(world, { x = 0.5, y = 64, z = 0.5, yaw = 0, pitch = 0, view_ticks = 0 } = {}, notes = new Notebook()) {
         super();
         this.view_ticks = view_ticks;
         this.told_at = new Map(); // the tick at which each block was told last
@@ -117,8 +119,14 @@ export class SimBody extends EventEmitter {
             isCollidedHorizontally: false, isCollidedVertically: true, jumpTicks: 0, jumpQueued: false, attributes: undefined, yaw: 0, pitch: 0,
             jumpBoost: 0, speed: 0, slowness: 0, dolphinsGrace: 0, slowFalling: 0, levitation: 0, depthStrider: 0, elytraFlying: false, elytraEquipped: false,
         };
+        this.wide = 1.24; // how far to the side it sees, for each block ahead. In a narrow window it is 0.4
         this.memory = new WorldMemory();
         this.memory.enter('sim', 'overworld');
+        this.notes = notes;
+        notes.block = (...at) => this.memory.get(...at);
+        notes.nearest = (...args) => this.memory.nearest(...args);
+        this.memory.on('seen', seen => notes.see(seen));
+        notes.enter('single:sim', 'overworld');
         this.has_control = false;
         this.keys = [];
         this.yaw = yaw;
@@ -363,10 +371,10 @@ export class SimBody extends EventEmitter {
             const cell = [base[0] + offset[0], base[1] + offset[1], base[2] + offset[2]];
             const off = [cell[0] + 0.5 - eye.x, cell[1] + 0.5 - eye.y, cell[2] + 0.5 - eye.z];
             const ahead = dot(off, forward) + 0.87;
-            if (ahead <= 0 || Math.abs(dot(off, right)) > ahead * 1.24 + 2 || Math.abs(dot(off, up)) > ahead * 0.7 + 1.5) return;
+            if (ahead <= 0 || Math.abs(dot(off, right)) > ahead * this.wide + 2 || Math.abs(dot(off, up)) > ahead * 0.7 + 1.5) return;
             const kind = this.world.kind(...cell);
             const known = this.memory.get(...cell);
-            if (known && known.name === kind.seen.name && known.open === kind.seen.open && !this._due(cell)) return;
+            if (known && known.name === kind.seen.name && known.open === kind.seen.open && known.joined === kind.seen.joined && !this._due(cell)) return;
             if (kind.opaque && [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].every(([x, y, z]) => this.world.kind(cell[0] + x, cell[1] + y, cell[2] + z).opaque)) return;
             const shape = kind.outline ?? kind.boxes;
             const points = shape.length ? [0, 1, 2].flatMap(axis => {
@@ -377,7 +385,7 @@ export class SimBody extends EventEmitter {
             for (const point of points) {
                 const to = [point[0] - eye.x, point[1] - eye.y, point[2] - eye.z];
                 const depth = dot(to, forward);
-                if (depth <= 0 || Math.abs(dot(to, right)) > depth * 1.24 || Math.abs(dot(to, up)) > depth * 0.7) continue;
+                if (depth <= 0 || Math.abs(dot(to, right)) > depth * this.wide || Math.abs(dot(to, up)) > depth * 0.7) continue;
                 const length = Math.hypot(...to);
                 let seen = false;
                 this._ray(to.map(v => v / length), length + 0.05, (at, other, hit) => {
@@ -399,7 +407,7 @@ export class SimBody extends EventEmitter {
         // rays over the view, which touch what has its middle out of view
         for (let i = 0; i < 40; i++) {
             this.next_ray = (this.next_ray ?? 0) + 1;
-            const across = (this.next_ray * 0.7548776662466927 % 1 * 2 - 1) * 1.24, upwards = (this.next_ray * 0.5698402909980532 % 1 * 2 - 1) * 0.7;
+            const across = (this.next_ray * 0.7548776662466927 % 1 * 2 - 1) * this.wide, upwards = (this.next_ray * 0.5698402909980532 % 1 * 2 - 1) * 0.7;
             const way = forward.map((v, axis) => v + right[axis] * across + up[axis] * upwards);
             const length = Math.hypot(...way);
             this._ray(way.map(v => v / length), 30, (cell, kind, hit) => {
