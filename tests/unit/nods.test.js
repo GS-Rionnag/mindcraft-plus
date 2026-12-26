@@ -6,6 +6,9 @@ import { voxelize } from '../challenges/lib/cell.js';
 import { courses } from '../client/courses/round/index.js';
 import { headMotion } from '../client/courses/lib/motion.js';
 import { CalmPlanner } from '../../src/body/calm/calm_planner.js';
+import { UnsteadyMouse } from '../../src/body/calm/hands.js';
+import { LIMITS } from '../../src/body/calm/limits.js';
+import { random } from '../../src/body/calm/luck.js';
 import { AIR, Blocks, FULL } from '../../src/body/calm/physics.js';
 
 // The owner sees a head that goes down and up again, and has asked more than once that it does not.
@@ -46,6 +49,32 @@ function headAt(question, roof) {
     }
     return { turns, pitch: planner.nod.yaw };
 }
+
+test('the head of the calm walk comes to rest where the game shows its steps now a tick early and now late', () => {
+    const blocks = new Blocks(21, 12, 40);
+    blocks.fill(0, 0, 0, 20, 11, 39, AIR);
+    blocks.fill(0, 0, 0, 20, 5, 39, FULL);
+    for (const lag of [0, 1, 2]) for (const seed of [1, 2, 3, 4]) {
+        const luck = random(seed), state = { x: 5.5, y: 6, z: 5.5, yaw: 0, pitch: 20 };
+        const planner = new CalmPlanner(blocks, { start: { ...state }, goal: { x: 5.5, y: 6, z: 35.5 } }, { seed, mouse: new UnsteadyMouse(random(seed)) });
+        planner.way.plan(planner.now, 1e5);
+        const pitches = [];
+        const told = Array(lag).fill(0);
+        let waiting = 0;
+        for (let t = 0; t < 300; t++) {
+            planner._sense(t, { ...state });
+            planner.did.push({ keys: 0, really: 0, mouse: 0, before: null });
+            planner._nod(planner._lookUpOrDown());
+            // what two steps move shows in one tick, and now and then a step is lost
+            told.push(luck() < 0.05 ? 0 : planner.out.down * LIMITS.degrees_per_step);
+            waiting += told.shift();
+            if (luck() < 0.6) [state.pitch, waiting] = [state.pitch + waiting, 0];
+            pitches.push(state.pitch);
+        }
+        const after = pitches.slice(60), moves = after.filter((pitch, i) => i && Math.abs(pitch - after[i - 1]) > 0.3).length;
+        assert.ok(moves < 20, `${lag} ticks late the head moved in ${moves} of ${after.length} ticks`);
+    }
+});
 
 test('the calm walk looks down at a place once, and does not swing about it', () => {
     for (const roof of [false, true]) for (const far of [1, 1.5, 2, 3]) {

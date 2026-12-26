@@ -35,9 +35,12 @@ export const EASY = {
     quiet: 0.15, // part of the changes to a plan which make it calmer
     along: 0.05, // part of the plans tried that look along the way and walk
     plain: true, // whether it tries to just go along the way in every tick
-    pitch: 6, // degrees down that it looks when nothing asks for more
-    eyes_from: 0, // degrees down between which the eyes rest while it walks, as the owner wants to see it
-    eyes_to: 10,
+    pitch: 8, // degrees down that it looks when nothing asks for more
+    gaze: [8, 16], // blocks ahead between which the eyes rest on its way: about 8 degrees down on flat ground, lower downhill and higher uphill
+    glides: 0.12, // part of the way there that they go in a tick, so that steps do not show
+    lifts: 0.35, // degrees that they come up in a tick after a look at the ground
+    eyes_from: -15, // degrees down between which the eyes rest while it walks
+    eyes_to: 35,
     roofed: 22, // and the least under a roof, as run_view_slope of the walker: round each bend is ground it has not seen, and the head went down and up at each
     rises: 14, // degrees by which it comes up again under a roof, after it had to look further down
     astray: true, // whether a try with slips starts from where slips may have brought it already
@@ -51,6 +54,8 @@ const LOOKS = 40, NEAR = 5; // degrees to the side that are surely in view, and 
 const IN_VIEW = 28; // degrees up or down from the middle of the view that it surely sees
 const ROOF_FOR = 20; // ticks after the last roof
 const FEET = 60; // degrees down that show what one stands on
+const CRAWLS = 0.12, RUBS = 3; // blocks a tick, about half of walking, and ticks of that from which on it is up against something
+const SETTLED = 3; // ticks after which a movement of the head has surely been shown
 const STANDS = 0.03; // blocks a tick
 const STILL = 3; // degrees by which the head may be off before it moves
 const HURT = 200, BAD = 200; // ticks for half a heart, and for what is no place for feet. At 40 it jumped down four blocks to save the way round
@@ -96,6 +101,9 @@ export class CalmPlanner extends Planner {
         this.heights = []; // degrees down that it saw itself looking
         this.roof_for = undefined; // until it knows what is over it
         this.came_with = start.pitch ?? 0;
+        this.trail = []; // where it was, a block or more apart
+        this.kept = 0; // degrees down that a look at the ground took the eyes to, from which they come up slowly
+        this.rubs = 0; // ticks for which it has pushed forwards and hardly got on
         this.wondered = 0; // ticks for which it has wanted to see something out of view
         this.nods = []; // and the steps it told the mouse to go up or down
         this.nodding = options.mouse ? random((options.seed ?? 1) + 31000) : null;
@@ -133,10 +141,12 @@ export class CalmPlanner extends Planner {
     _sense(t, state) {
         super._sense(t, state);
         this.heights.push(state.pitch ?? 0);
+        const before = this.seen[t - 1], pushes = before && this.did[Math.max(0, t - 1 - this.later)]?.keys & KEYS.forward;
+        this.rubs = pushes && Math.hypot(state.x - before.x, state.z - before.z) < CRAWLS ? this.rubs + 1 : 0;
         if (!this.nodding || t < this.delay) return;
-        // where the head must be by now
-        this.nod.yaw = this.heights[t - this.delay];
-        for (let i = t - this.delay; i < t; i++) this.nod.yaw += this.nods[i] * STEP;
+        // Where the head is, once it has been still for long enough to see that. While it moves it goes by what it told its hand: the game shows
+        // the steps of a mouse now a tick early and now late, and with that taken for a mistake the head went up and down without end
+        if (this.nods.slice(Math.max(0, t - this.delay - SETTLED)).every(steps => !steps)) this.nod.yaw = this.heights[t - this.delay];
     }
 
     skip(t, state) {
@@ -192,12 +202,14 @@ export class CalmPlanner extends Planner {
     /** The eyes rest straight ahead, or a little down. The head moves only to see something that is out of view. @returns mouse steps */
     _lookUpOrDown() {
         const { now, way, settings, nod, blocks, unsure } = this, question = way.question(now), here = nod.yaw;
-        let pitch = Math.max(settings.eyes_from, Math.min(settings.eyes_to, this.down ?? settings.pitch));
+        let pitch = Math.max(settings.eyes_from, Math.min(settings.eyes_to, settings.gaze ? this._gaze() : this.down ?? settings.pitch));
         const roofed = this._roofed(now);
         if (roofed) pitch = Math.max(settings.roofed, (this.down ?? 0) - settings.rises);
         // it goes on looking as the walker did, which knew: up from there and down again was a nod at each handover
-        else if (this.roof_for === undefined) pitch = Math.max(settings.eyes_from, Math.min(settings.roofed, this.came_with));
-        const rest = pitch;
+        else if (this.roof_for === undefined) pitch = Math.max(pitch, Math.min(settings.roofed, this.came_with));
+        else pitch = Math.max(pitch, this.kept);
+        const rest = pitch, kept = this.kept;
+        this.kept = Math.max(0, kept - settings.lifts);
         if (!question) this.wondered = 0;
         else {
             const far = Math.hypot(question.x - now.x, question.z - now.z);
@@ -205,6 +217,7 @@ export class CalmPlanner extends Planner {
             // No further than brings it into view, and not at once: mostly it was in view just now, and the answer is on its way.
             // The head went after a block that it was passing, saw nothing by it, and came up again
             const seen_from = Math.max(at - IN_VIEW, Math.min(at + IN_VIEW, pitch));
+            if (at - IN_VIEW > kept - 6) this.kept = kept; // it would have to go down again soon
             this.wondered = seen_from === pitch ? 0 : this.wondered + 1;
             if (this.wondered > settings.wonders || !roofed && Math.hypot(now.vx, now.vz) < STANDS) pitch = seen_from; // standing, it waits for what it sees
             // up from there only once, when it is out
@@ -213,14 +226,37 @@ export class CalmPlanner extends Planner {
             this.asked = this.asked?.key === key ? this.asked : { key, near: 0 };
             if (far < 3 && ++this.asked.near > settings.stare) way.ignore(question);
         }
-        if (unsure && Math.hypot(unsure.x + 0.5 - now.x, unsure.z + 0.5 - now.z) < 1.5 && unsure.others.some(([ax, az]) => blocks.get(ax, unsure.y, az) === UNKNOWN)) pitch = FEET;
+        // with no hole near, the ground goes on under it. That look, 60 degrees down on a snowy field, was the oddest thing in a whole film
+        if (unsure && this.any_hole && Math.hypot(unsure.x + 0.5 - now.x, unsure.z + 0.5 - now.z) < 1.5 && unsure.others.some(([ax, az]) => blocks.get(ax, unsure.y, az) === UNKNOWN)) pitch = FEET;
         else this.unsure = null;
         // A little further than it must, so that the next question need not move it again. By where the eyes rest, not by where the head is
         // just then: that changed sides as the head passed, and it nodded without end. Under a roof no further, since each bend has one
-        if (question && !roofed) pitch += Math.sign(pitch - rest) * 6;
+        if (question && !roofed && pitch !== rest) pitch += pitch > rest && kept > 6 ? 1 : Math.sign(pitch - rest) * 6;
+        // where one step hides the next it went down and up at each of them
+        if (question && pitch > rest) this.kept = Math.min(settings.eyes_to, pitch);
         if (this.down === undefined || Math.abs(pitch - this.down) > STILL) this.down = pitch;
         // a head that is about where it should be rests, however unevenly it got there
         return nod.speed || Math.abs(this.down - here) > STILL ? nod.tick(this.down) : 0;
+    }
+
+    /** Degrees down to its way some blocks ahead, where people look. It glides with the slope, and does not go by jumps. */
+    _gaze() {
+        const { way, now, settings: { gaze: [near, far], glides } } = this, floor = way.floorUnder(now);
+        if (floor) {
+            const eyes = floor.y + 1.62, trail = this.trail;
+            if (!trail.length || Math.hypot(trail.at(-1).x - now.x, trail.at(-1).z - now.z) > 1) trail.push({ x: now.x, z: now.z, y: floor.y });
+            if (trail.length > 8) trail.shift();
+            // a step down hides the next ones: until it sees them the slope goes on as it was
+            const long = Math.hypot(trail[0].x - now.x, trail[0].z - now.z), slope = long > 3 ? Math.max(-1, Math.min(1, (floor.y - trail[0].y) / long)) : 0;
+            let sum = 0, count = 0, at = floor.y, known = 0, node = floor.to;
+            for (let ahead = near; ahead <= far; ahead += 2) {
+                for (; node && !node.unknown && Number.isFinite(node.y) && Math.hypot(node.x - now.x, node.z - now.z) < ahead; node = node.to) [at, known] = [node.y, Math.hypot(node.x - now.x, node.z - now.z)];
+                sum += Math.atan2(eyes - at - (node?.unknown ? Math.min(0, slope) * (ahead - known) : 0), ahead) * 180 / Math.PI;
+                count++;
+            }
+            this.gazes = (this.gazes ?? this.came_with) + (sum / count - (this.gazes ?? this.came_with)) * glides;
+        }
+        return this.gazes ?? this.settings.pitch;
     }
 
     /** Whether there is a roof over it, or was a moment ago: what is over a bend shows late. */
@@ -345,10 +381,17 @@ export class CalmPlanner extends Planner {
      */
     _plain() {
         const { along, wrist, settings: { ahead, plain } } = this;
-        if (along === undefined || !plain) return [];
+        if (!plain) return [];
         const plan = (keys, yaw) => ({ keys: new Uint8Array(ahead).fill(keys), yaw: new Float32Array(ahead).fill(yaw) });
+        const past = this.rubs < RUBS ? [] : [-1, 1].flatMap(way => {
+            // Against a wall it slid along at a crawl with a still view, since the plans that chance brought turned too little to help.
+            // People turn along it or step aside, now a little and now a lot
+            const turn = wrist.yaw + way * (15 + this.chance() * 75);
+            return [plan(KEYS.forward | KEYS.sprint, turn), plan(KEYS.forward | KEYS.sprint | KEYS.jump, turn), plan(way < 0 ? KEYS.left : KEYS.right, wrist.yaw)];
+        });
+        if (along === undefined) return past;
         const side = EIGHT[(Math.round((along - wrist.yaw) / 45) % 8 + 8) % 8], turn = along - (Math.round((along - wrist.yaw) / 45) * 45);
-        return [plan(KEYS.forward | KEYS.sprint, along), plan(KEYS.forward | KEYS.sprint | KEYS.jump, along), plan(KEYS.forward, along), plan(side, wrist.yaw), plan(side, turn)];
+        return [plan(KEYS.forward | KEYS.sprint, along), plan(KEYS.forward | KEYS.sprint | KEYS.jump, along), plan(KEYS.forward, along), plan(side, wrist.yaw), plan(side, turn), ...past];
     }
 
     _choose() {
