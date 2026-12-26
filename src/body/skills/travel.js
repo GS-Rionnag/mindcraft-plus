@@ -61,7 +61,7 @@ const NEAR_LAND = 32; // blocks it swims to land when it ends in deep water
 const PAST = 0.5; // blocks past a place beside a ladder that it heads for, to get off in that direction and to the middle of it
 const ON_FOOT = new Set(['walk', 'step', 'drop']);
 const SMALL_DROP = 1.1; // blocks, which are walked down without a look at where one lands
-const MOMENT_MS = 3000; // for which a landing that was in view is taken to be there still
+const MOMENT_MS = 10000; // for which a landing that was in view is taken to be there still. With 3000 it looks again at what it just saw on the way
 const LOOK_BEFORE = 2; // blocks before the edge at which the eyes go down for it, so that they are there in time
 const LANDING_IN_VIEW = 32; // degrees from the middle of the view, which ends at 35. With more the eyes go down further than they have to
 const STAY_DOWN = 8; // blocks to the next landing within which the eyes stay down after a look
@@ -1023,7 +1023,7 @@ class Traveller {
     /**
      * The usual pitch, but no less than shows the landing ahead from the edge. Where a view already does, it stays as it is. After a
      * look the eyes stay down until the landing, on to the next one if that is near, and for as long as they may be low on a slope:
-     * up a little earlier is a nod.
+     * up a little earlier is a nod. Not while it searches for a way, which shows further on.
      */
     _overEdge(usual) {
         const { landing, state } = this;
@@ -1038,7 +1038,7 @@ class Traveller {
             const down = [[y + 0.85, flat], [y, flat + 0.4]].map(([height, on]) => Math.atan2(eye - height, on) * 180 / Math.PI);
             return clamp(before, Math.max(...down) - LANDING_IN_VIEW, Math.min(...down) + LANDING_IN_VIEW);
         }
-        this.looked &&= this.came < this.steep_to || !!landing && flatDistance(middle(landing.to), state) < STAY_DOWN;
+        this.looked &&= this.plan.status !== 'partial' && this.came < this.steep_to || !!landing && flatDistance(middle(landing.to), state) < STAY_DOWN;
         return this.looked ? Math.max(before, pitch) : pitch;
     }
 

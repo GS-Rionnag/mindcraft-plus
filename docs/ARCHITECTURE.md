@@ -320,7 +320,7 @@ OutsideAgents ─────┘                  src/body/skills/              
   and air beside or under water is taken as unseen, for the water would have flowed there.
 - After a task `TaskRunner` lets go of all keys, except in deep water, where it holds jump. After a stop it never does.
 - What it remembers may lead the way, but before a jump, or a drop of more than a block, the landing has to have been in view in
-  the last 3 seconds. `_checkLanding` asks the mod for it (`blocksAt`) in every state on the way there. Only when it is still
+  the last 10 seconds. `_checkLanding` asks the mod for it (`blocksAt`) in every state on the way there. Only when it is still
   not seen shortly before the edge, and the present view will not show it from there, do the eyes go down to it, no lower than
   needed and in the same movement as the walk. They stay down until it has landed, on to the next such landing within 8 blocks,
   and 12 blocks past the last step down: up earlier is a nod. Not seen, it sneaks up to the edge and does not leave the ground. Steps of one block get no look.

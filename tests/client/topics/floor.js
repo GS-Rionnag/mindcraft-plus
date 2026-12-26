@@ -61,7 +61,7 @@ async function walk(app, name, course, change) {
     await server('effect clear @a');
     await sleep(500);
     if (change && change !== 'snow') await fill(course.floors[0], course.floors[0].to - course.floors[0].from + 1, change);
-    await sleep(3500); // longer ago than what it takes for just seen
+    await sleep(10500); // longer ago than what it takes for just seen
     const { answer, states } = await goThere(app, { block_loc: to }, 30);
     const at = states.map(({ message }) => message), now = await status();
     writeFileSync(path.join(game, `floor-${name.replace(/\W+/g, '-')}.json`), JSON.stringify({ answer, states: at }));
