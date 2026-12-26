@@ -428,7 +428,8 @@ class Traveller {
     /** The columns its body is over, some of them more than once. */
     _under() {
         const { x, z } = this.state;
-        return [-0.3, 0.3].flatMap(dx => [-0.3, 0.3].map(dz => [Math.floor(x + dx), Math.floor(z + dz)]));
+        // a little less than its half: it touches a wall it stands against, and what is under that does not hold it
+        return [-0.29999, 0.29999].flatMap(dx => [-0.29999, 0.29999].map(dz => [Math.floor(x + dx), Math.floor(z + dz)]));
     }
 
     /** What it must be standing on, {x, y, z, top}, when none of the blocks it knows can be that. Undefined when it cannot tell. */
