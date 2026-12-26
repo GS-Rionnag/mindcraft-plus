@@ -8,6 +8,8 @@ import { bot, driver, focus, home, server, status, type } from '../lib/game.js';
 import { connectApp, first } from '../lib/outside.js';
 import { relay } from '../lib/relay.js';
 
+export const about = 'The bot digs, picks up, eats and places things';
+
 const times = Number(process.env.HANDS_TIMES ?? 1);
 const only = process.env.HANDS_SCENES?.split(',');
 

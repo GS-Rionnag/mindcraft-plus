@@ -3,6 +3,8 @@ import { KEY, bot, driver, server, status, tap, type } from '../lib/game.js';
 import { connectApp, first } from '../lib/outside.js';
 import { relay } from '../lib/relay.js';
 
+export const about = 'The bot does not drown in open water when it has nothing to do, and the owner can take over';
+
 // The player is not left to drown in open water when nobody has anything left to do, and the owner gets the controls at
 // once all the same.
 

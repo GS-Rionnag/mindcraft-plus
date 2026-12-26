@@ -19,7 +19,9 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.monster.EnderMan;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.AbstractBannerBlock;
@@ -216,21 +218,77 @@ public final class Sight {
         return block;
     }
 
+    private boolean sees(Entity entity) {
+        if (entity.isInvisibleTo(player)) return false;
+        AABB box = entity.getBoundingBox();
+        Vec3 middle = box.getCenter();
+        double most = box.getYsize() * 0.45;
+        for (Vec3 point : List.of(middle, middle.add(0, most, 0), middle.add(0, -most, 0))) {
+            if (inView(point) && clear(point, null)) return true;
+        }
+        return false;
+    }
+
+    /** A creature that is seen now, or null. */
+    private Entity seen(int id) {
+        for (Entity entity : level.entitiesForRendering()) {
+            if (entity.getId() == id) return entity != player && sees(entity) ? entity : null;
+        }
+        return null;
+    }
+
+    /** The space a creature takes up, or null when it is not seen now. */
+    public AABB creature(int id) {
+        Entity entity = seen(id);
+        return entity == null ? null : entity.getBoundingBox();
+    }
+
+    /** What is told of a creature, or null when it is not seen now. */
+    public JsonObject creatureNow(int id) {
+        Entity entity = seen(id);
+        return entity == null ? null : describe(entity);
+    }
+
+    /** Whether it still shows the red of the last hit. Another does nothing until that is over. */
+    public boolean stillHurt(int id) {
+        return seen(id) instanceof LivingEntity living && living.hurtTime > 0;
+    }
+
+    /** Whether nothing else is between the eye and a point on a creature: no block, not even grass, and no other creature or thing. */
+    public boolean first(int id, Vec3 point) {
+        for (Entity entity : level.entitiesForRendering()) {
+            if (entity == player || entity.getId() == id) continue;
+            AABB box = entity.getBoundingBox();
+            if (box.contains(eye) || box.clip(eye, point).isPresent()) return false;
+        }
+        return open(point);
+    }
+
+    /** Whether no block is between the eye and a point, not even grass: what a click would meet. */
+    public boolean open(Vec3 point) {
+        return BlockGetter.traverseBlocks(eye, point, level,
+            (world, pos) -> world.getBlockState(pos).getShape(world, pos).clip(eye, point, pos) != null ? Boolean.FALSE : null,
+            world -> Boolean.TRUE);
+    }
+
+    /** Whether something that flies gets from one point to another: no block that stops an arrow. */
+    public boolean flies(Vec3 from, Vec3 to) {
+        return BlockGetter.traverseBlocks(from, to, level,
+            (world, pos) -> world.getBlockState(pos).getCollisionShape(world, pos).clip(from, to, pos) != null ? Boolean.FALSE : null,
+            world -> Boolean.TRUE);
+    }
+
+    /** The eyes of the endermen in view, which one must not look into. */
+    public List<Vec3> stares() {
+        List<Vec3> eyes = new ArrayList<>();
+        for (Entity entity : level.entitiesForRendering()) if (entity instanceof EnderMan && sees(entity)) eyes.add(entity.getEyePosition());
+        return eyes;
+    }
+
     /** The entities in view, nearest first. */
     public JsonArray entities() {
         List<Entity> seen = new ArrayList<>();
-        for (Entity entity : level.entitiesForRendering()) {
-            if (entity == player || entity.isInvisibleTo(player)) continue;
-            AABB box = entity.getBoundingBox();
-            Vec3 middle = box.getCenter();
-            double most = box.getYsize() * 0.45;
-            for (Vec3 point : List.of(middle, middle.add(0, most, 0), middle.add(0, -most, 0))) {
-                if (inView(point) && clear(point, null)) {
-                    seen.add(entity);
-                    break;
-                }
-            }
-        }
+        for (Entity entity : level.entitiesForRendering()) if (entity != player && sees(entity)) seen.add(entity);
         seen.sort(Comparator.comparingDouble(entity -> entity.distanceToSqr(player)));
         JsonArray list = new JsonArray();
         for (Entity entity : seen) list.add(describe(entity));
@@ -247,6 +305,7 @@ public final class Sight {
         json.addProperty("y", Reader.round(entity.getY()));
         json.addProperty("z", Reader.round(entity.getZ()));
         json.addProperty("height", Reader.round(entity.getBbHeight()));
+        Looks.describe(entity, json);
         return json;
     }
 
