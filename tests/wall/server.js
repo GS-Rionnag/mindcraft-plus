@@ -295,7 +295,7 @@ export class Wall {
         const entry = this.runs.get(key);
         if (!entry || !(at > 0) || body.readUInt16BE(0) !== 0xffd8) throw new Error('This is no picture of a test that is known.');
         const near = this.history.at(key, at);
-        const { doing, keys, health, food, at_place } = near && Math.abs(near.at - at) < 1500 && !entry.now ? near : this._moment(entry);
+        const { doing, keys, health, food, at_place } = near && Math.abs(near.at - at) < 700 ? near : this._moment(entry);
         const moment = { at, doing, keys, health, food, at_place, part: entry.view.part, old: false };
         this.history.put(key, { ...moment, body });
         return moment;

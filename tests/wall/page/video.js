@@ -1,12 +1,14 @@
 // The opened test as a video: H.264 packets from the server, decoded by the browser and drawn on a canvas.
 //
-// A <video> element holds back a second or more. Here a picture shows as long after it was drawn as the line needs, and a little
-// longer when the line is uneven. What comes too late is decoded, since later pictures build on it, and not shown.
+// The owner wants it even, and does not mind a delay (2026-12-25). so each picture waits more than a second, and longer on an uneven line:
+// a hiccup of the line is over before the pictures run out. All are shown at the pace they were drawn in.
 
-const EVEN_OUT_MS = 150; // the longest a picture waits so that the next ones come evenly
-const RECENT = 180; // packets by which the line is judged
+const LEAST_MS = 1300; // that a picture waits, more than the quickest one, so that the next ones come evenly
+const MOST_MS = 3000;
+const SPARE_MS = 100;
+const RECENT = 1200; // packets by which the line is judged
 const GOT_MS = 80; // how often the other side is told what has arrived
-const QUIET_MS = 2500; // no packet for so long: the line is broken
+const QUIET_MS = 4000; // no packet for so long: the line is broken
 const AGAIN_MS = 5000;
 
 /** Where in a picture its units begin: [{type, at}]. */
@@ -33,7 +35,7 @@ export function codecOf(data) {
 export function delayFor(took) {
     if (!took.length) return 0;
     const sorted = [...took].sort((a, b) => a - b);
-    return Math.min(sorted[Math.floor(0.95 * (sorted.length - 1))] + 4, sorted[0] + EVEN_OUT_MS);
+    return Math.min(sorted[0] + MOST_MS, Math.max(sorted[0] + LEAST_MS, sorted[Math.floor(0.995 * (sorted.length - 1))] + SPARE_MS));
 }
 
 export class Video {
@@ -61,7 +63,7 @@ export class Video {
         clearTimeout(this.again);
         const socket = new WebSocket(`ws://${location.host}/video`);
         socket.binaryType = 'arraybuffer';
-        Object.assign(this, { socket, offset: 0, waiting: [], took: [], got: 0, delay: null, faults: 0, since: null, heard: performance.now(), came: 0, bytes: 0, drawn: 0, counted: performance.now() });
+        Object.assign(this, { socket, offset: 0, waiting: [], pictures: [], took: [], right: null, got: 0, delay: null, faults: 0, since: null, heard: performance.now(), came: 0, bytes: 0, drawn: 0, counted: performance.now() });
         socket.addEventListener('open', () => socket.send(JSON.stringify({ open: { key: this.key, width: 1280, height: 720, fps: 60 } })));
         socket.addEventListener('message', ({ data }) => {
             if (this.socket !== socket) return;
@@ -112,8 +114,8 @@ export class Video {
     _closeDecoder() {
         if (this.decoder && this.decoder.state !== 'closed') this.decoder.close();
         this.decoder = null;
-        this.newest?.close();
-        this.newest = null;
+        for (const picture of this.pictures ?? []) picture.close();
+        this.pictures = [];
     }
 
     _shown(shows) {
@@ -136,8 +138,9 @@ export class Video {
         this.took.push(now - at);
         if (this.took.length > RECENT) this.took.shift();
         // a jump of the delay would be a jump in the film, unless pictures come too late anyway
-        const right = delayFor(this.took);
-        this.delay = this.delay === null || Math.abs(right - this.delay) > 200 ? right : this.delay + Math.max(-0.5, Math.min(4, right - this.delay));
+        if (this.right === null || about.n % 10 === 0 || now - at > this.right) this.right = delayFor(this.took);
+        const more = this.right - (this.delay ?? 0);
+        this.delay = this.delay === null || more > 300 ? this.right : this.delay + Math.max(-0.2, Math.min(1, more));
         this.waiting.push({ at, key: about.key, data });
     }
 
@@ -148,8 +151,7 @@ export class Video {
             const decoder = new VideoDecoder({
                 output: picture => {
                     if (this.decoder !== decoder) return picture.close();
-                    this.newest?.close(); // it came and went between two pictures of the screen
-                    this.newest = picture;
+                    this.pictures.push(picture);
                 },
                 error: error => {
                     if (this.decoder !== decoder) return;
@@ -194,13 +196,14 @@ export class Video {
         const due = Date.now() - (this.delay ?? 0) + 8;
         while (this.waiting.length && this.waiting[0].at <= due) this._decode(this.waiting.shift());
         // a decoder that cannot keep up begins anew with the next key picture, and never shows what is long gone
-        if (this.decoder?.decodeQueueSize > 30) {
+        if (this.decoder?.decodeQueueSize > 150) {
             this._closeDecoder();
             this._askForKey();
         }
-        const picture = this.newest;
+        // one for each picture of the screen: two that are due at once show one after the other. A slower screen leaves some out
+        while (this.pictures.length > 3) this.pictures.shift().close();
+        const picture = this.pictures.shift();
         if (!picture) return;
-        this.newest = null;
         const { displayWidth: width, displayHeight: height } = picture;
         if (this.canvas.width !== width || this.canvas.height !== height) Object.assign(this.canvas, { width, height });
         this.draw.drawImage(picture, 0, 0);

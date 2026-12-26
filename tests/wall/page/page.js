@@ -638,7 +638,9 @@ function got(message) {
         drawWall();
         if (big.key) look(); // it may have begun or ended
     }
-    if (message.now) {
+    // the hands go with the picture, which shows later than it comes
+    if (message.now && !message.late && message.now.key === big.key && video.shows) setTimeout(() => got({ now: message.now, late: true }), Math.max(0, Math.round(video.delay)));
+    else if (message.now) {
         nows.set(message.now.key, message.now);
         if (tiles.has(message.now.key)) drawTile(message.now.key);
         if (message.now.key === big.key) drawBig();

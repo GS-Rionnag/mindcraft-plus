@@ -388,8 +388,9 @@ test('one video at a time: pages share it, the slowest says what has arrived, an
 
 test('a video is shown as late as the line needs, and no later than bearable', () => {
     assert.equal(delayFor([]), 0);
-    assert.equal(delayFor([60, 61, 60, 62, 60]), 65);
-    assert.equal(delayFor([60, 60, 900, 900, 900]), 210);
+    assert.equal(delayFor([60, 61, 60, 62, 60]), 1360);
+    assert.equal(delayFor([60, 60, 900, 900, 900]), 1360);
+    assert.equal(delayFor([60, 60, 9000, 9000]), 3060);
     const key = Uint8Array.from([0, 0, 0, 1, 9, 16, 0, 0, 0, 1, 0x67, 0x42, 0xc0, 0x1f, 1, 0, 0, 0, 1, 0x68, 1, 0, 0, 1, 0x65, 7]);
     assert.equal(codecOf(key), 'avc1.42c01f');
     assert.equal(codecOf(Uint8Array.from([0, 0, 0, 1, 0x61, 7])), null);

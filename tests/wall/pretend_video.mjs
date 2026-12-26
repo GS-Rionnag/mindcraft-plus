@@ -16,7 +16,7 @@ import process from 'node:process';
 import { createCanvas } from 'canvas';
 import { saying } from './source.mjs';
 
-const ON_THE_WAY_MS = 250;
+const ON_THE_WAY_MS = 1500;
 const began = Date.now();
 const token = randomBytes(16).toString('hex');
 let video = null;
