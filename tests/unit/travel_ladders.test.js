@@ -244,3 +244,16 @@ test('off a vine to the side, onto leaves over a deep drop', async () => {
         near(await go(world, goal, { start: { x, y: 64, z, yaw }, before }), goal);
     }
 });
+
+test('off the last rung of a ladder over lava into a tunnel at its side', async () => {
+    for (const yaw of [0, -120]) {
+        const world = new SimWorld();
+        world.fill(4, 54, 4, 4, 63, 4, 'ladder facing=north');
+        world.set(4, 53, 4, 'lava');
+        world.fill(5, 54, 4, 9, 55, 4, 'air');
+        // that it finds no way is fine, sliding off the ladder while it thinks or turns is not
+        let lowest = 64;
+        await go(world, [9, 54, 4], { start: { yaw, pitch: 20 }, states: 1200, on_tick: ({ player }) => { lowest = Math.min(lowest, player.pos.y); } }).catch(() => {});
+        assert.ok(lowest > 53.95, `came down to ${lowest}`);
+    }
+});

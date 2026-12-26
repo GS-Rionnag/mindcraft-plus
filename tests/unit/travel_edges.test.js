@@ -264,3 +264,20 @@ test('comes at steps in the air at an angle, without running along their side or
         near(await go(world, [2 * side, 70, 13], { start: { x, z, yaw }, before }), [2 * side, 70, 13]);
     }
 });
+
+test('from the edge of leaves with a vine over them it goes back onto them, and not into the drop or the lava below', async () => {
+    for (const lava of [false, true]) for (const [yaw, z] of [[-90, 0.5], [-90, 0.2], [0, 0.2], [90, 0.5]]) for (const x of [1.04, 1.16, 1.28]) {
+        const world = new SimWorld(() => lava ? 60 : 40);
+        if (lava) world.fill(-8, 61, -8, 8, 61, 8, 'lava');
+        world.fill(-6, 63, -1, 0, 63, 1, 'oak_leaves');
+        world.set(0, 64, 0, 'vine');
+        world.set(0, 63, 1, 'air');
+        world.set(0, 63, -1, 'air');
+        const before = ({ memory }) => learnAll(memory, world, [-10, 38, -10], [10, 70, 10]);
+        let lowest = 64;
+        // it moved to the middle of its column first, where nothing is under it
+        const { reason } = await go(world, [-5, 64, 0], { start: { x, z, yaw, pitch: 40 }, states: 300, before, on_tick: ({ player }) => { lowest = Math.min(lowest, player.pos.y); } });
+        assert.ok(lowest > 63.9, `came down to ${lowest}, begun at ${x} ${z}, lava: ${lava}`);
+        assert.equal(reason, null);
+    }
+});
