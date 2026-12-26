@@ -239,7 +239,7 @@ test('the nearest tree on the screen is taken, however long it has been there', 
             }
             const { result, body, turned } = await look(t, ctx => find(ctx, { block_type: 'oak_log' }, 64, true), { world, stands, start: SLOW });
             const away = ([x, y, z]) => Math.hypot(x, y + 0.5 - 65.62, z);
-            const nearest = Math.min(...[...world.blocks.keys()].map(at => at.split(',').map(Number)).filter(at => body._sees(at)).map(away));
+            const nearest = Math.min(...[...world.blocks.keys()].map(at => at.split(',').map(Number)).filter(at => body._seesBlock(at)).map(away));
             assert.equal(turned, 0);
             assert.ok(away(result.block) < nearest + 0.01, `after ${stands} ticks it took one ${away(result.block)} away, and there is one at ${nearest}`);
         }
