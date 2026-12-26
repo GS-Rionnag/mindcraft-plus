@@ -33,6 +33,7 @@ import { TaskRunner } from '../../src/body/task_runner.js';
 import { check, count, killAll, seconds, section, sleep, until } from './lib/checks.js';
 import { KEY, driver, endGame, focus, newWorld, pace, press, release, removeWorld, server, startGame, status } from './lib/game.js';
 import { RELAY_PORT, game, mod, removeTemp, root, token } from './lib/places.js';
+import { about, doing, part, watchRunner } from './lib/wall.js';
 
 const args = process.argv.slice(2);
 const option = (name, value) => args.includes(name) ? args.splice(args.indexOf(name), 2)[1] : value;
@@ -87,6 +88,7 @@ const tasks = {};
 const link = new ClientLink({ port: RELAY_PORT, token });
 const body = new ClientBody(link);
 const runner = new TaskRunner(body, tasks);
+watchRunner(runner);
 
 // ---- how the head moved ----
 
@@ -135,6 +137,7 @@ const forget = () => {
 
 async function play(name, params) {
     await driver('motion');
+    if (against) doing(name.startsWith('now') ? 'The bot does it the new way' : 'The bot does it the way it did before, to compare');
     const run = runner.run(name, params);
     const task = runner.current;
     const { status: end, message } = await run;
@@ -479,6 +482,26 @@ const SCENES = {
 };
 
 /** Pictures of the bot looking for each of these things, a while after it made a sound if it makes one. */
+// what each scene is about, for whoever watches the page with all tests
+const ABOUT = {
+    block: 'The bot looks around for a gold block that stands somewhere around it',
+    chest: 'The bot looks around for a chest that stands somewhere around it',
+    cow: 'The bot looks around for a cow that stands somewhere around it',
+    exact: 'The bot looks around for a gold block and looks straight at it',
+    nothing: 'The bot looks all around for something that is not there',
+    notice: 'The bot looks all around, and should notice every block that stands there',
+    heard_cow: 'The bot hears a cow it does not see, and turns to the side the sound came from',
+    heard_enderman: 'The bot hears an enderman it does not see, and turns to the side the sound came from',
+    heard_wall: 'The bot hears a cow behind a wall, cannot see it, and says about where it must be',
+    enderman_look: 'The bot looks at an enderman without making it angry',
+    enderman_go: 'The bot walks to an enderman without making it angry',
+    enderman_hill: 'The bot walks up a hill to an enderman without making it angry',
+    probe: 'Three sounds are played, to see what the bot is told of them',
+    owner: 'The owner takes over while the bot looks around, and then lets it go on',
+    film: 'The bot looks around for a block, a chest and a cow, for a film',
+    film_heard: 'The bot hears creatures around it and turns to where each sound came from, for a film',
+};
+
 async function filmed(scenes) {
     const takes = [];
     mkdirSync(film, { recursive: true });
@@ -523,7 +546,8 @@ async function main() {
     await sleep(1500);
     await driver('focus_event', { focused: false });
     await driver('pace'); // forgets the start
-    for (const name of chosen) {
+    for (const [i, name] of chosen.entries()) {
+        part({ n: i + 1, of: chosen.length, name: name.replaceAll('_', ' '), about: ABOUT[name] });
         section(name);
         try {
             runner.allow();
@@ -543,6 +567,7 @@ async function run() {
         console.error(`No such scene: ${unknown.join(', ')}`);
         process.exit(2);
     }
+    about(chosen.length === 1 ? ABOUT[chosen[0]] : 'The bot looks around for things and creatures, also by the sounds they make');
     try {
         await main();
     } catch (error) {
