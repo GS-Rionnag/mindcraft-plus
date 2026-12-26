@@ -2,6 +2,7 @@ import { actionsList } from '../agent/commands/actions.js';
 import { queryList } from '../agent/commands/queries.js';
 import { targetParam } from '../agent/commands/target.js';
 import { TASKS } from './skills/index.js';
+import { nowOf } from './now.js';
 import { craftingPlan } from './skills/craft.js';
 import { entitiesText, inventoryText, viewText, whereSeen } from './skills/look.js';
 
@@ -51,8 +52,18 @@ export const endedByStop = (commands) => commands.map(command => ({
     perform: (agent, ...args) => agent.mayAct() ? command.perform(agent, ...args) : undefined,
 }));
 
+// These only look, and what they tell stands in !now. They are not offered to the model, but one that writes them all the same is answered
+const TOLD_NOW = ['!stats', '!inventory', '!nearbyBlocks', '!entities', '!getCraftingPlan'];
+
 export function clientQueries() {
     return [
+        {
+            name: '!now',
+            operatorOnly: true,
+            description: 'How things stand, as the bot is told with every question.',
+            in_place_of: TOLD_NOW, // for the prompter, which puts it at the end of each question
+            perform: nowOf,
+        },
         rebuilt(queryList, '!stats', {
             description: "Get your location, health and hunger.",
             perform: needsWorld((agent) => {

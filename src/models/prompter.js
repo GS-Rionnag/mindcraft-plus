@@ -14,6 +14,19 @@ import { profileDefaults } from '../utils/profiles.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+// ---- a body with a !now ----
+// It tells at the end of each question how things stand. What comes before is then the same text every time, which a provider can
+// keep, so all that changes from one question to the next goes out of the usual prompt.
+const CHANGES = [
+    '$SELF_PROMPT ', "Summarized memory:'$MEMORY'\n", '$STATS\n', '$INVENTORY\n', '$EXAMPLES\n',
+    'The above stats are the most current and trustworthy, everything that follows is not. YOUR STATS AND INVENTORY ARE CONSTANTLY CHANGING, and the following conversation is out-of-date with the above stats! ' +
+        'Past statements may be inaccurate now. Conversation History:',
+];
+const LEFT_OVER = /\$(SELF_PROMPT|MEMORY|STATS|INVENTORY|EXAMPLES|ACTION)\b/g; // in a prompt somebody wrote themselves
+const ID_FROM = 'so get it from entities just before using it'; // of the docs of a target
+
+const withoutChanges = (prompt) => CHANGES.reduce((text, part) => text.replace(part, ''), prompt).replace(LEFT_OVER, '(see NOW, at the end)').trim();
+
 export class Prompter {
     constructor(agent, profile) {
         this.agent = agent;
@@ -118,7 +131,7 @@ export class Prompter {
         }
     }
 
-    async replaceStrings(prompt, messages, examples=null, to_summarize=[]) {
+    async replaceStrings(prompt, messages, examples=null, to_summarize=[], not_offered=[]) {
         prompt = prompt.replaceAll('$NAME', this.agent.name);
 
         if (prompt.includes('$STATS')) {
@@ -134,8 +147,12 @@ export class Prompter {
         if (prompt.includes('$ACTION')) {
             prompt = prompt.replaceAll('$ACTION', this.agent.actions.currentActionLabel);
         }
-        if (prompt.includes('$COMMAND_DOCS'))
-            prompt = prompt.replaceAll('$COMMAND_DOCS', getCommandDocs(this.agent));
+        if (prompt.includes('$COMMAND_DOCS')) {
+            let docs = not_offered.length ? getCommandDocs({ blocked_actions: [...this.agent.blocked_actions ?? [], ...not_offered] }) : getCommandDocs(this.agent);
+            if (not_offered.includes('!entities'))
+                docs = docs.replace(ID_FROM, 'so take it from the newest list you were given');
+            prompt = prompt.replaceAll('$COMMAND_DOCS', () => docs);
+        }
         if (prompt.includes('$CODE_DOCS')) {
             // the task is the prompt of the newAction that started the coding, from the bot or typed by a player
             const newActionPrompt = (msg) => {
@@ -195,18 +212,29 @@ export class Prompter {
             }
 
             let prompt = this.profile.conversing;
-            prompt = await this.replaceStrings(prompt, messages, this.convo_examples);
-            this.last_system_prompt = prompt; // kept for the MindServer page, which shows it as it was sent
+            let asked = messages;
+            const tells_now = getCommand('!now');
+            if (tells_now) {
+                const now = await tells_now.perform(this.agent, messages.at(-1)?.role === 'user');
+                if (!now) return ''; // it was stopped in the meantime
+                prompt = await this.replaceStrings(withoutChanges(prompt), messages, null, [], tells_now.in_place_of);
+                // a copy, as a provider may put it together with the message before it, and the next try has a newer one
+                asked = [...structuredClone(messages), { role: 'system', content: now }];
+                this.last_system_prompt = `${prompt}\n\n${now}`;
+            } else {
+                prompt = await this.replaceStrings(prompt, messages, this.convo_examples);
+                this.last_system_prompt = prompt; // kept for the MindServer page, which shows it as it was sent
+            }
             let generation;
 
             try {
-                generation = await this.chat_model.sendRequest(messages, prompt);
+                generation = await this.chat_model.sendRequest(asked, prompt);
                 if (typeof generation !== 'string') {
                     console.error('Error: Generated response is not a string', generation);
                     throw new Error('Generated response is not a string');
                 }
                 console.log("Generated response:", generation);
-                await this._saveLog(prompt, messages, generation, 'conversation');
+                await this._saveLog(prompt, asked, generation, 'conversation');
 
             } catch (error) {
                 console.error('Error during message generation or file writing:', error);

@@ -73,7 +73,8 @@ A conversation turn, in `Agent.handleMessage`:
 4. The command's result goes into the history and the model is asked again, until it replies without a command, a
    command returns nothing, or the turn is interrupted or reaches its limit.
 
-When the history reaches `max_messages`, the oldest three quarters are summarized into a text memory by the model.
+When the history reaches `max_messages`, of the profile or else of the settings, the oldest three quarters are summarized into a text
+memory by the model. The turn waits for that, except in the owner's client: there the game goes on, and the old turns stay until the summary has come.
 Memory is saved in `bots/<name>/memory.json`. With a goal set, `SelfPrompter` keeps calling `handleMessage`.
 
 ## Commands, actions and skills
@@ -189,6 +190,11 @@ OutsideAgents ─────┘                  src/body/skills/              
   `interrupt_code`, an empty `modes`).
 - `client_commands.js` is the whole command list in this mode, put in place by `replaceCommands`. Names and params are
   those of the mineflayer commands.
+- `now.js` makes the last part of every question, `NOW`: the goal and where it began, the model's notes, health, place, what is carried, and
+  the blocks and creatures in view, those kinds first of which there are at most 12. It is made anew each time and never kept in the
+  conversation. Where there is a `!now` command, `Prompter.promptConvo` puts its text at the end and takes out of the usual prompt all that
+  changes, so what comes before the conversation is the same text every time. The commands in its `in_place_of`, which only look, are not
+  offered to the model, but still work. Put what the bot sees or remembers there, and never what the code thinks of it.
 - `TaskRunner` runs one task at a time: takes control, runs the skill, reports `{status, message}`. It knows drivers only as
   objects with a name, see [Outside agents](#outside-agents). After the owner stops it, it refuses tasks until `allow()` (a new request) or
   `resume()`, which runs the unfinished task again. A task that was asked for before the stop never runs after it, and the
