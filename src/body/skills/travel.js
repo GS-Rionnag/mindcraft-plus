@@ -1111,10 +1111,11 @@ class Traveller {
             if (this.moves_on && downhill && !this.roof) low = Math.max(low, ON_SLOPE);
         }
         if (this.came < this.steep_to) high = Math.max(high, WALKING[1]);
+        const searches = plan.status === 'partial' && !this.roof && !this.body.sees_all;
         // going about in search of a way, it looks at the ground near it, or it has to come by twice
-        if (plan.status === 'partial' && this.walked > SEARCHES && !this.body.sees_all) [low, high] = [Math.max(low, this.view.run_view_slope), Math.max(high, WALKING[1])];
+        if (searches && this.walked > SEARCHES) [low, high] = [Math.max(low, this.view.run_view_slope), Math.max(high, WALKING[1])];
         // where the way it knows ends close by, there may be an edge: the eyes stay on the ground there if they are
-        if (plan.status === 'partial' && look.y <= state.y && flatDistance(look, state) < NEAR_END) high = Math.max(high, WALKING[1]);
+        if (searches && look.y <= state.y && flatDistance(look, state) < NEAR_END) high = Math.max(high, WALKING[1]);
         const most = Math.max(IN_VIEW - up, -15);
         [low, high] = [Math.min(low, most), Math.min(high, most)];
         // eyes that are low, as after digging, do not come up past the near thing it goes to, only to go down to it again a moment later
