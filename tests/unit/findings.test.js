@@ -1,7 +1,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Feedback } from '../wall/feedback.js';
@@ -39,10 +39,14 @@ test('what an agent found is read, sorted by time, and what is wrong is left out
     assert.equal(foundIn(folder({ findings: [{ ...finding, to: 0.6 }] }).file, 0.5).findings[0].to, 0.5);
 });
 
-test('of the files beside a film only the study and the pictures in it can be read', () => {
-    const { dir, file } = folder({ report: 'walk.md' });
-    writeFileSync(path.join(dir, 'walk.md'), '# A\n\n![one](./a b.png)\n![two](two.png)\n![up](../up.png)');
-    for (const name of ['a b.png', 'two.png', 'other.png']) writeFileSync(path.join(dir, name), 'png');
+test('of the files beside a film only the study and the pictures in it can be read', (t) => {
+    const { dir: above } = folder();
+    const dir = path.join(above, 'films'), file = path.join(dir, 'walk.mp4');
+    mkdirSync(dir);
+    writeFileSync(path.join(dir, 'walk.json'), '{"report": "walk.md"}');
+    writeFileSync(path.join(dir, 'walk.md'), '# A\n\n![one](./a b.png)\n![two](two.png)\n![up](../up.png)\n![up](..%2Fup.png)\n![three](<my%20shot.png>)\n![four](100%.png)');
+    for (const name of ['a b.png', 'two.png', 'other.png', 'my shot.png', '100%.png', '../up.png', '../walk.md']) writeFileSync(path.join(dir, name), 'png'); // those above are there, and are not given
+    for (const name of ['my shot.png', '100%.png']) assert.equal(reportPicture(file, 0.5, name), path.join(dir, name));
     assert.match(reportOf(file, 0.5), /^# A/);
     assert.equal(reportPicture(file, 0.5, 'a b.png'), path.join(dir, 'a b.png'));
     assert.equal(reportPicture(file, 0.5, 'two.png'), path.join(dir, 'two.png'));
@@ -51,6 +55,41 @@ test('of the files beside a film only the study and the pictures in it can be re
         writeFileSync(path.join(dir, 'walk.json'), JSON.stringify({ report }));
         assert.equal(reportOf(file, 0.5), null, String(report));
     }
+    writeFileSync(path.join(dir, 'walk.json'), JSON.stringify({ report: path.join(above, 'walk.md') }));
+    assert.equal(reportOf(file, 0.5), null, 'a whole path');
+    try { symlinkSync(path.join(above, 'walk.md'), path.join(dir, 'link.md')); } catch { return t.diagnostic('links cannot be made here'); }
+    writeFileSync(path.join(dir, 'walk.json'), '{"report": "link.md"}');
+    assert.equal(reportOf(file, 0.5), null, 'a link that leads out of the folder');
+});
+
+test('no study can hold up the server or the page, whatever is in it', () => {
+    const { dir, file } = folder({ report: 'walk.md' });
+    const many = (text, times) => text.repeat(times);
+    const lists = Array.from({ length: 3000 }, (_, i) => `${many(' ', i * 2)}- a`).join('\n');
+    for (const [what, text] of Object.entries({ picture: `![a](${many(' ', 50000)}x`, closed: `![a](${many(' ', 50000)}x) y`, inside: `x ![a](${many(' ', 50000)}x`, heading: `# a${many(' ', 50000)}x`, signs: `# a${many(' #', 50000)}x`, rule: `${many('- ', 50000)}x`,
+        dashes: `a|b\n${many('-|', 50000)}x`, brackets: many('[', 50000), stars: many('**a ', 20000), ticks: many('` ', 50000), lists })) {
+        writeFileSync(path.join(dir, 'walk.md'), text);
+        const from = performance.now();
+        assert.equal(reportPicture(file, 0.5, 'x.png'), null);
+        for (const block of parse(text)) if (block.text) pieces(block.text);
+        assert.ok(performance.now() - from < 1500, `${what} took ${Math.round(performance.now() - from)} ms`);
+    }
+    let deep = 0;
+    for (let inner = parse(lists)[0]; inner; inner = inner.items.at(-1).inner[0]) deep++;
+    assert.equal(deep, 12);
+});
+
+test('a finding with very many points shows only the first drawings, and a file that is too large is not read', () => {
+    const line = (points) => ({ line: Array.from({ length: points }, () => [0.5, 0.5]) });
+    const { file, dir } = folder({ findings: [{ ...finding, draw: [line(3000), line(2000), line(1), { circle: [0.5, 0.5, 0.1] }] }, { ...finding, from: 0.3, to: 0.4, draw: [line(5000)] }] });
+    const { findings, faults } = foundIn(file, 0.5);
+    assert.deepEqual(findings.map(({ draw }) => draw.map(drawing => drawing.line.length)), [[3000, 2000], [5000]]);
+    assert.deepEqual(faults, ['Finding 1 has more than 5000 points, and those after them are left out.']);
+    writeFileSync(path.join(dir, 'walk.json'), JSON.stringify({ commit: 'abc', about: 'x'.repeat(5 * 1024 * 1024) }));
+    assert.match(foundIn(file, 0.5).faults[0], /too large/);
+    const films = new Films({ from: [file], dir: path.join(dir, 'notes') });
+    const [{ id }] = films.list();
+    assert.deepEqual([films.get(id).commit, films.get(id).found_at], [null, file]);
 });
 
 test('the page gets what was found, the study and its pictures, and the letter names the finding of a note', async () => {

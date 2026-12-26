@@ -85,7 +85,7 @@ do, and keep as many notes as you like; "Send" mails the new ones together to th
 - Points are parts of the picture, 0 to 1 from the left and the top. A circle is its middle and its radius, and the radius is a part of the picture's **width**.
 - "What was found" beside the film lists the findings. A click plays that stretch once. While the film is in one, its words stand below the picture and its
   drawing is on it. "Write about this" begins a note for that stretch, and the letter names the finding. "Show what was found" puts all of it away.
-- `report` is a `.md` file beside the film: headings, paragraphs, lists, tables, and pictures that are `.png` files beside it. "Read the whole study" opens it at `/study`. No html
+- `report` is a `.md` file beside the film: headings, paragraphs, lists, tables, and pictures that are `.png` files beside it, each on a line of its own. "Read the whole study" opens it at `/study`. No html
   is drawn from it, and links are only their words.
 - `node tests/wall/findings.js film.mp4` says what the page will show and what is wrong. What is wrong is left out, and the page says so.
 - A page that is open shows a changed file within ten seconds. Put the film there first and its `.json` last: while a film is being copied it is not in the list.

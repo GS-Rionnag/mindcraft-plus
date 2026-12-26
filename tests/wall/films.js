@@ -7,6 +7,7 @@ import { closeSync, copyFileSync, createReadStream, existsSync, mkdirSync, openS
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
+import { toldBeside } from './findings.js';
 import { frames } from './mp4.js';
 
 const places = () => process.env.TEST_WALL_FILMS?.split(path.delimiter).filter(place => place)
@@ -64,7 +65,7 @@ function nameOf(file, size) {
  */
 function besides(film) {
     try {
-        const { older, newer, commit, about, chapters, findings, report } = JSON.parse(readFileSync(film.replace(/\.\w+$/, '.json'), 'utf8'));
+        const { older, newer, commit, about, chapters, findings, report } = toldBeside(film);
         return { commit: commit ?? null, about: about ? String(about) : null, older: older ? { file: newer ? path.join(path.dirname(film), String(newer)) : null } : null, found_at: chapters || findings || report ? film : null };
     } catch (error) { return { found_at: error instanceof SyntaxError ? film : null }; } // the page says that it cannot be read
 }

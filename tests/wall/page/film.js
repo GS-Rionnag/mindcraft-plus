@@ -3,7 +3,7 @@
 
 import { $, LOST, allBegun, begun, dayOf, drawVersion, make, put, setBegun } from '/make.js';
 import { Findings } from '/findings.js';
-import { MOST_TEXT, NoteList, afterWords, begunTo, button, fullWords, isFixed, isNew, oneAtATime, pairOf, placeOf as placeIn, restOf, strayWords } from '/notes.js';
+import { MOST_TEXT, NoteList, afterWords, begunTo, button, canBeAbout, fullWords, isFixed, isNew, oneAtATime, pairOf, placeOf as placeIn, restOf, strayWords } from '/notes.js';
 
 const video = $('video');
 const film = { id: null, times: [], notes: [], letters: [], run: null };
@@ -103,10 +103,11 @@ function play() {
 }
 
 function shown(_, { mediaTime }) {
-    if (!video.paused) {
+    // on its way to another place it may still show one of before, and that is not where the owner went
+    if (!video.paused && !video.seeking) {
         frame = frameAt(mediaTime);
         if (once !== null) {
-            if (!video.seeking && frame >= once) { // on its way there it may still show what comes after
+            if (frame >= once) {
                 const end = once;
                 stop();
                 goTo(end);
@@ -217,11 +218,12 @@ function unmark() {
 }
 
 /** Begins a note about something an agent found. */
-function writeAbout({ title, from, to }) {
+function writeAbout(finding) {
+    const { title, from, to } = finding;
     if (note.id) openNote(null); // what was begun there stays there
     stop();
     setLarge(false);
-    if (note.finding !== title && (note.text || note.lines.length)) put($('state'), 'Keep what stands in the field first, or delete it.');
+    if (!canBeAbout(note, finding)) put($('state'), 'Keep what stands in the field first, or delete it.');
     else {
         note.finding = title;
         mark(from, to);
@@ -975,7 +977,7 @@ async function open(id) {
     drawVersion($('version'), film.version);
     layOut();
     drawNotes();
-    answers_timer = setTimeout(again, 20000);
+    answers_timer = setTimeout(again, 10000);
 }
 video.addEventListener('error', () => { if (!film.gone) put($('trouble'), 'The browser cannot play this film.'); });
 video.addEventListener('loadeddata', () => goTo(frame));

@@ -30,6 +30,18 @@ function drawBlock(block, id) {
     return table;
 }
 
+/** Puts it on the page, or says that it cannot be drawn: that is no fault of the server. */
+function show(text, name, id) {
+    try {
+        const blocks = parse(text);
+        const all = document.createDocumentFragment();
+        for (const block of blocks) all.append(drawBlock(block, id));
+        $('study').replaceChildren(all);
+        document.title = blocks.find(({ kind }) => kind === 'heading')?.text ?? `The study to ${name}`;
+        put($('trouble'), '');
+    } catch { put($('trouble'), 'This study cannot be shown: it is too long.'); }
+}
+
 async function begin() {
     const id = location.hash.slice(1);
     $('back_to_film').href = `/film#${id}`;
@@ -37,10 +49,7 @@ async function begin() {
         const answer = await fetch(`/films/${encodeURIComponent(id)}/report`);
         if (!answer.ok) return put($('trouble'), 'There is no study to this film.');
         const { name, text } = await answer.json();
-        const blocks = parse(text);
-        put($('trouble'), '');
-        $('study').replaceChildren(...blocks.map(block => drawBlock(block, id)));
-        document.title = blocks.find(({ kind }) => kind === 'heading')?.text ?? `The study to ${name}`;
+        show(text, name, id);
     } catch { put($('trouble'), LOST); }
 }
 addEventListener('hashchange', begin);

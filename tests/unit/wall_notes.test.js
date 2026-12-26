@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { setBegun } from '../wall/page/make.js';
-import { MOST_TEXT, NoteList, afterWords, begunTo, fullWords, isFixed, oneAtATime, pairOf, placeOf, restOf, strayWords } from '../wall/page/notes.js';
+import { MOST_TEXT, NoteList, afterWords, begunTo, canBeAbout, fullWords, isFixed, oneAtATime, pairOf, placeOf, restOf, strayWords } from '../wall/page/notes.js';
 
 /** As much of a page as the list needs. */
 class Element {
@@ -187,4 +187,13 @@ test('words to a note that is gone are found, and a field that is full says so',
     assert.deepEqual(strayWords(drafts, film, { id: '7' }).map(([key]) => key), ['d']);
     assert.equal(fullWords('x'.repeat(5000), 'Send it.'), '');
     assert.match(fullWords('x'.repeat(MOST_TEXT), 'Send it.'), /20,000 characters\. Send it\./);
+});
+
+test('words that were begun never move to another finding, also not to one of the same name', () => {
+    const here = { title: 'You look ahead', from: 120, to: 240 }, there = { title: 'You look ahead', from: 360, to: 420 };
+    const note = { finding: 'You look ahead', from: 120, to: 240, text: 'yes', lines: [] };
+    assert.deepEqual([canBeAbout(note, here), canBeAbout(note, there), canBeAbout(note, { ...here, title: 'Other' })], [true, false, false]);
+    assert.equal(canBeAbout({ ...note, text: '' }, there), true);
+    assert.equal(canBeAbout({ ...note, text: '', lines: [{ frame: 120, points: [[0, 0]] }] }, there), false);
+    assert.equal(canBeAbout({ finding: null, from: null, to: null, text: 'begun', lines: [] }, here), false);
 });

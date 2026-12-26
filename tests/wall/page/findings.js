@@ -4,7 +4,7 @@
 import { $, make, put } from '/make.js';
 
 const SWITCH = 'findings-hidden';
-const ROOM = 76; // pixels below the picture that the words take, also while there are none, or everything would jump
+const FAULTS = 5; // that are told, or many would push the notes away
 
 const act = (text, does, name = '') => {
     const button = make('button', name, text);
@@ -77,7 +77,8 @@ export class Findings {
         this.chosen = this.at = null;
         this.report = !!found?.report;
         this.study.href = `/study#${id}`;
-        put(this.faults, (found?.faults ?? []).join(' '));
+        const faults = found?.faults ?? [];
+        put(this.faults, [...faults.slice(0, FAULTS), faults.length > FAULTS && `And ${faults.length - FAULTS} more.`].filter(text => text).join(' '));
         this.rows = this.all.map(finding => make('li', '',
             act(finding.title, () => {
                 this.chosen = finding;
@@ -99,8 +100,8 @@ export class Findings {
         this._show(this.at, true);
     }
 
-    /** How much of the window it takes below the picture. */
-    get room() { return this.now.hidden ? 0 : ROOM; }
+    /** How much of the window the words take below the picture, also while there are none, or everything would jump. */
+    get room() { return this.now.hidden ? 0 : this.now.offsetHeight + 8; }
 
     /** The stretches for the strips. */
     get spans() { return this.hidden ? [] : this.all; }
@@ -121,6 +122,7 @@ export class Findings {
         this.now.classList.toggle('on', !!finding);
         put(title, finding?.title ?? '');
         put(text, finding?.text ?? '');
+        this.now.scrollTop = 0;
         this.rows?.forEach((row, i) => row.classList.toggle('on', this.all[i] === finding));
         const row = this.rows?.[this.all.indexOf(finding)];
         if (!row) return;
