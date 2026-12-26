@@ -110,6 +110,11 @@ class Giver extends Companion {
                 this.blocked_at = reason ? track.ground : null; // it may still throw something there from here
                 continue;
             }
+            if (this.isDrowning(state)) {
+                await this.breathe();
+                still = 0;
+                continue;
+            }
             await this.rest(state);
             await this.keepInView(state);
             still = track.moving || !track.in_view ? 0 : still + 1; // a name tag is not enough to throw at

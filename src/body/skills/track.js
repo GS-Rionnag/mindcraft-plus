@@ -8,6 +8,7 @@ const MOVING = 0.04; // blocks per state. Sneaking is 0.065
 const TRAIL_STEP = 0.5;
 const MAX_TRAIL = 200;
 const IN_AIR = 20; // states. A jump is over sooner
+const JUMP = 1.3; // blocks. Who is no higher than that over the ground comes down on it again
 const UP_DOWN = 12; // blocks to look for ground above and below
 const GLIMPSE = 60; // states out of view, after which one sighting still tells which way they go
 const NOTICE = 28; // states before they are here. To stop, and take a step aside, takes most of a second, and one sees them late
@@ -44,7 +45,7 @@ export class Track {
         this.states = 0;
         this.grounded_at = 0;
         this.velocity = { x: 0, z: 0 }; // per state
-        this.ground = this._under(entity) ?? pointOf(entity);
+        this.ground = pointOf(this._under(entity) ?? entity);
     }
 
     get in_view() {
@@ -119,7 +120,7 @@ export class Track {
         const y = groundAt({ get }, tag.x, tag.y, tag.z, Math.ceil(tag.room) + 1);
         const air = (up) => { const block = get(Math.floor(tag.x), Math.floor(tag.y) + up, Math.floor(tag.z)); return block && block.top === undefined; };
         const falls = y === null && air(0) && air(-1);
-        this.ground = falls && this._under(tag) || { x: tag.x, y: y ?? tag.y, z: tag.z };
+        this.ground = pointOf(falls && this._under(tag) || { ...tag, y: y ?? tag.y });
     }
 
     _lookUp() {
@@ -134,15 +135,17 @@ export class Track {
         if (this._stands(at)) {
             this.ground = pointOf(at);
             this.grounded_at = this.states;
-        } else if (this.states - this.grounded_at > IN_AIR) {
-            this.ground = this._under(at) ?? this.ground; // flies, or stands on something that was not seen
-            return;
         } else {
-            return;
+            // who runs and jumps is hardly ever seen on the ground. Without the ground under them their way ended where they began to
+            const under = this._under(at);
+            const jumps = under && at.y - under.y <= JUMP && !under.liquid;
+            if (!jumps && this.states - this.grounded_at <= IN_AIR) return;
+            if (!under) return; // flies, or stands on something that was not seen
+            this.ground = pointOf(under);
         }
         const last = this.trail.at(-1);
-        if (last && distance(last, at) < TRAIL_STEP) return;
-        this.trail.push(pointOf(at));
+        if (last && distance(last, this.ground) < TRAIL_STEP) return;
+        this.trail.push(this.ground);
         if (this.trail.length > MAX_TRAIL) this.trail.shift();
     }
 
@@ -161,7 +164,7 @@ export class Track {
     _under({ x, y, z }) {
         for (let level = Math.floor(y + 0.01), left = DEEP; left > 0; level--, left--) {
             const block = this.memory.get(Math.floor(x), level, Math.floor(z));
-            if (block?.liquid) return { x, y: level, z };
+            if (block?.liquid) return { x, y: level, z, liquid: true };
             if (block?.top !== undefined && level + block.top <= y + 0.1) return { x, y: level + block.top, z };
         }
         return null;
@@ -169,7 +172,7 @@ export class Track {
 
     /** The last point of their way that is so far from where they are now, or null. */
     behind(away) {
-        return this.trail.findLast(point => distance(point, this.at) >= away) ?? null;
+        return this.trail.findLast(point => distance(point, this.ground) >= away) ?? null;
     }
 
     /**
