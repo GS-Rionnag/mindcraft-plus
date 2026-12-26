@@ -1,7 +1,7 @@
 // The page: a tile for each test that runs, and one of them big. The server says what is, and sends pictures only of what
 // this page says it shows.
 
-import { $, LOST, allBegun, begun, make, put, setBegun } from '/make.js';
+import { $, LOST, allBegun, begun, drawVersion, make, put, setBegun } from '/make.js';
 import { Seen } from '/seen.js';
 import { Video } from '/video.js';
 
@@ -36,8 +36,9 @@ const facts = (...parts) => parts.filter(text => text).map(text => capital(text)
 const clock = (at) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const capital = (text) => text ? text[0].toUpperCase() + text.slice(1) : '';
 
-/** Whose it is and why it runs, as far as that is known. */
-const whoText = ({ whose, why }) => capital(whose && why ? `${whose}, for: ${why}` : whose ?? why ?? '');
+/** Why it runs, and whose it is. The reason first: a workspace keeps the name of its first job through many others. */
+const whoText = ({ whose, why }) => capital(why ? `${why}${inWhose({ whose, why })}` : whose ?? '');
+const inWhose = ({ whose, why }) => why && whose && whose !== why ? ` (${whose})` : '';
 
 /** What is wrong with the page or a computer. The open test covers the head of the page, so it stands there too. */
 function tellTrouble(text) {
@@ -76,12 +77,12 @@ function newTile(key) {
     const box = make('button', 'tile');
     box.type = 'button';
     box.dataset.key = key;
-    const tile = { box, image: make('img'), none: make('p', 'none'), time: make('span', 'mark time'), machine: make('span', 'mark'), age: make('span', 'mark'), smooth: make('span', 'mark', 'Smooth video'), doing: make('p', 'doing'),
+    const tile = { box, image: make('img'), none: make('p', 'none'), time: make('span', 'mark time'), machine: make('span', 'mark'), age: make('span', 'mark'), smooth: make('span', 'mark', 'Smooth video'), older: make('span', 'mark', 'Older version'), doing: make('p', 'doing'),
         about: make('p', 'about'), part: make('p', 'part'), bar: make('i'), who: make('p', 'who') };
     tile.image.alt = '';
     tile.image.hidden = true;
     tile.track = make('div', 'bar', tile.bar);
-    box.append(make('div', 'view', tile.image, tile.none, tile.time, make('div', 'marks', tile.smooth, tile.machine, tile.age), tile.doing), make('div', 'words', tile.about, tile.part, tile.track, tile.who));
+    box.append(make('div', 'view', tile.image, tile.none, tile.time, make('div', 'marks', tile.smooth, tile.machine, tile.age, tile.older), tile.doing), make('div', 'words', tile.about, tile.part, tile.track, tile.who));
     box.addEventListener('click', () => { location.hash = encodeURIComponent(key); });
     watcher.observe(box);
     tiles.set(key, tile);
@@ -96,8 +97,10 @@ function noPicture(run) {
     if (!run.sees) return 'This one cannot show a picture yet';
     if (!waits_since.has(run.key)) waits_since.set(run.key, Date.now());
     const waited = Date.now() - waits_since.get(run.key);
-    if (waited > (run.doing ? 20000 : 180000)) return 'No picture comes from this game. The test goes on all the same';
-    return run.doing ? 'The picture comes in a moment' : 'The game is not open yet';
+    // several games beside each other take a minute or two to open
+    const opens = !run.doing || run.doing === 'The game is starting';
+    if (waited > (opens ? 240000 : 20000)) return 'No picture comes from this game. The test goes on all the same';
+    return opens ? 'The game is not open yet' : 'The picture comes in a moment';
 }
 
 function drawTile(key) {
@@ -110,6 +113,7 @@ function drawTile(key) {
     put(tile.none, picture ? '' : noPicture(run));
     put(tile.machine, run.machine);
     tile.machine.hidden = !several();
+    tile.older.hidden = !run.version?.older;
     tile.smooth.hidden = !run.video;
     tile.smooth.title = 'Open it to see it move smoothly';
     const attempt = attemptText(run.part);
@@ -126,8 +130,8 @@ function drawTile(key) {
     const who = `${run.whose ?? ''}|${run.why ?? ''}`;
     if (tile.who_said !== who) {
         tile.who_said = who;
-        tile.who.replaceChildren(capital(run.whose ?? run.why ?? ''), make('span', 'why', run.whose && run.why ? `, for: ${run.why}` : ''));
-        tile.who.title = run.why ?? '';
+        tile.who.replaceChildren(capital(run.why ?? run.whose ?? ''), make('span', 'whose', inWhose(run)));
+        tile.who.title = whoText(run);
     }
     tile.box.classList.toggle('faults', run.failed > 0);
 }
@@ -393,6 +397,7 @@ function drawBig() {
     // the video shows its end first, and only then how it came out
     const time = run.state === 'ended' && !video.shows ? `${WORDS[run.how]}. ${run.reason}` : run.started ? `runs for ${length(Date.now() - run.started)}` : 'waits for its turn';
     put($('big_who'), facts(whoText(run), `on ${run.machine}`, time, stands && !video.shows && `picture of ${ago(stands)} ago`, howShown(run)));
+    drawVersion($('big_version'), run.version);
     drawPicture(run);
     put($('big_doing'), now?.doing ?? run.doing ?? '');
 

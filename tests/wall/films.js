@@ -20,6 +20,27 @@ const LEAST_FREE = 2 * 1024 ** 3; // of the disk, after a copy
 
 const wrong = (what) => new Error(`This note cannot be kept: ${what}`);
 
+/**
+ * What a page sent as a note, checked: {from, to, from_s, to_s, text, lines}.
+ * @param {Object} note - {from, to, text, lines: [{frame, points: [[x, y]]}]}, frames counted from 0, points from 0 to 1.
+ */
+export function checkedNote(film, { from, to, text = '', lines = [] }) {
+    const last = film.times.length - 1;
+    const frame = (value) => Number.isInteger(value) && value >= 0 && value <= last;
+    if (!frame(from) || !frame(to) || to < from) throw wrong('its stretch is not in the film');
+    if (typeof text !== 'string' || text.length > MOST.text) throw wrong('its text is too long');
+    const good = ({ frame: at, points }) => frame(at) && Array.isArray(points) && points.length <= MOST.points
+        && points.every(point => Array.isArray(point) && point.length === 2 && point.every(value => value >= 0 && value <= 1));
+    if (!Array.isArray(lines) || lines.length > MOST.lines || !lines.every(good)) throw wrong('its drawing is not right');
+    if (!text.trim() && !lines.length) throw wrong('it says nothing');
+    return { from, to, from_s: film.times[from], to_s: film.times[to], text: text.trim(), lines: lines.map(({ frame: at, points }) => ({ frame: at, points })) };
+}
+
+/** The pictures that were drawn on, out of what a page sent: [{frame, body}]. */
+export const drawnPictures = ({ lines }, pictures = {}) => [...new Set(lines.map(({ frame }) => frame))].slice(0, MOST.pictures)
+    .map(frame => ({ frame, body: String(pictures[frame] ?? '').match(/^data:image\/jpeg;base64,([\w+/=]+)$/)?.[1] })).filter(({ body }) => body)
+    .map(({ frame, body }) => ({ frame, body: Buffer.from(body, 'base64') }));
+
 /** What a film is known by: its length, its beginning and its end. */
 function nameOf(file, size) {
     const hash = createHash('sha1').update(String(size));
@@ -36,12 +57,15 @@ function nameOf(file, size) {
     return hash.digest('hex').slice(0, 16);
 }
 
-/** What a small file beside a film says, "film.json" for "film.mp4": {"older": true, "newer": "calm.mp4"}. */
-function olderThan(film) {
+/**
+ * What a small file beside a film says, "film.json" for "film.mp4": {"commit": "7caa8e10", "about": "walk", "older": true, "newer": "calm.mp4"}.
+ * All of it can be left out. commit is the version of the bot, about what the film shows if its name does not say it.
+ */
+function besides(film) {
     try {
-        const { older, newer } = JSON.parse(readFileSync(film.replace(/\.\w+$/, '.json'), 'utf8'));
-        return older ? { file: newer ? path.join(path.dirname(film), String(newer)) : null } : null;
-    } catch { return null; }
+        const { older, newer, commit, about } = JSON.parse(readFileSync(film.replace(/\.\w+$/, '.json'), 'utf8'));
+        return { commit: commit ?? null, about: about ? String(about) : null, older: older ? { file: newer ? path.join(path.dirname(film), String(newer)) : null } : null };
+    } catch { return {}; }
 }
 
 /** Writes a file so that a crash leaves the old one. */
@@ -88,8 +112,9 @@ export class Films {
                 if (!known.film) continue;
                 // two copies are one film, as old as the first of them
                 const { film } = known, copy = found.get(film.id);
-                const older = olderThan(file) ?? copy?.older ?? null;
-                found.set(film.id, { ...copy?.at <= at ? copy : film, older });
+                const told = besides(file);
+                const [older, commit, about] = ['older', 'commit', 'about'].map(name => told[name] ?? copy?.[name] ?? null);
+                found.set(film.id, { ...copy?.at <= at ? copy : film, older, commit, about });
             }
         }
         this._addKept(found);
@@ -197,30 +222,18 @@ export class Films {
 
     /**
      * Keeps a note, or a changed one, which then counts as not sent.
-     * @param {Object} note - {id, from, to, text, lines: [{frame, points: [[x, y]]}]}, frames counted from 0, points from 0 to 1.
+     * @param {Object} given - what checkedNote takes, and the id of an older note.
      * @param {Object<string, string>} pictures - frames that were drawn on, as data URLs of JPEGs.
      */
-    keep(film, { id = null, from, to, text = '', lines = [] }, pictures = {}) {
-        const last = film.times.length - 1;
-        const frame = (value) => Number.isInteger(value) && value >= 0 && value <= last;
-        if (!frame(from) || !frame(to) || to < from) throw wrong('its stretch is not in the film');
-        if (typeof text !== 'string' || text.length > MOST.text) throw wrong('its text is too long');
-        const good = ({ frame: at, points }) => frame(at) && Array.isArray(points) && points.length <= MOST.points
-            && points.every(point => Array.isArray(point) && point.length === 2 && point.every(value => value >= 0 && value <= 1));
-        if (!Array.isArray(lines) || lines.length > MOST.lines || !lines.every(good)) throw wrong('its drawing is not right');
-        if (!text.trim() && !lines.length) throw wrong('it says nothing');
+    keep(film, { id = null, ...given }, pictures = {}) {
+        const checked = checkedNote(film, given);
         // the words first: a copy of the film may fail
         const notes = this.notes(film.id);
         const before = notes.find(note => note.id === id);
         if (id && !before) throw wrong('it is gone');
-        const note = { id: before?.id ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, from, to, from_s: film.times[from], to_s: film.times[to],
-            text: text.trim(), lines: lines.map(({ frame: at, points }) => ({ frame: at, points })), at: Date.now(), letter: null };
-        for (const at of [...new Set(lines.map(line => line.frame))].slice(0, MOST.pictures)) {
-            const [, data] = String(pictures[at] ?? '').match(/^data:image\/jpeg;base64,([\w+/=]+)$/) ?? [];
-            if (!data) continue;
-            mkdirSync(path.join(this.dir, film.id), { recursive: true });
-            writeFileSync(this.picture(film.id, note.id, at), Buffer.from(data, 'base64'));
-        }
+        const note = { id: before?.id ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, ...checked, at: Date.now(), letter: null };
+        mkdirSync(path.join(this.dir, film.id), { recursive: true });
+        for (const { frame, body } of drawnPictures(note, pictures)) writeFileSync(this.picture(film.id, note.id, frame), body);
         this._write(film.id, [...notes.filter(other => other !== before), note].sort((a, b) => a.from - b.from || a.to - b.to));
         if (!this._kept(film.id)) this._keepFilm(film);
         return note;

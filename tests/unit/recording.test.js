@@ -1,0 +1,129 @@
+// The recordings of runs: tests/client/recording/. No game and no film.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { KEY } from '../client/courses/lib/ticks.js';
+import { sameMoment } from '../client/recording/moment.js';
+import { packNote } from '../client/recording/package.js';
+import { begin, finish, isClean, list, readRecording, readRunJson, rowAt, writeEvents, writeRun } from '../client/recording/store.js';
+import { tell } from '../client/recording/tell.js';
+import { callers, watch } from '../client/recording/who_asked.js';
+
+const T0 = 1_800_000_000_000;
+/** Walks east, digs for 13 ticks at 30, and walks on. */
+const row = (i, more = {}) => ({ wall: T0 + 50 * i, tick: 500 + i, ms: 50 * i, at: [i < 30 ? i * 0.2 : i < 43 ? 5.8 : 5.8 + (i - 43) * 0.2, 64, 0], yaw: -90, pitch: 10, flags: 0,
+    keys: i < 30 ? KEY.W : i < 43 ? KEY.attack : KEY.W, health: 20, drop: 0, ground: true, items: 0, slot: 0, screen: null, near: [],
+    target: i >= 28 && i < 43 ? { block: 'stone', at: [7, 64, 0], side: 'west' } : null, state: 0, free: -1, friction: 0.6, slowness: 1, food: 20, charge: 1, foe: -1, ...more });
+const EVENTS = [{ wall: T0 + 10, kind: 'chapter', text: 'The old mine', data: {} }, { wall: T0 + 20, kind: 'task', text: 'goTo the mine', data: {} },
+    { wall: T0 + 510, kind: 'question', text: '', data: {} }, { wall: T0 + 1010, kind: 'answer', text: '!collectBlocks("stone", 3)', data: { by: 'stand-in' } },
+    { wall: T0 + 2110, kind: 'broke', text: '', data: { block: 'stone', at: [7, 64, 0] } }];
+
+function folder(t) {
+    const dir = mkdtempSync(path.join(tmpdir(), 'recording-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    return dir;
+}
+
+/** A recording as the game leaves it, before it is packed. */
+function raw(t, { rows = Array.from({ length: 80 }, (_, i) => row(i)), more = {} } = {}) {
+    const at = folder(t);
+    const dir = begin({ scenario: 'test', began: T0, ...more }, { folder: at });
+    writeFileSync(path.join(dir, 'ticks.jsonl'), rows.map(one => `${JSON.stringify(one)}\n`).join(''));
+    writeEvents(dir, EVENTS);
+    return { at, dir };
+}
+
+test('a run is packed: rows are numbered, events find their rows and questions their waits', (t) => {
+    const { at, dir } = raw(t);
+    finish(dir, { result: 'done', chapters: [{ id: 'mine', title: 'The old mine', edition: 'a', from: 0, to: 79 }] });
+    const { run, rows, events } = readRecording(dir);
+    assert.deepEqual([rows.length, rows[40].n, rows[40].at], [80, 40, [5.8, 64, 0]]);
+    assert.deepEqual(events.map(({ n }) => n), [0, 0, 10, 20, 42]);
+    assert.equal(events[4].tick, 542);
+    assert.deepEqual([rows[9].waits, rows[10].waits, rows[20].waits, rows[21].waits], [0, 1, 1, 0]);
+    assert.deepEqual([run.ended, run.clean, run.pid], [T0 + 50 * 79, true, undefined]);
+    assert.deepEqual(list(at), [dir]);
+});
+
+test('a run whose process is gone is packed by the next who reads it, and stays without an end', (t) => {
+    const { dir } = raw(t);
+    writeFileSync(path.join(dir, 'ticks.jsonl'), `${readFileSync(path.join(dir, 'ticks.jsonl'), 'utf8')}{"wall": 18000`); // it ended in the middle of a line
+    assert.throws(() => readRecording(dir), /ENOENT/); // it still goes on: this process has it
+    writeRun(dir, { ...readRunJson(dir), pid: 2 ** 30 });
+    const { run, rows } = readRecording(dir);
+    assert.deepEqual([rows.length, run.ended, run.result], [80, null, 'broke off']);
+});
+
+test('a run is not clean when pictures are missing or the ticks came late', () => {
+    const rows = Array.from({ length: 300 }, (_, i) => row(i));
+    assert.equal(isClean(rows, { pictures: 300, repeated: 3 }), true);
+    assert.equal(isClean(rows, { pictures: 300, repeated: 4 }), false);
+    assert.equal(isClean(rows.map((one, i) => ({ ...one, wall: T0 + 50 * i + (i > 150 ? 300 : 0) }))), false);
+    assert.equal(rowAt(rows, T0 + 499), 9);
+    assert.equal(rowAt(rows, T0 - 5), 0);
+});
+
+test('a moment is found in another run at the nearest place in the same chapter, and of several where it did the same', () => {
+    const run = (shift, task = 'goTo the mine', edition = 'a') => ({ run: { chapters: [{ id: 'mine', edition, from: 0, to: 79 }] }, events: [{ kind: 'task', n: 0, text: task }],
+        rows: Array.from({ length: 80 }, (_, i) => row(Math.max(0, i - shift))) });
+    assert.deepEqual(sameMoment(run(0), 20, run(15)), { n: 35, same: true, other_task: false });
+    assert.deepEqual(sameMoment(run(0), 20, run(15, 'collect coal')), { n: 35, same: true, other_task: true }, 'it was there, and that is what the owner is told');
+    assert.deepEqual(sameMoment(run(0, 'goTo [158,63,40]'), 20, run(15, 'goTo [158,63,42]')), { n: 35, same: true, other_task: false });
+    const far = run(0);
+    for (const at of far.rows) at.at = [at.at[0], at.at[1], at.at[2] + 50];
+    assert.deepEqual(sameMoment(run(0), 20, far), { n: 0, same: false, other_task: false });
+    // it comes by twice, and the second time it does what it did in the first run
+    const twice = run(0, 'collect coal');
+    twice.rows = twice.rows.map((_, i) => run(0).rows[i % 40]);
+    twice.events.push({ kind: 'task', n: 40, text: 'goTo the mine' });
+    assert.equal(sameMoment(run(0), 20, twice).n, 60);
+    assert.equal(sameMoment(run(0), 20, run(15, 'goTo the mine', 'b')), null);
+});
+
+test('a stretch is told line by line, with who gave the order', (t) => {
+    const { dir } = raw(t);
+    writeEvents(dir, [...EVENTS, { wall: T0 + 2110, kind: 'order', text: 'asks to hold no key', data: { op: 'hold', by: [{ name: 'dig', file: 'skills/mine.js', line: 214 }] } }]);
+    const { rows, events } = finish(dir);
+    const lines = tell(rows, events, 25, 50);
+    assert.match(lines[0], /^ {3}1\.25 s {2}row 25 {2}holds W; moves for 0\.25 s/);
+    assert.match(lines.find(line => /row 28 /.test(line)), /crosshair on stone 7 64 0/);
+    assert.match(lines.find(line => /row 30 /.test(line)), /presses attack, lets go of W; stands still for 0\.70 s/);
+    const broke = lines.find(line => /row 42 /.test(line));
+    assert.match(broke, /the stone at 7 64 0 breaks/);
+    assert.match(broke, /asks to hold no key \(dig, skills\/mine\.js:214\)/);
+});
+
+test('a turn is told once, with how far it went', () => {
+    const rows = Array.from({ length: 40 }, (_, i) => ({ ...row(0), n: i, yaw: -90 + 9 * Math.min(10, Math.max(0, i - 10)), pitch: 0 }));
+    const turns = tell(rows, []).filter(line => /turns/.test(line));
+    assert.equal(turns.length, 1);
+    assert.match(turns[0], /row 11 {2}turns 90° to the right in 0\.50 s/);
+});
+
+test('a note is packed with what an agent needs to work on it', (t) => {
+    const { dir } = raw(t, { more: { commit: 'abc1234', stand_in: true } });
+    finish(dir, { result: 'done', chapters: [{ id: 'mine', title: 'The old mine', edition: 'a', from: 0, to: 79 }] });
+    const note_dir = path.join(dir, 'notes', '7');
+    mkdirSync(note_dir, { recursive: true });
+    writeFileSync(path.join(note_dir, 'note.json'), JSON.stringify({ number: 7, from: 28, to: 45, rows: [28, 45], text: 'Keep holding\nthe button', lines: [] }));
+    const text = packNote(note_dir, { best: dir });
+    assert.match(text, /> Keep holding\n> the button/);
+    assert.match(text, /The old mine \(mine\)\. Task: goTo the mine/);
+    assert.match(text, /abc1234.*A stand-in chose/);
+    assert.match(text, /the stone at 7 64 0 breaks/);
+    assert.equal(readFileSync(path.join(note_dir, 'ticks.tsv'), 'utf8').trim().split('\n').length, 1 + 80);
+});
+
+test('an order says which code of the bot gave it', async () => {
+    const stack = ['Error', '    at ClientLink.ask (file:///C:/x/src/body/client_link.js:150:9)', '    at ClientBody.hold (file:///C:/x/src/body/client_body.js:140:26)', '    at async dig (file:///C:/x/src/body/skills/mine.js:214:9)',
+        '    at file:///home/a/src/body/task_runner.js:30:5', '    at process.x (node:internal/process:1:2)'].join('\n');
+    assert.deepEqual(callers(stack), [{ name: 'dig', file: 'skills/mine.js', line: 214 }, { name: 'top level', file: 'task_runner.js', line: 30 }]);
+    class Link { ask(op) { return Promise.resolve(op); } }
+    const written = [];
+    watch(Link, line => written.push(JSON.parse(line)));
+    assert.equal(await new Link().ask('hold', { keys: ['forward'], on: true }), 'hold');
+    assert.equal(await new Link().ask('view'), 'view');
+    assert.deepEqual(written.map(({ kind, text }) => [kind, text]), [['order', 'asks to hold forward']]);
+});
