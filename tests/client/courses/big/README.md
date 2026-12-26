@@ -26,11 +26,25 @@ compare it with how it went in the whole day.
 | `day.js`, `days.js` | play one day in one game, and several at once |
 | `starts.js` | saves the starts of chapters, and gives the bot back what it knew |
 | `faults.js` | lists what went wrong in a set of days, by chapter and in how many of them, and the chapters that never came: `faults.js results/<name>/recordings` |
+| `best.js` | says whether a newer version plays better than the best until now, from the chapters alone and whole days that both have played |
 | `survey.js` | makes maps of natural lands: `--seeds 11,12` |
 | `search.js` | finds on them a house site, a stream, trees and a hill in a row, each in sight of the one before |
 | `land.js` | what people left there: the house, a footbridge with two planks missing, a rock with coal, the old mine, and a path with lanterns to it |
 | `world.js` | makes the world, packs it, and opens a copy for each day |
 | `legs.js` | makes the world twice to see that it comes out the same, takes a picture of each place, and walks every leg |
+
+## The best version
+
+Play the same chapters and days with the best version until now and with the newer one, each from its own commit, and then compare. The chapters start from the
+same saved starts. A version is better when the chapters together say so, by the judge of the small courses, and whole days on no land are worse. How long
+it thought does not count.
+
+```
+node tests/client/courses/run.js --suite big --courses tree,hill,mine --repeats 8 --games 4 --name chapters-new
+node tests/client/courses/big/best.js --best results/chapters-old,results/days-old --new results/chapters-new,results/days-new --show
+```
+
+`--show` names the film of the best for the page: the middle one of its clean days that came home. One that the owner picked stays.
 
 ## Who decides
 

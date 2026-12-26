@@ -5,8 +5,10 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { root } from '../../lib/places.js';
 import { readRecording, recordings_folder, show } from '../../recording/store.js';
 import { findMoments, KINDS } from '../lib/moments.js';
+import { codeIn } from '../lib/code.js';
 import { slotsFor } from '../lib/games.js';
 import { keepStarts, starts_folder } from './starts.js';
 
@@ -29,7 +31,7 @@ export async function playDays({ repeats, games, name, world, film = false, star
     // claude_day.js brings those of Claude to where they belong
     const recordings = film && !claude ? recordings_folder() : path.join(out, 'recordings');
     mkdirSync(recordings, { recursive: true });
-    const about = { world, claude, recordings, film, commit: git('rev-parse', 'HEAD'), branch: git('rev-parse', '--abbrev-ref', 'HEAD'), command: `node tests/client/courses/run.js ${process.argv.slice(2).join(' ')}` };
+    const about = { world, claude, recordings, film, code: codeIn(root), commit: git('rev-parse', 'HEAD'), branch: git('rev-parse', '--abbrev-ref', 'HEAD'), command: `node tests/client/courses/run.js ${process.argv.slice(2).join(' ')}` };
     const days = [];
     const saved = (number) => path.join(out, 'starts', String(number));
     const jobs = chapters.flatMap(chapter => Array.from({ length: repeats }, () => chapter));
