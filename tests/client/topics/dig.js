@@ -57,6 +57,11 @@ const SCENES = {
     }],
     // beside the other scenes, for of those it remembers what was there
     'the foot of a pit': [[`fill 14 -50 14 18 ${TOP} 18 air`], 'tp @a 16.5 -50 16.5 0 0', async (run) => {
+        // it remembers the air that was here before the ground was made. What is behind it, it has to find out itself
+        for (const yaw of [90, 0]) {
+            await server(`tp @a 16.5 -50 16.5 ${yaw} 0`);
+            await sleep(700);
+        }
         const up = await run('goToSurface');
         return !up.done && up.text.includes('but in a pit') && up.turned < 400 ? null : tell(up);
     }],
