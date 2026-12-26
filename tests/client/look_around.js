@@ -24,6 +24,7 @@ import { TaskRunner } from '../../src/body/task_runner.js';
 import { check, count, killAll, seconds, section, sleep, until } from './lib/checks.js';
 import { KEY, driver, endGame, focus, newWorld, pace, press, release, removeWorld, server, startGame, status } from './lib/game.js';
 import { RELAY_PORT, game, mod, removeTemp, root, token } from './lib/places.js';
+import { about, part, watchRunner } from './lib/wall.js';
 
 const args = process.argv.slice(2);
 const option = (name, value) => args.includes(name) ? args.splice(args.indexOf(name), 2)[1] : value;
@@ -75,6 +76,7 @@ const tasks = {};
 const link = new ClientLink({ port: RELAY_PORT, token });
 const body = new ClientBody(link);
 const runner = new TaskRunner(body, tasks);
+watchRunner(runner);
 
 // ---- how the head moved ----
 
@@ -197,6 +199,17 @@ async function around(name) {
     const again = now.filter(row => row.turned > 330);
     check(`${name}: no stop on the way`, now.every(row => row.stops <= (again.includes(row) ? 1 : 0)), again.length ? `${again.length} found only by a second look` : undefined);
 }
+
+const ABOUT = {
+    block: 'A gold block stands somewhere around the bot, and it looks around until it sees it',
+    chest: 'A chest stands somewhere around the bot, and it looks around until it sees it',
+    cow: 'A cow stands somewhere around the bot, and it looks around until it sees it',
+    exact: 'The bot is asked to look at a gold block, and looks right at it',
+    nothing: 'What the bot looks for is not there, and it looks around once and stops',
+    notice: 'The bot looks around, and we count how much of what goes by it notices',
+    owner: 'The owner takes over while the bot looks around, and the view has to stop at once',
+    film: 'Pictures for a film of the bot looking around',
+};
 
 const SCENES = {
     block: () => around('block'),
@@ -356,7 +369,8 @@ async function main() {
     await sleep(1500);
     await driver('focus_event', { focused: false });
     await driver('pace'); // forgets the start
-    for (const name of chosen) {
+    for (const [i, name] of chosen.entries()) {
+        part({ n: i + 1, of: chosen.length, name, about: ABOUT[name] });
         section(name);
         try {
             runner.allow();
@@ -376,6 +390,7 @@ async function run() {
         console.error(`No such scene: ${unknown.join(', ')}`);
         process.exit(2);
     }
+    about('The bot looks around for things in one smooth turn of the head, as a person does');
     try {
         await main();
     } catch (error) {
