@@ -51,7 +51,46 @@ tasks.register('checkReadOnlyCatches', ReadOnlyCheck) {
     allMustFail = true
 }
 
-tasks.named('check') { dependsOn 'checkReadOnly', 'checkReadOnlyCatches' }
+// the same for the finished jar: a class can also come in as a resource
+tasks.register('checkJar', ReadOnlyCheck) {
+    description = 'Fails if the finished jar holds anything but the classes that were checked and the four files that are known.'
+    classes.from sourceSets.main.output.classesDirs
+    allowedList = file('read-only-allowed.txt')
+    jars.from tasks.named('jar')
+    report = layout.buildDirectory.file('reports/read-only-jar.txt')
+}
+tasks.named('jar') { finalizedBy 'checkJar' }
+
+// jars that must be refused: with a class as it is, with one under the name of a known file, and with a jar in it
+def bad = tasks.register('badClassJar', Jar) {
+    archiveClassifier = 'bad-class'
+    from sourceSets.main.output
+    from(sourceSets.violations.output.classesDirs) { include '**/Network.class' }
+}
+def badName = tasks.register('badNameJar', Jar) {
+    archiveClassifier = 'bad-name'
+    from sourceSets.main.output.classesDirs
+    from(sourceSets.violations.output.classesDirs) {
+        include '**/Network.class'
+        eachFile { path = 'fabric.mod.json' }
+        includeEmptyDirs = false
+    }
+}
+def badNested = tasks.register('badNestedJar', Jar) {
+    archiveClassifier = 'bad-nested'
+    from sourceSets.main.output
+    from(bad) { into 'META-INF/jars' }
+}
+tasks.register('checkJarCatches', ReadOnlyCheck) {
+    description = 'Fails if one of the jars with something hidden in it is let through.'
+    classes.from sourceSets.main.output.classesDirs
+    allowedList = file('read-only-allowed.txt')
+    jars.from bad, badName, badNested
+    report = layout.buildDirectory.file('reports/read-only-bad-jars.txt')
+    allMustFail = true
+}
+
+tasks.named('check') { dependsOn 'checkReadOnly', 'checkReadOnlyCatches', 'checkJar', 'checkJarCatches' }
 // not even a jar comes out of code that breaks the rule
 tasks.named('jar') { dependsOn 'checkReadOnly', 'checkReadOnlyCatches' }
 

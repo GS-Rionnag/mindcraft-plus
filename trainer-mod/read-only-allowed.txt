@@ -5,6 +5,7 @@
 
 [read]
 
+com/mojang/blaze3d/platform/InputConstants$Key.equals
 com/mojang/blaze3d/platform/InputConstants$Key.getName
 com/mojang/blaze3d/platform/InputConstants$Type.KEYSYM
 com/mojang/blaze3d/platform/InputConstants$Type.getOrCreate
@@ -54,6 +55,7 @@ net/minecraft/client/Options.invertMouseX
 net/minecraft/client/Options.invertMouseY
 net/minecraft/client/Options.keyAttack
 net/minecraft/client/Options.keyDown
+net/minecraft/client/Options.keyInventory
 net/minecraft/client/Options.keyJump
 net/minecraft/client/Options.keyLeft
 net/minecraft/client/Options.keyMappings
@@ -75,6 +77,7 @@ net/minecraft/client/Options.toggleSprint
 net/minecraft/client/Options.toggleUse
 net/minecraft/client/gui/Font.width
 net/minecraft/client/gui/Font.wordWrapHeight
+net/minecraft/client/gui/screens/Screen.getFocused
 net/minecraft/client/gui/screens/inventory/AbstractContainerScreen.getMenu
 net/minecraft/client/input/MouseButtonInfo.button
 net/minecraft/client/multiplayer/ClientLevel.getBlockCollisions
@@ -131,6 +134,7 @@ net/minecraft/core/registries/BuiltInRegistries.ITEM
 net/minecraft/network/chat/Component.getString
 net/minecraft/resources/Identifier.getPath
 net/minecraft/server/MinecraftServer.getWorldPath
+net/minecraft/server/MinecraftServer.isPublished
 net/minecraft/world/InteractionHand.ordinal
 net/minecraft/world/InteractionResult.consumesAction
 net/minecraft/world/entity/Entity.getId

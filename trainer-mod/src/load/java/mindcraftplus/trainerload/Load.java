@@ -1,14 +1,21 @@
 package mindcraftplus.trainerload;
 
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.server.IntegratedServer;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.entity.Entity;
 import org.lwjgl.glfw.GLFW;
 
 /**
@@ -31,11 +38,40 @@ public final class Load implements ClientModInitializer {
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("mindcraft-trainer-load", "hands"), (graphics, delta) -> picture());
         ClientTickEvents.END_CLIENT_TICK.register(minecraft -> {
             if (++ticks % 20 == 0) talk(game);
+            trouble(game);
             if (each > 0 && ticks % 7 == 0) {
                 down = !down;
                 key(ticks % 2 == 0 ? W : D);
             }
         });
+    }
+
+    /** What goes wrong or is strange in somebody's game, one word in load-does.txt. The file is gone when it is done. */
+    private static void trouble(Path game) {
+        Path file = game.resolve("load-does.txt");
+        try {
+            if (!Files.exists(file)) return;
+            Minecraft minecraft = Minecraft.getInstance();
+            Class<?> trainer = Class.forName("mindcraftplus.trainer.Trainer");
+            switch (Files.readString(file)) {
+                case "field" -> { // of another mod, in an inventory
+                    EditBox field = new EditBox(minecraft.font, 5, 5, 80, 16, Component.literal("search"));
+                    Screens.getWidgets(minecraft.screen).add(field);
+                    minecraft.screen.setFocused(field);
+                }
+                case "opened", "closed" -> { // to others, as far as the game says. No port is listened on
+                    Field port = IntegratedServer.class.getDeclaredField("publishedPort");
+                    port.setAccessible(true);
+                    port.setInt(minecraft.getSingleplayerServer(), Files.readString(file).equals("opened") ? 1 : -1);
+                }
+                case "fault" -> trainer.getMethod("touched", Entity.class, boolean.class).invoke(null, null, true);
+                case "draw" -> trainer.getMethod("draw", GuiGraphicsExtractor.class).invoke(null, (Object) null);
+                default -> { return; } // it is being written
+            }
+            Files.delete(file);
+        } catch (IOException | ReflectiveOperationException wrong) {
+            throw new IllegalStateException(wrong);
+        }
     }
 
     private void key(int key) {

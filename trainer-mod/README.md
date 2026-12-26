@@ -12,9 +12,13 @@ beside [client-mod](../client-mod/README.md), and then marks what the bot did an
 3. Unpack the zip of a task into the `saves` folder of that instance. It holds one folder, named like the task.
 4. Open that world. A card tells the story. **F8** begins, and **F8** ends. The key can be changed in the controls.
 5. While it records there is a red dot with the time at the top right. **Tab** shows the story again.
-6. At the end the screen says where the file is: `trainer-recordings` in the folder of the instance.
+6. At the end the screen says "Saving..." and then the name of the file, in `trainer-recordings` in the folder of the instance.
 
-F8 does nothing while a text field is open. A world without a task cannot be recorded in. Leaving the world ends the recording.
+F8 does nothing while a text field is open, and for one second after it began or ended a recording. Holding it counts as one press. A
+world without a task cannot be recorded in. Leaving the world ends the recording.
+
+A world that is open to others in the network cannot be recorded in either, and opening it ends a recording. So nothing is
+recorded while other people can join it.
 
 ## What is recorded, and what never is
 
@@ -23,10 +27,14 @@ Only between the two presses of F8:
 - each movement of the mouse, with a clock of microseconds, buttons, wheel, and the keys that do something in the game
 - the view in each picture; in each tick the place, speed, keys held, health, what the crosshair is on, what the middle of the
   view rests on up to 128 blocks away, the ground and the room above the head
-- which inventory is open, its slots and items, and the mouse in it
+- which inventory is open, its slots and items, and the mouse in it. Of the keys only Escape, the one that opens the inventory, Shift,
+  Ctrl, 0 to 9 and Q, and none of them while the recipe book is open or anything the mod does not know has the focus, such as a search
+  field. Some mods, such as JEI, may keep their focus to themselves. Then these few keys are still recorded, but no other letter
+- that some other screen is open, such as the chat or a menu, and for how long, but not which one
+- if something went wrong, the word fault and its kind
 - the settings that change how it feels: sensitivity, field of view, auto-jump, keys, window size
 
-Never: what is typed in the chat or any text field, chat messages, menus, the name of the account, paths of the computer,
+Never: what is typed in the chat, chat messages, what is in a menu or done there, the name of the account, paths of the computer,
 anything outside a session. The land is not in the file: it comes from the seed of the task.
 
 The game takes the events of the mouse from the system once a picture or while it waits for the next one. So the times are those at
@@ -67,7 +75,8 @@ This starts the test game without a window. On NZXT run it through `node tests/r
 ## Checks
 
 - The build fails when the mod uses any part of the game, of Java or of Fabric that is not in `read-only-allowed.txt`. Each line there
-  says in which section it is and so what it may be used for. A set of classes that break the rule on purpose must all be caught.
-- `node tests/client/trainer/proofs.js <proof>` plays a game: `replay`, `silent`, `crash`, `cost`, `long`, `looks`. The top of that
+  says in which section it is and so what it may be used for. Lists, maps and arrays of the game may not be changed. The finished jar may
+  hold only the checked classes and four known files. A set of classes and jars that break the rule on purpose must all be caught.
+- `node tests/client/trainer/proofs.js <proof>` plays a game: `replay`, `silent`, `crash`, `cost`, `long`, `looks`, `trouble`. The top of that
   file says what each proves. `--alone` runs it without client-mod.
 - `tests/unit/trainer.test.js` checks the tasks.

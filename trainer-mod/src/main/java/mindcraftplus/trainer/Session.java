@@ -7,14 +7,18 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.regex.Pattern;
 import mindcraftplus.trainer.mixin.ContainerScreenReader;
 import mindcraftplus.trainer.mixin.MouseHandlerReader;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.ImageButton;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.AbstractFurnaceScreen;
@@ -78,24 +82,44 @@ final class Session {
     private final Map<Object, Integer> names = new IdentityHashMap<>(); // of blocks, items and creatures
     private int named = 1;
     private Map<InputConstants.Key, Integer> keys = new HashMap<>();
+    private Set<InputConstants.Key> inInventories = new HashSet<>(); // those of them that are told while an inventory is open
+    private String table = "";
     private Settings settings;
 
-    Session(Path file, Task task) throws IOException {
-        disk = new Disk(file);
-        for (char letter : "MCTRAIN".toCharArray()) disk.u8(letter);
-        disk.u8(FORMAT);
-        JsonObject about = new JsonObject();
-        about.addProperty("task", task.id());
-        about.addProperty("began", System.currentTimeMillis());
-        disk.u8(ABOUT);
-        disk.text(about.toString());
-        readKeys();
-        settings();
-        view();
+    Session(Path folder, String name, Task task) throws IOException {
+        disk = new Disk(folder, name, ".mctr");
+        try {
+            for (char letter : "MCTRAIN".toCharArray()) disk.u8(letter);
+            disk.u8(FORMAT);
+            JsonObject about = new JsonObject();
+            about.addProperty("task", task.id());
+            about.addProperty("began", System.currentTimeMillis());
+            disk.u8(ABOUT);
+            disk.text(about.toString());
+            readKeys();
+            settings();
+            view();
+        } catch (Throwable fault) {
+            disk.close(); // or its writer would wait for ever
+            throw fault;
+        }
     }
 
     String failed() {
         return disk.failed();
+    }
+
+    String name() {
+        return disk.name();
+    }
+
+    /** Whether the file is finished after the end, which happens beside the game. */
+    boolean done() {
+        return disk.done();
+    }
+
+    void await() {
+        disk.await();
     }
 
     long size() {
@@ -243,7 +267,7 @@ final class Session {
     /** @param action 1 pressed, 0 let go. 2 is the computer repeating a key that is held, which no finger does */
     void key(int action, InputConstants.Key key) {
         screen();
-        Integer number = action == 2 || canType() ? null : keys.get(key);
+        Integer number = action == 2 || !mayTell(key) ? null : keys.get(key);
         begins(number != null);
         if (number == null) return;
         timed(KEY + (Bot.acts() ? BOT : 0));
@@ -267,18 +291,24 @@ final class Session {
         byName.put(escape.getName(), escape);
         uses.computeIfAbsent(escape.getName(), none -> new JsonArray()).add("escape");
         Map<InputConstants.Key, Integer> now = new HashMap<>();
+        Set<InputConstants.Key> quiet = new HashSet<>();
         JsonArray list = new JsonArray();
-        uses.forEach((name, does) -> {
+        for (Map.Entry<String, JsonArray> use : uses.entrySet()) {
+            InputConstants.Key key = byName.get(use.getKey());
             JsonObject one = new JsonObject();
-            one.addProperty("key", name);
-            one.add("does", does);
-            now.put(byName.get(name), list.size());
+            one.addProperty("key", use.getKey());
+            one.add("does", use.getValue());
+            now.put(key, list.size());
             list.add(one);
-        });
-        if (now.equals(keys)) return;
+            if (IN_INVENTORIES.matcher(use.getKey()).matches() || key.equals(KeyMappingHelper.getBoundKeyOf(minecraft.options.keyInventory))) quiet.add(key);
+        }
+        String told = list.toString();
+        if (told.equals(table)) return;
+        table = told;
         keys = now;
+        inInventories = quiet;
         disk.u8(KEYS);
-        disk.text(list.toString());
+        disk.text(told);
     }
 
     // ---- screens ----
@@ -301,12 +331,19 @@ final class Session {
         };
     }
 
-    /** Whether letters could be typed now. An open recipe book has a field to search in. */
-    private boolean canType() {
-        if (shown.equals(NONE)) return false;
-        if (shown.equals(OTHER)) return true;
-        for (RecipeBookType type : RecipeBookType.values()) if (minecraft.player == null || minecraft.player.getRecipeBook().isOpen(type)) return true;
-        return false;
+    // beside the key that opens the inventory. No other letters, since another mod may have a field to type in there that cannot be seen from here
+    private static final Pattern IN_INVENTORIES = Pattern.compile("key\\.keyboard\\.(escape|(left|right)\\.(shift|control)|[0-9]|q)");
+
+    /** Whether a key may be written down now. In an inventory only a few, and none while something could be typed: when unsure, nothing. */
+    private boolean mayTell(InputConstants.Key key) {
+        if (shown.equals(NONE)) return true;
+        if (shown.equals(OTHER) || !inInventories.contains(key)) return false;
+        // what has the focus: nothing, or the button that opens the recipe book. Anything else could be a field
+        Object focus = last.getFocused();
+        if (focus != null && focus.getClass() != ImageButton.class) return false;
+        // an open recipe book has a field to search in
+        for (RecipeBookType type : RecipeBookType.values()) if (minecraft.player == null || minecraft.player.getRecipeBook().isOpen(type)) return false;
+        return true;
     }
 
     private void screen() {

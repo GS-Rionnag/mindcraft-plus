@@ -29,6 +29,11 @@ public abstract class ReadOnlyCheck extends DefaultTask {
     @PathSensitive(PathSensitivity.NONE)
     public abstract RegularFileProperty getAllowedList();
 
+    /** Finished jars of these classes. One that holds anything else is deleted. */
+    @InputFiles
+    @PathSensitive(PathSensitivity.NONE)
+    public abstract ConfigurableFileCollection getJars();
+
     @OutputFile
     public abstract RegularFileProperty getReport();
 
@@ -38,8 +43,17 @@ public abstract class ReadOnlyCheck extends DefaultTask {
 
     @TaskAction
     public void run() throws IOException {
-        Map<String, Set<String>> found = new ReadOnly(getAllowedList().get().getAsFile().toPath()).check(getClasses().getFiles().stream().map(File::toPath).toList());
+        ReadOnly check = new ReadOnly(getAllowedList().get().getAsFile().toPath());
+        Map<String, Set<String>> found = check.check(getClasses().getFiles().stream().map(File::toPath).toList());
         if (found.isEmpty()) throw new GradleException("There were no classes to check."); // which must not look like a pass
+        if (!getJars().isEmpty()) {
+            found.clear(); // the classes have been looked at by themselves
+            for (File jar : getJars()) {
+                Set<String> problems = check.checkJar(jar.toPath());
+                found.put(jar.getName(), problems);
+                if (!problems.isEmpty()) Files.delete(jar.toPath());
+            }
+        }
         List<String> lines = new ArrayList<>();
         found.forEach((name, problems) -> problems.forEach(problem -> lines.add(name + " " + problem)));
         Files.write(getReport().get().getAsFile().toPath(), lines);
@@ -50,7 +64,7 @@ public abstract class ReadOnlyCheck extends DefaultTask {
         } else {
             if (!lines.isEmpty()) throw new GradleException("The mod may only read the game:\n  " + String.join("\n  ", lines)
                 + "\nIf a new line only reads, add it to read-only-allowed.txt.");
-            getLogger().lifecycle("Read-only check: {} classes, nothing acts, sends or writes anywhere but in the recording.", found.size());
+            getLogger().lifecycle("Read-only check: {} {}, nothing acts, sends or writes anywhere but in the recording.", found.size(), getJars().isEmpty() ? "classes" : "jar");
         }
     }
 }

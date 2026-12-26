@@ -1,7 +1,9 @@
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -10,6 +12,8 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.Stream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ConstantDynamic;
 import org.objectweb.asm.Handle;
@@ -33,6 +37,8 @@ import org.objectweb.asm.tree.MethodNode;
  * - no field outside the mod is written, listed or not;
  * - mixins may only watch: inject without the right to cancel, and read a field. They open no method and take the place of none;
  * - no network, reflection, native code or other program, and no class of the game is extended;
+ * - lists, maps and arrays are changed only when they were made here: one that came out of the game is the game's own (Origins);
+ * - in the finished jar there is nothing but these classes and four known files;
  * - only Disk may write files, and only Disk and Task touch files at all. Of client-mod only the question whose event it is.
  */
 final class ReadOnly {
@@ -42,18 +48,22 @@ final class ReadOnly {
     // of Java by what may be used, since a list of what may not is never complete
     private static final List<String> JAVA = List.of("java/lang/", "java/util/", "java/time/", "java/nio/charset/StandardCharsets.");
     private static final List<String> NOT_JAVA = List.of("java/lang/reflect/", "java/lang/invoke/", "java/lang/foreign/", "java/lang/classfile/", "java/lang/ClassLoader", "java/lang/Runtime.",
-        "java/lang/Process", "java/lang/instrument/", "java/lang/module/", "java/lang/Class.", "java/lang/System.", "java/util/ServiceLoader", "java/util/jar/", "java/util/zip/", "java/util/logging/", "java/util/prefs/");
-    private static final Set<String> JAVA_TOO = Set.of("java/lang/System.nanoTime", "java/lang/System.currentTimeMillis", "java/lang/Class.desiredAssertionStatus",
+        "java/lang/Process", "java/lang/instrument/", "java/lang/module/", "java/lang/Class.", "java/lang/System.", "java/util/ServiceLoader", "java/util/jar/", "java/util/zip/", "java/util/logging/", "java/util/prefs/",
+        "java/util/Formatter", "java/util/Scanner", "java/lang/Thread.sleep", "java/util/concurrent/TimeUnit.sleep", "java/util/concurrent/locks/LockSupport.park");
+    private static final Set<String> JAVA_TOO = Set.of("java/lang/System.nanoTime", "java/lang/System.currentTimeMillis", "java/lang/Class.desiredAssertionStatus", "java/lang/Class.getName",
         "java/io/IOException.<init>", "java/io/IOException.getMessage", "java/io/File.toPath",
         "java/nio/file/Path.resolve", "java/nio/file/Path.toString", "java/nio/file/Path.normalize", "java/nio/file/Path.toAbsolutePath");
     private static final Map<String, Set<String>> FILES = Map.of(
-        MOD + "Disk", Set.of("java/nio/file/Files.createDirectories", "java/nio/file/Path.getParent", "java/nio/file/Path.toFile",
-            "java/io/FileOutputStream.<init>", "java/io/FileOutputStream.write", "java/io/FileOutputStream.close"),
+        MOD + "Disk", Set.of("java/nio/file/Files.createDirectories", "java/nio/file/Files.newOutputStream", "java/nio/file/StandardOpenOption.CREATE_NEW",
+            "java/io/OutputStream.write", "java/io/OutputStream.close"),
         MOD + "Task", Set.of("java/nio/file/Files.isRegularFile", "java/nio/file/Files.readString"));
     private static final Set<String> BOOTSTRAPS = Set.of("java/lang/invoke/LambdaMetafactory", "java/lang/invoke/StringConcatFactory", "java/lang/runtime/ObjectMethods", "java/lang/runtime/SwitchBootstraps");
     private static final Set<String> PARENTS = Set.of("java/lang/Object", "java/lang/Record", "java/lang/Enum");
 
+    private static final Set<String> IN_JAR = Set.of("META-INF/MANIFEST.MF", "fabric.mod.json", "mindcraft-trainer.mixins.json", "assets/mindcraft-trainer/lang/en_us.json");
+
     private final Map<String, ClassNode> own = new HashMap<>();
+    private final Map<String, byte[]> compiled = new HashMap<>(); // by the name in the jar
     private final Map<String, Set<String>> lists = Map.of("[read]", new HashSet<>(), "[data]", new HashSet<>(), "[draw]", new HashSet<>(), "[start]", new HashSet<>(), "[mixin]", new HashSet<>());
 
     ReadOnly(Path allowedList) throws IOException {
@@ -75,7 +85,9 @@ final class ReadOnly {
             try (Stream<Path> files = Files.walk(folder)) {
                 for (Path file : files.filter(path -> path.toString().endsWith(".class")).toList()) {
                     ClassNode node = new ClassNode();
-                    new ClassReader(Files.readAllBytes(file)).accept(node, 0);
+                    byte[] bytes = Files.readAllBytes(file);
+                    new ClassReader(bytes).accept(node, 0);
+                    compiled.put(node.name + ".class", bytes);
                     own.put(node.name, node);
                 }
             }
@@ -85,10 +97,34 @@ final class ReadOnly {
         return problems;
     }
 
+    /** Classes that lie anywhere in a jar, also under another name, and whatever else is not known. @param compiled - what check() read before */
+    Set<String> checkJar(Path jar) throws IOException {
+        Set<String> problems = new TreeSet<>();
+        Set<String> seen = new HashSet<>();
+        try (ZipFile zip = new ZipFile(jar.toFile())) {
+            for (ZipEntry entry : zip.stream().toList()) {
+                String name = entry.getName();
+                if (entry.isDirectory()) continue;
+                if (!seen.add(name)) problems.add("is twice in the jar: " + name);
+                if (IN_JAR.contains(name)) {
+                    byte[] bytes = zip.getInputStream(entry).readAllBytes();
+                    if (bytes.length > 1 && (bytes[0] == (byte) 0xCA && bytes[1] == (byte) 0xFE || bytes[0] == 'P' && bytes[1] == 'K')) problems.add("is a class or a jar under another name: " + name);
+                    if (name.equals("fabric.mod.json") && new String(bytes, StandardCharsets.UTF_8).contains("\"jars\"")) problems.add("brings jars of its own");
+                } else if (!name.endsWith(".class") || !compiled.containsKey(name)) {
+                    problems.add("is not known: " + name);
+                } else if (!Arrays.equals(compiled.get(name), zip.getInputStream(entry).readAllBytes())) {
+                    problems.add("is not the class that was checked: " + name);
+                }
+            }
+        }
+        return problems;
+    }
+
     private Set<String> checkClass(ClassNode node) {
         Set<String> problems = new TreeSet<>();
         if (!PARENTS.contains(node.superName) && !own.containsKey(node.superName)) problems.add("extends " + node.superName);
         checkMixins(node, problems);
+        Origins.check(node, own, problems);
         for (MethodNode method : node.methods) {
             if ((method.access & Opcodes.ACC_NATIVE) != 0) problems.add("has the native method " + method.name);
             for (AbstractInsnNode code : method.instructions) {
@@ -193,13 +229,24 @@ final class ReadOnly {
                 explained = true;
                 if (reads && (!method.desc.startsWith("()") || method.desc.endsWith("V"))) problems.add("opens a field to write it: " + method.name);
                 if (watches && Boolean.TRUE.equals(value(annotation, "cancellable"))) problems.add("could keep the game from doing something: " + method.name);
-                for (String target : targets) for (Object name : list(value(annotation, reads ? "value" : "method"))) {
+                List<?> names = list(value(annotation, reads ? "value" : "method"));
+                if (names.isEmpty()) problems.add("mixin that does not name what it is for: " + method.name);
+                known(annotation, reads ? Set.of("value") : Set.of("method", "at", "cancellable"), method.name, problems);
+                for (Object at : list(value(annotation, "at"))) known((AnnotationNode) at, Set.of("value"), method.name, problems);
+                for (String target : targets) for (Object name : names) {
                     String line = (reads ? "read " : "inject ") + target + "." + name;
                     if (!lists.get("[mixin]").contains(line)) problems.add("mixin not on the list: " + line);
                 }
             }
             // one without an annotation takes the place of the game's method of that name
             if (!explained) problems.add("mixin method that is neither an injection nor reads a field: " + method.name);
+        }
+    }
+
+    /** Other words, such as target = @Desc, could choose another method than the one that is named. */
+    private static void known(AnnotationNode annotation, Set<String> words, String method, Set<String> problems) {
+        for (int i = 0; annotation.values != null && i < annotation.values.size(); i += 2) {
+            if (!words.contains(annotation.values.get(i))) problems.add("mixin with the word " + annotation.values.get(i) + ": " + method);
         }
     }
 

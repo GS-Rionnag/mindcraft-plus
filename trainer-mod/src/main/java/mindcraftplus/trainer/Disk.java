@@ -1,10 +1,12 @@
 package mindcraftplus.trainer;
 
-import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 import java.util.concurrent.LinkedBlockingQueue;
 
@@ -15,34 +17,57 @@ import java.util.concurrent.LinkedBlockingQueue;
  */
 final class Disk {
     private static final byte[] LAST = new byte[0];
-    private static final int LONGEST_WAIT_MS = 3000; // for the disk, when a recording ends
+    private static final int LONGEST_WAIT_MS = 10_000; // for the disk, when the game closes
+    private static final int MOST = 1000; // files of the same second
 
     private final LinkedBlockingQueue<byte[]> waiting = new LinkedBlockingQueue<>();
     private final Thread writer;
+    private final String name;
     private byte[] buffer = new byte[1 << 16];
     private int used;
     private long written;
     private volatile String failed;
 
-    Disk(Path file) throws IOException {
-        Files.createDirectories(file.getParent());
-        FileOutputStream out = new FileOutputStream(file.toFile());
-        writer = new Thread(() -> write(out), "mindcraft-trainer");
+    /** Makes a new file, and never touches one that is there: then the new one gets a number behind its name. */
+    Disk(Path folder, String wished, String ending) throws IOException {
+        Files.createDirectories(folder);
+        OutputStream out = null;
+        String free = wished + ending;
+        for (int number = 2; out == null; number++) {
+            try {
+                out = Files.newOutputStream(folder.resolve(free), StandardOpenOption.CREATE_NEW);
+            } catch (FileAlreadyExistsException taken) {
+                if (number > MOST) throw taken;
+                free = wished + "-" + number + ending;
+            }
+        }
+        name = free;
+        OutputStream file = out;
+        writer = new Thread(() -> write(file), "mindcraft-trainer");
         writer.setDaemon(true);
         writer.start();
     }
 
-    private void write(FileOutputStream out) {
+    private void write(OutputStream out) {
         try (out) {
             for (byte[] part = waiting.take(); part != LAST; part = waiting.take()) out.write(part);
-        } catch (IOException | InterruptedException problem) {
-            failed = String.valueOf(problem.getMessage());
+        } catch (Throwable problem) { // also when there is no memory left: a file that is not whole must never be called saved
+            failed = Trainer.kind(problem);
         }
     }
 
     /** @return why nothing can be written any more, or null */
     String failed() {
         return failed;
+    }
+
+    String name() {
+        return name;
+    }
+
+    /** Whether all is written, or never will be. */
+    boolean done() {
+        return !writer.isAlive();
     }
 
     long size() {
@@ -59,6 +84,10 @@ final class Disk {
     void close() {
         handOver();
         waiting.add(LAST);
+    }
+
+    /** Only for a game that closes, which would take the writer with it. */
+    void await() {
         try {
             writer.join(LONGEST_WAIT_MS);
         } catch (InterruptedException stop) {

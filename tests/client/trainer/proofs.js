@@ -5,10 +5,11 @@
 //   node tests/client/trainer/proofs.js crash         a game that is killed loses less than a second
 //   node tests/client/trainer/proofs.js long --minutes 60      no movement of a fast mouse is lost, and the memory stays
 //   node tests/client/trainer/proofs.js cost          what a picture takes with and without a recording
+//   node tests/client/trainer/proofs.js trouble       a key that is held, a field of another mod, a world open to others, faults, a file that is there
 //   node tests/client/trainer/proofs.js looks         pictures of the card and the red dot, for a person to look at
 // Each plays one game.
 
-import { copyFileSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { ClientBody } from '../../../src/body/client_body.js';
@@ -20,7 +21,7 @@ import { HELD, bits, count as countAll, parts, replay } from '../../../trainer-m
 import { check, count, killAll, seconds, section, sleep, until } from '../lib/checks.js';
 import { RELAY_PORT, game, removeTemp, token } from '../lib/places.js';
 import { about } from '../lib/wall.js';
-import { TASK, begin, end, leave, made, open, taskWorld } from './game.js';
+import { F8, TASK, begin, end, leave, made, open, taskWorld } from './game.js';
 
 const args = process.argv.slice(2);
 const alone = args.includes('--alone');
@@ -355,6 +356,112 @@ async function proveLong() {
     if (bytes.length > 60e6) rmSync(file);
 }
 
+/** What the load mod does once: a field of another mod in the inventory, a world that is open to others, a fault. */
+async function does(word) {
+    const file = path.join(game, 'load-does.txt');
+    writeFileSync(file, word);
+    await until(`the load mod to do ${word}`, () => !existsSync(file), 5);
+}
+
+async function proveTrouble() {
+    about('A key that is held, a search field of another mod, a world open to others and faults do the recorder no harm');
+    lib = await open({ alone, load: true });
+    const { driver, tap, press, release, status } = lib;
+    await taskWorld(lib, SEED);
+    const hold = async (ms) => { // as Windows does: again and again after half a second
+        await press(F8);
+        await sleep(500);
+        for (const from = Date.now(); Date.now() - from < ms - 500; await sleep(33)) await driver('key', { key: F8, action: 2, mods: 0 });
+        await release(F8);
+        await sleep(300);
+    };
+    const whys = () => made().map(file => read(file).at(-1)).map(({ what, why }) => what === 'end' ? why : 'runs');
+
+    section('the key is held for two seconds');
+    await hold(2000);
+    check('that begins one recording and does not end it', made().length === 1 && whys()[0] === 'runs', whys().join());
+    await hold(2000);
+    check('held again it ends it, and begins none', made().length === 1 && whys()[0] === 'the key', whys().join());
+    await sleep(1000);
+    await begin(lib);
+    await tap(F8);
+    await sleep(1200);
+    check('within a second of the begin it does nothing', made().length === 2 && whys()[1] === 'runs', whys().join());
+    await press(F8); // and the chat opens under the finger
+    await sleep(300);
+    await tap(84);
+    await until('the chat', async () => (await status()).screen === 'ChatScreen');
+    await tap(256);
+    await sleep(900);
+    for (let i = 0; i < 20; i++) { await driver('key', { key: F8, action: 2, mods: 0 }); await sleep(33); }
+    await release(F8);
+    check('nor does it after a screen was open meanwhile', made().length === 2 && whys()[1] === 'the key', whys().join());
+
+    section('keys in an inventory');
+    await sleep(1000);
+    const file = await begin(lib);
+    const inside = async (keys) => { for (const key of keys) { await tap(key); await sleep(60); } };
+    const [W, Q, ONE, SHIFT, F] = [87, 81, 49, 340, 70];
+    await tap(69);
+    await until('the inventory', async () => (await status()).screen === 'InventoryScreen');
+    await inside([W, F, SHIFT, ONE, Q]);
+    await does('field');
+    await inside([W, F, SHIFT, ONE, Q]);
+    await tap(256);
+    await sleep(700);
+    await tap(F8);
+    await sleep(700);
+    const all = read(file), table = all.find(({ what }) => what === 'keys').list;
+    let screen = '';
+    const told = [];
+    for (const part of all) {
+        if (part.what === 'screen') screen = part.kind;
+        if (part.what === 'key' && screen && part.down) told.push(table[part.key].key.replace('key.keyboard.', ''));
+    }
+    check('only those that do something there are told, and none beside a field of another mod', told.join() === 'left.shift,1,q', told.join());
+
+    section('a world that is open to others');
+    await sleep(700);
+    const before = made().length;
+    await does('opened');
+    await tap(F8);
+    await sleep(300);
+    await driver('screenshot', { name: 'trouble-open.png' });
+    check('nothing can be recorded in it', made().length === before);
+    await does('closed');
+    await begin(lib);
+    await sleep(500);
+    await does('opened');
+    await sleep(700);
+    check('and a recording ends when it is opened', whys().at(-1) === 'the world was opened to others', whys().at(-1));
+    await does('closed');
+
+    section('faults');
+    for (const kind of ['fault', 'draw']) {
+        await sleep(1000);
+        const broken = await begin(lib);
+        await sleep(500);
+        await does(kind);
+        await sleep(700);
+        const end = read(broken);
+        check(`a fault (${kind}) ends the recording, by its kind alone, and the game goes on`, end.at(-1).why === 'fault java.lang.NullPointerException' && countAll(end).whole && (await status()).x !== undefined, end.at(-1).why);
+        await driver('screenshot', { name: `trouble-${kind}.png` });
+    }
+
+    section('a file that is there already');
+    await sleep(1000);
+    const folder = path.join(game, 'trainer-recordings');
+    mkdirSync(folder, { recursive: true });
+    const two = (n) => String(n).padStart(2, '0');
+    const there = Array.from({ length: 12 }, (_, i) => new Date(Date.now() + i * 1000)).map(at =>
+        path.join(folder, `${TASK.id}-${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}-${two(at.getHours())}${two(at.getMinutes())}${two(at.getSeconds())}.mctr`));
+    for (const one of there) writeFileSync(one, 'mine');
+    const beside = await begin(lib);
+    await sleep(1100);
+    await end(lib);
+    check('it stays, and the new one has a number', there.every(one => readFileSync(one, 'utf8') === 'mine') && beside.endsWith('-2.mctr') && countAll(read(beside)).whole, path.basename(beside));
+}
+
 async function proveLooks() {
     about('What the owner sees of the trainer');
     lib = await open({ alone });
@@ -379,14 +486,14 @@ async function proveLooks() {
     await sleep(2000); // it is written while the game goes on
 }
 
-const PROOFS = { replay: proveReplay, silent: proveSilent, crash: proveCrash, cost: proveCost, long: proveLong, looks: proveLooks };
+const PROOFS = { replay: proveReplay, silent: proveSilent, crash: proveCrash, cost: proveCost, long: proveLong, trouble: proveTrouble, looks: proveLooks };
 const proof = PROOFS[args[0]];
 if (!proof) {
     console.error(`Say which: ${Object.keys(PROOFS).join(', ')}`);
     process.exit(2);
 }
 rmSync(path.join(game, 'trainer-recordings'), { recursive: true, force: true });
-rmSync(path.join(game, 'load.txt'), { force: true });
+for (const name of ['load.txt', 'load-does.txt']) rmSync(path.join(game, name), { force: true });
 proof().catch(error => {
     count.failures++;
     console.log('FAIL ', error.stack);

@@ -2,7 +2,6 @@ package mindcraftplus.trainer;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import java.io.IOException;
-import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import net.fabricmc.api.ClientModInitializer;
@@ -27,6 +26,8 @@ import net.minecraft.world.phys.BlockHitResult;
 public final class Trainer implements ClientModInitializer {
     private static final DateTimeFormatter WHEN = DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss");
     private static final int SAVED_TICKS = 30 * 20; // how long the last word stays
+    private static final long REST = 1_000_000_000; // nanoseconds after a begin or an end in which the key does nothing
+    private static final String FOLDER = "trainer-recordings";
     private static final int CARD = 280, MARGIN = 8; // in units of the screen
     private static final int BACK = 0xD0101014, WHITE = 0xFFFFFFFF, GREY = 0xFFB8B8B8, RED = 0xFFFF3030, YELLOW = 0xFFFFD75F;
 
@@ -34,6 +35,9 @@ public final class Trainer implements ClientModInitializer {
     private static MinecraftServer world; // of the task
     private static Task task;
     private static Session session;
+    private static Session saving; // one that ended, until its file is finished
+    private static boolean pressed, repeated, wasDown; // the key, since the last tick, and in it
+    private static long changed = System.nanoTime() - REST; // when a recording began or ended
     private static String title = "", text = "", hint = ""; // of the card. No title: no card
     private static int cardTicks; // until it goes, 0 for not by itself
 
@@ -42,7 +46,7 @@ public final class Trainer implements ClientModInitializer {
         KeyMapping.Category category = KeyMapping.Category.register(Identifier.fromNamespaceAndPath("mindcraft-trainer", "main"));
         record = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.mindcraft-trainer.record", InputConstants.KEY_F8, category));
         ClientTickEvents.END_CLIENT_TICK.register(Trainer::tick);
-        ClientLifecycleEvents.CLIENT_STOPPING.register(minecraft -> end("the game was closed"));
+        ClientLifecycleEvents.CLIENT_STOPPING.register(minecraft -> close());
         ClientPlayerBlockBreakEvents.AFTER.register((level, player, at, was) -> guarded(() -> session.broke(at, was)));
     }
 
@@ -60,6 +64,14 @@ public final class Trainer implements ClientModInitializer {
     // ---- begin and end ----
 
     private static void tick(Minecraft minecraft) {
+        try {
+            tryTick(minecraft);
+        } catch (Throwable fault) {
+            broken(fault);
+        }
+    }
+
+    private static void tryTick(Minecraft minecraft) {
         MinecraftServer now = minecraft.level == null || minecraft.player == null ? null : minecraft.getSingleplayerServer();
         if (now != world) {
             end("the world was left");
@@ -69,17 +81,25 @@ public final class Trainer implements ClientModInitializer {
             if (now != null) readTask(now);
         }
         // the game counts a press only while no screen is open, so none while something is typed
-        while (record.consumeClick()) {
+        boolean clicked = false;
+        while (record.consumeClick()) clicked = true;
+        // a key that is held clicks again and again, and only its first click is a finger's
+        if (clicked && !wasDown && !repeated && System.nanoTime() - changed >= REST) {
             if (session != null) end("the key");
-            else if (task != null) begin(minecraft);
+            else if (task != null && saving == null) begin(minecraft, now);
         }
+        pressed = repeated = false;
+        wasDown = record.isDown();
+        if (saving != null && saving.done()) saved();
         if (cardTicks > 0 && --cardTicks == 0) card("", "", "", 0);
         if (session == null) return;
-        guarded(() -> {
-            session.pause(minecraft.isPaused());
-            if (!minecraft.isPaused()) session.tick();
-        });
-        if (session != null && session.failed() != null) broken(session.failed());
+        if (now.isPublished()) {
+            end("the world was opened to others");
+            return;
+        }
+        session.pause(minecraft.isPaused());
+        if (!minecraft.isPaused()) session.tick();
+        if (session.failed() != null) broken(session.failed());
     }
 
     private static void readTask(MinecraftServer server) {
@@ -102,45 +122,77 @@ public final class Trainer implements ClientModInitializer {
         return key.getTranslatedKeyMessage().getString();
     }
 
-    private static Path file(Minecraft minecraft, String name) {
-        return minecraft.gameDirectory.toPath().toAbsolutePath().normalize().resolve("trainer-recordings").resolve(name);
-    }
-
-    private static void begin(Minecraft minecraft) {
-        String name = task.id() + "-" + LocalDateTime.now().format(WHEN) + ".mctr";
-        try {
-            session = new Session(file(minecraft, name), task);
-        } catch (IOException problem) {
-            card("Not recording", "The file could not be made: " + problem.getMessage(), "", 0);
+    private static void begin(Minecraft minecraft, MinecraftServer server) {
+        if (server.isPublished()) {
+            card("Not recording", "This world is open to others. Close it and open it again to record.", "", 0);
             return;
         }
-        saved = file(minecraft, name).toString();
+        changed = System.nanoTime();
+        try {
+            session = new Session(minecraft.gameDirectory.toPath().toAbsolutePath().normalize().resolve(FOLDER), task.id() + "-" + LocalDateTime.now().format(WHEN), task);
+        } catch (IOException problem) {
+            card("Not recording", "The file could not be made: " + kind(problem), "", 0);
+            return;
+        }
         card("", "", "", 0);
     }
 
-    private static String saved = "";
-
     private static void end(String why) {
         if (session == null) return;
-        Session ended = session;
+        changed = System.nanoTime();
+        saving = session;
         session = null; // first, so that nothing comes after the end
-        ended.end(why);
-        if (ended.failed() != null) {
-            broken(ended.failed());
-            return;
-        }
-        card("Saved. Thank you!", String.format("%d minutes and %d seconds, %.1f MB, in", ended.seconds() / 60, ended.seconds() % 60, ended.size() / 1e6), saved, SAVED_TICKS);
+        card("Saving...", "", "", 0);
+        saving.end(why);
     }
 
-    private static void broken(String why) {
-        Session ended = session;
-        session = null;
+    /** The file is finished, or will never be. */
+    private static void saved() {
+        Session ended = saving;
+        saving = null;
+        if (ended.failed() != null) card("Not saved whole", "Something went wrong: " + ended.failed(), "What was written until then is in " + where(ended), 0);
+        // in the next world its own card is on the screen by now
+        else if (title.equals("Saving...")) card("Saved. Thank you!", String.format("%d minutes and %d seconds, %.1f MB, in", ended.seconds() / 60, ended.seconds() % 60, ended.size() / 1e6), where(ended), SAVED_TICKS);
+    }
+
+    /** Without the folders above, which can hold somebody's name. */
+    private static String where(Session of) {
+        return FOLDER + "/" + of.name();
+    }
+
+    private static void close() {
         try {
-            if (ended != null) ended.end("a fault: " + why);
-        } catch (RuntimeException again) {
+            end("the game was closed");
+            if (saving != null) saving.await();
+        } catch (Throwable fault) {
+            broken(fault);
+        }
+    }
+
+    /** What went wrong, by its kind alone: the words of a fault can hold a path or a name. */
+    static String kind(Throwable fault) {
+        return fault.getClass().getName();
+    }
+
+    private static void broken(Throwable fault) {
+        broken(kind(fault));
+    }
+
+    /** Nothing may come out of here: it is where all faults end. */
+    private static void broken(String why) {
+        Session ended = session != null ? session : saving;
+        session = null;
+        saving = ended; // it is still being written, and a game that closes waits for that
+        changed = System.nanoTime();
+        try {
+            if (ended != null) ended.end("fault " + why);
+        } catch (Throwable again) {
             // it could not even be ended. What was written until now is in the file
         }
-        card("The recording stopped", "Something went wrong: " + why, "What was recorded until then is in " + saved, 0);
+        title = "The recording stopped";
+        text = "Something went wrong: " + why;
+        hint = ended == null ? "" : "What was recorded until then is in " + where(ended);
+        cardTicks = 0;
     }
 
     /** A fault here must never take the game down with it. */
@@ -148,8 +200,8 @@ public final class Trainer implements ClientModInitializer {
         if (session == null) return;
         try {
             work.run();
-        } catch (RuntimeException fault) {
-            broken(fault.toString());
+        } catch (Throwable fault) {
+            broken(fault);
         }
     }
 
@@ -172,7 +224,16 @@ public final class Trainer implements ClientModInitializer {
     }
 
     public static void key(int action, KeyEvent event) {
-        if (session != null) guarded(() -> session.key(action, InputConstants.getKey(event)));
+        try {
+            InputConstants.Key key = InputConstants.getKey(event);
+            if (key.equals(KeyMappingHelper.getBoundKeyOf(record))) {
+                if (action == 1) pressed = true;
+                else if (action == 2 && !pressed) repeated = true;
+            }
+            if (session != null) session.key(action, key);
+        } catch (Throwable fault) {
+            broken(fault);
+        }
     }
 
     public static void taken() {
@@ -202,6 +263,17 @@ public final class Trainer implements ClientModInitializer {
     // ---- what is shown ----
 
     public static void draw(GuiGraphicsExtractor graphics) {
+        try {
+            tryDraw(graphics);
+        } catch (Throwable fault) {
+            // when it is the card that cannot be drawn, there is no way left to say so
+            boolean card = session == null;
+            broken(fault);
+            if (card) title = "";
+        }
+    }
+
+    private static void tryDraw(GuiGraphicsExtractor graphics) {
         Minecraft minecraft = Minecraft.getInstance();
         if (session != null) {
             String time = String.format("%d:%02d", session.seconds() / 60, session.seconds() % 60);
