@@ -1,7 +1,13 @@
 import { distance, find, seenAgo, tagText } from './look.js';
-import { travel } from './travel.js';
+import { MAX_SEARCH, NO_WAY, travel } from './travel.js';
 
 const REACH_BLOCK = 1.5; // from the middle of a solid block to that of any beside it
+const AHEAD = 24; // blocks. Those nearer are sent without asking, also with see-all
+const REGION = 48; // how far ahead to ask for what is there. The rest comes on the way
+const ASIDE = 10; // for ways around
+const FAR_ASIDE = 24; // when there is none in that, as to a cave whose mouth is off to the side
+const SEARCH_BY_TYPE = 60; // blocks walked on top of twice the way there, for a way that is known but goes far around
+const FULL_AIR = 300; // states, less with the head under water
 const NEAR_TAG = 1; // to somebody of whom only the name tag is seen
 const MEMORY_MS = 3000; // seen longer ago than this it may well have moved
 const IN_WATER = {
@@ -15,7 +21,7 @@ export async function goTo(ctx, { target, closeness = 3, range = 64 }) {
     const found = await find(ctx, target, range, true);
     if (!found) return;
     const before = await ctx.nextState();
-    const { reason, water } = await travel(ctx, goalAt(ctx, found, closeness));
+    const { reason, water } = await journey(ctx, found, closeness, { search: target.block_loc ? undefined : BY_TYPE });
     let state = await ctx.nextState();
     for (let i = 0; i < 10; i++) { // comes to a stand
         const next = await ctx.nextState();
@@ -58,15 +64,54 @@ function groundOf({ body }, { block, entity, point }) {
     return block ? { x: block[0] + 0.5, y: block[1], z: block[2] + 0.5 } : point;
 }
 
+/** With see-all: has the blocks between here and a goal in the memory before a way is planned through them. */
+async function learnAhead(ctx, goal, near, aside = ASIDE) {
+    const state = await ctx.nextState();
+    const away = distance(goal, state);
+    // under water every second counts, and what is near is known
+    if (away < near || state.in_water && state.air < FULL_AIR) return;
+    if (state.in_water) await ctx.body.hold(['jump']); // the head stays out meanwhile
+    const share = Math.min(1, REGION / away);
+    const ends = ['x', 'y', 'z'].map(axis => [state[axis], state[axis] + (goal[axis] - state[axis]) * share].sort((a, b) => a - b));
+    const sides = [aside, ASIDE, aside]; // far up and down is seldom of use, and would double what is asked for
+    await ctx.body.learnRegion(ends.map(([low], i) => Math.floor(low) - sides[i]), ends.map(([, high], i) => Math.floor(high) + sides[i]), () => ctx.check());
+    ctx.check();
+    if (state.in_water) await ctx.body.hold([]);
+}
+
+/**
+ * As search in travelTo, for the nearest of a type and not a place somebody named. See-all knows of many that are closed in,
+ * and without this it ran about for 200 blocks before it gave one up. In sight it changes nothing.
+ */
+export const BY_TYPE = 'by type';
+
 /**
  * Goes to a target by what was seen on the way, for a skill that goes on there. It may end in water then.
  * @param {{name, point, block, entity}} target - as find in look.js gives it. An entity is followed when it moves.
  * @param {number} near - how close to get, in blocks. As close as one can stand when that is less.
- * @param {number} [search] - how many blocks to walk without getting nearer before it gives up. For what is not worth a long search.
+ * @param {number | BY_TYPE} [search] - how many blocks to walk without getting nearer before it gives up. For what is not worth a long search.
  * @returns {Promise<string | null>} why it did not get there, in words, or null when it did.
  */
 export async function travelTo(ctx, target, near, search) {
-    return (await travel(ctx, goalAt(ctx, target, near), { stay: true, search })).reason;
+    return (await journey(ctx, target, near, { stay: true, search })).reason;
+}
+
+/** The same, with more of what came of it: {reason, water}, as travel has it. stay: it may end in deep water. */
+async function journey(ctx, target, near, { stay = false, search }) {
+    const { sees_all } = ctx.body;
+    if (search === BY_TYPE && sees_all) {
+        // following a player who walks on takes longer than getting to what stays where it is
+        search = (target.entity?.player ? MAX_SEARCH : SEARCH_BY_TYPE) + 2 * distance(groundOf(ctx, target), await ctx.nextState());
+        const first = await journey(ctx, target, near, { stay, search });
+        if (first.reason !== NO_WAY || first.water === 'no air') return first;
+        await learnAhead(ctx, groundOf(ctx, target), 0, FAR_ASIDE);
+        const second = await journey(ctx, target, near, { stay, search });
+        return { ...second, water: second.water ?? (second.reason ? first.water : undefined) };
+    }
+    if (search === BY_TYPE) search = undefined;
+    // far down is not sent without asking, and without a search all of the way has to be known
+    if (sees_all) await learnAhead(ctx, groundOf(ctx, target), search === undefined ? AHEAD : 6);
+    return travel(ctx, goalAt(ctx, target, near), { stay, search });
 }
 
 function goalAt(ctx, target, near) {

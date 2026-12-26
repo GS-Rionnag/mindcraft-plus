@@ -56,8 +56,13 @@ export class Track {
         return this.in_view || this.untagged < OUT_OF_VIEW;
     }
 
-    /** The point over their head where the name tag is, or would be. */
+    _owns(tag) {
+        return this.player === undefined ? tag.id === this.id : tag.player === this.player;
+    }
+
+    /** The point over their head where the name tag is, or undefined when none was shown lately, as always with see-all. */
     get tag_at() {
+        if (!this.memory.tags?.some(tag => this._owns(tag))) return undefined;
         const { x, y, z, height = 1.8 } = this.at;
         return { x, y: y + height + 0.5, z };
     }
@@ -98,8 +103,7 @@ export class Track {
     /** Out of view themselves: where their name tag is. That tells no way they took, only about where they are. */
     _updateByTag() {
         const { memory } = this;
-        const own = (tag) => !tag.seen && (this.player === undefined ? tag.id === this.id : tag.player === this.player);
-        const tag = memory.tags?.findLast(own);
+        const tag = memory.tags?.findLast(tag => !tag.seen && this._owns(tag));
         if (!tag || tag === this.tag || !(tag.seen_at > (this.last?.seen_at ?? 0))) return;
         if (!this.found) this.samples = [];
         this.tag = this.at = tag;

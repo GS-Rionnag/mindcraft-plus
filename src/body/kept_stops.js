@@ -25,6 +25,12 @@ export class KeptStops {
         this._write();
     }
 
+    /** Writes nothing any more. */
+    close() {
+        clearTimeout(this.retry);
+        this.file = null;
+    }
+
     /** Makes the file say what stops says. While another program holds it open that fails, and is tried again. */
     _write(again = false) {
         if (!this.file) return;

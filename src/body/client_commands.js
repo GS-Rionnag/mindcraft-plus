@@ -2,12 +2,13 @@ import { actionsList } from '../agent/commands/actions.js';
 import { queryList } from '../agent/commands/queries.js';
 import { TASKS } from './skills/index.js';
 import { craftingPlan } from './skills/craft.js';
-import { entitiesText, inventoryText, tagsText, viewText } from './skills/look.js';
+import { entitiesText, inventoryText, tagsText, viewText, whereSeen } from './skills/look.js';
 
 // The commands an agent has when it plays through the owner's client: those whose skills are rebuilt on the body, and
 // those that need no body. Names and params are the same as with mineflayer, and are taken from there.
 
 const pad = (text) => '\n' + text + '\n';
+const heading = (agent, what) => `${what} ${whereSeen(agent.body)}`.toUpperCase().replaceAll(' ', '_');
 const from = (list, name) => list.find(command => command.name === name);
 
 /** A mineflayer command with another way of doing it. */
@@ -46,11 +47,11 @@ export function clientQueries() {
         }),
         rebuilt(queryList, '!nearbyBlocks', {
             description: 'Get the blocks in view, and where the nearest of each type is. You do not see behind you or behind other blocks: use lookAt to turn.',
-            perform: needsWorld(async (agent) => `BLOCKS_IN_VIEW${viewText(await agent.recentView(), agent.body.state)}`),
+            perform: needsWorld(async (agent) => `${heading(agent, 'BLOCKS')}${viewText(await agent.recentView(), agent.body.state)}`),
         }),
         rebuilt(queryList, '!entities', {
             description: 'Get the players and entities in view, with the id of each, and the name tags on the screen, which also show through walls.',
-            perform: needsWorld(async (agent, range) => `ENTITIES_IN_VIEW${entitiesText(await agent.recentView(), agent.body.state, range)}${tagsText(agent.body.memory, agent.body.state, range)}`),
+            perform: needsWorld(async (agent, range) => `${heading(agent, 'ENTITIES')}${entitiesText(await agent.recentView(), agent.body.state, range)}${tagsText(agent.body.memory, agent.body.state, range)}`),
         }),
         rebuilt(queryList, '!getCraftingPlan', {
             perform: needsWorld(async (agent, item_name, num) => craftingPlan(await agent.body.inventory(), item_name, num)),
