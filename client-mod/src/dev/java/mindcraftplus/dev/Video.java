@@ -39,7 +39,7 @@ import org.lwjgl.opengl.GL30;
  * width, height} and H.264 as Annex B. The test sends back "got n", and without these the video stops.
  */
 final class Video {
-    private static final int BUFFERS = 4; // pictures on their way from the graphics card
+    private static final int BUFFERS = 6; // pictures on their way from the graphics card
     private static final int SPARE = 6; // pictures ffmpeg has not taken yet. With more some are left out, so that the game never waits for it
     private static final long SECOND = 1_000_000_000L;
     private static final long ON_THE_WAY_MS = 1500; // the page shows them this much later, so that they come evenly
@@ -49,6 +49,9 @@ final class Video {
     private static final double ENOUGH = 0.9; // of the pictures that were due, or half as many are
 
     private record Shot(byte[] pixels, long at, long tick) {}
+
+    /** A picture where the graphics card put it. */
+    private record Mapped(GpuBuffer buffer, GpuBuffer.MappedView view, long at, long tick) {}
 
     private record Way(long n, long sent) {}
 
@@ -69,6 +72,7 @@ final class Video {
     private final int size;
     private final Socket socket;
     private final Process ffmpeg;
+    private final BlockingQueue<Mapped> mapped = new LinkedBlockingQueue<>();
     private final BlockingQueue<Shot> shots = new LinkedBlockingQueue<>();
     private final BlockingQueue<byte[]> spare = new LinkedBlockingQueue<>();
     private final ConcurrentLinkedQueue<Shot> inside = new ConcurrentLinkedQueue<>(); // what ffmpeg works on. It gives them back in order
@@ -107,6 +111,7 @@ final class Video {
             throw new UncheckedIOException("no video: " + e.getMessage(), e);
         }
         for (int i = 0; i < SPARE; i++) spare.add(new byte[size]);
+        thread("fetch", this::fetch);
         thread("in", this::write);
         thread("out", this::send);
         thread("got", this::listen);
@@ -210,14 +215,7 @@ final class Video {
                 return;
             }
             long began = System.nanoTime();
-            byte[] pixels = spare.poll();
-            if (pixels != null) {
-                try (GpuBuffer.MappedView view = RenderSystem.getDevice().createCommandEncoder().mapBuffer(buffer, true, false)) {
-                    view.data().get(0, pixels);
-                }
-                shots.add(new Shot(pixels, at, tick));
-            }
-            buffers.add(buffer);
+            mapped.add(new Mapped(buffer, RenderSystem.getDevice().createCommandEncoder().mapBuffer(buffer, true, false), at, tick));
             Drawing.fetch_pace.add(System.nanoTime() - began);
         }, 0);
     }
@@ -244,7 +242,30 @@ final class Video {
         GlStateManager._glFramebufferTexture2D(where, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, ((GlTexture) texture).glId(), 0);
     }
 
+    private void giveBack(Mapped picture) {
+        picture.view.close();
+        if (over) picture.buffer.close();
+        else buffers.add(picture.buffer);
+    }
+
     // ---- in threads of its own ----
+
+    /** Copies the pictures out of the memory they share with the graphics card. It takes 2 ms for each, which the game has better uses for. */
+    private void fetch() {
+        try {
+            while (!over || !mapped.isEmpty()) {
+                Mapped picture = mapped.poll(STILL_MS, TimeUnit.MILLISECONDS);
+                if (picture == null) continue;
+                byte[] pixels = over ? null : spare.poll();
+                if (pixels != null) {
+                    picture.view.data().get(0, pixels);
+                    shots.add(new Shot(pixels, picture.at, picture.tick));
+                }
+                Minecraft.getInstance().execute(() -> giveBack(picture));
+            }
+        } catch (InterruptedException ignored) { } // nobody does that
+    }
+
 
     /** Hands the pictures to ffmpeg, and the last one again when there is none for a while. */
     private void write() {

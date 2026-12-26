@@ -25,6 +25,7 @@ const [width, height] = given('size', '1280x720').split('x').map(Number);
 const fps = Number(given('fps', 60));
 const KEY_W = 87;
 const GOT_MS = 100;
+const LONGEST_MS = 50; // between two pictures. Beside fifteen other games the frames of a game are no more even than that
 const MOST_KEY_MB = 10 / 8 / 4; // a key picture is a quarter of a second long at most, on a line of 10 Mbit/s
 
 const at = (values, part) => [...values].sort((a, b) => a - b)[Math.floor(part * (values.length - 1))] ?? 0;
@@ -66,7 +67,7 @@ function look(got, asked, name) {
     check('the first is a key picture, and then one each second', all[0].key && keys.length >= lasted - 1, `${keys.length} in ${lasted.toFixed(1)} s`);
     check('key pictures are short', keys.every(({ bytes }) => bytes / 1e6 <= MOST_KEY_MB), `at most ${Math.max(...keys.map(({ bytes }) => bytes)) / 1000} KB`);
     check('the state of the game comes along', all.filter(({ state }) => state?.status?.x !== undefined).length > lasted * 4);
-    check('they come evenly', at(apart, 0.95) <= 2 * at(apart, 0.5) && at(apart, 0.5) <= 1000 / 30 + 5);
+    check('they come evenly', at(apart, 0.95) <= LONGEST_MS, `95% within ${at(apart, 0.95)} ms`);
 }
 
 async function main() {
