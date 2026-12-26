@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { Feedback } from '../wall/feedback.js';
 import { Films } from '../wall/films.js';
 import { PublicPage, servePublic } from '../wall/public.js';
+import { OwnerPage } from '../wall/public_owner.js';
 import { PublicFilms, cleanJpeg } from '../wall/public_films.js';
 import { Limits, Measure, visitorOf } from '../wall/public_limits.js';
 import { PublicState } from '../wall/public_state.js';
@@ -210,7 +211,7 @@ test('there is only what is on the list of addresses, and only to look at', asyn
             for (const method of ['POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS', 'TRACE', 'PROPFIND']) assert.equal(status(await get(where, {}, method)), 404, `${method} ${where}`);
         }
         const odd = ['/index.html', '/public.js', '/app.js', '/live', '/films', '/feedback', '/public', '/wishes', '/kept/x', '//', '/./', '/?', '/?a=b', '/now.json?x=1', '/page.json/', '/%2e%2e/public.js', '/../server.js', '/..%2f..%2fkeys.json', '/film/../../x.mp4', '\\', '/film/..\\x.mp4',
-            `/film/${'a'.repeat(32)}.mp4`, `/film/${'a'.repeat(32)}.mp4%00`, `/picture/${'A'.repeat(32)}.jpg`, '/live/0000000000000000.jpg', '/constructor', '/__proto__', '/toString', 'http://127.0.0.1:8600/films', 'http://127.0.0.1/', '*', `/${'a'.repeat(9000)}`, '/C:/Windows/win.ini', '/con', '/page.json\t', '/#x'];
+            `/film/${'a'.repeat(32)}.mp4`, `/film/${'a'.repeat(32)}.mp4%00`, `/picture/${'A'.repeat(32)}.jpg`, '/live/0000000000000000.jpg', '/live/0000000000000000.mp4', '/live/0000000000000000.webm', '/live/0000000000000000/video', '/live?big=1', '/now.json?big=1', '/constructor', '/__proto__', '/toString', 'http://127.0.0.1:8600/films', 'http://127.0.0.1/', '*', `/${'a'.repeat(9000)}`, '/C:/Windows/win.ini', '/con', '/page.json\t', '/#x'];
         for (const where of odd) {
             const answer = await get(where);
             assert.ok([404, 0].includes(status(answer)), `${where}: ${status(answer)}`);
@@ -307,6 +308,15 @@ test('one picture a second for all, and none when nobody looks or it is not sure
     } finally {
         await close();
     }
+});
+
+test('the public page never asks for the smooth video of a test, only for a small picture a second', () => {
+    const sent = [];
+    const owner = new OwnerPage({ port: 1, told: () => {}, picture: () => {} });
+    owner.socket = { readyState: 1, send: text => sent.push(JSON.parse(text)), close: () => {} };
+    owner.look(['here/1798231387915-1']);
+    // each word of it, so that nobody adds one without coming here
+    assert.deepEqual(sent, [{ look: { tiles: { 'here/1798231387915-1': 640 }, big: null, small: true } }]);
 });
 
 // ---- together with the owner's page ----
