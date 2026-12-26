@@ -372,6 +372,22 @@ test('to place a block it looks down in front first, and does not turn', async t
     assert.ok(turned < 60, `turned ${turned.toFixed(0)}`);
 });
 
+test('a doorway that was told only after the head had gone by is turned to all the same', async t => {
+    const world = new SimWorld();
+    world.fill(-3, 64, -3, 3, 67, 3, 'stone');
+    world.fill(-2, 64, -2, 2, 66, 2, 'air');
+    world.fill(0, 64, -3, 0, 65, -3, 'air');
+    const { body } = await look(t, faceOpenSpace, { world, prepare: body => {
+        const { memory } = body, learn = memory.learn.bind(memory), late = [];
+        memory.learn = seen => { late.push(seen); };
+        body.on('state', () => { if (!body.round) late.splice(0).forEach(learn); });
+        const { player } = body;
+        player.pos.z = 1.5; // near the wall ahead
+    } });
+    assert.equal(body.state.target, null);
+    assert.ok(Math.abs(wrap(body.yaw)) > 160, `it looks along ${wrap(body.yaw).toFixed(0)}`);
+});
+
 test('of a wide opening behind it takes the end that is nearer', () => {
     const world = new SimWorld();
     const state = { x: 0.5, eye: 65.62, z: 0.5, yaw: 0, half_view: 51 };

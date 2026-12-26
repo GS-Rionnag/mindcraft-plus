@@ -125,9 +125,10 @@ export async function faceOpenSpace(ctx) {
         return !state.target;
     };
     if (await look(openWay(body.memory, state, state.yaw) ?? state.yaw)) return; // mostly it was only the ground
+    // the way one came in by is mostly out of view, and remembered
+    const known = () => openWay(body.memory, state, state.yaw, tried) ?? openWay(body.memory, { ...state, yaw: state.yaw + 180, half_view: BEHIND }, state.yaw, tried, true);
     for (let i = 0; i < 2; i++) {
-        // the way one came in by is mostly out of view, and remembered
-        const yaw = openWay(body.memory, state, state.yaw, tried) ?? openWay(body.memory, { ...state, yaw: state.yaw + 180, half_view: BEHIND }, state.yaw, tried, true);
+        const yaw = known();
         if (yaw === null) break;
         if (await look(yaw)) return;
     }
@@ -135,7 +136,11 @@ export async function faceOpenSpace(ctx) {
         const yaw = openWay(body.memory, now, rests_at, tried);
         return yaw === null ? null : { yaw, pitch: 0 };
     };
-    if (await lookAround(ctx, { notice, height: [0, 0], way: airySide(body.memory, state) })) await settle(ctx);
+    if (await lookAround(ctx, { notice, height: [0, 0], way: airySide(body.memory, state) })) return settle(ctx);
+    // a narrow doorway can be told only when it is off the screen again
+    state = await ctx.nextState();
+    const missed = known();
+    if (missed !== null) await look(missed);
 }
 
 /**
