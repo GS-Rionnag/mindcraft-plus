@@ -108,3 +108,9 @@ test('the owner stops fillBlocks at once, with everything let go', async () => {
     assert.equal(body.placed.length, 4);
     assert.deepEqual(body.keys, []);
 });
+
+test('fillBlocks builds on top of a chest, for which it sneaks, and from there to the sides', async () => {
+    const { status, message, there } = await fill(w => w.set(0, 64, 4, 'chest'), [-1, 65, 4, 1, 65, 4]);
+    assert.equal(status, 'done', message);
+    assert.equal(there, 3);
+});

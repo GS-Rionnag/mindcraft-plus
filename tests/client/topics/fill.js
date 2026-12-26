@@ -68,7 +68,8 @@ const SCENES = {
         const box = [2, F, 2, 4, F + 1, 4];
         const result = await run('fillBlocks', params('air', box));
         const there = await countBlocks(cells(box), 'air');
-        const ground = await countBlocks(cells([2, F - 1, 2, 4, F - 1, 4]), 'grass_block');
+        const under = cells([2, F - 1, 2, 4, F - 1, 4]);
+        const ground = await countBlocks(under, 'grass_block') + await countBlocks(under, 'dirt'); // which grass turns to under planks
         return result.done && there === 18 && ground === 9 ? null : `${there} of 18 free, ${ground} of 9 of the ground left: ${tell(result)}`;
     }],
     'the owner stops it': [[STONE], async (run) => {

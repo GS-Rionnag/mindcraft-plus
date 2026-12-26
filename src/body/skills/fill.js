@@ -1,5 +1,5 @@
 import { HURTS } from '../path/blocks.js';
-import { HOTBAR, itemCounts, middleOf, placeText, plain } from './hands.js';
+import { HOTBAR, itemCounts, middleOf, placeText, plain, sameBlock } from './hands.js';
 import { takeInHand } from './items.js';
 import { distance, flatDistance, settle, yawTo } from './look.js';
 import { CannotDig, digAll, turnTo } from './mine.js';
@@ -122,12 +122,14 @@ class Filling {
 
     // ---- what to click on ----
 
-    /** Whether nothing that was seen is between an eye and a point just before a block. */
-    clear(eye, point) {
+    /** Whether nothing that was seen is between an eye and a point just before a block, which is ground. */
+    clear(eye, point, ground) {
         const way = [point.x - eye.x, point.y - eye.y, point.z - eye.z];
         const length = Math.hypot(...way);
         for (let d = 0.1; d < length - 0.02; d += 0.1) {
-            const block = this.memory.get(...[eye.x, eye.y, eye.z].map((v, i) => Math.floor(v + way[i] * d / length)));
+            const at = [eye.x, eye.y, eye.z].map((v, i) => Math.floor(v + way[i] * d / length));
+            if (sameBlock(at, ground)) return true; // over the top of a chest is still its own place
+            const block = this.memory.get(...at);
             if (block && !isAir(block) && !(block.liquid && block.top === undefined)) return false; // the crosshair stops at grass too
         }
         return true;
@@ -139,17 +141,20 @@ class Filling {
         for (const { side, way } of FACES) {
             const ground = at.map((v, i) => v - way[i]);
             const block = this.get(ground);
-            if (!block || block.top !== 1 || block.bottom !== 0 || HURTS.has(block.name)) continue;
+            if (!block || block.bottom !== 0 || HURTS.has(block.name)) continue;
+            // the top of a chest or a slab is lower, and beside it there may be nothing where one would click
+            if (block.top !== 1 && !(side === 'up' && block.top >= 0.5 && block.top < 1)) continue;
             const middle = middleOf(ground);
             for (const [a, b] of [[0, 0], [0.3, 0], [-0.3, 0], [0, 0.3], [0, -0.3]]) {
                 const point = { x: middle.x + way[0] * 0.51, y: middle.y + way[1] * 0.51, z: middle.z + way[2] * 0.51 };
+                if (side === 'up') point.y = ground[1] + block.top + 0.01;
                 const across = ['x', 'y', 'z'].filter((_, i) => !way[i]);
                 point[across[0]] += a;
                 point[across[1]] += b;
                 const before = (eye.x - point.x) * way[0] + (eye.y - point.y) * way[1] + (eye.z - point.z) * way[2];
-                if (before < 0.15 || distance(point, eye) > REACH || !this.clear(eye, point)) continue;
+                if (before < 0.15 || distance(point, eye) > REACH || !this.clear(eye, point, ground)) continue;
                 // not along the edge of another block, where the crosshair ends up on that one
-                if (across.some(axis => [-0.12, 0.12].some(off => !this.clear(eye, { ...point, [axis]: point[axis] + off })))) continue;
+                if (across.some(axis => [-0.12, 0.12].some(off => !this.clear(eye, { ...point, [axis]: point[axis] + off }, ground)))) continue;
                 // on top of a block it comes out as one means it, also a log. A chest one has to sneak for
                 found.push({ ground, side, point, cost: (side === 'up' ? 0 : 0.4) + (needsSneak(block.name) ? 2 : 0) });
                 break;
