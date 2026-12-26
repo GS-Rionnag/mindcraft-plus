@@ -35,10 +35,16 @@ export function begun(key) {
 }
 export function setBegun(key, words) {
     only_here.delete(key);
+    const store = () => words ? localStorage.setItem(key, JSON.stringify(words)) : localStorage.removeItem(key);
+    try { return store(); } catch { /* perhaps there is no room */ }
+    // words go before the pictures they are about
     try {
-        if (words) localStorage.setItem(key, JSON.stringify(words));
-        else localStorage.removeItem(key);
-    } catch { if (words) only_here.set(key, words); }
+        if (!key.startsWith('seen-')) {
+            for (const name of Object.keys(localStorage)) if (name.startsWith('seen-')) localStorage.removeItem(name);
+            return store();
+        }
+    } catch { /* it stores nothing */ }
+    if (words) only_here.set(key, words);
 }
 /** All that were begun under names that start like this: [[key, words]]. */
 export function allBegun(start) {
