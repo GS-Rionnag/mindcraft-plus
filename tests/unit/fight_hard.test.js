@@ -293,6 +293,18 @@ test('one that lies dying is no enemy that comes too near', async () => {
 
 // ---- what the second review found ----
 
+test('it does not run about for long when it cannot get to any of them', async () => {
+    const world = new SimWorld();
+    world.fill(-2, 64, 4, 4, 64, 10, 'oak_fence');
+    const cows = Array.from({ length: 6 }, (_, i) => at('cow', -0.5 + i % 3 * 1.5, 6 + 2 * Math.floor(i / 3)));
+    const { body, log, failed } = await among(cows, attack('cow'), { world, known: true });
+    assert.equal(failed, true, log);
+    assert.match(log, /cannot (get to|hit) the cow/);
+    assert.ok(body.ticks < 20 * 20, `${body.ticks / 20} s`);
+    const far = Math.max(...body.trace.map(({ x, z }) => Math.hypot(x - 1, z - 7)));
+    assert.ok(far < 15, `${far.toFixed(0)} blocks off`);
+});
+
 test('an enemy behind a trunk is not struck off because others come up', async () => {
     const world = new SimWorld();
     world.fill(0, 64, 3, 0, 67, 3, 'oak_log');

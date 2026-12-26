@@ -6,6 +6,7 @@ import { along, inShallows, inWater, lineTo, step, wayOut } from './footwork.js'
 import { HOTBAR } from './hands.js';
 import { distance, find, flatDistance, yawTo } from './look.js';
 import { CutShort, Stance, cutShort, wrap } from './stance.js';
+import { NO_WAY as NONE_NEAR } from './travel.js';
 import { travelTo } from './walk.js';
 
 // Fighting. Whether to fight, whom, with a blow, a bow or the feet, and down to what health, is for the model to say, by the task it runs.
@@ -36,6 +37,7 @@ const BEHIND = 40; // states for which one that hit and was not seen is taken to
 const TURN = 14; // states to turn round to it
 const JUMP = 14; // states
 const NO_NEARER = 20 * 8; // states of a journey that brings it no nearer
+const STRAY = 10; // blocks. Where no known way leads to it, it would go and look at ground it does not know, ever further off
 const NO_WAY = 3; // journeys that led nowhere
 const NO_WAYS = 5; // of them, to whomever, after which the others are not tried either
 const NO_BLOW = 20; // states with the weapon ready and it in reach, after which it goes round to hit it from elsewhere
@@ -569,7 +571,7 @@ export class Fight {
         };
         let reason = null, there = false;
         try {
-            reason = await travelTo(cutShort(this.ctx, comesUp), { name: foe.type, point: foe, entity: foe }, foe.type === 'creeper' ? CREEPER_LIGHTS + 1 : 1.5);
+            reason = await travelTo(cutShort(this.ctx, comesUp), { name: foe.type, point: foe, entity: foe }, foe.type === 'creeper' ? CREEPER_LIGHTS + 1 : 1.5, undefined, STRAY);
         } catch (error) {
             if (!(error instanceof CutShort)) throw error;
         }
@@ -582,7 +584,7 @@ export class Fight {
         const cut_for = cut && !nearer ? (this.cut_for.get(foe.id) ?? 0) + since : 0;
         this.cut_for.set(foe.id, cut_for >= NO_NEARER ? 0 : cut_for);
         if (reason || !there && !nearer && this.state.health >= health && (!cut || cut_for >= NO_NEARER)) {
-            this.no_way.set(foe.id, (this.no_way.get(foe.id) ?? 0) + 1);
+            this.no_way.set(foe.id, reason === NONE_NEAR ? NO_WAY : (this.no_way.get(foe.id) ?? 0) + 1);
             this.no_ways++;
         } else if (!cut) {
             this.no_way.delete(foe.id);
