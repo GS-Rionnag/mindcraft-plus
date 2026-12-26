@@ -56,7 +56,8 @@ final class Video {
     private static final long JUDGED = SECOND;
     private static final double BEGINS = 0.87; // share of the frames that came, see judge()
     private static final double GOOD = 0.93; // then all pictures are made
-    private static final double BAD = 0.8; // and then half as many. One second in which the game stands is not enough for that
+    private static final double BAD = 0.88; // and then half as many: two pictures missing several times a second are worse to look at
+    private static final double WORST = 0.5; // that one second counts, so that the game may stand still once
     private static final long TRIED_AGAIN = 10 * SECOND; // for all of them, after so long. Twice as long after each time that did not last
     private static final long TRIED_AT_MOST = 160 * SECOND;
     private static final long LASTED = 60 * SECOND;
@@ -312,12 +313,14 @@ final class Video {
         slot += step;
         frames++;
         long late = System.nanoTime() - slot;
-        if (late > CATCHES_UP * step) {
-            long left_out = late / step;
-            slot += left_out * step;
-            frames += left_out;
-            lost += left_out;
-        }
+        long left_out = 0;
+        // a game that cannot make 60 frames makes one less between two pictures, so that the pictures come evenly
+        if (slot < due && late > step / 2) left_out = 1;
+        // one after the other when it is only a little too slow: one picture missing is hardly seen, two are
+        if (late > CATCHES_UP * step) left_out = Math.max(left_out, late / step - 1);
+        slot += left_out * step;
+        frames += left_out;
+        lost += left_out;
         for (long left; (left = slot - System.nanoTime()) > 0; ) {
             if (left > SPIN) LockSupport.parkNanos(left - SPIN);
             else Thread.onSpinWait();
@@ -331,7 +334,7 @@ final class Video {
     private void judge(long now) {
         if (now - judged < JUDGED) return;
         judged = now;
-        came += ((frames == 0 ? 0 : 1 - (double) lost / frames) - came) / 6;
+        came += (Math.max(WORST, frames == 0 ? 0 : 1 - (double) lost / frames) - came) / 6;
         frames = lost = 0;
         if (full > SECOND / 31) return;
         if (every == full && came < BAD) {

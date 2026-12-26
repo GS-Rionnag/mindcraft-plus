@@ -56,6 +56,15 @@ test('a watched test counts more only until it ends, however it ends', { skip: !
     };
     await watched(child => child.stdin.write('end'));
     assert.equal(weight(), 100, 'it left by process.exit');
+    // another game of the same run begins while this one is watched
+    const child = spawn(process.execPath, ['--input-type=module', '-e', `import { goFirst } from '${card}'; await goFirst(true); console.log('first'); setTimeout(() => process.exit(), 6000);`], { stdio: ['ignore', 'pipe', 'inherit'] });
+    await once(child.stdout, 'data');
+    await likeOthers();
+    assert.equal(weight(), 100);
+    await new Promise(resolve => { setTimeout(resolve, 4700); });
+    assert.equal(weight(), 10000, 'the watched one has it again');
+    await once(child, 'exit');
+    assert.equal(weight(), 100);
     await watched(child => child.kill('SIGKILL'));
     assert.equal(weight(), 10000);
     await likeOthers();
