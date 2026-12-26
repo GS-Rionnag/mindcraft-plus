@@ -16,6 +16,7 @@ import { game, removeTemp, root } from './lib/places.js';
 import { relay, startRelay } from './lib/relay.js';
 import { task } from './lib/task.js';
 import { about, doing, part } from './lib/wall.js';
+import { PRICES } from '../../src/body/works/prices.js';
 import { F, SCENES } from './works_scenes.js';
 
 const args = process.argv.slice(2);
@@ -80,7 +81,7 @@ async function walk(app, name, change, picture) {
     const stands = Object.entries({ inventory: at(({ op }) => op === 'inventory'), plays: at(({ op }) => op === 'play'), keys: at(({ op, keys: down }) => op === 'play' && down) }).map(([what, tick]) => [what, tick - start]);
     const { first } = done[0] ?? {}, step = states[Math.max(0, began)].tick;
     return {
-        name, change, x, arrived: result.done && came >= 0 && Math.hypot(now.x - to[0] - 0.5, now.z - to[2] - 0.5) < 2, ticks: came < 0 ? null : states[came].tick - states[Math.max(0, began)].tick,
+        name, change, x, arrived: result.done && came >= 0 && Math.hypot(now.x - to[0] - 0.5, now.z - to[2] - 0.5) < 2, ticks: came < 0 ? null : states[came].tick - start, // with the time it stands before the first step
         // ticks from its first question about digging to the answer, and to its first step
         answer: first && first.answered - first.asked, step: first && step - first.asked,
         stands: { task: start - states[0].tick, ...Object.fromEntries(stands), moves: step - start, ops: asked.slice(0, 8).map(({ op, after }) => `${op} ${tickAt(after) - start}`) },
@@ -104,8 +105,10 @@ function judge(name, rows) {
     check(`${name}: it was not hurt`, [...mine, ...round].every(({ least }) => least === 20));
     const jobs = mine.flatMap(row => row.jobs.filter(({ end }) => end === 'done'));
     if (jobs.length) {
+        // what is reckoned has the stop and running again in it, and what it took ends with the last block
+        const within = middle(jobs.map(({ taken, reckoned }) => taken / reckoned)) <= 1.1 && middle(jobs.map(({ taken, reckoned }) => taken / (reckoned - PRICES.standing))) >= 0.8;
         check(`${name}: the button went down once for each job`, mine.every(row => row.presses === row.jobs.length), mine.map(({ presses }) => presses).join(' '));
-        check(`${name}: a job took ${jobs.map(({ taken }) => taken).join(', ')} ticks, reckoned ${jobs.map(({ reckoned }) => reckoned).join(', ')}`, Math.abs(middle(jobs.map(({ taken, reckoned }) => taken / reckoned)) - 1) <= 0.25);
+        check(`${name}: a job took ${jobs.map(({ taken }) => taken).join(', ')} ticks, reckoned ${jobs.map(({ reckoned }) => reckoned).join(', ')}`, within);
     }
 }
 
