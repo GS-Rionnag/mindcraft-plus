@@ -3,9 +3,10 @@ import path from 'path';
 import process from 'process';
 import { REACTION_TICKS } from './human.js';
 import { fits, orderText, parseOrders } from './orders.js';
+import { SEE_ALL_FOLDER } from './see_all_folder.js';
 import { approachOf, hurters } from './skills/danger.js';
 import { isBlow, isLit, isShooter, isThreat } from './skills/foes.js';
-import { lineOver } from './skills/ground.js';
+import { isHidden, lineOver } from './skills/ground.js';
 import { offeredBy } from './skills/index.js';
 import { distance, flatDistance, yawTo } from './skills/look.js';
 import { along } from './skills/footwork.js';
@@ -70,6 +71,9 @@ export function roomBeside(memory, state, yaw) {
     return sides.some(({ unseen }) => unseen) ? undefined : false;
 }
 
+/** Whether a creature is behind blocks, which only see-all has in the memory. */
+const isBehind = (memory, state, { x, y, z, height = 1 }) => [0.1, height * 0.85].every(up => isHidden(memory, state, [x, y + up, z].map(Math.floor)));
+
 /** Where a creature is, as one says it: "12 ahead". */
 function whereabouts(entity, state, way) {
     if (entity.unseen) return Math.abs(wrap(entity.from - state.yaw)) > 90 ? 'behind' : 'near';
@@ -83,6 +87,7 @@ class Book {
     constructor(file, keep) {
         this.file = file;
         this.orders = new Map(); // name: {text, rows, asked}
+        this.of_sight = null; // those, while see-all is on
         if (!file) return;
         try {
             const { mindcraft, orders } = JSON.parse(readFileSync(file, 'utf8'));
@@ -92,9 +97,16 @@ class Book {
         }
     }
 
+    /** See-all begins with the orders of sight. What is written in it may come from what only it knows, so that ends with it and is in no file. */
+    switchTo(see_all) {
+        this.orders = this.of_sight ?? this.orders;
+        this.of_sight = see_all ? this.orders : null;
+        if (see_all) this.orders = new Map(this.orders);
+    }
+
     set(name, about) {
         this.orders.set(name, about);
-        if (!this.file) return;
+        if (!this.file || this.of_sight) return;
         try {
             writeFileSync(this.file, JSON.stringify({ mindcraft: process.ppid, orders: Object.fromEntries(this.orders) }));
         } catch (err) {
@@ -117,7 +129,7 @@ export class Meetings {
         this.body = runner.body;
         this.isKind = isKind;
         this.show = show;
-        this.file = folder && path.join(folder, 'meetings.jsonl');
+        this.folder = folder;
         if (folder) mkdirSync(folder, { recursive: true });
         this.book = new Book(folder && path.join(folder, 'orders.json'), keep);
         this.meeting = null;
@@ -125,6 +137,8 @@ export class Meetings {
         this._reset();
         approachOf(this.body);
         this.body.on('state', state => { this._see(state); });
+        this.body.on('vision', ({ see_all }) => this._switchTo(see_all));
+        if (this.body.sees_all) this.book.switchTo(true);
         runner.on('stopped', () => this._stop('the owner took over'));
         runner.on('ending', run => this._taskEnds(run));
     }
@@ -259,7 +273,10 @@ export class Meetings {
             if (away >= SEEN_FAR) continue;
             const cleared = this.clear_of.get(entity.id);
             if (away < cleared - COMES_BACK) this.clear_of.delete(entity.id);
-            const is = { coming: approach.comes(entity.id), hissing: isLit(entity), burning: !!entity.burning, drawing: isShooter(entity) && !!entity.using, hit: by.has(entity.id) && approach.saw(entity.id) };
+            const hit = by.has(entity.id) && approach.saw(entity.id);
+            // with see-all it knows of those in the caves below too. Nobody does anything about them until they come out
+            if (this.body.sees_all && !hit && isBehind(this.body.memory, state, entity)) continue;
+            const is = { coming: approach.comes(entity.id), hissing: isLit(entity), burning: !!entity.burning, drawing: isShooter(entity) && !!entity.using, hit };
             all.push({ ...entity, away, fresh: now - entity.seen_at < FRESH_MS, is });
         }
         const { hurt } = state;
@@ -419,7 +436,7 @@ export class Meetings {
     _meet(creatures, state) {
         const { current } = this.runner;
         this.meeting ??= {
-            began: Date.now(), last: Date.now(), ids: new Set(), shown: new Set(), kinds: new Set(), choices: [], hits: {}, lost: 0, busy: 0, by: this.driver.name, task: current && !current.reflex ? { name: current.name, params: current.params } : null,
+            see_all: !!this.body.sees_all, began: Date.now(), last: Date.now(), ids: new Set(), shown: new Set(), kinds: new Set(), choices: [], hits: {}, lost: 0, busy: 0, by: this.driver.name, task: current && !current.reflex ? { name: current.name, params: current.params } : null,
             scene: this._scene(creatures, state),
         };
         for (const { id } of creatures) this.meeting.ids.add(id);
@@ -499,6 +516,7 @@ export class Meetings {
     }
 
     _taskEnds(run) {
+        if (run.by === 'vision') return;
         const sum = this._sum();
         if (sum) run.log.push(sum);
     }
@@ -510,20 +528,33 @@ export class Meetings {
         this.driver = null;
     }
 
+    /** The owner switched the vision mode. What is known of creatures in one is not told or written down in the other. */
+    _switchTo(see_all) {
+        const { meeting } = this;
+        if (meeting?.see_all) this.meeting = this.last = null;
+        else if (meeting) this._over('the vision mode was switched', false);
+        this.last_hit = null;
+        this._stop();
+        this.book.switchTo(see_all);
+    }
+
     /** The meeting is over, and is written down. */
-    _over(why) {
+    _over(why, tell = true) {
         const { meeting } = this;
         if (!meeting) return;
-        const sum = this._sum();
+        const sum = tell && this._sum();
         if (sum && this.runner.driver) this._report(sum);
         this.meeting = null;
         if (this.busy_since) meeting.busy += Date.now() - this.busy_since;
         const { began, last, scene, task, by, choices, hits, lost, busy } = meeting;
         this.last = { at: new Date(began).toISOString(), driver: by, task, scene, choices, over: why, hits, seconds: Math.round((last - began) / 100) / 10, seconds_job_waited: Math.round(busy / 100) / 10, health_lost: Math.round(lost * 10) / 10 };
-        if (!this.file) return;
+        if (!this.folder) return;
+        const folder = meeting.see_all ? path.join(this.folder, SEE_ALL_FOLDER) : this.folder;
+        const file = path.join(folder, 'meetings.jsonl');
         try {
-            if ((statSync(this.file, { throwIfNoEntry: false })?.size ?? 0) > FILE_BYTES) renameSync(this.file, `${this.file}.old`);
-            appendFileSync(this.file, JSON.stringify(this.last) + '\n');
+            mkdirSync(folder, { recursive: true });
+            if ((statSync(file, { throwIfNoEntry: false })?.size ?? 0) > FILE_BYTES) renameSync(file, `${file}.old`);
+            appendFileSync(file, JSON.stringify(this.last) + '\n');
         } catch (err) {
             console.error('Could not write down a meeting with creatures:', err.message);
         }

@@ -29,6 +29,9 @@ const LOADED = 26; // states of a crossbow
 const SPARED_MS = 3000; // where one to spare was seen counts for so long
 const HELD_BACK = 6; // states a blow is held back for one to spare, before it jumps for it
 const BESIDE = 3; // blocks from the enemy at which one to spare can be what holds it back
+const SOFT = 0.56, SOFT_MOST = 0.69; // charge at which a sword does not sweep, as Motor.java has it
+const ASIDE = 3; // states another slot is in the hand, for the sword to charge anew
+const HELD_LONG = 40; // states after which it does that also where no ceiling is seen
 const BEHIND = 40; // states for which one that hit and was not seen is taken to be there yet
 const TURN = 14; // states to turn round to it
 const JUMP = 14; // states
@@ -100,6 +103,8 @@ export class Fight {
         const { items, selected } = await this.body.inventory();
         this.ctx.check();
         this.kit = kitOf(items, selected);
+        const free = Array.from({ length: HOTBAR }, (_, slot) => ({ slot, name: items.find(item => item.slot === slot)?.name }));
+        this.other = (free.find(({ name }) => !name) ?? free.find(({ name }) => !/sword$|bow$/.test(name)))?.slot;
         this.selected = selected;
     }
 
@@ -254,7 +259,8 @@ export class Fight {
             if (this.shoot === 'leave' && [foe, ...crowd].some(({ away }) => away < SHOOT_FROM)) return { ended: 'near', name: this.name };
         }
         this.drawn_for = 0;
-        this.take(this.kit.melee.slot);
+        this.friend = this._besideIt(foe);
+        this.take(this._recharges(foe, reach) ? this.other : this.kit.melee.slot);
         if (this._leavesLit()) {
             this.way = null;
             return undefined;
@@ -275,13 +281,13 @@ export class Fight {
         this.no_way.delete(foe.id);
         this.cut_for.delete(foe.id);
 
-        const ready = Math.max((0.95 - (state.charge ?? 1)) * this.kit.melee.ticks, HURT_AGAIN - this.since_strike, 0);
+        const ready = Math.max(((this.soft ? SOFT : 0.95) - (state.charge ?? 1)) * this.kit.melee.ticks, HURT_AGAIN - this.since_strike, 0);
         const shield = this._shields(foe, crowd, ready, reach);
         this.held_back = ready <= 0 && !shield ? this.held_back + (foe.away < reach + 0.2) : 0;
         if (ready <= 0 && !shield && foe.away < reach) this.no_blow++;
         if (this.no_blow > GIVES_UP) {
             this.no_blow = 0;
-            return this._leaves(foe, UNHIT) ? undefined : { ended: 'no blow', name: this.name };
+            return this._leaves(foe, UNHIT) ? undefined : { ended: 'no blow', name: this.name, friend: this.friend };
         }
         // the mod lets go of one it did not see for half a second, and has to be asked again
         if (foe.fresh && state.creature?.id !== foe.id && this.states % 4 === 0) stance.aimed = null;
@@ -290,7 +296,7 @@ export class Fight {
         const steps = wish && step(this.memory, state, wish, { last: stance.keys, wade: inShallows(this.memory, foe) && wish.x * (foe.x - state.x) + wish.z * (foe.z - state.z) > 0 });
         this.cornered = !!wish && !steps;
         const keys = steps ? [...steps.keys] : [];
-        if (steps?.jump || this._jumpsForIt(foe)) keys.push('jump');
+        if (steps?.jump || this._jumpsForIt()) keys.push('jump');
         if (sprint && keys.includes('forward') && !keys.includes('left') && !keys.includes('right') && state.food > 6 && !shield) keys.push('sprint');
         if (shield) keys.push('use');
         stance.hold(keys);
@@ -346,10 +352,40 @@ export class Fight {
     }
 
     /** Where one to spare stays beside the enemy a sword would never be let go. A blow that falls out of a jump has no sweep. */
-    _jumpsForIt(foe) {
-        if (this.held_back <= HELD_BACK) return false;
+    _jumpsForIt() {
+        return this.held_back > HELD_BACK && !!this.friend && !this.soft;
+    }
+
+    /** One to spare who is beside the enemy. */
+    _besideIt(foe) {
         const fair = new Set(this.fair().map(({ id }) => id));
-        return this.toSpare().some(entity => entity.id !== foe.id && !fair.has(entity.id) && flatDistance(entity, foe) < BESIDE);
+        return this.toSpare().find(entity => entity.id !== foe.id && !fair.has(entity.id) && flatDistance(entity, foe) < BESIDE);
+    }
+
+    /**
+     * Whether to have another slot in the hand for a moment. Under a ceiling no blow falls out of a jump, and one from the ground sweeps when the
+     * sword is charged. So it charges anew, and the mod hits before it is.
+     */
+    _recharges(foe, reach) {
+        const { state } = this;
+        if (!this.friend || this.other === undefined || !/sword$/.test(this.kit.melee.name ?? '')) return this.soft = false;
+        if (this.held_back > HELD_BACK && (this._isLow() || this.held_back > HELD_LONG)) this.soft = true;
+        if (!this.soft) return false;
+        const since = this.states - (this.recharged ?? -100);
+        if (since < ASIDE) return true;
+        // after a blow at once: until the red is gone it is ready again
+        if (since < 2 * ASIDE + 2 || foe.away > reach + 1 || !(this.since_strike === ASIDE || this.since_strike > ASIDE && state.charge > SOFT_MOST)) return false;
+        this.recharged = this.states;
+        return true;
+    }
+
+    /** Whether a ceiling was seen that cuts a jump short. */
+    _isLow() {
+        const { x, y, z } = this.state;
+        return [-0.3, 0.3].some(dx => [-0.3, 0.3].some(dz => [2, 3].some(up => {
+            const over = this.memory.get(Math.floor(x + dx), Math.floor(y + 0.01) + up, Math.floor(z + dz));
+            return over?.bottom !== undefined || over?.top !== undefined;
+        })));
     }
 
     /** A creeper that was there a moment ago: looks where it is now, before anything else, and backs off meanwhile. */
@@ -630,7 +666,7 @@ async function fightThem(ctx, target, wanted, what, { num = 1, min_health, once 
             hurt_from = (await ctx.nextState()).hurt?.from;
         }
         const fight = new Fight(ctx, wanted, { low: min_health, left_alone, once, shoot, hurt_from });
-        const { ended, name = what } = await fight.run(num - mine);
+        const { ended, name = what, friend } = await fight.run(num - mine);
         hurt_from = undefined;
         again = true;
         mine += fight.done ?? 0;
@@ -650,6 +686,7 @@ async function fightThem(ctx, target, wanted, what, { num = 1, min_health, once 
         if (ended === 'near') return over(`The ${name} came too near to shoot. ${await backOut(ctx, from)}`);
         if (ended === 'no shot') return over(`You have no free shot at the ${name}: something is in the way, or one that must not be hit.`);
         if (ended === 'no arrows') return over('You have no bow or crossbow in your hotbar, or no arrows.');
+        if (ended === 'no blow' && friend) return over(`You cannot hit the ${name} without hitting the ${nameOf(friend)} beside it.`);
         if (ended === 'no blow') return over(`You cannot hit the ${name}: something is in the way, or one that must not be hit.`);
         if (ended === 'no way') return over(`You cannot get to the ${name}${fight.why ? `: ${fight.why}` : ''}.`);
         return over(`You fought the ${name} for three minutes and it is still alive, so you stopped.`);

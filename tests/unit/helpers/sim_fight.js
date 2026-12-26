@@ -79,10 +79,13 @@ export class SimFight extends SimBody {
         this._crossbow(foe);
         for (const answer of this.answers) if (--answer.ticks === 0) answer.give();
         for (const arrow of this.flying) if (--arrow.ticks === 0 && !arrow.foe.gone) this._reach(arrow.foe, 8);
+        const { onGround, pos } = this.player;
+        if (onGround) this.stood = this.top = pos.y;
+        this.top = Math.max(this.top ?? pos.y, pos.y);
         const [damage, period] = SWORDS[this.holding] ?? [1, 5];
         this.charge = Math.min(this.charge + 1, period);
         this.strength = this.charge / period;
-        if (this.has_control && foe && this.orders?.strike && !shield && this.strength >= 0.95 && !foe.red && this._onIt(foe) && this._free(foe)) this._strike(foe, damage);
+        if (this.has_control && foe && this.orders?.strike && !shield && (this.strength >= 0.95 || this._isSoft()) && !foe.red && this._onIt(foe) && this._free(foe)) this._strike(foe, damage);
         super.tick();
     }
 
@@ -134,7 +137,13 @@ export class SimFight extends SimBody {
     }
 
     _falls() {
-        return !this.player.onGround && this.player.vel.y < -0.1;
+        const { onGround, vel, pos } = this.player;
+        return !onGround && vel.y < -0.1 && pos.y + vel.y > (this.stood ?? 64) + 0.01 && this.top - (this.stood ?? 64) > 1.22;
+    }
+
+    /** Charged so little that a sword does not sweep. The mod hits so only with one to spare beside the enemy. */
+    _isSoft() {
+        return !!SWORDS[this.holding] && this.player.onGround && this.strength >= 0.55 && this.strength <= 0.69;
     }
 
     _spared() {
@@ -143,11 +152,12 @@ export class SimFight extends SimBody {
 
     /** Whether the sweep of a sword reaches none of those to spare, where they were seen last. */
     _free(foe) {
-        // a blow that falls out of a jump has no sweep
-        return !SWORDS[this.holding] || this._falls() || !this._spared().some(({ x, z, width, at }) => {
+        const beside = !!SWORDS[this.holding] && this._spared().some(({ x, z, width, at }) => {
             const room = SWEEP + (foe.width + width) / 2 + (this.ticks > at ? 0.6 : 0);
             return Math.abs(x - foe.x) < room && Math.abs(z - foe.z) < room;
         });
+        // a blow that falls out of a jump has no sweep
+        return beside ? this._isSoft() || this._falls() : this.strength >= 0.95;
     }
 
     /** Those of a list that are near the way of an arrow along the view. */
@@ -194,8 +204,10 @@ export class SimFight extends SimBody {
 
     _strike(foe, damage) {
         this.strikes++;
+        const { strength } = this;
+        damage *= 0.2 + 0.8 * strength ** 2;
         this.charge = 0;
-        const reached = [foe, ...SWORDS[this.holding] && !this.sprinting && !this._falls() ? this.mobs.filter(mob => mob !== foe && !mob.gone && Math.hypot(mob.x - foe.x, mob.z - foe.z) < 1.4) : []];
+        const reached = [foe, ...SWORDS[this.holding] && strength > 0.9 && !this.sprinting && !this._falls() ? this.mobs.filter(mob => mob !== foe && !mob.gone && Math.hypot(mob.x - foe.x, mob.z - foe.z) < 1.4) : []];
         for (const mob of reached) this._reach(mob, mob === foe ? damage : 1, mob === foe && this.sprinting ? 0.9 : 0.4);
     }
 

@@ -18,6 +18,7 @@ import { TaskRunner } from '../../src/body/task_runner.js';
 import { killAll, seconds, sleep, until } from './lib/checks.js';
 import { KEY, driver, endGame, newWorld, press, release, removeWorld, server, startGame, status, type } from './lib/game.js';
 import { nod } from './lib/nod.js';
+import { about, part, watchRunner } from './lib/wall.js';
 import { RELAY_PORT, game, removeTemp, token } from './lib/places.js';
 
 const args = process.argv.slice(2);
@@ -34,6 +35,7 @@ const modes = new ClientModes();
 const runner = new TaskRunner(body, { ...TASKS, stay: { run: stay } }, new Reflexes(body, modes));
 const told = []; // what reflexes did between tasks
 runner.on('reflex', text => told.push(text));
+watchRunner(runner);
 // creatures by standing orders. They count for this driver only, so the other cases go without
 const BRAIN = { name: 'fights' };
 const shown = []; // what the owner is shown
@@ -80,6 +82,7 @@ const KIT = {
     crossbow: ['item replace entity @p hotbar.0 with iron_sword', 'item replace entity @p hotbar.1 with crossbow', 'item replace entity @p inventory.0 with arrow 64'],
     fists: [],
     bucket: ['item replace entity @p hotbar.2 with water_bucket'],
+    miner: ['item replace entity @p hotbar.0 with iron_sword', 'item replace entity @p hotbar.1 with iron_pickaxe'],
 };
 
 async function calm() {
@@ -390,15 +393,16 @@ const SCENES = {
         return body.state.health < 20 ? `hurt: ${message}` : '';
     },
     /** A pet, a villager, a named zombie and a golem in the middle of the fight are not hit. */
-    async spare() {
+    async spare(round, high = 0) {
         await reset({});
+        if (high) await server(`fill -14 ${G + high} -10 14 ${G + high} 18 stone`); // a ceiling, which cuts a jump short
         await summon('villager', 1.5, 4, 'NoAI:1b,');
         await summon('wolf', -0.5, 4, 'Sitting:1b,Owner:[I;0,0,0,1],');
-        await summon('iron_golem', -4, 6, 'NoAI:1b,');
+        if (high !== 2) await summon('iron_golem', -4, 6, 'NoAI:1b,'); // which does not fit in
         await summon('zombie', 3, 5, 'NoAI:1b,CustomName:"Bob",');
         const health_of = async (kind) => Number(/data: ([\d.]+)f/.exec(await ask(`data get entity @e[type=${kind},tag=other,limit=1] Health`))?.[1] ?? 0);
         const before = [];
-        for (const kind of ['villager', 'wolf', 'iron_golem', 'zombie']) before.push([kind, await health_of(kind)]);
+        for (const kind of ['villager', 'wolf', ...high === 2 ? [] : ['iron_golem'], 'zombie']) before.push([kind, await health_of(kind)]);
         if (before.some(([, health]) => !health)) throw new Error(`not all are there: ${before}`);
         await summon('zombie', near(-3, 3), 9);
         const result = await fight('zombie', 1);
@@ -408,6 +412,8 @@ const SCENES = {
         }
         return result;
     },
+    spare_three_high: (round) => SCENES.spare(round, 3),
+    spare_two_high: (round) => SCENES.spare(round, 2),
     /** An enderman that stands by stays calm. */
     async enderman() {
         await reset({});
@@ -416,6 +422,36 @@ const SCENES = {
         const result = await fight('zombie', 1);
         const angry = body.memory.entities.some(entity => entity.type === 'enderman' && entity.angry);
         if (angry) throw new Error('the enderman is angry');
+        return result;
+    },
+    /** It digs, a zombie comes, it hits that, and digs on. The button it holds for digging is up during the fight, and no block breaks. */
+    async dig() {
+        await reset({ kit: 'miner' });
+        await server(`fill -3 ${G} 3 3 ${G + 2} 5 stone`);
+        await sleep(500);
+        const stones = async () => Number(/\d+/.exec(await ask(`execute if blocks -3 ${G} 3 3 ${G + 2} 5 -3 ${G} 3 masked`))?.[0] ?? 0);
+        const all = await stones();
+        const digs = run('collectBlocks', { type: 'stone', num: 30 });
+        await until('the first blocks to be gone', async () => await stones() < all - 1, 20);
+        await summon('zombie', near(-4, 4), -7);
+        await sleep(700 + Math.random() * 600); // somewhere in the middle of a block
+        await driver('digging');
+        const result = await fight('zombie', 1);
+        const { ticks } = await driver('digging');
+        const { status: end } = await digs;
+        if (end !== 'interrupted') throw new Error(`the digging was ${end}`);
+        const held = [], broke = [];
+        for (let i = 0; i < ticks.length; i += 5) {
+            held.push(ticks[i]);
+            broke.push(ticks[i + 2]);
+        }
+        const up = held.indexOf(0);
+        if (up < 0 || up > 10) throw new Error(`the button came up after ${up} ticks`);
+        if (held.includes(1, up) || broke.includes(1, up + 1)) throw new Error(`in the fight the button was held for ${held.slice(up).filter(Boolean).length} ticks, and ${broke.slice(up + 1).filter(Boolean).length} blocks broke`);
+        if (!trace.some(({ strikes }) => strikes > trace[0].strikes)) throw new Error('it did not hit');
+        const before = await stones();
+        const { message } = await run('collectBlocks', { type: 'stone', num: 5 }); // whether it finds all that drops is not for this scene
+        if (before - await stones() < 5) throw new Error(`it did not dig on: ${message}`);
         return result;
     },
     /** The owner's hand in the middle of a fight, each in turn. Every key and button must be let go at once. */
@@ -565,7 +601,7 @@ const SCENES = {
         return `after ${after} ms in ${doing}, ${took} ms${result ? ', and went on' : ''}`;
     },
     /** Two zombies come while it digs: it goes on after the fight, and gets as many as it was asked for and no more. */
-    async dig() {
+    async dig_guarded() {
         await reset({});
         await server(`fill -3 ${G} 5 3 ${G} 5 oak_log`);
         const task = run('collectBlocks', { type: 'oak_log', num: 5 });
@@ -646,12 +682,26 @@ for (const kind of ['zombie', 'skeleton', 'spider', 'creeper']) for (const when 
         return fight(kind, 1, { may_flee: true, .../bow$/.test(kit) && { task: 'shoot', when_near: 'fight' } });
     };
 
-const MAIN = Object.keys(SCENES).filter(name => !/:(shield|bow|crossbow|bucket)$/.test(name));
+const MAIN = Object.keys(SCENES).filter(name => !/:(shield|bow|crossbow|bucket|miner)$/.test(name));
+
+// what the page that shows running tests says of a case (tests/wall/README.md). The others are fights
+const ABOUT = {
+    owner: 'The owner takes over at a random moment of a fight, and the bot lets go at once',
+    order_kill: 'The bot was told to kill monsters: it does so on its way, and then walks on',
+    order_ignore: 'The bot was told to leave monsters alone: it walks past them without a blow',
+    order_away: 'The bot was told to run when it is down to half its health: it does, and nobody dies',
+    order_owner: 'The owner takes over at a random moment while the bot deals with a monster, and it lets go at once',
+    fire: 'The ground burns under the bot, and it puts itself out',
+    lava: 'The bot is pushed into lava, and gets out',
+    air: 'The bot is under water, and comes up before its air runs out',
+};
 
 async function main() {
     const chosen = args.length ? args : MAIN;
     const unknown = chosen.filter(name => !SCENES[name]);
     if (unknown.length) throw new Error(`No such case: ${unknown}`);
+    const plain = (name) => ABOUT[name] ?? `The bot meets ${name.split(':')[0].replaceAll('_', ' ')} and fights`;
+    about(chosen.length === 1 ? plain(chosen[0]) : 'The bot meets monsters, and does about them what it was told to');
     await link.listen();
     await startGame();
     await driver('pause_unfocused', { on: false }); // the server stands still in a paused game
@@ -667,6 +717,7 @@ async function main() {
         const lines = [];
         let disturbed = 0;
         for (let round = 0; round < times; round++) {
+            part({ n: chosen.indexOf(name) * times + round + 1, of: chosen.length * times, name: `${name.replace(/[_:]/g, ' ')}, try ${round + 1}`, about: plain(name) });
             const focus_changes = (await status()).outside_focus.length;
             const before = await deaths();
             trace = [];

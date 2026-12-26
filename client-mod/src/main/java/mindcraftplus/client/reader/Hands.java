@@ -51,6 +51,24 @@ public final class Hands {
         return player.getMainHandItem().is(ItemTags.SWORDS);
     }
 
+    /** The block the crosshair is on in the tick that begins now, creatures left out, or null. As targetBlock. */
+    public static BlockPos nextTarget(Minecraft minecraft) {
+        LocalPlayer player = minecraft.player;
+        Vec3 eye = player.getEyePosition();
+        Vec3 way = Vec3.directionFromRotation(player.getXRot(), player.getYRot());
+        return firstOutline(minecraft.level, eye, eye.add(way.scale(player.blockInteractionRange())));
+    }
+
+    /** How much of a block is gone after a tick with what is held, 1 or more when it breaks at once. */
+    public static double breakingSpeed(Minecraft minecraft, BlockPos pos) {
+        if (pos == null) return 0;
+        return isCreative(minecraft) ? 1 : minecraft.level.getBlockState(pos).getDestroyProgress(minecraft.player, minecraft.level, pos);
+    }
+
+    public static boolean isCreative(Minecraft minecraft) {
+        return minecraft.gameMode.getPlayerMode().getName().equals("creative");
+    }
+
     /** What the crosshair is on, within reach: {block, name}, {entity} or null, which is also said of what sight hides. */
     public static JsonObject target(Minecraft minecraft) {
         JsonObject target = new JsonObject();
@@ -72,16 +90,16 @@ public final class Hands {
     }
 
     /**
-     * How a seen block breaks: {ticks, needs_tool, tools: [{slot, speed, correct, wears}]}. ticks is with what is held now,
+     * How a block that is seen, or with see-all any that is loaded, breaks: {ticks, needs_tool, tools: [{slot, speed, correct, wears}]}. ticks is with what is held now,
      * and missing when that never breaks it. needs_tool: it drops nothing without a correct one. Empty when it is not seen.
      */
-    public static JsonObject dig(Minecraft minecraft, BlockPos pos) {
+    public static JsonObject dig(Minecraft minecraft, BlockPos pos, boolean seesAll) {
         JsonObject answer = new JsonObject();
         ClientLevel level = minecraft.level;
         Sight sight = Sight.now();
         if (!sight.loaded(pos)) return answer;
         BlockState state = level.getBlockState(pos);
-        if (!sight.sees(pos, state)) return answer;
+        if (!seesAll && !sight.sees(pos, state)) return answer;
         float progress = state.getDestroyProgress(minecraft.player, level, pos);
         if (progress > 0 && state.getDestroySpeed(level, pos) >= 0) answer.addProperty("ticks", (int) Math.ceil(1 / progress));
         answer.addProperty("needs_tool", state.requiresCorrectToolForDrops());

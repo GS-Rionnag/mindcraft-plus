@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { REACTION_TICKS } from '../../src/body/human.js';
@@ -205,6 +205,61 @@ test('a short pause without the controls is the end of the meeting: a job after 
     assert.equal(lines[1], lines[0]);
     assert.equal(meetings.last.over, 'the controls were given back');
 }));
+
+// ---- see-all ----
+
+const WALL = () => {
+    const world = new SimWorld();
+    world.fill(-12, 64, 8, 12, 68, 8, 'stone');
+    return world;
+};
+function switchTo(body, see_all) {
+    Object.assign(body, { sees_all: see_all, vision_id: (body.vision_id ?? 0) + 1 });
+    body.emit('vision', { see_all, id: body.vision_id });
+}
+
+test('with see-all nothing is done about one behind a wall, and all the same as in sight about one that is not', async () => {
+    for (const [world, lines] of [[WALL(), 0], [new SimWorld(), 1]]) {
+        await among([at('zombie', 0.5, 12, { speed: 0 })], 'zombie: ignore, leave never', async (t) => {
+            switchTo(t.body, true);
+            await t.runner.run('stay', { states: 60 }, me);
+            assert.ok(t.body.memory.entities.length, 'it knows of it');
+            assert.equal(t.lines.length, lines, t.lines.join());
+        }, { world });
+    }
+});
+
+test('what see-all knew of creatures ends with it: no meeting, no order and no word of it is left in sight', async () => {
+    const folder = mkdtempSync(path.join(tmpdir(), 'meetings-'));
+    const written = (name) => existsSync(path.join(folder, name)) ? readFileSync(path.join(folder, name), 'utf8') : '';
+    try {
+        await among([at('zombie', 0.5, 12, { speed: 0 })], 'zombie: ignore, leave never', async (t) => {
+            const { body, runner, meetings, told } = t;
+            const stays = () => runner.run('stay', { states: 40 }, me);
+            await stays();
+            assert.ok(meetings.meeting);
+            switchTo(body, true);
+            assert.equal(meetings.meeting, null);
+            assert.equal(written('meetings.jsonl').trim().split('\n').length, 1, 'that of sight is written down');
+            assert.equal(meetings.text(me.name), '1. zombie: ignore, leave never', 'see-all begins with the orders there are');
+            const before = written('orders.json');
+            meetings.write(me.name, 'zombie: ignore, leave never (one is in the cave)');
+            await stays();
+            assert.ok(meetings.meeting?.see_all);
+            meetings._over('they were gone');
+            assert.match(written('see_all/meetings.jsonl'), /cave/);
+            await stays();
+            told.length = 0;
+            switchTo(body, false);
+            await stays();
+            assert.equal(meetings.text(me.name), '1. zombie: ignore, leave never');
+            assert.equal(written('orders.json'), before);
+            assert.doesNotMatch(written('meetings.jsonl') + told.join(), /cave/);
+        }, { folder });
+    } finally {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
 
 test('the number counts: one is fought, and two are run from', async () => {
     const orders = '2 or more zombies: away, leave at 6\none zombie: kill, leave at 6';
