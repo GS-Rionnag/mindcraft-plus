@@ -29,11 +29,24 @@ export function wholeOf([x, y, z], { name, half, facing, joined }, block) {
     return { name, at: [x, y, z], other: others.length === 1 ? others[0] : null }; // of beds end to end one cannot tell
 }
 
-/** What the name of a place comes down to: "My Home!" and "home" are the same one. */
-export const plainPlace = (name) => oneLine(name).toLowerCase().replace(/^(the|my|our) /, '').replace(/[^\p{L}\p{N}]+/gu, '');
+/** A name as it is kept. */
+export const placeName = (given) => oneLine(given).normalize('NFC').replaceAll('"', '').slice(0, 40).trim();
 
-/** Whether this name of a place is in some words, such as "this is home". */
-export function saysPlace(words, name) {
-    const plain = plainPlace(name);
-    return plain !== '' && words.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '').includes(plain);
+const wordsOf = (text) => text.normalize('NFC').toLowerCase().split(/[^\p{L}\p{M}\p{N}]+/u).filter(word => word);
+/** What the name of a place comes down to: "My Home!" and "home" are the same one. */
+export const plainPlace = (name) => wordsOf(placeName(name).replace(/^(the|my|our) /i, '')).join('');
+
+// written without spaces, or with endings on the word
+const JOINED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+
+/** Whether this name of a place is in some words, such as "this is home". Whole words count: "who messed" has no "home" in it. */
+export function saysPlace(text, name) {
+    const plain = plainPlace(name), words = wordsOf(text);
+    if (!plain) return false;
+    if (JOINED.test(plain)) return words.join('').includes(plain);
+    return words.some((_, i) => {
+        let some = '';
+        for (let j = i; j < words.length && some.length < plain.length; j++) some += words[j];
+        return some === plain;
+    });
 }

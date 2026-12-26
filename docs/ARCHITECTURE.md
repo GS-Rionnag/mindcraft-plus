@@ -251,6 +251,7 @@ OutsideAgents ─────┘                  src/body/skills/              
 - Places with a name (`namePlace`) are in the same notes, with the doors, beds, chests and furnaces within 16 blocks of them (`things`, what counts
   is in `places.js`). `see` compares these with what comes into view and nothing ever looks for them. One that is gone goes into `news`, which
   `ClientAgent` says to the owner without the model, and into the lines of the prompt, unless it was still seen there in the last 12 seconds: then the change was watched.
+  What changed stays in the notes for a week (`change`), for `recall`.
   A name comes only from the owner: `rememberPlace` of the brain works in a turn that they began, with a word that is in what they said, and
   takes the position they had then. Where the player died comes from `dead` in the mod's state turning true.
 - `remember/yours.js` has what the owner told it to leave alone, in their words, in `yours.txt`. The program only adds lines, and the
@@ -259,13 +260,17 @@ OutsideAgents ─────┘                  src/body/skills/              
   since a goal can go on after one look at the block. `mayOpenAgain` first has the program ask the owner, and lifts the ban only in the turn that their next message begins, unless that is a refusal or the same request again. `Notebook` reads the bans of
   all bots, from every folder in `memories/`, and lifts one in the file it is in. The other notes are the bot's own. What
   an outside agent says is marked as told by it, and it cannot lift what the owner said.
-- `remember/store.js` writes a file beside the old one, forces it to disk, and keeps the one before for when it is damaged.
+- `remember/store.js` writes a file beside the old one, forces it to disk, and keeps the one before for when it is damaged. What the
+  owner says of a place goes into both at once (`sure`), so that the copy brings no old home back. When a copy had to be used, the owner is told.
+  A line in `places.txt` of a `kind` it does not know is written back as it is.
 - A server is a new world at every visit, because another world may be behind the same address. The mod names it
   `server:<mark>#<visit>`. The mark is an HMAC of the address (`ServerMark`), with a random key that stays in the game's folder, so
   the address is in no message, prompt, log or file. The owner names a server once (`nameServer`), and at the next visit with that
   mark the name is taken by itself. It is a guess then, and so is a name the owner has just given: the notes under it are only
   read, and new ones are kept in a folder of the visit. The first noted chest, or thing at a place with a name, that is seen where it was makes it certain. The visit's notes
-  then go into those of the name, which are corrected from there on. Two that are not there, and none that is, set the name aside for the visit.
+  then go into those of the name, which are corrected from there on. Two chests that are not there, and nothing that is, set the name aside
+  for the visit, until something is seen where it was. What is gone from a place with a name does not count for that: it was more likely taken.
+  A place that the owner names or forgets on the visit does so under the name too, whether or not that became certain.
   When neither happens, the visit's notes go under the name when the next visit begins, and replace nothing. Without a name they are
   dropped then. Until the owner has said the name themselves on this visit, or a chest has confirmed one that they gave once, bans from all servers
   hold. A name that an agent gave, or the model without the owner having said it, does not count for that (`told`). Bans of visits without a name, and of every name that was right at the same mark (`had`), hold until they are lifted.

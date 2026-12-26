@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { meant } from '../skills/names.js';
-import { isKept, plainPlace, sameThing, saysPlace, wholeOf } from './places.js';
+import { isKept, placeName, plainPlace, sameThing, saysPlace, wholeOf } from './places.js';
 import { KeptFile, hash } from './store.js';
 import { Yours, oneLine, placeText } from './yours.js';
 
@@ -26,6 +26,9 @@ const AROUND = 16; // blocks from a place with a name to the things that count a
 const MOST_SPOTS = 30; // places with a name, of a dimension. Half of them can be named by outside agents
 const MOST_THINGS = 500; // of a dimension
 const MOST_DEATHS = 3;
+const MOST_CHANGED = 300; // things gone from places with a name, of a dimension
+const CHANGED_MS = 7 * 24 * 60 * 60 * 1000; // how long it can say what those were
+const MOST_LISTED = 8; // places of things of one kind that are gone
 const WATCHED_MS = 12 * 1000; // a thing seen no longer ago than this was in view when it went. The mod tells what stays in view every 8 seconds
 const STAYS_MS = 5 * 60 * 1000; // how often it notes that the player is still at a place
 const DROPPED_MS = 5 * 60 * 1000; // what a player drops is gone after this
@@ -37,7 +40,7 @@ const CHESTS = ['chest', 'trapped_chest', 'barrel'];
 const PAIRS = ['chest', 'trapped_chest']; // two of these make a double one
 const OPENS = [...CHESTS, 'furnace', 'blast_furnace', 'smoker', 'crafting_table', 'ender_chest', 'hopper', 'dropper', 'dispenser'];
 const OPENS_TOO = /(^|_)(shulker_box|copper_chest)$/; // in every colour and state. The bot opens none of these, but it could dig them
-const MOST = { chest: MOST_CHESTS, thing: MOST_THINGS, death: MOST_DEATHS }; // the oldest goes. A place with a name never goes by itself
+const MOST = { chest: MOST_CHESTS, thing: MOST_THINGS, death: MOST_DEATHS, change: MOST_CHANGED }; // the oldest goes. A place with a name never goes by itself
 const OTHERS = [...CHESTS, 'furnace', 'blast_furnace', 'smoker'];
 const MOST_OTHERS = 6; // blocks that are said not to be left alone
 const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -55,7 +58,8 @@ const slug = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^
 const halves = ({ at, other }) => other ? [at, other] : [at];
 const middle = ([x, y, z]) => ({ x: x + 0.5, y: y + 0.5, z: z + 0.5 });
 const mapOf = (place, { kind = 'chest' }) => place[`${kind}s`]; // notes of chests have no kind
-const keysOf = (note) => note.kind === 'spot' ? [plainPlace(note.name)] : note.kind === 'death' ? [String(note.seen_at)] : halves(note).map(at => at.join());
+const KINDS = ['thing', 'spot', 'death', 'change']; // of the notes in places.txt
+const keysOf = (note) => note.kind === 'spot' ? [plainPlace(note.name)] : note.kind === 'death' ? [String(note.seen_at)] : note.kind === 'change' ? [note.at.join()] : halves(note).map(at => at.join());
 const near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) <= AROUND;
 const savedAll = (files) => Promise.all(files.map(file => file.saved()));
 const singular = (word) => word.replace(/s$/, '');
@@ -120,6 +124,8 @@ export class Notebook {
         this.yours = new Yours(folder && path.join(folder, 'yours.txt'), text => this.news.push(text));
         this.places = new Map(); // what is noted, by the folder of a world and the dimension
         this.changes = []; // what was not as remembered: {text, at, cells, said}. said: the owner is told too
+        this.told = new Map(); // when the owner was told of a change, by block
+        this.told_more = -Infinity; // when they were told that there is more
         this.looked = new Map(); // when each thing at a place with a name was last seen to be there, by block
         this.stood_at = 0; // when it was last looked at which place the player is at
         this.world = null; // as the mod names it
@@ -128,7 +134,7 @@ export class Notebook {
         this.visit = null; // the key of this visit to a server, null in a world of the owner's own
         this.place = this._empty(); // what is noted there
         this.older = null; // what was noted under the name of a server that is not certain. Only read
-        this.against = new Set(); // the notes in it that were seen to be wrong
+        this.against = new Map(); // the notes in it that were seen to be wrong, and whether that speaks against the name
         this.moved_file = new KeptFile(folder && path.join(folder, 'moved.txt'));
         this.moved = new Set(this._parse(this.moved_file.read())); // the bans of which was said that the block is gone
         this.forgetting = null;
@@ -200,7 +206,7 @@ export class Notebook {
     }
 
     _enterWorld(world) {
-        this.against = new Set();
+        this.against = new Map();
         if (!world.startsWith('server:')) {
             this.visit = null;
             this.key = `world-${slug(world.replace(/^single:|#\d*$/g, ''))}-${hash(world, 8)}`;
@@ -273,8 +279,9 @@ export class Notebook {
     /** Whether it is the server it is taken for, by notes of it that were seen to be right or wrong: [{note, same}]. */
     _weigh(signs) {
         if (signs.some(({ same }) => same)) return this._certain(true);
-        for (const { note } of signs) this.against.add(this._idOf(note));
-        if (this.against.size >= DIFFERENT) this._setAside();
+        // what is gone from a place with a name was taken, more often than it is another server
+        for (const { note } of signs) this.against.set(this._idOf(note), !note.kind && !this._spots().some(spot => near(spot.at, note.at)));
+        if ([...this.against.values()].filter(says => says).length >= DIFFERENT) this._setAside();
     }
 
     /** It is that server. From here on its notes are corrected by what is seen, as in a world of the owner's own. */
@@ -292,10 +299,24 @@ export class Notebook {
         const { current, aside, names } = this.servers;
         const text = `This does not look like "${names[current]}": what I noted there is not here. I leave those notes as they are, and go on as in a new place. What I note now is lost when you leave, unless you tell me which server this is.`;
         this._saveServers({ current: null, said: false, owner: false, aside: [...aside, current] });
-        this.against = new Set();
+        this.against = new Map();
         this.news.push(text);
-        this.changes.push({ at: Date.now(), text });
+        this.changes.push({ at: Date.now(), text, aside: true });
         this._open();
+    }
+
+    /** One thing that is where it was says more than some that are gone: then it is that server after all. */
+    _takeBack(seen) {
+        const { aside, names } = this.servers;
+        const key = aside.find(name => {
+            const place = this._placeOf(name, this.dimension);
+            return this._ofBoth(place, map => this._compare(map, place.columns, seen)).some(({ same }) => same);
+        });
+        if (!key) return;
+        this._saveServers({ current: key, aside: aside.filter(name => name !== key) });
+        this.changes = this.changes.filter(change => !change.aside);
+        this.news.push(`This is "${names[key]}" after all: something I noted there is where it was.`);
+        this._certain(true);
     }
 
     _saveServers(changes = {}) {
@@ -348,7 +369,7 @@ export class Notebook {
                 for (const ban of bans) this.yours.add({ ...ban, world: this.visit });
             }
             this.key = this.visit;
-            this.against = new Set();
+            this.against = new Map();
             this._saveServers({ current: key, said: true, owner, told, matched: false, proven: false, given: [], names: { ...names, [key]: names[key] ?? name } });
             if (aside.includes(key)) this._certain(false);
             else this._open();
@@ -368,7 +389,7 @@ export class Notebook {
 
     /**
      * Takes what was noted on a visit over from one folder to another.
-     * @param {boolean} [replace] - whether it takes the place of what is noted there already.
+     * @param {boolean} [replace] - whether it takes the place of what is noted there already. A place that the owner named or forgot does in any case.
      * @returns {Object[]} the places that are being written.
      */
     _moveNotes(visit, from_key, to_key, replace = true) {
@@ -381,9 +402,13 @@ export class Notebook {
                 this._drop(from, note);
                 const there = keysOf(note).map(key => mapOf(to, note).get(key)).filter(old => old);
                 const owners = note.by && there.some(({ by }) => !by); // what an agent named does not take the place of what the owner did
-                if (!there.length || replace && !owners) this._add(to, note);
+                if (note.forgotten) {
+                    if (note.forgotten === to_key && !owners) there.forEach(old => this._drop(to, old));
+                } else if (!there.length || !owners && (replace || note.kind === 'change' || note.kind === 'spot' && !note.by)) this._add(to, note);
             }
-            this._save(to);
+            const spots = moved.some(({ kind }) => kind === 'spot');
+            if (spots) this._tidy(to, [...to.spots.values()]);
+            this._save(to, spots);
             written.push(to);
             // later, so that it is on disk at every moment. The folder of a visit that has ended is deleted as a whole
             if (visit === this.visit) savedAll(to.files).then(() => this._save(from)).catch(() => {});
@@ -409,7 +434,7 @@ export class Notebook {
     _empty(folder = null) {
         const files = ['seen.txt', 'places.txt'].map(name => new KeptFile(folder && path.join(folder, name)));
         // chests and things: by the place of each half. columns: where some of those are. spots: the places with a name, by that
-        return { files, chests: new Map(), things: new Map(), spots: new Map(), deaths: new Map(), columns: new Set() };
+        return { files, chests: new Map(), things: new Map(), spots: new Map(), deaths: new Map(), changes: new Map(), unknown: [[], []], columns: new Set() };
     }
 
     _placeOf(key, dimension) {
@@ -417,24 +442,35 @@ export class Notebook {
         if (!this.places.has(name)) {
             const place = this._empty(this.folder && path.join(this.folder, key, dimension));
             place.texts = place.files.map(file => file.read()); // as they are on disk
-            for (const line of place.texts.flatMap(text => (text ?? '').split('\n'))) {
+            for (const [i, text] of place.texts.entries()) for (const line of (text ?? '').split('\n')) {
                 const note = line && this._parse(line);
-                if (note) this._add(place, note);
+                if (!note) continue;
+                if (note.kind && !KINDS.includes(note.kind)) place.unknown[i].push(line); // of a later version, which finds it again
+                else if (note.kind !== 'change' || Date.now() - note.seen_at < CHANGED_MS) this._add(place, note);
             }
             this.places.set(name, place);
+            const { damaged } = place.files[1];
+            if (damaged) {
+                const names = [...place.spots.values()].filter(({ forgotten }) => !forgotten).map(({ name, at }) => `"${name}" ${placeText(at)}`).join(', ') || 'none';
+                this.news.push(damaged === 'copy' ? `My notes of the places in ${dimension} (places.txt) were damaged, so I took the copy. The places with a name in it: ${names}.`
+                    : `My notes of the places in ${dimension} (places.txt) were damaged, and there is no good copy. Tell me again which places have a name.`);
+                place.texts[1] = null; // or it would be said on every day again
+                this._save(place, true);
+            }
         }
         return this.places.get(name);
     }
 
-    _all({ chests, things, spots, deaths }) {
-        return [...new Set([chests, things, spots, deaths].flatMap(map => [...map.values()]))];
+    _all({ chests, things, spots, deaths, changes }) {
+        return [...new Set([chests, things, spots, deaths, changes].flatMap(map => [...map.values()]))];
     }
 
-    _save(place) {
+    /** @param {boolean} [sure] - whether it is about what the owner said of a place, which the copy has to have at once. */
+    _save(place, sure = false) {
         const notes = this._all(place);
         for (const [i, some] of [notes.filter(note => !note.kind), notes.filter(note => note.kind)].entries()) {
-            const text = some.map(note => JSON.stringify(note)).join('\n');
-            if (text !== place.texts?.[i]) place.files[i].save(text);
+            const text = [...some.map(note => JSON.stringify(note)), ...place.unknown[i]].join('\n');
+            if (text !== place.texts?.[i]) place.files[i].save(text, sure);
             (place.texts ??= [])[i] = text;
         }
     }
@@ -561,6 +597,7 @@ export class Notebook {
     /** Compares what is seen now with the notes. It gets everything the mod tells, as WorldMemory emits it. */
     see(seen) {
         if (this.older) this._weigh(this._ofBoth(this.older, map => this._compare(map, this.older.columns, seen)));
+        else if (this.visit && !this.servers.current && this.servers.aside.length) this._takeBack(seen);
         this._missBanned();
         const { place } = this;
         const missed = this._missed(this._compare(place.things, place.columns, seen));
@@ -612,7 +649,8 @@ export class Notebook {
 
     /** The places with a name: {name, at, by, last_at, before}. by: the outside agent that told it, or null for the owner. */
     _spots() {
-        return [...this.place.spots.values(), ...[...this.older?.spots ?? []].filter(([key]) => !this.place.spots.has(key)).map(([, spot]) => spot)];
+        const here = this.place.spots, hidden = (key) => here.has(key) && [undefined, this.servers.current].includes(here.get(key).forgotten);
+        return [...[...here.values()].filter(({ forgotten }) => !forgotten), ...[...this.older?.spots ?? []].filter(([key]) => !hidden(key)).map(([, spot]) => spot)];
     }
 
     _spot(name) {
@@ -642,15 +680,23 @@ export class Notebook {
 
     _tellMissed(spot, thing, at, name) {
         const text = `At "${spot.name}" the ${thing.name} at ${placeText(at)} is ${isKept(name) ? `now ${name}` : 'gone'}.`;
-        const lately = this.changes.filter(change => change.said && Date.now() - change.at < FRESH_MS).length;
+        this._add(this.place, this._mark({ kind: 'change', at: [...at], spot: spot.name, name: thing.name, ...(isKept(name) && { now: name }), seen_at: Date.now() }));
         if (!this._change(halves(thing), text, true)) return;
-        if (lately < MOST_NEWS) this.news.push(text);
-        else if (lately === MOST_NEWS) this.news.push('More than that has changed here. Ask me what, and I tell you what I have seen of it.');
+        const now = Date.now(), id = this._idOf({ at });
+        for (const [other, then] of this.told) if (now - then >= FRESH_MS) this.told.delete(other);
+        if (this.told.has(id)) return; // it came and went again
+        if (this.told.size < MOST_NEWS) {
+            this.told.set(id, now);
+            this.news.push(text);
+        } else if (now - this.told_more >= FRESH_MS) {
+            this.told_more = now;
+            this.news.push('More than that has changed here. Ask me what, and I tell you what I have seen of it.');
+        }
     }
 
     /** Notes the things near a place with a name that it did not know. @returns {boolean} whether there were some. */
-    _learn({ types, cells }, seen_at = Date.now()) {
-        const spots = this._spots(), { things } = this.place;
+    _learn({ types, cells }) {
+        const spots = this._spots(), { things, changes } = this.place;
         const kept = types.map(({ name }) => isKept(name));
         if (!spots.length || !kept.includes(true)) return false;
         let learned = false;
@@ -658,7 +704,11 @@ export class Notebook {
             if (!kept[cells[i]]) continue;
             const at = [cells[i + 1], cells[i + 2], cells[i + 3]], key = at.join();
             if (things.has(key) || this.older?.things.has(key) || !spots.some(spot => near(spot.at, at))) continue;
-            this._add(this.place, this._mark({ kind: 'thing', ...wholeOf(at, types[cells[i]], this.block), seen_at }));
+            const { seen_at = Date.now() } = types[cells[i]]; // as the memory has it, for what was seen before
+            const thing = wholeOf(at, types[cells[i]], this.block);
+            this._add(this.place, this._mark({ kind: 'thing', ...thing, seen_at }));
+            // it was put back
+            for (const change of halves(thing).map(half => changes.get(half.join()))) if (change && sameThing(change.name, thing.name)) this._drop(this.place, change);
             this.looked.set(key, seen_at);
             learned = true;
         }
@@ -672,13 +722,12 @@ export class Notebook {
             const block = this.block(x + dx, y + dy, z + dz);
             if (block && isKept(block.name)) cells.push(types.push(block) - 1, x + dx, y + dy, z + dz);
         }
-        this._learn({ types, cells }, 0); // since then it may have gone
+        this._learn({ types, cells });
     }
 
     /** Lets go of the things that are near no place with a name any more. */
-    _tidy() {
-        const spots = this._spots();
-        for (const thing of new Set(this.place.things.values())) if (!spots.some(spot => near(spot.at, thing.at))) this._drop(this.place, thing);
+    _tidy(place = this.place, spots = this._spots()) {
+        for (const note of new Set([...place.things.values(), ...place.changes.values()])) if (!spots.some(spot => near(spot.at, note.at))) this._drop(place, note);
     }
 
     /**
@@ -689,7 +738,7 @@ export class Notebook {
      * @returns {{text: string, done: boolean}} what to tell the owner and the model.
      */
     namePlace(given, at, by = null) {
-        const name = oneLine(given).replaceAll('"', '').slice(0, 40);
+        const name = placeName(given);
         if (!this.key) return { done: false, text: 'You are not in a world.' };
         if (!plainPlace(name) || isAddress(name)) return { done: false, text: 'That is no name for a place. Ask the owner for one, such as "home".' };
         const spots = this._spots(), old = this._spot(name);
@@ -699,7 +748,7 @@ export class Notebook {
         this._add(this.place, this._mark({ kind: 'spot', name, at: [...at], by, last_at: Date.now() }));
         this._tidy();
         this._learnAround(at);
-        this._save(this.place);
+        this._save(this.place, true);
         const things = new Set([...this.place.things.values(), ...this.older?.things.values() ?? []]);
         const count = [...things].filter(thing => near(thing.at, at)).length;
         const moved = old && old.at.join() !== at.join() ? ` Before, that was ${placeText(old.at)}.` : '';
@@ -713,10 +762,12 @@ export class Notebook {
         if (!old) return { done: false, text: `You know no place called "${oneLine(given)}" in this dimension of this world.` };
         const owners = by && this._ownersOnly(old);
         if (owners) return owners;
-        if (!this.place.spots.has(plainPlace(old.name))) return { done: false, text: `It is not certain yet that this is "${this.server}", so what you noted there stays as it is. If the owner says that it is, use nameServer first.` };
         this._drop(this.place, old);
+        const older = this.older?.spots.get(plainPlace(old.name));
+        // while the server is not certain its notes are only read. It is carried out there when it is, or when the visit ends
+        if (older && !(by && !older.by)) this._add(this.place, this._mark({ kind: 'spot', name: old.name, at: old.at, by, forgotten: this.servers.current }));
         this._tidy();
-        this._save(this.place);
+        this._save(this.place, true);
         return { done: true, text: `I forgot "${old.name}" at ${placeText(old.at)}.` };
     }
 
@@ -729,6 +780,7 @@ export class Notebook {
         if (now - this.stood_at < 1000 && now >= this.stood_at) return;
         this.stood_at = now;
         for (const spot of this.place.spots.values()) {
+            if (spot.forgotten) continue;
             if (now - spot.last_at < STAYS_MS || awayFrom({ x, y, z }, spot.at) > AROUND) continue;
             if (now - spot.last_at > 2 * STAYS_MS) spot.before = spot.last_at;
             spot.last_at = now;
@@ -747,9 +799,14 @@ export class Notebook {
 
     /** The latest deaths in this world, the last one first: they can be in another dimension than the player is now. */
     _deaths() {
+        return this._everywhere('deaths').slice(0, MOST_DEATHS);
+    }
+
+    /** The notes of a kind in all dimensions of this world, the last one first. */
+    _everywhere(kind) {
         const keys = this.older ? [this.key, this.servers.current] : [this.key];
-        return keys.flatMap(key => [...this._dimensions(key)].flatMap(dimension => [...this._placeOf(key, dimension).deaths.values()].map(death => ({ ...death, dimension }))))
-            .sort((a, b) => b.seen_at - a.seen_at).slice(0, MOST_DEATHS);
+        return keys.flatMap(key => [...this._dimensions(key)].flatMap(dimension => [...this._placeOf(key, dimension)[kind].values()].map(note => ({ ...note, dimension }))))
+            .sort((a, b) => b.seen_at - a.seen_at);
     }
 
     // ---- what the owner said ----
@@ -907,9 +964,25 @@ export class Notebook {
     /** The places and deaths that a prompt speaks of: where one is, what is spoken of, and a death just now. */
     _placeLines(from, about) {
         const spots = this._spots().sort((a, b) => awayFrom(from, a.at) - awayFrom(from, b.at));
-        const some = spots.filter((spot, i) => !i && awayFrom(from, spot.at) <= NEAR || saysPlace(about, spot.name));
+        // "old home" has "home" in it too, and is the one that is meant
+        const named = spots.filter(({ name }) => saysPlace(about, name)).sort((a, b) => plainPlace(b.name).length - plainPlace(a.name).length);
+        const some = [...new Set([...named, ...spots.slice(0, 1).filter(spot => awayFrom(from, spot.at) <= NEAR)])].slice(0, 2).map(spot => `- ${this._spotText(spot, from)}`);
         const deaths = this._deaths().filter(({ seen_at }, i) => !i && Date.now() - seen_at < 2 * FRESH_MS || DEATH.test(about));
-        return [...deaths.slice(0, 1).map(death => `- ${this._deathText(death, from)}`), ...some.slice(0, 2).map(spot => `- ${this._spotText(spot, from)}`)];
+        const last = deaths.slice(0, 1).map(death => `- ${this._deathText(death, from)}`);
+        return { named: named.length > 0, lines: named.length ? [...some, ...last] : [...last, ...some] };
+    }
+
+    /** What changed at places with a name in the last days, some of a kind together. */
+    _changedLines() {
+        const all = this._everywhere('changes');
+        const kinds = Map.groupBy(all, ({ spot, name, now, dimension }) => [spot, name, now, dimension].join());
+        const lines = [...kinds.values()].map(some => {
+            const [{ spot, name, now, dimension, seen_at }] = some;
+            const at = some.slice(0, MOST_LISTED).map(change => placeText(change.at)).join(', ') + (some.length > MOST_LISTED ? ' and more' : '');
+            const what = some.length > 1 ? `${some.length} ${name}s are` : `the ${name} at ${at} is`;
+            return `- CHANGED, seen ${when(seen_at)}: At "${spot}"${dimension === this.dimension ? '' : ` in ${dimension}`} ${what} ${now ? `now ${now}` : 'gone'}${some.length > 1 ? `: ${at}` : ''}.`;
+        });
+        return all.length > 1 ? [`- ${all.length} things have changed at places with a name.`, ...lines] : lines;
     }
 
     /** Where some items were seen further away than it goes by itself, which is measured from start, or an empty text. */
@@ -944,14 +1017,16 @@ export class Notebook {
         const spoken = spokenOf(about);
         const matching = open.filter(({ items }) => Object.entries(items).some(([name, count]) => count && spoken(name)));
         const chests = matching.length || /\b(chest|barrel|box)/i.test(about);
-        lines.push(...this._placeLines(from, about).slice(0, MOST_LINES - 2 - lines.length - (chests ? 1 : 0)));
+        const places = this._placeLines(from, about);
+        // the place that was asked for has a line in any case
+        lines.push(...places.lines.slice(0, Math.max(places.named ? 1 : 0, MOST_LINES - 2 - lines.length - (chests ? 1 : 0))));
         const room = MOST_LINES - 2 - lines.length;
         if (matching.length) lines.push(...matching.slice(0, room).map(note => `- ${this._chestText(note, from, spoken, 3)}.`));
         else if (/\b(chest|barrel|box)/i.test(about)) lines.push(...open.filter(note => awayFrom(from, note.at) <= NEAR).slice(0, Math.min(room, 2)).map(note => `- ${this._chestText(note, from, () => true, 5)}.`));
-        const names = this._spots().map(({ name }) => `"${name}"`);
+        const names = this._spots().map(({ name }) => `"${name}"`), changed = this._everywhere('changes').length;
         if (!lines.length && !notes.length && !names.length) return '';
         return ['WHAT YOU REMEMBER (it may have changed since. What you see counts more)', ...lines,
-            `Chests noted here: ${notes.length}.${notes.length ? ' Ask for more with recall, such as recall about "coal".' : ''}${names.length ? ` Places with a name here: ${names.slice(0, 10).join(', ')}${names.length > 10 ? ' and more' : ''}.` : ''}`].join('\n');
+            `Chests noted here: ${notes.length}.${notes.length ? ' Ask for more with recall, such as recall about "coal".' : ''}${names.length ? ` Places with a name here: ${names.slice(0, 10).join(', ')}${names.length > 10 ? ' and more' : ''}.` : ''}${changed ? ` Things that changed at such places: ${changed}. recall about "changed" says which.` : ''}`].join('\n');
     }
 
     /** All that is remembered about something, for whoever asks. */
@@ -963,8 +1038,11 @@ export class Notebook {
         const lines = this._bansToTell().map(ban => `- ${this._banText(ban)}.`);
         if (this.visit) lines.unshift(this._serverText());
         const spots = this._spots().filter(({ name }) => all || saysPlace(about, name));
+        const changed = all || spots.length || /chang|gone|miss|stol|steal|taken/i.test(about);
+        const kept = new Set(this._everywhere('changes').filter(({ dimension }) => dimension === this.dimension).map(({ at }) => at.join()));
         const places = [
-            ...this.changes.filter(({ said }) => said && (all || spots.length || /chang|gone|miss/i.test(about))).slice(-12).map(({ text, at }) => `- CHANGED, seen ${when(at)}: ${text}`),
+            ...changed ? this._changedLines() : [],
+            ...this.changes.filter(({ said, cells }) => changed && said && !cells.some(at => kept.has(at))).slice(-12).map(({ text, at }) => `- CHANGED, seen ${when(at)}: ${text}`),
             ...spots.map(spot => `- ${this._spotText(spot, from)}`),
             ...this._deaths().filter(() => all || DEATH.test(about)).map(death => `- ${this._deathText(death, from)}`),
         ];

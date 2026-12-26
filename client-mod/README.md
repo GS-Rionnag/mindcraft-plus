@@ -215,13 +215,16 @@ leave and come back, because it cannot tell whether that is the same world.
 - It notices a change only when the spot comes into view, and never goes to check. What it saw happen it does not tell you. A
   door that is open or shut is no change. Something new is learned without a word.
 - After three things in ten minutes it only says that more has changed. Ask it what, and it says what it has seen.
+  It can still tell you after a restart, for a week.
 - Only your own words to the bot name a place. An agent that you connected can do it too: the bot then tells you, and the place is
   marked as told by that agent. It cannot move or forget one that you named.
 - It knows where you died only when mindcraft was running then.
 - Everything is in the folder `memories`, on this PC only. `yours.txt` there has what you told it to leave alone. You may edit
   it: a line that you take out no longer holds. The rest only the program writes.
-- When two chests are not where it noted them on that server, and none is, it says once that this does not look like Tom's
-  server, and leaves those notes as they are. It does the same when you name the wrong one. If it is right after all, say it again.
+  When the file with your places was damaged, it takes the copy and tells you which places are in it.
+- When two chests are not where it noted them on that server, and nothing else is, it says once that this does not look like Tom's
+  server, and leaves those notes as they are. When it then sees something where it was, it takes them up again. Things gone from
+  your home do not count for that: it waits until it sees one that is still there, and then tells you what is gone. It does the same when you name the wrong one. If it is right after all, say it again.
 - The address of a server is not kept and does not leave the game. The mod makes a mark from it with a random key, which is in
   `mindcraft-client.key` beside the game's `options.txt`. Do not give that file away. Without it you have to name your servers
   again. Give a server a name, not its address.

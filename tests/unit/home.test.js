@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { cpSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { Buffer } from 'node:buffer';
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import test from 'node:test';
 import { ClientBody } from '../../src/body/client_body.js';
 import { Notebook } from '../../src/body/remember/notebook.js';
+import { plainPlace, saysPlace } from '../../src/body/remember/places.js';
 import { KeptFile } from '../../src/body/remember/store.js';
 import { TASKS } from '../../src/body/skills/index.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
@@ -149,7 +151,8 @@ test('a house that is gone as a whole is no flood of messages, and what is not n
     for (const at of Object.keys(many)) see({ [at]: 'air' });
     assert.equal(notes.news.length, 4);
     assert.match(notes.news[3], /More than that has changed/);
-    assert.equal(recall('home').match(/CHANGED/g).length, 8);
+    assert.match(recall('home'), /- 8 things have changed at places with a name\.\n- CHANGED, seen .*: At "home" 8 barrels are gone: \(/);
+    assert.equal(recall('home').match(/CHANGED/g).length, 1);
 });
 
 test('a barrel that is to be left alone, and a chest it looked into, are told once too', async t => {
@@ -222,31 +225,229 @@ test('it knows when the player was last there', t => {
     assert.match(lines(), /Last here yesterday/, 'not when this visit began');
 });
 
-test('on a server the things at home show which one it is, and a guess changes nothing', async t => {
+/** The next visit to the server, after the one before is on disk. */
+async function visit(t, dir, number, { name = true, ...options } = {}) {
+    await Promise.all(opened.map(notes => notes.saved()));
+    const client = start(t, dir, { world: `${TOMS}#${number}`, ...options });
+    if (name && number === 1) client.notes.nameServer('Tom\'s server');
+    return client;
+}
+
+test('on a server one thing at home shows which one it is, and what is missing there does not speak against it', async t => {
     const dir = folder(t);
-    const first = start(t, dir, { world: `${TOMS}#1` });
+    const first = await visit(t, dir, 1, { name: false });
     first.see(THINGS);
     assert.match(first.notes.namePlace('home', HOME).text, /forgotten when you leave, unless/);
     first.notes.nameServer('Tom\'s server');
-    await first.notes.saved();
 
-    const other = start(t, dir, { world: `${TOMS}#2` }); // another world behind the same address
+    const other = await visit(t, dir, 2);
     other.see(gone(DOOR));
-    assert.deepEqual(other.notes.news, ['I take this to be "Tom\'s server".'], 'one thing says little');
     other.see(gone(BED));
-    assert.match(other.notes.news[1], /does not look like "Tom's server"/);
-    assert.doesNotMatch(other.lines('home'), /"home"/);
-    await other.notes.saved();
+    other.see({ '0,64,3': 'air' });
+    assert.deepEqual(other.notes.news, ['I take this to be "Tom\'s server".']);
+    assert.match(other.lines('home'), /- "home"/);
 
-    const again = start(t, dir, { world: `${TOMS}#3` });
-    assert.match(again.lines('home'), /- "home"/);
+    const again = await visit(t, dir, 3);
     again.see(gone(DOOR));
     again.see(BED);
     assert.deepEqual(again.notes.news.slice(1), ['At "home" the oak_door at (2, 64, 0) is gone.'], 'told once it is certain');
-    await again.notes.saved();
-    const last = start(t, dir, { world: `${TOMS}#4` });
+    const last = await visit(t, dir, 4);
     last.see({ ...BED, ...gone(DOOR) });
     assert.equal(last.notes.news.length, 1);
+});
+
+test('a double door is stolen on a server: home stays known, the theft is told, and so is what is in the chests', async t => {
+    const doors = { ...DOOR, '2,64,1': 'oak_door facing=east half=lower', '2,65,1': 'oak_door facing=east half=upper' };
+    for (const now of ['air', 'iron_door facing=east half=lower']) {
+        const dir = folder(t);
+        const first = await visit(t, dir, 1);
+        first.see({ ...THINGS, ...doors, '3,64,0': 'chest', '-3,64,-3': 'barrel' });
+        first.notes.namePlace('home', HOME);
+        first.notes.noteChest({ name: 'chest', block: [3, 64, 0] }, { iron_ingot: 20 }, false);
+        first.notes.noteChest({ name: 'barrel', block: [-3, 64, -3] }, { coal: 20 }, false);
+        const next = await visit(t, dir, 2);
+        next.see(Object.fromEntries(Object.keys(doors).map(at => [at, now])));
+        next.see(gone(BED));
+        assert.equal(next.notes.news.length, 1);
+        assert.match(next.lines('home'), /- "home"/);
+        assert.ok(next.notes.chest([3, 64, 0]));
+        next.see({ '3,64,0': 'chest' });
+        assert.equal(next.notes.news.filter(text => /the oak_door at .* is (gone|now iron_door)/.test(text)).length, 2, next.notes.news.join('\n'));
+        assert.match(next.lines('home'), /- "home"/);
+        assert.deepEqual(next.notes.chest([3, 64, 0]).items, { iron_ingot: 20 });
+    }
+});
+
+test('chests that are gone set the name aside, and one thing that is where it was brings it back', async t => {
+    const dir = folder(t);
+    const first = await visit(t, dir, 1);
+    first.see({ ...THINGS, '40,64,0': 'chest', '50,64,0': 'chest' });
+    first.notes.namePlace('home', HOME);
+    for (const x of [40, 50]) first.notes.noteChest({ name: 'chest', block: [x, 64, 0] }, { coal: 1 }, false);
+    const next = await visit(t, dir, 2);
+    next.see({ '40,64,0': 'air' });
+    next.see({ '50,64,0': 'air' });
+    assert.match(next.notes.news[1], /does not look like/);
+    next.see(gone(DOOR));
+    next.see(BED);
+    assert.match(next.notes.news[2], /This is "Tom's server" after all/);
+    assert.equal(next.notes.news[3], 'At "home" the oak_door at (2, 64, 0) is gone.');
+    assert.match(next.lines('home'), /- "home"/);
+});
+
+test('a home that the owner moved on a server stays moved, and what an agent named does not win over the owner', async t => {
+    for (const again of [false, true]) {
+        const dir = folder(t);
+        const first = await visit(t, dir, 1);
+        first.see(THINGS);
+        first.notes.namePlace('home', HOME);
+        first.notes.namePlace('farm', [300, 64, 0], 'Claude');
+        first.notes.namePlace('mine', [600, 64, 0]);
+        const second = await visit(t, dir, 2);
+        if (again) second.notes.nameServer('Tom\'s server');
+        assert.ok(second.notes.namePlace('home', [5000, 64, 5000]).done);
+        assert.ok(second.notes.namePlace('farm', [900, 64, 0]).done);
+        assert.equal(second.notes.namePlace('mine', [700, 64, 0], 'Claude').done, false);
+        const { lines } = await visit(t, dir, 3);
+        assert.match(lines('home'), /- "home" \(5000, 64, 5000\)/);
+        assert.match(lines('farm'), /- "farm" \(900, 64, 0\)/);
+        assert.match(lines('mine'), /- "mine" \(600, 64, 0\)/);
+    }
+});
+
+test('the owner can forget a place on a server before anything there was seen', async t => {
+    for (const anew of [false, true]) for (const seen of [false, true]) {
+        const dir = folder(t);
+        const first = await visit(t, dir, 1);
+        first.see(THINGS);
+        first.notes.namePlace('home', HOME);
+        const second = await visit(t, dir, 2);
+        if (anew) second.notes.namePlace('home', [5000, 64, 5000]);
+        assert.equal(second.notes.forgetPlace('home', 'Claude').done, false);
+        assert.ok(second.notes.forgetPlace('home').done);
+        assert.doesNotMatch(second.lines('home'), /"home"/);
+        if (seen) second.see(BED);
+        assert.doesNotMatch(second.lines('home'), /"home"/);
+        const third = await visit(t, dir, 3);
+        assert.doesNotMatch(third.lines('home'), /"home"/);
+        assert.ok(third.notes.namePlace('home', HOME).done);
+        assert.match((await visit(t, dir, 4)).lines('home'), /- "home"/);
+    }
+});
+
+test('what changed at home can be asked for after a portal and on the next day, and for a week', async t => {
+    const barrels = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`${i % 10 - 5},64,${5 + Math.floor(i / 10)}`, 'barrel']));
+    const dir = await known(t, { ...THINGS, ...barrels });
+    const { notes, see, be, recall } = start(t, dir);
+    see(gone({ ...barrels, ...DOOR }));
+    const says = /21 things have changed[^]*At "home" 20 barrels are gone/;
+    assert.match(recall('what changed'), says);
+    be({ dimension: 'the_nether' });
+    assert.match(recall('what is gone'), /At "home" in overworld 20 barrels are gone/);
+    be();
+    assert.match(recall('home'), says);
+    await notes.saved();
+    const next = start(t, dir);
+    assert.match(next.recall('home'), says);
+    assert.match(next.lines(), /Things that changed at such places: 21\./);
+    next.see(DOOR);
+    assert.match(next.recall('home'), /20 things have changed/, 'the door is back');
+    await next.notes.saved();
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 8 * 24 * 60 * MINUTE });
+    assert.doesNotMatch(start(t, dir).recall('home'), /changed|CHANGED/);
+});
+
+test('only messages that were sent count against a flood', async t => {
+    const barrels = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`${i - 5},64,5`, 'barrel']));
+    const dir = await known(t, barrels);
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    const { notes, see } = start(t, dir);
+    see(barrels);
+    notes.forbid([-2, 64, 5], 'leave it alone');
+    t.mock.timers.tick(MINUTE);
+    for (const at of Object.keys(barrels)) see({ [at]: 'air' });
+    assert.equal(notes.news.filter(text => /More than that/.test(text)).length, 1);
+    assert.equal(notes.news.filter(text => /^At "home"/.test(text)).length, 3);
+
+    const other = start(t, await known(t, { '3,64,0': 'barrel' }));
+    for (let i = 0; i < 40; i++) {
+        other.see({ '3,64,0': 'barrel' });
+        t.mock.timers.tick(75000);
+        other.see({ '3,64,0': 'air' });
+        t.mock.timers.tick(75000);
+    }
+    assert.ok(other.notes.news.length <= 11, `${other.notes.news.length} times in 100 minutes`);
+});
+
+test('a damaged file of places costs no home, brings none back, and the owner reads of it', async t => {
+    t.mock.method(console, 'error', () => {});
+    const damages = [raw => raw.subarray(0, raw.length / 2), () => '', raw => Buffer.alloc(raw.length)];
+    const changes = [
+        [() => {}, /- "home" \(0, 64, 0\)/],
+        [notes => notes.namePlace('home', [500, 64, 0]), /- "home" \(500, 64, 0\)/],
+        [notes => notes.forgetPlace('home'), /^((?!- "home")[^])*$/],
+    ];
+    for (const damage of damages) for (const [change, expected] of changes) {
+        const dir = await known(t);
+        const { notes } = start(t, dir);
+        change(notes);
+        await notes.saved();
+        const [world] = readdirSync(dir, { withFileTypes: true }).filter(entry => entry.isDirectory());
+        const file = path.join(dir, world.name, 'overworld', 'places.txt');
+        writeFileSync(file, damage(readFileSync(file)));
+        const next = start(t, dir);
+        assert.match(next.lines('home'), expected);
+        assert.equal(next.notes.news.filter(text => /places\.txt\) were damaged, so I took the copy/.test(text)).length, 1);
+        await next.notes.saved();
+        assert.deepEqual(start(t, dir).notes.news, [], 'said once');
+        for (const end of ['', '.old']) writeFileSync(file + end, 'nothing');
+        assert.match(start(t, dir).notes.news.join(), /no good copy/);
+    }
+});
+
+test('a line of a kind it does not know is left as it is', async t => {
+    const dir = await known(t);
+    const [world] = readdirSync(dir, { withFileTypes: true }).filter(entry => entry.isDirectory());
+    const file = new KeptFile(path.join(dir, world.name, 'overworld', 'places.txt'));
+    const remark = '{"kind":"remark","text":"from  a later version"}';
+    file.save(`${remark}\n${file.read()}`);
+    await file.saved();
+    const { notes, lines } = start(t, dir);
+    assert.match(lines('home'), /- "home"/);
+    notes.namePlace('mine', [100, 64, 0]);
+    await notes.saved();
+    assert.ok(file.read().split('\n').includes(remark));
+    assert.match(file.read(), /"mine"/);
+});
+
+test('the place that was spoken of comes first, and the longest name before the shorter ones', t => {
+    const { notes, lines } = start(t, null);
+    notes.namePlace('mine', HOME);
+    notes.namePlace('home', [50, 64, 0]);
+    notes.namePlace('old home', [200, 64, 0]);
+    assert.match(lines('go to old home').split('\n')[1], /^- "old home"/);
+    assert.match(lines('go home').split('\n')[1], /^- "home"/);
+    assert.match(lines('hello').split('\n')[1], /^- "mine"/);
+});
+
+test('a name is found by whole words, in every script', t => {
+    for (const words of ['who messed with this door?', 'who met you there?', 'homeless']) assert.equal(saysPlace(words, 'home'), false, words);
+    for (const [words, name] of [['this is home!', 'My Home'], ['go to the iron-farm now', 'iron farm'], ['go to the ironfarm', 'iron farm'], ['ここは家です', '家'], ['cafe\u0301 is here', 'caf\u00e9']]) assert.ok(saysPlace(words, name), words);
+    assert.notEqual(plainPlace('\u0e1b\u0e48\u0e32'), plainPlace('\u0e1b\u0e49\u0e32'), 'forest and aunt');
+    const { notes } = start(t, null);
+    const long = 'the place behind the two hills where the river bends';
+    assert.ok(notes.namePlace(long, HOME).done);
+    assert.ok(notes.forgetPlace(long).done);
+});
+
+test('a door that breaks in view just after home got its name is not told', t => {
+    t.mock.timers.enable({ apis: ['Date'], now: 1e12 });
+    const { notes, see } = start(t, null);
+    see(DOOR);
+    notes.namePlace('home', HOME);
+    t.mock.timers.tick(3000);
+    see(gone(DOOR));
+    assert.deepEqual(notes.news, []);
 });
 
 test('where it died comes from its own death, and is known in the next dimension and the next day', async t => {
