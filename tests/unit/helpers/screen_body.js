@@ -60,7 +60,7 @@ export class ScreenBody extends MiningBody {
     }
 
     inventory() {
-        return super.inventory().then(({ items, ...rest }) => ({ ...rest, items: items.map(item => ({ ...item, ...(PLACED.test(item.name) && { block: true }) })) }));
+        return super.inventory().then(({ items, ...rest }) => ({ ...rest, items: items.map(item => ({ ...item, plain: !item.named, ...(PLACED.test(item.name) && { block: true }) })) }));
     }
 
     _use(held, target) {
@@ -116,7 +116,7 @@ export class ScreenBody extends MiningBody {
 
     _show() {
         if (!this.open) return null;
-        const show = (stack) => !stack.count ? { count: 0 } : { name: stack.name, count: stack.count, max: maxOf(stack.name), kind: stack.name, plain: true };
+        const show = (stack) => !stack.count ? { count: 0 } : { name: stack.name, count: stack.count, max: maxOf(stack.name), kind: stack.name, plain: !stack.named };
         return {
             type: this.open.type, title: 'Chest', named: false,
             slots: this._slots().map((slot, index) => ({ index, container: slot.container, ...show(this.open.unseen > 0 && this.open.box?.includes(slot.get()) ? EMPTY : slot.get()) })),
@@ -356,7 +356,7 @@ export class ScreenBody extends MiningBody {
         const { keys, aim } = this;
         if (this.state.screen) Object.assign(this, { keys: [], aim: null });
         super.tick();
-        if (this.state.screen) Object.assign(this, { keys, aim });
+        if (this.state.screen && this.has_control) Object.assign(this, { keys, aim }); // the owner can have taken over in it
     }
 
     /** While the button is down the game clicks every 4 ticks. The server opens a screen for each click, in place of the last. */

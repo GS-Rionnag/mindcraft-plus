@@ -533,6 +533,20 @@ test('placeHere looks round before it says that there is no place, for what it r
     assert.deepEqual(placed, ['-2,64,-1,cobblestone']);
 });
 
+test('placeHere places one block though more of it is picked up meanwhile', async () => {
+    const { status, message, placed } = await placing(null, {}, { state: (body) => {
+        const { _use } = body;
+        body._use = () => {
+            const before = body.placed.length;
+            _use.call(body);
+            body.items.cobblestone += body.placed.length - before;
+        };
+    } });
+    assert.equal(status, 'done', message);
+    assert.equal(placed.length, 1, placed.join(' and '));
+    assert.match(message, /You have 16 cobblestone left/);
+});
+
 test('placeHere on open ground moves the head no more than it has to, and goes on elsewhere when nothing stays', async () => {
     const open = await placing(null, {});
     assert.equal(open.status, 'done', open.message);

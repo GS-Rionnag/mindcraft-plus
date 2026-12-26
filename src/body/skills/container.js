@@ -18,7 +18,7 @@ const NEAR = 4; // blocks from the eye, within reach of any part of it that is s
 /** Whether it knows of a block of some types within range, in view or seen before, and may open it. The head stays as it is. */
 export async function knowsOf(ctx, names, range = 32) {
     const skip = (name, at) => ctx.body.notes.banOn(at, name) !== null;
-    if (ctx.body.sees_all) return (await searchAll(ctx, names, range, [], skip)).length > 0;
+    if (ctx.body.sees_all) return (await searchAll(ctx, names, range, [], skip, false)).length > 0;
     const { blocks } = await ctx.body.view(range);
     ctx.check();
     const state = await ctx.nextState();
@@ -58,7 +58,7 @@ export async function search(ctx, names, range = 32, known = [], leave = () => f
 }
 
 /** The same with see-all, where one question has all there is and the head stays as it is. */
-async function searchAll(ctx, names, range, known, skip) {
+async function searchAll(ctx, names, range, known, skip, tell = true) {
     const { blocks } = await ctx.body.view(range, names, true);
     ctx.check();
     const state = await ctx.nextState();
@@ -66,7 +66,7 @@ async function searchAll(ctx, names, range, known, skip) {
     const found = names.flatMap(name => (blocks[name]?.nearest ?? []).map(at => ({ name, block: at, point: middleOf(at) })))
         .filter(place => away(place) <= range && !skip(place.name, place.block)).sort((a, b) => away(a) - away(b));
     const shut = names.filter(name => blocks[name]?.count > blocks[name]?.nearest.length);
-    if (!found.length && !known.length && shut.length) ctx.log(`What there is of ${shut.join(' and ')} around you is closed in by other blocks on all sides.`);
+    if (tell && !found.length && !known.length && shut.length) ctx.log(`What there is of ${shut.join(' and ')} around you is closed in by other blocks on all sides.`);
     return found;
 }
 

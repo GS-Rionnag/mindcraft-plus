@@ -17,12 +17,14 @@ const OFFERS = () => [
 const items = (...list) => list.map(([name, count = 1], slot) => ({ slot, name, count }));
 
 /** Runs one task, and checks that no screen or button is left behind and nothing was dropped. */
-async function run(options, task, params, during) {
+async function run(options, task, params, during, after) {
     const body = new MarketBody(options);
     try {
-        const running = new TaskRunner(body, TASKS).run(task, params);
-        during?.(body);
+        const runner = new TaskRunner(body, TASKS);
+        const running = runner.run(task, params);
+        during?.(body, runner);
         const result = await running;
+        await after?.(body, runner, result);
         assert.equal(body.open, null, 'the screen is closed');
         assert.ok(!body.keys.includes('use'), 'the button is let go');
         assert.deepEqual(body.thrown, {});
@@ -131,4 +133,165 @@ test('the owner stops it in the middle of a trade and keeps everything', async (
     assert.ok(!done);
     assert.equal(has('emerald') * 6 + has('bread'), 120, 'nothing is lost');
     assert.deepEqual(body.keys, []);
+});
+
+const BREAD = (price = 1) => [{ costs: [['emerald', price]], result: ['bread', 6], left: 99 }];
+const TEN = { villager: { entity_id: 7 }, index: 1, num: 10 };
+const count = (body, name) => body.items.filter(item => item.name === name).reduce((sum, item) => sum + item.count, 0);
+
+test('a resume after a stop makes only the trades that are left, wherever the stop came', async () => {
+    let cut = 0;
+    await Promise.all(Array.from({ length: 60 }, (_, i) => i).map(async (after) => {
+        let states = 0;
+        await run({ creatures: [farmer(BREAD())], items: items(['emerald', 40]), pace: 1 }, 'tradeWithVillager', TEN,
+            sim => sim.on('state', () => { if (sim.open && sim.has_control && states++ === after) sim.owner('key'); }),
+            async (body, runner, { status, message }) => {
+                if (status !== 'interrupted') return;
+                const made = count(body, 'bread') / 6;
+                if (made) assert.match(message, new RegExp(`You made ${made} of 10 trades before it ended`), `${after}`);
+                if (made && made < 10) cut++;
+                const { message: rest } = await runner.resume();
+                assert.deepEqual([count(body, 'emerald'), count(body, 'bread')], [30, 60], `stopped ${after} states after the screen opened: ${message}, ${rest}`);
+            });
+    }));
+    assert.ok(cut > 5, `${cut}`);
+});
+
+test('a trade that went through as the owner took over counts too', async () => {
+    await run({ creatures: [farmer(BREAD())], items: items(['emerald', 40]) }, 'tradeWithVillager', TEN, sim => {
+        const { clickSlot } = sim;
+        sim.clickSlot = async (...how) => {
+            const screen = await clickSlot.apply(sim, how);
+            if (sim.cursor.count !== 30 || count(sim, 'bread')) return screen;
+            sim.owner('key'); // before the bot hears what came of the click
+            throw new Error('The owner has control.');
+        };
+    }, async (body, runner, { message }) => {
+        assert.match(message, /You made 5 of 10 trades/);
+        await runner.resume();
+        assert.deepEqual([count(body, 'emerald'), count(body, 'bread')], [30, 60]);
+    });
+});
+
+test('it tells how many trades were made when the villager is gone in the middle, or the screen will not close', async () => {
+    const gone = await run({ creatures: [farmer(BREAD())], items: items(['emerald', 40]) }, 'tradeWithVillager', TEN, sim => {
+        const { clickSlot } = sim;
+        sim.clickSlot = (...how) => {
+            if (sim.open && sim.cursor.count >= 30) {
+                sim._leave();
+                sim.creatures = [];
+            }
+            return sim.open ? clickSlot.apply(sim, how) : Promise.resolve(null);
+        };
+    });
+    assert.ok(!gone.done);
+    assert.match(gone.message, /You made 5 of 10 trades before it ended\.\nThe screen closed/);
+    const full = await run({ creatures: [farmer(BREAD())], items: items(['emerald', 40]) }, 'tradeWithVillager', { ...TEN, num: 2 }, sim => {
+        const { closeScreen } = sim;
+        sim.closeScreen = async () => {
+            await closeScreen.call(sim);
+            throw new Error('Closing the screen now would drop items.');
+        };
+    });
+    assert.match(full.message, /You made 2 of 2 trades before it ended\.\nClosing the screen now/);
+});
+
+test('uses nothing up on a villager that takes no click', async () => {
+    const show = (more, list) => run({ creatures: [{ ...farmer(BREAD()), deaf: true, ...more }], items: list }, 'showVillagerTrades', { villager: { entity_id: 7 } });
+    const asleep = await show({ sleeping: true, height: 0.2 }, items(['ender_pearl', 5]));
+    assert.match(asleep.message, /asleep in bed/);
+    assert.deepEqual(asleep.body.clicked, []);
+    const USED = ['ender_pearl', 'lava_bucket', 'splash_potion', 'name_tag', 'oak_boat', 'written_book', 'iron_helmet', 'bow', 'egg'];
+    const names = USED.map(name => [name]);
+    await Promise.all(USED.map(async name => {
+        const { body, message, has } = await show({}, items([name]));
+        assert.match(message, /somebody else trades with/);
+        assert.deepEqual([body.clicked.length, body.wasted, has(name)], [2, [], 1], name);
+    }));
+    // no slot of the hotbar is free: one with something harmless, else what is in hand goes into the inventory
+    const harmless = await show({}, items(...names.slice(1), ['stone', 3]));
+    assert.deepEqual(harmless.body.wasted, ['stone', 'stone'], 'which the game does not use on a creature');
+    const packed = await show({}, items(...names));
+    assert.deepEqual(packed.body.wasted, []);
+    assert.equal(packed.body.clicked.length, 2);
+    const no_room = await show({}, [...items(...names), ...Array.from({ length: 27 }, (_, i) => ({ slot: i + 9, name: 'dirt', count: 64 }))]);
+    assert.match(no_room.message, /Everything in your hotbar could be used up/);
+    const off_hand = await show({}, [{ slot: 40, name: 'splash_potion', count: 1 }]);
+    assert.match(off_hand.message, /splash_potion in your off hand could be used up/);
+    for (const { body } of [no_room, off_hand]) assert.deepEqual(body.clicked, []);
+});
+
+const WOLF = { ...SHEEP, id: 11, type: 'wolf', height: 0.85 };
+test('uses nothing harmful on pets, nor beside anybody who is not to be hurt', async () => {
+    const use = (tool_name, target, ...creatures) => run({ creatures, items: items([tool_name]), blocks: { '0,63,5': 'stone' } }, 'useOn', { tool_name, target });
+    const BLOCK = { block_loc: [0, 63, 5] };
+    const wolf = { entity_type: 'wolf' };
+    await Promise.all(['lava_bucket', 'splash_potion', 'crossbow', 'pufferfish_bucket'].map(async tool => {
+        for (const [target, ...creatures] of [[wolf, { ...WOLF, tame: true }], [wolf, { ...WOLF, named: true }], [wolf, WOLF, { ...FRIEND, x: 2 }], [{ player: 'Friend' }, FRIEND],
+            [BLOCK, FRIEND], [BLOCK, farmer(BREAD())], [BLOCK, { ...WOLF, tame: true }], [undefined, farmer(BREAD())], [undefined, { ...WOLF, tame: true }]]) {
+            const { status, message, body } = await use(tool, target, ...creatures);
+            assert.equal(status, 'failed', message);
+            assert.match(message, /hurt/, `${tool} on ${JSON.stringify(target)}`);
+            assert.deepEqual(body.clicked, [], `${tool} on ${JSON.stringify(target)}`);
+        }
+        // what was asked for by its id, and what is nobody's
+        for (const [target, ...creatures] of [[{ entity_id: 11 }, { ...WOLF, tame: true }], [wolf, WOLF], [BLOCK, WOLF], [BLOCK, { ...FRIEND, x: 5 }]]) {
+            assert.equal((await use(tool, target, ...creatures)).body.clicked.length, 1, `${tool} on ${JSON.stringify(target)}`);
+        }
+    }));
+    assert.equal((await use('bone_meal', BLOCK, FRIEND)).body.clicked.length, 1, 'what hurts nobody');
+});
+
+test('opens no screen that it cannot close', async () => {
+    const cart = { ...SHEEP, id: 9, type: 'chest_minecart', height: 0.7 };
+    const hand = (target) => run({ creatures: [cart] }, 'useOn', { tool_name: 'hand', target });
+    for (const { message, body } of [await hand({ entity_type: 'chest_minecart' }), await hand({ entity_id: 9 }), await run({ items: items(['written_book']) }, 'useOn', { tool_name: 'written_book' })]) {
+        assert.match(message, /opens a screen/);
+        assert.deepEqual(body.clicked, []);
+    }
+    // one that it does not know of
+    const other = await run({ creatures: [{ ...cart, type: 'odd_minecart' }] }, 'useOn', { tool_name: 'hand', target: { entity_id: 9 } }, null, body => { body.open = null; });
+    assert.match(other.message, /The click opened a screen.*The owner has to close it/);
+});
+
+test('does not pay more than it was told, and pays the new price when asked again', async () => {
+    const trader = farmer(BREAD());
+    await run({ creatures: [trader], items: items(['emerald', 40]) }, 'showVillagerTrades', { villager: TEN.villager }, null, async (body, runner) => {
+        trader.offers = BREAD(3);
+        const dearer = await runner.run('tradeWithVillager', TEN);
+        assert.equal(dearer.status, 'failed');
+        assert.match(dearer.message, /You traded nothing: it is not the trade you know any more, but 1\. 6 bread for 3 emerald/);
+        assert.equal(count(body, 'emerald'), 40);
+        const again = await runner.run('tradeWithVillager', TEN);
+        assert.equal(again.status, 'done', again.message);
+        assert.equal(count(body, 'emerald'), 10);
+        trader.offers = BREAD(1);
+        assert.equal((await runner.run('tradeWithVillager', { ...TEN, num: 1 })).status, 'done', 'a lower one is fine');
+    });
+    // and when it rises between two trades
+    const rises = farmer(BREAD());
+    const { message, has } = await run({ creatures: [rises], items: items(['emerald', 40]) }, 'tradeWithVillager', TEN, sim => {
+        const { clickSlot } = sim;
+        sim.clickSlot = async (...how) => {
+            await clickSlot.apply(sim, how);
+            if (sim.cursor.count >= 18) rises.offers = BREAD(5);
+            return sim._show();
+        };
+    });
+    assert.match(message, /That was 3 of 10 trades: it is not the trade you know/);
+    assert.equal(has('emerald'), 37);
+});
+
+test('what is picked up meanwhile is no sign of a trade', async () => {
+    const { done, message } = await run({ creatures: [farmer(BREAD())], items: items(['emerald', 40]) }, 'tradeWithVillager', { ...TEN, num: 1 }, sim => {
+        const { closeScreen } = sim;
+        sim.closeScreen = () => { // the server takes the trade back, and seeds come in
+            sim.items = [{ slot: 0, name: 'emerald', count: 40 }, { slot: 3, name: 'wheat_seeds', count: 3 }];
+            sim.cursor = { count: 0 };
+            sim.pay = [{ count: 0 }, { count: 0 }];
+            return closeScreen.call(sim);
+        };
+    });
+    assert.ok(!done);
+    assert.equal(message, 'The server did not allow it.');
 });

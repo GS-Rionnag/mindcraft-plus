@@ -7,7 +7,8 @@ const REACH = 3;
 /**
  * A ScreenBody with creatures to click on, a villager that trades by the game's rules, and blocks that tools change.
  * creatures: [{id, type, x, y, z, height, walks: [dx, dz] a state, offers, player}]. An offer is {costs: [[name, count]],
- * result: [name, count], left}. deny: the server takes back every trade.
+ * result: [name, count], left}. deny: the server takes back every trade. deaf: it takes no click, as one that sleeps or that
+ * somebody else trades with, and the game uses what is in both hands: that is noted in wasted.
  */
 export class MarketBody extends ScreenBody {
     constructor({ creatures = [], sources = [], deny = false, ...options }) {
@@ -17,7 +18,7 @@ export class MarketBody extends ScreenBody {
             const block = plain(x, y, z);
             return block?.name === 'water' && sources.includes(`${x},${y},${z}`) ? { ...block, source: true } : block;
         };
-        Object.assign(this, { creatures, deny, states: 0, seen_now: [], pay: [], chosen: 0, entity_uses: [] });
+        Object.assign(this, { creatures, deny, states: 0, seen_now: [], pay: [], chosen: 0, entity_uses: [], wasted: [], clicked: [] });
         Object.defineProperty(this.memory, 'entities', { get: () => [...this.seen_now, ...this.drops.map(drop => ({ ...drop, seen_at: Date.now() }))] });
         this.memory.nearest = () => undefined;
     }
@@ -58,6 +59,9 @@ export class MarketBody extends ScreenBody {
 
     _click_on(creature) {
         const held = this._held();
+        this.clicked.push([creature ? creature.type : 'no creature', held?.name].join());
+        if (creature?.deaf) return void this.wasted.push(...[held, this._own(40)].filter(item => item?.count).map(({ name }) => name));
+        if (creature?.type.endsWith('_minecart')) this.open = { type: 'generic_9x3', foreign: true, box: this._box(27, []) };
         if (creature) {
             this.entity_uses.push([creature.id, held?.name].join());
             if (creature.type === 'cow' && held?.name === 'bucket') this._swap(held, 'milk_bucket');

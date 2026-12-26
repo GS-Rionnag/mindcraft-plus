@@ -215,8 +215,8 @@ public final class Screens {
     private void endClick(String why) {
         if (click == null) return;
         int id = click.id;
+        if (down) button(click.button, false, click.shift); // the screen went away with the button down
         click = null;
-        down = false;
         reply.accept(id, error(why));
     }
 

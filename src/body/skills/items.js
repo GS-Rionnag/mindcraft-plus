@@ -29,12 +29,18 @@ export const listed = (counts) => Object.entries(counts).filter(([, count]) => c
 
 // ---- equip ----
 
-/** Moves an item to the hotbar, in the open inventory. @returns {Promise<number | null>} the slot of the hotbar, or null when it is gone. */
-export function toHotbar(work, name, selected) {
+/**
+ * Moves an item to the hotbar, in the open inventory.
+ * @param {boolean} [ordinary] - one without a name or the like, if there is one. For what gets placed, which can lose its name.
+ * @returns {Promise<number | null>} the slot of the hotbar, or null when it is gone.
+ */
+export function toHotbar(work, name, selected, ordinary = false) {
     return work.retry(async () => {
-        const from = work.stacks(['inventory', 'offhand', 'armor'], name)[0];
-        const there = work.stacks(['hotbar'], name)[0];
-        if (!from) return there ? there.index - HELD : null;
+        const [from, there] = [['inventory', 'offhand', 'armor'], ['hotbar']].map(parts => {
+            const stacks = work.stacks(parts, name);
+            return ordinary && stacks.find(stack => stack.plain) || stacks[0];
+        });
+        if (!from || ordinary && there?.plain) return there ? there.index - HELD : null;
         const hotbar = work.screen.slots.filter(({ container }) => container === 'hotbar');
         // a bundle would swallow what it is swapped with
         const to = hotbar.find(({ count }) => !count) ?? [hotbar[selected], ...hotbar].find(({ name: held }) => !held.endsWith('bundle')) ?? hotbar[selected];
@@ -235,12 +241,11 @@ export class Thrown {
     async press(work, options) {
         const { name, count } = work.carried;
         const held = () => work.carried?.name === name ? work.carried.count : 0;
-        const had = work.count(PLAYER, name) + count;
-        this.pressing = { name, carried: count, had };
+        this.pressing = { name, carried: count, had: work.count(PLAYER, name) + count };
         await work.press(OUTSIDE, options);
         this.pressing = null;
-        // when there are as many as before, the press slipped into a slot
-        if (work.count(PLAYER, name) + held() !== had) this._add(name, count - held());
+        // by the cursor alone: as many could be picked up in the same moment. The mod presses only with it beside the slots
+        this._add(name, count - held());
     }
 
     /** Counts a press whose end was not seen, since the owner took over in it. @param {Object} has - what there is after it, as {name: count} */

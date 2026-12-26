@@ -81,6 +81,12 @@ const SCENES = {
     }],
     trade: [[villager(OFFERS), 'give @a stone 64', 'give @a emerald 10'], trades(2, 4, (done, text, has) => done && has.emerald === 6 && has.bread === 24 && has.stone === 64)],
     'trade for two things': [[villager(OFFERS), 'give @a bread 5', 'give @a emerald 5'], trades(3, 1, (done, text, has) => done && has.emerald === 3 && has.bread === 2 && has.cake === 1)],
+    // lying in a bed, where a click would throw the pearl
+    'a villager asleep': [['setblock 1 -60 6 red_bed[part=foot,facing=south]', 'setblock 1 -60 7 red_bed[part=head,facing=south]',
+        'summon villager 1.5 -59.4 7.5 {NoAI:1b,VillagerData:{profession:"farmer",level:3,type:"plains"},Xp:80,sleeping_pos:[I;1,-60,7]}', 'give @a ender_pearl 3'], async () => {
+        const { done, text } = await task('showVillagerTrades', { villager: { entity_id: await idOf('villager') } });
+        return !done && text.includes('asleep in bed') && await own('ender_pearl') === '3' ? null : `${await own('ender_pearl')} pearls: ${flat(text)}`;
+    }],
     // the list has to be moved for it
     'trade far down the list': [[villager(MANY), 'give @a emerald 5'], trades(9, 2, (done, text, has) => done && has.emerald === 3 && has.clock === 4)],
     'trade without enough': [[villager(OFFERS), 'give @a wheat 50'], trades(1, 5, (done, text, has) => !done && text.includes('not enough') && has.emerald === 2 && has.wheat === 10)],

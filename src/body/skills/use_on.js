@@ -3,6 +3,7 @@ import { travelTo } from './walk.js';
 import { aim, itemCounts, middleOf, placeText, plain } from './hands.js';
 import { freeHand, takeInHand } from './items.js';
 import { isOn, visit } from './creature.js';
+import { spared } from './foes.js';
 
 // One click with something in hand: on a creature, on a block, on a liquid, or on nothing.
 
@@ -15,8 +16,12 @@ const SOURCES = 3; // tried
 const OPENS = /^(trapped_|ender_)?chest$|copper_chest$|^barrel$|shulker_box$|furnace$|^smoker$|^crafting_table$|anvil$|^(grindstone|stonecutter|loom|beacon|brewing_stand|enchanting_table|hopper|dispenser|dropper|crafter|cartography_table|smithing_table|lectern)$|_sign$|(command|structure|test)_block$|^jigsaw$/;
 const TRADERS = ['villager', 'wandering_trader'];
 const ON_TOP = /_(hoe|shovel|seeds|sapling|propagule|bucket)$|^(bone_meal|carrot|potato|nether_wart|sweet_berries|flint_and_steel)$/;
-const HURTS = /^(lava_bucket|flint_and_steel|fire_charge|snowball|egg|blue_egg|brown_egg|splash_potion|lingering_potion|trident|bow|crossbow|wind_charge|tnt|fishing_rod|end_crystal)$/;
+const HURTS = /^(lava_bucket|pufferfish_bucket|powder_snow_bucket|flint_and_steel|fire_charge|snowball|egg|blue_egg|brown_egg|splash_potion|lingering_potion|trident|bow|crossbow|wind_charge|tnt|fishing_rod|end_crystal)$/;
 const IN_LINE = 15; // degrees
+const BESIDE = 3; // blocks
+const LATELY = 3000; // ms
+const HAS_SCREEN = /^(chest|hopper|command_block)_minecart$|_chest_(boat|raft)$/; // creatures and things that open one
+const OPENS_ITSELF = /^(written|writable)_book$/;
 
 const SIDES = [[0, 0, 0], [0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]];
 
@@ -64,10 +69,18 @@ class Watch {
     }
 }
 
+/** The next state after a click. A screen that this opened stays until the owner closes it, so there is no use in waiting. */
+async function afterClick(ctx) {
+    const { waiting_for } = await ctx.body.nextState();
+    ctx.check();
+    if (waiting_for === 'menu') throw new Error('The click opened a screen, which you can neither use nor close. The owner has to close it.');
+    if (waiting_for) await ctx.nextState();
+}
+
 /** Clicks once with the right button, where the crosshair is. @param {number[]} [block] - what it has to be on. */
 async function click(ctx, block) {
     await ctx.body.hold(['use'], block);
-    for (let i = 0; i < CLICK; i++) await ctx.nextState();
+    for (let i = 0; i < CLICK; i++) await afterClick(ctx);
     await ctx.body.hold([]);
 }
 
@@ -77,8 +90,7 @@ async function clickAndSee(ctx, watch, block) {
     await click(ctx, block);
     let seen = '';
     for (let i = 0, settled = 0; i < COMES && settled < 2; i += 4) {
-        for (let n = 0; n < 4; n++) if ((await ctx.body.nextState()).screen) return 'a screen opened, which you cannot use this way';
-        ctx.check();
+        for (let n = 0; n < 4; n++) await afterClick(ctx);
         const now = await watch.changes();
         settled = now && now === seen ? settled + 1 : 0;
         seen = now;
@@ -112,11 +124,28 @@ export async function useOn(ctx, { tool_name, target }) {
     const { type, player } = visitor.track.at;
     const late = refuses(tool, player ? { player } : { entity_type: type }); // an id did not tell what it is
     if (late) return ctx.fail(late);
+    const { track } = visitor;
+    const why = HURTS.test(tool) && target.entity_id === undefined && spared(track.at);
+    if (why) return ctx.fail(`${track.name} ${why}, and ${tool} can hurt it. Give its id if exactly that one is meant.`);
+    const beside = endangers(ctx, tool, track.at, track.id);
+    if (beside) return ctx.fail(beside);
     const seen = await clickAndSee(visitor.ctx, new Watch(visitor.ctx), undefined);
     report(ctx, `${with_it} on ${visitor.track.name}`, seen, hand);
 }
 
+/** Players, traders and what somebody has tamed, named or put on a lead. */
+const isDear = (entity) => !!spared(entity) || TRADERS.includes(entity.type);
+const isRecent = ({ seen_at }) => Date.now() - seen_at < LATELY;
+
+/** Why a tool is not used at a place, when it can hurt somebody there who is not to be hurt. @param {number} [but] - the id of who it is meant for. */
+function endangers(ctx, tool, at, but) {
+    const one = HURTS.test(tool) && ctx.body.memory.entities.find(entity => entity.id !== but && isDear(entity) && isRecent(entity) && distance(entity, at) < BESIDE);
+    return one ? `${one.player ?? `A ${one.type}`} is right beside it, and ${tool} could hurt them.` : null;
+}
+
 function refuses(tool, target) {
+    if (OPENS_ITSELF.test(tool)) return `Using a ${tool} opens a screen, which useOn cannot use.`;
+    if (HAS_SCREEN.test(target?.entity_type)) return `Clicking on a ${target.entity_type} opens a screen, which useOn cannot use.`;
     if (target?.player && HURTS.test(tool)) return `You do not use ${tool} on a player: it can hurt them.`;
     if (TRADERS.includes(target?.entity_type)) return 'To trade, use showVillagerTrades and tradeWithVillager. Clicking on a trader opens a screen.';
     return blockRefuses(target?.block_type);
@@ -137,6 +166,8 @@ async function onBlock(ctx, tool, target, with_it, hand) {
     const where = `${found.name} at ${placeText(found.block)}`;
     const problem = await toBlock(ctx, found, ON_TOP.test(tool) ? 'up' : null);
     if (problem) return ctx.fail(`You cannot click on ${where}: ${problem}.`);
+    const beside = endangers(ctx, tool, { ...middleOf(found.block), y: found.block[1] + 1 });
+    if (beside) return ctx.fail(beside);
     const seen = await clickAndSee(ctx, new Watch(ctx, found.block), found.block);
     report(ctx, `${with_it} on ${where}`, seen, hand);
 }
@@ -230,9 +261,9 @@ async function onNothing(ctx, tool, with_it, hand) {
         state = await ctx.nextState();
     }
     if (state.target) return ctx.fail('There is something within reach wherever you look, which would get the click.');
-    const somebody = HURTS.test(tool) && ctx.body.memory.entities.find(entity => entity.player && Date.now() - entity.seen_at < 1500 &&
+    const somebody = HURTS.test(tool) && ctx.body.memory.entities.find(entity => isDear(entity) && isRecent(entity) &&
         Math.abs(((yawTo(state, entity) - state.yaw + 540) % 360 + 360) % 360 - 180) < IN_LINE);
-    if (somebody) return ctx.fail(`${somebody.player} is where you look, seen ${seenAgo(somebody.seen_at)}, and ${tool} could hurt them.`);
+    if (somebody) return ctx.fail(`${somebody.player ?? `A ${somebody.type}`} is where you look, seen ${seenAgo(somebody.seen_at)}, and ${tool} could hurt them.`);
     report(ctx, `${with_it} on nothing`, await clickAndSee(ctx, new Watch(ctx), undefined), true);
     if (hand) ctx.log('An empty hand does nothing in the air.');
 }

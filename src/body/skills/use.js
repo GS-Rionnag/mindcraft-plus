@@ -23,7 +23,8 @@ async function inHotbar(ctx, wanted, fits, what) {
     if (!named.length) return { problem: `You have no ${wanted}.` };
     const usable = named.filter(fits);
     if (!usable.length) return { problem: `${named[0].name} is nothing you can ${what}.` };
-    const item = usable.find(({ slot }) => slot < HOTBAR);
+    const here = usable.filter(({ slot }) => slot < HOTBAR);
+    const item = here.find(({ plain: ordinary }) => ordinary) ?? here[0]; // one with a name is kept while there is another
     if (!item) return { problem: `The ${usable[0].name} is in your inventory and not in your hotbar. Take it in hand with equip first.` };
     return { item };
 }
@@ -129,9 +130,11 @@ export async function placeHere(ctx, { type }) {
 
 /**
  * Places a block from the hotbar on level ground nearby, where that takes the least turning, and at another place when that
- * does not work. @returns {Promise<{spot, name, left} | {problem}>}
+ * does not work.
+ * @param {function(number[])} [trying] - told each spot before it clicks there, for who has to know when a stop comes in between.
+ * @returns {Promise<{spot, name, left} | {problem}>}
  */
-export async function placeOnGround(ctx, item_name) {
+export async function placeOnGround(ctx, item_name, trying = () => {}) {
     const { body } = ctx;
     const since = Date.now();
     const { item, problem } = await inHotbar(ctx, item_name, ({ block }) => block, 'place');
@@ -167,7 +170,7 @@ export async function placeOnGround(ctx, item_name) {
         if (!free.length) break;
         const [{ spot, ground }] = free;
         tried.add(spot.join());
-        const done = await placeOn(ctx, item, spot, ground);
+        const done = await placeOn(ctx, item, spot, ground, trying);
         if (done.left !== undefined) return done;
         if (done.clicked) clicked.push(spot);
         else hidden.set(spot.join(), { spot, by: done.by });
@@ -180,7 +183,7 @@ export async function placeOnGround(ctx, item_name) {
 }
 
 /** Clicks on the ground under a spot. @returns {Promise<{spot, name, left} | {clicked: true} | {by}>} by: what is in the way of the crosshair. */
-async function placeOn(ctx, item, spot, ground) {
+async function placeOn(ctx, item, spot, ground, trying) {
     const { body } = ctx;
     let part = await body.partOf(ground, 'up');
     if (part.x === undefined && !part.behind) {
@@ -192,6 +195,7 @@ async function placeOn(ctx, item, spot, ground) {
     const { target, gamemode } = await aim(ctx, part);
     if (!sameBlock(target?.block, ground)) return { by: target?.block && target };
     const before = await countOf(ctx, item.name);
+    trying(spot);
     await body.hold(['use'], ground);
     let placed = null;
     for (let i = 0; i < 12 && !placed; i++) {
@@ -206,7 +210,9 @@ async function placeOn(ctx, item, spot, ground) {
     for (let i = 0; i < 5; i++) await ctx.nextState();
     const [now] = await body.blocksAt([spot]);
     const left = await countOf(ctx, item.name);
-    return placed && now?.name === placed.name && (left < before || gamemode === 'creative') ? { spot, name: placed.name, left } : { clicked: true };
+    // some more of it can have been picked up meanwhile, and then the count tells nothing
+    const its_own = now?.name === item.name || left < before || gamemode === 'creative';
+    return placed && now?.name === placed.name && its_own ? { spot, name: placed.name, left } : { clicked: true };
 }
 
 /** The known block that hides the whole top of another from the eye: {name, block}, or null. */

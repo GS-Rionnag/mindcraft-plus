@@ -177,7 +177,7 @@ export class ClientBody extends EventEmitter {
         return (await this.link.ask('blocks', { at: positions })).blocks;
     }
 
-    /** {items: [{slot, name, count, block, food, nutrition}], selected}. block: it can be placed. food: it can be eaten or drunk.
+    /** {items: [{slot, name, count, plain, block, food, nutrition}], selected}. plain: it has no name, enchantment or wear. block: it can be placed. food: it can be eaten or drunk.
      *  nutrition: how much of the hunger bar it fills. A potion has none. */
     inventory() {
         return this.link.ask('inventory');

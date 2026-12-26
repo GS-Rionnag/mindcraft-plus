@@ -72,7 +72,7 @@ test('it makes nothing but planks, sticks and the table, out of what it has', as
         ['chest', { birch_log: 1, oak_log: 1, crafting_table: 1 }, 1, { chest: 1 }],
         ['oak_door', { birch_log: 3, oak_log: 2, bamboo: 2 }, 1, { oak_door: 3, bamboo: 2 }],
         ['torch', { ...LOGS, coal: 3 }, 3, { torch: 12, oak_log: 4 }],
-        ['stick', { bamboo: 3, oak_log: 1 }, 1, { stick: 4, bamboo: 3 }],
+        ['stick', { bamboo: 3, oak_log: 1 }, 1, { stick: 1, bamboo: 1, oak_log: 1 }],
         ['stick', { bamboo: 3 }, 1, { stick: 1, bamboo: 1 }],
         ['campfire', { oak_log: 5, coal: 1 }, 1, { campfire: 1 }],
         ['stone_pickaxe', LOGS, 1, /made nothing.*still need 3 cobblestone or blackstone/],
@@ -120,6 +120,80 @@ test('a known table that is gone is not looked for: it takes its own', async () 
         const { success, message } = await run('craftRecipe', { recipe_name: 'wooden_pickaxe' });
         assert.ok(success, message);
         assert.match(message, /You placed a crafting table/);
+    });
+});
+
+test('a known table that is gone: it looks round for another when it has no wood for its own', async () => {
+    await withBody({ items: [{ slot: 0, name: 'oak_planks', count: 3 }, { slot: 1, name: 'stick', count: 2 }], blocks: { '0,64,-3': 'crafting_table' } }, async (body, run) => {
+        let turned = false, looked = false;
+        const { view, lookRound, blocksAt } = body;
+        body.view = async () => {
+            const { blocks, ...rest } = await view.call(body);
+            if (!turned) delete blocks.crafting_table; // it is behind the player
+            return { blocks, ...rest };
+        };
+        body.lookRound = (how) => { turned = true; return lookRound.call(body, how); };
+        body.blocksAt = (all) => { looked ||= all.some(at => at.join() === '3,64,5'); return blocksAt.call(body, all); };
+        body.memory.nearest = (name) => name === 'crafting_table' && !looked ? { x: 3, y: 64, z: 5, name } : undefined;
+        const { success, message } = await run('craftRecipe', { recipe_name: 'wooden_pickaxe' });
+        assert.ok(success, message);
+        assert.match(message, /crafting_table at \(3, 64, 5\) is gone[^]*The crafting table you used stands at \(0, 64, -3\)/);
+    });
+});
+
+/** Lets the owner take over in the first state in which something is so. */
+function stopWhen(body, isSo) {
+    const { tick } = body;
+    body.tick = () => {
+        tick.call(body);
+        if (body.has_control && isSo()) body.owner('key');
+    };
+}
+
+test('stopped after the result came out it tells of it', async () => {
+    for (const [recipe_name, num, bag, least] of [['wooden_pickaxe', 1, { oak_planks: 3, stick: 2 }, 1], ['torch', 40, { coal: 40, stick: 40 }, 1], ['torch', 40, { coal: 40, stick: 40 }, 160]]) {
+        const items = Object.entries(bag).map(([name, n], slot) => ({ slot, name, count: n }));
+        await withBody({ items, blocks: { [NEAR]: 'crafting_table' }, pace: 2 }, async (body, run) => {
+            stopWhen(body, () => count(body, recipe_name) >= least);
+            const { status, message } = await run('craftRecipe', { recipe_name, num });
+            assert.equal(status, 'interrupted');
+            assert.match(message, new RegExp(`Crafting ${recipe_name} was cut off\\. You had 0 ${recipe_name} before, and have ${count(body, recipe_name)} now\\.`));
+        });
+    }
+});
+
+test('stopped at any state after its table was placed it tells where that stands', async () => {
+    for (const bag of [{ oak_log: 10 }, { oak_planks: 3, stick: 2, crafting_table: 1 }]) {
+        await Promise.all(Array.from({ length: 24 }, (_, i) => i).map(after => {
+            const items = Object.entries(bag).map(([name, n], slot) => ({ slot, name, count: n }));
+            return withBody({ items }, async (body, run) => {
+                let states = 0;
+                stopWhen(body, () => placed(body) && states++ >= after);
+                const { status, message } = await run('craftRecipe', { recipe_name: 'wooden_pickaxe' });
+                if (status === 'done') return;
+                const [at] = Object.keys(body.changes).filter(key => body.changes[key] === 'crafting_table');
+                assert.ok(message.includes(`You placed a crafting table, and it stands at (${at.replaceAll(',', ', ')})`), `${after} states after it: ${message}`);
+            });
+        }));
+    }
+});
+
+test('a table with a name is kept while there is another', async () => {
+    for (const [named, other] of [[2, 20], [20, 2], [1, 3], [12, 20]]) {
+        const items = [{ slot: 0, name: 'oak_planks', count: 3 }, { slot: 8, name: 'stick', count: 2 }, { slot: named, name: 'crafting_table', count: 1, named: true }, { slot: other, name: 'crafting_table', count: 1 }];
+        await withBody({ items }, async (body, run) => {
+            const { success, message } = await run('craftRecipe', { recipe_name: 'wooden_pickaxe' });
+            assert.ok(success, message);
+            assert.deepEqual(body.items.filter(({ name }) => name === 'crafting_table').map(item => !!item.named), [true], `named in ${named}, the other in ${other}`);
+        });
+    }
+});
+
+test('with see-all it says once that every table is closed in', async () => {
+    await withBody({ items: [{ slot: 0, name: 'oak_planks', count: 3 }, { slot: 1, name: 'stick', count: 2 }] }, async (body, run) => {
+        Object.assign(body, { sees_all: true, learnRegion: () => Promise.resolve(), view: () => Promise.resolve({ blocks: { crafting_table: { count: 1, nearest: [] } }, entities: [] }) });
+        const { message } = await run('craftRecipe', { recipe_name: 'wooden_pickaxe' });
+        assert.equal(message.split('closed in by other blocks').length, 2, message);
     });
 });
 

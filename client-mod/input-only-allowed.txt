@@ -216,6 +216,7 @@ net/minecraft/world/entity/LivingEntity.getTicksUsingItem
 net/minecraft/world/entity/LivingEntity.hurtTime
 net/minecraft/world/entity/LivingEntity.isBaby
 net/minecraft/world/entity/LivingEntity.isDeadOrDying
+net/minecraft/world/entity/LivingEntity.isSleeping
 net/minecraft/world/entity/LivingEntity.isUsingItem
 net/minecraft/world/entity/Mob.isAggressive
 net/minecraft/world/entity/Mob.isLeashed

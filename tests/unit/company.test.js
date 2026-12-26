@@ -771,6 +771,16 @@ test('givePlayer gives what was asked, also when the same comes in while it thro
     }
 });
 
+test('a throw counts also when as many are picked up in the same moment', async () => {
+    const thrown = new Thrown();
+    const work = { carried: { name: 'bread', count: 5 }, has: 5, count() { return this.has; }, press() {
+        Object.assign(this, { carried: null, has: 10 });
+        return Promise.resolve();
+    } };
+    await thrown.press(work);
+    assert.equal(thrown.of('bread'), 5);
+});
+
 test('a throw that the owner cut short in the middle of the press is counted', async () => {
     const thrown = new Thrown();
     const work = { carried: { name: 'bread', count: 5 }, count: () => 5, press: () => Promise.reject(new Error('The owner has control.')) };
