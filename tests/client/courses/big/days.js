@@ -49,11 +49,11 @@ export async function playDays({ repeats, games, name, world, film = false, star
             const number = next++;
             await new Promise(resolve => {
                 let day = null;
-                const child = fork(path.join(here, 'day.js'), [], { env: { ...process.env, CLIENT_TEST_SLOT: String(slot), BIG_DAY: JSON.stringify({ ...about, chapter: jobs[number], starts: starts ? saved(number + 1) : null, day: first + number }) } });
+                const child = fork(path.join(here, 'day.js'), [], { env: { ...process.env, CLIENT_TEST_SLOT: String(slot), BIG_DAY: JSON.stringify({ ...about, chapter: jobs[number], starts: starts ? saved(first + number) : null, day: first + number }) } });
                 child.on('message', message => { day = message.day; });
                 child.on('exit', () => {
-                    days.push({ ...day ?? { result: 'was not played' }, day: number + 1, chapter: jobs[number] });
-                    console.log(`${jobs[number] ? `chapter ${jobs[number]}, ` : ''}day ${number + 1}: ${day ? describeDay(day) : 'was not played'}${day ? `\n  has ${day.carried.join(', ')}` : ''}`);
+                    days.push({ ...day ?? { result: 'was not played' }, day: first + number, chapter: jobs[number] });
+                    console.log(`${jobs[number] ? `chapter ${jobs[number]}, ` : ''}day ${first + number}: ${day ? describeDay(day) : 'was not played'}${day ? `\n  has ${day.carried.join(', ')}` : ''}`);
                     writeFileSync(path.join(out, 'days.json'), JSON.stringify(days, null, 1));
                     resolve();
                 });

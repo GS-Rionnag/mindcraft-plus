@@ -1,6 +1,7 @@
 // Decides in place of a model what the bot does next, so that a day can be played again and again without asking one.
 //
-// It gets what a model would get, a prompt and the conversation, and keeps nothing between two of them. It knows how the game is played and
+// It gets what a model would get, a prompt and the conversation, and keeps nothing between two of them. Beside that it is told how long it has
+// played, as a player has a clock. It knows how the game is played and
 // nothing about this land: every place it names is in the request, or lies 20 to 40 blocks away towards something that is.
 // As a model does, it writes down what it wants to remember when the bot asks it to shorten the conversation.
 // serve() answers in the format of src/models/lmstudio.js.
@@ -22,6 +23,9 @@ const GAME = ['cow', 'pig', 'sheep', 'chicken'];
 const JUNK = ['dirt', 'gravel', 'andesite', 'diorite', 'granite', 'rotten_flesh', 'wheat_seeds'];
 // what only people leave in a landscape, so that it is worth a look
 const LEFT = ['lantern', 'rail', 'ladder', 'oak_fence', 'spruce_fence', 'cobweb', 'cobblestone_wall'];
+// what stands in old mines and hardly anywhere else
+const OF_MINES = ['rail', 'ladder', 'cobweb'];
+const PATIENCE = 300; // seconds it has played without any iron, after which it follows the lanterns
 const WORTH = new RegExp(`^(chest|crafting_table|furnace|coal_ore|iron_ore|${LEFT.join('|')})$`);
 const WORK = ['craftRecipe', 'placeHere', 'smeltItem'];
 const LOST = 'Lost'; // in its notes, wishes it gave up
@@ -194,6 +198,29 @@ function elsewhere(k, wish) {
     return { say: 'I try somewhere else.', name: 'goTo', params: { target: { block_loc: point }, closeness: 4 } };
 }
 
+/**
+ * Along the lanterns it has seen away from its house, and on past the last one, until it stands at what is left of a mine: nobody lights a
+ * path for nothing. Null when it saw none, or was there. Only the nearest lantern is ever told, so the next one shows up on the way.
+ */
+function followLanterns(k) {
+    const was = (spot, within) => [...k.been, k.at].some(old => away(old, spot) <= within);
+    const mine = k.seen.filter(({ name }) => OF_MINES.includes(name)).sort((a, b) => away(a.at, k.at) - away(b.at, k.at));
+    if (mine.some(({ at }) => was(at, 4))) return null;
+    const lanterns = k.seen.filter(({ name }) => name === 'lantern').sort((a, b) => away(b.at, k.home) - away(a.at, k.home));
+    const [last] = lanterns;
+    if (!last || away(last.at, k.home) < NEAR) return null;
+    const say = 'Somebody lit a path with lanterns. It may lead to an old mine.';
+    if (mine.length) return { say: `${say} There is a ${mine[0].name}.`, name: 'goTo', params: { target: { block_loc: mine[0].at }, closeness: 3 } };
+    if (!was(last.at, 6)) return { say: `${say} I follow it.`, name: 'goTo', params: { target: { block_loc: last.at }, closeness: 3 } };
+    const before = lanterns.find(({ at }) => away(at, last.at) >= 6)?.at ?? k.home;
+    const flat = Math.hypot(last.at[0] - before[0], last.at[2] - before[2]) || 1;
+    const on = (i) => Math.round(last.at[i] + (last.at[i] - before[i]) * 24 / flat);
+    const point = [on(0), last.at[1], on(2)];
+    // it went on from there once and saw no other
+    if (k.been.some(old => Math.hypot(old[0] - point[0], old[2] - point[2]) <= 10)) return null;
+    return { say: `${say} I go on past the last one.`, name: 'goTo', params: { target: { block_loc: point }, closeness: 4 } };
+}
+
 /** Where to stand for another try of what did not work: next to the table or the furnace, or on other ground. */
 function closer(k, wish, { name, params }) {
     const station = name === 'smeltItem' ? 'furnace' : name === 'craftRecipe' && RECIPES[params.recipe_name] && !RECIPES[params.recipe_name].hand ? 'crafting_table' : null;
@@ -216,8 +243,8 @@ const limitOf = (id) => ['tools', 'better', 'torches', 'furnace', 'sword'].inclu
 
 const block = ({ name, params }) => '```command\n' + JSON.stringify(params ? { name, params } : { name }) + '\n```';
 
-/** The answer to a request of the bot. */
-export function answer(system, turns) {
+/** The answer to a request of the bot, which has played for so many seconds. */
+export function answer(system, turns, seconds = 0) {
     const k = knowledge(system, turns);
     const goal = system.match(/YOUR CURRENT ASSIGNED GOAL: "([^"]*)"/)?.[1] ?? turns.match(/You are self-prompting with the goal: '([^']*)'/)?.[1];
     if (!goal) return 'I have nothing to do.';
@@ -228,7 +255,12 @@ export function answer(system, turns) {
     const notes = k.fresh.slice(0, 2).map(({ name, at }) => `I see ${/^[aeiou]/.test(name) ? 'an' : 'a'} ${name} at (${at.join(', ')}). `).join('');
     // what did not do here is tried elsewhere
     const { last } = k;
-    if (FOUND_OUTSIDE.includes(wish.id) && last && last.wish === wish.id && !last.search) {
+    const tries_it = last?.wish === wish.id && !last.search;
+    if (wish.id === 'iron' && seconds >= PATIENCE && !k.count('raw_iron') && !k.count('iron_ingot') && (tries_it || !k.view.some(({ name }) => name === 'iron_ore'))) {
+        const path = followLanterns(k);
+        if (path) return `${start}${wish.says} ${path.say} ${notes}${block({ name: path.name, params: path.params })}`;
+    }
+    if (FOUND_OUTSIDE.includes(wish.id) && tries_it) {
         const { say, ...command } = elsewhere(k, wish);
         return `${start}${wish.says} ${say} ${notes}${block(command)}`;
     }
@@ -247,6 +279,8 @@ export function shorten(prompt) {
     const nearest = new Map();
     // of each kind the last two: more would push out what matters
     for (const one of k.seen) if (WORTH.test(one.name)) nearest.set(one.name, [...nearest.get(one.name) ?? [], one].slice(-2));
+    // but of lanterns the furthest, which show where a path leads
+    if (k.home && nearest.has('lantern')) nearest.set('lantern', k.seen.filter(({ name }) => name === 'lantern').sort((a, b) => away(a.at, k.home) - away(b.at, k.home)).slice(-2));
     const tried = Object.entries(k.tries);
     const lost = [...new Set([...k.lost, ...ORDER.filter(k.stuck), ...tried.filter(([id, count]) => count >= limitOf(id) && id !== k.now).map(([id]) => id)])];
     const did = [...new Set(k.did.map(({ name }) => name).filter(name => ['viewChest', 'takeFromChest', 'putInChest', 'digDown', 'goToSurface'].includes(name)))];
@@ -258,11 +292,11 @@ const text = (content) => typeof content === 'string' ? content : (content ?? []
 /** The conversation as one text. */
 export const talkOf = (messages) => messages.map(({ content }) => text(content)).join('\n');
 
-/** An answer to {messages}, as a model gets them. */
-export function decide(messages) {
+/** An answer to {messages}, as a model gets them, after so many seconds of play. */
+export function decide(messages, seconds = 0) {
     const [first, ...turns] = messages;
     const system = text(first.content);
-    return system.includes('Update your memory by compacting') ? shorten(system) : answer(system, talkOf(turns));
+    return system.includes('Update your memory by compacting') ? shorten(system) : answer(system, talkOf(turns), seconds);
 }
 
 // seconds it takes to think, one after the other. Made up: only quick questions about creatures were ever measured
@@ -277,6 +311,7 @@ const PAUSES = [4.1, 3.2, 5.4, 3.7, 4.8, 3.0, 5.9, 4.4, 3.5, 5.1];
  */
 export async function serve(tell, { port = 0, faster = 1, think = null } = {}) {
     let asked = 0;
+    let first = null; // when it was asked for the first time
     const server = createServer((request, response) => {
         const parts = [];
         request.on('data', part => parts.push(part));
@@ -286,10 +321,11 @@ export async function serve(tell, { port = 0, faster = 1, think = null } = {}) {
             const pause = PAUSES[asked++ % PAUSES.length] / faster;
             const n = asked;
             const began = Date.now();
+            first ??= began;
             // how the last task ended, which is why it is asked
             if (!kept && messages.length > 2) tell({ kind: 'report', wall: began, text: text(messages.at(-1).content), data: { n } });
             tell({ kind: 'question', wall: began, text: kept ? 'shorten the conversation' : 'what next', data: { n, messages: messages.length } });
-            const { text: content, by, failed = null } = think ? await think(messages) : await sleep(pause * 1000, { text: decide(messages), by: 'stand-in' });
+            const { text: content, by, failed = null } = think ? await think(messages) : await sleep(pause * 1000, { text: decide(messages, (began - first) / 1000), by: 'stand-in' });
             const now = Date.now();
             // the bot hears that its brain is gone, and the film says why
             const said = failed ? `Claude gave no answer: ${failed}. Nobody decided in its place` : content.replace(/```command\n([\s\S]*?)\n```/, '$1');
