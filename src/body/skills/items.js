@@ -117,15 +117,55 @@ async function faceOpenSpace(ctx) {
 }
 
 /**
+ * What went out of the inventory, counted press by press by what left the cursor. The whole inventory before and after does not
+ * tell it: with 3 more picked up while the screen was open, somebody who was to get 5 got 8.
+ */
+export class Thrown {
+    constructor() {
+        this.counts = {};
+        this.pressing = null; // the press that is going on: {name, carried, had}
+    }
+
+    of(name) {
+        return this.counts[name] ?? 0;
+    }
+
+    /** Presses beside the window with something on the cursor. */
+    async press(work, options) {
+        const { name, count } = work.carried;
+        const held = () => work.carried?.name === name ? work.carried.count : 0;
+        const had = work.count(PLAYER, name) + count;
+        this.pressing = { name, carried: count, had };
+        await work.press(OUTSIDE, options);
+        this.pressing = null;
+        // when there are as many as before, the press slipped into a slot
+        if (work.count(PLAYER, name) + held() !== had) this._add(name, count - held());
+    }
+
+    /** Counts a press whose end was not seen, since the owner took over in it. @param {Object} has - what there is after it, as {name: count} */
+    settle(has) {
+        if (!this.pressing) return;
+        const { name, carried, had } = this.pressing;
+        this.pressing = null;
+        this._add(name, Math.min(carried, had - (has[name] ?? 0)));
+    }
+
+    _add(name, count) {
+        this.counts[name] = this.of(name) + Math.max(0, count);
+    }
+}
+
+/**
  * Throws items out of the inventory, to where the player looks.
  * @param {Array} some - as [[name, count], ...], no more than there are.
  * @param {function(): boolean} [go_on] - asked before each stack. The rest is kept once it says no.
+ * @param {Thrown} [thrown] - where what goes out is counted.
  */
-export async function throwOut(ctx, some, go_on = () => true) {
+export async function throwOut(ctx, some, go_on = () => true, thrown = new Thrown()) {
     await inInventory(ctx, async work => {
         for (const [name, count] of some) {
-            const start = work.count(PLAYER, name);
-            const left = () => count - (start - work.count(PLAYER, name) - (work.carried?.name === name ? work.carried.count : 0));
+            const start = thrown.of(name);
+            const left = () => count - (thrown.of(name) - start);
             for (let i = 0; left() > 0 && go_on() && i < 50; i++) {
                 await work.retry(async () => {
                     const from = work.stacks(PLAYER, name).sort((a, b) => b.plain - a.plain || a.count - b.count)[0];
@@ -135,8 +175,8 @@ export async function throwOut(ctx, some, go_on = () => true) {
                     await work.click(from.index);
                     if (keep && keep < out) await work.click(from.index, 'right', keep);
                     // only as many as are to go, however the clicks went
-                    if (keep >= out && keep) await work.press(OUTSIDE, { button: 'right', times: out });
-                    else if (work.carried?.count === out) await work.press(OUTSIDE);
+                    if (keep >= out && keep) await thrown.press(work, { button: 'right', times: out });
+                    else if (work.carried?.count === out) await thrown.press(work);
                     if (work.carried) await work.click(from.index);
                 });
             }
