@@ -224,6 +224,7 @@ public final class DevDriver implements ClientModInitializer {
                     String op = request.get("op").getAsString();
                     if (op.equals("console")) console(minecraft.getSingleplayerServer(), request, answer);
                     else if (op.equals("view")) Drawing.view(request, answer);
+                    else if (op.equals("video")) Video.start(request);
                     else if (op.equals("screenshot") && Drawing.WINDOWLESS) {
                         // it has to be drawn first. The answer comes when it is taken, and other requests go on meanwhile
                         minecraft.execute(() -> {
@@ -378,6 +379,8 @@ public final class DevDriver implements ClientModInitializer {
                 answer.add("frames", frame_pace.take());
                 answer.add("ticks", tick_pace.take());
                 answer.add("server", server_pace.take());
+                answer.add("draws", Drawing.draw_pace.take()); // work of this thread for a picture
+                answer.add("fetches", Drawing.fetch_pace.take()); // and for bringing one of a video
             }
             case "screenshot" -> Screenshot.grab(minecraft.gameDirectory, request.get("name").getAsString(), minecraft.getMainRenderTarget(), 1, done -> { });
             default -> throw new IllegalArgumentException("unknown op");

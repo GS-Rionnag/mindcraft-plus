@@ -2,11 +2,13 @@
 // this page says it shows.
 
 import { $, LOST, allBegun, begun, make, put, setBegun } from '/make.js';
+import { Video } from '/video.js';
 
 const runs = new Map(); // key: what the server says of it
 let keys = [];
 let notes = [];
 let socket = null;
+const video = new Video($('big_video'), () => drawBig());
 let connected = false;
 
 const tiles = new Map(); // key: {box, ...its parts}
@@ -65,12 +67,12 @@ function newTile(key) {
     const box = make('button', 'tile');
     box.type = 'button';
     box.dataset.key = key;
-    const tile = { box, image: make('img'), none: make('p', 'none'), time: make('span', 'mark time'), machine: make('span', 'mark'), age: make('span', 'mark'), doing: make('p', 'doing'),
+    const tile = { box, image: make('img'), none: make('p', 'none'), time: make('span', 'mark time'), machine: make('span', 'mark'), age: make('span', 'mark'), smooth: make('span', 'mark', 'Smooth video'), doing: make('p', 'doing'),
         about: make('p', 'about'), part: make('p', 'part'), bar: make('i'), who: make('p', 'who') };
     tile.image.alt = '';
     tile.image.hidden = true;
     tile.track = make('div', 'bar', tile.bar);
-    box.append(make('div', 'view', tile.image, tile.none, tile.time, make('div', 'marks', tile.machine, tile.age), tile.doing), make('div', 'words', tile.about, tile.part, tile.track, tile.who));
+    box.append(make('div', 'view', tile.image, tile.none, tile.time, make('div', 'marks', tile.smooth, tile.machine, tile.age), tile.doing), make('div', 'words', tile.about, tile.part, tile.track, tile.who));
     box.addEventListener('click', () => { location.hash = encodeURIComponent(key); });
     watcher.observe(box);
     tiles.set(key, tile);
@@ -99,6 +101,8 @@ function drawTile(key) {
     put(tile.none, picture ? '' : noPicture(run));
     put(tile.machine, run.machine);
     tile.machine.hidden = !several();
+    tile.smooth.hidden = !run.video;
+    tile.smooth.title = 'Open it to see it move smoothly';
     const attempt = attemptText(run.part);
     const text = attempt || partText(run.part && { ...run.part, about: run.part.about ? '' : null });
     const wrong = run.failed ? `${run.failed} wrong` : '';
@@ -126,6 +130,14 @@ const SORTS = {
     whose: (a, b) => (a.whose ?? '').localeCompare(b.whose ?? '') || b.started - a.started,
 };
 const sifted = (run) => ($('tools').checked || !run.tool) && (!$('whose').value || run.whose === $('whose').value) && (!$('where').value || run.machine === $('where').value);
+
+/** How the open test is shown, in plain words. */
+function howShown(run) {
+    if (run.state !== 'runs' || !hasPicture(run)) return '';
+    if (!run.video) return 'This one has no smooth video, only single pictures';
+    if (!video.can) return 'This browser cannot play the smooth video, so there are only single pictures';
+    return video.shows ? 'Smooth video, a few seconds behind' : video.reason ? `The smooth video stopped: ${video.reason}` : 'The smooth video starts in a moment';
+}
 
 /** Whether there is, or will be, something to see. */
 const hasPicture = ({ game, sees }) => game && !!sees;
@@ -352,11 +364,14 @@ function drawBig() {
     const picture = pictures.get(big.key);
     put($('big_about'), run.about);
     const time = run.state === 'ended' ? `${WORDS[run.how]}. ${run.reason}` : run.started ? `runs for ${length(Date.now() - run.started)}` : 'waits for its turn';
-    put($('big_who'), facts(whoText(run), `on ${run.machine}`, time, picture?.old && `picture of ${ago(Date.now() - picture.at)} ago`));
+    put($('big_who'), facts(whoText(run), `on ${run.machine}`, time, picture?.old && !video.shows && `picture of ${ago(Date.now() - picture.at)} ago`, howShown(run)));
     const image = $('big_picture');
-    image.hidden = !picture;
+    // the video is on top while it comes
+    const moves = video.shows;
+    $('big_video').hidden = !moves;
+    image.hidden = !picture || moves;
     if (picture && image.src !== picture.url) image.src = picture.url;
-    put($('big_no_picture'), picture ? '' : noPicture(run));
+    put($('big_no_picture'), picture || moves ? '' : noPicture(run));
     put($('big_doing'), now?.doing ?? run.doing ?? '');
 
     const { part } = run;
@@ -463,17 +478,18 @@ function forgetSeen(key) {
 
 /** Puts the picture that is on the screen now beside the words, with what goes on in it. Only this one is kept, and only until they are sent or deleted. */
 function keepSeen(key) {
-    const { blob, at, old } = pictures.get(key) ?? {};
+    const moves = key === big.key && video.shows;
+    const { blob, at, old } = moves ? { blob: video.take(), at: Math.round(video.at) } : pictures.get(key) ?? {};
     const run = runs.get(key), now = nows.get(key);
     const seen = { at: at ?? Date.now(), old: !!old, doing: now?.doing ?? run?.doing, keys: now?.keys, part: run?.part };
     setBegun(`seen-${key}`, seen);
     if (!blob) return;
-    const taken = new Promise(resolve => {
+    const taken = Promise.resolve(blob).then(body => new Promise(resolve => {
         const reader = new FileReader();
         reader.onload = () => resolve({ ...seen, jpeg: reader.result.split(',')[1] });
         reader.onerror = () => resolve(seen);
-        reader.readAsDataURL(blob);
-    });
+        reader.readAsDataURL(body);
+    })).catch(() => seen);
     taking.set(key, taken);
     taken.then(whole => {
         if (taking.get(key) !== taken) return;
@@ -507,6 +523,8 @@ $('note').addEventListener('submit', event => {
 
 /** Tells the server what is on the screen: only of that does it want pictures. */
 function look() {
+    // only for the one that is opened, and only while it is seen
+    video.open(!document.hidden && runs.get(big.key)?.video ? big.key : null);
     clearTimeout(look.timer);
     look.timer = setTimeout(() => {
         if (socket?.readyState !== WebSocket.OPEN) return;
@@ -554,8 +572,11 @@ function got(message) {
         put($('trouble'), message.problems.map(({ label, problem }) => `${capital(label)} ${problem}`).join('. '));
         drawBelow();
         drawWall();
+        if (big.key) look(); // it may have begun or ended
     }
-    if (message.now) {
+    // the hands go with the picture, which shows later than it comes
+    if (message.now && !message.late && message.now.key === big.key && video.shows) setTimeout(() => got({ now: message.now, late: true }), Math.max(0, Math.round(video.delay)));
+    else if (message.now) {
         nows.set(message.now.key, message.now);
         if (tiles.has(message.now.key)) drawTile(message.now.key);
         if (message.now.key === big.key) drawBig();

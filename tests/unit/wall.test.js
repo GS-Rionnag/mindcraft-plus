@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -15,8 +16,10 @@ import { Feedback } from '../wall/feedback.js';
 import { Films } from '../wall/films.js';
 import { Here } from '../wall/machines.js';
 import { frames } from '../wall/mp4.js';
+import { codecOf, delayFor } from '../wall/page/video.js';
 import { Wall, serve } from '../wall/server.js';
-import { Log, Source } from '../wall/source.mjs';
+import { Log, Packets, Source, saying } from '../wall/source.mjs';
+import { LiveVideo } from '../wall/video.js';
 import { commandWords, keyWords, momentWords, outcome, partWords } from '../wall/words.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -328,6 +331,57 @@ test('whose a run is: by its workspace, by its agent, and else the folder it was
     assert.equal(whose({ for: 'dev.tmp', by: 'a-1' }), 'Looks at the floor again');
     assert.equal(whose({ for: 'dev.tmp' }), 'folder dev.tmp');
     assert.equal(whose({ for: 'other' }), null);
+});
+
+test('packets are whole however the line cuts them, and one can only say something', () => {
+    const packet = (text) => Buffer.concat([Buffer.from([0, 0, 0, 7]), saying({ text })]); // with the number of the video before it
+    const all = Buffer.concat(['a', 'bb', 'x'.repeat(3000), ''].map(packet));
+    for (const step of [1, 3, 7, 1000, all.length]) {
+        const got = [];
+        const packets = new Packets(part => got.push(JSON.parse(part.subarray(12).toString()).text.length), 4);
+        for (let i = 0; i < all.length; i += step) packets.push(all.subarray(i, i + step));
+        assert.deepEqual(got, [1, 2, 3000, 0], `in pieces of ${step}`);
+    }
+});
+
+test('one video at a time: pages share it, the slowest says what has arrived, and another test ends it', () => {
+    const page = () => Object.assign(new EventEmitter(), { readyState: 1, bufferedAmount: 0, got: [], send(data) { this.got.push(typeof data === 'string' ? JSON.parse(data) : 'picture'); } });
+    const says = (socket, what) => socket.emit('message', Buffer.from(JSON.stringify(what)));
+    const calls = [];
+    let give = null;
+    const machine = { offset: 5, video: (id, size, each) => {
+        calls.push(`open ${id} ${size.width}`);
+        give = each;
+        return { got: n => calls.push(`got ${n}`), key: () => calls.push('key'), close: () => calls.push(`close ${id}`) };
+    } };
+    const runs = new Map(['a', 'b', 'c'].map(id => [id, { key: id, machine, run: { id }, view: { video: id !== 'c' } }]));
+    const live = new LiveVideo({ runs, _isNow: (entry, state) => calls.push(`now ${state}`) });
+    const [one, two, three] = [page(), page(), page()];
+    for (const socket of [one, two, three]) live.connect(socket);
+    says(one, { open: { key: 'a', width: 1280 } });
+    give(saying({ n: 1, key: true, state: 'x' }));
+    says(two, { open: { key: 'a' } });
+    give(saying({ n: 2, key: false }));
+    says(one, { got: 2 });
+    assert.deepEqual([one.got.filter(what => what === 'picture').length, two.got.filter(what => what === 'picture').length], [2, 0], 'a page begins with a key picture');
+    assert.ok(live.comes('a') && live.tells('a') && !live.comes('b'));
+    assert.deepEqual(calls.splice(0), ['open a 1280', 'now x', 'key', 'got 0']);
+    says(three, { open: { key: 'c' } });
+    assert.equal(three.got.at(-1).again, true, 'a test without a video leaves the others alone');
+    says(three, { open: { key: 'b' } });
+    assert.deepEqual([one.got.at(-1), two.got.at(-1)], [1, 2].map(() => ({ end: 'Another test was opened', again: false })));
+    three.emit('close');
+    assert.deepEqual(calls, ['close a', 'open b 1280', 'close b']);
+});
+
+test('a video is shown as late as the line needs, and no later than bearable', () => {
+    assert.equal(delayFor([]), 0);
+    assert.equal(delayFor([60, 61, 60, 62, 60]), 1360);
+    assert.equal(delayFor([60, 60, 900, 900, 900]), 1360);
+    assert.equal(delayFor([60, 60, 9000, 9000]), 3060);
+    const key = Uint8Array.from([0, 0, 0, 1, 9, 16, 0, 0, 0, 1, 0x67, 0x42, 0xc0, 0x1f, 1, 0, 0, 0, 1, 0x68, 1, 0, 0, 1, 0x65, 7]);
+    assert.equal(codecOf(key), 'avc1.42c01f');
+    assert.equal(codecOf(Uint8Array.from([0, 0, 0, 1, 0x61, 7])), null);
 });
 
 test('a run that plays on another computer promises no picture from a window here', () => {

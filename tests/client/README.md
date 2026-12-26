@@ -26,6 +26,12 @@ pictures are drawn by the processor.
 
 ## Pictures
 
+**Video.** On the machine without a screen up to four games at once draw on its graphics card, so that whoever opens one on the page of
+all tests sees it as a smooth video, 1280x720 at 60 pictures a second, or 30 when the game cannot keep up. `lib/card.js` says which get a
+place: games that show how the bot plays, first come first served, and games of a series only two of the four. The others are drawn by the
+processor, a picture now and then, since each takes a tenth of a second of the game. Nothing of a video is made while nobody watches.
+`node tests/client/video.js` checks it and measures what it costs the game.
+
 A picture is drawn only when somebody asks for it, through `driver` in `lib/game.js`:
 
 - `screenshot` as before, a file in the game folder.
