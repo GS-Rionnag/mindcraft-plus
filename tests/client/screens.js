@@ -4,10 +4,13 @@
 //
 // Each scene is repeated that many times, going round the WINDOWS below, or in one of them, counted from 1. After each one the items the server has, wherever they are, must add up to what they were before.
 
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { ClientBody } from '../../src/body/client_body.js';
 import { ClientLink } from '../../src/body/client_link.js';
+import { Notebook } from '../../src/body/remember/notebook.js';
 import { TASKS } from '../../src/body/skills/index.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
 import { killAll, seconds, sleep, until } from './lib/checks.js';
@@ -29,22 +32,56 @@ const WINDOWS = [
 ];
 
 const link = new ClientLink({ port: RELAY_PORT, token });
-const body = new ClientBody(link);
-const runner = new TaskRunner(body, TASKS);
-watchRunner(runner);
+let body, runner, real_click;
 let clicks = 0;
-const real_click = body.clickSlot.bind(body);
-body.clickSlot = async (index, options) => {
-    clicks++;
-    // a hand that slips: every ninth click goes to the slot after the one meant
-    const at = body.slips && clicks % 9 === 0 && index >= 0 ? index + 1 : index;
-    const began = Date.now();
-    const screen = await real_click(at, options);
-    await body.after_click?.();
-    if (tracing) console.log(`      ${seconds()} click ${at}${at === index ? '' : ` (meant ${index})`} ${JSON.stringify(options ?? {})} ${Date.now() - began} ms, on the cursor ${screen?.carried?.count ?? 0} ${screen?.carried?.name ?? ''}`);
-    return screen;
-};
-body.on('control', ({ bot, reason }) => { if (!bot && reason !== 'released' && tracing) console.log(`      control lost: ${reason}`); });
+let opened = 0; // containers
+
+/** A bot that knows nothing but these notes. */
+function startBot(notes) {
+    link.removeAllListeners();
+    body = new ClientBody(link, notes);
+    runner = new TaskRunner(body, TASKS);
+    watchRunner(runner);
+    real_click = body.clickSlot.bind(body);
+    body.clickSlot = async (index, options) => {
+        clicks++;
+        // a hand that slips: every ninth click goes to the slot after the one meant
+        const at = body.slips && clicks % 9 === 0 && index >= 0 ? index + 1 : index;
+        const began = Date.now();
+        const screen = await real_click(at, options);
+        await body.after_click?.();
+        if (tracing) console.log(`      ${seconds()} click ${at}${at === index ? '' : ` (meant ${index})`} ${JSON.stringify(options ?? {})} ${Date.now() - began} ms, on the cursor ${screen?.carried?.count ?? 0} ${screen?.carried?.name ?? ''}`);
+        return screen;
+    };
+    const real_open = body.containerOpens.bind(body);
+    body.containerOpens = async () => {
+        const screen = await real_open();
+        opened++;
+        return screen;
+    };
+    body.on('control', ({ bot, reason }) => { if (!bot && reason !== 'released' && tracing) console.log(`      control lost: ${reason}`); });
+}
+startBot();
+
+/** The bot is started again: the game connects anew, and only what is in the folder is left of what it knew. */
+async function restartBot(folder) {
+    await body.notes.saved();
+    startBot(new Notebook(folder));
+    link.socket.terminate();
+    await until('the game to connect again', () => link.connected && body.state, 15);
+}
+
+/** Gives a scene a folder for notes, and a bot without them afterwards. */
+async function withNotes(scene) {
+    const folder = mkdtempSync(path.join(tmpdir(), 'mindcraft-notes-'));
+    try {
+        await restartBot(folder);
+        await scene(folder);
+    } finally {
+        await restartBot(null);
+        rmSync(folder, { recursive: true, force: true });
+    }
+}
 
 const run = (name, params) => {
     runner.allow();
@@ -211,6 +248,165 @@ const SCENES = {
         expect('with the player', own, { iron_ingot: 65, bread: 3, cobblestone: 30 });
         expect('in the chest', boxes, { iron_ingot: 5, bread: 7, cobblestone: 70, coal: 12 });
         expect('in all', sum, before);
+    },
+    /** It looks into chests for iron, is started again, and opens the right one alone. Then the iron is gone. */
+    async iron() {
+        const right = '8 -60 -6';
+        for (const at of ['-6 -60 5', '6 -60 6', '-7 -60 -5', right, '0 -60 -9']) {
+            await server(`setblock ${at} chest`);
+            await server(`item replace block ${at} container.4 with ${at === right ? 'iron_ingot 20' : 'dirt 9'}`);
+        }
+        const back = () => server('tp @a 0.5 -60 0.5 0 0');
+        await withNotes(async folder => {
+            await good('takeFromChest', { items: { iron_ingot: 5 } });
+            for (const [has, wanted] of [[10, 'done'], [10, 'failed']]) {
+                if (wanted === 'failed') await server(`item replace block ${right} container.4 with air`);
+                await body.releaseControl();
+                await back();
+                await restartBot(folder);
+                opened = 0;
+                const { status: end, message } = await run('takeFromChest', { items: { iron_ingot: 5 } });
+                if (end !== wanted || wanted === 'failed' && !/There is no iron_ingot in the chest at \(8, -60, -6\) any more/.test(message)) throw new Error(`${end}: ${message}`);
+                if (opened !== 1 && wanted === 'done') throw new Error(`it opened ${opened} chests`);
+                expect('with the player', { iron_ingot: (await all()).own.iron_ingot }, { iron_ingot: has });
+            }
+        });
+    },
+    /** Its chest is at the back wall of a house, and after a restart it stands behind that wall or beside the house. */
+    async house(round) {
+        await server('fill -4 -61 3 4 -57 9 oak_planks hollow');
+        await server('fill 0 -60 3 0 -59 3 air');
+        await server('setblock 2 -60 8 chest[facing=north]');
+        await server('item replace block 2 -60 8 container.4 with iron_ingot 20');
+        await withNotes(async folder => {
+            await server('tp @a 0.5 -60 5.5 0 0');
+            await good('takeFromChest', { items: { iron_ingot: 5 } });
+            await body.releaseControl();
+            const [x, z] = [[2.5, 11.5], [-7.5, 7.5], [7.5, 9.5], [-1.5, 11.5], [8.5, 4.5]][round % 5];
+            await server(`tp @a ${x} -60 ${z} 0 0`);
+            await restartBot(folder);
+            opened = 0;
+            await good('takeFromChest', { items: { iron_ingot: 5 } });
+            if (opened !== 1) throw new Error(`it opened ${opened} chests`);
+            expect('with the player', (await all()).own, { iron_ingot: 10 });
+        });
+    },
+    /**
+     * The owner says that this is home. While the bot is away one thing goes, or nothing does: it walks home, tells the one
+     * thing and is silent about the rest. Each round is two visits with a change and four without.
+     */
+    async home(round) {
+        const things = {
+            door: ['oak_door', 'fill 0 -60 4 0 -59 4 air', [0, -60, 4], [0, -59, 4]], bed: ['red_bed', 'fill 2 -60 7 2 -60 8 air', [2, -60, 7], [2, -60, 8]],
+            chest: ['chest', 'fill -3 -60 8 -2 -60 8 air', [-3, -60, 8], [-2, -60, 8]],
+            furnace: ['furnace', 'setblock 3 -60 6 air', [3, -60, 6]], barrel: ['barrel', 'setblock -3 -60 6 air', [-3, -60, 6]],
+        };
+        const build = async () => {
+            for (const command of [
+                'fill -4 -61 4 4 -57 9 oak_planks hollow',
+                'setblock 0 -60 4 oak_door[facing=south,half=lower]', 'setblock 0 -59 4 oak_door[facing=south,half=upper]',
+                'setblock 2 -60 7 red_bed[facing=south,part=foot]', 'setblock 2 -60 8 red_bed[facing=south,part=head]',
+                'setblock -3 -60 8 chest[facing=north,type=left]', 'setblock -2 -60 8 chest[facing=north,type=right]',
+                'setblock 3 -60 6 furnace[facing=west]', 'setblock -3 -60 6 barrel', 'kill @e[type=item]',
+            ]) await server(command);
+        };
+        await build();
+        await withNotes(async folder => {
+            const goHome = () => good('goTo', { target: { block_loc: [0, -60, 6] }, closeness: 1 });
+            const lookAbout = async () => {
+                await body.takeControl();
+                for (const yaw of [-60, 60]) {
+                    await body.aimAlong(yaw, 20);
+                    await sleep(1000);
+                }
+            };
+            await goHome();
+            await lookAbout(); // the owner's home is a place it has had a look at
+            const { done, text: answer } = body.notes.namePlace('home', [0, -60, 6]);
+            if (!done || !/I know 5/.test(answer)) throw new Error(answer);
+            const names = Object.keys(things);
+            const visits = [null, names[round % 5], null, null, names[(round + 2) % 5], null];
+            for (const [i, thing] of visits.entries()) {
+                await body.releaseControl();
+                await server('tp @a 0.5 -60 -40.5 180 0'); // with its back to the house: of what it watches it says nothing
+                await sleep(300);
+                if (thing) await server(things[thing][1]);
+                await sleep(300);
+                if (thing || i % 2) await restartBot(folder); // else it is the same bot that comes back
+                await server('tp @a 0.5 -60 -40.5 0 0');
+                await goHome();
+                await sleep(500);
+                // what stands beside the door need not come into view. Then it says nothing, and does when it turns there
+                if (thing && !things[thing].slice(2).some(at => body.memory.get(...at))) {
+                    if (body.notes.news.length) throw new Error(`told and not seen: ${body.notes.news}`);
+                    console.log(`the ${thing} was not in view on the way`);
+                    await lookAbout();
+                }
+                const news = body.notes.news.splice(0);
+                const right = thing ? news.length === 1 && news[0].startsWith(`At "home" the ${things[thing][0]} `) && news[0].endsWith('is gone.') : !news.length;
+                if (!right) throw new Error(`visit ${i + 1}, without the ${thing}: ${JSON.stringify(news)}`);
+                if (!thing) continue;
+                await build(); // before its eyes, and it learns that
+                await sleep(1500);
+                if (body.notes.news.length) throw new Error(`while it was built: ${body.notes.news}`);
+            }
+            await server('kill @a');
+            await until('the death', () => /You died at \(0, -60, \d\)/.test(body.notes.recall(body.state, 'died')), 5);
+            await driver('respawn');
+            await until('to live again', () => body.state?.dead === false, 10);
+        });
+    },
+    /** With the rule immediate_respawn the player lives again at once. Each death is known all the same, and once. */
+    async deaths(round) {
+        await withNotes(async () => {
+            await server('gamerule immediate_respawn true');
+            try {
+                const known = () => body.notes.recall(body.state, 'died').match(/You died at \(-?\d+/g)?.map(text => Number(text.split('(')[1])) ?? [];
+                const died = [];
+                for (let i = 0; i < 10; i++) {
+                    const x = 20 + 3 * i + round % 3;
+                    await server(`tp @a ${x}.5 -60 0.5 0 0`);
+                    await until('to be there', () => Math.floor(body.state?.x) === x && !body.state.dead, 10);
+                    await server('kill @a');
+                    died.unshift(x);
+                    await until(`the death at ${x}`, () => known()[0] === x, 5);
+                    await until('to live again', () => body.state?.dead === false && Math.floor(body.state.x) !== x, 10);
+                    await sleep(100 * (i % 4));
+                    if (known().join() !== died.slice(0, 3).join()) throw new Error(`died at ${died.slice(0, 3)}, and it knows ${known()}`);
+                }
+            } finally {
+                await server('gamerule immediate_respawn false');
+            }
+        });
+    },
+    /** Three double chests side by side: the game tells which halves belong together, so each has one note. */
+    async row() {
+        for (const x of [-3, -1, 1]) for (const [at, type] of [[x, 'left'], [x + 1, 'right']]) await server(`setblock ${at} -60 5 chest[facing=north,type=${type}]`);
+        await server('item replace block -1 -60 5 container.4 with iron_ingot 20');
+        await withNotes(async () => {
+            for (const x of [-1, 0]) await good('takeFromChest', { items: { iron_ingot: 5 }, chest: { block_loc: [x, -60, 5] } });
+            const joined = [-3, -2, -1, 0, 1, 2].map(x => body.memory.get(x, -60, 5)?.joined).join();
+            if (joined !== 'east,west,east,west,east,west') throw new Error(`joined: ${joined}`);
+            const [note] = body.notes.near(body.state);
+            if (body.notes.near(body.state).length !== 1 || note.items.iron_ingot !== 10 || body.notes.chest([0, -60, 5]) !== body.notes.chest([-1, -60, 5])) throw new Error(`notes: ${JSON.stringify(body.notes.near(body.state))}`);
+        });
+    },
+    /** The owner's barrel holds the only iron, and stays shut. */
+    async barrel() {
+        await server('setblock 4 -60 5 barrel');
+        await server('item replace block 4 -60 5 container.0 with iron_ingot 30');
+        await withNotes(async folder => {
+            await until('the barrel in view', () => body.memory.get(4, -60, 5)?.name === 'barrel', 5);
+            const { done, text: answer } = body.notes.forbid([4, -60, 5], 'never take from my barrel');
+            if (!done) throw new Error(answer);
+            await restartBot(folder);
+            opened = 0;
+            for (const chest of [undefined, { block_loc: [4, -60, 5] }]) {
+                const { status: end, message } = await run('takeFromChest', { items: { iron_ingot: 1 }, ...(chest && { chest }) });
+                if (end !== 'failed' || !/never take from my barrel/.test(message)) throw new Error(`${end}: ${message}`);
+            }
+            if (opened) throw new Error('it opened the barrel');
+        });
     },
     async full() {
         await server('setblock 0 -60 3 barrel[facing=up]');
@@ -436,6 +632,12 @@ const ABOUT = {
     slips: 'Crafts although its hand slips now and then',
     armour: 'Puts on armour and a shield',
     chest: 'Takes things out of a chest and puts others in',
+    iron: 'Looks for iron in chests, and after a restart goes straight to the right one',
+    house: 'Finds its way in to a chest it knows inside a house',
+    row: 'Tells three double chests in a row apart',
+    barrel: 'Leaves the barrel of the owner shut',
+    deaths: 'Dies ten times and lives again at once, and knows where each time',
+    home: 'Comes home, and tells of the one thing that is gone, or says nothing',
     full: 'Works in a chest with full pockets',
     smelt: 'Smelts in a furnace',
     clear: 'Empties a furnace',

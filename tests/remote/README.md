@@ -27,8 +27,8 @@ names: Linux with Node 22 and git, and nothing else installed. All options are a
 - **Stopping it** here, by Ctrl+C, by killing it or by losing the connection, ends everything the command started there.
 - The machine is somebody's own. One of its cores, 8 GB of memory and 40 GB of disk stay free, everything is in `~/mindcraft-tests` and
   runs with a low priority, nothing listens for connections from outside. A game uses its graphics card
-  only while somebody watches its video, 250 MB each and 300 for the one encoder, five games at most, and only while 2 GB of it stay free
-  (`tests/client/lib/card.js`). The run that is watched goes before the others. To take it all away again,
+  only while somebody watches its video or while it is filmed, 250 MB each, 290 with a film, and 300 for the one encoder, four games at most of which
+  three films. Neither begins unless 2 GB of it stay free, and a video ends when they do not. A film that has begun goes on to its end (`tests/client/lib/card.js`). The run that is watched goes before the others. To take it all away again,
   delete that folder.
 
 ## Working on that machine itself
@@ -58,7 +58,7 @@ editing. A command that starts test games gets `--games 1` by itself. For more a
 - **Write only** in your workspace and in `~/mindcraft-tests`. No sudo, no system-wide installs, nothing in shell files, services,
   `~/.claude`, `~/.config` or `~/.ssh`.
 - **Others work here.** Never look into, change or stop what belongs to the user shyam, nor containers, services or the model on the
-  graphics card. Do not use the graphics card.
+  graphics card. Do not use the graphics card, except through a client test that films.
 - **Heavy work goes through the queue**, never beside it: it keeps the priority low and leaves memory and disk free. What you must run
   without it gets `nice -n 10`. Listen on 127.0.0.1 only.
 - **Keys:** the shell holds those of other projects. Never print the environment, and never read, use, pass on or log a key. No calls to

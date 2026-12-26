@@ -24,6 +24,7 @@ const BESIDE = 1.05; // from the middle of a block to that of the one in front o
 const WAY_CLEARED = 12; // leaves taken out of one way
 const MAX_CLEARED = 5; // things taken away to get at one block, one behind the other
 const FALL_STATES = 14; // until a drop has come down two blocks
+const LEAVES_WITHIN = 8; // blocks
 const VEIN = 3; // blocks. Where one cannot be got to, those this near cannot either
 const AT_ONCE = 10; // blocks dug before their drops are fetched
 const LEANS_BEFORE = 8; // ticks before a block breaks, in which the view begins to go to the next
@@ -33,6 +34,8 @@ export const FALLS = /^(sand|red_sand|suspicious_sand|gravel|suspicious_gravel|d
 export const SOFT = /_leaves$|^(short_grass|tall_grass|fern|large_fern|dead_bush|bush|short_dry_grass|tall_dry_grass|leaf_litter|vine|snow|glow_lichen|hanging_roots|cobweb)$/;
 
 const key = (at) => at.join();
+/** Whether two blocks touch, also at a corner, as the logs of a bent tree do. */
+const touch = (a, b) => a.every((v, axis) => Math.abs(v - b[axis]) <= 1);
 /** How long an item falls. From overhead it takes longer than one that lies there needs to be picked up. */
 const fallMs = (height) => Math.sqrt(50 * Math.max(0, height)) * 50; // it gets faster by 0.04 blocks a tick in every tick
 
@@ -159,6 +162,8 @@ async function digOne(ctx, { at, name }, { cleared = 0, any_tool = false, view =
     if (above && !seen.has(key([x, y + 1, z]))) seen.set(key([x, y + 1, z]), above);
     const problem = digProblem(state, name, at, (...where) => seen.get(key(where)));
     if (problem) throw new CannotDig(problem);
+    const ban = body.notes.banOn(at, name);
+    if (ban) throw new CannotDig(`it is to be left alone: "${ban.words}"`);
     const ticks = await tooledUp(ctx, at, any_tool);
 
     if (part) await body.aimAt(part);
@@ -295,6 +300,7 @@ class Collecting {
         this.gone = new Map(); // when one that was remembered turned out to be gone, by key
         this.skipped = new Map(); // key: why
         this.hidden = new Map(); // of those, what may show once other blocks are gone: key: how many were broken then
+        this.trees = []; // that it began: {last, logs}, the log dug last and the places of all
         this.peeked = new Set(); // places looked at for more, by key
         this.broken = 0;
         this.without = 0; // broken since something last arrived
@@ -474,11 +480,24 @@ class Collecting {
         }
     }
 
-    /** Leaves hide the upper part of a trunk: looks up where it goes on, from below if need be. */
-    async lookUpTrunk() {
-        const { ctx, last } = this;
+    /** Looks up the trunks it dug from, the last one first, until something shows. Where trees touch it went from one to another. */
+    async lookUpTrunks() {
+        const { ctx } = this;
+        const { last } = this;
+        if (last && isLog(last.name)) await this.lookUpTrunk(last);
+        for (let left = this.trees.map(tree => tree.last).filter(log => log !== last); ;) {
+            const state = ctx.body.state;
+            left = left.filter(({ at }) => flatDistance(middleOf(at), state) <= LEAVES_WITHIN); // one further off touches none of these
+            if (!left.length || this.best(state)) return;
+            left.sort((a, b) => flatDistance(middleOf(b.at), state) - flatDistance(middleOf(a.at), state));
+            await this.lookUpTrunk(left.pop());
+        }
+    }
+
+    /** Leaves hide the upper part of a trunk: looks up where it goes on, from below if need be. last: the log dug from it last. */
+    async lookUpTrunk(last) {
+        const { ctx } = this;
         const { memory } = ctx.body;
-        if (!last || !isLog(last.name)) return;
         const [x, , z] = last.at;
         let y = last.at[1] + 1;
         const dug = this.gone.get(key(last.at));
@@ -514,6 +533,13 @@ class Collecting {
         this.recallNear(await ctx.nextState());
     }
 
+    /** Adds a log that was dug to its tree. The logs of one touch each other, and it can have begun it at two ends. */
+    toTree(log) {
+        const own = this.trees.filter(({ logs }) => logs.some(at => touch(at, log.at)));
+        this.trees = this.trees.filter(tree => !own.includes(tree));
+        this.trees.push({ last: log, logs: [...own.flatMap(({ logs }) => logs), log.at] });
+    }
+
     /** A vein can go on round the corner of the last block dug, out of view from here: goes up to it and looks. */
     async lookRound() {
         const { ctx, last } = this;
@@ -538,6 +564,21 @@ class Collecting {
         if (!unknown(hidden)) return;
         await glanceAt(ctx, middleOf(hidden));
         this.recallNear(await ctx.nextState());
+    }
+
+    /** Steps off one that it stands on, such as sand it climbed for a drop. That one is not dug while the feet are on it. @returns whether there is one to dig now. */
+    async stepOff() {
+        const { ctx } = this;
+        const { state } = ctx.body;
+        const under = this.choices(state).find(({ at }) => at[1] < state.y - 0.01 && at[1] >= state.y - 2 && inOwnColumn(state, at));
+        if (!under || this.peeked.has(`off ${key(under.at)}`)) return false;
+        this.peeked.add(`off ${key(under.at)}`);
+        const beside = this.besides(under.at, state);
+        if (!beside) return false;
+        await this.goFor(beside, 0.5, Infinity);
+        await ctx.body.hold([]);
+        this.recallNear(await ctx.nextState());
+        return !!this.best(ctx.body.state);
     }
 
     /** One that is within reach but behind something from here, such as round the corner of a tunnel: goes to where it is open. */
@@ -584,7 +625,8 @@ class Collecting {
         this.recallNear(state);
         if (this.best(state)) return this.best(state);
         if (ctx.body.sees_all) return this.findAnywhere();
-        await this.lookUpTrunk();
+        if (await this.stepOff()) return this.best(ctx.body.state);
+        await this.lookUpTrunks();
         await this.lookRound();
         await this.stepBeside();
         state = await ctx.nextState();
@@ -661,6 +703,7 @@ class Collecting {
         const broke = (block) => {
             this.forget(block.at);
             this.last = { at: block.at, name: block.name };
+            if (isLog(block.name)) this.toTree(this.last);
             this.open.push({ ...this.last, when: Date.now() });
             this.broken++;
             first = null;

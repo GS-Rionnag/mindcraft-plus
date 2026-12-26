@@ -277,7 +277,7 @@ class Craft {
         const { ctx, item, num } = this;
         const work = (screen) => craftIn(screen, recipe, item, num);
         const problems = [];
-        for (let tables = this.known ? await search(ctx, [TABLE], AROUND, [], false) : []; tables.length && problems.length < MAX_TABLES;) {
+        for (let tables = this.known ? await search(ctx, [TABLE], AROUND, [], undefined, false) : []; tables.length && problems.length < MAX_TABLES;) {
             const [table] = tables;
             const { problem, result } = await atBlock(ctx, table, ['crafting'], work);
             if (result) {

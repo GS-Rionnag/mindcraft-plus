@@ -5,6 +5,7 @@ import prismarine_physics from 'prismarine-physics';
 import { Vec3 } from 'vec3';
 import { useVersion } from '../../../src/utils/mcdata.js';
 import { WorldMemory } from '../../../src/body/memory.js';
+import { Notebook } from '../../../src/body/remember/notebook.js';
 import { GameClock } from './game_clock.js';
 
 useVersion('26.1'); // the names of all blocks, which ClientAgent gives the skills in play
@@ -17,11 +18,12 @@ const FACE = { south: [0, 0, 1], north: [0, 0, -1], east: [1, 0, 0], west: [-1, 
 const THIN = 3 / 16;
 
 /** The boxes of a block, as [x1, y1, z1, x2, y2, z2]. */
-function shapes({ name, facing, open, half }) {
+function shapes({ name, facing, open, half, hinge }) {
     if (/^(air|water|lava|short_grass|vine|(wall_)?torch)$/.test(name)) return [];
     if (/^(farmland|dirt_path)$/.test(name)) return [[0, 0, 0, 1, 15 / 16, 1]];
     if (/^(mud|soul_sand)$/.test(name)) return [[0, 0, 0, 1, 14 / 16, 1]];
     if (name.endsWith('_slab')) return [half === 'top' ? [0, 0.5, 0, 1, 1, 1] : [0, 0, 0, 1, 0.5, 1]];
+    if (name.endsWith('_carpet')) return [[0, 0, 0, 1, 1 / 16, 1]];
     if (name.endsWith('_fence')) return [[0.375, 0, 0.375, 0.625, 1.5, 0.625]];
     if (name.endsWith('_stairs')) {
         const [x, , z] = FACE[facing]; // the way up
@@ -31,8 +33,10 @@ function shapes({ name, facing, open, half }) {
     if (name === 'ladder') return panel(FACE[facing]);
     if (name.endsWith('_door')) {
         const [x, , z] = FACE[facing];
-        return panel(open ? [-z, 0, x] : [x, 0, z]);
+        const side = hinge === 'right' ? -1 : 1;
+        return panel(open ? [-z * side, 0, x * side] : [x, 0, z]);
     }
+    if (name.endsWith('_fence_gate')) return open ? [] : [FACE[facing][0] ? [0.375, 0, 0, 0.625, 1.5, 1] : [0, 0, 0.375, 1, 1.5, 0.625]];
     return [[0, 0, 0, 1, 1, 1]];
 }
 
@@ -95,10 +99,11 @@ const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
 
 export class SimBody extends EventEmitter {
     /**
+     * @param {Notebook} [notes] - what it remembers from an earlier day.
      * @param {number} [start.view_ticks] - how long a look over the whole view takes. With it the body also tells only blocks
      *   in view when asked for some, and those that stay in view again after 160 ticks, as the mod does.
      */
-    constructor(world, { x = 0.5, y = 64, z = 0.5, yaw = 0, pitch = 0, view_ticks = 0 } = {}) {
+    constructor(world, { x = 0.5, y = 64, z = 0.5, yaw = 0, pitch = 0, view_ticks = 0 } = {}, notes = new Notebook()) {
         super();
         this.view_ticks = view_ticks;
         this.told_at = new Map(); // the tick at which each block was told last
@@ -114,6 +119,11 @@ export class SimBody extends EventEmitter {
         };
         this.memory = new WorldMemory();
         this.memory.enter('sim', 'overworld');
+        this.notes = notes;
+        notes.block = (...at) => this.memory.get(...at);
+        notes.nearest = (...args) => this.memory.nearest(...args);
+        this.memory.on('seen', seen => notes.see(seen));
+        notes.enter('single:sim', 'overworld');
         this.has_control = false;
         this.keys = [];
         this.yaw = yaw;
@@ -320,10 +330,10 @@ export class SimBody extends EventEmitter {
         if (this.used) return;
         this.used = true;
         const target = this._aimedBlock();
-        if (!target?.name.endsWith('_door')) return;
+        if (!/_(door|fence_gate)$/.test(target?.name) || target.name === 'iron_door') return;
         const [x, y, z] = target.block;
-        const other = this.world.kind(x, y, z).seen.half === 'upper' ? y - 1 : y + 1;
-        for (const at of [y, other]) {
+        const { half } = this.world.kind(x, y, z).seen; // a gate has none
+        for (const at of half ? [y, half === 'upper' ? y - 1 : y + 1] : [y]) {
             const text = this.world.blocks.get(`${x},${at},${z}`);
             this.world.set(x, at, z, text.includes('open=true') ? text.replace('open=true', 'open=false') : text.replace('open=false', 'open=true'));
         }
@@ -345,7 +355,7 @@ export class SimBody extends EventEmitter {
             if (ahead <= 0 || Math.abs(dot(off, right)) > ahead * 1.24 + 2 || Math.abs(dot(off, up)) > ahead * 0.7 + 1.5) return;
             const kind = this.world.kind(...cell);
             const known = this.memory.get(...cell);
-            if (known && known.name === kind.seen.name && known.open === kind.seen.open && !this._due(cell)) return;
+            if (known && known.name === kind.seen.name && known.open === kind.seen.open && known.joined === kind.seen.joined && !this._due(cell)) return;
             if (kind.opaque && [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].every(([x, y, z]) => this.world.kind(cell[0] + x, cell[1] + y, cell[2] + z).opaque)) return;
             const points = kind.boxes.length ? [0, 1, 2].flatMap(axis => {
                 const point = cell.map((v, i) => v + (kind.boxes[0][i] + kind.boxes[0][i + 3]) / 2);

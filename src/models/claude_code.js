@@ -23,8 +23,55 @@ const TIMEOUT_MS = 5 * 60 * 1000;
 const WORK_DIR = path.join(os.tmpdir(), 'mindcraft-claude-code');
 
 // The CLI adds a description of this computer to the system prompt and the account's email address to
-// the message, and has no documented way to leave them out. This tells the model to disregard them.
-const HOST_NOTE = '\n\nNote: an "Environment" section and a system reminder with an email address may be attached to this conversation by the program relaying it. They describe that program\'s host computer and account, not you or the people you talk to. You have no tools, shell or file access. Never use, mention or reveal anything from them.';
+// the message, and has no documented way to leave them out. Told to keep quiet about them, the model
+// stopped in the middle of a game to say that it would. So this only says what they are.
+const HOST_NOTE = '\n\nThe program that passes these messages on may add a few lines about its own computer and account, such as an email address, which have nothing to do with the game or the people in it, so leave them out of what you say and just go on playing.';
+
+// ---- e-mail addresses ----
+// The model is told the address of the account, and a bot talks in the chat of servers, writes signs and is filmed. So whatever looks
+// like an address goes out of an answer before anything else gets it. Nobody asks for the address or reads it anywhere. One that somebody
+// wrote to the bot in the same conversation goes out as well: that is the safe side.
+
+const NO = '\\s@<>"\'`(),;:!?\\\\\\[\\]{}%'; // is in no address that is written as one
+const WORD = '[a-z0-9][\\w+-]{0,63}';
+const DOT = '(?:\\.|\\s*[\\[({<]\\s*dot\\s*[\\])}>]\\s*|\\s+dot\\s+)';
+const NAME = `(?<![\\w+-])${WORD}(?:${DOT}${WORD}){0,6}`; // from the start of a word and not for ever, or a long answer takes minutes
+// where "at" or a lonely @ stands before it, only what cannot be the next word of a sentence
+const ENDINGS = '(?:com|org|net|edu|gov|io|ai|dev|app|me|co|uk|de|nl|fr|eu|ch|se|dk|fi|es|pl|ca|au|nz|jp|info|gg|xyz)';
+const ADDRESSES = [
+    `(?<![^${NO}])([^${NO}]+)(?:@|%40|\\\\u0040|&#64;|\uff20)(?:[^${NO}.]+\\.)+[a-z\u00a1-\uffff][^${NO}.]+`,
+    `(${NAME})(?:\\s*@\\s+|\\s*[\\[({<]\\s*at\\s*[\\])}>]\\s*)${WORD}(?:${DOT}${WORD}){0,6}${DOT}[a-z]{2,}\\b`,
+    `(${NAME})\\s+(?:at\\s+|@)${WORD}(?:${DOT}${WORD}){0,6}(?:\\.${ENDINGS}|\\s*[\\[({<]\\s*dot\\s*[\\])}>]\\s*[a-z]{2,}|\\s+dot\\s+[a-z]{2,})\\b`,
+].map(pattern => new RegExp(pattern, 'gi'));
+const SHORTEST = 4; // letters of a name that goes out wherever it stands. Shorter ones are parts of common words
+
+/** Finds a name in any capitals, and however its parts are put together. Null if it is too short for that. */
+export function nameFinder(name) {
+    const parts = name.split(/[^\p{L}\p{N}]+/u).filter(part => part);
+    if (parts.join('').length < SHORTEST) return null;
+    return new RegExp(parts.join('(?:[\\s._+-]*|\\s+dot\\s+)'), 'giu');
+}
+
+const names = new Set(); // what stood before the @ of an address: from then on it goes out alone too
+
+/**
+ * An answer without e-mail addresses, in any way of writing them. One without any stays as it is.
+ * @param {string} told - what the bot itself told the model. A name in it, such as that of a player, stays: the bot needs it.
+ */
+export function withoutAddresses(text, told = '') {
+    let clean = text;
+    for (const address of ADDRESSES) {
+        clean = clean.replace(address, (_, name) => {
+            names.add(name.replace(/\s*[[({<]?\bdot\b[\])}>]?\s*/gi, '.'));
+            return '(an address)';
+        });
+    }
+    for (const name of names) {
+        const found = nameFinder(name);
+        if (found && told.search(found) < 0) clean = clean.replace(found, '(a name)');
+    }
+    return clean;
+}
 
 // The prompts of requests that are going on. They hold what the bot knows, so none may stay behind.
 const prompt_files = new Set();
@@ -63,11 +110,14 @@ export class ClaudeCode {
     async sendRequest(turns, systemMessage) {
         console.log(`Awaiting Claude Code response from ${this.model_name || 'the default model'}...`);
         try {
-            const res = await this._run(flatten(strictFormat(turns)), systemMessage);
+            const content = flatten(strictFormat(turns));
+            const told = [systemMessage, ...content.map(block => block.text)].join('\n');
+            const res = withoutAddresses(await this._run(content, systemMessage), told);
             console.log('Received.');
             this.problem = null;
             return res;
         } catch (err) {
+            err.message = withoutAddresses(err.message);
             console.log(err.message);
             this.problem = null;
             if (err.code === 'ENOENT') {

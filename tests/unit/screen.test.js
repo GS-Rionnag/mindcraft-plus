@@ -123,6 +123,15 @@ test('a known table that is gone is not looked for: it takes its own', async () 
     });
 });
 
+test('a table that the owner wants left alone is not used: it takes its own', async () => {
+    await withBody({ items: [{ slot: 0, name: 'oak_log', count: 10 }], blocks: { [NEAR]: 'crafting_table' } }, async (body, run) => {
+        assert.ok(body.notes.forbid(AT, 'leave my table alone').done);
+        const { success, message } = await run('craftRecipe', { recipe_name: 'wooden_pickaxe' });
+        assert.ok(success, message);
+        assert.match(message, /You placed a crafting table, and it stands at \((?!0, 64, 2\))/);
+    });
+});
+
 test('what a slip put in the off hand comes back, and what the player has there is told', async () => {
     // with these seeds a stack that is put back lands in the off hand, right after the hotbar
     await Promise.all([7919, 174218, 340517].map(seed => withBody({ slips: 0.1, seed, items: [{ slot: 8, name: 'oak_log', count: 3 }] }, async (body, run) => {

@@ -14,11 +14,11 @@
 #controls label { color: var(--quiet); font-size: .9rem; }
 #controls .gap { flex: 1; }
 #clock { font-size: .95rem; min-width: 17em; }
-#film button { background: var(--card); border: 1px solid var(--edge); border-radius: 6px; padding: 5px 12px; cursor: pointer; }
-#film button:hover:enabled { border-color: var(--quiet); }
+#film button, #told button, #again_box button { background: var(--card); border: 1px solid var(--edge); border-radius: 6px; padding: 5px 12px; cursor: pointer; }
+#film button:hover:enabled, #told button:hover:enabled, #again_box button:hover:enabled { border-color: var(--quiet); }
 #film button[aria-pressed=true] { background: var(--mark); border-color: var(--mark); color: light-dark(#fff, #241703); font-weight: 600; }
 #film #play { min-width: 5.5em; }
-#film #play, #film #keep, #film #send { background: var(--act); color: var(--act_ink); border-color: var(--act); }
+#film #play, #film #keep, #film #send, #again_box #good { background: var(--act); color: var(--act_ink); border-color: var(--act); }
 #whole, #near { width: 100%; display: block; border-radius: 6px; background: var(--card); border: 1px solid var(--edge); touch-action: none; }
 #whole { height: 34px; cursor: pointer; }
 #near { height: 74px; cursor: col-resize; }
@@ -43,3 +43,43 @@ aside #note label { margin-top: 4px; }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 5px 12px; margin-top: 8px; }
 dd { margin: 0; }
 @media (max-width: 1000px) { #film { grid-template-columns: minmax(0, 1fr); } }
+
+#told { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 0 16px 8px; }
+#summary { font-size: 1.05rem; font-weight: 600; }
+#newer { color: var(--warm); font-size: .9rem; }
+#notices_box { color: var(--warm); font-size: .9rem; min-width: 0; }
+#notices { padding: 2px 0 0 1.2em; list-style: none; display: grid; gap: 2px; }
+/* the picture in the whole window */
+.large header, .large #told, .large #version, .large aside, .large #older, .large #near, .large #hint, .large #chapters_box { display: none; }
+.large #film { grid-template-columns: minmax(0, 1fr); padding: 6px 10px; }
+#skipped { position: absolute; left: 12px; bottom: 12px; background: #0c100ed9; color: #e9efeb; border-radius: 6px; padding: 6px 12px; font-size: 1.05rem; }
+#full_label input { accent-color: var(--good); vertical-align: -1px; }
+#chapters { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px; margin-top: 6px; }
+#film #chapters button { width: 100%; height: 100%; text-align: left; padding: 7px 10px; }
+#film #chapters button.on { border-color: var(--good); box-shadow: inset 3px 0 0 var(--good); }
+#chapters b { font-weight: 600; display: block; }
+#chapters span { color: var(--quiet); font-size: .86rem; }
+#chapters .open { color: var(--mark); }
+#notes .state { font-weight: 600; font-size: .86rem; }
+#notes .state.look, #notes .state.understood { color: var(--mark); }
+#notes .state.good { color: var(--good); }
+#notes blockquote { margin: 4px 0 0; padding: 6px 10px; background: var(--card); border-radius: 6px; font-size: .9rem; white-space: pre-wrap; }
+#notes blockquote.old { color: var(--quiet); }
+#notes blockquote img { display: block; max-width: 100%; border-radius: 4px; margin-top: 6px; }
+#notes li > button + button { margin-left: 8px; }
+#notes .reply { display: grid; gap: 6px; margin-top: 6px; }
+#notes .reply textarea { width: 100%; }
+textarea, #because { background: var(--card); border: 1px solid var(--edge); border-radius: 6px; padding: 7px 10px; }
+#again_box { width: 100vw; height: 100vh; display: none; }
+#again_box[open] { display: flex; flex-direction: column; gap: 10px; }
+.again_head { display: flex; justify-content: space-between; gap: 16px; }
+#again_said { margin: 0; font-size: 1.05rem; white-space: pre-wrap; max-height: 20vh; overflow: auto; }
+#again_told { color: var(--quiet); }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; flex: 1; min-height: 0; }
+.pair figure { aspect-ratio: auto; display: flex; flex-direction: column; background: none; color: var(--ink); border-radius: 0; min-height: 0; }
+.pair figcaption { position: static; background: none; padding: 0 0 4px; font-weight: 600; font-size: .95rem; }
+.pair video { width: 100%; flex: 1; min-height: 0; object-fit: contain; object-position: top; border-radius: 6px; }
+.again_foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.again_foot .gap { flex: 1; }
+.again_foot .wide { display: flex; align-items: center; gap: 8px; }
+#because { width: min(34em, 40vw); }
