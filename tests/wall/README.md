@@ -114,7 +114,13 @@ visitor is the address in `CF-Connecting-IP`; without it all count as one. Who i
 - `node tests/wall/public_crowd.js [visitors] [seconds] [--flood]` sends many visitors; `--flood` adds 20 who ask as fast as they can.
 - `node tests/wall/measure.js 2 --crowd`, through the queue, does so while a bot walks:
 
-CROWDTABLE
+  | page (2026-12-25, a game on this PC that visitors see) | walks that arrived | seconds a walk | ticks of the game: mean, 1 of 100, longest | ticks of the world took: the same |
+  | --- | --- | --- | --- | --- |
+  | nobody | 4 of 4 | 11.53 | 49.97, 51.8, 57.3 ms | 3.10, 6.9, 40.4 ms |
+  | 200 visitors | 4 of 4 | 11.50 | 50.01, 51.5, 53.7 ms | 2.85, 5.8, 13.7 ms |
+
+  The program took a third of one core and 142 MB. The owner's page answered in 1.1 ms, 1 of 20 in 39 ms, longest 103 ms. The visitors came without Cloudflare,
+  which would give most of them its copies: here six of seven live pictures were over the limit of 3 MB a second, and a visitor got the next one.
 
 **After a restart of the PC** `node tests/wall/start.mjs` brings up both pages and brings back one that ends. Nothing registers it. It has to be started from a
 terminal of Orca for the owner's page to send mail. Its logs are beside the settings.
