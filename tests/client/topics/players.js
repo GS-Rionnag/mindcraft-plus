@@ -179,6 +179,7 @@ const SCENES = {
     // as people travel. They are hardly ever seen on the ground then
     'run and jump': [[`tp ${FRIEND} 0.5 -60 4.5`], () => followed(() => friend.go([[0.5, 14], [-14, 13], [-14, -12], [10, -12]], { sprint: true, jumps: true }), { most: 20 })],
     'walks far': [[`tp ${FRIEND} 0.5 -60 4.5`], () => followed(() => friend.go([[0.5, 60]]), { paced: true })],
+    sneaks: [[`tp ${FRIEND} 0.5 -60 4.5`], () => followed(() => friend.go([[0.5, 16]], { sneak: true }), { paced: true })],
     'past two others': [[`tp ${FRIEND} 0.5 -60 4.5`], pastOthers],
     'turns round': [[`tp ${FRIEND} 0.5 -60 4.5`], () => followed(() => friend.go([[0.5, 18], [0.5, -10]]))],
     // the friend jumps it, and it finds a way of its own

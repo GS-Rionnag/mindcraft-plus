@@ -19,7 +19,7 @@ const TURNS = 45; // states with only their name tag in view, in which it has tu
 const LIES = 3; // blocks from where they stood. What lies further off is something else
 const POCKETS = 36; // slots of the hotbar and the inventory. After them come the armour and the off hand
 const COMES_BACK = 10; // states
-const LOOKS_UP = -10; // degrees. With its head further up than that it does not see the ground near by
+const LOOKS_UP = -12; // degrees. With its head further up than that it does not see the ground near by
 const DOWN = 20;
 
 class Giver extends Companion {

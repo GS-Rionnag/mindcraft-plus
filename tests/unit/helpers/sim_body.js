@@ -4,6 +4,7 @@ import minecraftData from 'minecraft-data';
 import prismarine_physics from 'prismarine-physics';
 import { Vec3 } from 'vec3';
 import { WorldMemory } from '../../../src/body/memory.js';
+import { GameClock } from './game_clock.js';
 
 // A player that moves as in the game, sees only what is in view, and turns as the mod turns it. No game needed, and a
 // hundred times quicker than one.
@@ -15,6 +16,8 @@ const THIN = 3 / 16;
 /** The boxes of a block, as [x1, y1, z1, x2, y2, z2]. */
 function shapes({ name, facing, open, half }) {
     if (/^(air|water|lava|short_grass|vine|(wall_)?torch)$/.test(name)) return [];
+    if (/^(farmland|dirt_path)$/.test(name)) return [[0, 0, 0, 1, 15 / 16, 1]];
+    if (/^(mud|soul_sand)$/.test(name)) return [[0, 0, 0, 1, 14 / 16, 1]];
     if (name.endsWith('_slab')) return [half === 'top' ? [0, 0.5, 0, 1, 1, 1] : [0, 0, 0, 1, 0.5, 1]];
     if (name.endsWith('_fence')) return [[0.375, 0, 0.375, 0.625, 1.5, 0.625]];
     if (name.endsWith('_stairs')) {
@@ -91,6 +94,7 @@ export class SimBody extends EventEmitter {
     constructor(world, { x = 0.5, y = 64, z = 0.5, yaw = 0, pitch = 0 } = {}) {
         super();
         this.setMaxListeners(50);
+        this.game_clock = new GameClock(); // for all that plays it
         this.world = world;
         this.physics = prismarine_physics.Physics(data, world);
         this.player = {
@@ -119,7 +123,9 @@ export class SimBody extends EventEmitter {
     }
 
     async _run() {
+        this.game_clock.start(); // not for one that only moves with another, which has its own _run
         while (this.running) {
+            this.game_clock.tick();
             this.tick();
             // whoever waits for the state acts on it before the next tick, as the socket is far quicker than a tick
             await new Promise(resolve => { setImmediate(resolve); });
@@ -128,6 +134,7 @@ export class SimBody extends EventEmitter {
 
     stop() {
         this.running = false;
+        this.game_clock.stop();
     }
 
     tick() {

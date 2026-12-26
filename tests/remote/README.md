@@ -15,7 +15,7 @@ names: Linux with Node 22 and git, and nothing else installed. All options are a
   brought back when the command changes it. What does not come stays there for six hours, as with `--no-back`, and you are told where.
 - **`--candidates` and `--against`** in the command mean what they mean here: a branch, `HEAD` or another workspace goes along as the commit
   it is on this PC, also inside a line for a shell. A folder in this workspace stays a folder, and goes along when git ignores it.
-- **`--memory`** is what the command needs in GB, 4 if not given and 3 for a game. One that takes more than twice as much is ended with
+- **`--memory`** is what the command needs in GB, 4 if not given and 2 for a game. One that takes more than twice as much is ended with
   code 76 and says so, since others wait or run by what each asked for.
 - **`--cores`** is the most the command gets, 4 if not given. It starts with fewer when only those are free. `npm test` needs 2: it waits for its longest file. A script that asks how many processors there are is told
   twice that many, since each core has two threads. Commands share cores with each other. Commands wait for each other there when there is no room, first the
@@ -26,7 +26,9 @@ names: Linux with Node 22 and git, and nothing else installed. All options are a
   for it.
 - **Stopping it** here, by Ctrl+C, by killing it or by losing the connection, ends everything the command started there.
 - The machine is somebody's own. One of its cores, 8 GB of memory and 40 GB of disk stay free, everything is in `~/mindcraft-tests` and
-  runs with a low priority, nothing listens for connections from outside, and nothing uses the graphics card. To take it all away again,
+  runs with a low priority, nothing listens for connections from outside. A game uses its graphics card
+  only while somebody watches its video, 250 MB each and 300 for the one encoder, five games at most, and only while 2 GB of it stay free
+  (`tests/client/lib/card.js`). The run that is watched goes before the others. To take it all away again,
   delete that folder.
 
 ## Working on that machine itself
