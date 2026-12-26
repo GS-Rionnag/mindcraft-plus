@@ -5,6 +5,8 @@ import { FUEL, SMELTING, recipesFor } from '../../../src/body/recipes.js';
 
 const ARMOR = ['helmet', 'chestplate', 'leggings', 'boots']; // slots 39 to 36 of the inventory
 const maxOf = (name) => /_(pickaxe|axe|sword|shovel|helmet|chestplate|leggings|boots)$|^shield$/.test(name) ? 1 : ['ender_pearl', 'bucket', 'honey_bottle'].includes(name) ? 16 : 64;
+const OPENS = /^(crafting_table|chest|furnace)$/; // a click on these places nothing
+const PLACED = /^(crafting_table|cobblestone|dirt)$|_planks$|_log$/;
 const EMPTY = { count: 0 };
 // what stays of an item that is crafted with or burned
 const REMAINS = { honey_bottle: 'glass_bottle', milk_bucket: 'bucket', lava_bucket: 'bucket' };
@@ -57,6 +59,16 @@ export class ScreenBody extends MiningBody {
         return all;
     }
 
+    inventory() {
+        return super.inventory().then(({ items, ...rest }) => ({ ...rest, items: items.map(item => ({ ...item, ...(PLACED.test(item.name) && { block: true }) })) }));
+    }
+
+    _use(held, target) {
+        if (this.open || OPENS.test(target?.name)) return;
+        if (PLACED.test(held.name)) held.block = true;
+        super._use(held, target);
+    }
+
     // ---- screens ----
 
     _slots() {
@@ -89,7 +101,8 @@ export class ScreenBody extends MiningBody {
         const top = Math.min(...filled.map(({ row }) => row));
         const side = Math.min(...filled.map(({ column }) => column));
         // the only things the tests craft
-        for (const name of ['oak_planks', 'stick', 'crafting_table', 'wooden_pickaxe', 'iron_ingot', 'iron_nugget', 'torch', 'sugar']) {
+        for (const name of ['oak_planks', 'birch_planks', 'spruce_planks', 'bamboo_planks', 'stick', 'crafting_table', 'wooden_pickaxe', 'stone_pickaxe', 'iron_pickaxe', 'chest', 'oak_door', 'campfire',
+            'iron_ingot', 'iron_nugget', 'torch', 'sugar']) {
             for (const { cells, count } of recipesFor(name)) {
                 if (cells.length !== filled.length) continue;
                 const cell_top = Math.min(...cells.map(({ row }) => row));

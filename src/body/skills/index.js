@@ -101,7 +101,7 @@ export const TASKS = {
     },
     placeHere: {
         run: placeHere,
-        description: 'Place one block from your hotbar on the ground in front of you.',
+        description: 'Place one block from your hotbar on level ground beside you, at the height of your feet and within 3 blocks. It cannot place on top of a block, against a wall or higher up.',
         params: { type: { type: 'string', description: 'The block or item, such as "dirt" or "torch".' } },
         optional: [],
     },
@@ -119,8 +119,8 @@ export const TASKS = {
     },
     craftRecipe: {
         run: craftRecipe,
-        description: 'Craft an item from what is in your inventory. What does not fit in the 2x2 grid of your inventory needs a crafting table in view, ' +
-            'which you walk to. It does not craft the ingredients for you: craft those first.',
+        description: 'Craft an item from what is in your inventory. The planks, sticks and crafting table it takes are made on the way, out of logs or planks, so one ' +
+            'call goes from logs to a pickaxe. It walks to a table it knows of, or else places one. It gathers and smelts nothing: when anything else is missing it makes nothing and says what.',
         params: {
             recipe_name: { type: 'string', description: 'The item to craft, such as "stick".' },
             num: { ...TIMES, description: 'How many times to craft the recipe, which can give several items each time. 1 if not given.' },

@@ -103,6 +103,15 @@ const SCENES = {
         const { text: view } = await app.call('view');
         return done && await has('cobblestone') === 4 && /cobblestone: 1 seen/.test(view) ? null : flat(text);
     }],
+    // water all around but for the ground its own stone hides
+    'place behind its own stone': [['fill -4 -61 -4 5 -61 5 water', 'fill 0 -61 0 0 -61 2 stone', 'setblock 0 -60 1 cobblestone', 'give @a cobblestone 5'], async () => {
+        const { done, text } = await task('placeHere', { type: 'cobblestone' });
+        return !done && await has('cobblestone') === 5 && /only free ground.*\(0, -60, 2\), where the cobblestone at \(0, -60, 1\) is in the way/.test(text) ? null : flat(text);
+    }],
+    'place elsewhere': [['fill -4 -61 -4 5 -61 5 water', 'fill 0 -61 0 0 -61 2 stone', 'setblock -2 -61 -1 stone', 'setblock 0 -60 1 cobblestone', 'give @a cobblestone 5'], async () => {
+        const { done, text } = await task('placeHere', { type: 'cobblestone' });
+        return done && await has('cobblestone') === 4 && /You placed cobblestone on the ground at \(-2, -60, -1\), level with your feet/.test(text) ? null : flat(text);
+    }],
     'the owner stops it in mid-dig': [['setblock 0 -60 3 oak_log'], async () => {
         const running = app.call('collectBlocks', { type: 'wood', num: 1 });
         await attacking();

@@ -18,6 +18,22 @@ export const listed = (counts) => Object.entries(counts).filter(([, count]) => c
 
 // ---- equip ----
 
+/** Moves an item to the hotbar, in the open inventory. @returns {Promise<number | null>} the slot of the hotbar, or null when it is gone. */
+export function toHotbar(work, name, selected) {
+    return work.retry(async () => {
+        const from = work.stacks(['inventory', 'offhand', 'armor'], name)[0];
+        const there = work.stacks(['hotbar'], name)[0];
+        if (!from) return there ? there.index - HELD : null;
+        const hotbar = work.screen.slots.filter(({ container }) => container === 'hotbar');
+        // a bundle would swallow what it is swapped with
+        const to = hotbar.find(({ count }) => !count) ?? [hotbar[selected], ...hotbar].find(({ name: held }) => !held.endsWith('bundle')) ?? hotbar[selected];
+        await work.click(from.index);
+        await work.click(to.index);
+        if (work.carried) await work.click(from.index);
+        return to.index - HELD;
+    });
+}
+
 /** Has an item from the inventory in the hotbar and selects it. @returns {Promise<string | null>} why not. */
 export async function takeInHand(ctx, name) {
     const { items, selected } = await ctx.body.inventory();
@@ -29,19 +45,7 @@ export async function takeInHand(ctx, name) {
         await selectSlot(ctx, ready.slot);
         return null;
     }
-    const slot = await inInventory(ctx, work => work.retry(async () => {
-        const parts = ['inventory', 'offhand', 'armor'];
-        const from = work.stacks(parts, name)[0];
-        const there = work.stacks(['hotbar'], name)[0];
-        if (!from) return there ? there.index - HELD : null;
-        const hotbar = work.screen.slots.filter(({ container }) => container === 'hotbar');
-        // a bundle would swallow what it is swapped with
-        const to = hotbar.find(({ count }) => !count) ?? [hotbar[selected], ...hotbar].find(({ name: held }) => !held.endsWith('bundle')) ?? hotbar[selected];
-        await work.click(from.index);
-        await work.click(to.index);
-        if (work.carried) await work.click(from.index);
-        return to.index - HELD;
-    }));
+    const slot = await inInventory(ctx, work => toHotbar(work, name, selected));
     if (slot === null) return `The ${name} is not where it was.`;
     await selectSlot(ctx, slot);
     return null;

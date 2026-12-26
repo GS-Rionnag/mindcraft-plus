@@ -12,18 +12,27 @@ const BESIDE = 1.5; // from the middle of a block to that of the one beside it, 
 const FILL_STATES = 5; // what is in a chest comes from the server after its screen, mostly in the same tick
 const NEAR = 4; // blocks from the eye, within reach of any part of it that is seen
 
+/** Whether it knows of a block of some types within range, in view or seen before. The head stays as it is. */
+export async function knowsOf(ctx, names, range = 32) {
+    const { blocks } = ctx.body.sees_all ? await ctx.body.view(range, names, true) : await ctx.body.view(range);
+    ctx.check();
+    const state = await ctx.nextState();
+    return names.some(name => blocks[name]?.nearest.some(at => distance(middleOf(at), { ...state, y: state.eye }) <= range) || ctx.body.memory.nearest(name, state, range));
+}
+
 /**
  * The blocks of some types that can be seen, the nearest first: [{name, block, point}]. When there
  * is none in view it goes by what was seen before, and only then looks around.
  * @param {Object[]} [known] - what an earlier search found, which was not enough: look all around for others.
+ * @param {boolean} [around] - whether to look around at all.
  */
-export async function search(ctx, names, range = 32, known = []) {
+export async function search(ctx, names, range = 32, known = [], around = true) {
     if (ctx.body.sees_all) return searchAll(ctx, names, range, known);
     const { yaw, pitch } = await ctx.nextState();
     const height = Math.min(35, Math.max(-20, pitch)); // as it is, unless nothing could be seen that way
     const found = new Map();
     const old = new Set(known.map(({ block }) => block.join()));
-    for (let i = known.length ? 1 : 0; i < LOOKS_AROUND; i++) {
+    for (let i = known.length ? 1 : 0; i < (around ? LOOKS_AROUND : 1); i++) {
         if (i) {
             await ctx.body.aimAlong(yaw + i * 360 / LOOKS_AROUND, height);
             await settle(ctx);

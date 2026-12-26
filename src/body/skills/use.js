@@ -1,4 +1,5 @@
-import { flatDistance, settle } from './look.js';
+import { isOpaque } from './ground.js';
+import { flatDistance, settle, yawTo } from './look.js';
 import { HOTBAR, aim, placeText, plain, sameBlock, selectSlot } from './hands.js';
 import { turnTo } from './mine.js';
 import { meant } from './names.js';
@@ -106,71 +107,156 @@ export async function consume(ctx, { item_name }) {
     else ctx.fail(`The ${item.name} did not get eaten.${food >= 20 ? ' You are not hungry.' : ''}`);
 }
 
+// ---- placing ----
+
+const PLACE_REACH = 3.2; // blocks along the ground
+const MOST_AIMS = 5;
+
+const nameAt = ({ name, block }) => `the ${name} at ${placeText(block)}`;
+
 /** Task: place a block from the hotbar on the ground nearby. Params: type. */
 export async function placeHere(ctx, { type }) {
-    const { body } = ctx;
-    const { item, problem } = await inHotbar(ctx, type, ({ block }) => block, 'place');
+    const { item, problem: none } = await inHotbar(ctx, type, ({ block }) => block, 'place');
+    if (none) return ctx.fail(none);
+    const { spot, name, left, problem } = await placeOnGround(ctx, item.name);
     if (problem) return ctx.fail(problem);
+    const state = await ctx.nextState();
+    const lower = state.y - spot[1]; // on a slab, a path or farmland the feet are not level with a block
+    const height = lower < 0.1 ? 'level with your feet' : `${lower.toFixed(1)} blocks lower than your feet`;
+    ctx.log(`You placed ${name} on the ground at ${placeText(spot)}, ${height}. You have ${left} ${item.name} left.`);
+}
+
+/**
+ * Places a block from the hotbar on level ground nearby, where that takes the least turning, and at another place when that
+ * does not work. @returns {Promise<{spot, name, left} | {problem}>}
+ */
+export async function placeOnGround(ctx, item_name) {
+    const { body } = ctx;
+    const { item, problem } = await inHotbar(ctx, item_name, ({ block }) => block, 'place');
+    if (problem) return { problem };
     await selectSlot(ctx, item.slot);
-    const start = await ctx.nextState();
-    let tries = 0;
-    for (let turn = 0; turn < 4 && tries < 5; turn++) {
-        let state = await ctx.nextState();
-        let free = await spots(ctx, state);
-        if (!free.length) { // the ground around is not known: look at it
-            await body.aimAlong(start.yaw + turn * 90, 45);
+    let state = await ctx.nextState();
+    const start = state.yaw;
+    const tried = new Set();
+    const hidden = new Map(); // places it cannot click on: the spot and what is in the way
+    const clicked = [];
+    // as it stands, and then a look at each side where there is ground that it has not seen yet
+    for (let turn = -1; turn < 4 && tried.size < MOST_AIMS; turn++) {
+        if (turn >= 0) {
+            const yaw = start + turn * 90;
+            if (!unseenAt(ctx, state, yaw)) continue;
+            await body.aimAlong(yaw, 45);
             await settle(ctx);
             state = await ctx.nextState();
-            free = await spots(ctx, state);
         }
-        for (const { spot, ground } of free) {
-            if (++tries > 5) break;
-            let part = await body.partOf(ground, 'up');
-            if (part.x === undefined) {
-                await aim(ctx, { x: ground[0] + 0.5, y: spot[1], z: ground[2] + 0.5 });
-                part = await body.partOf(ground, 'up');
+        for (const { spot, ground } of await spots(ctx, state)) {
+            if (tried.has(spot.join()) || tried.size >= MOST_AIMS) continue;
+            const before_it = inFront(body.memory, state, ground);
+            if (before_it) { // no look will show it
+                hidden.set(spot.join(), { spot, by: before_it });
+                continue;
             }
-            ctx.check();
-            if (part.x === undefined) continue;
-            const { target } = await aim(ctx, part);
-            if (!sameBlock(target?.block, ground)) continue;
-            const before = await countOf(ctx, item.name);
-            await body.hold(['use'], ground);
-            let placed = null;
-            for (let i = 0; i < 12 && !placed; i++) {
-                await ctx.nextState();
-                const [now] = await body.blocksAt([spot]);
-                ctx.check();
-                if (now && now.name !== 'air') placed = now;
-                // it was pressed long enough, and must not go on for good
-                if (i === 3 || placed) await body.hold([]);
-            }
-            // the server can take it back
-            for (let i = 0; i < 5; i++) await ctx.nextState();
-            const [now] = await body.blocksAt([spot]);
-            const left = await countOf(ctx, item.name);
-            if (placed && now?.name === placed.name && (left < before || state.gamemode === 'creative'))
-                return ctx.log(`You placed ${placed.name} at ${placeText(spot)}. You have ${left} ${item.name} left.`);
+            tried.add(spot.join());
+            hidden.delete(spot.join());
+            const done = await placeOn(ctx, item, spot, ground);
+            if (done.left !== undefined) return done;
+            if (done.clicked) clicked.push(spot);
+            else hidden.set(spot.join(), { spot, by: done.by });
+            state = await ctx.nextState();
         }
     }
-    ctx.fail(tries ? `The ${item.name} did not get placed. You tried ${Math.min(tries, 5)} places around you.`
-        : 'There is no free, level ground in view around you to place it on.');
+    const start_of = `The ${item.name} did not get placed`;
+    const where = [...hidden.values()].map(({ spot, by }) => `${placeText(spot)}, where ${by ? `${nameAt(by)} is in the way` : 'you cannot click on the ground'}`);
+    if (clicked.length) return { problem: `${start_of}: you clicked on the ground at ${clicked.map(placeText).join(' and ')}, and it did not stay there.${where.length ? ` There is also ${where.join(', and ')}.` : ''}` };
+    if (where.length) return { problem: `${start_of}. The only free ground within 3 blocks is ${where.join(', and ')}. Go a few steps to one side, or take what is in the way.` };
+    return { problem: `${start_of}: there is no free, level ground in view around you at the height of your feet, within 3 blocks.` };
+}
+
+/** Clicks on the ground under a spot. @returns {Promise<{spot, name, left} | {clicked: true} | {by}>} by: what is in the way of the crosshair. */
+async function placeOn(ctx, item, spot, ground) {
+    const { body } = ctx;
+    let part = await body.partOf(ground, 'up');
+    if (part.x === undefined && !part.behind) {
+        await aim(ctx, { x: ground[0] + 0.5, y: spot[1], z: ground[2] + 0.5 });
+        part = await body.partOf(ground, 'up');
+    }
+    ctx.check();
+    if (part.x === undefined) return { by: part.behind && { name: part.name, block: part.behind } };
+    const { target, gamemode } = await aim(ctx, part);
+    if (!sameBlock(target?.block, ground)) return { by: target?.block && target };
+    const before = await countOf(ctx, item.name);
+    await body.hold(['use'], ground);
+    let placed = null;
+    for (let i = 0; i < 12 && !placed; i++) {
+        await ctx.nextState();
+        const [now] = await body.blocksAt([spot]);
+        ctx.check();
+        if (now && now.name !== 'air') placed = now;
+        // it was pressed long enough, and must not go on for good
+        if (i === 3 || placed) await body.hold([]);
+    }
+    // the server can take it back
+    for (let i = 0; i < 5; i++) await ctx.nextState();
+    const [now] = await body.blocksAt([spot]);
+    const left = await countOf(ctx, item.name);
+    return placed && now?.name === placed.name && (left < before || gamemode === 'creative') ? { spot, name: placed.name, left } : { clicked: true };
+}
+
+/** The known block that hides the whole top of another from the eye: {name, block}, or null. */
+function inFront(memory, state, ground) {
+    const eye = [state.x, state.eye, state.z];
+    let first = null;
+    for (const [ax, az] of [[0.5, 0.5], [0.1, 0.1], [0.1, 0.9], [0.9, 0.1], [0.9, 0.9], [0.1, 0.5], [0.9, 0.5], [0.5, 0.1], [0.5, 0.9]]) {
+        const way = [ground[0] + ax - eye[0], ground[1] + 1.01 - eye[1], ground[2] + az - eye[2]];
+        const steps = Math.ceil(Math.hypot(...way) / 0.05);
+        let by = null;
+        for (let i = 1; i < steps && !by; i++) {
+            const cell = way.map((v, axis) => Math.floor(eye[axis] + v * i / steps));
+            const block = memory.get(...cell);
+            if (isOpaque(block)) by = { name: block.name, block: cell };
+        }
+        if (!by) return null;
+        first ??= by;
+    }
+    return first;
+}
+
+/** The columns in reach of placing, and not where the player stands nor right against them: there a block does not fit. */
+function columnsAround(state) {
+    const [cx, cz] = [Math.floor(state.x), Math.floor(state.z)];
+    const found = [];
+    for (let x = cx - 3; x <= cx + 3; x++) {
+        for (let z = cz - 3; z <= cz + 3; z++) {
+            const beside = Math.max(Math.abs(x + 0.5 - state.x), Math.abs(z + 0.5 - state.z));
+            if (beside > 0.9 && flatDistance({ x: x + 0.5, z: z + 0.5 }, state) < PLACE_REACH) found.push([x, z]);
+        }
+    }
+    return found;
+}
+
+const feet = (state) => Math.floor(state.y + 0.01);
+
+/** Whether a look that way can show ground that is not known yet. */
+function unseenAt(ctx, state, yaw) {
+    const { memory } = ctx.body;
+    const y = feet(state);
+    return columnsAround(state).some(([x, z]) => {
+        const spot = memory.get(x, y, z), ground = memory.get(x, y - 1, z);
+        if (spot && spot.name !== 'air' || spot && ground) return false;
+        const off = yawTo(state, { x: x + 0.5, z: z + 0.5 }) - yaw;
+        return Math.abs(((off + 180) % 360 + 360) % 360 - 180) <= 50 && !inFront(memory, state, [x, y - 1, z]);
+    });
 }
 
 /** Free places on the ground around the player that were seen, those that take the least turning first: [{spot, ground}]. */
 async function spots(ctx, state) {
     const { memory } = ctx.body;
-    const [cx, y, cz] = [Math.floor(state.x), Math.floor(state.y + 0.01), Math.floor(state.z)];
+    const y = feet(state);
     const found = [];
-    for (let x = cx - 3; x <= cx + 3; x++) {
-        for (let z = cz - 3; z <= cz + 3; z++) {
-            const ground = memory.get(x, y - 1, z);
-            if (memory.get(x, y, z)?.name !== 'air' || ground?.top !== 1 || ground.bottom !== 0 || REACTS.test(ground.name)) continue;
-            const point = { x: x + 0.5, y, z: z + 0.5 };
-            // not where the player stands, nor right against them
-            const beside = Math.max(Math.abs(point.x - state.x), Math.abs(point.z - state.z));
-            if (beside > 0.9 && flatDistance(point, state) < 3.2) found.push({ spot: [x, y, z], ground: [x, y - 1, z], turn: turnTo(state, point) });
-        }
+    for (const [x, z] of columnsAround(state)) {
+        const ground = memory.get(x, y - 1, z);
+        if (memory.get(x, y, z)?.name !== 'air' || ground?.top !== 1 || ground.bottom !== 0 || REACTS.test(ground.name)) continue;
+        found.push({ spot: [x, y, z], ground: [x, y - 1, z], turn: turnTo(state, { x: x + 0.5, y, z: z + 0.5 }) });
     }
     // the memory can be behind what is there
     const seen = await ctx.body.blocksAt(found.map(({ spot }) => spot));

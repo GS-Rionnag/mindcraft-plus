@@ -147,7 +147,7 @@ fall on it, and it leaves stone alone when it has no pickaxe.
 | --- | --- |
 | `/bot put on the iron helmet` | Wears armour, or takes something in hand and into the hotbar |
 | `/bot throw away the dirt` | Discards items in front of it |
-| `/bot craft a wooden pickaxe` | Crafts from what it carries, at a crafting table it sees if the recipe needs one |
+| `/bot craft a wooden pickaxe` | Crafts from what it carries, and makes the planks, sticks and crafting table that takes. It uses a table it knows of, or else places one and leaves it there |
 | `/bot what is in the chest?` | Looks into a chest or barrel. It also takes items out and puts them in |
 | `/bot smelt the iron` | Uses a furnace it sees, waits and takes out what is done |
 
