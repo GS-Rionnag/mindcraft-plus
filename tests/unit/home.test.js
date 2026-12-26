@@ -297,21 +297,21 @@ function houseWorld() {
     return world;
 }
 
-/** A day on which it comes home from somewhere. Returns what it told the owner. */
-async function comeHome(t, dir, world, [x, z]) {
+/** A day on which it comes home from somewhere. Returns {news, saw}: what it told the owner, and whether a block came into view. */
+async function comeHome(t, dir, world, [x, z], expected = 'done') {
     const notes = new Notebook(dir);
     const body = new SimBody(world, { x: x + 0.5, y: 64, z: z + 0.5, yaw: Math.atan2(x, 30 - z) * 180 / Math.PI }, notes);
     t.after(() => body.stop());
     const { status, message } = await new TaskRunner(body, TASKS).run('goTo', { target: { block_loc: HOUSE }, closeness: 1 });
-    assert.equal(status, 'done', message);
+    assert.equal(status, expected, message);
     await notes.saved();
     body.stop();
-    return notes;
+    return { notes, news: notes.news, saw: at => !!body.memory.get(...at) };
 }
 
-test('10 of 10 changes are told, once, and 20 visits with none are silent', { timeout: 300000 }, async t => {
+test('10 of 10 changes are told, once, and 20 visits with none are silent', { timeout: 1200000 }, async t => {
     const base = folder(t);
-    const first = await comeHome(t, base, houseWorld(), FROM[0]);
+    const { notes: first } = await comeHome(t, base, houseWorld(), FROM[0]);
     assert.match(first.namePlace('home', HOUSE).text, /I know 5/);
     await first.saved();
 
@@ -320,11 +320,20 @@ test('10 of 10 changes are told, once, and 20 visits with none are silent', { ti
         cpSync(base, dir, { recursive: true });
         const world = houseWorld();
         for (const [at, half] of IN_HOUSE[thing].map((at, j) => [at, j ? 'upper' : 'lower'])) world.set(...at, now ? `${now}${now.includes('door') ? ` half=${half} open=false` : ''}` : 'air');
-        const { news } = await comeHome(t, dir, world, FROM[i % FROM.length]);
-        const again = await comeHome(t, dir, world, FROM[(i + 1) % FROM.length]);
-        return { news, again: again.news };
+        const expected = now === 'stone' ? 'failed' : 'done'; // nobody gets in where the door was walled up, but it is seen from outside
+        // it does not look for changes: one that no way home shows is told on the first day that shows it
+        for (let visit = 0; visit < FROM.length; visit++) {
+            const { news, saw } = await comeHome(t, dir, world, FROM[(i + visit) % FROM.length], expected);
+            if (!IN_HOUSE[thing].some(saw)) {
+                assert.deepEqual(news, [], `${thing}: told and not seen`);
+                continue;
+            }
+            const again = await comeHome(t, dir, world, FROM[(i + visit + 1) % FROM.length], expected);
+            return { news, visit, again: again.news };
+        }
+        return { news: [], again: [] };
     }));
-    if (process.env.REPEAT) console.log(told.flatMap(({ news }) => news).join('\n'));
+    if (process.env.REPEAT) console.log(told.map(({ news, visit }) => `visit ${visit + 1}: ${news}`).join('\n'));
     for (const [i, { news, again }] of told.entries()) {
         assert.equal(news.length, 1, `${CHANGES[i]}: ${news}`);
         assert.match(news[0], new RegExp(`^At "home" the \\w*${CHANGES[i][0]} `));
