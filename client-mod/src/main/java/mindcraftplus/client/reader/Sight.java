@@ -20,7 +20,9 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.monster.EnderMan;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.AbstractBannerBlock;
@@ -37,7 +39,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 /**
  * What the player can see right now. Something is seen when it is inside the field of view and range, and a ray from
  * the eye reaches some part of it. Everything the mod says about the world comes from here, so what is not seen never
- * leaves the mod. In doubt it says "not seen": a ray stops at leaves, for instance, though they have holes.
+ * leaves the mod, unless the owner has switched to see-all (Everything). In doubt it says "not seen": a ray stops at leaves, for instance, though they have holes.
  */
 public final class Sight {
     private static final int COLUMNS = 144;
@@ -195,7 +197,7 @@ public final class Sight {
         return seen;
     }
 
-    private JsonObject describe(BlockPos pos, BlockState state) {
+    JsonObject describe(BlockPos pos, BlockState state) {
         JsonObject block = kind(pos, state);
         block.addProperty("x", pos.getX());
         block.addProperty("y", pos.getY());
@@ -231,36 +233,111 @@ public final class Sight {
         return block;
     }
 
+    private boolean sees(Entity entity) {
+        if (entity.isInvisibleTo(player)) return false;
+        AABB box = entity.getBoundingBox();
+        Vec3 middle = box.getCenter();
+        double most = box.getYsize() * 0.45;
+        for (Vec3 point : List.of(middle, middle.add(0, most, 0), middle.add(0, -most, 0))) {
+            if (inView(point) && clear(point, null)) return true;
+        }
+        return false;
+    }
+
+    /** A creature that is seen now, or null. */
+    private Entity seen(int id) {
+        for (Entity entity : level.entitiesForRendering()) {
+            if (entity.getId() == id) return entity != player && sees(entity) ? entity : null;
+        }
+        return null;
+    }
+
+    /** The space a creature takes up, or null when it is not seen now. */
+    public AABB creature(int id) {
+        Entity entity = seen(id);
+        return entity == null ? null : entity.getBoundingBox();
+    }
+
+    /** What is told of a creature, or null when it is not seen now. */
+    public JsonObject creatureNow(int id) {
+        Entity entity = seen(id);
+        return entity == null ? null : describe(entity);
+    }
+
+    /** Whether it still shows the red of the last hit. Another does nothing until that is over. */
+    public boolean stillHurt(int id) {
+        return seen(id) instanceof LivingEntity living && living.hurtTime > 0;
+    }
+
+    /** Whether nothing else is between the eye and a point on a creature: no block, not even grass, and no other creature or thing. */
+    public boolean first(int id, Vec3 point) {
+        for (Entity entity : level.entitiesForRendering()) {
+            if (entity == player || entity.getId() == id) continue;
+            AABB box = entity.getBoundingBox();
+            if (box.contains(eye) || box.clip(eye, point).isPresent()) return false;
+        }
+        return open(point);
+    }
+
+    /** Whether no block is between the eye and a point, not even grass: what a click would meet. */
+    public boolean open(Vec3 point) {
+        return BlockGetter.traverseBlocks(eye, point, level,
+            (world, pos) -> world.getBlockState(pos).getShape(world, pos).clip(eye, point, pos) != null ? Boolean.FALSE : null,
+            world -> Boolean.TRUE);
+    }
+
+    /** Whether something that flies gets from one point to another: no block that stops an arrow. */
+    public boolean flies(Vec3 from, Vec3 to) {
+        return BlockGetter.traverseBlocks(from, to, level,
+            (world, pos) -> world.getBlockState(pos).getCollisionShape(world, pos).clip(from, to, pos) != null ? Boolean.FALSE : null,
+            world -> Boolean.TRUE);
+    }
+
+    /** The eyes of the endermen in view, which one must not look into. */
+    public List<Vec3> stares() {
+        List<Vec3> eyes = new ArrayList<>();
+        for (Entity entity : level.entitiesForRendering()) if (entity instanceof EnderMan && sees(entity)) eyes.add(entity.getEyePosition());
+        return eyes;
+    }
+
     /** The entities in view, nearest first. */
     public JsonArray entities() {
         List<Entity> seen = new ArrayList<>();
-        for (Entity entity : level.entitiesForRendering()) {
-            if (entity == player || entity.isInvisibleTo(player)) continue;
-            AABB box = entity.getBoundingBox();
-            Vec3 middle = box.getCenter();
-            double most = box.getYsize() * 0.45;
-            for (Vec3 point : List.of(middle, middle.add(0, most, 0), middle.add(0, -most, 0))) {
-                if (inView(point) && clear(point, null)) {
-                    seen.add(entity);
-                    break;
-                }
-            }
-        }
+        for (Entity entity : level.entitiesForRendering()) if (entity != player && sees(entity)) seen.add(entity);
         seen.sort(Comparator.comparingDouble(entity -> entity.distanceToSqr(player)));
         JsonArray list = new JsonArray();
-        for (Entity entity : seen) {
-            JsonObject json = new JsonObject();
-            json.addProperty("id", entity.getId());
-            json.addProperty("type", name(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType())));
-            if (entity instanceof Player) json.addProperty("player", entity.getName().getString());
-            if (entity instanceof ItemEntity item) json.addProperty("item", name(BuiltInRegistries.ITEM.getKey(item.getItem().getItem())));
-            json.addProperty("x", Reader.round(entity.getX()));
-            json.addProperty("y", Reader.round(entity.getY()));
-            json.addProperty("z", Reader.round(entity.getZ()));
-            json.addProperty("height", Reader.round(entity.getBbHeight()));
-            list.add(json);
-        }
+        for (Entity entity : seen) list.add(describe(entity));
         return list;
+    }
+
+    static JsonObject describe(Entity entity) {
+        JsonObject json = new JsonObject();
+        json.addProperty("id", entity.getId());
+        json.addProperty("type", name(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType())));
+        if (entity instanceof Player) json.addProperty("player", entity.getName().getString());
+        if (entity instanceof ItemEntity item) json.addProperty("item", name(BuiltInRegistries.ITEM.getKey(item.getItem().getItem())));
+        json.addProperty("x", Reader.round(entity.getX()));
+        json.addProperty("y", Reader.round(entity.getY()));
+        json.addProperty("z", Reader.round(entity.getZ()));
+        json.addProperty("height", Reader.round(entity.getBbHeight()));
+        Looks.describe(entity, json);
+        return json;
+    }
+
+    /** {count, nearest: [[x, y, z], ...]} */
+    static JsonObject listed(int count, List<BlockPos> positions) {
+        JsonArray nearest = new JsonArray();
+        for (BlockPos pos : positions) {
+            JsonArray at = new JsonArray();
+            at.add(pos.getX());
+            at.add(pos.getY());
+            at.add(pos.getZ());
+            nearest.add(at);
+        }
+        JsonObject type = new JsonObject();
+        type.addProperty("count", count);
+        type.add("nearest", nearest);
+        return type;
     }
 
     static String name(Identifier id) {
@@ -272,7 +349,7 @@ public final class Sight {
      * beginning, so that what is in it is noticed soon, and also while the head turns: line by line, most of the view would
      * have gone by before the rays came to it.
      */
-    public static final class Sweep {
+    public static final class Sweep implements Work {
         private final double range;
         private final Map<BlockPos, String> found = new HashMap<>();
         private final Seen memory;
@@ -298,7 +375,7 @@ public final class Sight {
             return order;
         }
 
-        /** @return whether it is finished */
+        @Override
         public boolean tick() {
             Sight sight = now();
             long start = System.nanoTime();
@@ -316,6 +393,7 @@ public final class Sight {
         }
 
         /** {blocks: {type: {count, nearest: [[x, y, z], ...]}}, entities: [...]} */
+        @Override
         public JsonObject result() {
             Sight sight = now();
             Map<String, List<BlockPos>> byType = new HashMap<>();
@@ -323,18 +401,7 @@ public final class Sight {
             JsonObject blocks = new JsonObject();
             byType.forEach((name, positions) -> {
                 positions.sort(Comparator.comparingDouble(pos -> Vec3.atCenterOf(pos).distanceToSqr(sight.eye)));
-                JsonArray nearest = new JsonArray();
-                for (BlockPos pos : positions.subList(0, Math.min(LISTED_PER_TYPE, positions.size()))) {
-                    JsonArray at = new JsonArray();
-                    at.add(pos.getX());
-                    at.add(pos.getY());
-                    at.add(pos.getZ());
-                    nearest.add(at);
-                }
-                JsonObject type = new JsonObject();
-                type.addProperty("count", positions.size());
-                type.add("nearest", nearest);
-                blocks.add(name, type);
+                blocks.add(name, listed(positions.size(), positions.subList(0, Math.min(LISTED_PER_TYPE, positions.size()))));
             });
             JsonObject result = new JsonObject();
             result.add("blocks", blocks);

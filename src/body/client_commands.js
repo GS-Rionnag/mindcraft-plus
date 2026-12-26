@@ -5,12 +5,13 @@ import { REMEMBERING } from './tools.js';
 import { saysName } from './remember/notebook.js';
 import { TASKS } from './skills/index.js';
 import { craftingPlan } from './skills/craft.js';
-import { entitiesText, inventoryText, viewText } from './skills/look.js';
+import { entitiesText, inventoryText, viewText, whereSeen } from './skills/look.js';
 
 // The commands an agent has when it plays through the owner's client: those whose skills are rebuilt on the body, and
 // those that need no body. Names and params are the same as with mineflayer, and are taken from there.
 
 const pad = (text) => '\n' + text + '\n';
+const heading = (agent, what) => `${what} ${whereSeen(agent.body)}`.toUpperCase().replaceAll(' ', '_');
 const from = (list, name) => list.find(command => command.name === name);
 
 /** A mineflayer command with another way of doing it. */
@@ -64,6 +65,26 @@ async function mayOpenAgain(agent, { block_loc }) {
     return pad(`It stays shut for now. The owner was asked: ${text} Say nothing more about it and wait. Only when their next message says yes, use mayOpenAgain again, for each block that was asked about.`);
 }
 
+const NO_PLAYERS = ' It does not attack players.';
+const BY_NAME = 'A player is attacked only when the owner asked for it by the player\'s name.';
+const FOUGHT = targetParam({ accepts: ['entity_type', 'entity_id'], bare: ['entity_type'], description: 'What to attack.' });
+const AVOIDED = targetParam({ accepts: ['entity_type', 'entity_id', 'player'], optional: true, bare: ['entity_type'], description: 'Whom to keep away from.' });
+const NUM = { type: 'int', domain: [1, 64, '[]'], optional: true };
+const SECONDS = { type: 'int', domain: [1, 60, '[]'], optional: true };
+const MIN_HEALTH = { type: 'int', domain: [0, 19, '[]'], description: TASKS.attack.params.min_health.description };
+const playerOf = (agent, target) => target.player ?? (target.entity_id !== undefined ? agent.body.memory.entity(target.entity_id)?.player : undefined);
+
+/** A command mineflayer has no like of: a task by its own name. The descriptions are the task's. */
+function task(name, params) {
+    const names = Object.keys(params);
+    return {
+        name: `!${name}`,
+        description: TASKS[name].description,
+        params: Object.fromEntries(names.map(param => [param, { ...params[param], description: TASKS[name].params[param].description ?? params[param].description }])),
+        perform: (agent, ...args) => agent.runTask(name, Object.fromEntries(names.map((param, i) => [param, args[i]]))),
+    };
+}
+
 /** The commands, which do nothing for a turn of the model that a stop has ended. Its answer can come long after that. */
 export const endedByStop = (commands) => commands.map(command => ({
     ...command,
@@ -87,11 +108,11 @@ export function clientQueries() {
         }),
         rebuilt(queryList, '!nearbyBlocks', {
             description: 'Get the blocks in view, and where the nearest of each type is. You do not see behind you or behind other blocks: use lookAt to turn.',
-            perform: needsWorld(async (agent) => `BLOCKS_IN_VIEW${viewText(await agent.recentView(), agent.body.state)}`),
+            perform: needsWorld(async (agent) => `${heading(agent, 'BLOCKS')}${viewText(await agent.recentView(), agent.body.state)}`),
         }),
         rebuilt(queryList, '!entities', {
             description: 'Get the players and entities in view, with the id of each.',
-            perform: needsWorld(async (agent, range) => `ENTITIES_IN_VIEW${entitiesText(await agent.recentView(), agent.body.state, range)}`),
+            perform: needsWorld(async (agent, range) => `${heading(agent, 'ENTITIES')}${entitiesText(await agent.recentView(), agent.body.state, range)}`),
         }),
         {
             name: '!recall',
@@ -201,5 +222,20 @@ export function clientActions() {
             description: TASKS.clearFurnace.description,
             perform: (agent, furnace) => agent.runTask('clearFurnace', { furnace }),
         }),
+        rebuilt(actionsList, '!attack', {
+            description: `${TASKS.attack.description.replace(NO_PLAYERS, '')} ${BY_NAME}`,
+            params: { target: from(actionsList, '!attack').params.target, num: { ...NUM, description: TASKS.attack.params.num.description }, min_health: MIN_HEALTH },
+            perform: (agent, target, num, min_health) => {
+                const player = playerOf(agent, target);
+                if (player === undefined) return agent.runTask('attack', { target, num, min_health });
+                if (!agent.ownerNamed(player)) return `You attack a player only when the owner asks for it and writes the name. The owner has not written "${player}".`;
+                return agent.runTask('attackPlayer', { player_name: player, min_health });
+            },
+        }),
+        task('hitOnce', { target: FOUGHT, min_health: MIN_HEALTH }),
+        task('shoot', { target: FOUGHT, num: NUM, min_health: MIN_HEALTH, when_near: { type: 'string', optional: true } }),
+        task('raiseShield', { min_health: MIN_HEALTH, seconds: SECONDS }),
+        task('keepAway', { target: AVOIDED, distance: { type: 'float', domain: [2, 24, '[]'], optional: true }, seconds: SECONDS }),
+        task('flee', { target: AVOIDED, distance: { type: 'float', domain: [6, 48, '[]'], optional: true } }),
     ];
 }

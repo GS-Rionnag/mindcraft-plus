@@ -7,6 +7,7 @@ import test from 'node:test';
 import { Notebook } from '../../src/body/remember/notebook.js';
 import { TASKS } from '../../src/body/skills/index.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
+import { SeeingBody } from './helpers/seeing_body.js';
 import { SimChests } from './helpers/sim_chests.js';
 import { SimWorld } from './helpers/sim_body.js';
 
@@ -238,4 +239,28 @@ test('a barrel right under the ceiling is reached from the floor above', async t
     const { results: [{ status, message }] } = await day(t, folder(t), { boxes: { '9,66,11': IRON }, name: 'barrel', blocks, start: { x: 9.5, y: 68, z: 9.5 },
         before: notes => notes.noteChest({ name: 'barrel', block: [9, 66, 11] }, { iron_ingot: 40 }, false) }, GET_IRON);
     assert.equal(status, 'done', message);
+});
+
+/** Switches see-all on for a body that is about to begin. */
+const seeAll = (body) => {
+    for (const name of ['_look', '_learn', 'learnRegion', 'view']) body[name] = SeeingBody.prototype[name];
+    Object.assign(body, { sees_all: true, entities: [], parts: 0, has: new Set() });
+};
+
+test('with see-all a chest behind other blocks ends nothing, and banned barrels do not use up the tries', async t => {
+    const shut = { ...house(), '9,64,6': 'oak_planks', '9,65,6': 'oak_planks' };
+    const walled = await day(t, folder(t), { boxes: { '9,64,9': [], '-8,64,2': IRON }, blocks: shut, start: { x: 9.5, z: 3.5 }, before: (notes, body) => seeAll(body) }, GET_IRON);
+    assert.equal(walled.results[0].status, 'done', walled.results[0].message);
+    assert.deepEqual(walled.opened, ['-8,64,2']);
+    assert.equal(walled.notes.near(HERE).length, 0, 'nothing of see-all is noted');
+
+    const own = '0,64,9', banned = [[-3, 64, 3], [-1, 64, 3], [1, 64, 3], [3, 64, 3]];
+    const boxes = { ...Object.fromEntries(banned.map(at => [at.join(), IRON])), [own]: IRON };
+    const { results, opened } = await day(t, folder(t), { boxes, name: 'barrel', before: async (notes, body) => {
+        while (banned.some(at => !body.memory.get(...at))) await body.nextState();
+        for (const at of banned) assert.ok(notes.forbid(at, 'not mine').done);
+        seeAll(body);
+    } }, GET_IRON);
+    assert.equal(results[0].status, 'done', results[0].message);
+    assert.deepEqual(opened, [own]);
 });

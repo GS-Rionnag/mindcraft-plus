@@ -6,6 +6,8 @@ import { bot, home, server, status, type } from '../lib/game.js';
 import { game } from '../lib/places.js';
 import { relay } from '../lib/relay.js';
 
+export const about = 'The bot turns to what it is asked to look at, and knows only what it can really see';
+
 export const shows_ore = true; // through the hole at the end. Until then it looks itself
 
 export async function run() {

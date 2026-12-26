@@ -603,7 +603,7 @@ export class Notebook {
         const known = (name, place) => others.some(other => other.at.join() === place.join()) || this.banOn(place, name) !== null;
         for (const name of OTHERS) {
             for (let i = 0; i <= MOST_OTHERS; i++) {
-                const next = this.nearest(name, from, NEAR, place => known(name, place));
+                const next = this.nearest(name, from, NEAR, place => !known(name, place));
                 if (!next) break;
                 const place = [next.x, next.y, next.z], half = this.halfOf(place, name);
                 for (const one of half ? [place, half] : [place]) others.push({ name, at: one, noted: place });

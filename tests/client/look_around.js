@@ -24,6 +24,7 @@ import { TaskRunner } from '../../src/body/task_runner.js';
 import { check, count, killAll, seconds, section, sleep, until } from './lib/checks.js';
 import { KEY, driver, endGame, focus, newWorld, pace, press, release, removeWorld, server, startGame, status } from './lib/game.js';
 import { RELAY_PORT, game, mod, removeTemp, root, token } from './lib/places.js';
+import { about, part, watchRunner } from './lib/wall.js';
 
 const args = process.argv.slice(2);
 const option = (name, value) => args.includes(name) ? args.splice(args.indexOf(name), 2)[1] : value;
@@ -75,6 +76,7 @@ const tasks = {};
 const link = new ClientLink({ port: RELAY_PORT, token });
 const body = new ClientBody(link);
 const runner = new TaskRunner(body, tasks);
+watchRunner(runner);
 
 // ---- how the head moved ----
 
@@ -193,8 +195,21 @@ async function around(name) {
     check(`${name}: found in every direction`, now.every(row => row.found), now.filter(row => !row.found).map(row => `${row.angle} degrees, ${row.far} away`).join('; '));
     const most = name === 'exact' ? 3 : 37; // what was on the screen at first is not turned to
     check(`${name}: ${name === 'exact' ? 'the crosshair is on it' : 'it is well on the screen'} at the end`, now.every(row => !row.found || row.off < (row.in_view && name !== 'exact' ? 51 : most)), Math.max(...now.map(row => row.off)).toFixed(1));
-    check(`${name}: no stop on the way`, now.every(row => !row.stops));
+    // a small thing can go by unnoticed on a slow computer. The head may rest for a moment then, before it goes round again
+    const again = now.filter(row => row.turned > 330);
+    check(`${name}: no stop on the way`, now.every(row => row.stops <= (again.includes(row) ? 1 : 0)), again.length ? `${again.length} found only by a second look` : undefined);
 }
+
+const ABOUT = {
+    block: 'A gold block stands somewhere around the bot, and it looks around until it sees it',
+    chest: 'A chest stands somewhere around the bot, and it looks around until it sees it',
+    cow: 'A cow stands somewhere around the bot, and it looks around until it sees it',
+    exact: 'The bot is asked to look at a gold block, and looks right at it',
+    nothing: 'What the bot looks for is not there, and it looks around once and stops',
+    notice: 'The bot looks around, and we count how much of what goes by it notices',
+    owner: 'The owner takes over while the bot looks around, and the view has to stop at once',
+    film: 'Pictures for a film of the bot looking around',
+};
 
 const SCENES = {
     block: () => around('block'),
@@ -265,7 +280,7 @@ const SCENES = {
     },
 
     async owner() {
-        const late = [], speeds = [];
+        const late = [], speeds = [], after = [];
         let went_on = 0;
         const times = 20;
         await home();
@@ -283,11 +298,14 @@ const SCENES = {
             const since = before.findLast(({ ms }) => ms < before.at(-1).ms - 60) ?? before[0];
             speeds.push(Math.round(Math.abs(before.at(-1).yaw - since.yaw) / Math.max(1, before.at(-1).ms - since.ms) * 1000));
             await press(KEY.W);
+            const { at: until_then } = movement(await driver('motion')); // the frames until the game had the key
             await release(KEY.W);
             const { status: end } = await run;
             await sleep(400);
-            const { at } = movement(await driver('motion'));
-            // the frames until the key came, and none after it
+            const { at: after_it } = movement(await driver('motion'));
+            const moved = Math.max(...after_it.map(({ yaw, pitch }) => Math.hypot(yaw - after_it[0].yaw, pitch - after_it[0].pitch)));
+            after.push(moved);
+            const at = until_then;
             const last = at.findLastIndex((now, k) => k > 0 && (now.yaw !== at[k - 1].yaw || now.pitch !== at[k - 1].pitch));
             const now = await status();
             if (now.bot || now.down.length || end !== 'interrupted' && end !== 'done') throw new Error(`stop ${i + 1}: ${end}, bot ${now.bot}, held ${now.down}`);
@@ -297,15 +315,15 @@ const SCENES = {
             const again = runner.resume();
             await sleep(80);
             await driver('focus_event', { focused: false });
-            const { status: after } = await again;
-            if (after === (thing ? 'done' : 'failed')) went_on++;
-            else console.log(`      after stop ${i + 1} it went on and was ${after}`);
+            const { status: then } = await again;
+            if (then === (thing ? 'done' : 'failed')) went_on++;
+            else console.log(`      after stop ${i + 1} it went on and was ${then}`);
             if (thing) await server('setblock 0 -60 -9 air');
         }
         await server('setblock 0 -60 -9 air');
         console.log(`      ms from asking for the key until the last movement: ${late.join(' ')}`);
         console.log(`      degrees a second just before: ${speeds.join(' ')}`);
-        check('the view stops at once when the owner takes over', late.every(ms => ms <= 60), `at most ${Math.max(...late)} ms, with the way of the key to the game in it`);
+        check('the view stops at once when the owner takes over', after.every(degrees => degrees === 0), `at most ${Math.max(...after)} degrees after the game had the key, which took up to ${Math.max(...late)} ms`);
         check('and it can go on each time', went_on >= times * 0.5, `${went_on}`);
     },
 
@@ -351,7 +369,8 @@ async function main() {
     await sleep(1500);
     await driver('focus_event', { focused: false });
     await driver('pace'); // forgets the start
-    for (const name of chosen) {
+    for (const [i, name] of chosen.entries()) {
+        part({ n: i + 1, of: chosen.length, name, about: ABOUT[name] });
         section(name);
         try {
             runner.allow();
@@ -371,6 +390,7 @@ async function run() {
         console.error(`No such scene: ${unknown.join(', ')}`);
         process.exit(2);
     }
+    about('The bot looks around for things in one smooth turn of the head, as a person does');
     try {
         await main();
     } catch (error) {

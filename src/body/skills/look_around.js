@@ -5,12 +5,14 @@ import { readLimits } from '../practice/limits.js';
 // loop of its own.
 
 const CIRCLE = 300; // degrees to turn. The view is some 100 wide, so that is all there is and a little of the beginning again
-const ENDS = 25; // degrees before the end at which it has seen everything, and is slowing down already
 const SURE = 24; // blocks. In the game nothing nearer went by unnoticed at full speed, and one in nine of what was further off
 const TICK_MS = 50;
 const LAG_MS = 50; // from when something is in view until it is known here, and back until the head moves by it
 const RUN_ON = 0.42; // of its speed times the time to slow down: how far the head goes until it rests when it just slows down
 const SCREEN = 9 / 16; // how high the screen is for its width
+const STUCK = 8; // states in which the head does not turn on, though it should. In a boat it can turn only so far
+const AT_ONCE = 48; // blocks that are asked for in one go, and at most four times
+const TOLD_MS = 9000; // the mod tells a block again after 8 seconds, as long as it is in view
 const SLOWEST = 200; // states. A window that is minimized draws few pictures, and the head moves with those
 
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
@@ -21,7 +23,8 @@ const clamp = (value, [least, most]) => Math.min(Math.max(value, least), most);
  * that begins to slow down a reaction time after the thing was seen. When nothing is found it goes on to the end and rests
  * there. It does not wait until the head rests.
  * @param {Object} how
- * @param {function(Object): (Object|null|Promise)} how.notice - gets each state, and gives what is to be looked at, as
+ * @param {function(Object, number): (Object|null|Promise)} how.notice - gets each state, and the yaw at which the head would
+ *   rest if it slowed down now, and gives what is to be looked at, as
  *   {point} or {yaw, pitch}, or null. It may change its mind until the head turns there.
  * @param {number[]} how.height - the least and the most pitch the view may have on the way. Within that it stays as it is.
  * @param {{x, z}} [how.last] - where such a thing was seen before, to begin with that side.
@@ -29,43 +32,61 @@ const clamp = (value, [least, most]) => Math.min(Math.max(value, least), most);
  * @param {boolean} [how.again] - it is the second look, which is slower.
  * @param {boolean} [how.exact] - the crosshair goes onto a point that was found. Without it the head turns only until the
  *   point is well on the screen, as one looks for something. It always goes to {yaw, pitch} as given.
- * @param {boolean} [how.all] - see everything there is before turning to what notice gives then.
  * @param {function(): Promise} [how.look_well] - called at the end when nothing was found, before notice is asked once more.
  * @returns {Promise<Object|null>} what notice gave.
  */
-export async function lookAround(ctx, { notice, height, last, all = false, look_well, random = Math.random, way, again = false, exact = false }) {
+export async function lookAround(ctx, { notice, height, last, look_well, random = Math.random, way, again = false, exact = false }) {
     const { body } = ctx;
     const person = limits();
     let state = await ctx.nextState();
     const reaction = person.look_reaction_ms + (random() * 2 - 1) * person.look_reaction_varies_ms;
     let found = null, seen_for = null, turned = 0, { yaw } = state;
     const yaws = []; // one for each state on the way
-    await body.lookRound({
-        turn: CIRCLE * (way ?? wayRound(body.memory, state, last, random)), pitch: clamp(state.pitch, height),
+    let side = way ?? wayRound(body.memory, state, last, random), still = 0, stuck = false;
+    const goRound = () => body.lookRound({
+        turn: CIRCLE * side, pitch: clamp(state.pitch, height),
         speed: again ? person.look_again_speed : person.look_speed, varies: person.look_speed_varies_percent / 100, drift: person.look_height_drift,
         speed_up: person.look_speed_up_ms / 1000, slow_down: person.look_slow_down_ms / 1000,
     });
+    const restsAt = () => {
+        const speed = state.aimed || yaws.length < 2 ? 0 : wrap(yaws.at(-1) - yaws.at(-2)) / TICK_MS;
+        return yaw + speed * (LAG_MS + RUN_ON * person.look_slow_down_ms);
+    };
+    await goRound();
     for (let i = 0; i < SLOWEST; i++) {
         state = await ctx.nextState();
-        turned += Math.abs(wrap(state.yaw - yaw));
+        const step = Math.abs(wrap(state.yaw - yaw));
+        turned += step;
+        still = step < 0.1 ? still + 1 : 0;
         ({ yaw } = state);
         yaws.push(yaw);
-        found = await notice(state) ?? found;
+        found = await notice(state, restsAt()) ?? found;
         ctx.check();
         if (found) seen_for = seen_for === null ? inViewFor(found, yaws, state) : seen_for + TICK_MS;
-        if (found && (all ? turned >= CIRCLE - ENDS : seen_for + LAG_MS >= reaction - TICK_MS / 2)) break;
+        if (found && seen_for + LAG_MS >= reaction - TICK_MS / 2) break;
         if (state.aimed) break;
+        if (still < STUCK) continue;
+        if (stuck) { // on this side too
+            await body.aimAlong(yaw, state.pitch);
+            break;
+        }
+        stuck = true;
+        [side, still, turned] = [-side, 0, 0];
+        await goRound();
     }
     if (!found) { // what came into view last may not have been told yet
         await look_well?.();
-        found = await notice(await ctx.nextState());
+        state = await ctx.nextState();
+        found = await notice(state, state.yaw);
         ctx.check();
     }
     if (found?.point && !exact) {
-        const speed = state.aimed || yaws.length < 2 ? 0 : wrap(yaws.at(-1) - yaws.at(-2)) / TICK_MS;
-        const runs_on = { ...state, yaw: state.yaw + speed * (LAG_MS + RUN_ON * person.look_slow_down_ms) };
-        const rest = restingPlace(runs_on, found.point, random);
-        if (speed || rest !== runs_on) await body.aimAlong(rest.yaw, rest.pitch);
+        const runs_on = { ...state, yaw: state.aimed ? state.yaw : restsAt() };
+        // what the head ran past is on the screen already, or nearly, so it turns back only a little
+        const { x, z } = found.point, off = wrap(Math.atan2(state.x - x, z - state.z) * 180 / Math.PI - runs_on.yaw);
+        const passed = off * (runs_on.yaw - state.yaw) < 0;
+        const rest = restingPlace(runs_on, found.point, passed ? () => (1 + random()) / 2 : random);
+        if (!state.aimed || rest !== runs_on) await body.aimAlong(rest.yaw, rest.pitch);
     } else if (found?.point) await body.aimAt(found.point);
     else if (found) await body.aimAlong(found.yaw, found.pitch);
     ctx.check();
@@ -97,6 +118,16 @@ export function restingPlace(from, { x, y, z }, random = Math.random) {
     return { yaw: from.yaw + onto[0] * part, pitch: from.pitch + onto[1] * part };
 }
 
+/** Whether the middle of a block is on the screen, or almost. */
+function inView(state, [x, y, z]) {
+    const [dx, dy, dz] = [x + 0.5 - state.x, y + 0.5 - state.eye, z + 0.5 - state.z];
+    const yaw = state.yaw * Math.PI / 180, pitch = state.pitch * Math.PI / 180;
+    const level = dz * Math.cos(yaw) - dx * Math.sin(yaw);
+    const ahead = level * Math.cos(pitch) - dy * Math.sin(pitch) + 0.9; // half of a block to its corner
+    const across = Math.tan(state.half_view * Math.PI / 180) * ahead;
+    return ahead > 0 && Math.abs(dx * Math.cos(yaw) + dz * Math.sin(yaw)) <= across + 0.9 && Math.abs(level * Math.sin(pitch) + dy * Math.cos(pitch)) <= across * SCREEN + 0.9;
+}
+
 /**
  * For how many ms something that was noticed just now is on the screen already. The reaction counts from when it came into
  * view, and the rays may have come to it only some ticks after that. Nothing between it and the eye can have moved away
@@ -116,14 +147,15 @@ function inViewFor({ point }, yaws, state) {
 export class Lookout {
     /**
      * @param {Object} wanted
+     * @param {string[]} [wanted.names] - the types of block that block() can want.
      * @param {function(string, number[]): (Object|null)} [wanted.block] - gets the name and place of each block seen, and
      *   gives {point, ...} for one that is wanted.
      * @param {function(Object): (Object|null)} [wanted.entity] - the same for each entity.
      * @param {number} range - blocks from the eye.
      */
-    constructor(ctx, { block, entity }, range) {
+    constructor(ctx, { names, block, entity }, range) {
         this.ctx = ctx;
-        this.wanted = { block, entity };
+        this.wanted = { names, block, entity };
         this.range = range;
         this.found = new Map(); // where an entity was seen last counts
         this.viewing = null; // the view that is being looked over
@@ -155,7 +187,7 @@ export class Lookout {
 
     /** Looks over the whole view, which takes some ticks. */
     async _view() {
-        const { blocks, entities } = await this.ctx.body.view(this.range);
+        const { blocks, entities } = await this.ctx.body.view(this.range, undefined, undefined, true);
         if (this.wanted.block) for (const [name, { nearest }] of Object.entries(blocks)) for (const at of nearest) this._block(name, at);
         this._entities(entities);
     }
@@ -178,23 +210,46 @@ export class Lookout {
         let state = await this.ctx.nextState();
         for (let ms = TICK_MS; !over && ms < limits().look_reaction_ms + TICK_MS; ms += TICK_MS) state = await this.ctx.nextState();
         this.ctx.check();
+        if (this.wanted.block) await this._onScreen(state);
         return this.nearest(state);
     }
 
     /**
+     * What was on the screen before counts too. The mod does not tell a block again for 8 seconds, and a look over the whole
+     * view takes longer than a person needs to see what stands in front of them.
+     */
+    async _onScreen(state) {
+        const from = { x: state.x, y: state.eye, z: state.z };
+        const places = this.memory.all(this.wanted.names, from, this.range, at => inView(state, at)).map(({ x, y, z }) => [x, y, z]);
+        for (let i = 0; i < 4 && places.length; i++) {
+            let any = false;
+            for (const { x, y, z, name } of await this.ctx.body.blocksAt(places.splice(0, AT_ONCE))) {
+                if (!this.wanted.names.includes(name)) continue;
+                this._block(name, [x, y, z]);
+                any = true;
+            }
+            this.ctx.check();
+            if (any && this.found.size) return; // the others are further off
+        }
+    }
+
+    /**
      * Looks around, see lookAround. When it saw nothing and what it looks for can be far off, it goes on round once more,
-     * slower.
+     * slower. Not for creatures, which the mod tells of all the time, and not where one cannot see far.
      * @param {Object} how - as for lookAround, without notice, and best: a function that gets what was noticed, the nearest
      *   first, and the state, and gives the one to turn to or null when none will do. It is the nearest without it.
      * @returns {Promise<Object[]>} what was noticed, the nearest first, or nothing when none will do.
      */
     async around({ last, ...how }) {
-        const way = wayRound(this.memory, await this.ctx.nextState(), last, Math.random);
-        const found = await this._round({ ...how, way });
-        return found.length || this.range <= SURE ? found : await this._round({ ...how, way, again: true });
+        const state = await this.ctx.nextState();
+        const way = wayRound(this.memory, state, last, Math.random);
+        let far = null; // whether the first round showed anything further off
+        const twice = () => far ??= this.range > SURE && !!this.wanted.block && this.memory.sawBeyond({ x: state.x, y: state.eye, z: state.z }, SURE, TOLD_MS);
+        const found = await this._round({ ...how, way, twice });
+        return found.length || !twice() ? found : await this._round({ ...how, way, again: true });
     }
 
-    async _round({ best = ([first]) => first ?? null, ...how }) {
+    async _round({ best = ([first]) => first ?? null, twice = () => false, ...how }) {
         let nearest = [];
         const notice = (state) => {
             nearest = this.nearest(state);
@@ -204,12 +259,13 @@ export class Lookout {
         const views = (async () => {
             await this.viewing;
             while (round && this.open) {
-                await this._view();
+                await (this.viewing = this._view());
                 await new Promise(resolve => { setImmediate(resolve); }); // the head and the owner come before the next look
             }
         })();
         views.catch(() => {});
         const look_well = async () => {
+            if (twice()) return; // a second round goes on at once, and shows all of this again
             round = false;
             await views;
             this.ctx.check();

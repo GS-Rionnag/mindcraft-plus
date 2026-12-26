@@ -332,7 +332,7 @@ test('a ban holds for a small chest that becomes half of a double one, whichever
 test('it says which others of the kind are not left alone', () => {
     const blocks = Object.fromEntries([-2, 0, 2].map(x => [`${x},64,5`, { name: 'barrel' }]));
     const notes = open(null, { blocks });
-    notes.nearest = (name, from, range, except) => [[-2, 64, 5], [0, 64, 5], [2, 64, 5]].filter(at => name === 'barrel' && !except(at)).map(([x, y, z]) => ({ x, y, z }))[0];
+    notes.nearest = (name, from, range, allowed) => [[-2, 64, 5], [0, 64, 5], [2, 64, 5]].filter(at => name === 'barrel' && allowed(at)).map(([x, y, z]) => ({ x, y, z }))[0];
     assert.match(notes.forbid([0, 64, 5], 'never take from my barrels').text, /Not left alone: barrel \(-2, 64, 5\), \(2, 64, 5\)\. If more than one was meant/);
     assert.match(notes.forbid([-2, 64, 5], 'never take from my barrels').text, /Not left alone: barrel \(2, 64, 5\)\./);
     assert.doesNotMatch(notes.forbid([2, 64, 5], 'never take from my barrels').text, /Not left alone/);
@@ -341,8 +341,8 @@ test('it says which others of the kind are not left alone', () => {
 test('it names every kind of box near there that is not left alone, also from an earlier day', () => {
     const blocks = { '0,64,5': 'chest', '0,64,-5': 'barrel', '3,64,-5': 'barrel', '1,64,8': 'trapped_chest', '2,64,8': 'furnace' };
     const notes = open(null, { blocks: Object.fromEntries(Object.entries(blocks).map(([at, name]) => [at, { name }])) });
-    notes.nearest = (name, from, range, except) => Object.entries(blocks).map(([at, kind]) => ({ kind, at: at.split(',').map(Number) }))
-        .filter(({ kind, at }) => kind === name && !except(at)).map(({ at: [x, y, z] }) => ({ x, y, z }))[0];
+    notes.nearest = (name, from, range, allowed) => Object.entries(blocks).map(([at, kind]) => ({ kind, at: at.split(',').map(Number) }))
+        .filter(({ kind, at }) => kind === name && allowed(at)).map(({ at: [x, y, z] }) => ({ x, y, z }))[0];
     notes.noteChest(chestAt(-6, 64, 5), { iron_ingot: 2 }, false);
     const { text } = notes.forbid([0, 64, 5], 'everything here is Tom\'s, leave it alone');
     for (const other of ['trapped_chest (1, 64, 8)', 'furnace (2, 64, 8)', 'chest (-6, 64, 5)', 'barrel (0, 64, -5), (3, 64, -5)']) assert.ok(text.includes(other), `${other}: ${text}`);
