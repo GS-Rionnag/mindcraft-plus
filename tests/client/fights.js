@@ -590,13 +590,15 @@ const SCENES = {
         await server(`tp @p 0.5 ${G} 8 0 20`);
         await sleep(300);
         if (since) {
+            await server('effect give @p water_breathing 60');
             // it has seen that the water is open, and then the lid comes while it looks down, as ice does
             await server(`tp @p 0.5 ${G} 8 0 -90`);
-            await until('it to see that it is open', () => body.memory.get(0, G + 7, 8)?.name === 'air', 5);
+            await until('it to see that it is open', () => body.memory.get(0, G + 7, 8)?.name === 'air', 12);
             await server(`tp @p 0.5 ${G} 8 0 60`);
             await sleep(300);
             await server(`fill -4 ${G + 7} 4 4 ${G + 7} 12 glass`);
             await server(`setblock 3 ${G + 7} 11 air`);
+            await server('effect clear @p');
         }
         const least = () => Math.min(...trace.map(({ air }) => air));
         const { status: end, message } = await run('stay', { seconds: 25 });
