@@ -1,0 +1,111 @@
+plugins {
+    id 'net.fabricmc.fabric-loom' version "${loom_version}"
+}
+
+sourceSets {
+    // the shape of the one class of client-mod that is asked whether the bot acts. It is not in the jar
+    stub
+    main { compileClasspath += stub.output }
+    // code that does everything the read-only check must catch. Never part of the mod
+    violations { compileClasspath += sourceSets.main.compileClasspath + sourceSets.main.output }
+    // a second mod that moves the mouse as fast as a good one does and measures the game. Only for tests/client/trainer
+    load { compileClasspath += sourceSets.main.compileClasspath }
+    // stands in for client-mod in a test game without it
+    alone
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(25)
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 25
+    options.encoding = 'UTF-8'
+}
+
+processResources {
+    def version = project.version
+    inputs.property 'version', version
+    filesMatching('fabric.mod.json') { expand 'version': version }
+}
+
+// The mod may only read the game. See buildSrc/src/main/java/ReadOnly.java
+tasks.register('checkReadOnly', ReadOnlyCheck) {
+    description = 'Fails if the mod uses anything of the game that is not on the reviewed list of what only reads.'
+    classes.from sourceSets.main.output.classesDirs
+    allowedList = file('read-only-allowed.txt')
+    report = layout.buildDirectory.file('reports/read-only.txt')
+}
+
+tasks.register('checkReadOnlyCatches', ReadOnlyCheck) {
+    description = 'Fails if the read-only check lets any of the deliberate violations through.'
+    classes.from sourceSets.violations.output.classesDirs
+    allowedList = file('read-only-allowed.txt')
+    report = layout.buildDirectory.file('reports/read-only-violations.txt')
+    allMustFail = true
+}
+
+// the same for the finished jar: a class can also come in as a resource
+tasks.register('checkJar', ReadOnlyCheck) {
+    description = 'Fails if the finished jar holds anything but the classes that were checked and the four files that are known.'
+    classes.from sourceSets.main.output.classesDirs
+    allowedList = file('read-only-allowed.txt')
+    jars.from tasks.named('jar')
+    report = layout.buildDirectory.file('reports/read-only-jar.txt')
+}
+tasks.named('jar') { finalizedBy 'checkJar' }
+
+// jars that must be refused: with a class as it is, with one under the name of a known file, and with a jar in it
+def bad = tasks.register('badClassJar', Jar) {
+    archiveClassifier = 'bad-class'
+    from sourceSets.main.output
+    from(sourceSets.violations.output.classesDirs) { include '**/Network.class' }
+}
+def badName = tasks.register('badNameJar', Jar) {
+    archiveClassifier = 'bad-name'
+    from sourceSets.main.output.classesDirs
+    from(sourceSets.violations.output.classesDirs) {
+        include '**/Network.class'
+        eachFile { path = 'fabric.mod.json' }
+        includeEmptyDirs = false
+    }
+}
+def badNested = tasks.register('badNestedJar', Jar) {
+    archiveClassifier = 'bad-nested'
+    from sourceSets.main.output
+    from(bad) { into 'META-INF/jars' }
+}
+tasks.register('checkJarCatches', ReadOnlyCheck) {
+    description = 'Fails if one of the jars with something hidden in it is let through.'
+    classes.from sourceSets.main.output.classesDirs
+    allowedList = file('read-only-allowed.txt')
+    jars.from bad, badName, badNested
+    report = layout.buildDirectory.file('reports/read-only-bad-jars.txt')
+    allMustFail = true
+}
+
+tasks.named('check') { dependsOn 'checkReadOnly', 'checkReadOnlyCatches', 'checkJar', 'checkJarCatches' }
+// not even a jar comes out of code that breaks the rule
+tasks.named('jar') { dependsOn 'checkReadOnly', 'checkReadOnlyCatches' }
+
+['load', 'alone'].each { name ->
+    tasks.register("${name}Jar", Jar) {
+        archiveClassifier = "test-$name"
+        from sourceSets[name].output
+    }
+}
+
+// what tests/client/trainer puts into its games: -PtestJars=<folder>
+tasks.register('testJars', Copy) {
+    dependsOn 'build'
+    from(tasks.named('jar')) { rename { 'trainer.jar' } }
+    from(tasks.named('loadJar')) { rename { 'load.jar' } }
+    from(tasks.named('aloneJar')) { rename { 'alone.jar' } }
+    into findProperty('testJars') ?: layout.buildDirectory.dir('test-jars')
+}

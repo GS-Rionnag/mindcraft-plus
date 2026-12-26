@@ -1,0 +1,19 @@
+{
+    "schemaVersion": 1,
+    "id": "mindcraft-trainer",
+    "version": "${version}",
+    "name": "Mindcraft Trainer",
+    "description": "Records how you play one task, when you ask it to and only in worlds made for it. It only reads, and sends nothing.",
+    "authors": ["GS-Rionnag"],
+    "contact": { "sources": "https://github.com/GS-Rionnag/mindcraft-plus" },
+    "license": "MIT",
+    "environment": "client",
+    "entrypoints": { "client": ["mindcraftplus.trainer.Trainer"] },
+    "mixins": ["mindcraft-trainer.mixins.json"],
+    "depends": {
+        "fabricloader": ">=0.20.1",
+        "minecraft": "~26.1.2",
+        "java": ">=25",
+        "fabric-api": "*"
+    }
+}

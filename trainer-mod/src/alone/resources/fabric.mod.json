@@ -1,0 +1,7 @@
+{
+    "schemaVersion": 1,
+    "id": "mindcraft-trainer-alone",
+    "version": "1",
+    "name": "Mindcraft Trainer without client-mod",
+    "environment": "client"
+}
