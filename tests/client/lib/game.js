@@ -11,7 +11,7 @@ import { DRIVER_PORT, RELAY_PORT, game, no_display, tempFile, token, windowless 
 
 export { buildClient, windowless };
 
-export const KEY = { A: 65, W: 87, T: 84, BACKSPACE: 259, TAB: 258, ENTER: 257, ESCAPE: 256, SLASH: 47, LEFT_ALT: 342, LEFT_WINDOWS: 343 };
+export const KEY = { ONE: 49, A: 65, W: 87, T: 84, BACKSPACE: 259, TAB: 258, ENTER: 257, ESCAPE: 256, SLASH: 47, LEFT_ALT: 342, LEFT_WINDOWS: 343 };
 export const ALT = 4;
 
 let send = null; // null until the game has connected
