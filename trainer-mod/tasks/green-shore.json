@@ -3,14 +3,14 @@
   "title": "Something from the green shore",
   "text": "In the desert village lives an old friend of yours who grew up among trees. It has been years, and nothing green grows here.\n\nFar to the south-west, over the water, past the red hills and over the water again, lies the shore with the grass and the trees. Take a flower or a sapling from there, or whatever you think will please, and bring it home. The miners' old tunnel through the red hill is still open, and their fires still smoke.\n\nYour friend has waited a long time already, so go as gently as you please.",
   "seed": 11,
-  "start": { "at": [240, 12], "facing": "west" },
+  "start": { "at": [200, 40], "facing": "west" },
   "minutes": 10,
   "hidden": {
     "looks_at": ["leaving a village and finding it again", "sand and open land", "swimming over a channel", "steep red hills", "a tunnel one wide and two high", "a grove", "the same way a second time"],
     "places": [
       { "name": "village", "at": [240, -16], "build": [
         "place structure minecraft:village_desert"] },
-      { "name": "village fire", "at": [240, 14], "build": [
+      { "name": "outside the village", "at": [200, 40], "build": [
         "setblock ~4 ~ ~ hay_block", "setblock ~4 ~1 ~ campfire[signal_fire=true]"] },
       { "name": "channel, near side", "at": [148, 57] },
       { "name": "red hill, north door", "at": [135, 203], "build": [
@@ -21,7 +21,7 @@
         "setblock ~2 ~ ~ hay_block", "setblock ~2 ~1 ~ campfire[signal_fire=true]"] },
       { "name": "green shore", "at": [30, 310], "build": [
         "setblock ~3 ~ ~ hay_block", "setblock ~3 ~1 ~ campfire[signal_fire=true]", "setblock ~-3 ~ ~2 poppy", "setblock ~-4 ~ ~1 cornflower", "setblock ~-2 ~ ~4 dandelion"] },
-      { "name": "village again", "at": [240, 14] }
+      { "name": "outside the village again", "at": [200, 40] }
     ]
   }
 }
