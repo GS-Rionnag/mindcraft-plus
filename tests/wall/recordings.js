@@ -96,7 +96,12 @@ export class Recordings {
             while (ticks[n + 1]?.waits) n++;
             if (n - from + 1 >= LEAST_PAUSE) pauses.push({ from, to: n, text: `thought for ${Math.round((n - from + 1) / TICKS_S)} s${run.stand_in ? ' (made-up length)' : ''}` });
         }
-        for (const { n, kind, data } of events) if (kind === 'stuck' && data?.from < n) pauses.push({ from: data.from, to: n, text: `was stuck for ${Math.round((n - data.from + 1) / TICKS_S)} s` });
+        for (const { n, kind, data } of events) {
+            if (kind !== 'stuck') continue;
+            // told at its end with where it began, or, as the big run does, where it began: that ends the day, so it lasts until then
+            const [from, to] = data?.from < n ? [data.from, n] : [n, ticks.length - 1];
+            if (to > from) pauses.push({ from, to, text: `was stuck for ${Math.round((to - from + 1) / TICKS_S)} s` });
+        }
         return pauses.sort((a, b) => a.from - b.from);
     }
 
@@ -124,7 +129,9 @@ export class Recordings {
         const films = this.list();
         const { latest, best, by } = this.shown();
         const before = films.find(other => other.at < film.at && other.run.scenario === run.scenario);
-        const chapters = this._chapters(film), chapters_before = before ? this._chapters(before) : [];
+        // between two runs of one version, or on a busy PC, a difference is chance
+        const told = before && run.clean !== false && before.run.clean !== false && !(run.commit && run.commit === before.run.commit);
+        const chapters = this._chapters(film), chapters_before = told ? this._chapters(before) : [];
         const notes = this.notes(id);
         for (const chapter of chapters) {
             const same = chapters_before.find(other => other.id === chapter.id && other.edition === chapter.edition && other.result === chapter.result);
@@ -132,8 +139,10 @@ export class Recordings {
             chapter.open = notes.filter(note => note.from >= chapter.from && note.from <= chapter.to && !['good', 'kept'].includes(stateOf(note))).length;
         }
         const whole = this._time(id, 0, Math.floor(times.length / per) - 1);
-        const alike = before && run.result === before.run.result && chapters.length === chapters_before.length && chapters.every(({ against: told }) => told);
+        const alike = told && run.result === before.run.result && chapters.length === chapters_before.length && chapters.every(chapter => chapter.against);
         const far = chapters.at(-1);
+        // the latest is the one the page calls so: of several days of one evening that is the middle one, and not a lucky one
+        const shown = films.find(other => other.id === latest);
         const facts = [
             run.ended ? `${lengthOf(whole.seconds)}${alike ? `, ${against(whole.seconds, this._time(before.id, 0, Math.floor(before.times.length / (before.run.film?.per_tick ?? 1)) - 1).seconds)}${before.run.ended ? ' than last time' : ''}`.replace('as fast than', 'as fast as') : ''}`
                 : `Broke off after ${lengthOf(whole.seconds)}`,
@@ -142,7 +151,7 @@ export class Recordings {
         ].filter(text => text);
         return {
             per_tick: per, latest: id === latest, best: id === best, best_by: id === best ? by : null, summary: facts.join('. '),
-            newer: films[0].id === id ? null : films[0].id, chapters: chapters.map(({ id: name, title, from, to, seconds, result, against: told, open }) => ({ id: name, title, from, to, seconds, result: result ?? null, against: told, open })),
+            newer: shown.at > film.at ? latest : null, chapters: chapters.map(({ id: name, title, from, to, seconds, result, against: words, open }) => ({ id: name, title, from, to, seconds, result: result ?? null, against: words, open })),
             pauses: this._pauses(film).map(({ from, to, text }) => ({ from: from * per, to: (to + 1) * per - 1, text })),
             warnings: [
                 run.stand_in && 'A simple stand-in chose what to do next, not the bot\'s real brain.',
@@ -161,7 +170,7 @@ export class Recordings {
     }
 
     /**
-     * All notes that are to be looked at again: [{note, before: {id, from, to, clip}, after: {id, from, to, same, found}}]. None is left out, since
+     * All notes that are to be looked at again: [{note, before: {id, from, to, clip}, after: {id, from, to, same, other_task, found}}]. None is left out, since
      * the owner can answer it nowhere else: when the newer run did not come to that part, found is false and it is shown from its
      * beginning, and after is null when its film is gone.
      */
@@ -181,7 +190,7 @@ export class Recordings {
                 const long = Math.max(note.to - note.from + 1, per * TICKS_S);
                 const from = (found?.n ?? 0) * other_per;
                 all.push({ note: this._seen(id, note), before: { id, from: note.from, to: note.to, from_s: note.from_s, to_s: note.to_s, clip: !film && existsSync(path.join(notesDir(id, this.dir), String(note.number), 'clip.mp4')), film: !!film },
-                    after: other ? { id: other.id, from, from_s: other.times[from], to_s: other.times[Math.min(other.times.length - 1, from + Math.round(long / per * other_per * 1.25))], same: !!found?.same, found: !!found } : null });
+                    after: other ? { id: other.id, from, from_s: other.times[from], to_s: other.times[Math.min(other.times.length - 1, from + Math.round(long / per * other_per * 1.25))], same: !!found?.same, other_task: !!found?.other_task, found: !!found } : null });
             }
         }
         return all;

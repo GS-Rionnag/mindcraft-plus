@@ -496,8 +496,12 @@ export class Wall {
         if (what === 'put-back') return keeper.putBack(id) ?? {};
         if (what === 'best' && film.run) return this.recordings.setBest(id) ?? {};
         if (what !== 'send') throw new Error('Not known');
-        // two pages may ask for it at once, and both get the answer of the one letter
-        if (!this.sends.has(id)) this.sends.set(id, this._sendNotes(id, film, keeper).finally(() => this.sends.delete(id)));
+        // two pages may ask for it at once, and both get the answer of the one letter. A note that was kept too late for it gets a letter of its own
+        while (this.sends.has(id)) {
+            const sent = await this.sends.get(id);
+            if (sent.state !== 'sent' || !keeper.notes(id).some(entry => this._isNew(entry))) return sent;
+        }
+        this.sends.set(id, this._sendNotes(id, film, keeper).finally(() => this.sends.delete(id)));
         return await this.sends.get(id);
     }
 

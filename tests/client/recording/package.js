@@ -70,8 +70,8 @@ export function packNote(note_dir, { best = null } = {}) {
     if (best && path.resolve(best) !== path.resolve(dir)) {
         const other = readRecording(best);
         const [start, end] = [sameMoment(recording, first, other), sameMoment(recording, last, other)];
-        if (start?.same && end?.same && end.n > start.n) text.push(`## The same way in the best run, ${other.run.id}`, '', `Rows ${start.n} to ${end.n}.`, '', numbersFor(other, start.n, end.n), '');
-        else text.push(`The best run, ${other.run.id}, was not at this place in the same chapter and task.`, '');
+        if ([start, end].every(moment => moment?.same && !moment.other_task) && end.n > start.n) text.push(`## The same way in the best run, ${other.run.id}`, '', `Rows ${start.n} to ${end.n}.`, '', numbersFor(other, start.n, end.n), '');
+        else text.push(`The best run, ${other.run.id}, was not at this place in the same chapter with the same kind of task.`, '');
     }
     writeFileSync(path.join(note_dir, 'note.md'), text.join('\n'));
     return text.join('\n');

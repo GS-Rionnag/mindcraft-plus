@@ -2,7 +2,7 @@
 // A frame is known by its number. The server read from the file when each one shows.
 
 import { $, LOST, allBegun, begun, dayOf, drawVersion, make, put, setBegun } from '/make.js';
-import { MOST_TEXT, NoteList, afterWords, button, fullWords, isFixed, isNew, oneAtATime, pairOf, placeOf as placeIn, strayWords } from '/notes.js';
+import { MOST_TEXT, NoteList, afterWords, begunTo, button, fullWords, isFixed, isNew, oneAtATime, pairOf, placeOf as placeIn, restOf, strayWords } from '/notes.js';
 
 const video = $('video');
 const film = { id: null, times: [], notes: [], letters: [], run: null };
@@ -158,6 +158,7 @@ function markEnd() { mark(marked() ? Math.min(frame, note.from) : frame, frame);
 /** Stops, marks what was just seen, and lets the owner write. */
 function noteHere() {
     stop();
+    setLarge(false); // the field is beside the small picture
     if (!marked() && !note.text) mark(frame - Math.round(BEFORE_S * perSecond()), frame);
     $('text').focus();
 }
@@ -427,7 +428,7 @@ function drawNow() {
     drawLines(pen, lines, width, height);
     $('undo').style.visibility = note.lines.length ? '' : 'hidden';
     drawWhole();
-    drawNear();
+    if (!isLarge()) drawNear(); // it has no place then
 }
 
 const spans = () => [...film.notes.filter(({ id }) => id !== note.id).map(({ from, to }) => ({ from, to, name: '--kept' })), ...marked() ? [{ from: note.from, to: note.to, name: '--mark' }] : []];
@@ -555,10 +556,12 @@ function drawRun() {
     put($('summary'), run.summary);
     put($('best'), run.best ? run.best_by === 'owner' ? 'The best, as you said' : 'The best so far' : 'This is the best');
     $('best').disabled = run.best;
-    const newer = run.newer && make('a', '', 'A newer run is there');
-    if (newer) newer.href = `#${run.newer}`;
-    $('notices').replaceChildren(...[newer, ...run.warnings]
-        .filter(text => text).map(text => make('li', '', text)));
+    $('newer').hidden = !run.newer;
+    if (run.newer) $('newer').href = `#${run.newer}`;
+    const [first, ...others] = run.warnings;
+    $('notices_box').hidden = !first;
+    put($('notice'), first ? `${first}${others.length ? ` And ${others.length} more` : ''}` : '');
+    $('notices').replaceChildren(...run.warnings.map(text => make('li', '', text)));
     $('chapters').replaceChildren(...run.chapters.map(({ title, from, seconds, against, open, result }) => {
         const facts = [clock(seconds).slice(0, -3), against, result && result !== 'done' ? result : null].filter(text => text).join(', ');
         const row = button('', () => {
@@ -602,7 +605,7 @@ async function showChanged(number = null) {
     put($('again_told'), states.at(-1).text ?? '');
     put($('after_words'), afterWords(after));
     put($('again_state'), '');
-    $('because').value = begun(`because-${n}`)?.text ?? '';
+    $('because').value = begunTo(pair.note, `because-${n}`);
     $('again_next').hidden = pairs.length < 2;
     $('before').src = before.clip ? `/films/${before.id}/note/${n}/clip.mp4` : before.film ? `/films/${before.id}/video` : '';
     if (after) $('after').src = `/films/${after.id}/video`;
@@ -644,6 +647,9 @@ $('because').addEventListener('input', () => {
     put($('again_state'), fullWords($('because').value, 'Press "Not yet", and say the rest in another answer.'));
 });
 
+/** Whether the window still shows this note. */
+const isOn = (number) => $('again_box').open && pair?.note.number === number;
+
 const judge = oneAtATime(async (state) => {
     if (!pair) return;
     const text = $('because').value;
@@ -655,14 +661,19 @@ const judge = oneAtATime(async (state) => {
     put($('again_state'), 'Being sent');
     try {
         const { problem } = await answer(number, state, text);
-        setBegun(`because-${number}`, null);
+        // only what went out: the owner may have written on
+        const rest = restOf(begun(`because-${number}`)?.text ?? '', text);
+        setBegun(`because-${number}`, rest ? { text: rest } : null);
         await again();
-        if (!$('again_box').open) { /* closed by the owner meanwhile */ } else if (pairs.length) await showChanged();
-        else $('again_box').close();
-        const words = problem ? `Your answer to note ${number} is kept, but was not sent: ${problem}` : '';
-        if (problem) for (const id of ['again_state', 'state']) put($(id), words);
+        // the window may be closed by now, or show another note the owner is writing to
+        if (isOn(number)) {
+            if (pairs.length) await showChanged();
+            else $('again_box').close();
+        }
+        const words = [problem && `Your answer to note ${number} is kept, but was not sent: ${problem}`, rest && `What you wrote to note ${number} after that was not sent. It stands at the note.`].filter(part => part).join(' ');
+        if (words) for (const id of ['again_state', 'state']) put($(id), words);
     } catch (error) {
-        put($('again_state'), wrongWords(error));
+        put($(isOn(number) ? 'again_state' : 'state'), `Note ${number}: ${wrongWords(error)}`);
         await again();
     }
 }, { rest: 800, tell: (busy) => { for (const id of ['good', 'not_yet', 'again_next']) $(id).disabled = busy; } }); // the next note comes up under the mouse
@@ -693,10 +704,23 @@ $('changed').addEventListener('click', () => { showChanged().catch(failed); });
 function layOut() {
     if (!film.id) return;
     const { clientWidth } = $('watch');
-    const height = Math.max(200, innerHeight - $('watch').getBoundingClientRect().top - scrollY - (film.run ? 330 : 230));
+    // the strips stay in view below it, and the chapters too where there is room
+    const below = isLarge() ? 100 : film.run && innerHeight > 850 ? 330 : 230;
+    const height = Math.max(200, innerHeight - $('watch').getBoundingClientRect().top - scrollY - below);
     const width = Math.min(clientWidth, height * film.width / film.height);
     Object.assign($('stage').style, { width: `${width}px`, height: `${width * film.height / film.width}px` });
     draw();
+}
+
+const isLarge = () => document.body.classList.contains('large');
+/** The picture in the whole window, with only what it is played by. */
+function setLarge(on) {
+    if (on === isLarge()) return;
+    document.body.classList.toggle('large', on);
+    $('large').setAttribute('aria-pressed', on);
+    put($('large'), on ? 'Smaller' : 'Whole window');
+    scrollTo(0, 0);
+    layOut();
 }
 
 // ---- mouse ----
@@ -769,8 +793,14 @@ $('near').addEventListener('wheel', event => {
     draw();
 }, { passive: false });
 
-// a click must not leave the keyboard on a button, where Space would press it again
-for (const id of ['controls', 'stretch_tools']) $(id).addEventListener('mousedown', event => { if (event.target.tagName === 'BUTTON') event.preventDefault(); });
+// a click must not leave the keyboard on a button, where Space would press it again. It may land on the words in the button
+for (const id of ['controls', 'stretch_tools', 'chapters', 'notes', 'told', 'version']) $(id).addEventListener('mousedown', event => {
+    if (!event.target.closest('button, summary')) return;
+    event.preventDefault();
+    // whoever goes to a chapter or a note is done writing, and Space is not meant for the text
+    if (!['controls', 'stretch_tools'].includes(id)) document.activeElement?.blur();
+});
+$('large').addEventListener('click', () => setLarge(!isLarge()));
 $('back').addEventListener('click', () => step(-1));
 $('next').addEventListener('click', () => step(1));
 $('play').addEventListener('click', play);
@@ -812,8 +842,8 @@ $('which').addEventListener('change', () => {
 const KEYS = {
     ' ': play, ArrowLeft: (event) => step(event.shiftKey ? -perSecond() : -1), ArrowRight: (event) => step(event.shiftKey ? perSecond() : 1),
     ArrowUp: () => faster(1), ArrowDown: () => faster(-1), Home: () => step(-Infinity), End: () => step(Infinity),
-    i: markBegin, o: markEnd, d: () => setDraws(!draws), n: noteHere, r: () => { if (marked()) $('again').click(); },
-    Escape: () => { if (draws) setDraws(false); else if (note.id) openNote(null); else if (!note.lines.length) unmark(); }, // a drawing is not lost by a key
+    i: markBegin, o: markEnd, d: () => setDraws(!draws), n: noteHere, f: () => setLarge(!isLarge()), r: () => { if (marked()) $('again').click(); },
+    Escape: () => { if (draws) setDraws(false); else if (isLarge()) setLarge(false); else if (note.id) openNote(null); else if (!note.lines.length) unmark(); }, // a drawing is not lost by a key
 };
 const perSecond = () => Math.max(1, Math.round(film.times.length / film.end));
 

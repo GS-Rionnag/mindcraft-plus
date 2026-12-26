@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { setBegun } from '../wall/page/make.js';
-import { MOST_TEXT, NoteList, afterWords, fullWords, isFixed, oneAtATime, pairOf, placeOf, strayWords } from '../wall/page/notes.js';
+import { MOST_TEXT, NoteList, afterWords, begunTo, fullWords, isFixed, oneAtATime, pairOf, placeOf, restOf, strayWords } from '../wall/page/notes.js';
 
 /** As much of a page as the list needs. */
 class Element {
@@ -89,6 +89,7 @@ test('before and now are those of the note that was pressed, or none', () => {
     assert.equal(pairOf(pairs, null).note.number, 3);
     assert.match(afterWords({ same: false, found: false }), /did not come to this part/);
     assert.match(afterWords(null), /gone/);
+    assert.match(afterWords({ same: true, other_task: true, found: true }), /same place\. It did something else there/);
 });
 
 test('words that were begun to a note that is sent by now can be opened, and no other sent note is changed', async () => {
@@ -123,6 +124,30 @@ test('an answer that was begun is there in every state the agent puts the note i
     await press(other.box, 'you began to write');
     assert.equal(find(other.box, 'textarea')[0].value, 'still too stiff');
     assert.deepEqual([...words.keys()], ['reply-2']);
+});
+
+test('an answer that went out before the page heard of it does not come back as begun words', async () => {
+    const { box, list } = made();
+    const states = [{ state: 'sent' }, { state: 'look' }, { state: 'not_yet', text: 'it still stops' }];
+    for (const place of ['because-1', 'reply-1']) setBegun(place, { text: 'it still stops ' });
+    list.draw(filmOf(noteOf(1, 'not_yet', { states })));
+    assert.doesNotMatch(box.textContent, /you began to write/);
+    const again = noteOf(1, 'look', { states: [...states, { state: 'look' }] });
+    assert.equal(begunTo(again, 'because-1'), '');
+    // what the agent said is not the owner's, and other words are never taken for sent
+    setBegun('because-1', { text: 'it still stops at the door' });
+    assert.equal(begunTo(again, 'because-1'), 'it still stops at the door');
+    assert.equal(begunTo(noteOf(1, 'look'), 'because-1'), 'it still stops at the door');
+    list.draw(filmOf(noteOf(1, 'changing', { states })));
+    await press(box, 'you began to write');
+    assert.equal(find(box, 'textarea')[0].value, 'it still stops at the door');
+});
+
+test('what is written on while an answer is on its way is left over', () => {
+    assert.equal(restOf('the head jerks and it looks down', 'the head jerks'), 'and it looks down');
+    assert.equal(restOf('the head jerks', 'the head jerks'), '');
+    assert.equal(restOf('something else', 'the head jerks'), 'something else');
+    assert.equal(restOf('', 'the head jerks'), '');
 });
 
 test('an answer that is refused keeps its words and its field', async () => {
