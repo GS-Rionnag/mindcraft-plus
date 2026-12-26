@@ -131,7 +131,7 @@ async function collectIn(build, type, num, seed = 1, start = {}, late = null, gr
     });
     if (late) { // it has seen the empty place, and then something grew there
         for (let i = 0; i < 60; i++) await body.nextState();
-        late(sim, body);
+        await late(sim, body);
     }
     try {
         const { status, message } = await collect(new TaskRunner(body, TASKS), type, num);
@@ -296,17 +296,15 @@ test('with the nearest given up on, it goes to one that is on the screen, and do
         sim.set(0, 72, 1, 'oak_log'); // too high up
         sim.set(1, 65, 12, 'oak_log');
     };
-    const { status, message, body } = await collectIn(world, 'oak_log', 1, 1, {}, (sim, body) => {
-        body.memory.learn({ world: 'sim', dimension: 'overworld', types: [{ name: 'oak_log', bottom: 0, top: 1 }], cells: [0, 0, 72, 1] }); // seen on the way here
-        const view = body.view.bind(body);
-        body.view = async (range) => {
-            for (let i = 0; i < 20; i++) await body.nextState(); // as slow as in the game
-            return view(range);
-        };
-        body.lookRound = () => assert.fail('it looked around');
-    });
-    assert.equal(status, 'done', message);
-    assert.ok(body.trace.every(({ yaw }) => Math.abs(yaw) < 60));
+    for (const stands of [20, 100, 400]) { // ticks it has been there, with the other one on the screen
+        const { status, message, body } = await collectIn(world, 'oak_log', 1, 1, { view_ticks: 20 }, async (sim, body) => {
+            body.memory.learn({ world: 'sim', dimension: 'overworld', types: [{ name: 'oak_log', bottom: 0, top: 1 }], cells: [0, 0, 72, 1] }); // seen on the way here
+            body.lookRound = () => assert.fail('it looked around');
+            for (let i = 60; i < stands; i++) await body.nextState();
+        });
+        assert.equal(status, 'done', message);
+        assert.ok(body.trace.every(({ yaw }) => Math.abs(yaw) < 60));
+    }
 });
 
 test('drops that came by themselves are not looked for again', async () => {

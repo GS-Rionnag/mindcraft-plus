@@ -250,8 +250,9 @@ OutsideAgents ─────┘                  src/body/skills/              
   tells while it is in view, and keeps asking for views, so that small things are noticed too while the head turns. It
   begins with the side where such a thing was seen last, else with the side less seen. Within 24 blocks nothing went by
   unnoticed in the game (`node tests/client/look_around.js notice` counts it); further off it looks a second time, slower,
-  before it says that there is none. What was seen before is gone to
-  without looking around. `practice/limits.js` reads the numbers of the person from `human_limits.json`, at every look.
+  before it says that there is none, unless it is a creature or nothing that far can be seen here. `glance` is what one sees
+  at first sight: what was told just now, and what is remembered and still on the screen, since the mod tells a block that
+  stays in view only every 8 seconds. What was seen before is gone to without looking around. `practice/limits.js` reads the numbers of the person from `human_limits.json`, at every look.
 - `skills/walk.js` has `goTo` and `travelTo(ctx, target, near)`, which other skills use to get somewhere. `skills/travel.js`
   does the work: it asks the planner in `path/` for moves over the memory, heads for the furthest block of them that a
   straight line leads to (`skills/ground.js`), and does jumps over gaps, swimming, ladders and doors one at a time. It plans

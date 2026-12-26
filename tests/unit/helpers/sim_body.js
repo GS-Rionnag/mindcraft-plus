@@ -88,8 +88,15 @@ const NEAR = OFFSETS.findIndex(at => Math.hypot(...at) > 7);
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
 
 export class SimBody extends EventEmitter {
-    constructor(world, { x = 0.5, y = 64, z = 0.5, yaw = 0, pitch = 0 } = {}) {
+    /**
+     * @param {number} [start.view_ticks] - how long a look over the whole view takes. With it the body also tells only blocks
+     *   in view when asked for some, and those that stay in view again after 160 ticks, as the mod does.
+     */
+    constructor(world, { x = 0.5, y = 64, z = 0.5, yaw = 0, pitch = 0, view_ticks = 0 } = {}) {
         super();
+        this.view_ticks = view_ticks;
+        this.told = new Map(); // the tick at which each block was told last
+        this.ticks = 0;
         this.setMaxListeners(50);
         this.world = world;
         this.physics = prismarine_physics.Physics(data, world);
@@ -131,6 +138,7 @@ export class SimBody extends EventEmitter {
     }
 
     tick() {
+        this.ticks++;
         this._turn();
         const { player } = this;
         const holds = (key) => this.has_control && this.keys.includes(key);
@@ -327,7 +335,7 @@ export class SimBody extends EventEmitter {
             if (ahead <= 0 || Math.abs(dot(off, right)) > ahead * 1.24 + 2 || Math.abs(dot(off, up)) > ahead * 0.7 + 1.5) return;
             const kind = this.world.kind(...cell);
             const known = this.memory.get(...cell);
-            if (known && known.name === kind.seen.name && known.open === kind.seen.open) return;
+            if (known && known.name === kind.seen.name && known.open === kind.seen.open && !this._due(cell)) return;
             if (kind.opaque && [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].every(([x, y, z]) => this.world.kind(cell[0] + x, cell[1] + y, cell[2] + z).opaque)) return;
             const points = kind.boxes.length ? [0, 1, 2].flatMap(axis => {
                 const point = cell.map((v, i) => v + (kind.boxes[0][i] + kind.boxes[0][i + 3]) / 2);
@@ -347,6 +355,7 @@ export class SimBody extends EventEmitter {
                 if (!seen) continue;
                 types.push(kind.seen);
                 cells.push(types.length - 1, ...cell);
+                if (this.view_ticks) this.told.set(placeKey(...cell), this.ticks);
                 return;
             }
         };
@@ -362,14 +371,33 @@ export class SimBody extends EventEmitter {
             const way = forward.map((v, axis) => v + right[axis] * across + up[axis] * upwards);
             const length = Math.hypot(...way);
             this._ray(way.map(v => v / length), 30, (cell, kind, hit) => {
-                if ((hit || !kind.boxes.length) && this.memory.get(...cell)?.name !== kind.seen.name) {
+                if ((hit || !kind.boxes.length) && (this.memory.get(...cell)?.name !== kind.seen.name || this._due(cell))) {
                     types.push(kind.seen);
                     cells.push(types.length - 1, ...cell);
+                    if (this.view_ticks) this.told.set(placeKey(...cell), this.ticks);
                 }
                 return hit && kind.seen.name !== 'glass';
             });
         }
         if (cells.length) this.memory.learn({ world: 'sim', dimension: 'overworld', types, cells });
+    }
+
+    _due(cell) {
+        return this.view_ticks > 0 && this.ticks - (this.told.get(placeKey(...cell)) ?? -Infinity) >= 160;
+    }
+
+    /** Whether a ray to the middle of a block reaches it, inside the view. */
+    _sees(at) {
+        const eye = this.player.pos.offset(0, 1.62, 0);
+        const way = [at[0] + 0.5 - eye.x, at[1] + 0.5 - eye.y, at[2] + 0.5 - eye.z], away = Math.hypot(...way);
+        const [yaw, pitch] = this._angles({ x: at[0] + 0.5, y: at[1] + 0.5, z: at[2] + 0.5 });
+        if (Math.abs(wrap(yaw - this.yaw)) > 51 || Math.abs(pitch - this.pitch) > 35) return false;
+        let seen = false;
+        this._ray(way.map(v => v / away), away, (cell, kind, hit) => {
+            seen = cell.every((n, i) => n === at[i]);
+            return seen || hit && kind.seen.name !== 'glass';
+        });
+        return seen;
     }
 
     // ---- as ClientBody ----
@@ -379,7 +407,8 @@ export class SimBody extends EventEmitter {
         return new Promise(resolve => { this.once('state', resolve); });
     }
     /** Of what was set in the world, that is, and not the ground: whatever a ray to its middle reaches. */
-    view(range = 64) {
+    async view(range = 64) {
+        for (let i = 0; i < this.view_ticks; i++) await this.nextState();
         const blocks = {};
         const eye = this.player.pos.offset(0, 1.62, 0);
         for (const place of this.world.blocks.keys()) {
@@ -397,10 +426,10 @@ export class SimBody extends EventEmitter {
             if (seen) (blocks[name] ??= { count: 0, nearest: [] }).nearest.push(at);
         }
         for (const type of Object.values(blocks)) type.count = type.nearest.length;
-        return Promise.resolve({ blocks, entities: [] });
+        return { blocks, entities: [] };
     }
     blocksAt(positions) {
-        return Promise.resolve(positions.map(at => this.memory.get(...at)).filter(block => block));
+        return Promise.resolve(positions.filter(at => !this.view_ticks || this._sees(at)).map(at => this.memory.get(...at)).filter(block => block));
     }
     aimAt(point) { return this._act(() => { this.aim = { point }; }); }
     aimAlong(yaw, pitch) { return this._act(() => { this.aim = { yaw, pitch }; }); }

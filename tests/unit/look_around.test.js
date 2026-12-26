@@ -17,10 +17,11 @@ const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
 const secondsOf = (trace) => trace.length / 20;
 
 /** Runs a skill in a simulated world, and gives what it returned and how the head went. */
-async function look(t, skill, { world = new SimWorld(), start, prepare } = {}) {
+async function look(t, skill, { world = new SimWorld(), start, prepare, stands = 0 } = {}) {
     const body = new SimBody(world, start);
     t.after(() => body.stop());
     prepare?.(body);
+    for (let i = 0; i < stands; i++) await body.nextState();
     let result;
     const runner = new TaskRunner(body, { ...TASKS, look: { run: async ctx => { result = await skill(ctx); } } });
     const from = body.trace.length;
@@ -129,13 +130,66 @@ test('what is remembered is gone to at once, without looking around', async t =>
     assert.ok(body.aimed);
 });
 
-test('all chests but those known are found on the way round, and it ends with the nearest', async t => {
+test('for another chest than those known it turns only until it sees one', async t => {
     const world = new SimWorld();
     for (const [x, z] of [[-10, -4], [7, -6], [2, -5], [0, 4]]) world.set(x, 64, z, 'chest');
-    const { result, trace, steps } = await look(t, ctx => search(ctx, ['chest'], 32, [{ block: [0, 64, 4] }]), { world });
-    assert.deepEqual(result.map(({ block }) => block.join()), ['2,64,-5', '7,64,-6', '-10,64,-4']);
-    assert.equal(stood(steps), 0);
-    assert.ok(trace.length > 20);
+    const known = [{ block: [0, 64, 4] }];
+    for (let i = 0; i < 3; i++) {
+        const { result, steps, turned } = await look(t, ctx => search(ctx, ['chest'], 32, known), { world });
+        assert.ok(result.length && !result.some(({ block }) => known.some(other => other.block.join() === block.join())));
+        assert.ok(stood(steps) <= 1);
+        assert.ok(turned < 250, `turned ${turned}`);
+        known.push(...result);
+        if (known.length === 4) break;
+    }
+});
+
+/** How long the player has been standing there, in ticks. The mod does not tell again what it told in the last 160. */
+const STANDS = [20, 100, 400];
+const SLOW = { view_ticks: 20 };
+
+test('all chests on the screen are seen at once, however long they have been there', async t => {
+    const world = new SimWorld();
+    for (const [x, z] of [[2, 6], [-1, 4], [7, 9]]) world.set(x, 64, z, 'chest');
+    for (const stands of STANDS) {
+        const all = await look(t, ctx => search(ctx, ['chest']), { world, stands, start: SLOW });
+        assert.deepEqual(all.result.map(({ block }) => block.join()), ['-1,64,4', '2,64,6', '7,64,9'], `after ${stands} ticks`);
+        assert.equal(all.turned, 0);
+        // the first was not enough
+        const others = await look(t, ctx => search(ctx, ['chest'], 32, [{ block: [-1, 64, 4] }]), { world, stands, start: SLOW });
+        assert.deepEqual(others.result.map(({ block }) => block.join()), ['2,64,6', '7,64,9'], `after ${stands} ticks`);
+        assert.equal(others.turned, 0);
+    }
+});
+
+test('the nearest tree on the screen is taken, however long it has been there', async t => {
+    for (const stands of STANDS) {
+        for (let seed = 1; seed <= 2; seed++) {
+            const world = new SimWorld();
+            for (let i = 1; i <= 30; i++) {
+                const at = (n) => Math.floor((Math.sin(seed * 97 + i * n) * 43758.5453 % 1) * 22);
+                const [x, z] = [at(12.9898), at(78.233)];
+                if (z > 3) world.fill(x, 64, z, x, 67, z, 'oak_log');
+            }
+            const { result, body, turned } = await look(t, ctx => find(ctx, { block_type: 'oak_log' }, 64, true), { world, stands, start: SLOW });
+            const away = ([x, y, z]) => Math.hypot(x, y + 0.5 - 65.62, z);
+            const nearest = Math.min(...[...world.blocks.keys()].map(at => at.split(',').map(Number)).filter(at => body._sees(at)).map(away));
+            assert.equal(turned, 0);
+            assert.ok(away(result.block) < nearest + 0.01, `after ${stands} ticks it took one ${away(result.block)} away, and there is one at ${nearest}`);
+        }
+    }
+});
+
+test('it looks a second time only for what stays in its place, and where one can see far', async t => {
+    const room = new SimWorld();
+    room.fill(-6, 63, -6, 6, 68, 6, 'stone');
+    room.fill(-5, 64, -5, 5, 67, 5, 'air');
+    const closed = await look(t, ctx => find(ctx, { block_type: 'gold_block' }), { world: room });
+    assert.equal(closed.end.status, 'failed');
+    assert.ok(Math.abs(closed.turned - 300) < 10, `turned ${closed.turned}`);
+    const creature = await look(t, ctx => find(ctx, { entity_type: 'cow' }));
+    assert.equal(creature.end.status, 'failed');
+    assert.ok(Math.abs(creature.turned - 300) < 10, `turned ${creature.turned}`);
 });
 
 test('to throw something away it turns to an opening in the walls around it', async t => {
