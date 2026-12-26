@@ -133,6 +133,7 @@ export async function placeHere(ctx, { type }) {
  */
 export async function placeOnGround(ctx, item_name) {
     const { body } = ctx;
+    const since = Date.now();
     const { item, problem } = await inHotbar(ctx, item_name, ({ block }) => block, 'place');
     if (problem) return { problem };
     await selectSlot(ctx, item.slot);
@@ -147,7 +148,7 @@ export async function placeOnGround(ctx, item_name) {
         else hidden.delete(spot.join());
         return !by;
     });
-    // as it stands, then with a look down in front, and then round once, as long as there is ground that it has not seen
+    // as it stands, then with a look down in front, and then round once, as long as there is ground that it has not seen now
     const looks = [async state => {
         await body.aimAlong(state.yaw, 45);
         await settle(ctx);
@@ -158,7 +159,7 @@ export async function placeOnGround(ctx, item_name) {
     while (tried.size < MOST_AIMS) {
         let state = await ctx.nextState();
         let free = await untried(state);
-        while (!free.length && looks.length && unseen(ctx, state)) {
+        while (!free.length && looks.length && unseen(ctx, state, since)) {
             await looks.shift()(state);
             state = await ctx.nextState();
             free = await untried(state);
@@ -242,12 +243,15 @@ function columnsAround(state) {
 
 const feet = (state) => Math.floor(state.y + 0.01);
 
-/** Whether there is ground around that is not known yet and that a look can show. */
-function unseen(ctx, state) {
+/**
+ * Whether there is ground around that was not seen since a time and that a look can show. What was seen before that can have
+ * changed: it said that there was no place, by water that it remembered where stone lay by now.
+ */
+function unseen(ctx, state, since) {
     const { memory } = ctx.body;
     const y = feet(state);
     return columnsAround(state).some(([x, z]) => {
-        const spot = memory.get(x, y, z), ground = memory.get(x, y - 1, z);
+        const [spot, ground] = [y, y - 1].map(height => memory.get(x, height, z)).map(block => block?.seen_at < since ? undefined : block);
         return !(spot && spot.name !== 'air' || spot && ground) && !inFront(memory, state, [x, y - 1, z]);
     });
 }

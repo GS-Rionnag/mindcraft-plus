@@ -524,6 +524,15 @@ test('placeHere takes another place when a stone hides the first, wherever that 
     }
 });
 
+test('placeHere looks round before it says that there is no place, for what it remembers can have changed', async () => {
+    const cells = [];
+    for (let x = -5; x <= 5; x++) for (let z = -5; z <= 5; z++) cells.push(0, x, 63, z, 1, x, 64, z);
+    const water = (body) => body.memory.learn({ world: 'sim', dimension: 'overworld', types: [{ name: 'water', liquid: 1 }, { name: 'air' }], cells });
+    const { status, message, placed } = await placing([[0, 1], [0, 2], [-2, -1]], { '0,64,1': 'cobblestone' }, { state: water });
+    assert.equal(status, 'done', message);
+    assert.deepEqual(placed, ['-2,64,-1,cobblestone']);
+});
+
 test('placeHere on open ground moves the head no more than it has to, and goes on elsewhere when nothing stays', async () => {
     const open = await placing(null, {});
     assert.equal(open.status, 'done', open.message);

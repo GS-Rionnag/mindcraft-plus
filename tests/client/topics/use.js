@@ -72,7 +72,8 @@ const SCENES = {
     'fill a bucket': [['fill 2 -61 6 3 -61 7 water', 'give @a bucket 1'], uses('bucket', { block_type: 'water' }, async () => await own('bucket', 'water_bucket') === '0,1')],
     'bone meal': [['setblock 1 -61 5 farmland[moisture=7]', 'setblock 1 -60 5 wheat', 'give @a bone_meal 5'],
         uses('bone_meal', { block_type: 'wheat' }, async () => await own('bone_meal') === '4' && !await isBlock('1 -60 5', 'wheat[age=0]'))],
-    hoe: [['setblock 1 -61 6 dirt', 'give @a iron_hoe 1'], uses('iron_hoe', { block_type: 'dirt' }, () => isBlock('1 -61 6', 'farmland'))],
+    // with water near, or the game may dry it to dirt again before the test looks
+    hoe: [['setblock 1 -61 6 dirt', 'setblock 1 -61 9 water', 'give @a iron_hoe 1'], uses('iron_hoe', { block_type: 'dirt' }, () => isBlock('1 -61 6', 'farmland'))],
     'the bare hand on a lever': [['setblock 0 -60 6 stone', 'setblock 0 -60 5 lever[face=wall,facing=north]', 'give @a stone 5'], uses('hand', { block_type: 'lever' }, () => isBlock('0 -60 5', 'lever[powered=true]'))],
     'show trades': [[villager(OFFERS)], async () => {
         const { done, text } = await task('showVillagerTrades', { villager: { entity_id: await idOf('villager') } });

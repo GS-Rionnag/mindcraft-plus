@@ -103,8 +103,12 @@ const SCENES = {
         const { text: view } = await app.call('view');
         return done && await has('cobblestone') === 4 && /cobblestone: 1 seen/.test(view) ? null : flat(text);
     }],
-    // water all around but for the ground its own stone hides
-    'place behind its own stone': [['fill -4 -61 -4 5 -61 5 water', 'fill 0 -61 0 0 -61 2 stone', 'setblock 0 -60 1 cobblestone', 'give @a cobblestone 5'], async () => {
+    // water all around but for the ground its own stone hides, which it saw before the stone came
+    'place behind its own stone': [['fill -4 -61 -4 5 -61 5 water', 'fill 0 -61 0 0 -61 2 stone', 'give @a cobblestone 5'], async () => {
+        await server('tp @a 0.5 -60 0.5 0 45');
+        await sleep(1000);
+        await server('setblock 0 -60 1 cobblestone');
+        await sleep(300);
         const { done, text } = await task('placeHere', { type: 'cobblestone' });
         return !done && await has('cobblestone') === 5 && /only free ground.*\(0, -60, 2\), where the cobblestone at \(0, -60, 1\) is in the way/.test(text) ? null : flat(text);
     }],
