@@ -3,6 +3,9 @@ import { KEY, driver, press, release, status } from '../lib/game.js';
 import { connectApp } from '../lib/outside.js';
 import { COURSES, build } from './travel.js';
 
+export const about = 'The owner takes over in the middle of a jump, a climb, a swim or a door';
+export const tool = true;
+
 // The owner takes over in the middle of a move that needs care: in the air, on a ladder, in the water and at a door.
 
 export const order = 61;

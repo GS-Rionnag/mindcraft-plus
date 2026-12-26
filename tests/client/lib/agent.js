@@ -6,6 +6,7 @@ import { io } from 'socket.io-client';
 import { kill, start, until } from './checks.js';
 import { status } from './game.js';
 import { AGENT_PORT, MINDSERVER_PORT, root, tempFile, token } from './places.js';
+import { said } from './wall.js';
 
 export const AGENT = 'client_tester';
 
@@ -38,7 +39,10 @@ export async function openPage() {
 }
 
 /** Asks the bot something from the web page. */
-export const ask = (message) => agent.page.emit('send-message', AGENT, { from: 'ADMIN', message });
+export const ask = (message) => {
+    said('owner', message);
+    return agent.page.emit('send-message', AGENT, { from: 'ADMIN', message });
+};
 
 /** Runs a command with the web page's form for it. */
 export const askCommand = (name, params = {}) => new Promise(resolve => { agent.page.emit('run-command', AGENT, { name, params }, resolve); });

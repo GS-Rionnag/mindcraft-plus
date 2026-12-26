@@ -5,6 +5,8 @@ import { check, section, sleep, until } from '../lib/checks.js';
 import { bot, driver, home, server, status, type, walking } from '../lib/game.js';
 import { relay } from '../lib/relay.js';
 
+export const about = 'The bot asks once what to do about monsters, and then does that while it goes on with its job';
+
 export const rules = [
     { match: 'Write your orders', respond: 'zombie: ignore, leave never (I am only passing)' },
     { match: 'walk past the zombie|walk past it', respond: command('goTo', { target: { block_type: 'redstone_block' } }) },

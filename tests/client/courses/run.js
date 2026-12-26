@@ -20,6 +20,7 @@ import { killAll, sleep } from '../lib/checks.js';
 import { endGame, gameRuns, newWorld, removeWorld, startGame, stopGame } from '../lib/game.js';
 import { removeTemp } from '../lib/places.js';
 import { startRelay } from '../lib/relay.js';
+import { about, checked, part } from '../lib/wall.js';
 import { Candidate, MAX_CANDIDATES, readSpec, removeCopies } from './lib/candidate.js';
 import { play, world_console } from './lib/play.js';
 import { summarize } from './lib/report.js';
@@ -92,6 +93,16 @@ const describe = (row) => row.error ? `ERROR ${row.error}` : `${row.success ? 'o
     `${row.success ? '' : row.items_wanted ? `  got ${row.items}/${row.items_wanted}` : row.closest !== null ? `  closest ${row.closest} of ${row.start_distance}` : ''}` +
     `${row.deaths ? `  deaths ${row.deaths}` : ''}${row.damage ? `  damage ${row.damage}` : ''}  turned ${row.turned}, nods ${row.nods}, jitter ${row.jitter}${row.success || !row.note ? '' : `  (${row.note.slice(0, 140)})`}`;
 
+/** How a candidate stands so far, for the page that shows the tests: its mean score, and the best of all. */
+function standing(rows, candidate, candidates) {
+    const score = ({ name }) => {
+        const valid = rows.filter(row => row.candidate === name && !row.error);
+        return valid.length ? Math.round(valid.reduce((sum, row) => sum + row.score, 0) / valid.length) : null;
+    };
+    const scores = candidates.map(score).filter(value => value !== null);
+    return { name: candidate.name, by: null, score: score(candidate), best: scores.length ? Math.max(...scores) : null };
+}
+
 async function main() {
     const suite = await suiteNamed(argv.suite);
     if (argv.list) {
@@ -136,6 +147,8 @@ async function main() {
         writeFileSync(path.join(out, 'summary.md'), summarize(run));
     };
 
+    about(candidates.length > 1 ? `${candidates.length} versions of the bot play the same ${courses.length} practice courses, to see which is better`
+        : courses.length === 1 ? `Practice course: ${courses[0].about}` : `The bot plays ${courses.length} practice courses, and gets a score for each`);
     startRelay();
     let mod = null; // the one the game runs with now
     const broken = new Map(); // mods the game does not start with, and why
@@ -160,6 +173,8 @@ async function main() {
     };
     for (const [i, job] of jobs.entries()) {
         const { course, candidate, repeat } = job;
+        const attempt = candidates.length > 1 ? standing(run.rows, candidate, candidates) : null;
+        part({ n: i + 1, of: jobs.length, name: course.name.replaceAll('_', ' '), about: course.about, attempt });
         for (let tries = 0; ; tries++) {
             let result;
             try {
@@ -175,6 +190,7 @@ async function main() {
             const { row, trace, reports } = result;
             run.rows.push(row);
             console.log(`[${i + 1}/${jobs.length}] ${row.candidate.padEnd(10)} ${row.course.padEnd(16)} ${describe(row)}`);
+            if (!row.error) checked(`${row.course.replaceAll('_', ' ')}${candidates.length > 1 ? `, version ${row.candidate}` : ''}`, row.success, describe(row));
             // only of what did not go well, since that is what gets looked at
             if (!row.success) writeFileSync(path.join(out, 'traces', `${row.candidate}.${row.course}.${row.repeat}${tries ? `.again${tries}` : ''}.json`), JSON.stringify({ ...row, reports: reports.slice(0, 20), trace }));
             save();

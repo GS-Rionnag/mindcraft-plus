@@ -4,7 +4,7 @@ Five kinds, from quick to thorough. None needs a language model or an API key.
 
 | what | where | needs | run with |
 | --- | --- | --- | --- |
-| Unit tests | `unit/` | nothing | `npm test` |
+| Unit tests | `unit/` | nothing | `npm test`. A file that takes over 45 minutes is ended as hung, but on Windows only a hanging test is named and nothing ends: the longest takes up to 14 on a busy machine |
 | In-world tests | `agent/` | a Minecraft world with cheats | `npm run test:agent` |
 | Client test | `client/` | nothing, see below | `npm run test:client` |
 | Practice courses | `client/courses/` | nothing | `node tests/client/courses/run.js` |
@@ -46,6 +46,11 @@ often the bot won and died. The cases `order_*` go by standing orders for creatu
 has the scenes in which a model's orders decide, and `orders_asked.test.js` how it is asked for them, with scripted answers.
 
 To run test clients from two worktrees at once, give each another `CLIENT_TEST_SLOT` (0, 1, ...), which moves its ports.
+
+## Watching the tests
+
+`npm run wall` serves a page on http://127.0.0.1:8600 with every client test that runs on this PC and on the second test machine:
+a live picture, what it is about, what the bot does, and a way to say what looks wrong. It also plays films of the bot frame by frame, for notes to stretches of them. See [wall/README.md](wall/README.md).
 
 ## Practice courses
 
