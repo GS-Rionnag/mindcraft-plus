@@ -27,13 +27,13 @@ export function describeDay({ dir, result, seconds, chapters, questions }) {
     return `${result}, ${seconds} s, of these ${Math.round(thought)} s thinking over ${questions} questions; ${chapters.join(' > ')}; odd moments: ${Object.entries(counts).map(([kind, count]) => `${KINDS[kind].name} ${count}`).join(', ') || 'none'}`;
 }
 
-/** @param {{repeats: number, games: number, name: string, world: string, film: boolean, starts: boolean, first: number, chapters: string[]}} how - first is the number of the first day. filmed days go where the owner is shown them. starts
+/** @param {{repeats: number, games: number, name: string, world: string, film: boolean, starts: boolean, claude: boolean, first: number, chapters: string[]}} how - first is the number of the first day. filmed days go where the owner is shown them. starts
  * saves the start of every chapter, and chapters are then played alone from there */
-export async function playDays({ repeats, games, name, world, film = false, starts = false, first = 1, chapters = [null] }) {
+export async function playDays({ repeats, games, name, world, film = false, starts = false, claude = false, first = 1, chapters = [null] }) {
     if (film && process.env.MINDCRAFT_TESTS_RUN && repeats * chapters.length > MOST_FILMED) throw new Error(`No more than ${MOST_FILMED} filmed days in a run on another machine: only 300 MB come back.`);
     const out = path.join(here, '../results', name);
     // what a run on another machine leaves outside its own code never comes back, and nobody deletes it there. to_page.js brings it on
-    const recordings = film && !process.env.MINDCRAFT_TESTS_RUN ? recordings_folder() : path.join(out, 'recordings');
+    const recordings = film && !claude && !process.env.MINDCRAFT_TESTS_RUN ? recordings_folder() : path.join(out, 'recordings');
     if (chapters[0]) {
         const saved_ones = [CHAPTERS[0].id, ...savedIn(starts_folder(world))]; // the first begins with the day
         const none = chapters.filter(id => !saved_ones.includes(id));
@@ -42,7 +42,7 @@ export async function playDays({ repeats, games, name, world, film = false, star
         if (!chapters.length) return 0;
     }
     mkdirSync(recordings, { recursive: true });
-    const about = { world, recordings, film, code: codeIn(root), commit: git('rev-parse', 'HEAD'), branch: git('rev-parse', '--abbrev-ref', 'HEAD'), command: `node tests/client/courses/run.js ${process.argv.slice(2).join(' ')}` };
+    const about = { world, claude, recordings, film, code: codeIn(root), commit: git('rev-parse', 'HEAD'), branch: git('rev-parse', '--abbrev-ref', 'HEAD'), command: `node tests/client/courses/run.js ${process.argv.slice(2).join(' ')}` };
     const days = [];
     const saved = (number) => path.join(out, 'starts', String(number));
     const jobs = chapters.flatMap(chapter => Array.from({ length: repeats }, () => chapter));

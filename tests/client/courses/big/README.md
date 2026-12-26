@@ -28,6 +28,8 @@ compare it with how it went in the whole day.
 | `brain.js` | decides in place of a model |
 | `listen.js` | writes down what was asked, answered and told, and reads the commands as the bot does |
 | `to_page.js` | puts filmed days that came back from another machine on the page |
+| `claude.js`, `claude_day.js` | the real model in place of the stand-in, its limits, and the count of its days |
+| `questions.js` | counts what a day spent its questions on: `questions.js results/<name>/recordings` |
 | `day.js`, `days.js` | play one day in one game, and several at once |
 | `starts.js` | saves the starts of chapters, and gives the bot back what it knew |
 | `faults.js` | lists what went wrong in a set of days, by chapter and in how many of them, and the chapters that never came: `faults.js results/<name>/recordings` |
@@ -61,6 +63,29 @@ the same code: in 2 of 6 ways to split them it called one half worse, so it is n
 requests, and writes its notes when the bot shortens the conversation. **It knows how the game is played and nothing about this land.** Every place it
 names is in the request, or 20 to 40 blocks away towards something that is; a unit test checks each answer. Do not teach it a place, a seed or a chapter to make
 a day go better. How long it thinks is made up, by a fixed list.
+
+**The real Claude** plays only filmed days: the owner allowed three on one day of the calendar, over all agents, with 60
+questions in each at most and 90 in all.
+
+```
+node tests/client/courses/big/claude_day.js
+```
+
+That books the day in `claude_days.json` beside the recordings on this PC, refuses a fourth, plays on nzxt through the bot's own class for Claude Code, and writes
+down how many questions it took. `there.mjs` on nzxt counts too, when a day begins, in `~/mindcraft-tests/state/claude_days.json`, whoever starts it. The
+wrapper through which `claude` is started there sets its flags itself and refuses more questions than are left. These are guards against mistakes. Code in a workspace that
+wants around them could get around them.
+
+Of all that runs there only the program `claude` gets the owner's home folder, for its sign-in. If it is not signed in, the day ends: ask the owner, and do not
+try another way. What Claude said, which model it was and how long it took are the `answer` events of the recording. A question without an answer after a
+minute has failed. Its event is by `nobody` and says why, and nothing is decided in Claude's place: the stand-in never takes over. After three in a row the day
+ends, with the reason as its result.
+
+**What Claude is told of the owner:** the bot's prompt has nothing of them. But Claude Code itself adds the e-mail address of its account to what it sends to
+Claude, and there is no documented way to leave it out. The bot's class asks the model not to use it. If it does all the same, that class takes
+addresses out of every answer, and `withoutOwner` in `claude.js` home folders and the names of that machine's user, before the bot, the film, the log or the page get it. What stands before the
+@ is known only after the whole address was said once, so said alone it can still show on the page while the day plays. `claude_day.js` takes it out of
+the results that came back, and says so. Read the answers of a day before its film is shown.
 
 ## The land
 
