@@ -222,6 +222,19 @@ OutsideAgents ─────┘                  src/body/skills/              
   (`afterClick`), and after a misclick puts down what is on the cursor and looks again. `inScreen` closes the screen
   whatever happens. `container.js` gets to a chest, table or furnace and opens it, `items.js` equips, discards and uses
   chests, `craft.js` crafts and smelts. Counts in reports come from the player's inventory, not from what was clicked.
+- **The model makes the tactical choices**: whether to fight, hit once, shoot, block, keep away or flee, and down to what health. Each is a task,
+  and each ends with the facts in one line (`situation` in `skills/danger.js`). Only what is too fast for a model is decided in code.
+- `human.js` has what a person's hands can do: reaction time, turning speed, clicks and key changes a second. The mod gets it with `take`.
+- `skills/fight.js` is `attack`, `hitOnce`, `shoot` and `attackPlayer`. `Fight` decides in every state whom to face and where to step: in when
+  the weapon is ready, out while it is not, away from a creeper that is lit. The mod does what a tick late would miss: it follows the
+  creature with the view, clicks when that hits, and lets an arrow go. `skills/evade.js` has `flee`, `keepAway` and `raiseShield`.
+  Who hit from out of view is only guessed, from who stands there after a look. The guess is told as one and used to get away, never to hit.
+  `blowAt` in `foes.js` gives the orders for one blow, and can be used beside a walk. The mod keeps an order to hit until it gets another, so
+  whoever gives one ends with `Stance.rest`. Letting go of `use` with a drawn bow shoots, so take another slot first (`Fight.putBowAway`).
+  `foes.js` tells `isThreat`, who may be hit back, from `attacks`, who is told of and got away from: also a player, a wolf or a golem.
+  `skills/foes.js` says who is a threat, who is spared and what the best weapon is; `skills/footwork.js` which keys lead somewhere while the
+  eyes are on something else, over ground that was seen. A player is attacked only through `attackPlayer`, and the brain gets to that only
+  with a name the owner wrote (`ClientAgent.ownerNamed`), since what other players write reaches the brain too.
 - `recipes.js` knows how to craft and smelt, from `recipes-26.1.2.json`. That is made from the game's own files by
   `tests/make_recipes.js`, because minecraft-data has only one of the possible ingredients for many recipes and nothing on
   smelting. For another version of the game, make the file again.
@@ -320,14 +333,14 @@ that is all that holds it back.
 | `MindcraftClient` | Who has control, requests from Node, `/bot`, the label |
 | `input/InputOut` | The only code that acts: hands key, button and mouse-move events to the game's own handlers |
 | `control/Guard` | For each physical event: let it pass, swallow it, or stop the bot. An event is physical unless `InputOut` is sending |
-| `motor/` | Per tick makes the held keys match what was asked; per frame moves the mouse along `AimCurve` |
-| `reader/` | `Reader`: the player's own state. `Sight`: what a ray from the eye reaches inside the field of view. `Seen`: looks along each tick, for 2 ms, and sends the blocks that are new, changed or not sent for 8 s. `Hands`: what the crosshair is on, where to aim at a block, how fast each tool breaks it |
+| `motor/` | Per tick makes the held keys match what was asked; per frame moves the mouse along `AimCurve`. Follows a creature by the middle part of its body (`MiddlePart`, over what is in the way by `Heights`), clicks when it is under the crosshair and the weapon is charged, and lets go of a bow when the arrow would hit (`Flight`). Neither goes off when something to spare is in the way, or was a moment ago (`Spared`). `BowInHand`: when to change the slot, so that a drawn bow does not go off because a button came up |
+| `reader/` | `Reader`: the player's own state. `Sight`: what a ray from the eye reaches inside the field of view. `Seen`: looks along each tick, for 2 ms, and sends the blocks that are new, changed or not sent for 8 s. `Looks`: what one sees of a creature, such as whether it is tame, angry or draws a bow. A name goes along only when the game shows it. Of others comes just `named`, for sparing them: do not tell the model. `Hurt`: from where the player was hurt, and by whom if that is in view. `Hands`: what the crosshair is on, where to aim at a block, how fast each tool breaks it |
 | `control/Vision` | The vision mode, and whether the owner typed the command for it |
 | `reader/Everything` | For see-all: the nearest blocks of each type, a box of blocks, and all entities, read from the loaded chunks |
 | `screen/` | `Screens`: which open screen is the bot's own, clicks in it, and closing it without a loss. `ScreenReader`: what it shows. `CursorPath`: the way of the cursor |
 | `link/Link` | Connects, retries every 2 s, and drops a connection that is silent for 5 s |
 | `buildSrc/` | `checkInputOnly`: reads the compiled mod and allows only members listed in `input-only-allowed.txt`. `checkInputOnlyCatches` runs it on `src/violations/`, which must all be caught |
-| `src/dev/` | A second mod for the tests in `tests/client/`: plays the owner, runs commands in the test world, watches the head move. Not in the jar |
+| `src/dev/` | A second mod for the tests in `tests/client/`: plays the owner, runs commands in the test world, watches the head move, and lets the game run without a window. Not in the jar |
 
 - While the bot has control, `MinecraftMixin` tells the game its window is active, or it would pause and ignore the mouse
   in the background. `Guard` reads the real focus.
@@ -343,7 +356,8 @@ that is all that holds it back.
 - `Motor` decides each tick whether a mouse button may stay down, for Node would be late. Use is let go when the crosshair
   leaves the blocks it was asked for. Attack stays down over others, as a person holds it while turning to the next block.
   `AttackHold` lets go when one that is to stay has cracked for half its breaking time, or would break at once, and never
-  begins a press on such a block or on a creature.
+  begins a press on such a block or on a creature. In a fight it is up:
+  a blow is a click of its own.
 - `Leftovers` keeps letting go after the bot lost control, until the game shows every key up: it drops a release while it loads
   resource packs, and turns toggled keys on again when chat closes. What the owner presses is left alone.
 - `AimCurve` rests once the view is on the target, and starts again only when it is nearly off it. How far that is comes from
@@ -352,4 +366,8 @@ that is all that holds it back.
 ## Tests
 
 See [tests/README.md](../tests/README.md). `tests/unit/` needs nothing running. `tests/agent/` needs a live world, and
-`tests/challenges/` a Paper server, and `tests/client/` a desktop. None of them calls an LLM.
+`tests/challenges/` a Paper server, and `tests/client/` a real
+Minecraft client that it starts itself, without a window unless `CLIENT_TEST_WINDOW=1`. None of them calls an LLM.
+
+Without a window the game runs as always, 60 frames and 20 ticks a second, and `src/dev/` leaves out only the drawing: `Drawing` decides
+that for each frame, and has one drawn when a picture is asked for. What that changes: [tests/client/README.md](../tests/client/README.md).

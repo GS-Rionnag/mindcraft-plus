@@ -246,3 +246,15 @@ test('where trees touch it goes back to a trunk that it began, and looks for one
         assert.equal(status, 'done', `seed ${seed}: ${message}`);
     }
 });
+
+test('a block that breaks fast counts also when the view was still on its way to it', async () => {
+    // the first look at these is a little off, and it breaks during the second
+    for (const [x, z] of [[-3, 6], [6, 5], [0, 6], [2, 4], [5, 4], [0, 7], [-5, 3], [-4, 8]]) {
+        const { status, message, body } = await collect(w => {
+            w.fill(x, 64, z, x, 66, z, 'stone');
+            w.set(x, 67, z, 'iron_ore');
+        }, 'iron_ore', 1, { watch: body => body.tool = 4.5 });
+        assert.equal(status, 'done', `${x} ${z}: ${message}`);
+        assert.equal(body.broken.length, 1);
+    }
+});

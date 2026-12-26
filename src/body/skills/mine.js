@@ -171,7 +171,7 @@ async function digOne(ctx, { at, name }, { cleared = 0, any_tool = false, view =
     let on = 0;
     let off = 0;
     let aims = 0;
-    // one that never was under the crosshair was gone already, unless it breaks before that can be told
+    // on: the states with the crosshair on it. One that never was under the crosshair was gone already, unless it breaks before that can be told
     const broke = () => on ? !FALLS.test(name) || on >= Math.floor(ticks / 2) : ticks <= 2;
     for (let left = ticks * 1.5 + 60; left > 0; left--) {
         state = await ctx.nextState();
@@ -200,7 +200,15 @@ async function digOne(ctx, { at, name }, { cleared = 0, any_tool = false, view =
             return digOne(ctx, { at, name }, { cleared: cleared + 1, any_tool });
         }
         if (++aims > 5) throw new CannotDig('something keeps getting in between', true);
-        if (part.x !== undefined) await aim(ctx, part);
+        if (part.x === undefined) continue;
+        // the button is down, and what is quick to dig breaks before the view has settled
+        const count = ({ target }) => { if (sameBlock(target?.block, at)) on++; };
+        body.on('state', count);
+        try {
+            await aim(ctx, part);
+        } finally {
+            body.off('state', count);
+        }
     }
     throw new CannotDig('it does not break');
 }

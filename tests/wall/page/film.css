@@ -1,0 +1,45 @@
+:root { --mark: light-dark(#b8690a, #f0b352); --mark_ground: light-dark(#b8690a40, #f0b35240); --kept: light-dark(#23744a, #62bd8b); }
+#which_label { color: var(--quiet); font-size: .9rem; }
+#which { max-width: min(34em, 60vw); }
+#film { display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 25vw, 440px); gap: 18px; padding: 4px 16px 24px; align-items: start; }
+#watch { display: grid; gap: 8px; min-width: 0; }
+#older { color: var(--warm); font-weight: 600; }
+#older a { color: inherit; }
+#stage { position: relative; justify-self: center; background: #0c100e; border-radius: 6px; overflow: hidden; }
+#stage video, #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#stage canvas { pointer-events: none; }
+#stage.draws canvas { pointer-events: auto; cursor: crosshair; touch-action: none; }
+#stage.draws { outline: 3px solid var(--mark); }
+#controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#controls label { color: var(--quiet); font-size: .9rem; }
+#controls .gap { flex: 1; }
+#clock { font-size: .95rem; min-width: 17em; }
+#film button { background: var(--card); border: 1px solid var(--edge); border-radius: 6px; padding: 5px 12px; cursor: pointer; }
+#film button:hover:enabled { border-color: var(--quiet); }
+#film button[aria-pressed=true] { background: var(--mark); border-color: var(--mark); color: light-dark(#fff, #241703); font-weight: 600; }
+#film #play { min-width: 5.5em; }
+#film #play, #film #keep, #film #send { background: var(--act); color: var(--act_ink); border-color: var(--act); }
+#whole, #near { width: 100%; display: block; border-radius: 6px; background: var(--card); border: 1px solid var(--edge); touch-action: none; }
+#whole { height: 34px; cursor: pointer; }
+#near { height: 74px; cursor: col-resize; }
+#hint { color: var(--quiet); font-size: .84rem; }
+kbd { font: inherit; font-size: .8rem; border: 1px solid var(--edge); border-radius: 4px; padding: 0 5px; background: var(--card); color: var(--ink); }
+aside { display: grid; gap: 20px; min-width: 0; }
+aside #note label { margin-top: 4px; }
+#stretch { font-size: .92rem; min-height: 1.4em; }
+#state { flex: 1; font-size: .88rem; color: var(--quiet); }
+.notes_head { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 34px; }
+#notes li, #letters li, #begun li { border-top: 1px solid var(--edge); padding: 8px 0; font-size: .92rem; overflow-wrap: anywhere; }
+#notes li.on { box-shadow: -3px 0 0 var(--mark); padding-left: 8px; }
+#notes p, #begun p { white-space: pre-wrap; }
+#notes .where { all: unset; cursor: pointer; font-weight: 600; font-size: .86rem; }
+#film #notes .where:hover { text-decoration: underline; }
+#film #notes .where { background: none; border: 0; padding: 0; }
+#notes .where:focus-visible { outline: 3px solid var(--good); }
+#notes .foot, #begun .foot { display: flex; align-items: center; gap: 12px; color: var(--quiet); font-size: .84rem; margin-top: 2px; }
+#film #notes .foot button, #film #begun .foot button { background: none; border: 0; padding: 0; color: var(--quiet); text-decoration: underline; }
+#letters p { color: var(--quiet); font-size: .86rem; }
+#letters blockquote { margin: 4px 0 0; padding: 6px 10px; background: var(--card); border-radius: 6px; font-size: .9rem; white-space: pre-wrap; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 5px 12px; margin-top: 8px; }
+dd { margin: 0; }
+@media (max-width: 1000px) { #film { grid-template-columns: minmax(0, 1fr); } }
