@@ -62,6 +62,7 @@ const NEAR_HOLE = 4; // blocks to a drop within which it has none
 const ASKEW = 12; // degrees by which the view may be off the way when one begins
 const PATIENCE = 8; // ticks in a row that one may cost too much before it is broken off
 const JERK = 20; // and ticks that count for three such, as when a slip would end over ground nobody has seen. What counts is a second off, and it can go back until then
+const UNSEEN = 0.05; // half hearts that ground nobody has seen counts for
 const AT_ONCE = 8; // ticks of a habit that are played ahead
 const ROUGH = 2.5; // ticks by which two estimates of the same plan can differ
 
@@ -258,7 +259,8 @@ export class CalmPlanner extends Planner {
             vx *= 0.91;
             vz *= 0.91;
         }
-        return top;
+        // a habit has seen the ground of its next jump (_shutBy), so what a slip would find beyond is not known, and no abyss
+        return this.time_only ? UNSEEN : top;
     }
 
     /**
@@ -379,9 +381,9 @@ export class CalmPlanner extends Planner {
         const { way, now, blocks, style: { style }, any_hole } = this;
         if (this.wary) return 'wary';
         if (way.left(now) < (going ? LEFT / 2 : LEFT)) return 'nearly there';
-        const { y } = way.floorUnder(now), dx = -Math.sin(way_on * Math.PI / 180), dz = Math.cos(way_on * Math.PI / 180), far = going ? style.ahead / 2 : style.ahead;
+        const { y } = way.floorUnder(now), dx = -Math.sin(way_on * Math.PI / 180), dz = Math.cos(way_on * Math.PI / 180), far = going ? style.ahead * 0.7 : style.ahead, wide = going ? style.wide / 2 : style.wide;
         if (any_hole && this._dropAhead(y, dx, dz)) return 'a drop';
-        for (const side of [0, -style.wide, style.wide]) {
+        for (const side of [0, -wide, wide]) {
             const from = { x: now.x - dz * side, y, z: now.z + dx * side };
             if (side && !way.line({ x: now.x, y, z: now.z }, from) || !way.line(from, { x: from.x + dx * far, z: from.z + dz * far })) return side ? 'too narrow' : 'something ahead';
             for (let s = 0; s < far; s++) for (let up = 2; up < CLEAR; up++) {

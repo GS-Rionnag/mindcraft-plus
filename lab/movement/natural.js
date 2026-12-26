@@ -128,7 +128,7 @@ export async function goIt(terrain, one, options, hands) {
         const planned = planIt(terrain, one, { ...options, gives_up: true, body, seed: options.seed + left_at * 1000 });
         ({ body, ms, worst_ms, gave_up } = planned);
         habits = habits.concat(planned.habits ?? []);
-        if (!gave_up || left_at === 40 || gave_up === true && ++stuck === 4) break;
+        if (!gave_up || left_at === 40 || gave_up === true && ++stuck === 3) break;
         left_at++;
         if (gave_up === 'at an edge') edges++;
         body.planned = null;
@@ -139,12 +139,12 @@ export async function goIt(terrain, one, options, hands) {
         const past = (state) => {
             quiet = forTheWalker(body.memory, state, before, one.goal) ? 0 : quiet + 1;
             before = state;
-            if (quiet > enough && state.on_ground && (!lost || Math.hypot(state.x - x, state.z - z) > 8)) throw new Past();
+            if (quiet > enough && state.on_ground && (!lost || Math.hypot(state.x - x, state.z - z) > 8 * stuck)) throw new Past();
         };
         const { reason } = await finish(body, body, one, go, LONGEST - body.trace.length, past);
         if (reason !== 'past') break;
     }
-    if (stuck === 4) {
+    if (stuck === 3) {
         body.planned = null;
         Object.assign(body, hands, { running: true });
         body._run().catch(error => { body.failed = error; });

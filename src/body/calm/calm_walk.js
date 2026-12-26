@@ -11,7 +11,7 @@ import { KEYS, UNKNOWN } from './physics.js';
 
 export const SIZE = { width: 96, height: 64, length: 96 }; // the piece of world it plans in, in blocks
 export const EDGE = 24; // blocks from its side at which it takes the next piece, if the goal is not in this one
-const NO_NEARER = 70; // states without getting nearer, after which it gives up. With 160 it looked lost for eight seconds
+const NO_NEARER = 60; // states without getting nearer, after which it gives up. With 160 it looked lost for eight seconds
 const NO_WAY = 50; // and states in which it knows no way at all
 const WEAK = 10; // half hearts below which it has no habits
 const FOES_EACH = 5; // states from one look for foes to the next

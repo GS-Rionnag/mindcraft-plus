@@ -62,8 +62,8 @@ const MAX_RESCUES = 3; // before it gives up a way that runs out of air
 const NEAR_LAND = 32; // blocks it swims to land when it ends in deep water
 const PAST = 0.5; // blocks past a place beside a ladder that it heads for, to get off in that direction and to the middle of it
 const DRY_STATES = 30; // on land after water or a ladder, after which the calm planner goes on
-const MOST_STUCK = 4; // times that the calm planner may find no way on, after which the walker does the rest
-const PAST_STUCK = 8; // blocks from there at which the calm planner goes on
+const MOST_STUCK = 3; // times that the calm planner may find no way on, after which the walker does the rest
+const PAST_STUCK = 8; // blocks from there at which the calm planner goes on, and twice as many the second time
 const MAX_TURNS = 40; // times it does so in one walk
 const ON_FOOT = new Set(['walk', 'step', 'drop']);
 
@@ -1817,7 +1817,7 @@ async function goCalmly(ctx, goal) {
             const state = await ctx.nextState();
             dry = notByFoot(state) || forTheWalker(memory, state, before, goal()) ? 0 : state.on_ground ? dry + 1 : dry;
             before = state;
-            if (dry > enough && state.on_ground && (!stuck || flatDistance(from, state) > PAST_STUCK)) throw new BackOnLand();
+            if (dry > enough && state.on_ground && (!stuck || flatDistance(from, state) > PAST_STUCK * times_stuck)) throw new BackOnLand();
             return state;
         };
         try {
