@@ -6,7 +6,7 @@ import process from 'node:process';
 import { check, sleep } from './lib/checks.js';
 import { driver, focus, server, status } from './lib/game.js';
 import { atPlaces } from './lib/natural.js';
-import { task } from './topics/dig.js';
+import { task } from './lib/task.js';
 
 const DEPTH = 14;
 const say = (name, good, { text, seconds: took, turned, least }) =>

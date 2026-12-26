@@ -6,7 +6,7 @@ import process from 'node:process';
 import { check } from './lib/checks.js';
 import { driver } from './lib/game.js';
 import { atPlaces } from './lib/natural.js';
-import { task } from './topics/dig.js';
+import { task } from './lib/task.js';
 import { cells, countBlocks } from './topics/fill.js';
 
 atPlaces({ places: Number(process.argv[2] ?? 5), seed: Number(process.argv[3] ?? 7), items: ['iron_pickaxe 1', 'iron_shovel 1', 'cobblestone 128'] }, async (app, i, { x, y, z }) => {

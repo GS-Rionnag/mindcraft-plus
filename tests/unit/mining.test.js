@@ -52,8 +52,10 @@ test('what is not safe to dig is left alone', () => {
     assert.match(problem([0, 63, 2], { '1,63,2': 'water' }), /water/);
     assert.match(problem([0, 66, 0], { '0,66,0': 'stone', '0,67,0': 'gravel' }), /gravel would fall/);
     assert.match(problem([0, 66, 0], { '0,66,0': 'sand' }), /fall on you/);
+    assert.equal(problem([1, 65, 0], { '1,65,0': 'stone', '1,66,0': null }, { ...START, x: 0.7000001 }), null, 'one that the body stands against is not over the head');
     assert.match(problem([0, 66, 0], { '0,66,0': 'stone', '0,67,0': null }), /cannot see what is above/);
     assert.equal(problem([0, 66, 0], { '0,66,0': 'oak_log', '0,67,0': null }), null, 'a tree');
+    assert.equal(problem([0, 65, 0], { '0,65,0': 'tall_grass', '0,66,0': null }), null, 'a plant that one stands in');
     assert.equal(problem([0, 64, 2], { '0,64,2': 'sand', '0,65,2': 'sand' }), null, 'sand that falls beside one');
 });
 
@@ -342,7 +344,7 @@ test('drops that cannot be picked up are not counted', async () => {
 
 test('blocks that give nothing end it after a while', async () => {
     const blocks = {};
-    for (let x = -6; x < 7; x++) blocks[`${x},64,3`] = 'glass';
+    for (let x = -6; x < 7; x++) for (const y of [64, 65]) blocks[`${x},${y},3`] = 'glass';
     await withBody({ blocks }, async (body, runner) => {
         assert.match((await collect(runner, 'glass', 5)).message, /last \d+ blocks gave you nothing/);
     });

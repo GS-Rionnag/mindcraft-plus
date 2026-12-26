@@ -144,3 +144,87 @@ test('the owner stops it between two blocks, and nothing breaks after that', asy
     assert.equal(body.broken.length, at_stop);
     assert.deepEqual(body.keys, []);
 });
+
+test('sand and gravel that fall out of their place are not told as broken', async () => {
+    for (const seed of [3, 17, 58]) {
+        const { status, message, body } = await collect(w => w.fill(-1, 64, 3, 1, 66, 4, 'gravel'), 'gravel', 8, { seed });
+        assert.equal(status, 'done', message);
+        assert.match(message, new RegExp(`broke ${body.broken.length} blocks`), `it broke ${body.broken.length}`);
+    }
+});
+
+test('it looks for more from in front of the hole that an ore left, and does not walk round the wall for that', async () => {
+    const { message, body } = await collect(w => {
+        w.fill(-3, 64, 4, 3, 67, 4, 'stone');
+        w.set(1, 66, 4, 'iron_ore');
+    }, 'iron_ore', 2);
+    assert.match(message, /1 iron_ore arrived/);
+    assert.ok(body.trace.every(({ z }) => z < 4), 'it went behind the wall');
+});
+
+test('a tunnel that was filled up again since is dug to its end, though the way round the corner is remembered as empty', async () => {
+    const world = new SimWorld();
+    const body = new SimMiner(world, {}, () => 0.4);
+    const runner = new TaskRunner(body, TASKS);
+    const results = [];
+    try {
+        for (let i = 0; i < 3; i++) {
+            rock(world);
+            world.fill(0, 64, 3, 0, 65, 8, 'coal_ore');
+            world.fill(1, 64, 8, 5, 65, 8, 'coal_ore');
+            Object.assign(body.player.pos, { x: 0.5, y: 64, z: 0.5 });
+            Object.assign(body, { yaw: 0, pitch: 10, aim: null, lying: [] });
+            await body.nextState();
+            results.push(await runner.run('collectBlocks', { type: 'coal_ore', num: 22 }));
+        }
+    } finally {
+        body.stop();
+    }
+    assert.deepEqual(results.map(({ status }) => status), ['done', 'done', 'done'], results.at(-1).message);
+});
+
+test('ten blocks whose drops fall into a deep cave do not end it when there are others', async () => {
+    const build = w => {
+        w.fill(-2, 50, 1, 2, 62, 2, 'air');
+        w.fill(-2, 63, 1, 2, 63, 2, 'stone'); // the roof of it
+        w.fill(-3, 64, 7, 3, 65, 9, 'stone');
+    };
+    for (const seed of [1, 2, 3]) {
+        const { status, message } = await collect(build, 'cobblestone', 10, { seed });
+        assert.equal(status, 'done', message);
+    }
+});
+
+test('ore that somebody else took is not dug at and does not count', async () => {
+    const build = w => {
+        rock(w);
+        w.fill(-1, 64, 3, 1, 66, 3, 'iron_ore');
+    };
+    for (const seed of [1, 2]) {
+        let taken = 0;
+        const watch = (body, world) => {
+            if (body.broken.length < 2 || taken) return;
+            for (const x of [-1, 0, 1]) if (world.kind(x, 66, 3).seen.name === 'iron_ore') taken++, world.set(x, 66, 3, 'air');
+        };
+        const { message, body } = await collect(build, 'iron_ore', 9, { seed, watch });
+        assert.ok(taken);
+        assert.equal(body.broken.length, 9 - taken, message);
+        assert.match(message, new RegExp(`broke ${9 - taken} blocks`));
+        assert.doesNotMatch(message, /Drops lie/);
+    }
+});
+
+test('a drop that came down elsewhere than where it was last seen in the air is fetched when it shows', async () => {
+    const build = w => {
+        w.fill(0, 64, 3, 0, 69, 3, 'oak_log');
+        w.fill(-1, 64, 3, -1, 64, 4, 'stone');
+    };
+    // of 48, those where it turned all the way round before it went for one that lay in view
+    let turned = 0;
+    for (const seed of [13, 32, 42, 44]) {
+        const { status, message, body } = await collect(build, 'oak_log', 6, { seed, watch: body => body.tool = 2 });
+        assert.equal(status, 'done', message);
+        turned += body.turned;
+    }
+    assert.ok(turned < 4000, `turned ${turned}`);
+});

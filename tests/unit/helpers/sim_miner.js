@@ -18,14 +18,21 @@ export class SimMiner extends SimBody {
         this.placed = []; // 'x,y,z,name'
         this.lying = [];
         this.broken = [];
-        this.hold_state = { down: false, under: null, crack: 0, pause: 0 };
+        this.hold_state = { down: false, under: null, crack: 0, digging: false, pause: 0 };
+        this.destroying = false; // else the game keeps the crack when the button comes up
         this.delay = 0;
         this.presses = 0; // of attack
         this.pauses = []; // ticks from a block that broke to the first crack in the next
         this.next_id = 1;
         this.falling = []; // places whose block may come down
+        this.flying = []; // sand and gravel on their way
         this.buried = 0; // ticks with sand or gravel in the head
         this.turned = 0;
+        this.gives_back = null; // ticks after which a server that protects the place puts a block back
+        this.flows = false; // whether lava does
+        this.in_lava = 0; // ticks
+        this.tool = 1; // how much faster than by hand
+        this.back = [];
         this.full = false; // no room in the inventory
     }
 
@@ -39,22 +46,65 @@ export class SimMiner extends SimBody {
         super.tick();
         this.turned += Math.hypot((this.yaw - before[0]) * Math.cos(this.pitch * Math.PI / 180), this.pitch - before[1]);
         this._dig();
+        while (this.back[0]?.[0] <= this.trace.length) {
+            const [, at, text] = this.back.shift();
+            this.world.set(...at, text);
+        }
         this._fall();
+        this._flow();
         this._items();
     }
 
-    /** Sand and gravel over a place that was dug come down, a block in 7 ticks, and hurt whoever has them in the head. */
+    /**
+     * Sand and gravel come down 2 ticks after what they lay on is gone. Until they land they are no block, and nothing
+     * shows in their place. They hurt whoever has them in the head.
+     */
     _fall() {
-        if (this.trace.length % 7) return;
-        for (const [x, y, z] of this.falling.splice(0)) {
+        const now = this.trace.length;
+        for (const [x, y, z, when = now + 2] of this.falling.splice(0)) {
+            if (when > now) {
+                this.falling.push([x, y, z, when]);
+                continue;
+            }
             const { name } = this.world.kind(x, y, z).seen;
             if (!/^(sand|gravel)$/.test(name) || this.world.kind(x, y - 1, z).boxes.length) continue;
             this.world.set(x, y, z, 'air');
-            this.world.set(x, y - 1, z, name);
-            this.falling.push([x, y - 1, z], [x, y + 1, z]);
+            this.flying.push({ x, y, z, name, speed: 0 });
+            // what lay on it or hangs beside it is told, too
+            this.falling.push(...FACES.map(([dx, dy, dz]) => [x + dx, y + dy, z + dz]));
+        }
+        for (const drop of this.flying.splice(0)) {
+            const { x, z, name } = drop;
+            drop.speed = (drop.speed + 0.04) * 0.98;
+            let left = drop.speed;
+            let landed = false;
+            while (left > 0 && !landed) {
+                const cell = Math.ceil(drop.y - 1e-9) - 1; // the one it comes into
+                const go = Math.min(left, drop.y - cell);
+                landed = this.world.kind(x, cell, z).boxes.length > 0;
+                if (!landed) drop.y -= go;
+                left -= go;
+            }
+            if (!landed) this.flying.push(drop);
+            else this.world.set(x, Math.round(drop.y), z, name);
         }
         const { x, y, z } = this.player.pos;
         if (/^(sand|gravel)$/.test(this.world.kind(Math.floor(x), Math.floor(y + 1.62), Math.floor(z)).seen.name)) this.buried++;
+    }
+
+    /** Lava goes down, or three blocks to the side, one block in 30 ticks. */
+    _flow() {
+        const { x, y, z } = this.player.pos;
+        if ([0, 1].some(up => this.world.kind(Math.floor(x), Math.floor(y + up), Math.floor(z)).seen.name === 'lava')) this.in_lava++;
+        if (!this.flows || this.trace.length % 30) return;
+        for (const [at, text] of [...this.world.blocks]) {
+            if (!text.startsWith('lava')) continue;
+            const far = Number(text.split('far=')[1] ?? 0);
+            const [lx, ly, lz] = at.split(',').map(Number);
+            const empty = (...to) => /^(air|(wall_)?torch)$/.test(this.world.kind(...to).seen.name);
+            if (empty(lx, ly - 1, lz)) this.world.set(lx, ly - 1, lz, 'lava far=0');
+            else if (far < 3 && !this.world.kind(lx, ly - 1, lz).seen.liquid) for (const [dx, , dz] of FACES.slice(2)) if (empty(lx + dx, ly, lz + dz)) this.world.set(lx + dx, ly, lz + dz, `lava far=${far + 1}`);
+        }
     }
 
     /** Whether attack may be down, as AttackHold.java. */
@@ -63,57 +113,67 @@ export class SimMiner extends SimBody {
         const may = block && (!this.only || this.only.some(at => at.join() === block.join()));
         if (hold.under && !this.world.kind(...hold.under.split(',').map(Number)).boxes.length) {
             if (hold.crack >= 0.75) hold.pause = 5;
-            hold.under = null;
+            Object.assign(hold, { under: null, digging: false });
         }
-        if (!hold.down && !may) return false;
+        if (!hold.down) hold.pause = 0;
+        if (!hold.down && !may) return this._comesUp();
+        if (!block) hold.digging = false;
         if (!block || hold.pause > 0) {
             if (block) hold.pause--;
-            hold.under = null;
             return true;
         }
-        const after = hold.under === block.join() ? hold.crack + speed : speed >= 1 ? 1 : 0;
+        const after = hold.down && hold.under === block.join() ? hold.crack + speed : speed >= 1 ? 1 : 0;
         if (!may && (speed >= 0.5 || after >= 0.5)) {
-            hold.under = null;
-            return false;
+            return this._comesUp();
         }
-        Object.assign(hold, { under: block.join(), crack: after });
+        if (speed < 1) Object.assign(hold, { under: block.join(), crack: after, digging: true });
         return true;
+    }
+
+    _comesUp() {
+        const { hold_state: hold } = this;
+        Object.assign(hold, { crack: hold.digging ? 0 : hold.crack, digging: false, pause: 0 });
+        return false;
     }
 
     /** Digs what the crosshair is on, as the game: it waits 5 ticks after each block, but only while the button is held on one. */
     _dig() {
         const block = this.has_control && this.keys.includes('attack') ? this.state.target?.block : undefined;
-        if (!this.has_control || !this.keys.includes('attack')) Object.assign(this.hold_state, { down: false, under: null, pause: 0 });
+        if (!this.has_control || !this.keys.includes('attack')) this.hold_state.down = this._comesUp();
         const name = this.state.target?.name;
         const speed = block ? 1 / this._ticks(name) : 0;
         const down = this.has_control && this.keys.includes('attack') && this._holds(block, speed);
-        if (down && !this.hold_state.down) this.presses++;
+        const pressed = down && !this.hold_state.down;
+        if (pressed) this.presses++;
         this.hold_state.down = down;
         if (!down || !block) {
-            this.cracked = null;
+            if (this.destroying) this.progress = 0;
+            this.destroying = false;
             return;
         }
         if (this.delay > 0) {
             this.delay--;
             return;
         }
-        if (this.cracked !== block.join()) {
-            this.cracked = block.join();
-            this.progress = 0;
-            if (speed < 1) return;
+        const begins = pressed && !this.destroying || this.cracked !== block.join();
+        if (begins && speed < 1) {
+            Object.assign(this, { cracked: block.join(), progress: 0, destroying: true });
+            return;
         }
-        this.progress += speed;
-        if (this.progress > 0 && this.broke_at) {
+        const at_once = begins; // which leaves the crack in the other block as it is
+        if (!at_once) this.progress += speed;
+        if ((at_once || this.progress > 0) && this.broke_at) {
             this.pauses.push(this.trace.length - this.broke_at);
             this.broke_at = null;
         }
-        if (this.progress < 0.9999) return;
-        this.cracked = null;
+        if (!at_once && this.progress < 0.9999) return;
+        if (!at_once) Object.assign(this, { cracked: null, destroying: false });
         this.delay = speed < 1 ? 5 : 0;
         this.broke_at = this.trace.length;
         this.broken.push([...block, name].join());
+        if (this.gives_back) this.back.push([this.trace.length + this.gives_back, block, this.world.blocks.get(block.join()) ?? 'grass_block']);
         this.world.set(...block, 'air');
-        this.falling.push([block[0], block[1] + 1, block[2]]);
+        this.falling.push(...FACES.map(face => face.map((v, i) => v + block[i])));
         if (/_leaves$/.test(name)) return;
         const [x, y, z] = block;
         const off = () => 0.5 + (this.random() - 0.5) * 0.5;
@@ -135,7 +195,7 @@ export class SimMiner extends SimBody {
         const inBody = Math.abs(at[0] + 0.5 - x) < 0.8 && Math.abs(at[2] + 0.5 - z) < 0.8 && at[1] < y + 1.8 && at[1] + 1 > y;
         const before = this.world.kind(...at);
         if (before.boxes.length || inBody && !torch || torch && target.side[1] < 0) return;
-        this.world.set(...at, torch && target.side[1] === 0 ? 'wall_torch' : name);
+        this.world.set(...at, torch && target.side[1] === 0 ? `wall_torch facing=${SIDES[FACES.findIndex(face => face.join() === target.side.join())]}` : name);
         this.placed.push([...at, name].join());
         if (--this.items[name] === 0) delete this.items[name];
     }
@@ -152,7 +212,7 @@ export class SimMiner extends SimBody {
     }
 
     _ticks(name) {
-        return /_leaves$/.test(name) ? 6 : /_log$/.test(name) ? 60 : 18;
+        return (/_leaves$/.test(name) ? 6 : /_log$/.test(name) ? 60 : 18) / this.tool;
     }
 
     _items() {

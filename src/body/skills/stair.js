@@ -16,11 +16,20 @@ const KNOWN_WAY = 96; // blocks. From further away than this it is quicker to di
 const WALLS_WITHIN = 12;
 const MOST_WALLS = 4;
 const MOST_FALLING = 24; // times that sand or gravel comes down into one step
-const FALLING = 12; // states until sand has come down a few blocks
-const MOST_LEVEL = 3; // steps in a row
+const FALLING = 18; // states until sand has come down three blocks
+const MOST_AGAIN = 2; // times that a block which does not fall is dug in one place. A server can put it back
+const HANGS_WITHIN = 5; // blocks over the feet
+const LANDS = 20; // states until one who is just stepping down stands
+const PLUGS = 2;
+const MOST_TRIES = 2;
+const CLEAR_OF_LAVA = 5; // blocks from where it can come down
+const MOST_LEVEL = 3; // steps in a row that have to be dug
+const MOST_WALKED = 32; // and that are open already
 const MOST_STEPS = 400;
 const BACK_OFF = 6; // steps back from lava
 const FRESH_MS = 60000; // stone by hand takes 8 seconds a block
+// what a hole can be closed with, and is found everywhere
+const FILLS = /^(cobblestone|cobbled_deepslate|dirt|stone|deepslate|netherrack|andesite|diorite|granite|tuff)$/;
 const TORCH = /^(soul_|copper_)?torch$/;
 
 // what lies in the ground by itself. Anything else can be part of what somebody built
@@ -28,6 +37,11 @@ const NATURAL = new RegExp('^(stone|granite|diorite|andesite|deepslate|tuff|calc
     '(red_)?sand|suspicious_(sand|gravel)|gravel|(red_)?sandstone|((white|orange|yellow|brown|red|light_gray)_)?terracotta|snow|snow_block|(packed_|blue_)?ice|' +
     '(pale_)?moss_block|(pale_)?moss_carpet|.*_ore|raw_(iron|copper)_block|amethyst_block|dripstone_block|(smooth_)?basalt|blackstone|netherrack|(crimson|warped)_nylium|' +
     'soul_sand|soul_soil|magma_block|end_stone|obsidian|sculk|sculk_vein|infested_(stone|deepslate)|muddy_mangrove_roots|mangrove_roots|bedrock)$');
+
+// what breaks and drops when the block it is on, hangs from or leans on is gone
+const STANDS = /torch$|rail$|_door$|carpet$|^redstone_wire$|^(repeater|comparator|cake|bell|lever|flower_pot|scaffolding)$|^potted_|_pressure_plate$|_sign$|_banner$|lantern$|candle$|_button$|_sapling$|^(wheat|carrots|potatoes|beetroots|nether_wart|farmland)$/;
+const HANGS = /_hanging_sign$|lantern$|^(bell|lever)$|_button$/;
+const LEANS = /wall_torch$|_wall_sign$|_wall_banner$|_wall_fan$|^(ladder|lever|bell|tripwire_hook|cocoa)$|_button$/;
 
 /** The blocks of the next column to open and the one to stand on then, as heights over the feet, in the order to dig them. */
 const STEPS = {
@@ -62,6 +76,7 @@ class Stair {
         this.any_tool = any_tool;
         this.dug = {}; // how many, by name
         this.dug_at = new Map(); // when, by place
+        this.was = new Map(); // what was dug there
         this.looked = new Map(); // what the mod told of a place when asked, which can be newer than the memory
         this.ahead = new Map(); // what may break on the way to the next step, by place
         this.with_tool = null; // the name of the last block dug, for which the tool is in hand
@@ -74,17 +89,42 @@ class Stair {
 
     /** Gets ready where the player stands. @returns why it cannot be begun, or null. */
     async start() {
-        const state = await this.ctx.nextState();
+        let state = await this.ctx.nextState();
+        for (let i = 0, still = 0; i < LANDS && still < 2 && !state.in_water; i++) {
+            const before = state;
+            state = await this.ctx.nextState();
+            still = state.on_ground && distance(before, state) < 0.02 ? still + 1 : 0;
+        }
         if (state.gamemode === 'spectator' || state.gamemode === 'adventure') return `You cannot dig in ${state.gamemode} mode.`;
         if (state.in_water) return 'You are in water, which would run into what you dig. Get on dry ground first.';
         if (!state.on_ground) return 'You are not standing on the ground.';
         if (state.gamemode === 'creative') this.any_tool = true;
-        // a slab or a path is a little lower than a whole block
-        this.at = [Math.floor(state.x), Math.round(state.y), Math.floor(state.z)];
+        try {
+            this.at = await this.standsOn(state);
+            await this.walk(this.at);
+        } catch (error) {
+            if (!(error instanceof Blocked)) throw error;
+            return `You cannot begin here: ${error.message}.`;
+        }
         this.began = this.at;
         this.trail.push(this.at);
-        await this.walk(this.at);
         return null;
+    }
+
+    /** The place it stands in. At an edge the middle of the body is over the hole beside the block that carries it. */
+    async standsOn({ x, y, z }) {
+        const feet = Math.round(y); // a slab or a path is a little lower than a whole block
+        const over = (v) => [...new Set([Math.floor(v), Math.floor(v - 0.3), Math.floor(v + 0.3)])];
+        const places = over(x).flatMap(px => over(z).map(pz => [px, feet, pz]));
+        if (places.length === 1) return places[0];
+        places.sort((a, b) => Math.hypot(a[0] + 0.5 - x, a[2] + 0.5 - z) - Math.hypot(b[0] + 0.5 - x, b[2] + 0.5 - z));
+        for (const at of places) {
+            const under = [at[0], feet - 1, at[2]];
+            const inside = this.memory.get(...at);
+            if (inside && !isFree(inside) && inside.top >= 1) continue; // a wall it leans on
+            if (carries(this.memory.get(...under) ?? await this.see(under))) return at;
+        }
+        throw new Blocked('nothing firm is under you');
     }
 
     column(direction, up) {
@@ -104,31 +144,67 @@ class Stair {
     checkLiquid(at) {
         const found = this.liquidAt(at);
         if (!found) return;
-        this.lava ||= found.name === 'lava';
+        this.opened = { cell: at, liquid: found };
         throw new Blocked(`${found.name === 'lava' ? 'lava' : 'water'} at ${placeText([found.x, found.y, found.z])}`, true);
     }
 
     /** What is wrong with a step in a direction by what is known already, or null. */
     objection(kind, direction) {
         const { open, floor } = STEPS[kind];
+        const hangs = this.hangsOver();
+        if (hangs) return `${hangs.name} at ${placeText([hangs.x, hangs.y, hangs.z])}, which would come down on you`;
         for (const up of open) {
             const at = this.column(direction, up);
             const liquid = this.liquidAt(at);
+            // one that broke on the way there has let it in already
+            if (liquid && (this.ahead?.has(at.join()) || this.dug_at?.has(at.join()))) this.checkLiquid(at);
             if (liquid) return `${liquid.name} at ${placeText([liquid.x, liquid.y, liquid.z])}`;
             const block = this.memory.get(...at);
             if (block && !isFree(block) && !mayDig(block)) return this.notMine(block, at);
+            const held = block && !isFree(block) && this.heldBy(at);
+            if (held) return this.holds(block, at, held);
         }
         const at = this.column(direction, floor);
         const ground = this.memory.get(...at);
-        return ground && !carries(ground) ? this.noGround(ground, at) : null;
+        return ground && !carries(ground) ? this.noGround(ground, at, kind) : null;
+    }
+
+    /** Sand or gravel over the own head, with nothing under it. It comes down when what is beside it is dug, or falls. */
+    hangsOver() {
+        const [x, y, z] = this.at;
+        for (let up = 2; up <= HANGS_WITHIN; up++) {
+            const block = this.memory.get(x, y + up, z);
+            if (!block) return null;
+            if (!isFree(block)) return FALLS.test(block.name) ? block : null;
+        }
+        return null;
+    }
+
+    /** What was seen that would break with a block, or null. */
+    heldBy([x, y, z]) {
+        const above = this.memory.get(x, y + 1, z);
+        if (above && !NATURAL.test(above.name) && (STANDS.test(above.name) && !/wall_/.test(above.name) || FALLS.test(above.name))) return above;
+        const below = this.memory.get(x, y - 1, z);
+        if (below && HANGS.test(below.name)) return below;
+        for (const [way, [dx, dz]] of DIRECTIONS.entries()) {
+            const beside = this.memory.get(x + dx, y, z + dz);
+            // it looks away from what it is on
+            if (beside && LEANS.test(beside.name) && (!beside.facing || beside.facing === SIDES[way])) return beside;
+        }
+        return null;
+    }
+
+    holds({ name }, at, held) {
+        return `${name} at ${placeText(at)}, which holds ${held.name}`;
     }
 
     notMine({ name }, at) {
         return HURTS.has(name) ? `${name} at ${placeText(at)}` : `${name} at ${placeText(at)}, which somebody may have built`;
     }
 
-    noGround(block, [x, y, z]) {
+    noGround(block, [x, y, z], kind) {
         if (!isFree(block)) return `${block.name} at ${placeText([x, y, z])}`;
+        if (kind === 'up') return 'there being no wall near you that a stair could go up in';
         let deep = 1;
         while (deep < 30) {
             const under = this.memory.get(x, y - deep, z);
@@ -149,7 +225,18 @@ class Stair {
         return [this.memory.get(...at), this.looked.get(at.join())].find(known => known?.seen_at > since && (known.seen_at > dug || isFree(known)));
     }
 
-    /** The same, and if that is nothing it looks there. */
+    /** Whether a place that was seen once can be seen from here. */
+    async shows(at) {
+        if (!this.memory.get(...at)) return false;
+        try {
+            return !!await this.see(at);
+        } catch (error) {
+            if (error instanceof Blocked) return false;
+            throw error;
+        }
+    }
+
+    /** What is at a place, for which it looks there if need be. */
     async see(at) {
         const known = await this.known(at);
         if (known) return known;
@@ -173,6 +260,8 @@ class Stair {
                 continue;
             }
             if (!mayDig(block)) throw new Blocked(this.notMine(block, at));
+            const held = this.heldBy(at);
+            if (held) throw new Blocked(this.holds(block, at, held));
             blocks.push({ at, name: block.name });
         }
         return blocks;
@@ -183,25 +272,44 @@ class Stair {
         const { ctx } = this;
         let falls = 0; // states until nothing more can have come down
         let fell = 0;
+        const times = new Map(); // that each place was dug, when nothing fell into it
         const ask = async () => {
             for (;;) {
                 const blocks = await this.left(cells);
+                for (const { at, name } of blocks) if ((times.get(at.join()) ?? 0) >= MOST_AGAIN) this.comesBack(at, name);
                 if (blocks.length || falls <= 0) return blocks;
                 falls--;
                 await ctx.nextState();
             }
         };
         let last = null;
+        const highest = Math.max(...cells.map(at => at[1])) + 1;
+        const free = (at) => !!this.memory.get(...at) && isFree(this.memory.get(...at));
+        const empty = new Set([...cells, [cells[0][0], highest, cells[0][2]]].filter(free).map(at => at.join()));
+        /** Whether sand may be coming down on a place that was dug. While it is on its way, nothing shows where it lay. */
+        const mayFall = ([x, y, z]) => {
+            empty.add([x, y, z].join());
+            let may = false;
+            for (let up = y + 1; up <= highest; up++) {
+                const block = this.memory.get(x, up, z);
+                if (block && !isFree(block)) return FALLS.test(block.name);
+                if (empty.has([x, up, z].join())) continue;
+                empty.add([x, up, z].join());
+                may = true;
+            }
+            return may;
+        };
         try {
             await digAll(ctx, async () => {
                 if (last) {
                     // what lay on it or behind it was perhaps not in view before
                     for (let i = 0; i < 2; i++) await ctx.nextState();
                     this.checkLiquid(last.at);
-                    const [x, y, z] = last.at;
-                    const down = FALLS.test(last.name) || FALLS.test(this.memory.get(x, y + 1, z)?.name);
+                    const may_fall = mayFall(last.at);
+                    const down = FALLS.test(last.name);
                     if (down && ++fell > MOST_FALLING) throw new Blocked(`more and more comes down at ${placeText(cells[0])}`);
-                    falls = down ? FALLING : falls - 2;
+                    if (!down) times.set(last.at.join(), (times.get(last.at.join()) ?? 0) + 1);
+                    falls = down || may_fall ? FALLING : falls - 2;
                     last = null;
                 }
                 return ask();
@@ -210,7 +318,7 @@ class Stair {
                 this.ahead.set(block.at.join(), block.name);
                 this.count(block.at);
                 this.with_tool = block.name;
-            } });
+            }, fell: block => { last = block; } });
         } catch (error) {
             if (error instanceof CannotDig) throw new Blocked(`${error.block.name} at ${placeText(error.block.at)}: ${error.message}`);
             throw error;
@@ -223,8 +331,25 @@ class Stair {
         const name = this.ahead.get(key);
         if (!name) return;
         this.ahead.delete(key);
-        this.dug[name] = (this.dug[name] ?? 0) + 1;
+        if (!this.was.has(key) || FALLS.test(name)) this.dug[name] = (this.dug[name] ?? 0) + 1;
+        this.was.set(key, name);
         this.dug_at.set(key, Date.now());
+    }
+
+    comesBack(at, name) {
+        // others that were dug with it come back too, seen or not
+        for (const [key, { x, z }] of [...this.was.keys()].map(key => [key, { x: Number(key.split(',')[0]), z: Number(key.split(',')[2]) }])) {
+            if (x !== at[0] || z !== at[2]) continue;
+            this.dug[this.was.get(key)]--;
+            this.was.delete(key);
+        }
+        throw new Blocked(`${name} at ${placeText(at)}, which comes back when you dig it. The place may be protected`, true);
+    }
+
+    /** Whether a block that was dug is there again, which a server does that does not let the player dig. */
+    isBack(at) {
+        const block = this.memory.get(...at);
+        return !!block && !FALLS.test(block.name) && block.name === this.was.get(at.join()) && block.seen_at > this.dug_at.get(at.join());
     }
 
     /** The places of the next step that can be dug while going there: all is known of them, and the tool is in hand. */
@@ -241,8 +366,9 @@ class Stair {
     /**
      * Walks to the middle of a block beside this one, or of this one. The way is known to be free.
      * @param {number[][] | null} [dig] - what it may dig on the way. The button stays down, unless it is null.
+     * @param {boolean} [careful] - stops when lava or water shows beside the way.
      */
-    async walk(to, dig = null) {
+    async walk(to, dig = null, careful = true) {
         const { ctx } = this;
         const { body } = ctx;
         const goal = { x: to[0] + 0.5, y: to[1], z: to[2] + 0.5 };
@@ -274,10 +400,14 @@ class Stair {
                 }
                 before = state;
                 state = await ctx.nextState();
+                // what breaks on the way can have lava behind it
+                if (careful) for (const at of [...dig ?? [], to, [to[0], to[1] + 1, to[2]]]) this.checkLiquid(at);
             }
         } finally {
             if (held && body.has_control) await body.hold(there && dig ? ['attack'] : [], dig ?? undefined);
         }
+        const back = [0, 1, 2].map(up => [to[0], to[1] + up, to[2]]).find(at => this.isBack(at));
+        if (back) this.comesBack(back, this.was.get(back.join()));
         if (!there) throw new Blocked(`you could not step to ${placeText(to)}`, true);
     }
 
@@ -318,12 +448,20 @@ class Stair {
         const cells = open.map(up => this.column(direction, up));
         const under = this.column(direction, floor);
         const checkGround = async () => {
-            const ground = await this.see(under);
+            let ground = await this.see(under);
+            if (FALLS.test(ground.name)) {
+                // what lay on it was dug, and with a hole below it goes down a moment later
+                for (let i = 0; i < FALLING; i++) await this.ctx.nextState();
+                ground = await this.see(under);
+                const below = this.memory.get(under[0], under[1] - 1, under[2]);
+                if (below && isFree(below)) throw new Blocked(`${ground.name} at ${placeText(under)}, which has nothing under it`, kind === 'down');
+            }
             this.checkLiquid(under);
             // below is a hole into something that one does not jump into, also when another direction would do
-            if (!carries(ground)) throw new Blocked(this.noGround(ground, under), kind === 'down');
+            if (!carries(ground)) throw new Blocked(this.noGround(ground, under, kind), kind === 'down');
         };
-        if (kind !== 'down') await checkGround(); // it shows before anything is dug
+        // it shows before anything is dug, but for a level step out of a hole
+        if (kind === 'up' || kind === 'level' && await this.shows(under)) await checkGround();
         await this.openAll(cells);
         await checkGround();
         await this.light(direction, rise + 1);
@@ -334,10 +472,17 @@ class Stair {
         const next = this.column(direction, rise);
         const ahead = more ? this.aheadOf(kind, direction, next) : null;
         for (const at of ahead ?? []) this.ahead.set(at.join(), this.memory.get(...at).name);
-        await this.walk(next, ahead);
-        this.at = next;
-        this.direction = direction;
-        this.trail.push(this.at);
+        try {
+            await this.walk(next, ahead);
+        } finally {
+            // it can stop on the way, and be there already
+            const { x, z } = this.ctx.body.state;
+            if (Math.floor(x) === next[0] && Math.floor(z) === next[2]) {
+                this.at = next;
+                this.direction = direction;
+                this.trail.push(next);
+            }
+        }
     }
 
     /** Whether the next step up, straight on, is there already. */
@@ -355,12 +500,33 @@ class Stair {
         return [0, 1, 2, 3].filter(way => this.direction === null || turn(way) < 100).sort((a, b) => turn(a) - turn(b));
     }
 
+    /** Why it has to stop when lava or water shows against something that it opened, or null. */
+    async letIn() {
+        for (let i = 0; i < 2; i++) await this.ctx.nextState(); // what was opened last is seen a little later
+        for (const key of [...this.dug_at.keys(), ...this.ahead.keys()]) {
+            const at = key.split(',').map(Number);
+            const block = this.memory.get(...at);
+            const liquid = block && isFree(block) && this.liquidAt(at);
+            if (!liquid) continue;
+            this.opened = { cell: at, liquid };
+            return `${liquid.name} at ${placeText([liquid.x, liquid.y, liquid.z])}`;
+        }
+        return null;
+    }
+
     /** A step in the first direction that works. @returns {Promise<string | null>} why there is none, or null. */
     async advance(kind, more = true) {
         const { yaw } = await this.ctx.nextState();
         let why = null;
         for (const way of this.ways(yaw)) {
-            const known = this.objection(kind, way);
+            let known;
+            try {
+                known = this.objection(kind, way);
+            } catch (error) {
+                if (!(error instanceof Blocked)) throw error;
+                this.ended = true;
+                return error.message;
+            }
             if (known) {
                 why ??= known;
                 continue;
@@ -371,6 +537,7 @@ class Stair {
             } catch (error) {
                 if (!(error instanceof Blocked)) throw error;
                 await this.letGo();
+                await this.freeHead();
                 why = error.message;
                 if (error.final) {
                     this.ended = true;
@@ -385,21 +552,136 @@ class Stair {
         if (this.ctx.body.has_control) await this.ctx.body.hold([]);
     }
 
-    /** Away from lava that may run in. */
-    async backOff() {
-        const [x, y, z] = this.trail[Math.max(0, this.trail.length - 1 - BACK_OFF)];
-        if (this.trail.length > 1) await travelTo(this.ctx, { name: 'the stair', point: { x: x + 0.5, y, z: z + 0.5 } }, 1, SEARCH);
-        await this.ctx.body.hold([]);
+    /** Digs sand or gravel out of the own face, which comes down when what is beside it is dug. */
+    async freeHead() {
+        const { ctx } = this;
+        const { body } = ctx;
+        for (let i = 0; i < MOST_FALLING * 20; i++) {
+            const { x, y, z, target } = await ctx.nextState();
+            const head = [Math.floor(x), Math.floor(y + 1.62), Math.floor(z)];
+            const inside = target?.block?.join() === head.join() && FALLS.test(target.name);
+            if (!inside && this.freeing && i - this.freeing < FALLING) continue; // more may be on its way
+            if (!inside) break;
+            this.freeing = i || 1;
+            await body.hold(['attack'], head);
+        }
+        if (this.freeing) await this.letGo();
+        this.freeing = 0;
+    }
+
+    /** Fills the hole through which lava or water comes, with something from the hotbar. @returns the name of it, or null. */
+    async plug() {
+        const { ctx } = this;
+        // where it runs already is where it comes in, the highest first
+        const runs = [...this.dug_at.keys(), ...this.ahead.keys()].map(key => key.split(',').map(Number))
+            .filter(at => this.memory.get(...at)?.liquid || this.memory.get(...at)?.name === 'lava').sort((a, b) => b[1] - a[1]);
+        const cell = runs[0] ?? this.opened.cell;
+        const [x, y, z] = cell;
+        const mine = [this.at, [this.at[0], this.at[1] + 1, this.at[2]]].some(at => at.join() === cell.join());
+        const now = this.memory.get(...cell);
+        if (mine || !now || now.top !== undefined) return null;
+        const { items } = await ctx.body.inventory();
+        ctx.check();
+        const filler = items.find(({ slot, name }) => slot < HOTBAR && FILLS.test(name));
+        if (!filler) return null;
+        // nothing can be placed where a part of the body is
+        const { x: px, z: pz } = await ctx.nextState();
+        if (Math.abs(x + 0.5 - px) < 0.85 && Math.abs(z + 0.5 - pz) < 0.85) {
+            try {
+                await this.walk(this.at, null, false);
+            } catch (error) {
+                if (error instanceof Blocked) return null;
+                throw error;
+            }
+        }
+        let tries = 0; // it has no time for many
+        const sides = [['up', [0, -1, 0]], ['west', [1, 0, 0]], ['east', [-1, 0, 0]], ['north', [0, 0, 1]], ['south', [0, 0, -1]], ['down', [0, 1, 0]]];
+        for (const [side, [dx, dy, dz]] of sides) {
+            const block = this.memory.get(x + dx, y + dy, z + dz);
+            if (!block || block.top !== 1 || !NATURAL.test(block.name)) continue;
+            if ((await ctx.body.partOf([block.x, block.y, block.z], side)).x === undefined) continue;
+            ctx.check();
+            const { placed } = await placeAgainst(ctx, filler, [block.x, block.y, block.z], side, cell);
+            if (placed) return placed;
+            if (++tries >= MOST_TRIES) break;
+        }
+        return null;
+    }
+
+    /**
+     * After lava or water was let in: closes the hole, and when that cannot be goes to where it does not come.
+     * @returns {Promise<string>} what it did and how things are, to tell.
+     */
+    async getSafe() {
+        const { ctx } = this;
+        const closed = {};
+        // it does not follow up a stair, and to get out is quicker than to close the hole. Down one it does
+        const up = this.at[1] < this.began[1];
+        for (let i = 0; i < PLUGS && !up; i++) {
+            const { liquid } = this.opened;
+            const name = await this.plug();
+            if (!name) break;
+            closed[name] = (closed[name] ?? 0) + 1;
+            this.opened = null;
+            // it can come through another hole as well
+            for (const key of this.dug_at.keys()) {
+                const at = key.split(',').map(Number);
+                const block = this.memory.get(...at);
+                if (block && isFree(block) && this.liquidAt(at)) this.opened = { cell: at, liquid: this.liquidAt(at) };
+            }
+            if (!this.opened) return ` You closed the hole to the ${liquid.name} with ${Object.entries(closed).map(([block, count]) => `${count} ${block}`).join(', ')}.`;
+        }
+        const { liquid } = this.opened;
+        const before = await ctx.nextState();
+        await this.away(liquid);
+        const state = await ctx.nextState();
+        const [x, y, z] = [Math.floor(state.x), Math.floor(state.y + 0.01), Math.floor(state.z)];
+        if ([0, 1].some(up => this.memory.get(x, y + up, z)?.name === 'lava')) return ' YOU ARE STANDING IN LAVA. Get out of it at once.';
+        if (state.y > before.y + 0.5 && state.y > liquid.y) return ' You went back up from it.';
+        const far = Math.min(...this.trail.map(([tx, , tz]) => Math.hypot(tx + 0.5 - state.x, tz + 0.5 - state.z)));
+        return far >= CLEAR_OF_LAVA ? ` You went away from it, for the ${liquid.name} can come down the stair.`
+            : ` The ${liquid.name} can come to where you are, so go somewhere else or close the hole.`;
+    }
+
+    /** Away from what may run in: up the stair again, or out of its foot. */
+    async away(liquid) {
+        const { ctx } = this;
+        const down = this.at[1] < this.began[1];
+        const back = this.trail.slice(down ? -1 - BACK_OFF : 0, -1).reverse();
+        const [x, y, z] = back.at(-1) ?? this.at;
+        if (back.length && !await travelTo(ctx, { name: 'the stair', point: { x: x + 0.5, y, z: z + 0.5 } }, 0.7, SEARCH)) {
+            this.at = [x, y, z];
+        } else {
+            // no way is found once lava stands in it, but step by step one gets out
+            try {
+                for (const at of back) {
+                    await this.walk(at, null, false);
+                    this.at = at;
+                }
+            } catch (error) {
+                if (!(error instanceof Blocked)) throw error;
+            }
+        }
+        await this.letGo();
+        if (down && back.length && this.at[1] > liquid.y) return;
+        // the furthest place around that is known, for it flows only a few blocks where the ground is level
+        const state = await ctx.nextState();
+        const from = (place) => Math.min(...this.trail.map(([x, , z]) => Math.hypot(x + 0.5 - place.x, z + 0.5 - place.z)), Math.hypot(liquid.x + 0.5 - place.x, liquid.z + 0.5 - place.z));
+        const places = standing(this.memory, this.at).filter(place => place.y > liquid.y || from(place) >= CLEAR_OF_LAVA)
+            .sort((a, b) => distance(a, state) - distance(b, state));
+        for (const place of places.slice(0, 3)) if (!await travelTo(ctx, { name: 'a place away from it', point: place }, 1, SEARCH)) break;
+        await this.letGo();
     }
 
     /** What it did to the world, in words. */
     done() {
+        for (const [key, name] of this.was) if (this.isBack(key.split(',').map(Number))) this.dug[name]--;
         for (const key of [...this.ahead.keys()]) {
             const at = key.split(',').map(Number);
             const block = this.memory.get(...at);
             if (block && isFree(block)) this.count(at);
         }
-        const list = Object.entries(this.dug).map(([name, count]) => `${count} ${name}`).join(', ');
+        const list = Object.entries(this.dug).filter(([, count]) => count > 0).map(([name, count]) => `${count} ${name}`).join(', ');
         return `${list ? `You dug ${list}.` : 'You dug nothing.'}${this.torches ? ` You placed ${this.torches} ${this.torches === 1 ? 'torch' : 'torches'}.` : ''}`;
     }
 }
@@ -420,29 +702,39 @@ export async function digDown(ctx, { distance: blocks = 10 }) {
     let why = null;
     while (!why && top[1] - stair.at[1] < blocks) why = await stair.advance('down', top[1] - stair.at[1] < blocks - 1);
     await stair.letGo();
+    if (!why) why = await stair.letIn();
     const down = top[1] - stair.at[1];
-    const back = stair.lava && down;
-    if (back) await stair.backOff();
-    const way = down ? ` The stair begins at ${placeText(top)}, and you can walk back up.` : '';
-    if (why) ctx.fail(`You stopped ${blocksText(down)} down, because of ${why}${back ? ', and went back up from it' : ''}. You are at ${await here(ctx)}.${way} ${stair.done()}`);
+    const safe = stair.opened ? await stair.getSafe() : '';
+    const fell = ctx.body.state.y < stair.at[1] - 1;
+    const way = down ? ` The stair begins at ${placeText(top)}${safe || fell ? '' : ', and you can walk back up'}.` : '';
+    if (why) ctx.fail(`You stopped ${blocksText(down)} down, because of ${why}.${safe} You are at ${await here(ctx)}.${way} ${stair.done()}`);
     else ctx.log(`You are ${blocksText(down)} further down, at ${await here(ctx)}.${way} ${stair.done()}`);
+}
+
+/** Places seen nearby that one can stand on. */
+function standing(memory, [cx, cy, cz]) {
+    const found = [];
+    for (let x = cx - WALLS_WITHIN; x <= cx + WALLS_WITHIN; x++) for (let z = cz - WALLS_WITHIN; z <= cz + WALLS_WITHIN; z++) for (let y = cy - 3; y <= cy + 6; y++) {
+        const ground = memory.get(x, y - 1, z);
+        if (ground && carries(ground) && [0, 1].every(up => { const block = memory.get(x, y + up, z); return block && isFree(block); })) found.push({ x: x + 0.5, y, z: z + 0.5 });
+    }
+    return found;
 }
 
 /** Places seen nearby to stand on, from which a stair can go up into a wall, the nearest first. */
 function walls(stair, state) {
     const { memory } = stair;
-    const [cx, cy, cz] = stair.at;
-    const found = [];
-    for (let x = cx - WALLS_WITHIN; x <= cx + WALLS_WITHIN; x++) for (let z = cz - WALLS_WITHIN; z <= cz + WALLS_WITHIN; z++) for (let y = cy - 3; y <= cy + 6; y++) {
-        const ground = memory.get(x, y - 1, z);
-        if (!ground || !carries(ground) || ![0, 1, 2].every(up => { const block = memory.get(x, y + up, z); return block && isFree(block); })) continue;
-        const from = Object.assign(Object.create(Stair.prototype), { memory, at: [x, y, z] });
-        const wall = [0, 1, 2, 3].some(way => {
+    const found = standing(memory, stair.at).filter(place => {
+        const at = [Math.floor(place.x), place.y, Math.floor(place.z)];
+        const over = memory.get(at[0], at[1] + 2, at[2]);
+        if (!over || !isFree(over)) return false;
+        const from = Object.assign(Object.create(Stair.prototype), { memory, at });
+        return [0, 1, 2, 3].some(way => {
             const next = memory.get(...from.column(way, 0));
-            return next && carries(next) && !from.objection('up', way);
+            const face = memory.get(...from.column(way, 1)); // else it is only a step up
+            return next && carries(next) && face && !isFree(face) && !from.objection('up', way);
         });
-        if (wall) found.push({ x: x + 0.5, y, z: z + 0.5 });
-    }
+    });
     return found.sort((a, b) => distance(a, state) - distance(b, state));
 }
 
@@ -469,13 +761,14 @@ export async function goToSurface(ctx) {
     if (cannot) return ctx.fail(cannot + why_not);
     const tried = [];
     let level = 0;
+    let walked = 0;
     let why = null;
     for (let steps = 0; steps < MOST_STEPS && !why && !isOutside(await ctx.nextState(), body.memory); steps++) {
         // to jump up there has to be room over the head
         const over = await stair.see([stair.at[0], stair.at[1] + 2, stair.at[2]]);
         const problem = isFree(over) ? await stair.advance('up') : 'a low roof';
         if (!problem) {
-            level = 0;
+            level = walked = 0;
             continue;
         }
         if (stair.ended) {
@@ -495,15 +788,18 @@ export async function goToSurface(ctx) {
                 continue;
             }
         }
-        const blocked = ++level > MOST_LEVEL ? problem : await stair.advance('level');
+        const had = stair.was.size;
+        const blocked = level >= MOST_LEVEL || walked >= MOST_WALKED ? problem : await stair.advance('level');
+        if (stair.was.size > had) level++;
+        else walked++;
         if (blocked) why = problem === 'a low roof' ? blocked : problem;
     }
     await stair.letGo();
-    if (stair.lava) await stair.backOff();
+    const safe = stair.opened ? await stair.getSafe() : '';
     // the last of it needs no digging
     for (let i = 0; i < 2 && !why && stair.isOpenUp(); i++) if (await stair.advance('up', false)) break;
     state = await ctx.nextState();
     const up = Math.round(state.y) - stair.began[1];
     if (isOutside(state, body.memory)) ctx.log(`You are in the open, at ${await here(ctx)}. You came up ${blocksText(up)} by a stair that begins at ${placeText(stair.began)}. ${stair.done()}${why_not}`);
-    else ctx.fail(`You did not get into the open${why ? `, because of ${why}` : ''}. You are at ${await here(ctx)}, ${blocksText(up)} further up than before. ${stair.done()}${why_not}`);
+    else ctx.fail(`You did not get into the open${why ? `, because of ${why}` : ''}.${safe} You are at ${await here(ctx)}, ${blocksText(up)} further up than before. ${stair.done()}${why_not}`);
 }
