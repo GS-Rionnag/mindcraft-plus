@@ -212,6 +212,29 @@ test('in a passage one wide it backs off for them', async () => {
     assert.ok(body.pushed <= 2, `${body.pushed} ticks in each other`);
 });
 
+test('it does not get into the way of somebody who comes through a passage', async () => {
+    // It may not have seen the ground behind it. Or it has, steps round the end of the wall, and does not see them from there.
+    const wrong = [];
+    for (const looked of [false, true]) for (const begins of [1, 6, 12, 20]) for (const end of [0, 1]) for (const smooth of [false, true]) {
+        const world = new SimWorld();
+        for (const x of [-1, 1]) world.fill(x, 64, end, x, 66, 12, 'stone');
+        let from = Infinity;
+        const walks = route([begins, [0, -6]]);
+        const body = new SimCompany(world, { friend: { x: 0.5, z: 9.5, late: 4, smooth, drive: (friend, tick) => { if (tick > from) walks(friend); } } });
+        body.on_tick = () => { if (body.friend.arrived) body.ctx.interrupted = true; };
+        await runOn(body, async (ctx, params) => {
+            if (looked) for (const yaw of [120, 240, 0]) {
+                await ctx.body.aimAlong(yaw, 30);
+                for (let i = 0; i < 20; i++) await ctx.nextState();
+            }
+            from = body.ticks;
+            await follow(ctx, params);
+        }, { target: FRIEND });
+        if (body.pushed > 2) wrong.push(`${looked ? 'looked, ' : ''}after ${begins}, wall from ${end}${smooth ? ', smoothed' : ''}: ${body.pushed} ticks in each other`);
+    }
+    assert.deepEqual(wrong, []);
+});
+
 test('it follows round corners and over a gap by its own way', async () => {
     const world = new SimWorld();
     world.fill(-20, 64, 10, 3, 67, 10, 'stone');
