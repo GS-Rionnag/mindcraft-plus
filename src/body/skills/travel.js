@@ -1,7 +1,9 @@
 import { Planning } from '../path/plan.js';
 import { distance, flatDistance, yawTo } from './look.js';
-import { HURTS, isHidden, lineOver, swimOver } from './ground.js';
+import { HURTS, isHidden, isOpaque, lineOver, swimOver } from './ground.js';
 import { AirSearch, SWIM_STATES, isDeep, swimLength, wayToLand, wayUp } from './air.js';
+import { runView } from './run_view.js';
+import { person } from '../practice/limits.js';
 
 // Gets the body along a planned way. The planner gives moves from block to block. A person does not walk from middle to
 // middle: this heads for the furthest block of the way it can go to in a straight line, which rounds off the corners, and
@@ -9,9 +11,23 @@ import { AirSearch, SWIM_STATES, isDeep, swimLength, wayToLand, wayUp } from './
 
 const THINK_MS = 15; // of a state, which is 50 ms. Nearly all plans take less
 const REST_MS = 35; // and while it stands and waits for the plan, where nothing is late but the plan
-// The head moves only for a reason. Any pitch in here shows the ground ahead, so one in here is kept
+// Any pitch in here shows the ground ahead. How low the eyes rest on the way is in run_view.js
 const WALKING = [5, 35];
-const UPHILL = [-15, 12]; // what is over the head further on has to be seen too
+const DOWN_FAR = 8; // blocks ahead in which a step down is a reason to look down
+const NEAR_GOAL = 8; // blocks
+const NEAR_LOW = 37; // degrees. Lower than that, too little of the way is in view
+const ROOF_FAR = 10; // blocks without a roof until it is out in the open: in a cave the ceiling is now lower, now higher
+const NEAR_END = 6; // blocks to the end of the way it knows
+const SEARCHES = 10; // blocks without getting nearer
+const AGAIN = 10; // states after which a way round is planned again when more was seen
+const ON_SLOPE = 28; // degrees, when it runs down a slope after somebody
+const STEEP = 12; // blocks: a step down so near keeps the eyes from coming up, and so far past the last one they do
+const UP_FAR = 8; // blocks for which the head may stay up after a look up, as the next steps of a staircase need another
+const DEEP_FAR = 15; // blocks for which it stays as low as a look at the ground took it
+const FIRST_LOOK = 3; // blocks from where the walk begins
+const BELOW = 3; // blocks under the feet from which a goal is looked down to
+const FAR_BELOW = 6; // blocks under the feet from which only a hole or a long way leads to it
+const AROUND = 5; // degrees that the view may be off it before the head follows
 const IN_VIEW = 28; // degrees up or down from the middle of the view that are surely in it
 const LOOK_FAR = 16; // blocks of a straight line judged ahead
 const SPARE = 0.08; // room kept from corners
@@ -58,6 +74,23 @@ function keysTowards(state, { x, z }, least = 0.38) {
     return keys;
 }
 
+/**
+ * The lower half of a door, open or shut as whichever half was seen last. From close by the lower one is under the picture, and
+ * who goes by that one alone takes a door it just opened for shut, and shuts it with a second click.
+ */
+function wholeDoor(lower, upper) {
+    if (upper?.name !== lower.name || upper.open === lower.open || !(upper.seen_at > lower.seen_at)) return lower;
+    return { ...upper, y: lower.y, half: 'lower' };
+}
+
+/** Whether a way swims, or is much longer than straight on. */
+function isRoundabout(from, moves) {
+    if (moves.some(({ type }) => type === 'swim')) return true;
+    const points = [from, ...moves.map(({ to }) => middle(to))];
+    const length = points.slice(1).reduce((sum, point, i) => sum + flatDistance(point, points[i]), 0);
+    return length > 1.5 * flatDistance(points[0], points.at(-1)) + 3;
+}
+
 /** Thrown out of whatever it is doing under water when it has to go for air now. */
 class OutOfAir extends Error {}
 
@@ -70,6 +103,17 @@ class Traveller {
         this.body = ctx.body;
         this.memory = ctx.body.memory;
         this.goal = goal;
+        this.view = person();
+        this.states = 0; // since it set out
+        this.low_until = 0; // the state up to which the first look goes on
+        this.came = 0; // blocks since it set out
+        this.moves_on = false; // whether what it goes to moves, as somebody it follows
+        this.roof = false; // whether there is one over it, or was a few blocks ago
+        this.roof_to = 0; // how far it has come when there is none any more
+        this.up_to = 0; // how far it has come when the view goes down again after a look up
+        this.deep_to = 0; // how far it has come when a view lower than that comes up to it
+        this.steep_to = 0; // how far it has come when it is past the slope it is on
+        this.low_to = 0; // how far it has come when the view goes up again
         this.ignore = []; // points where looking taught nothing
         this.blocked = new Map(); // blocks a move to failed, and how often
         this.hung = 0; // states on the leaf of an open door
@@ -87,11 +131,14 @@ class Traveller {
         // for finding air. A way that failed on foot may still do
         this.waters = { get: (x, y, z) => { const key = `${x},${y},${z}`; return this.felt.get(key) ?? this.memory.get(x, y, z) ?? this.been.get(key); } };
         this.own = new Map(); // what must be where the body is, seen or not. It counts more than an old look
+        const seen = (x, y, z) => this.own.get(`${x},${y},${z}`) ?? this.memory.get(x, y, z);
         this.world = {
             get: (x, y, z) => {
                 const key = `${x},${y},${z}`;
                 // a way that failed twice is not tried a third time
-                return this.blocked.get(key) >= 2 ? { x, y, z, name: 'barrier', bottom: 0, top: 1 } : this.own.get(key) ?? this.memory.get(x, y, z);
+                if (this.blocked.get(key) >= 2) return { x, y, z, name: 'barrier', bottom: 0, top: 1 };
+                const block = seen(x, y, z);
+                return block?.half === 'lower' && block.open !== undefined ? wholeDoor(block, seen(x, y + 1, z)) : block;
             },
         };
     }
@@ -119,8 +166,13 @@ class Traveller {
 
     /** The pitch nearest to the present one that has a point in view. */
     glimpse(point) {
-        const down = Math.atan2(this.state.eye - point.y, flatDistance(point, this.state)) * 180 / Math.PI;
+        const down = this._down(point);
         return this.keep([down - IN_VIEW, down + IN_VIEW]);
+    }
+
+    /** How many degrees below the horizon a point is. */
+    _down(point) {
+        return Math.atan2(this.state.eye - point.y, flatDistance(point, this.state)) * 180 / Math.PI;
     }
 
     aimAt(point) {
@@ -288,13 +340,15 @@ class Traveller {
         }
         if (this._hanging()) return 'you are in the air and do not come down. You may be flying, or sitting on something';
         // what is walked to has moved
-        if (this.plan && distance(goal, this.planned_goal) > 1.5) this.replan = true;
+        if (this.plan && distance(goal, this.planned_goal) > 1.5) this.replan = this.moves_on = true;
         if (this.plan?.status === 'partial' && this.memory.learned !== this.learned && this._careless()) {
             // what it goes to look at came into view, or it has seen more by now and is nearly at the end of what it knew
             const end = this.moves.at(-1);
             const wait = this.memory.get(...blockOf(this.plan.look)) ? 2 : end && flatDistance(middle(end.to), state) < 7 ? 5 : 20;
             if (this.states_since_plan >= wait) this.replan = true;
         }
+        // a way round or through water was found before all of the ground was seen. There may be a better one by now
+        if (this.roundabout && this.memory.learned !== this.learned && this.states_since_plan >= AGAIN && this._careless()) this.replan = true;
         const left = distance(state, goal);
         this.walked = (this.walked ?? 0) + this.speed;
         if (left < (this.nearest ?? Infinity) - 1) {
@@ -451,7 +505,7 @@ class Traveller {
         const { state } = this;
         const from = this._foothold();
         const planning = new Planning(this.world, from, goal, { previous: this.plan?.look, ignore: this.ignore, breath: clamp(Math.floor(state.air / 15), 3, 20) });
-        this.thinking = { planning, goal, learned: this.memory.learned, walk_on: this.plan?.status === 'partial' && this._careless() };
+        this.thinking = { planning, goal, learned: this.memory.learned, walk_on: (this.plan?.status === 'partial' || this.plan && this.roundabout) && this._careless() };
         this.replan = false;
     }
 
@@ -468,6 +522,7 @@ class Traveller {
         this.sure = 0; // moves before this one are behind it. Those between it and index were left out for a straight line
         this.phase = null;
         this.leg = null;
+        this.roundabout = plan.status === 'found' && !state.in_water && isRoundabout(state, plan.moves);
         if (this.only_known && plan.status !== 'found') return 'it is not as it was remembered';
         if (plan.status === 'none') {
             this.hold([]);
@@ -544,6 +599,7 @@ class Traveller {
             this._ignore(point);
             return;
         }
+        this._lowAfter(this.glimpse(point));
         // to have it in view is enough. Straight at it is for what shows only in part
         const ways = [() => this.aim(yawTo(this.state, point), this.glimpse(point), 0.1), ...[0, 0.4, -0.4].map(up => () => this.aimAt({ ...point, y: point.y + up }))];
         // what is right under an edge shows from the edge. Sneaking, one does not fall off it
@@ -1038,19 +1094,92 @@ class Traveller {
 
     /** As it is, if that shows the ground ahead, or as little up or down as shows what has to be seen. */
     _pitch(yaw, line) {
-        const { state, plan } = this;
-        if (this.body.sees_all) return this.keep(WALKING);
-        if (plan.status === 'partial') {
-            const { look } = plan;
-            const flat = flatDistance(look, state);
-            if (flat < 12 && Math.abs(wrap(yawTo(state, look) - yaw)) < 40 && !this.memory.get(...blockOf(look))) return clamp(this.glimpse(look), -20, 50);
-        }
-        const [low, high] = line?.rises[0] < 4 ? UPHILL : WALKING;
+        const { state, plan, planned_goal: goal } = this;
+        this.states++;
+        this.came += this.speed;
+        const { look } = plan;
+        // what an edge hides comes into view by walking on, not by looking down. But down a slope it has to show in time for every step
+        const downhill = state.y - goal.y >= 2 && state.y - goal.y > flatDistance(goal, state) / 8;
+        const unseen = plan.status === 'partial' && !this.body.sees_all && flatDistance(look, state) < 12 &&
+            Math.abs(wrap(yawTo(state, look) - yaw)) < 40 && !this.memory.get(...blockOf(look)) && (downhill && look.y < state.y || !this._behindKnown(blockOf(look)));
+        let [low, high] = this._towardsBelow(runView(this.view, line?.rises[0] < 4 || this.came < this.up_to, this._staysLow(), this.came < this.deep_to));
         // a way to something high up, such as a ladder, shows only with the head up
-        const goal = this.planned_goal;
         const up = goal.y - state.y > 2 && flatDistance(goal, state) < 20 ? Math.atan2(goal.y - state.eye, flatDistance(goal, state)) * 180 / Math.PI : -90;
+        // on a slope one step hides the next, so there the eyes stay as they are. Up on the way and down again at a step is a nod
+        if (this.moves.slice(this.index).some(({ to }) => to[1] < state.y - 0.6 && flatDistance(middle(to), state) < STEEP)) {
+            this.steep_to = this.came + STEEP;
+            // running down after somebody they are low enough to show the ground behind each step in time. It jumps over what it did not see, and falls behind
+            if (this.moves_on && downhill && !this.roof) low = Math.max(low, ON_SLOPE);
+        }
+        if (this.came < this.steep_to) high = Math.max(high, WALKING[1]);
+        const searches = plan.status === 'partial' && !this.roof && !this.body.sees_all;
+        // going about in search of a way, it looks at the ground near it, or it has to come by twice
+        if (searches && this.walked > SEARCHES) [low, high] = [Math.max(low, this.view.run_view_slope), Math.max(high, WALKING[1])];
+        // where the way it knows ends close by, there may be an edge: the eyes stay on the ground there if they are
+        if (searches && look.y <= state.y && flatDistance(look, state) < NEAR_END) high = Math.max(high, WALKING[1]);
         const most = Math.max(IN_VIEW - up, -15);
-        return this.keep([Math.min(low, most), Math.min(high, most)]);
+        [low, high] = [Math.min(low, most), Math.min(high, most)];
+        // eyes that are low, as after digging, do not come up past the near thing it goes to, only to go down to it again a moment later
+        if (flatDistance(goal, state) < NEAR_GOAL) high = Math.max(high, Math.min(this._down(goal), NEAR_LOW));
+        if (!unseen) return this.keep([low, high]);
+        const down = this._down(look);
+        // it stays low as long as the higher view would not show what comes next
+        if (this.came < this.low_to && down - IN_VIEW > this.view.run_view_down) this.low_to = this.came + this.view.run_view_slope_blocks;
+        if (down - IN_VIEW <= high && down + IN_VIEW >= low) return this.keep([Math.max(low, down - IN_VIEW), Math.min(high, down + IN_VIEW)]);
+        const pitch = clamp(this.glimpse(look), -20, 50);
+        this._lowAfter(pitch);
+        if (pitch < this.view.run_view_up) this.up_to = this.came + UP_FAR;
+        return pitch;
+    }
+
+    /** The same view, or lower for a goal far below that no way is known to: the hole or the water that leads there is easily run past. */
+    _towardsBelow([low, high]) {
+        const { state, plan, planned_goal: goal } = this;
+        if (plan.status !== 'partial' || state.y - goal.y < BELOW) return [low, high];
+        // so low for a few steps down in the open is a nod at the top of every staircase. For a deep hole it is needed, or it does not see it
+        const deep = this.roof || state.y - goal.y > FAR_BELOW;
+        const down = Math.min(this._down(goal), deep ? runView(this.view, false, true)[1] : this.view.run_view_slope);
+        return down > high ? [Math.max(low, down - AROUND), down] : [low, high];
+    }
+
+    /** After a look down there is more to see down there soon, and up at once and down again is a nod. Only the look where a walk begins is just that. */
+    _lowAfter(pitch) {
+        if (pitch <= this.view.run_view_down) return;
+        if (pitch > this.view.run_view_slope + 2) this.deep_to = this.came + DEEP_FAR;
+        if (this.came < FIRST_LOOK) this.low_until = this.states + this.view.run_view_glimpse_ms / 50;
+        else {
+            this.low_to = this.came + this.view.run_view_slope_blocks;
+            this.steep_to = this.came + STEEP;
+        }
+    }
+
+    /**
+     * Whether the way goes down in a tunnel, or did a few steps ago, or it had to look down there. The view rests lower for the whole of it
+     * and does not go down at every step.
+     */
+    _staysLow() {
+        const { state, moves } = this;
+        if (!this._underRoof()) return false;
+        const far = this.came < this.low_to ? 2 * DOWN_FAR : DOWN_FAR; // up again only for a longer stretch
+        // a way that is known to its end has nothing to look for down there, as out of the door of a house and down its step
+        if (this.plan.status === 'partial') for (let i = this.index; i < moves.length; i++) {
+            if (flatDistance(middle(moves[i].to), state) > far) break;
+            if (moves[i].to[1] < state.y - 0.6) {
+                this.low_to = this.came + this.view.run_view_slope_blocks;
+                break;
+            }
+        }
+        return this.came < this.low_to || this.states < this.low_until;
+    }
+
+    /** In a tunnel there is nothing to see further on, and round each bend is more ground not seen yet. */
+    _underRoof() {
+        const [x, y, z] = blockOf(this.state);
+        const over = [2, 3, 4].map(up => this.memory.get(x, y + up, z));
+        // what is over it at a bend is often not seen yet, and then it is as it was a step before
+        if (over.some(isOpaque)) this.roof_to = this.came + ROOF_FAR;
+        else if (over.some(block => !block) && this.roof) this.roof_to = Math.max(this.roof_to, this.came + 0.01);
+        return this.roof = this.came < this.roof_to;
     }
 
     /** In the air: forwards, back or sideways, whatever brings it down on a point. */
@@ -1287,7 +1416,10 @@ class Traveller {
         const high = upper?.name === door?.name;
         const reach = high ? [x, y + 1, z] : [x, y, z];
         if (phase.name === 'near') {
-            this.aimAtOnce(reach, { x: x + 0.5, y: y + (high ? 1.1 : 0.6), z: z + 0.5 });
+            // as high as the view already is, if that is on the door, so that the head does not dip. When that did not open it, where it surely does
+            const across = state.eye - Math.tan(this.keep([-60, 60]) * Math.PI / 180) * flatDistance({ x: x + 0.5, z: z + 0.5 }, state);
+            const height = phase.tries ? y + (high ? 1.1 : 0.6) : clamp(across, y + 0.3, y + (high ? 1.7 : 0.8));
+            this.aimAtOnce([...reach, phase.tries], { x: x + 0.5, y: height, z: z + 0.5 });
             const target = state.target?.block;
             const on = target && target[0] === x && target[2] === z && (target[1] === y || high && target[1] === y + 1);
             if (this._stepOnto(middle(from), 0.2) && on) {
