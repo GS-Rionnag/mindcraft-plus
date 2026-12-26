@@ -64,6 +64,9 @@ requests, and writes its notes when the bot shortens the conversation. **It know
 names is in the request, or 20 to 40 blocks away towards something that is; a unit test checks each answer. Do not teach it a place, a seed or a chapter to make
 a day go better. How long it thinks is made up, by a fixed list.
 
+It has a clock, as a player has. After five minutes of play without any iron it follows the lanterns it has seen away from its house, from one to the next and once
+on past the last, until it comes to the rails, ladder or cobwebs of a mine. When it saw no such lantern, it searches as before.
+
 **The real Claude** plays only filmed days: the owner allowed three on one day of the calendar, over all agents, with 60
 questions in each at most and 90 in all.
 

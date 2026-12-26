@@ -81,12 +81,13 @@ class Land {
     step() {
         this.add('system', `You are self-prompting with the goal: '${GOAL}'. Your next response MUST end with a command block. Respond:`);
         const messages = [{ role: 'system', content: this.system(profile.conversing) }, ...strictFormat(structuredClone(this.turns))];
-        const said = decide(messages);
+        const said = decide(messages, this.clock());
         const command = JSON.parse(said.match(/```command\n(.*)\n```$/)[1]);
         this.asked.push({ messages, said, command, at: this.at, view: this.view() });
         this.add('assistant', said);
         this.add('system', this.perform(command));
     }
+    clock() { return 0; }
     play(most = 150) {
         while (!this.ended && this.asked.length < most) this.step();
         return this;
@@ -160,6 +161,27 @@ test('the stand-in takes in hand what the bot asks for, and places it there', ()
     const names = land.asked.map(({ command }) => command.name);
     for (const [i, name] of names.entries()) if (name === 'equip') assert.deepEqual([names[i - 1], names[i + 1]], ['placeHere', 'placeHere']);
     assert.ok(names.includes('equip'));
+});
+
+test('the stand-in follows the lanterns it saw to the old mine, but only after five minutes without iron', () => {
+    // iron is seen only from close by, as in a tunnel
+    class Path extends Land { view() { return super.view().filter(({ name, at }) => !/iron|rail/.test(name) || away(at, this.at) <= 16); } }
+    class Late extends Path { clock() { return this.asked.length * 20; } }
+    const things = [...NEAR_HOME, ['oak_log', [90, 70, 130], 20], ['stone', [80, 70, 140], 90], ['coal_ore', [84, 70, 146], 9],
+        ['lantern', [120, 72, 116]], ['lantern', [129, 72, 126]], ['lantern', [138, 72, 136]], ['rail', [148, 70, 147]], ['iron_ore', [152, 68, 152], 7]];
+    const follows = ({ said }) => said.includes('lit a path with lanterns');
+    const late = new Late(things).play();
+    assert.equal(late.has.iron_sword, 1, late.asked.map(({ said }) => said).join('\n'));
+    const [step] = late.asked.filter(follows);
+    assert.ok(late.asked.indexOf(step) * 20 >= 300);
+    for (const { messages, command, at } of late.asked) {
+        const spot = command.params?.target?.block_loc;
+        assert.ok(!spot || messages.some(({ content }) => content.includes(`(${spot.join(', ')})`)) || away(spot, at) >= 19 && away(spot, at) <= 41, String(spot));
+    }
+    assert.ok(!new Path(things).play().asked.some(follows), 'not before');
+    assert.ok(!new Late([...things.slice(0, 5), ...things.slice(8)]).play().asked.some(follows), 'not when it saw none');
+    const nowhere = new Late(things.slice(0, 8)).play();
+    assert.ok(nowhere.ended && nowhere.asked.filter(follows).length <= 6, 'a path to nothing ends the search');
 });
 
 test('the stand-in walks to no treetop or cliff while there is anything on the ground', () => {
