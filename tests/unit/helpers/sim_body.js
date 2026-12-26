@@ -19,6 +19,8 @@ const THIN = 3 / 16;
 /** The boxes of a block, as [x1, y1, z1, x2, y2, z2]. */
 function shapes({ name, facing, open, half }) {
     if (/^(air|water|lava|short_grass|vine|(wall_)?torch)$/.test(name)) return [];
+    if (/^(farmland|dirt_path)$/.test(name)) return [[0, 0, 0, 1, 15 / 16, 1]];
+    if (/^(mud|soul_sand)$/.test(name)) return [[0, 0, 0, 1, 14 / 16, 1]];
     if (name.endsWith('_slab')) return [half === 'top' ? [0, 0.5, 0, 1, 1, 1] : [0, 0, 0, 1, 0.5, 1]];
     if (name.endsWith('_fence')) return [[0.375, 0, 0.375, 0.625, 1.5, 0.625]];
     if (name.endsWith('_stairs')) {
