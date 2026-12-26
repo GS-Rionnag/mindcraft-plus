@@ -932,7 +932,8 @@ class Traveller {
         if (isDoor(feet) && Math.hypot(velocity.x, velocity.z) < (state.on_ground ? 0.05 : 0.01)) this.hung++;
         if (this.hung < 3 || !isDoor(feet) && !isDoor(feet + 1)) return null;
         const side = Math.floor((this.hung - 3) / 8) % 2 ? 1 : -1; // 1 is to the right
-        const off = -(state.x - x - 0.5) * ahead.z + (state.z - z - 0.5) * ahead.x - side * 0.09;
+        // by where it slides to: keys come late, and it slid past the middle and off a narrow doorstep into lava
+        const off = -(state.x + velocity.x * 3 - x - 0.5) * ahead.z + (state.z + velocity.z * 3 - z - 0.5) * ahead.x - side * 0.09;
         return Math.abs(off) < 0.04 ? null : off < 0 ? 'right' : 'left';
     }
 

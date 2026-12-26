@@ -149,6 +149,51 @@ test('into a house whose floor is a block higher than the ground at its door, an
     }
 });
 
+test('in and out at a door with a dirt path or farmland before it, or a carpet behind it', async () => {
+    for (const floor of [64, 65]) for (const facing of ['north', 'south']) for (const open of [false, true]) for (const odd of ['dirt_path', 'farmland', 'white_carpet']) {
+        const world = new SimWorld();
+        house(world, floor, { facing, hinge: 'left', open });
+        if (odd === 'white_carpet') world.fill(-1, floor, 6, 1, floor, 7, odd);
+        else world.fill(-1, 63, -3, 1, 63, 4, odd);
+        const text = JSON.stringify({ floor, facing, open, odd });
+        // unlike the game, the physics here do not get up the last 1/16 from a path into a doorway: they hit the lintel
+        if (floor === 65 || odd === 'white_carpet') assert.equal((await go(world, [1, floor, 10], { start: { z: -4.5 }, radius: 1, states: 200 })).reason, null, text);
+        assert.equal((await go(world, [1, 64, -5], { start: { x: 1.5, y: floor, z: 10.5, yaw: 180 }, states: 200 })).reason, null, text);
+    }
+});
+
+test('up a step of one block from a dirt path or farmland', async () => {
+    for (const low of ['dirt_path', 'farmland']) {
+        const world = new SimWorld();
+        world.fill(-40, 63, -6, 40, 63, 4, low);
+        world.fill(-40, 64, 5, 40, 64, 9, 'stone');
+        near(await go(world, [0, 65, 8], { start: { y: 63.9375 }, states: 100 }), [0, 65, 8]);
+    }
+});
+
+test('stays on a narrow doorstep over a drop while it gets past the leaf of an open door, with keys that come late', async () => {
+    for (const [z, off] of [[-2.5, -0.18], [1.5, 0.18]]) for (const hinge of ['left', 'right']) for (const facing of ['north', 'south']) {
+        const world = new SimWorld((x, z) => z > -4 && z < 5 && x !== 0 ? 50 : 63);
+        house(world, 65, { facing, hinge, open: true });
+        const late = (body) => { // what is asked for counts two states later
+            const act = body._act.bind(body), tick = body.tick.bind(body), waiting = [];
+            let now = 0;
+            body._act = (what) => {
+                waiting.push([now + 3, what]);
+                return Promise.resolve();
+            };
+            body.tick = () => {
+                now++;
+                while (waiting[0]?.[0] <= now) act(waiting.shift()[1]);
+                tick();
+            };
+        };
+        const { reason, trace } = await go(world, [0, 65, 10], { start: { x: 0.5 + off, z }, states: 300, before: late });
+        assert.equal(reason, null);
+        assert.ok(Math.min(...trace.map(({ y }) => y)) > 63, JSON.stringify({ z, off, hinge, facing }));
+    }
+});
+
 test('hangs on the leaf of the door only for a few jumps, on whichever side that is', async () => {
     for (const [facing, hinge] of [['south', 'left'], ['south', 'right'], ['north', 'left'], ['north', 'right']]) for (const off of [-0.08, -0.04, 0.04, 0.08]) {
         const world = new SimWorld();

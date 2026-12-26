@@ -473,6 +473,12 @@ class Search {
         const { x, y, z, height } = place;
         const [dx, dz] = DIRECTIONS[d];
         const nx = x + dx, nz = z + dz;
+        if (place.stand && height + JUMP_UP >= y + 2 && this.cell(nx, y + 1, nz)?.solid) {
+            // on a dirt path or farmland the feet are in the block of that, and a step up of one block is two higher
+            const over = this.place(nx, y + 2, nz);
+            if (over?.unknown) this.unseen(node, over.unknown, 2);
+            else if (over && this.across(node, over, d)) return over;
+        }
         const next = this.place(nx, y, nz);
         if (next?.unknown) {
             this.unseen(node, next.unknown);
@@ -538,7 +544,7 @@ class Search {
         } else if (to.climb) this.offer(node, to, 'climb', rise > STEP_UP ? 3 : 2);
         else if (place.climb) this.offer(node, to, to.swim ? 'swim' : 'climb', 2);
         else if (to.swim || place.swim) this.offer(node, to, 'swim', 2);
-        else if (rise > STEP_UP && !(to.floor.stairs && to.floor.facing === d && !place.narrow)) this.offer(node, to, 'step', 2);
+        else if (rise > STEP_UP && !(to.floor.stairs && to.floor.facing === d && !place.narrow && rise <= 0.5 + STEP_UP)) this.offer(node, to, 'step', 2);
         else this.offer(node, to, 'walk', 1 + Math.max(0, rise) * 0.5);
         return true;
     }
@@ -553,7 +559,9 @@ class Search {
     /** Whether there is room over the head to rise to a height. A jump can bump into what is over that, which is harmless. */
     headroom(node, height) {
         const { place } = node;
-        return this.roomFor(node, place.x, place.z, place.height + HEIGHT, height + HEIGHT, 2);
+        // the upper half of the door it stands in is beside it and not over it
+        const low = place.door ? Math.max(place.y + 2, place.height + HEIGHT) : place.height + HEIGHT;
+        return this.roomFor(node, place.x, place.z, low, height + HEIGHT, 2);
     }
 
     /** Whether the head touches something harmful at the top of a jump from this height. */
