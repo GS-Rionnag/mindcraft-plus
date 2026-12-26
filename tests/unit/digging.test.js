@@ -182,3 +182,49 @@ test('a tunnel that was filled up again since is dug to its end, though the way 
     }
     assert.deepEqual(results.map(({ status }) => status), ['done', 'done', 'done'], results.at(-1).message);
 });
+
+test('ten blocks whose drops fall into a deep cave do not end it when there are others', async () => {
+    const build = w => {
+        w.fill(-2, 50, 1, 2, 62, 2, 'air');
+        w.fill(-2, 63, 1, 2, 63, 2, 'stone'); // the roof of it
+        w.fill(-3, 64, 7, 3, 65, 9, 'stone');
+    };
+    for (const seed of [1, 2, 3]) {
+        const { status, message } = await collect(build, 'cobblestone', 10, { seed });
+        assert.equal(status, 'done', message);
+    }
+});
+
+test('ore that somebody else took is not dug at and does not count', async () => {
+    const build = w => {
+        rock(w);
+        w.fill(-1, 64, 3, 1, 66, 3, 'iron_ore');
+    };
+    for (const seed of [1, 2]) {
+        let taken = 0;
+        const watch = (body, world) => {
+            if (body.broken.length < 2 || taken) return;
+            for (const x of [-1, 0, 1]) if (world.kind(x, 66, 3).seen.name === 'iron_ore') taken++, world.set(x, 66, 3, 'air');
+        };
+        const { message, body } = await collect(build, 'iron_ore', 9, { seed, watch });
+        assert.ok(taken);
+        assert.equal(body.broken.length, 9 - taken, message);
+        assert.match(message, new RegExp(`broke ${9 - taken} blocks`));
+        assert.doesNotMatch(message, /Drops lie/);
+    }
+});
+
+test('a drop that came down elsewhere than where it was last seen in the air is fetched when it shows', async () => {
+    const build = w => {
+        w.fill(0, 64, 3, 0, 69, 3, 'oak_log');
+        w.fill(-1, 64, 3, -1, 64, 4, 'stone');
+    };
+    // of 48, those where it turned all the way round before it went for one that lay in view
+    let turned = 0;
+    for (const seed of [13, 32, 42, 44]) {
+        const { status, message, body } = await collect(build, 'oak_log', 6, { seed, watch: body => body.tool = 2 });
+        assert.equal(status, 'done', message);
+        turned += body.turned;
+    }
+    assert.ok(turned < 4000, `turned ${turned}`);
+});
