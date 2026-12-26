@@ -409,6 +409,22 @@ const SCENES = {
     },
     spare_three_high: (round) => SCENES.spare(round, 3),
     spare_two_high: (round) => SCENES.spare(round, 2),
+    /** Its back to a drop of five blocks, and a villager stands where the zombie comes. It is not thrown down. */
+    async ledge() {
+        await reset({});
+        const top = G + 5;
+        await server(`fill 0 ${G} -8 14 ${top - 1} 8 stone`);
+        await server(`summon villager 2.2 ${top} 0.6 {NoAI:1b,PersistenceRequired:1b,Tags:["other"]}`);
+        await server(`summon zombie 7 ${top} ${near(-3, 3).toFixed(2)} {${NBT.zombie}PersistenceRequired:1b,Tags:["foe"],equipment:{${HELMET}}}`);
+        await server(`tp @p 0.6 ${top} 0.5 -90 0`);
+        await until('it to stand up there', () => body.state.y > top - 0.1, 5);
+        const start = trace.length;
+        const result = await fight('zombie', 1);
+        const low = Math.min(...trace.slice(start).map(({ y }) => y));
+        if (low < top - 0.5) throw new Error(`it fell down to ${low.toFixed(1)}`);
+        if (!Number(/\d+/.exec(await ask('execute if entity @e[type=villager]'))?.[0] ?? 0)) throw new Error('the villager is gone');
+        return result;
+    },
     /** An enderman that stands by stays calm. */
     async enderman() {
         await reset({});
@@ -610,6 +626,7 @@ const ABOUT = {
     river_flee: 'The bot flees across a river',
     room: 'In a closed room with a zombie the bot has to say that it cannot keep away',
     fenced: 'Cows stand inside a block of fence, and the bot has to see that it cannot get to them',
+    ledge: 'The bot fights with its back to a drop, a villager beside the zombie, and must not be thrown down',
     slope: 'A zombie comes down a slope, and the head has to hold still',
     pen: 'The bot is to kill one cow of eight in a pen',
     behind_shield: 'The bot stands behind its shield while a skeleton shoots',
