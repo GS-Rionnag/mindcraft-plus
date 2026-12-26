@@ -2,6 +2,8 @@ import { check, section, sleep, until } from '../lib/checks.js';
 import { agent } from '../lib/agent.js';
 import { KEY, driver, press, status, tap, type, walking } from '../lib/game.js';
 
+export const about = 'The owner talks to the bot in the game, and it answers';
+
 export async function run() {
     section('/bot, with the window focused');
     await type('/bot say hello');

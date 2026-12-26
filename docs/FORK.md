@@ -78,7 +78,7 @@ whoever resolves the next sync knows what to keep.
 - Custom client, setting `body: "client"` (default `mineflayer`, unchanged). New and only ours: `client-mod/`, `src/body/`,
   `tests/client/`, `tests/remote/`, `tests/unit/client_body.test.js`, `tests/unit/travel.test.js`, `tests/unit/mining.test.js`, `tests/unit/digging.test.js`, `tests/unit/screen.test.js`, `tests/unit/fight.test.js`, `tests/unit/fight_hard.test.js`,
   `tests/unit/recipes.test.js`, `tests/make_recipes.js`, `tests/unit/outside_agents.test.js`, `tests/unit/see_all.test.js`,
-  `tests/unit/client_courses.test.js`, `tests/unit/path*`, `tests/unit/helpers/`,
+  `tests/wall/`, `tests/unit/wall.test.js`, `tests/unit/client_courses.test.js`, `tests/unit/path*`, `tests/unit/helpers/`,
   `profiles/outside_agents.json`. Hooks to keep in shared files:
   - `src/agent/agent.js`: `start` ends by calling `startBody`, which holds everything that needs mineflayer.
   - `src/process/init_agent.js`: picks `ClientAgent` or `Agent`.
@@ -88,7 +88,7 @@ whoever resolves the next sync knows what to keep.
   - `src/mindcraft/mindserver.js`: `switch-to-sight`, and `bot-output` that is not to be logged. `sessions.js`: `syncDir` leaves out
     `see_all` folders, and `restoreSession` keeps `not_in_sight.json`. `public/index.html`: the vision mode on an agent's card.
   - `src/mindcraft/mindcraft.js`: no server lookup with `client`.
-  - `settings.js` and `settings_spec.json`: the `body` setting. `package.json`: `ws`, `test:client`, and the
+  - `settings.js` and `settings_spec.json`: the `body` setting. `package.json`: `ws`, `test:client`, `wall`, and the
     MCP SDK (`@modelcontextprotocol/server`, and `client` for tests).
   - `src/models/claude_code.js`: keeps what is wrong, for the owner, in `problem`, and knows an expired sign-in. Its prompt files
     are deleted also when the process ends during an answer, and those of killed processes at the next start
