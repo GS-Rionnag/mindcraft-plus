@@ -4,6 +4,7 @@ import minecraftData from 'minecraft-data';
 import prismarine_physics from 'prismarine-physics';
 import { Vec3 } from 'vec3';
 import { WorldMemory } from '../../../src/body/memory.js';
+import { GameClock } from './game_clock.js';
 
 // A player that moves as in the game, sees only what is in view, and turns as the mod turns it. No game needed, and a
 // hundred times quicker than one.
@@ -92,6 +93,7 @@ export class SimBody extends EventEmitter {
     constructor(world, { x = 0.5, y = 64, z = 0.5, yaw = 0, pitch = 0 } = {}) {
         super();
         this.setMaxListeners(50);
+        this.game_clock = new GameClock(); // for all that plays it
         this.world = world;
         this.physics = prismarine_physics.Physics(data, world);
         this.player = {
@@ -120,7 +122,9 @@ export class SimBody extends EventEmitter {
     }
 
     async _run() {
+        this.game_clock.start(); // not for one that only moves with another, which has its own _run
         while (this.running) {
+            this.game_clock.tick();
             this.tick();
             // whoever waits for the state acts on it before the next tick, as the socket is far quicker than a tick
             await new Promise(resolve => { setImmediate(resolve); });
@@ -129,6 +133,7 @@ export class SimBody extends EventEmitter {
 
     stop() {
         this.running = false;
+        this.game_clock.stop();
     }
 
     tick() {
@@ -144,6 +149,7 @@ export class SimBody extends EventEmitter {
         if (player.isInWater && holds('sneak')) player.vel.y -= 0.04; // swims down, which the simulation leaves out
         const held_back = holds('sneak') && player.onGround && this._supported(before);
         this.physics.simulatePlayer(player, this.world);
+        if (!player.isInWater && player.isCollidedHorizontally) this._lifted();
         if (held_back) this._stayOnEdge(before);
         if (holds('use')) this._use();
         else this.used = false;
@@ -153,6 +159,18 @@ export class SimBody extends EventEmitter {
         this.trace.push({ ...this.state, keys: this.keys.join(), moved: Math.hypot(player.pos.x - before.x, player.pos.y - before.y, player.pos.z - before.z) });
         this.on_tick?.(this);
         this.emit('state', this.state);
+    }
+
+    /**
+     * Whoever swims against a wall at the surface is pushed up. The simulation lets go of the water 0.4 blocks too early
+     * for that on the way down, so it sank under a rock that the game lifts it against again and again.
+     */
+    _lifted() {
+        const { player } = this;
+        const { x, y, z } = player.pos;
+        const at = (height) => this.world.kind(Math.floor(x), Math.floor(height), Math.floor(z));
+        const free = [0.6, 1.5, 2.39].every(up => !at(y + up).boxes.length && !at(y + up).seen.liquid);
+        if (at(y).seen.liquid && y - Math.floor(y) < 0.88 && free) player.vel.y = 0.3;
     }
 
     _state() {

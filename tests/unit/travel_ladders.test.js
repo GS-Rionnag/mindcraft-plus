@@ -229,3 +229,31 @@ test('up a vine that hangs free over water, from under it and from beside', asyn
         }
     }
 });
+
+test('off a vine to the side, onto leaves over a deep drop', async () => {
+    // it ran on over them when it came out a block higher than planned, and got off beside the middle
+    const worlds = [
+        { starts: [[-6.57, 1.95, 82], [-6.7, 1.46, 321], [-6.5, 1.17, 225]], goal: [7, 64, 8], leaves: [[-8, 64, 2], [-7, 63, 1], [-7, 63, 2], [-4, 63, 2], [-1, 62, 3], [0, 63, 2], [0, 62, 3], [1, 63, 2], [5, 63, 2], [7, 63, 3], [7, 63, 4], [7, 63, 8]], vine: [-7, 64, 1] },
+        { starts: [[3.29, 8.43, 355], [3.8, 8.04, 217], [3.63, 8.08, 45]], goal: [-4, 65, 5], leaves: [[-4, 62, 3], [-4, 63, 4], [-4, 64, 5], [-1, 62, 3], [2, 63, 4], [2, 62, 8], [3, 63, 7], [3, 63, 8]], vine: [3, 64, 8] },
+    ];
+    for (const { starts, goal, leaves, vine } of worlds) for (const [x, z, yaw] of starts) {
+        const world = new SimWorld(() => 40);
+        for (const at of leaves) world.set(...at, 'oak_leaves');
+        world.set(...vine, 'vine');
+        const before = ({ memory }) => learnAll(memory, world, [-11, 55, -4], [11, 72, 12]);
+        near(await go(world, goal, { start: { x, y: 64, z, yaw }, before }), goal);
+    }
+});
+
+test('off the last rung of a ladder over lava into a tunnel at its side', async () => {
+    for (const yaw of [0, -120]) {
+        const world = new SimWorld();
+        world.fill(4, 54, 4, 4, 63, 4, 'ladder facing=north');
+        world.set(4, 53, 4, 'lava');
+        world.fill(5, 54, 4, 9, 55, 4, 'air');
+        // that it finds no way is fine, sliding off the ladder while it thinks or turns is not
+        let lowest = 64;
+        await go(world, [9, 54, 4], { start: { yaw, pitch: 20 }, states: 1200, on_tick: ({ player }) => { lowest = Math.min(lowest, player.pos.y); } }).catch(() => {});
+        assert.ok(lowest > 53.95, `came down to ${lowest}`);
+    }
+});

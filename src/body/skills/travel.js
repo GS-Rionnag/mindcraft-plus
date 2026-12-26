@@ -49,6 +49,7 @@ const BESIDE = 65; // degrees to the side the feet go to without a turn
 const ELSEWHERE = 60; // degrees to where the way goes on from which it is time to turn
 const STEPS = 2.2; // blocks to a place that the feet get to in any direction
 const NEAR = 1.2; // blocks to a place at which a small step turns the way to it a lot
+const PAST = 0.5; // blocks past a place beside a ladder that it heads for, to get off in that direction and to the middle of it
 const ON_FOOT = new Set(['walk', 'step', 'drop']);
 
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
@@ -577,7 +578,8 @@ class Traveller {
         // and wading it hops, so it would circle around the middle for ever
         const own = blockOf(this._foothold());
         this.start = own; // not where the last move of the old plan ended
-        if (state.on_ground && this.moves.length && !(state.in_water && this.moves[0].type === 'swim') && !this._clearTo(this.moves[0]) && flatDistance(middle(own), state) > 0.2 && !same(this.moves[0].to, own))
+        if (state.on_ground && this.moves.length && !(state.in_water && this.moves[0].type === 'swim') && !this._clearTo(this.moves[0]) && flatDistance(middle(own), state) > 0.2 && !same(this.moves[0].to, own)
+            && this._holdsUp({ ...middle(own), y: state.y }, 3.1)) // its middle may be over a drop
             this.moves = [{ type: 'walk', to: own }, ...this.moves];
         return undefined;
     }
@@ -865,8 +867,11 @@ class Traveller {
     /** Whether it has been trying to move and gets nowhere. */
     _stuck() {
         const { mark, state } = this;
-        if (distance(mark, state) > 0.4 || this.waiting) {
-            this.mark = { x: state.x, y: state.y, z: state.z, states: 0 };
+        // up and down at the surface it goes most of a block, and that is not getting on
+        const bobs = state.in_water || mark.wet;
+        const moved = bobs ? flatDistance(mark, state) > 0.4 || Math.abs(state.y - mark.y) > 1 : distance(mark, state) > 0.4;
+        if (moved || this.waiting) {
+            this.mark = { x: state.x, y: state.y, z: state.z, wet: state.in_water, states: 0 };
             return false;
         }
         return ++mark.states > STUCK_STATES;
@@ -1503,7 +1508,17 @@ class Traveller {
         this.aim(yaw, this.keep([-5, 25]), left < 1.5 ? 8 : 2.5);
         const keys = left > 0.2 ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : [];
         const surface = !this.world.get(move.to[0], move.to[1] + 1, move.to[2])?.liquid;
-        if (!wet || state.y < move.to[1] + (surface ? 0.55 : 0.2)) keys.push('jump');
+        // Under a rock that hangs low over the water: down to that height first. Pressing against the rock lifts a swimmer
+        // each time, and then its head bobs against it for ever
+        const over = (ahead) => { // what hangs over the way there, as wide as it is itself
+            const x = state.x + (to.x - state.x) * ahead, z = state.z + (to.z - state.z) * ahead;
+            return [-0.3, 0.3].some(dx => [-0.3, 0.3].some(dz => this.world.get(Math.floor(x + dx), move.to[1] + 2, Math.floor(z + dz))?.bottom === 0));
+        };
+        const low = wet && [0, 0.4, 0.8].some(blocks => over(Math.min(1, blocks / Math.max(left, 0.01))));
+        if (low) {
+            if (state.y > move.to[1] + 0.18) return this.hold(['sneak']);
+            if (state.y < move.to[1] + 0.02) keys.push('jump');
+        } else if (!wet || state.y < move.to[1] + (surface ? 0.55 : 0.2)) keys.push('jump');
         else if (state.y > move.to[1] + 1 && state.in_water) keys.push('sneak');
         this.hold(keys);
     }
@@ -1517,13 +1532,19 @@ class Traveller {
         const climbs = on?.climbable;
         if (!climbs) { // off it, to the side
             if (state.on_ground && left < 0.45 && Math.abs(state.y - move.to[1]) < 0.7) return this._done(move);
+            const along = { x: to.x - from[0] - 0.5, z: to.z - from[2] - 0.5 };
+            if (state.on_ground && (state.x - to.x) * along.x + (state.z - to.z) * along.z > 0.3) { // past it, or over it, on something else
+                this.replan = true;
+                return this.hold(this._brake(to));
+            }
             this.aim(yawTo(middle(from), to), this.keep([-30, 45]));
             // under a low roof a jump lifts the feet too far to fit in, and pressing on against that climbs the ladder again
             const roofed = this.world.get(move.to[0], move.to[1] + 2, move.to[2])?.bottom === 0;
-            const high = state.y >= move.to[1] - 0.02 && !(roofed && state.y > move.to[1] + 0.15);
+            const high = state.y >= move.to[1] - 0.02 && !(roofed && state.y > move.to[1] + 0.19);
             // up to the height of the way off first, held against the ladder
-            const keys = high || from[1] >= move.to[1] - 1 && this._behind(from, move.to) ? keysTowards(state, { x: to.x - from[0] - 0.5, z: to.z - from[2] - 0.5 }) : []; // it may face the other way still
+            const keys = high || from[1] >= move.to[1] - 1 && this._behind(from, move.to) ? keysTowards(state, { x: to.x + along.x * PAST - state.x, z: to.z + along.z * PAST - state.z }) : []; // it may face the other way still
             if (state.climbing && state.y < move.to[1] + (roofed ? -0.02 : 0.25)) keys.push('jump');
+            else if (state.climbing && roofed && high) keys.push('sneak'); // or it slides off the last rung while it turns
             return this.hold(keys);
         }
         const wall = this._wall(on, move.to);
@@ -1573,7 +1594,12 @@ class Traveller {
             this._failed();
             return this.rest();
         }
-        if (up ? state.y >= move.to[1] - 0.05 : state.y <= move.to[1] + 0.25) return this._done(move);
+        if (up ? state.y >= move.to[1] - 0.05 : state.y <= move.to[1] + 0.25) {
+            // to the side from here: it must not slide on while it turns, as below may be nothing or lava
+            const next = this.moves[this.index + 1]?.to;
+            if (!up && !(next && next[0] === move.to[0] && next[2] === move.to[2])) this.hold(['sneak']);
+            return this._done(move);
+        }
         if (!up && this.index === this.moves.length - 1 && state.climbing && state.y <= move.to[1] + 0.7 && !this._goesOnBelow(move.to)) {
             // sliding, it would be off the end before a key works
             this.hold(['sneak']);
