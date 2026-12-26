@@ -2,7 +2,6 @@ import { before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { calmWalk, getReady } from '../../src/body/calm/calm_walk.js';
-import { NoNearer } from '../../src/body/calm/leave.js';
 import { travel } from '../../src/body/skills/travel.js';
 import { WorldMemory } from '../../src/body/memory.js';
 import { SimBody, SimWorld } from './helpers/sim_body.js';
@@ -79,12 +78,4 @@ test('a box of memory holds what was seen, by its own numbers', () => {
     assert.equal(at(-1, 63, 17), 1);
     assert.equal(at(5, 70, -20), 0);
     assert.equal(cells.filter(cell => cell !== 9).length, 2);
-});
-
-test('when the two only hand the body to and fro, the walker does the rest', () => {
-    const no_nearer = new NoNearer();
-    assert.ok(!no_nearer.after(40, 0));
-    assert.ok(!no_nearer.after(20, 300), 'it was on its way');
-    assert.ok(!no_nearer.after(19.5, 450));
-    assert.ok(no_nearer.after(22, 520));
 });

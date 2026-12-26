@@ -20,7 +20,7 @@ import { travel } from '../../src/body/skills/travel.js';
 import { SimBody } from '../../tests/unit/helpers/sim_body.js';
 import { CalmPlanner, EASY } from '../../src/body/calm/calm_planner.js';
 import { Doubts } from '../../src/body/calm/calm_walk.js';
-import { HALTED, Halt, Halts, NoNearer, SETS_OFF, UNDER_WAY, forTheWalker, quietFor } from '../../src/body/calm/leave.js';
+import { HALTED, Halt, Halts, SETS_OFF, UNDER_WAY, forTheWalker, quietFor } from '../../src/body/calm/leave.js';
 import { GroundWay } from './ground_way.js';
 import { CALM, GENTLE, LIMITS } from './limits.js';
 import { HEAD, added, look, rates, row, sway } from './look.js';
@@ -130,7 +130,7 @@ class Past extends Error {}
 export async function goIt(terrain, one, { rules = {}, ...options }, hands) {
     const { by_edges = true, by_halts = true, quiet_edge, steady = true } = rules;
     let body = new LabBody(terrain, one.start, hands), ms, worst_ms, gave_up = SETS_OFF, habits = [], left_at = 0, stuck = 0, edges = 0, alone = false;
-    const halts = new Halts(), no_nearer = new NoNearer();
+    const halts = new Halts();
     const turns = []; // when it went over to the walker and why, and back
     for (let begun = false; ; begun = true) {
         const planned = begun && planIt(terrain, one, { ...options, gives_up: true, body, edges: by_edges && !alone, halts: by_halts && !alone, seed: options.seed + left_at * 1000 });
@@ -139,8 +139,6 @@ export async function goIt(terrain, one, { rules = {}, ...options }, hands) {
             habits = habits.concat(planned.habits ?? []);
         }
         if (!gave_up || left_at === 40 || gave_up === true && ++stuck === 3) break;
-        if (no_nearer.after(Math.hypot(body.me.x - one.goal.x, body.me.y - one.goal.y, body.me.z - one.goal.z), body.trace.length)) stuck = 3;
-        if (stuck === 3) break;
         left_at++;
         if (gave_up === 'at an edge') edges++;
         const far = gave_up === true ? 8 * stuck : gave_up === HALTED ? halts.after(body.trace.length - turns.at(-1)[0]) : begun ? 0 : UNDER_WAY;
