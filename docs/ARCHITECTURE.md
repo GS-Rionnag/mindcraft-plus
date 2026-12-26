@@ -238,6 +238,9 @@ OutsideAgents ─────┘                  src/body/skills/              
 - Where there is room, and time for it, a blow falls out of a jump (`_jumpsToHit`), which does half as much again. The mod holds a click back in the air until late on the
   way down. The view holds still meanwhile: it looks from where the blow will fall, and waits for an enemy the last blow threw up. Bare hands hit again
   before the enemy is down, so with them it does not jump. `node tests/unit/criticals.js 40` compares simulated fights with and without. What blows do, for the choice of the weapon and for what the model is told, is in `skills/foes.js`.
+- An enemy that comes over ground without a straight line, such as down a slope, is waited for with the eyes on it (`Fight._comes`). On the way to one
+  that does not come, `eyes_on` keeps the view on it wherever the path allows. `tests/client/lib/gaze.js` measures that in every fight of `fights.js`:
+  the share of the time with the enemy within 15 degrees of the middle, and the turns away without a reason.
 - `reflexes.js` is what the bot does without being asked, and `ClientModes` the modes that switch it, with the interface of the ones in
   `modes.js`. `react(state, above, fights)` says what to do about a state, and `TaskRunner` asks it whenever a skill waits for the next
   one (`TaskContext.nextState`), and between two tasks of a driver. It is done while the skill waits; then the view and slot are as

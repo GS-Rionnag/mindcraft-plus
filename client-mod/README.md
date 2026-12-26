@@ -175,7 +175,7 @@ It knows where somebody is only while it sees them, and it says nothing in the s
 
 | | |
 | --- | --- |
-| `/bot kill the zombie` | Fights the nearest of a kind with the best sword or axe in the hotbar, else with its fists. It steps in to hit and back out |
+| `/bot kill the zombie` | Fights the nearest of a kind with the best sword or axe in the hotbar, else with its fists. It steps in to hit and back out, and waits with its eyes on one that comes over rough ground |
 | `/bot shoot the skeleton` | Shoots with the bow or crossbow in the hotbar |
 | `/bot hit it once`, `keep away from it`, `run`, `hold up your shield` | Does just that. What to do about an enemy is the model's choice when you do not say |
 | `/bot attack Steve` | Attacks a player. It does so only when you write the name yourself |
