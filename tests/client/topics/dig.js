@@ -12,7 +12,8 @@ const TOP = -30; // of the ground that is built for it, for the flat world is on
 
 const ground = ['fill -24 -60 -24 24 -48 24 stone', 'fill -24 -47 -24 24 -35 24 stone', `fill -24 -34 -24 24 ${TOP - 2} 24 dirt`, `fill -24 ${TOP - 1} -24 24 ${TOP - 1} 24 grass_block`, `fill -24 ${TOP} -24 24 ${TOP + 1} 24 air`];
 const cave = 'fill -2 -55 -2 2 -53 2 air';
-const start = { grass: `tp @a 0.5 ${TOP} 0.5 0 0`, cave: 'tp @a 0.5 -55 0.5 0 0' };
+// away: it looks the other way, where it does not remember the cave of an earlier scene
+const start = { grass: `tp @a 0.5 ${TOP} 0.5 0 0`, away: `tp @a 0.5 ${TOP} 0.5 180 0`, cave: 'tp @a 0.5 -55 0.5 0 0' };
 const tell = ({ text }) => text.slice(0, 420);
 
 /** What each builds over the ground, where it starts, and what it does: null when it went well, else what went wrong. */
@@ -60,7 +61,7 @@ const SCENES = {
         return !now.bot && !now.down.length && text.includes('owner took the controls') ? null : `bot ${now.bot}, held ${now.down}: ${text.slice(0, 200)}`;
     }],
     // last, for it remembers the lava and would not dig there in the other scenes
-    'lava below': [['fill -20 -42 -20 20 -40 20 lava'], start.grass, async (run) => {
+    'lava below': [['fill -20 -42 -20 20 -40 20 lava'], start.away, async (run) => {
         const down = await run('digDown', { distance: 16 });
         return !down.done && down.text.includes('because of lava') && (await status()).y > -39 ? null : tell(down);
     }],

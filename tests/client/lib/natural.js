@@ -9,14 +9,17 @@ import { endGame, focus, newWorld, removeWorld, server, startGame, status } from
 import { connectApp } from './outside.js';
 import { game, removeTemp } from './places.js';
 import { relay, startRelay } from './relay.js';
+import { about, part } from './wall.js';
 
 /**
  * Opens a client in a world of hills, plays at each place, and ends the process with how it went.
+ * @param {string} what - it is about, in one plain sentence for the owner.
  * @param {string[]} items - to have at each place, such as 'torch 16'.
  * @param {function(Object, number, Object): Promise<void>} play - gets the app that gives tasks, the number of the place, and the
  *   status there.
  */
-export async function atPlaces({ places, seed, items }, play) {
+export async function atPlaces({ about: what, places, seed, items }, play) {
+    about(what);
     const visit = async () => {
         startRelay();
         startAgent([]);
@@ -28,6 +31,7 @@ export async function atPlaces({ places, seed, items }, play) {
         const app = await connectApp();
         const spawn = await status();
         for (let i = 1; i <= places; i++) {
+            part({ n: i, of: places, name: `place ${i}` });
             const angle = i * 2.4, out = 90 * Math.sqrt(i);
             const [x, z] = [Math.round(spawn.x + out * Math.cos(angle)), Math.round(spawn.z + out * Math.sin(angle))];
             await focus();

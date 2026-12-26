@@ -9,7 +9,7 @@ import { atPlaces } from './lib/natural.js';
 import { task } from './lib/task.js';
 import { cells, countBlocks } from './topics/fill.js';
 
-atPlaces({ places: Number(process.argv[2] ?? 5), seed: Number(process.argv[3] ?? 7), items: ['iron_pickaxe 1', 'iron_shovel 1', 'cobblestone 128'] }, async (app, i, { x, y, z }) => {
+atPlaces({ about: 'The bot lays a floor and builds a wall in natural ground', places: Number(process.argv[2] ?? 5), seed: Number(process.argv[3] ?? 7), items: ['iron_pickaxe 1', 'iron_shovel 1', 'cobblestone 128'] }, async (app, i, { x, y, z }) => {
     const [x1, y1, z1] = [Math.floor(x) + 2, Math.round(y) - 1, Math.floor(z) - 2];
     for (const [name, box] of [['floor', [x1, y1, z1, x1 + 4, y1, z1 + 4]], ['wall', [x1 + 4, y1 + 1, z1, x1 + 4, y1 + 3, z1 + 4]]]) {
         const all = cells(box);

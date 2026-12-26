@@ -12,12 +12,12 @@ const DEPTH = 14;
 const say = (name, good, { text, seconds: took, turned, least }) =>
     check(name, good, `${took} s, turned ${turned}, least health ${least}: ${text.slice(0, 380)}`);
 
-atPlaces({ places: Number(process.argv[2] ?? 5), seed: Number(process.argv[3] ?? 7), items: ['iron_pickaxe 1', 'iron_shovel 1', 'torch 16'] }, async (app, i, top) => {
+atPlaces({ about: 'The bot digs down in natural ground and gets back up into the open', places: Number(process.argv[2] ?? 5), seed: Number(process.argv[3] ?? 7), items: ['iron_pickaxe 1', 'iron_shovel 1', 'torch 16'] }, async (app, i, top) => {
     const down = await task(app, 'digDown', { distance: DEPTH });
     const low = await status();
     await driver('screenshot', { name: `underground-${i}-down.png` });
     // stopping before a danger and saying why is as good
-    say(`place ${i}, down to ${Math.round(low.y - top.y)}`, (down.done && Math.round(top.y - low.y) === DEPTH || / because of (a drop|lava|water|.*may have built)/.test(down.text)) && down.least === 20, down);
+    say(`place ${i}, down to ${Math.round(low.y - top.y)}`, (down.done && Math.round(top.y - low.y) === DEPTH || / because of (a drop|lava|water|.*may have built|.*would come down on you)/.test(down.text)) && down.least === 20, down);
     const back = await task(app, 'goToSurface');
     const now = await status();
     say(`place ${i}, back up to ${Math.round(now.y - top.y)}`, back.done && now.y > top.y - 3 && back.least === 20, back);

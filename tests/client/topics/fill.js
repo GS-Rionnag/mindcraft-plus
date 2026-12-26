@@ -6,6 +6,8 @@ import { driver, focus, home, server, status } from '../lib/game.js';
 import { connectApp } from '../lib/outside.js';
 import { task } from './dig.js';
 
+export const about = 'The bot lays floors and builds walls out of what it carries';
+
 const times = Number(process.env.FILL_TIMES ?? 1);
 const only = process.env.FILL_SCENES?.split(',');
 const FLOOR = -60; // where the feet are

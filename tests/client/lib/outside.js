@@ -6,8 +6,11 @@ import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { agent } from './agent.js';
 import { root } from './places.js';
+import { said, task } from './wall.js';
 
 const open = new Set();
+const ASKS = ['status', 'inventory', 'view', 'resume']; // tools that do nothing in the game
+const SAME_TASK = [...ASKS, 'wait', 'stop'];
 
 /** Connects an app: {call, to, heard, tools, close}. call gives {text, error}, and heard has every text it was given. */
 export async function connectApp(title = 'Test App') {
@@ -16,8 +19,13 @@ export async function connectApp(title = 'Test App') {
         env: { ...process.env, MINDCRAFT_CLIENT_FILE: agent.file }, stderr: 'inherit' }));
     const heard = [];
     const call = async (name, args = {}) => {
+        if (!SAME_TASK.includes(name)) task(name, args);
         const { content, isError } = await mcp.callTool({ name, arguments: args });
         heard.push(content[0].text);
+        if (!content[0].text.startsWith('STILL RUNNING')) {
+            if (!ASKS.includes(name)) said('report', content[0].text);
+            task(null);
+        }
         return { text: content[0].text, error: !!isError };
     };
     const app = {

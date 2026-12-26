@@ -6,13 +6,14 @@ import { SimWorld } from './helpers/sim_body.js';
 import { SimMiner } from './helpers/sim_miner.js';
 
 /** Runs tasks one after another in a small world: [[name, params], ...]. */
-async function play(build, tasks, { start = {}, items = {}, gives_back = null, flows = false, tool = 1, watch = () => {} } = {}) {
+async function play(build, tasks, { start = {}, items = {}, gives_back = null, flows = false, tool = 1, watch = () => {}, prepare = () => {} } = {}) {
     const world = new SimWorld();
     build(world);
     let seed = 17;
     const body = new SimMiner(world, start, () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
     body.items = items;
     Object.assign(body, { gives_back, flows, tool });
+    prepare(body);
     let fell = 0;
     let top = body.state?.y ?? 64;
     const runner = new TaskRunner(body, TASKS);
@@ -91,6 +92,30 @@ test('goToSurface digs a stair up out of a cave, a tunnel, a shaft and from unde
         assert.ok(result.turned < 1700, `${name}: turned ${result.turned.toFixed(0)}`);
         assert.ok(fell < 1.1, `${name}: fell ${fell}`);
         assert.equal(body.buried, 0, `${name}: gravel came down on it`);
+    }
+});
+
+test('gravel that comes down late, as on a busy server, does not end the way up', async () => {
+    // it lay in the step that was open by then, or in the face, and what it hid was taken for dug
+    for (const n of [1, 3, 10, 15, 22]) {
+        let seed = 99 + n * 104729;
+        const random = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+        for (let i = 0; i < 9; i++) random();
+        let stands = 0; // ticks in which the server does nothing
+        const { results: [result], body } = await play(w => {
+            cave(w);
+            w.fill(-20, 55, -20, 20, 58, 20, 'gravel');
+        }, [UP], { start: { y: 50 }, prepare: body => {
+            const fall = body._fall;
+            body._fall = function () {
+                if (stands > 0) return void stands--;
+                if (random() < 0.02) stands = 5 + Math.floor(random() * 25);
+                fall.call(this);
+            };
+        } });
+        assert.equal(result.status, 'done', `${n}: ${result.message}`);
+        // four blocks by hand take 72, and the server may stand still in between. It was 300 and more
+        assert.ok(body.buried < 100, `${n}: ${body.buried} ticks with gravel in the face`);
     }
 });
 
