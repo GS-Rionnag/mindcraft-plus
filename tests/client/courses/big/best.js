@@ -40,7 +40,7 @@ export function rowOf({ run, rows, events }, candidate, repeat) {
     if (error) return { ...base, error };
     const deaths = inside.filter(({ kind }) => kind === 'died').length;
     const result = {
-        success: run.result === 'home' || !!alone && /^went on to /.test(run.result),
+        success: ['home', 'home, after dying'].includes(run.result) || !!alone && /^went on to /.test(run.result),
         progress: run.chapters.length / CHAPTERS.length,
         deaths,
         damage: ticks.reduce((sum, { health }, i) => sum + (i ? Math.max(0, ticks[i - 1].health - health) : 0), 0),

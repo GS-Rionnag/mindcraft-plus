@@ -1,12 +1,16 @@
 // The stand-in for a model in the big run: tests/client/courses/big/brain.js. A made-up land in place of the game.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import process from 'node:process';
 import { decide, serve } from '../client/courses/big/brain.js';
 import { failureOf, faultsOf, neverCame } from '../client/courses/big/faults.js';
-import { Story, chaptersOf } from '../client/courses/big/index.js';
+import { Story, chaptersOf, howItEnded, isHome } from '../client/courses/big/index.js';
+import { commandIn, knowCommands, listen } from '../client/courses/big/listen.js';
+import { keepStarts, savedIn, starts_folder, withAnswer } from '../client/courses/big/starts.js';
+import { bring } from '../client/courses/big/to_page.js';
 import { build } from '../client/courses/big/land.js';
 import { Land as Survey, sites } from '../client/courses/big/search.js';
 import { LiveRows } from '../client/recording/live.js';
@@ -204,6 +208,84 @@ test('the stand-in answers over HTTP as LM Studio does, and tells of each questi
     assert.ok(told[1].data.made_up && told[1].wall >= told[0].wall);
 });
 
+test('a request that cannot be answered ends neither the stand-in nor what it told before', async (t) => {
+    t.mock.method(console, 'error', () => {});
+    let times = 0;
+    const { url, close } = await serve(() => {}, { think: () => times++ ? Promise.resolve({ text: 'Now.', by: 'x' }) : Promise.reject(new Error('gone')) });
+    t.after(close);
+    const ask = () => fetch(`${url}/chat/completions`, { method: 'POST', body: JSON.stringify({ model: 'x', messages: [{ role: 'system', content: 'x' }] }) });
+    assert.equal((await ask()).status, 500);
+    assert.equal((await ask()).status, 200);
+});
+
+test('a command is noticed in every form in which the bot takes it, and one that is no JSON ends nothing', () => {
+    knowCommands();
+    const fence = (text, label = 'command') => `I go.\n\`\`\`${label}\n${text}\n\`\`\``;
+    for (const answer of [fence('{"name":"endGoal"}'), `${fence('{"name":"endGoal"}')}\nGood night!`, fence('{\n  "name": "endGoal"\n}'), fence('{ "name": "endGoal", "params": {} }', 'json')]) {
+        const events = [], state = {};
+        listen(events, state)({ kind: 'answer', wall: 5, text: answer, raw: answer, data: {} });
+        assert.equal(state.ended, true, answer);
+        assert.deepEqual(events.map(({ kind, text }) => [kind, text])[1], ['task', 'endGoal']);
+    }
+    const go = commandIn(fence('{"name": "goTo",\n "params": {"target": {"block_loc": [0, 70, 0]}}}'));
+    assert.deepEqual([go.name, go.params, go.words], ['goTo', { target: { block_loc: [0, 70, 0] } }, 'I go.']);
+    assert.equal(commandIn(fence('{"name":"putInChest","params":{"items":{"stick":3}}}')).name, 'putInChest');
+    for (const wrong of ['{"name":"goTo","params":{"target":{"block_loc":[1,2,3]},}}', '{"name":"flyAway"}']) {
+        const events = [], state = {};
+        listen(events, state)({ kind: 'answer', wall: 5, text: wrong, raw: fence(wrong), data: {} });
+        assert.deepEqual([events.length, state.ended], [1, undefined]);
+    }
+    assert.deepEqual(commandIn('I think first.'), { words: 'I think first.' });
+});
+
+test('who died comes home only by walking there, and a mine under the house is not home', () => {
+    const at = [1, 70, 1];
+    assert.equal(howItEnded(at, WAY, { deaths: 0, out: true }), 'home');
+    assert.equal(howItEnded(at, WAY, { deaths: 1, out: false }), 'home only by dying');
+    assert.equal(howItEnded(at, WAY, { deaths: 1, out: true }), 'home, after dying');
+    assert.equal(isHome([1, 40, 1], WAY), false);
+    assert.equal(howItEnded([1, 40, 1], WAY, { deaths: 0, out: true }), 'ended away from home');
+});
+
+test('the starts of a day are kept only where all of one was saved, and the first answer of the bot is in it', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'starts-')), world = `test-${process.pid}`, to = starts_folder(world);
+    try {
+        for (const name of ['tree.tgz', 'tree.json', 'tree.seen.json.gz', 'hill.tgz']) writeFileSync(path.join(dir, name), name.endsWith('.json') ? '{"memory":"x"}' : '');
+        assert.deepEqual(savedIn(dir), ['tree']);
+        keepStarts(dir, world, { chapters: ['house', 'tree', 'hill'], spans: [5, 60, 90], result: 'home' });
+        assert.deepEqual(savedIn(to), ['tree']);
+        assert.equal(existsSync(path.join(to, 'hill.tgz')), false);
+        assert.deepEqual(JSON.parse(readFileSync(path.join(to, 'tree.json'), 'utf8')), { memory: 'x', ended: 'went on to hill', seconds: 60 });
+    } finally {
+        [dir, to].forEach(folder => rmSync(folder, { recursive: true, force: true }));
+    }
+    const [asked, first] = [{ role: 'system', content: 'Your goal' }, { role: 'assistant', content: 'That is home.' }];
+    const content = (memory) => JSON.parse(memory).turns.map(turn => turn.content);
+    assert.deepEqual(content(withAnswer(JSON.stringify({ turns: [asked] }), 'That is home.')), ['Your goal', 'That is home.']);
+    assert.deepEqual(content(withAnswer(JSON.stringify({ turns: [asked, first] }), 'I walk.')), ['Your goal', 'That is home.']);
+});
+
+test('filmed days that came back from another machine go to the page, the named one as the latest', () => {
+    const [from, to] = ['from-', 'to-'].map(name => mkdtempSync(path.join(tmpdir(), name)));
+    try {
+        for (const [id, film] of [['one', true], ['two', false]]) {
+            mkdirSync(path.join(from, id));
+            writeFileSync(path.join(from, id, 'run.json'), JSON.stringify({ id, film: {} }));
+            if (film) writeFileSync(path.join(from, id, 'film.mp4'), 'x');
+        }
+        writeFileSync(path.join(from, 'shown.json'), '{"latest":"one"}');
+        assert.deepEqual(bring(from, to), { brought: ['one'], without: ['two'], latest: 'one' });
+        assert.equal(JSON.parse(readFileSync(path.join(to, 'shown.json'), 'utf8')).latest, 'one');
+        writeFileSync(path.join(to, 'one', 'note'), 'of the owner');
+        writeFileSync(path.join(from, 'shown.json'), '{"latest":"two"}');
+        assert.equal(bring(from, to).latest, null, 'one without its film cannot be shown');
+        assert.ok(existsSync(path.join(to, 'one', 'note')));
+        assert.equal(JSON.parse(readFileSync(path.join(to, 'shown.json'), 'utf8')).latest, 'one');
+    } finally {
+        [from, to].forEach(folder => rmSync(folder, { recursive: true, force: true }));
+    }
+});
+
 const WAY = { site: { width: 6 }, hash: 'x', places: { start: [0, 70, 0], door: [3, 70, 0], gap: [20, 70, 0], over: [26, 70, 0], wood: [40, 70, 0], front: [90, 70, 0], room: [100, 60, 0], chest: [0, 70, 1] } };
 const HOME = 'goTo {"target":{"block_loc":[0,70,0]},"closeness":2}';
 /** A day that is walked along a line, a block a row. */
@@ -227,10 +309,17 @@ test('the chapters of a day are found, and a chapter saved in it goes on to the 
         assert.equal(alone[0].to + 1, to - from);
         assert.equal(alone[0].edition, whole[i].edition);
     }
+    const results = (result) => chaptersOf(rows, events, WAY, result).map(one => one.result);
+    assert.deepEqual(new Set(results('home')), new Set(['done']));
+    assert.deepEqual(results('stuck').slice(-2), ['done', 'stuck']);
+    assert.equal(results('went on to mine').at(-1), 'done');
 });
 
 test('faults are counted by chapter and by day, and a fault of every day comes before one of a single day', () => {
     assert.equal(failureOf('SYSTEM: Action output: You crafted 4 stick, and have 4 now.'), null);
+    for (const said of ['You do not see any cow from here. You last saw one at (1, 2, 3), 3 minutes ago', 'You looked all around and do not see any cow within 48 blocks', 'You looked all around and see no chest or barrel.',
+        'The crafting_table is in your inventory and not in your hotbar. Take it in hand with equip first.', 'mineAll is not a command.']) assert.ok(failureOf(`SYSTEM: Action output: ${said}`), said);
+    assert.equal(failureOf('You killed 1 cow. Enemies in view: none.'), null);
     const refused = (at) => `SYSTEM: Action output: Crafting stone_pickaxe takes a crafting table. You cannot click on the crafting_table at (${at}): no side of it is in view.`;
     assert.equal(failureOf(refused('-176, 63, 79')), failureOf(refused('4, 60, 1')));
     const day = (id, reports) => {
@@ -244,6 +333,8 @@ test('faults are counted by chapter and by day, and a fault of every day comes b
     assert.deepEqual(failed.map(({ chapter, days, times }) => [chapter, days, times]), [['hill', 2, 2], ['mine', 1, 2]]);
     assert.deepEqual(failed[0].example, { id: 'one', n: 60 });
     assert.deepEqual(neverCame(days), ['deeper', 'furnace']);
+    const late = { ...days[0], run: { ...days[0].run, result: 'too late' } };
+    assert.ok(faultsOf([late]).some(({ kind, what }) => kind === 'ended' && what === 'too late'));
 });
 
 test('the rows of a day are read while it goes on, with the task given in each', () => {
