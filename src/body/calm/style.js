@@ -30,9 +30,12 @@ export class Style {
         this.now = null; // the habit under way: {name, jump, sides: [{degrees, from, turn}], ends}
         this.log = []; // [tick, name, sides, ticks, ticks it really went on, why it ended] of each that began
         this.free = this._rest() / 2; // the tick from which on one may begin
+        this.up = this.chance() < 0.7; // whether it is in the mood. That comes and goes, and most walks begin with it
+        this.turns = this._spell() * this.chance(); // the tick in which that changes
     }
 
     _between([low, high]) { return low + (high - low) * this.chance(); }
+    _spell() { return this._between(this.style.spells[this.up ? 'on' : 'off']); }
     _rest() { return this._between(this.style.rest) * this.mood.rest; }
 
     /** The chance of a habit goes down when it was used, and comes back slowly, so that no rhythm shows. */
@@ -43,7 +46,8 @@ export class Style {
 
     /** One begins here by chance, or not. @param {number} off - degrees that the view is off the way now */
     begin(t, off) {
-        if (this.now || t < this.free) return;
+        for (; t >= this.turns; this.turns += this._spell()) this.up = !this.up;
+        if (this.now || !this.up || t < this.free) return;
         const names = Object.keys(this.style.habits), weights = names.map(name => this._weight(name, t)), all = weights.reduce((a, b) => a + b, 0);
         const most = names.reduce((sum, name) => sum + this.style.habits[name].weight, 0);
         // tired of all of them it waits a little

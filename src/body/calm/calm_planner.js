@@ -351,9 +351,13 @@ export class CalmPlanner extends Planner {
             if (!style.now) return best;
             this.heading = way_on;
         } else this.heading += Math.max(-1.5, Math.min(1.5, wrap(way_on - this.heading) * 0.1)); // the place it goes for changes, the view should not jump
-        const plan = this._styled(t, best);
         this.time_only = true;
-        const least = this._rate(best, Infinity), loss = this._rate(plan, Infinity) - least;
+        // the best plan was made for where it is without the habit, so to just run on along the way can be the better end of it
+        const least = this._rate(best, Infinity), run = new Uint8Array(settings.ahead).fill(KEYS.forward | KEYS.sprint), ends = [best, { keys: run, yaw: new Float32Array(settings.ahead).fill(wrist.yaw + wrap(this.heading - wrist.yaw)) }];
+        const [{ plan, loss }] = ends.map(end => {
+            const plan = this._styled(t, end);
+            return { plan, loss: this._rate(plan, Infinity) - least };
+        }).sort((a, b) => a.loss - b.loss);
         this.time_only = false;
         const cheap = loss < settings.ahead * style.style.slower / 100 + ROUGH;
         this.dear = cheap ? 0 : (this.dear ?? 0) + (loss < JERK ? 1 : 3);

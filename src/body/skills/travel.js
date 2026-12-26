@@ -15,8 +15,9 @@ const THINK_MS = 15; // of a state, which is 50 ms. Nearly all plans take less
 const REST_MS = 35; // and while it stands and waits for the plan, where nothing is late but the plan
 // Any pitch in here shows the ground ahead. How low the eyes rest on the way is in run_view.js
 const WALKING = [5, 35];
-const OVER = 5, SOON = 28; // degrees that it looks further down than it must before it sets off, and those that are left when it does
+const SOON = 18; // degrees that it still has to look further down when it sets off
 const STEADY = 40; // degrees between its way and its view up to which one with a steady view does not turn
+const FIRST_STEPS = 2; // blocks it has to have seen to set off
 const ASKEW = 40; // degrees between the view and the goal from which on it turns before it walks
 const EYES_ON = 80; // degrees between the way and whom it goes to, within which it walks with its eyes on them
 const EYES_UP = -20; // degrees up at most, meanwhile
@@ -377,16 +378,22 @@ class Traveller {
         const ahead = { x: this.state.x + (goal.x - this.state.x) / left * reach, z: this.state.z + (goal.z - this.state.z) / left * reach };
         const { unseen, at } = lineOver(this.world, this.state, ahead);
         if (!unseen) return;
-        // a little further down than it takes, for the last degrees of a turn are slow ones. The walk goes on from there
-        const pitch = clamp(this.glimpse({ x: at[0] + 0.5, y: Math.min(at[1], this.state.y), z: at[2] + 0.5 }) + OVER, WALKING[0], WALKING[1] + OVER);
+        // no further down than it takes, and the walk goes on from there
+        const pitch = clamp(this.glimpse({ x: at[0] + 0.5, y: Math.min(at[1], this.state.y), z: at[2] + 0.5 }), ...WALKING);
         this.aim(yawTo(this.state, goal), pitch);
-        for (let i = 0, after = 0; i < 45 && after < 3 && lineOver(this.world, this.state, ahead).unseen; i++) {
+        for (let i = 0, after = 0; i < 45 && after < 3 && this._isUnseen(ahead); i++) {
             // the last degrees of the turn show nothing more, and take as long as all the others
             if (i > 3 && Math.abs(this.state.pitch - pitch) < 5 && Math.abs(wrap(this.state.yaw - yawTo(this.state, goal))) < 10) after++;
             // it sets off when it is about to see where to. After a step at once it had to stand again
             this.hold(pitch - this.state.pitch < SOON && this._setsOff(goal) ? ['forward'] : []);
             if ((await this.next()).aimed) after++;
         }
+    }
+
+    /** Whether the first steps towards a point lead over ground it has not seen. What a step further on hides shows as it comes there. */
+    _isUnseen(point) {
+        const line = lineOver(this.world, this.state, point);
+        return line.unseen && line.length < FIRST_STEPS;
     }
 
     /** Whether it can walk on towards the goal while it looks: one state more, and it still comes to rest over the block it stands on, or on ground it knows. */
