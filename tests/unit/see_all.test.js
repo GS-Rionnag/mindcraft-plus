@@ -641,6 +641,16 @@ test('ore that is closed in on all sides is left alone and reported, and the ope
     });
 });
 
+test('what is in reach but behind other blocks is not dug at while the button is down', async () => {
+    // the second is open only to a hole under the ground
+    const blocks = { '1,64,2': 'iron_ore', '1,62,2': 'iron_ore', '1,61,2': 'air' };
+    await withSeeing({ ...PICKAXE, blocks }, async (body, runner) => {
+        const { message } = await runner.run('collectBlocks', { type: 'iron_ore', num: 2 });
+        assert.match(message, /1 [a-z_]*iron/, message);
+        assert.deepEqual(body.broken, ['1,64,2,iron_ore']);
+    });
+});
+
 /** Runs a task in a world of blocks, and gives {status, message, walked, states, parts}. */
 async function walkSeeing(world, task, params, { entities = [], stop_after, start, air = 300, on_tick = null } = {}) {
     const body = new SeeingWalker(world, start);

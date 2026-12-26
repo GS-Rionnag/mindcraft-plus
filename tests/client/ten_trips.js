@@ -19,6 +19,7 @@ import { game, removeTemp, root } from './lib/places.js';
 import { relay, startRelay } from './lib/relay.js';
 import { G, NOTES, dig, lastWalk, putAt, record } from './lib/tricks.js';
 import { TUNNELS } from './lib/tunnels.js';
+import { about } from './lib/wall.js';
 import { goThere } from './topics/travel.js';
 
 const TAP = 'tap under a low roof', DUCK = 'duck under a high roof', PLAIN = 'plain';
@@ -95,6 +96,7 @@ async function play(names, again) {
     await server('gamerule advance_time false');
     await server('gamerule spawn_mobs false');
     const app = await connectApp();
+    about('The bot goes the same way ten times, tries it with and without a trick, and keeps what is quicker');
     for (const name of names) {
         section(`${name}${again ? ', after everything was closed and started again' : ''}`);
         const of = PLACES[name], all = of.trips ?? 10;

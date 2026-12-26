@@ -1,4 +1,5 @@
 import { EventEmitter } from 'events';
+import { HUMAN } from './human.js';
 import { WorldMemory } from './memory.js';
 
 // names of players come from the server, which can put anything in them: a line of its own, for instance
@@ -10,7 +11,8 @@ const plainLabel = (stack) => stack?.label === undefined ? stack : { ...stack, l
 const plainScreen = ({ screen }) => screen && { ...screen, title: plainName(screen.title), carried: plainLabel(screen.carried), slots: screen.slots.map(plainLabel) };
 const COLUMN = 16; // blocks along the sides of what is asked for at once
 const LEARNED_MS = 30000; // how long that need not be asked for again. What changes near the player is sent by itself
-const named = (entity) => entity.player === undefined ? entity : { ...entity, player: plainName(entity.player) };
+const named = (entity) => entity.player === undefined && entity.name_tag === undefined ? entity
+    : { ...entity, ...entity.player !== undefined && { player: plainName(entity.player) }, ...entity.name_tag !== undefined && { name_tag: plainName(entity.name_tag) } };
 
 /**
  * The bot's body in the owner's Minecraft client: what it can sense and do, and nothing about who decides. Skills use
@@ -50,8 +52,8 @@ export class ClientBody extends EventEmitter {
         link.on('event', event => {
             if (event.event === 'state') {
                 this.memory.enter(event.world, event.dimension);
-                this.state = event;
-                this.emit('state', event);
+                this.state = event.creature ? { ...event, creature: named(event.creature) } : event;
+                this.emit('state', this.state);
             } else if (event.event === 'seen') {
                 this.memory.learn({ ...event, entities: event.entities?.map(named) });
             } else if (event.event === 'vision') {
@@ -104,6 +106,8 @@ export class ClientBody extends EventEmitter {
     /**
      * Everything in view: {blocks: {type: {count, nearest: [[x, y, z], ...]}}, entities: [{id, type, player, x, y, z, height}]}.
      * Small and distant things can be missed, as a person would. With see-all it is everything around, and nearest has up to 24.
+     * A creature also has living, width and, where that shows: enemy,
+     * baby, tame, leashed, named (that it has a name, which is for sparing it and not to be told on), name_tag (the name, when it shows), angry, dying, burning, wears (items, from head to feet), holds (an item), using (for how many ticks it has drawn a bow), swelling (0 to 1).
      * @param {number} [range]
      * @param {string[]} [only] - the types of block that matter. Only see-all goes by it, and then needs much less time.
      * @param {boolean} [open] - with see-all: nearest has only blocks with a side that is not closed in. count has all.
@@ -169,7 +173,7 @@ export class ClientBody extends EventEmitter {
 
     /** @param {string} driver - who plays now, which the owner sees on screen. */
     takeControl(driver = 'bot') {
-        return this.link.ask('take', { driver });
+        return this.link.ask('take', { driver, human: HUMAN });
     }
 
     /** Gives the owner control, with every key let go. */
@@ -180,12 +184,13 @@ export class ClientBody extends EventEmitter {
     /**
      * Holds exactly these until told otherwise: forward, back, left, right, jump, sneak, sprint, and the mouse buttons attack
      * and use. state.target is what the buttons would act on: {block: [x, y, z], name}, {entity: id} or null.
-     * @param {number[]} [on] - a block. The mouse buttons are then down only while the crosshair is on it. Give it whenever
-     *   there is one: it stops by itself when the block is gone, which is sooner than a message can.
+     * @param {number[] | number[][]} [on] - a block, or several. The mouse buttons are then only for these. Give it whenever
+     *   there is one: use is down only while the crosshair is on them. Attack stays down also while the view goes on to the
+     *   next, over blocks that are to stay, but never so long that one of those breaks, and goes down only on one of these.
      * @param {string} [why] - what the owner reads on screen in place of who has control, until the next hold.
      */
     hold(keys, on, why) {
-        return this.link.ask('hold', { keys, on, why });
+        return this.link.ask('hold', { keys, on: on && (on.length && !Array.isArray(on[0]) ? [on] : on), why });
     }
 
     /** Selects a slot of the hotbar, 0 to 8. */
@@ -239,6 +244,19 @@ export class ClientBody extends EventEmitter {
      */
     aimAt({ x, y, z, room }) {
         return this.link.ask('aim', { x, y, z, room });
+    }
+
+    /**
+     * Turns to a creature and stays on it while it is in view. state.creature is what is seen of it, every tick.
+     * @param {Object} [orders] - what the mod does by itself, in the tick it is right, until told to aim anew:
+     * @param {boolean} [orders.strike] - click whenever the weapon is ready and the crosshair is on it. state.strikes counts the clicks.
+     * @param {number} [orders.speed] - of the arrow, in blocks per tick: aim where the two meet, and let go of use there once the bow is
+     *   drawn. use then has to be held anew. state.shots counts them.
+     * @param {boolean} [orders.loaded] - it is a loaded crossbow: click use there instead, once.
+     * @param {number[]} [orders.spare] - ids of creatures that a blow or an arrow must not reach.
+     */
+    aimAtCreature(id, { strike, speed, loaded, spare } = {}) {
+        return this.link.ask('aim', { entity: id, strike, speed, loaded, spare });
     }
 
     /** Turns to a direction, in degrees as the game shows them. */

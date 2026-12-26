@@ -9,6 +9,7 @@ import { connectApp } from '../lib/outside.js';
 import { root } from '../lib/places.js';
 import { G, crossed, dig, late, lastWalk, presses, putAt, record, tricks, unseenTaps } from '../lib/tricks.js';
 import { TUNNELS } from '../lib/tunnels.js';
+import { doing } from '../lib/wall.js';
 import { goThere } from './travel.js';
 
 // The tunnel run: the walker taps jump under a low roof it has seen. Each run is through a tunnel nobody has been in, and
@@ -19,6 +20,7 @@ import { goThere } from './travel.js';
 //                          those in human_limits.json
 //   TUNNEL=limits          other numbers in the file while it runs. It writes to the file MINDCRAFT_LIMITS names
 
+export const about = 'The bot runs through low tunnels and hits its head on the roof on purpose, because that is quicker';
 export const manual = true; // it takes minutes
 
 const RESULTS = path.join(root, 'results/tunnel');
@@ -56,6 +58,7 @@ async function race(app, name, repeat) {
     const runs = [], hands = process.env.TRICKS_RACE === '1' ? 'race' : 'person';
     console.log(`      hands: ${hands}, ${describe(readLimits()[hands])}`);
     for (let i = 0; i < repeat * 2; i++) {
+        doing(`${i % 2 ? 'It taps jump under the roof' : 'It only runs, to compare'}, time ${(i >> 1) + 1} of ${repeat}`);
         const one = await runThrough(app, name, i % 2 ? 'on' : 'off', await dig(name));
         runs.push(one);
         console.log(`      ${one.mode.padEnd(3)} ${one.whole.toFixed(2)} s${one.roof === null ? '' : `, ${one.roof.toFixed(2)} under the roof`}, ${one.taps} taps${one.late ? `, ${one.late.late} late ${one.late.long} long ${one.late.lost} lost` : ''}, nods ${one.nods.toFixed(1)}${one.mode === 'on' ? `, longest from tap to tap ${one.pause} ticks, view turned ${one.turned.toFixed(1)}` : ''}${one.reasons ? `\n          it did not fit: ${Object.entries(one.reasons).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([why, n]) => `${why} (${n})`).join(', ')}` : ''}${one.there ? '' : ` DID NOT ARRIVE: ${one.answer}`}`);
@@ -121,6 +124,7 @@ const TOUCHES = [
 /** The owner takes over at random moments and lets it go on at once. */
 async function stops(app, times) {
     section(`the owner takes over ${times} times while it taps, and lets it go on at once`);
+    doing('The owner touches the keys or the mouse in the middle of its tapping, and lets it go on');
     await tricks('on');
     let done = 0, in_mid_tap = 0;
     const bad = [];

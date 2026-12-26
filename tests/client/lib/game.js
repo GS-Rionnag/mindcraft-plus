@@ -8,10 +8,11 @@ import { createInterface } from 'node:readline';
 import { buildClient } from './build.js';
 import { kill, sleep, start, until } from './checks.js';
 import { DRIVER_PORT, RELAY_PORT, game, no_display, tempFile, token, windowless } from './places.js';
+import { said, showGame } from './wall.js';
 
 export { buildClient, windowless };
 
-export const KEY = { A: 65, W: 87, T: 84, BACKSPACE: 259, TAB: 258, ENTER: 257, ESCAPE: 256, SLASH: 47, LEFT_ALT: 342, LEFT_WINDOWS: 343 };
+export const KEY = { ONE: 49, A: 65, W: 87, T: 84, BACKSPACE: 259, TAB: 258, ENTER: 257, ESCAPE: 256, SLASH: 47, LEFT_ALT: 342, LEFT_WINDOWS: 343 };
 export const ALT = 4;
 
 let send = null; // null until the game has connected
@@ -19,7 +20,10 @@ let client = null;
 let world = null;
 let server_socket = null;
 let listening = false;
-const JVM = ['-Xmx2G'];
+const last = { at: 0, answer: null }; // the newest state of the game
+// A game keeps about 300 MB. What it took while it started is given back, since many games run beside each other
+const JVM = ['-Xms64m', '-Xmx1200m', '-XX:MaxHeapFreeRatio=25', '-XX:MinHeapFreeRatio=10', '-XX:G1PeriodicGCInterval=15000',
+    ...(process.env.CLIENT_TEST_JVM?.split(' ').filter(option => option) ?? [])]; // more options for java, to try them
 const ANSWER_S = 60; // the longest the game is given for one answer. It takes a second or so, and more only while a world loads
 
 function listen() {
@@ -43,10 +47,11 @@ function listen() {
             for (const settle of waiting.values()) settle({ error: why });
             waiting.clear();
         });
-        send = (op, params) => new Promise((resolve, reject) => {
+        send = (op, params, { patient = false } = {}) => new Promise((resolve, reject) => {
             if (socket.destroyed) return reject(new Error(`${op}: ${why}`));
-            // a game that hangs keeps its connection open, and would hold the test and its place in the queue for good
-            const hung = setTimeout(() => {
+            // a game that hangs keeps its connection open, and would hold the test and its place in the queue for good. Whoever
+            // only looks on (patient) does not end it
+            const hung = patient ? null : setTimeout(() => {
                 why = `the game hung, with no answer for ${ANSWER_S} s`;
                 socket.destroy(); // which tells all who wait
                 kill(client);
@@ -64,15 +69,29 @@ function listen() {
 
 /** Asks the second mod in the client for something. The ops are in client-mod/src/dev, DevDriver.java. */
 export function driver(op, params = {}) {
-    return send ? send(op, params) : Promise.reject(new Error(`${op}: the game is not running`));
+    return ask(op, params);
+}
+
+async function ask(op, params, options) {
+    if (!send) throw new Error(`${op}: the game is not running`);
+    const answer = await send(op, params, options);
+    if (op === 'status') Object.assign(last, { at: Date.now(), answer });
+    return answer;
 }
 
 /** What the game is told by its surroundings when it has no window. */
 function surroundings() {
+    const pace = process.env.MINDCRAFT_TESTS_PACE; // a folder, where a machine that runs many games wants to know how they run
+    return { ...drawing(), ...(pace ? { MINDCRAFT_DEV_PACE_FILE: path.join(pace, `${process.pid}.json`) } : {}) };
+}
+
+function drawing() {
     if (!windowless) return {};
     // sound goes nowhere, by the sound library's own way for that
     const env = { MINDCRAFT_DEV_WINDOWLESS: '1', ALSOFT_DRIVERS: 'null' };
     if (!no_display) return env;
+    // for films, where the owner of the machine allows it
+    if (process.env.CLIENT_TEST_GPU === '1') return { ...env, MINDCRAFT_DEV_NO_DISPLAY: '1', __EGL_VENDOR_LIBRARY_FILENAMES: '/usr/share/glvnd/egl_vendor.d/10_nvidia.json' };
     // the processor does what is left to draw, even if the machine has a graphics card: that may be busy with something else
     return { ...env, MINDCRAFT_DEV_NO_DISPLAY: '1', LIBGL_ALWAYS_SOFTWARE: '1', GALLIUM_DRIVER: 'llvmpipe', LP_NUM_THREADS: '2', EGL_PLATFORM: 'surfaceless',
         __EGL_VENDOR_LIBRARY_FILENAMES: '/usr/share/glvnd/egl_vendor.d/50_mesa.json' };
@@ -89,6 +108,8 @@ export const took = {};
  */
 export async function startGame({ options = [], args = [], built } = {}) {
     listen();
+    const look = (op, params) => ask(op, params, { patient: true });
+    showGame({ status: () => look('status', {}), last, look, screenshots: path.join(game, 'screenshots') });
     mkdirSync(game, { recursive: true });
     // quiet, no welcome screens, and pausing when unfocused as in a normal game
     writeFileSync(path.join(game, 'options.txt'), ['onboardAccessibility:false', 'pauseOnLostFocus:true', 'soundCategory_master:0.0',
@@ -168,6 +189,7 @@ export const tap = async (key) => { await press(key); await release(key); };
 
 /** Types a command in the game, as the owner would. */
 export async function type(text) {
+    said('owner', text);
     await tap(KEY.SLASH);
     await until('the chat screen', async () => (await status()).screen === 'ChatScreen');
     await driver('type', { text: text.substring(1) });
@@ -188,7 +210,8 @@ export const walking = async () => {
 };
 
 /** Waits until the bot has the controls, or with false until the owner has. */
-export const bot = (on, limit) => until(`control to be the ${on ? 'bot' : 'owner'}'s`, async () => { const now = await status(); return now.bot === on && now; }, limit);
+// A look takes a few milliseconds of each tick, so an answer that takes 7 s on a quiet PC took over 15 on a busy machine
+export const bot = (on, limit = 30) => until(`control to be the ${on ? 'bot' : 'owner'}'s`, async () => { const now = await status(); return now.bot === on && now; }, limit);
 
 /** Puts the player where every topic begins, facing south. */
 export const home = async () => {
