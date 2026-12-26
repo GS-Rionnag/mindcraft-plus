@@ -1982,7 +1982,7 @@ async function goCalmly(ctx, goal) {
     const halts = new Halts();
     for (let turn = 0; turn < MAX_TURNS; turn++) {
         // the walker sets off: the planner stood for most of a second until it had seen the ground before its feet
-        const { there, stuck, why, thinking, style, from: began, to: ended } = turn ? await calmWalk(ctx, goal, { going: true, earlier, edges: !alone, halts: !alone }) : { why: SETS_OFF };
+        const { there, stuck, why, thinking, style, from: began, to: ended } = turn ? await calmWalk(ctx, goal, { going: true, earlier, halts: !alone }) : { why: SETS_OFF };
         if (turn) ctx.body.emit('calm', { there, why, thinking, style, from: began, to: ended });
         if (there || stuck && ++times_stuck === MOST_STUCK) return;
         // the walker has it until it has been on dry ground for a while, or past the edge, the door or the place without a way
@@ -2002,7 +2002,8 @@ async function goCalmly(ctx, goal) {
         };
         try {
             const { reason } = await walk(past, goal, { going: turn > 0, steady: true });
-            // from the edge in a forest the walker saw no way, where the planner steps down three blocks
+            // from the edge in a forest the walker saw no way, where the planner steps down three blocks. The edges stay with the walker
+            // then too: at a goal without any way it slipped off a ledge and fell six
             if (!reason || alone) return;
             alone = true;
         } catch (error) {

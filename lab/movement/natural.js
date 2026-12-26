@@ -136,7 +136,7 @@ export async function goIt(terrain, one, { rules = {}, ...options }, hands) {
     const halts = new Halts();
     const turns = []; // when it went over to the walker and why, and back
     for (let begun = false; ; begun = true) {
-        const planned = begun && planIt(terrain, one, { ...options, gives_up: true, body, edges: by_edges && !alone, halts: by_halts && !alone, can_stop, seed: options.seed + left_at * 1000 });
+        const planned = begun && planIt(terrain, one, { ...options, gives_up: true, body, edges: by_edges, halts: by_halts && !alone, can_stop, seed: options.seed + left_at * 1000 });
         if (planned) {
             ({ ms, worst_ms, gave_up } = planned);
             habits = habits.concat(planned.habits ?? []);

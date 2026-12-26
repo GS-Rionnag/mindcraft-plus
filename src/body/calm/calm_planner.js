@@ -51,6 +51,7 @@ const LOOKS = 40, NEAR = 5; // degrees to the side that are surely in view, and 
 const IN_VIEW = 28; // degrees up or down from the middle of the view that it surely sees
 const ROOF_FOR = 20; // ticks after the last roof
 const FEET = 60; // degrees down that show what one stands on
+const STANDS = 0.03; // blocks a tick
 const STILL = 3; // degrees by which the head may be off before it moves
 const HURT = 200, BAD = 200; // ticks for half a heart, and for what is no place for feet. At 40 it jumped down four blocks to save the way round
 const LEVEL = 1.05; // blocks down that one can jump up again
@@ -205,7 +206,7 @@ export class CalmPlanner extends Planner {
             // The head went after a block that it was passing, saw nothing by it, and came up again
             const seen_from = Math.max(at - IN_VIEW, Math.min(at + IN_VIEW, pitch));
             this.wondered = seen_from === pitch ? 0 : this.wondered + 1;
-            if (this.wondered > settings.wonders) pitch = seen_from;
+            if (this.wondered > settings.wonders || !roofed && Math.hypot(now.vx, now.vz) < STANDS) pitch = seen_from; // standing, it waits for what it sees
             // up from there only once, when it is out
             if (roofed) pitch = Math.max(settings.roofed, pitch);
             const key = `${question.x} ${question.y} ${question.z}`;
