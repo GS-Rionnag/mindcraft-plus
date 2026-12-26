@@ -65,6 +65,15 @@ function keysTowards(state, { x, z }, least = 0.38) {
     return keys;
 }
 
+/**
+ * The lower half of a door, open or shut as whichever half was seen last. From close by the lower one is under the picture, and
+ * who goes by that one alone takes a door it just opened for shut, and shuts it with a second click.
+ */
+function wholeDoor(lower, upper) {
+    if (upper?.name !== lower.name || upper.open === lower.open || !(upper.seen_at > lower.seen_at)) return lower;
+    return { ...upper, y: lower.y, half: 'lower' };
+}
+
 /** Thrown out of whatever it is doing under water when it has to go for air now. */
 class OutOfAir extends Error {}
 
@@ -108,7 +117,9 @@ class Traveller {
             get: (x, y, z) => {
                 const key = `${x},${y},${z}`;
                 // a way that failed twice is not tried a third time
-                return this.blocked.get(key) >= 2 ? { x, y, z, name: 'barrier', bottom: 0, top: 1 } : seen.get(x, y, z) ?? behindStep(seen, x, y, z);
+                if (this.blocked.get(key) >= 2) return { x, y, z, name: 'barrier', bottom: 0, top: 1 };
+                const block = seen.get(x, y, z);
+                return block?.half === 'lower' && block.open !== undefined ? wholeDoor(block, seen.get(x, y + 1, z)) : block ?? behindStep(seen, x, y, z);
             },
         };
     }
@@ -1331,7 +1342,10 @@ class Traveller {
         const high = upper?.name === door?.name;
         const reach = high ? [x, y + 1, z] : [x, y, z];
         if (phase.name === 'near') {
-            this.aimAtOnce(reach, { x: x + 0.5, y: y + (high ? 1.1 : 0.6), z: z + 0.5 });
+            // as high as the view already is, if that is on the door, so that the head does not dip. When that did not open it, where it surely does
+            const across = state.eye - Math.tan(this.keep([-60, 60]) * Math.PI / 180) * flatDistance({ x: x + 0.5, z: z + 0.5 }, state);
+            const height = phase.tries ? y + (high ? 1.1 : 0.6) : clamp(across, y + 0.3, y + (high ? 1.7 : 0.8));
+            this.aimAtOnce([...reach, phase.tries], { x: x + 0.5, y: height, z: z + 0.5 });
             const target = state.target?.block;
             const on = target && target[0] === x && target[2] === z && (target[1] === y || high && target[1] === y + 1);
             if (this._stepOnto(middle(from), 0.2) && on) {
