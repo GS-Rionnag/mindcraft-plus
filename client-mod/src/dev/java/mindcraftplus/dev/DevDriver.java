@@ -98,8 +98,6 @@ public final class DevDriver implements ClientModInitializer {
 
     /** Where the player was after each tick, while asked to write it down. */
     private static JsonArray record;
-    private static String film; // the beginning of the names of the pictures, or null
-    private static int pictures;
 
     private static void writeDown(Minecraft minecraft) {
         if (minecraft.player == null || minecraft.isPaused()) return;
@@ -122,7 +120,6 @@ public final class DevDriver implements ClientModInitializer {
             row.add(MindcraftClient.botHasControl());
             record.add(row);
         }
-        if (film != null) Screenshot.grab(minecraft.gameDirectory, film + String.format("%05d.png", pictures++), minecraft.getMainRenderTarget(), 1, done -> { });
     }
 
     public static void sent(Packet<?> packet) {
@@ -397,10 +394,6 @@ public final class DevDriver implements ClientModInitializer {
             case "record" -> {
                 if (record != null) answer.add("ticks", record);
                 record = request.get("on").getAsBoolean() ? new JsonArray() : null;
-            }
-            case "film" -> {
-                film = request.has("name") ? request.get("name").getAsString() : null;
-                pictures = 0;
             }
             case "minimize" -> {
                 if (Drawing.WINDOWLESS) needsWindow();
