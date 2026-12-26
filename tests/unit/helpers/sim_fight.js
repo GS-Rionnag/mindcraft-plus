@@ -18,7 +18,7 @@ const AIR = 300; // ticks under water
 const UNDER_WATER = 7; // blocks an arrow gets there
 const LEAD = 2 / 11 * 20; // ticks
 const SWEEP = 1.4, SWEEP_NOW = 1.1, REMEMBERED = 60, LOST = 10; // as Motor.java and Spared.java have them
-const SWORDS = { iron_sword: [6, 12.5], stone_sword: [5, 12.5], wooden_sword: [4, 12.5] };
+const SWORDS = { diamond_sword: [7, 12.5], iron_sword: [6, 12.5], stone_sword: [5, 12.5], wooden_sword: [4, 12.5] };
 const AXES = { iron_axe: [9, 22.2], stone_axe: [9, 25] };
 const SHOWS = 3; // ticks until the player sees what a blow did. Then it flies up and back for a dozen, as recorded in the real client
 const THROWN = 0.17, THROWN_RUNNING = 0.36; // blocks in the first tick of that

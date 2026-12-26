@@ -17,7 +17,7 @@ const FRESH_MS = 450; // creatures in view are told of five times a second
 const TOLD_STATES = 10; // in which all that is in view has been told of
 const KNOWN_MS = 120_000;
 const LOST_MS = 4000; // out of view for longer than this, one that was fought is gone
-const NOTICE = 16; // blocks at which another enemy matters
+export const NOTICE = 16; // blocks at which another enemy matters
 const HURT_AGAIN = 10; // states in which a second hit does nothing
 const CREEPER_OUT = 7.3; // blocks from which it goes out again
 const BLAST = 6; // blocks a creeper's blast reaches. One that hisses stands still, so further off one only runs to where it goes out
@@ -347,6 +347,7 @@ export class Fight {
      * Nor with others about: a skeleton shoots at who stands there, and two arrive together. */
     _comes(foe) {
         if (!foe.fresh || foe.type === 'creeper' || isShooter(foe) || !isThreat(foe, foe.away, this.hurt_by) || this.threats.some(({ id }) => id !== foe.id)) return false;
+        if (this.all.some(other => other.id !== foe.id && isShooter(other) && isThreat(other, other.away))) return false; // also one that is to be left alone
         if (approachOf(this.body).comes(foe.id)) this.came = { id: foe.id, at: this.states };
         return this.came.id === foe.id && this.states - this.came.at < COMING;
     }

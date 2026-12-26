@@ -33,6 +33,7 @@ const isWorse = (now, was) => now.result.name !== was.result.name || now.result.
 
 /** Has nothing in hand that a click could use up. @returns {Promise<string | null>} why not. */
 async function safeHand(ctx) {
+    await ctx.nextState(); // right after it took control the cursor of the game may be free still, and no slot can be chosen
     const { items, selected } = await ctx.body.inventory();
     ctx.check();
     const held = (slot) => items.find(item => item.slot === slot)?.name;
@@ -82,7 +83,7 @@ export async function showVillagerTrades(ctx, { villager }) {
 
 /** Task: make a trade some number of times. Params: villager, index, num. */
 export async function tradeWithVillager(ctx, { villager, index, num = 1 }) {
-    if (num < 1) return ctx.log('You had made all of these trades already when you were stopped.');
+    if (num < 1) return ctx.log('You had made all of these trades already when it was cut off.');
     const before = await itemCounts(ctx);
     const deal = { trades: null };
     try {

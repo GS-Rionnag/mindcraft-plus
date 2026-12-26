@@ -4,8 +4,9 @@ import { queryList } from '../agent/commands/queries.js';
 import { REMEMBERING } from './tools.js';
 import { saysName } from './remember/notebook.js';
 import { saysPlace } from './remember/places.js';
-import { TASKS } from './skills/index.js';
+import { OFFERED, TASKS } from './skills/index.js';
 import { craftingPlan } from './skills/craft.js';
+import { ordersHelp } from './orders.js';
 import { entitiesText, inventoryText, tagsText, viewText, whereSeen } from './skills/look.js';
 
 // The commands an agent has when it plays through the owner's client: those whose skills are rebuilt on the body, and
@@ -114,7 +115,9 @@ export function clientQueries() {
                 const { x, y, z, gamemode, health, food, dimension } = agent.body.state;
                 const position = Object.entries({ x, y, z }).map(([axis, value]) => `${axis}: ${value.toFixed(2)}`).join(', ');
                 return Promise.resolve(`STATS\n- Playing as: ${agent.body.player}\n- Position: ${position}\n- Dimension: ${dimension}\n- Gamemode: ${gamemode}` +
-                    `\n- Health: ${Math.round(health)} / 20\n- Hunger: ${food} / 20\n- Current Action: ${agent.isIdle() ? 'Idle' : agent.actions.currentActionLabel}`);
+                    `\n- Health: ${Math.round(health)} / 20\n- Hunger: ${food} / 20\n- Current Action: ${agent.isIdle() ? 'Idle' : agent.actions.currentActionLabel}` +
+                    (agent.meetings ? `\n- Orders for creatures: ${agent.meetings.text(agent.name)?.replaceAll('\n', '\n  ') ?? 'none'}` : '') +
+                    (agent.asker ? `\n- Quick questions about creatures: ${agent.asker.text()}` : ''));
             }),
         }),
         rebuilt(queryList, '!inventory', {
@@ -157,6 +160,12 @@ export function clientActions() {
         ...same,
         rebuilt(actionsList, '!goal', { perform: (agent, prompt) => agent.setGoal(prompt) }),
         rebuilt(actionsList, '!endGoal', { perform: (agent) => agent.endGoal() }),
+        {
+            name: '!setOrders',
+            description: `Write your standing orders for creatures, in the place of all you had. ${ordersHelp(OFFERED)}`,
+            params: { orders: { type: 'string', description: 'The orders, one to a line. "none" for none.' } },
+            perform: (agent, orders) => agent.writeOrders(orders),
+        },
         {
             name: '!resume',
             operatorOnly: true,
@@ -293,7 +302,7 @@ export function clientActions() {
             perform: (agent, target, num, min_health) => {
                 const player = playerOf(agent, target);
                 if (player === undefined) return agent.runTask('attack', { target, num, min_health });
-                if (!agent.ownerNamed(player)) return `You attack a player only when the owner asks for it and writes the name. The owner has not written "${player}".`;
+                if (!agent.ownerNamed(player)) return `You attack a player only when the owner asks for that. The owner has not asked you to attack ${player}, or has said no since. Ask them. They can write "attack ${player}". Until then do something else.`;
                 return agent.runTask('attackPlayer', { player_name: player, min_health });
             },
         }),

@@ -310,13 +310,14 @@ class Craft {
     }
 
     /** Tells what there is when it was cut off at any point, by a stop or an error. Nothing here may wait for the controls. */
-    async cutOff() {
+    async cutOff({ count }) {
         const { ctx: { body }, item } = this;
         if (!this.table && this.placing) { // the table can stand there though it did not come to see that it does
             const [there] = await body.blocksAt([this.placing]).catch(() => []);
             if ((there ?? body.memory.get(...this.placing))?.name === TABLE) this.table = { block: this.placing, own: true };
         }
         const has = await body.inventory().then(({ items }) => items.reduce((sum, { name, count }) => sum + (name === item ? count : 0), 0), () => null);
+        if (has > this.had) this.ctx.left({ num: this.num - Math.floor((has - this.had) / count) }); // or what goes on with it makes them all again
         if (!(has > this.had) && !this.table && !Object.keys(this.parts).length) return;
         const now = has === null ? '' : ` You had ${this.had} ${item} before, and have ${has} now.`;
         this.ctx.log(`Crafting ${item} was cut off.${now}${this.onTheWay({})}`); // what is there now is not all there was: some may be on its way back
@@ -338,6 +339,7 @@ class Craft {
 /** Task: craft something a number of times, with the planks, sticks and table that takes. Params: recipe_name, num. */
 export async function craftRecipe(ctx, { recipe_name, num = 1 }) {
     const item = plain(recipe_name);
+    if (num < 1) return ctx.log(`You had crafted all the ${item} already when it was cut off.`);
     const craft = new Craft(ctx, item, num);
     if (!craft.recipes.length) return ctx.fail(`There is no crafting recipe for ${item}.`);
     const plan = await craft.plan();
@@ -347,7 +349,7 @@ export async function craftRecipe(ctx, { recipe_name, num = 1 }) {
     try {
         problem = await craft.byHand(plan) ?? (plan.recipe.size === 3 ? await craft.atTable(plan.recipe) : null);
     } catch (error) {
-        await craft.cutOff();
+        await craft.cutOff(plan.recipe);
         throw error;
     }
     const have = await itemCounts(ctx);

@@ -122,13 +122,23 @@ export class Work {
         return true;
     }
 
+    /** Something else can have to be done before the next click, which closes the screen. */
+    async _attend() {
+        const { ctx } = this;
+        const { disturbed } = ctx;
+        await ctx.attend?.();
+        if (ctx.disturbed !== disturbed) throw new Error('The screen closed while you were using it.');
+    }
+
     /** Clicks a slot of which it is not known what comes of it, or the place outside. */
     async press(index, options) {
+        await this._attend();
         this._take(await this.ctx.body.clickSlot(index, options));
     }
 
     /** Clicks a row of a trader's list. */
     async pressOffer(offer) {
+        await this._attend();
         this._take(await this.ctx.body.clickOffer(offer));
     }
 

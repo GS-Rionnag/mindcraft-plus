@@ -30,7 +30,8 @@ class Ended extends Error {} // by a reflex, with the reason in the log
  * mode. That is no stop, and the next task can run at once.
  *
  * With reflexes it does what those say before a task goes on, see TaskContext, and between tasks as long as the driver has the
- * body. Never without control. What was done in between is told in the message of the task, or emitted as 'reflex'.
+ * body. Never without control. What was done in between is told in the message of the task, or emitted as 'reflex'. Just before a task
+ * that ran gives its message it emits 'ending' with it, so that whoever watches can add to its log.
  *
  * One driver has the body at a time, from its first task until release() or a stop. A driver is an object with a name,
  * which the owner sees, and yields: true if it must wait for others and not take over from them.
@@ -38,8 +39,8 @@ class Ended extends Error {} // by a reflex, with the reason in the log
 export class TaskRunner extends EventEmitter {
     /**
      * @param {ClientBody} body
-     * @param {Object<string, {run: function(TaskContext, Object): Promise, fights}>} tasks - by name. fights: true when it deals
-     *   with creatures itself.
+     * @param {Object<string, {run: function(TaskContext, Object): Promise, fights, goes_on}>} tasks - by name. fights: true when it deals
+     *   with creatures itself. goes_on: it keeps its params to what is left to do, so it can be begun again when a fight closed its screen.
      * @param {{react: function(Object, number, boolean), choose: function(Object), note: function(boolean)}} [reflexes] - see reflexes.js.
      */
     constructor(body, tasks, reflexes = null) {
@@ -96,11 +97,11 @@ export class TaskRunner extends EventEmitter {
         let status = 'done';
         try {
             await this.body.takeControl(driver?.name);
-            const context = new TaskContext(this.body, run, this.reflexes && { ...REFLEX, react: (...args) => this.reflexes.react(...args), fights: task.fights });
+            const context = new TaskContext(this.body, run, this.reflexes && { ...REFLEX, react: (...args) => this.reflexes.react(...args), chosen: () => this.reflexes.choice, fights: task.fights });
             context.check();
             await this._closeLeft();
             context.check();
-            await task.run(context, run.params);
+            await this._carryOut(task, context, run);
             if (run.failed) status = 'failed';
         } catch (error) {
             status = 'failed';
@@ -114,10 +115,24 @@ export class TaskRunner extends EventEmitter {
         // page, or when it gave control only after the stop
         if (stopped()) await this._giveBack();
         if (run.interrupted) status = 'interrupted';
+        this.emit('ending', run);
         this.current = null;
         this.emit('ran', name, run.by);
         finished();
         return { status, message: run.log.join('\n'), by: run.by };
+    }
+
+    /** A fight closes the screen the task was working in, and that ends the work. A task that keeps account of what is left goes on with that. */
+    async _carryOut(task, context, run) {
+        for (let times = 0; ; times++) {
+            run.shut = false;
+            try {
+                return await task.run(context, run.params);
+            } catch (error) {
+                if (!run.shut || !task.goes_on || run.interrupted || error instanceof Ended || times >= GOES_ON) throw error;
+                run.log.push(`You went on with ${run.name}.`);
+            }
+        }
     }
 
     /**
@@ -161,9 +176,13 @@ export class TaskRunner extends EventEmitter {
 
     async _reactAlone(run, reaction) {
         await this._closeLeft();
-        const context = new TaskContext(this.body, run, { ...REFLEX, react: (...args) => this.reflexes.react(...args), level: reaction.level, fights: true });
-        const { text } = await reaction.run(context) ?? {};
-        if (text) run.log.push(text);
+        const context = new TaskContext(this.body, run, { ...REFLEX, react: (...args) => this.reflexes.react(...args), level: reaction.level, fights: reaction.name === 'kill' ? 'chosen' : true });
+        try {
+            const { text } = await reaction.run(context) ?? {};
+            if (text) run.log.push(text);
+        } catch (error) {
+            if (!(error instanceof Ended)) throw error;
+        }
     }
 
     /** Closes a screen of the bot that is open from before. The mod neither moves nor turns while there is one. */
@@ -210,6 +229,7 @@ export class TaskRunner extends EventEmitter {
 
     _forget() {
         this._cut('vision');
+        this._forgetChoice();
         if (this.current) this.current.stopped = true;
         this.unfinished = null;
         this.stops++; // so that a task that waits does not start
@@ -328,6 +348,7 @@ export class TaskRunner extends EventEmitter {
 }
 
 const WALKS = new Set(['forward', 'back', 'left', 'right', 'sprint', 'jump']);
+const GOES_ON = 5; // times
 const REFLEX = { react: () => null, level: 0, fights: false };
 
 /** The body as a skill has it, which keeps what the skill last asked of the hands and eyes, to ask for it again after a reflex. */
@@ -364,6 +385,23 @@ class TaskContext {
         this.reflex = reflex;
         this.disturbed = 0;
         this.sees_to = new Set();
+        this.attend = () => this._attend(); // a skill may have a context made of this one, and the count is kept here
+    }
+
+    /**
+     * Lets a reflex come in now, with the state there is. Clicks in a screen follow one another without a wait for a state, and a zombie
+     * hit the player three times before the work in it was over.
+     */
+    async _attend() {
+        const { state } = this.plain_body;
+        const reaction = state && !state.waiting_for && this.reflex?.react(state, this.reflex.level, this.reflex.fights, this.sees_to);
+        if (reaction) await this._react(reaction);
+    }
+
+    /** What the driver chose about creatures that this task is to carry out beside itself, as {do: 'hit' | 'round', ids, done}, or null. */
+    get choice() {
+        const choice = this.reflex?.chosen?.();
+        return choice?.do === 'hit' || choice?.do === 'round' ? choice : null;
     }
 
     /** Tells the driver something, in words meant for a model. */
@@ -405,7 +443,13 @@ class TaskContext {
         }
     }
 
-    async _react(reaction) {
+    /** A skill may wait at two places at once, as one that walks and looks about: then both wait for the same one. */
+    _react(reaction) {
+        this.reacting ??= this._doReaction(reaction).finally(() => { this.reacting = null; });
+        return this.reacting;
+    }
+
+    async _doReaction(reaction) {
         const { run, asked, plain_body: body } = this;
         this.disturbed++;
         // on its way to an edge it would slide over that, unless it sneaks
@@ -413,14 +457,18 @@ class TaskContext {
         const { selected } = await body.inventory();
         this.check();
         await body.hold([]);
-        if (body.state.screen) await body.closeScreen().catch(() => {}); // what was going on in it cannot go on, and says so
-        const context = new TaskContext(body, run, { ...this.reflex, level: reaction.level, fights: true });
+        if (body.state.screen) {
+            run.shut = true; // what was going on in it ends, and says so
+            await body.closeScreen().catch(() => {});
+        }
+        const context = new TaskContext(body, run, { ...this.reflex, level: reaction.level, fights: reaction.name === 'kill' ? 'chosen' : true });
         const { text, end } = await reaction.run(context) ?? {};
         if (text && run.log.at(-1) !== text) run.log.push(text);
-        run.reactions = [...run.reactions.filter(at => Date.now() - at < REACTIONS_MS), Date.now()];
+        // what a driver has chosen it may have done as often as it is due
+        if (!reaction.chosen) run.reactions = [...run.reactions.filter(at => Date.now() - at < REACTIONS_MS), Date.now()];
         if (end || run.reactions.length >= MOST_REACTIONS) {
             run.failed = true;
-            run.log.push(end ? `So you broke off ${run.name}.` : `That happened too often, so you gave up ${run.name}.`);
+            if (!run.reflex) run.log.push(end ? `So you broke off ${run.name}.` : `That happened too often, so you gave up ${run.name}.`);
             throw new Ended('ended');
         }
         await body.select(asked.slot ?? selected);

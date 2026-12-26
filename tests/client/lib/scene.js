@@ -16,6 +16,7 @@ const SCENE = [
 
 /** What can be asked of the bot in every topic. */
 export const SCENE_RULES = [
+    { match: 'Write your orders', respond: 'none' }, // for creatures, beside the first job
     { match: 'say hello', respond: 'Hello owner, only you can read this.' },
     { match: 'walk to the gold', respond: 'On my way. ' + walkTo('gold_block') },
     { match: 'walk to the lapis', respond: walkTo('lapis_block') },

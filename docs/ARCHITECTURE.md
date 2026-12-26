@@ -241,7 +241,7 @@ OutsideAgents ─────┘                  src/body/skills/              
   `foes.js` tells `isThreat`, who may be hit back, from `attacks`, who is told of and got away from: also a player, a wolf or a golem.
   `skills/foes.js` says who is a threat, who is spared and what the best weapon is; `skills/footwork.js` which keys lead somewhere while the
   eyes are on something else, over ground that was seen. A player is attacked only through `attackPlayer`, and the brain gets to that only
-  with a name the owner wrote (`ClientAgent.ownerNamed`), since what other players write reaches the brain too.
+  when the owner asked for an attack on that name (`ClientAgent.ownerNamed`), since what other players write reaches the brain too.
 - Where there is room, and time for it, a blow falls out of a jump (`_jumpsToHit`), which does half as much again. The mod holds a click back in the air until late on the
   way down. The view holds still meanwhile: it looks from where the blow will fall, and waits for an enemy the last blow threw up. Bare hands hit again
   before the enemy is down, so with them it does not jump. `node tests/unit/criticals.js 40` compares simulated fights with and without. What blows do, for the choice of the weapon and for what the model is told, is in `skills/foes.js`.
@@ -258,7 +258,32 @@ OutsideAgents ─────┘                  src/body/skills/              
   is marked `fights` in `TASKS`.
 - By itself the bot only gets out of lava, fire and water without air, and away from a creeper that hisses. What to do about any other
   creature comes in at one place: `TaskRunner.choose({do, leave, ids, types}, driver)`, with `kill`, `away` or `ignore` and the health to get
-  away at. Nothing in the code calls it yet: until it does, a task goes on whatever comes, and creatures are dealt with by the task that was given.
+  away at. `meetings.js` calls it, by the orders the model wrote. Without a choice a task goes on whatever comes.
+- **What to do about creatures is the model's decision, written down before**: standing orders, one to a line, such as
+  `2 or more zombies, health up to 12: away, leave at 10 (no armour)`. `orders.js` reads and writes that text. A line that cannot be read
+  is refused with the reason, never guessed at. The code must not choose, rank or hide a choice, also not by the order or the words in
+  which it tells of them: `ordersHelp` shuffles them and gives numbers in place of advice. The order of the lines is the model's, and is the priority.
+- `meetings.js` finds in every state the first line that fits each creature, and passes on what it says to do. A creature that no line fits
+  is left alone, and the driver is told when it hits. An order counts for the driver who wrote it, in all its jobs and between them; it rests
+  in a task that is marked `fights`. To kill or hit players, pets, villagers and creatures with a name takes the
+  owner's own word (`ownerNamed`): the name and a word for an attack in one line, with no no in it or since, and for one job, not for good.
+  Each decision is a line for the owner, and each meeting a line in `bots/<name>/meetings.jsonl`: what there was to see, what was chosen by
+  whom, and what it cost. The orders are in `orders.json` beside it, for a restart of the agent process.
+  A fight closes the screen the job works in. A task with `goes_on` (crafting, trading, giving) keeps its params to what is left to do with
+  `ctx.left`, and is begun again after it. Any other ends there and says how far it got. Clicks do not wait for a state, so `Work` asks before
+  each of them whether something else has to be done (`ctx.attend`).
+- A driver that has written none is asked once, beside its first job, which does not wait: the brain with `Prompter.promptBeside`, an outside
+  agent in the first answer to that job. It writes them with `!setOrders`, or the tool `setOrders`.
+- **The quick question**: with a `quick_model` in the profile, `meetings.js` asks that one when creatures come up, and its answer goes before the orders,
+  as an order for just these creatures. `question.js` writes the question, reads the answer by its keys, and has `Asker`, which counts, pauses for a
+  minute after three failures in a row, and stops at the limit per hour or of the plan. An order waits for the answer only as long as the creatures are
+  far, and never when health is down to `leave`. An answer after 3 seconds, or for another job, driver or period, is dropped. The question brings the owner's words and
+  the main model's reason, and not the orders: with those in it a model followed them into bad fights.
+- `estimate.js` calculates what each choice costs and gives `null` for what it does not know. The numbers of fights are in `fight_facts.json`, made by
+  `tests/make_fight_facts.js` with the simulated player: make them again when `Fight` changes. A creature without numbers is "not known", never guessed.
+- `src/models/claude_open.js` is a provider for that: one Claude Code process that stays open. Any other provider can take its place.
+- The choices `hit` and `round`, in passing, are carried out by the job itself. They are offered only when an entry in `TASKS` names them in
+  `passes`. That skill reads `ctx.choice`, `{do, ids, done}`, and calls `done({ok, why})` when it is past.
 - `recipes.js` knows how to craft and smelt, from `recipes-26.1.2.json`. That is made from the game's own files by
   `tests/make_recipes.js`, because minecraft-data has only one of the possible ingredients for many recipes and nothing on
   smelting. For another version of the game, make the file again.
@@ -390,6 +415,8 @@ screen, because the game runs commands from clicked chat and from dialogs too, a
 - See-all writes only to `bots/<name>/see_all/`, which is deleted when it ends, by the next start if the process was not there.
   While it is on, `console` goes to `output.log` in there, prompts are not logged, and what the bot says goes neither to the firehose nor
   to the game's log. Sessions leave the folder out. A restart in see-all takes it up again.
+- Orders for creatures hold in see-all too, but for those a player could see: one behind blocks is left out until it comes out or hits.
+  Orders written in see-all end with it, and its meetings are written in its folder.
 - `OutsideAgents` tells each driver of a switch before anything else, and replaces an answer that was begun in the other mode.
   `told_places.js` keeps hashes of the places and ids they were given in see-all, and in sight a task that names one, or a
   place within 3 blocks, is refused until it was seen. Places that sight knew or that the agent itself named are left out, and what sight
