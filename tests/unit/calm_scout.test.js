@@ -1,0 +1,31 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { AIR, Blocks, FULL, UNKNOWN } from '../../src/body/calm/physics.js';
+import { Scout } from '../../src/body/calm/scout.js';
+
+const SEEN = [{ name: 'stone', bottom: 0, top: 1 }, { name: 'air' }];
+
+/** A field along z of which only the part up to z = `seen` was seen. */
+function field(seen) {
+    const blocks = new Blocks(21, 12, 60);
+    blocks.fill(0, 0, 0, 20, 11, 59, UNKNOWN);
+    blocks.fill(0, 0, 0, 20, 5, seen, FULL);
+    blocks.fill(0, 6, 0, 20, 11, seen, AIR);
+    return new Scout(blocks, { x: 10.5, y: 6, z: 50.5 });
+}
+const state = { x: 10.5, y: 6, z: 5.5, yaw: 0 };
+
+test('the planner gets the body back where its way was seen and lies ahead', () => {
+    assert.equal(field(59).after(state), true);
+    assert.equal(field(59).after({ ...state, yaw: 180 }), false); // it would have to turn round first
+    assert.equal(field(4).after({ ...state, z: 8.5 }), false); // nobody has seen what it stands on
+});
+
+test('not where nobody has seen the ground three blocks on, until somebody has', () => {
+    const scout = field(8), cells = [];
+    assert.equal(scout.after(state), false);
+    for (let x = 0; x <= 20; x++) for (let z = 9; z < 60; z++) for (let y = 0; y < 12; y++) cells.push(y < 6 ? 0 : 1, 100 + x, 50 + y, 200 + z);
+    scout.learn(SEEN, cells, { x: 100, y: 50, z: 200 });
+    const answers = Array.from({ length: 20 }, () => scout.after(state)); // the way is worked out anew over some states
+    assert.equal(answers.at(-1), true);
+});

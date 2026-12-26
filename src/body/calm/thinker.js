@@ -9,12 +9,14 @@ import { CalmPlanner } from './calm_planner.js';
 import { Unsteady, UnsteadyMouse } from './hands.js';
 import { GENTLE, PERSON } from './limits.js';
 import { random } from './luck.js';
+import { Scout } from './scout.js';
 import { Blocks, FULL, Player, UNKNOWN } from './physics.js';
 
 const THINK_MS = 36; // of a tick, for trying plans. What comes before and after takes some milliseconds more
 const TAIL = 7; // ticks said ahead. After them it lets go of everything
 const STILL = { keys: 0, mouse: 0, down: 0 };
 
+let scout = null; // while the walker has the body
 let mind = null, walk = 0, low, next_tick, last, coming, times, plays, late_ticks;
 const queue = [];
 let waiting = false;
@@ -34,6 +36,7 @@ const inBox = (at) => ({ ...at, x: at.x - low.x, y: at.y - low.y, z: at.z - low.
 
 function begin({ box, start, goal, seed, id, how, going }) {
     ({ low } = box);
+    scout = null;
     [walk, next_tick, last, coming, times, plays, late_ticks] = [id, null, null, [], [], [], 0];
     const hands = { later: PERSON.later, unsteady: new Unsteady(random(seed)), mouse: new UnsteadyMouse(random(seed + 1)) };
     mind = new CalmPlanner(boxOf(box), { start: inBox(start), goal: inBox(goal) }, { seed, view: GENTLE, ...how, ...hands });
@@ -88,7 +91,15 @@ function work() {
     for (pull(); queue.length; pull()) {
         const message = queue.shift();
         if (message.what === 'begin') begin(message);
-        else if (message.what === 'end') {
+        else if (message.what === 'scout') {
+            const { box, goal } = message;
+            scout = { id: message.id, low: box.low, eyes: new Scout(boxOf(box), { ...goal, x: goal.x - box.low.x, y: goal.y - box.low.y, z: goal.z - box.low.z }) };
+        } else if (message.what === 'scout_ends') scout = null;
+        else if (scout && message.what === 'seen') scout.eyes.learn(message.types, message.cells, scout.low);
+        else if (scout && isState(message)) {
+            const { state } = message, { x, y, z } = scout.low;
+            parentPort.postMessage({ scout: scout.id, tick: state.tick, ready: scout.eyes.after({ ...state, x: state.x - x, y: state.y - y, z: state.z - z }) });
+        } else if (message.what === 'end') {
             for (const list of [times, plays]) list.sort((a, b) => a - b);
             parentPort.postMessage({ id: walk, ended: { ticks: mind.did.length, late: late_ticks, astray: mind.astray, middle: times[times.length >> 1] ?? 0, worst: times.at(-1) ?? 0, plays: plays[plays.length >> 1] ?? 0, habits: mind.style?.log, diary: mind.diary } });
             mind = null;

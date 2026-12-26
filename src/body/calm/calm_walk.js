@@ -84,6 +84,42 @@ export class Doubts {
     }
 }
 
+/** Asks the thread, while the walker has the body, whether the planner could go on from where it is (scout.js). */
+export class Lookout {
+    constructor(body, goal) {
+        Object.assign(this, { body, goal, worker: thread(), ready: false });
+        this.hears = (message) => { if (message.scout === this.id) this.ready = message.ready; };
+        this.seen = ({ types, cells }) => this.worker.postMessage({ what: 'seen', types, cells });
+        this.worker.on('message', this.hears);
+        body.memory.on('seen', this.seen);
+        this._begin();
+    }
+
+    _begin() {
+        const { body, goal } = this;
+        this.to = goal();
+        this.low = lowOf(body.state, this.to);
+        this.ready = false;
+        this.id = ++walks;
+        this.worker.postMessage({ what: 'scout', id: this.id, goal: this.to, box: { low: this.low, size: SIZE, cells: body.memory.box(this.low, SIZE, kindOf, UNKNOWN) } });
+    }
+
+    /** @returns {boolean} whether it could, by the last answer */
+    after(state) {
+        const { low, goal, to } = this, now = goal();
+        if (distance(now, to) > 1.5 || room(low, now) < 4 && room(low, state) < EDGE || Math.abs(state.y - low.y - SIZE.height / 2) > 22) this._begin();
+        const { tick, x, y, z, yaw } = state;
+        this.worker.postMessage({ what: 'state', state: { tick, x, y, z, yaw } });
+        return this.ready;
+    }
+
+    end() {
+        this.worker.off('message', this.hears);
+        this.body.memory.off('seen', this.seen);
+        this.worker.postMessage({ what: 'scout_ends' });
+    }
+}
+
 /**
  * @param {boolean} [options.going] - it was on its way already, so it does not look around before it goes.
  * @param {{tick, x, z}} [options.earlier] - its state before this one, by which it knows how fast it goes

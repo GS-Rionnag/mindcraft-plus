@@ -6,6 +6,7 @@
 // node lab/movement/natural.js --held-out      the ground kept apart, of another world, and other tunnels
 // node lab/movement/natural.js --second        ground of a third world, copied after the calm planner was done
 //     --styles walker,easy   only these of STYLES     --runs 10   of each walk     --only '11-1|tunnel'   walks whose name fits this
+//     --cliffs 5             others: so many new walks at cliffs on each piece of ground of all three worlds, --luck 1 for others again
 //     --out name             keeps the rows           --exact     with fingers that are never late
 //     --variants '{"new": {"of": "easy", "settings": {"keep": 1}}}'   others to compare, made from these.
 //                            "src" of a walker is the src folder of another commit
@@ -21,13 +22,14 @@ import { SimBody } from '../../tests/unit/helpers/sim_body.js';
 import { CalmPlanner, EASY } from '../../src/body/calm/calm_planner.js';
 import { Doubts } from '../../src/body/calm/calm_walk.js';
 import { HALTED, Halt, Halts, SETS_OFF, UNDER_WAY, forTheWalker, quietFor } from '../../src/body/calm/leave.js';
+import { Scout } from '../../src/body/calm/scout.js';
 import { GroundWay } from './ground_way.js';
 import { CALM, GENTLE, LIMITS } from './limits.js';
 import { HEAD, added, look, rates, row, sway } from './look.js';
 import { HOP, hopping } from './hop.js';
 import { KEYS, Player, touched } from './physics.js';
 import { handsOf, spread } from './person.js';
-import { HELD_OUT, PRACTICE, RIDGES, SECOND, SLANTS, niches, slanted, surveyed, tunnel, walksOver } from './terrain.js';
+import { HELD_OUT, PRACTICE, RIDGES, SECOND, SLANTS, niches, slanted, surface, surveyed, tunnel, walksOver } from './terrain.js';
 import { RESULTS } from './train.js';
 
 const LONGEST = 1200; // ticks
@@ -70,8 +72,9 @@ export class LabBody extends SimBody {
             if (this.unsteady) bits = this.unsteady.tick(bits);
         }
         touched.bad = false;
+        const { damage } = me;
         me.tick(bits, this.yaw - me.yaw);
-        if (touched.bad) this.wet = true;
+        if (touched.bad && !this.wet) [this.wet, this.dry_damage] = [true, damage]; // the simulator knows no water, and took a dive for a fall
         const before = player.pos.clone();
         [player.pos.x, player.pos.y, player.pos.z] = [me.x, me.y, me.z];
         player.onGround = me.on_ground;
@@ -90,7 +93,7 @@ function result(body, { goal, start, inside }) {
     const at = trace.findIndex(({ x, y, z }) => Math.hypot(x - goal.x, z - goal.z) < 1 && Math.abs(y - goal.y) < 1.3);
     const run = trace.slice(0, at < 0 ? trace.length : at + 1);
     return {
-        arrived: at >= 0 && !body.wet, wet: !!body.wet, ticks: run.length, damage: run.at(-1).damage, hits: run.filter(one => one.hit).length,
+        arrived: at >= 0 && !body.wet, wet: !!body.wet, ticks: run.length, damage: body.dry_damage ?? run.at(-1).damage, hits: run.filter(one => one.hit).length,
         straight: Math.hypot(goal.x - start.x, goal.z - start.z), halted: run.filter(one => one.moved < 0.03).length,
         look: look(run), sway: sway(run), look_inside: inside ? look(run.filter(one => one.z > inside[0] && one.z < inside[1])) : null,
         path: run.map(one => [one.x, one.y, one.z, one.yaw, one.keys].map(v => Math.round(v * 100) / 100)),
@@ -128,7 +131,7 @@ class Past extends Error {}
 
 /** As the bot goes with the calm walk chosen: by the planner, by the walker past edges, and by the walker from where the planner gives up. `hands` for the walker. */
 export async function goIt(terrain, one, { rules = {}, ...options }, hands) {
-    const { by_edges = true, by_halts = true, quiet_edge, steady = true } = rules;
+    const { by_edges = true, by_halts = true, quiet_edge, steady = true, by_scout = true } = rules;
     let body = new LabBody(terrain, one.start, hands), ms, worst_ms, gave_up = SETS_OFF, habits = [], left_at = 0, stuck = 0, edges = 0, alone = false;
     const halts = new Halts();
     const turns = []; // when it went over to the walker and why, and back
@@ -145,16 +148,21 @@ export async function goIt(terrain, one, { rules = {}, ...options }, hands) {
         turns.push([body.trace.length, gave_up === true ? 'it gets no nearer' : gave_up]);
         body.planned = null;
         body.keys = [];
+        // the fingers are where the planner left them, and not where the walker's last turn ended: that was a jump once
+        if (hands.unsteady) Object.assign(hands.unsteady, { down: body.trace.at(-1)?.keys ?? 0, meant: body.trace.at(-1)?.keys ?? 0, coming: [] });
         if (begun) {
             Object.assign(body, hands, { running: true });
             body._run().catch(error => { body.failed = error; });
         }
         const { x, z } = body.me, enough = quietFor(gave_up, edges, quiet_edge), go = (ctx, goal) => travel(ctx, goal, { going: begun, steady });
-        let quiet = 0, before;
+        const scout = by_scout && new Scout(terrain.unknown(), one.goal);
+        let quiet = 0, before, heard = 0;
         const past = (state) => {
+            for (; scout && heard < body.news.length; heard++) scout.learn(...body.news[heard].slice(1));
+            const ready = !scout || scout.after(state);
             quiet = forTheWalker(body.memory, state, before, one.goal, by_edges) ? 0 : quiet + 1;
             before = state;
-            if (quiet > enough && state.on_ground && Math.hypot(state.x - x, state.z - z) >= far) throw new Past();
+            if (ready && quiet > enough && state.on_ground && Math.hypot(state.x - x, state.z - z) >= far) throw new Past();
         };
         const { reason } = await finish(body, body, one, go, LONGEST - body.trace.length, past);
         turns.push([body.trace.length, reason]);
@@ -222,6 +230,28 @@ export function groundCourses(seed) {
     for (const slant of SLANTS) list.push({ name: `slanted ${slant}`, slant, one: slanted(slant).walks[0] });
     for (const ridge of [1, 2, 3, 4]) list.push({ name: `niches ${ridge}`, ridge, one: niches(ridge).walks[0] });
     return list;
+}
+
+/** Whether the line from start to goal goes over an edge from which a fall hurts, or up against one. */
+function atCliffs(terrain, { start, goal }) {
+    const far = Math.hypot(goal.x - start.x, goal.z - start.z);
+    let edges = 0;
+    for (let s = 1, before = surface(terrain, Math.floor(start.x), Math.floor(start.z)); s <= far; s++) {
+        const here = surface(terrain, Math.floor(start.x + (goal.x - start.x) * s / far), Math.floor(start.z + (goal.z - start.z) * s / far));
+        if (here === null) continue;
+        if (before !== null && Math.abs(here - before) > 3) edges++;
+        before = here;
+    }
+    return edges > 1;
+}
+
+/** New walks at cliffs. Each has a way that somebody who knew all of the ground would find. */
+export function cliffCourses(many, luck = 1) {
+    return [PRACTICE, HELD_OUT, SECOND].flatMap(seed => readdirSync(path.join(RESULTS, 'ground')).filter(file => file.startsWith(`${seed}-`) && file.endsWith('.json.gz')).flatMap(file => {
+        const name = file.replace('.json.gz', ''), terrain = surveyed(name);
+        return walksOver(terrain, 7000 + luck * 100 + Number(name.replace('-', '')), many, one => atCliffs(terrain, one) && new GroundWay(terrain.blocks, one.goal).left(one.start) < 200)
+            .map((one, i) => ({ name: `${name}/c${luck}.${i + 1}`, ground: name, one }));
+    }));
 }
 
 const RUNS = 3;
@@ -300,7 +330,7 @@ async function main() {
     const option = (name, other) => { const at = process.argv.indexOf(name); return at < 0 ? other : process.argv[at + 1]; };
     const ground = process.argv.includes('--second') ? SECOND : process.argv.includes('--held-out') ? HELD_OUT : PRACTICE, variants = JSON.parse(option('--variants', '{}')), styles = [...option('--styles', Object.keys(STYLES).join()).split(',').filter(style => style), ...Object.keys(variants)], times = Number(option('--runs', RUNS));
     const where = option('--only', ''), out = option('--out', null);
-    const jobs = groundCourses(ground).filter(({ name }) => new RegExp(where).test(name)).flatMap(course => styles.flatMap(style => Array.from({ length: times }, (_, i) => ({ course, style, variant: variants[style], exact: process.argv.includes('--exact'), seed: i + 1 }))));
+    const cliffs = Number(option('--cliffs', 0)), jobs = (cliffs ? cliffCourses(cliffs, Number(option('--luck', 1))) : groundCourses(ground)).filter(({ name }) => new RegExp(where).test(name)).flatMap(course => styles.flatMap(style => Array.from({ length: times }, (_, i) => ({ course, style, variant: variants[style], exact: process.argv.includes('--exact'), seed: i + 1 }))));
     const rows = await spread(jobs, fileURLToPath(import.meta.url), 'natural');
     if (out) writeFileSync(path.join(RESULTS, `${out}.json`), JSON.stringify(rows));
     report(rows, styles);

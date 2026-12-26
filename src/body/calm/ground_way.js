@@ -1,6 +1,7 @@
 // The way over natural ground, by what is known of it. Where nobody has looked yet there may be a way or not: it is counted
 // as a straight line that costs a little more. It has the same methods as Way, so the planner can use either.
 
+import { kindOf } from './kinds.js';
 import { AIR, NOT_FOR_FEET, TOPS, UNKNOWN } from './physics.js';
 
 const UP = 1.05, DOWN = 3.05; // blocks one can jump up, and drop without being hurt
@@ -29,6 +30,17 @@ export const GROUND = {
 export function downCost(settings, down, ahead) {
     if (down <= UP) return 0;
     return settings.drop + settings.blind * Math.max(0, 1 - ahead / settings.onward) + (down > DOWN ? settings.deep + (down - DOWN) * settings.hurt : 0);
+}
+
+/** Blocks that were seen, as the bot's memory gets them. `low` is where the box begins in the world. */
+export function learnInto(blocks, way, types, cells, low = { x: 0, y: 0, z: 0 }) {
+    const kinds = types.map(kindOf);
+    for (let i = 0; i < cells.length; i += 4) {
+        const [x, y, z] = [cells[i + 1] - low.x, cells[i + 2] - low.y, cells[i + 3] - low.z];
+        if (x < 0 || y < 0 || z < 0 || x >= blocks.width || y >= blocks.height || z >= blocks.length || blocks.get(x, y, z) === kinds[cells[i]]) continue;
+        blocks.set(x, y, z, kinds[cells[i]]);
+        way.changed(x, z);
+    }
 }
 
 /** The smallest first. */

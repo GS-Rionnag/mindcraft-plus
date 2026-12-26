@@ -1,5 +1,5 @@
 import { Planning } from '../path/plan.js';
-import { calmWalk, notByFoot } from '../calm/calm_walk.js';
+import { Lookout, calmWalk, notByFoot } from '../calm/calm_walk.js';
 import { HALTED, Halts, SETS_OFF, UNDER_WAY, forTheWalker, quietFor } from '../calm/leave.js';
 import { distance, flatDistance, yawTo } from './look.js';
 import { HURTS, isHidden, isOpaque, lineOver, swimOver, withInferred } from './ground.js';
@@ -73,6 +73,7 @@ const MOST_STUCK = 3; // times that the calm planner may find no way on, after w
 const PAST_STUCK = 8; // blocks from there at which the calm planner goes on, and twice as many the second time
 const MAX_TURNS = 40; // times it does so in one walk
 const ON_FOOT = new Set(['walk', 'step', 'drop']);
+const JUMP_FALL = 3.1 - 1.25; // blocks below where a jump begins to where it may come down unhurt: the fall counts from its highest point
 const SMALL_DROP = 1.1; // blocks, which are walked down without a look at where one lands
 const KNOWN_MS = 5 * 60 * 1000; // for which a landing that was seen is taken to be there still
 const LOOK_BEFORE = 2; // blocks before the edge at which the eyes go down for it, so that they are there in time
@@ -1200,7 +1201,7 @@ class Traveller {
         // passing close to a higher block is no reason for one
         const lands = jump && line && !state.in_water && (this.speed > 0.05 || !lineOver(this.world, state, to, -0.1).rises.length)
             && this._comesDown(['forward', ...sprint ? ['sprint'] : []], JUMP_SPEED, true);
-        const needless = lands && !this._holdsUp({ ...lands, y: state.y }, 3.1, 0.05);
+        const needless = lands && !this._holdsUp({ ...lands, y: state.y }, JUMP_FALL, 0.05);
         if (jump && line && !state.in_water && this.index > this.sure && (needless || this._comesDownBeside())) {
             // cutting the corner, the step would stop it and not its way to the side. So up the middle of the step first
             const step = moves.findIndex(({ to: [, y] }, i) => i >= this.sure && y > state.y + 0.3);
@@ -1504,7 +1505,7 @@ class Traveller {
     /** Whether a jump from here with the view as it is would end in a fall that hurts. */
     _comesDownBeside() {
         const at = this._comesDown(['forward'], JUMP_SPEED, true);
-        return at && !this._holdsUp({ ...at, y: this.state.y }, 3.1, 0.05);
+        return at && !this._holdsUp({ ...at, y: this.state.y }, JUMP_FALL, 0.05);
     }
 
     /** Whether its body would be in a block it knows, with the feet at a height. */
@@ -1955,14 +1956,15 @@ async function goCalmly(ctx, goal) {
         if (why === 'at an edge') edges++;
         const far = stuck ? PAST_STUCK * times_stuck : why === HALTED ? halts.after(ended - began) : turn ? 0 : UNDER_WAY;
         const { memory, state: from } = ctx.body, enough = notByFoot(ctx.body.state) ? DRY_STATES : quietFor(why, edges);
-        const past = Object.create(ctx);
+        const past = Object.create(ctx), lookout = new Lookout(ctx.body, goal);
         let dry = 0, before;
         past.nextState = async () => {
             const state = await ctx.nextState();
             dry = notByFoot(state) || forTheWalker(memory, state, before, goal()) ? 0 : state.on_ground ? dry + 1 : dry;
             earlier = before;
             before = state;
-            if (dry > enough && state.on_ground && flatDistance(from, state) >= far) throw new BackOnLand();
+            // not where the planner would only stand again
+            if (lookout.after(state) && dry > enough && state.on_ground && flatDistance(from, state) >= far) throw new BackOnLand();
             return state;
         };
         try {
@@ -1972,6 +1974,8 @@ async function goCalmly(ctx, goal) {
             alone = true;
         } catch (error) {
             if (!(error instanceof BackOnLand)) throw error;
+        } finally {
+            lookout.end();
         }
     }
 }

@@ -1,7 +1,6 @@
-import { GROUND, GroundWay, downCost } from './ground_way.js';
+import { GROUND, GroundWay, downCost, learnInto } from './ground_way.js';
 import { Wrist } from './hands.js';
 import { judged } from './judge.js';
-import { kindOf } from './kinds.js';
 import { LIMITS, PERSON } from './limits.js';
 import { normal, random } from './luck.js';
 import { AIR, FULL, KEYS, UNKNOWN, touched } from './physics.js';
@@ -103,16 +102,9 @@ export class CalmPlanner extends Planner {
     }
 
     /** Blocks that were seen, as the bot's memory gets them. `low` is where the box begins in the world. */
-    learn(types, cells, low = { x: 0, y: 0, z: 0 }) {
-        const { blocks, way } = this;
+    learn(types, cells, low) {
         this.first ??= this.did.length;
-        const kinds = types.map(kindOf);
-        for (let i = 0; i < cells.length; i += 4) {
-            const [x, y, z] = [cells[i + 1] - low.x, cells[i + 2] - low.y, cells[i + 3] - low.z];
-            if (x < 0 || y < 0 || z < 0 || x >= blocks.width || y >= blocks.height || z >= blocks.length || blocks.get(x, y, z) === kinds[cells[i]]) continue;
-            blocks.set(x, y, z, kinds[cells[i]]);
-            way.changed(x, z);
-        }
+        learnInto(this.blocks, this.way, types, cells, low);
     }
 
     /** Goes on in another box, which begins `by` further on, or to another goal. */
