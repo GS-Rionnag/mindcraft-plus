@@ -268,16 +268,20 @@ public final class Sight {
         return open(point);
     }
 
+    private static final double SWEEP = 1.1, SWEEP_UP = 0.35, SWEEP_FROM = 3.1; // blocks. The game has 1, 0.25 and, from the player, 3
+
     /**
-     * Whether somebody a sword must not sweep over is in a space, seen or not. The one answer here about what is not seen: it only holds a
+     * Whether a sword that hits a creature would sweep over somebody it must not, seen or not. The one answer here about what is not seen: it only holds a
      * blow back, and must never be told to anybody. An enemy does not count, unless it has a name or was calm until now.
-     * @param known those of whom it was said whether they may be hit
+     * @param known those who may be hit. One to spare is not among them: he may have walked on since he was last seen
      */
-    public boolean bystander(AABB space, Set<Integer> known) {
+    public boolean bystander(AABB creature, Set<Integer> known) {
+        // where the game sweeps, with little room: a wider space holds back blows that would reach nobody, such as behind a wall
+        AABB space = creature.inflate(SWEEP, SWEEP_UP, SWEEP);
         for (Entity entity : level.entitiesForRendering()) {
             if (entity == player || known.contains(entity.getId()) || !(entity instanceof LivingEntity living) || entity instanceof ArmorStand || living.isDeadOrDying()) continue;
             if (entity instanceof Enemy && !(entity instanceof NeutralMob) && !entity.hasCustomName()) continue;
-            if (space.intersects(entity.getBoundingBox())) return true;
+            if (space.intersects(entity.getBoundingBox()) && player.distanceToSqr(entity) < SWEEP_FROM * SWEEP_FROM && !player.isAlliedTo(entity)) return true; // nor does it reach the own pets
         }
         return false;
     }

@@ -19,6 +19,8 @@ record MiddlePart(double upper, double lower, double side) {
     private static final double HOP = 1.25; // blocks
     private static final double SOON = 5; // blocks off from which one is about to be there
     private static final double REACH = 2.9;
+    private static final double FALLS_FROM = 2.5; // blocks off at which a blow out of a jump falls
+    private static final double FALLS_ON = 0.62; // of its height, at most: the hand comes there late, and so a little high
     private static final double HITS = 2.3; // blocks off at which a quick one is hit
     private static final double ROOM = 0.06; // of its height beside the part, where a blow is good enough
 
@@ -49,6 +51,17 @@ record MiddlePart(double upper, double lower, double side) {
             part[1] = Math.max(part[0], part[1]);
         }
         return Math.clamp(now, part[0], part[1]);
+    }
+
+    /**
+     * The pitch for a blow out of a jump, for the whole of the jump: it goes there once, and the creature comes nearer meanwhile.
+     * @param eye the height of the eyes when the blow falls
+     * @param front how far off it is now
+     */
+    double falling(AABB creature, double eye, double front, double now) {
+        double away = Math.min(front, FALLS_FROM);
+        double upper = Heights.pitch(creature.minY + creature.getYsize() * (FALLS_ON - upper()) - eye, away);
+        return Math.clamp(now, upper, Math.max(upper, Heights.pitch(creature.minY + creature.getYsize() * LOW - eye, away)));
     }
 
     static boolean isOn(AABB creature, Vec3 point) {

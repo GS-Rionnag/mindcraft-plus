@@ -338,10 +338,14 @@ const SCENES = {
         return message;
     },
     /** Cows that stand in the middle of a block of fence. One can be hit over the fence, or it says before long that none can. */
-    async fenced() {
+    async fenced(round) {
         await reset({ when: 'day' });
-        await server(`fill -2 ${G} 4 4 ${G} 10 oak_fence`);
-        for (let i = 0; i < 8; i++) await summon('cow', -0.5 + i % 4, 6 + 2 * Math.floor(i / 4));
+        // on ground it has not seen, or only the first round would show what it does at first sight
+        const east = 150 * (round + 1);
+        await server(`tp @p ${east + 0.5} ${G} 0.5 0 0`);
+        await sleep(3000);
+        await server(`fill ${east - 2} ${G} 4 ${east + 4} ${G} 10 oak_fence`);
+        for (let i = 0; i < 8; i++) await summon('cow', east - 0.5 + i % 4, 6 + 2 * Math.floor(i / 4));
         const began = Date.now();
         const { status: end, message } = await run('attack', { target: { entity_type: 'cow' } });
         const took = Math.round((Date.now() - began) / 1000);
@@ -433,6 +437,13 @@ const SCENES = {
         if (low < top - 0.5) throw new Error(`it fell down to ${low.toFixed(1)}`);
         if (!Number(/\d+/.exec(await ask('execute if entity @e[type=villager]'))?.[0] ?? 0)) throw new Error('the villager is gone');
         return result;
+    },
+    /** One that sits in a boat: the rim is in the way of a blow at its lower half. */
+    async boat() {
+        await reset({});
+        await server(`summon oak_boat 0.5 ${G} 5 {Passengers:[{id:"minecraft:zombie",IsBaby:0b,PersistenceRequired:1b,Tags:["foe"],equipment:{${HELMET}}}]}`);
+        await sleep(400);
+        return fight('zombie', 1);
     },
     /** An enderman that stands by stays calm. */
     async enderman() {
@@ -648,6 +659,7 @@ const ABOUT = {
     room: 'In a closed room with a zombie the bot has to say that it cannot keep away',
     fenced: 'Cows stand inside a block of fence, and the bot has to see that it cannot get to them',
     ledge: 'The bot fights with its back to a drop, a villager beside the zombie, and must not be thrown down',
+    boat: 'The bot hits a zombie that sits in a boat',
     slope: 'A zombie comes down a slope, and the head has to hold still',
     pen: 'The bot is to kill one cow of eight in a pen',
     behind_shield: 'The bot stands behind its shield while a skeleton shoots',

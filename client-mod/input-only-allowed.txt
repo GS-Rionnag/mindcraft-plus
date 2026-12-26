@@ -203,6 +203,7 @@ net/minecraft/world/entity/Entity.getX
 net/minecraft/world/entity/Entity.getY
 net/minecraft/world/entity/Entity.getZ
 net/minecraft/world/entity/Entity.hasCustomName
+net/minecraft/world/entity/Entity.isAlliedTo
 net/minecraft/world/entity/Entity.isCustomNameVisible
 net/minecraft/world/entity/Entity.isInvisibleTo
 net/minecraft/world/entity/EquipmentSlot.CHEST

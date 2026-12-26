@@ -17,7 +17,7 @@ const KINDS = { // speed in blocks per tick
 const AIR = 300; // ticks under water
 const UNDER_WATER = 7; // blocks an arrow gets there
 const LEAD = 2 / 11 * 20; // ticks
-const SWEEP = 1.4, REMEMBERED = 60, LOST = 10; // as Motor.java and Spared.java have them
+const SWEEP = 1.4, SWEEP_NOW = 1.1, REMEMBERED = 60, LOST = 10; // as Motor.java and Spared.java have them
 const SWORDS = { iron_sword: [6, 12.5], stone_sword: [5, 12.5], wooden_sword: [4, 12.5] };
 const AXES = { iron_axe: [9, 22.2], stone_axe: [9, 25] };
 const SHOWS = 3; // ticks until the player sees what a blow did. Then it flies up and back for a dozen, as recorded in the real client
@@ -183,8 +183,12 @@ export class SimFight extends SimBody {
 
     /** The mod holds a sweep back for others too, seen or not, and does not say so. */
     _bystander(foe) {
-        const known = [foe.id, ...this.orders?.spare ?? [], ...this.orders?.fair ?? []];
-        return this.mobs.some(mob => !known.includes(mob.id) && !mob.gone && !mob.dying && (!mob.enemy || mob.named) && Math.abs(mob.x - foe.x) < SWEEP + (foe.width + mob.width) / 2 && Math.abs(mob.z - foe.z) < SWEEP + (foe.width + mob.width) / 2);
+        const known = [foe.id, ...this.orders?.fair ?? []];
+        const { x, z } = this.player.pos;
+        return this.mobs.some(mob => {
+            const room = SWEEP_NOW + (foe.width + mob.width) / 2;
+            return !known.includes(mob.id) && !mob.gone && !mob.dying && (!mob.enemy || mob.named) && Math.abs(mob.x - foe.x) < room && Math.abs(mob.z - foe.z) < room && Math.hypot(mob.x - x, mob.z - z) < 3.1;
+        });
     }
 
     /** A blow in the air has no sweep. */
@@ -243,8 +247,14 @@ export class SimFight extends SimBody {
             damage *= 1.5;
             this.criticals = (this.criticals ?? 0) + 1;
         }
-        const reached = [foe, ...SWORDS[this.holding] && strength > 0.9 && !this.sprinting && (this.player.onGround || this._lands()) ? this.mobs.filter(mob => mob !== foe && !mob.gone && Math.hypot(mob.x - foe.x, mob.z - foe.z) < 1.4) : []];
+        const reached = [foe, ...SWORDS[this.holding] && strength > 0.9 && !this.sprinting && (this.player.onGround || this._lands()) ? this.mobs.filter(mob => mob !== foe && !mob.gone && this._isSwept(mob, foe)) : []];
         for (const mob of reached) this._reach(mob, mob === foe ? damage : 1, mob === foe && this.sprinting ? THROWN_RUNNING : THROWN);
+    }
+
+    /** As the game has it: a block around the box of the one that is hit, and within three of the player. */
+    _isSwept(mob, foe) {
+        const { x, z } = this.player.pos, room = 1 + (foe.width + mob.width) / 2;
+        return Math.abs(mob.x - foe.x) < room && Math.abs(mob.z - foe.z) < room && Math.hypot(mob.x - x, mob.z - z) < 3;
     }
 
     _reach(mob, damage, push = THROWN) {

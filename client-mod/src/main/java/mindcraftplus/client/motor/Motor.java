@@ -46,8 +46,8 @@ public final class Motor {
     private static final double CHARGED = 0.95; // of the weapon. A hit before that does little
     private static final double SWEEP = 1.4; // blocks around it that a sword reaches too, with some room
     private static final double LANDS = 0.55; // blocks over the ground under which a blow falls out of a jump
-    private static final double LOOKS = 0.2; // blocks over the ground from where it looks in a jump
-    private static final double LOOKS_BESIDE = 0.5; // the same with one to spare beside, when the blow has to fall higher up
+    private static final double LOOKS = 0.5; // blocks over the ground from where it looks in a jump: there the blow falls
+    private static final int THROWN = 16; // ticks after a blow in which the enemy may be in the air for it
     private static final double SOON_CHARGED = 0.75; // of the weapon, from where the view gets ready
     private static final int RED = 7; // ticks after a blow. For 10 another does nothing
     private static final double HOP = 1.4; // blocks a jump goes up at most
@@ -354,14 +354,21 @@ public final class Motor {
         if (beside) return free;
         if (free && jump.falls()) return true; // one tick later it is no longer a critical
         // one that runs in is under the crosshair before the view is where it goes. Nobody hits that early, but nobody waits for long either
-        return MiddlePart.isOn(creature, on) || Math.abs(player.getXRot() - toPitch) <= ALONG || ++waited > PATIENCE;
+        // one that the last blow threw up comes down to where the view waits for it
+        return MiddlePart.isOn(creature, on) || !isThrown() && Math.abs(player.getXRot() - toPitch) <= ALONG || ++waited > PATIENCE;
+    }
+
+    /** Whether the last blow has the creature in the air. */
+    private boolean isThrown() {
+        double up = creature.minY - stood.height(creature.minY);
+        return sinceClick < THROWN && up > 0.05 && up < HOP;
     }
 
     /** Whether a sweep would reach one to spare, or somebody of whom Node said nothing. */
     private boolean beside(Orders orders) {
         if (!Hands.sweeps(Minecraft.getInstance().player)) return false;
         AABB space = creature.inflate(SWEEP, 0.5, SWEEP);
-        return spared.boxes(orders.spare).stream().anyMatch(space::intersects) || Sight.now().bystander(space, orders.known);
+        return spared.boxes(orders.spare).stream().anyMatch(space::intersects) || Sight.now().bystander(creature, orders.known);
     }
 
     /** Whether an arrow let go of now flies free and hits the creature where it will be then, with nothing to spare near its way. */
@@ -524,9 +531,12 @@ public final class Motor {
         Vec3 eyes = player.getEyePosition();
         // in a jump it looks from about where the blow will fall, or the head would nod with every jump
         double above = player.getY() - jump.ground();
-        boolean beside = aim instanceof Aim.Creature at && beside(at.orders);
-        boolean jumps = jump.own() && !player.onGround() && above > 0 && above < HOP;
-        Vec3 eye = jumps ? eyes.subtract(0, Math.max(0, above - (beside ? LOOKS_BESIDE : LOOKS)), 0) : eyes;
+        boolean air = !player.onGround() && above > 0 && above < HOP;
+        boolean jumps = air && jump.own();
+        boolean ready = player.getAttackStrengthScale(0) >= SOON_CHARGED && sinceClick >= RED;
+        // nor does it go along when a blow throws the player up, until it is time to hit back
+        double hop = jumps ? Math.max(0, above - LOOKS) : air && !ready ? above : 0;
+        Vec3 eye = eyes.subtract(0, hop, 0);
         double reach = player.entityInteractionRange();
         boolean near = Heights.near(creature, eye, reach);
         // sideways as far ahead as this turn is behind
@@ -536,11 +546,12 @@ public final class Motor {
         double yaw = part.yaw(creature, eye, ahead, player.getYRot());
         double aside = from + AimCurve.wrap(yaw - ahead); // as if it stood still
         // a blow throws it back and up, and it comes again. The view follows that only when the next blow is due
-        boolean due = player.getAttackStrengthScale(0) >= SOON_CHARGED && sinceClick >= RED && (!jumps || jump.falls() && above < LANDS);
+        boolean due = ready && !isThrown() && (!jumps || jump.falls() && above < LANDS);
         boolean waits = !near || !due;
         // up and down by where it is now: one that is knocked back and charges again would have the head nod
         double[] body = Heights.of(creature, eye, aside, 0.3, 0.85);
-        double pitch = part.pitch(creature, eye, aside, stood.height(creature.minY), player.getXRot(), waits);
+        double pitch = jumps && !isThrown() ? part.falling(creature, eyes.y - above + LOOKS, Heights.front(creature, eye, aside), player.getXRot())
+            : part.pitch(creature, eye, aside, stood.height(creature.minY), player.getXRot(), waits);
         Predicate<Vec3> away = way -> stares.stream().noneMatch(stare -> stare.subtract(eye).normalize().dot(way) > Math.cos(Math.toRadians(STARE)));
         if (!away.test(Heights.way(aside, pitch))) pitch = body[1];
         // over the fence it stands behind, and not into it
@@ -550,11 +561,13 @@ public final class Motor {
             double[] whole = Heights.whole(creature, eye, aside);
             double top = Math.min(whole[0], pitch);
             double bottom = Math.max(whole[1], pitch);
-            double there = Heights.onto(creature, eye, aside, pitch, top, bottom, reach, sight::open, away);
-            if (!Heights.hits(creature, eye, aside, there, reach, sight::open, away)) {
+            // as canStrike has it: the boat that one sits in is in the way too
+            Predicate<Vec3> open = aim instanceof Aim.Creature at ? point -> sight.first(at.orders.id, point) : sight::open;
+            double there = Heights.onto(creature, eye, aside, pitch, top, bottom, reach, open, away);
+            if (!Heights.hits(creature, eye, aside, there, reach, open, away)) {
                 // a post before the one side of it
-                there = Heights.onto(creature, eye, from, pitch, top, bottom, reach, sight::open, away);
-                if (Heights.hits(creature, eye, from, there, reach, sight::open, away)) yaw = ahead;
+                there = Heights.onto(creature, eye, from, pitch, top, bottom, reach, open, away);
+                if (Heights.hits(creature, eye, from, there, reach, open, away)) yaw = ahead;
             }
             over = Math.abs(there - pitch) > ALONG;
             pitch = there;

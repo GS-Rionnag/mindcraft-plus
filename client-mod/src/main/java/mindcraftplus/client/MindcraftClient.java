@@ -475,7 +475,6 @@ public final class MindcraftClient implements ClientModInitializer {
     private static Motor.Orders orders(JsonObject request) {
         Set<Integer> spare = ids(request, "spare");
         Set<Integer> known = ids(request, "fair");
-        known.addAll(spare);
         known.add(request.get("entity").getAsInt());
         return new Motor.Orders(request.get("entity").getAsInt(), request.has("strike") && request.get("strike").getAsBoolean(),
             request.has("speed") ? Math.clamp(number(request, "speed"), 0, 10) : 0,
