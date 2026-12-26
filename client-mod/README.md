@@ -32,6 +32,9 @@ to it, and says so in its window.
 
 1. In `settings.js` in the main folder, set `"body": "client"` and one profile. `host`, `port` and `auth` are not used.
    `"client_walk": "calm"` tries another way to walk over dry ground, which is still being worked on.
+   With it, in your own single-player worlds, the bot may cut a step into a bank or dig through a ridge when that is clearly
+   quicker than walking round. It digs only natural ground, keeps away from what is built, and says what it took out. Tell it to
+   change nothing on the way and it leaves every block as it is.
 2. Run `npm install` once, then `node main.js`.
 3. Start the instance and join a world, in either order. When they have found each other a label appears at the top left.
 

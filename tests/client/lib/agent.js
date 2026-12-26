@@ -20,17 +20,20 @@ const CONNECTED = 'is connected to the Minecraft client of TestOwner';
 export const connections = () => agent.child.text.split(CONNECTED).length - 1;
 export const connected = (limit) => until('the mod to connect', connections, limit);
 
-function launch(profile) {
+function launch(profile, settings = {}) {
     agent.file ??= tempFile('agent.json', { port: AGENT_PORT, token });
     agent.child = start(process.execPath, ['main.js'], { cwd: root,
         env: { ...process.env, MINDCRAFT_CLIENT_FILE: agent.file, MINDSERVER_PORT, PROFILES: JSON.stringify([profile]),
-            SETTINGS_JSON: JSON.stringify({ body: 'client', init_message: '', load_memory: false, listen_cooldown: 50 }) } });
+            SETTINGS_JSON: JSON.stringify({ body: 'client', init_message: '', load_memory: false, listen_cooldown: 50, ...settings }) } });
     agent.runs.push(agent.child);
 }
 
-/** @param {Object[]} rules - what the mock model answers to what, the first that matches. See src/models/mock.js. */
-export function startAgent(rules) {
-    launch(tempFile('profile.json', { name: AGENT, model: { api: 'mock', params: { rules } }, embedding: 'mock' }));
+/**
+ * @param {Object[]} rules - what the mock model answers to what, the first that matches. See src/models/mock.js.
+ * @param {Object} [settings] - other than the usual ones, as in settings.js.
+ */
+export function startAgent(rules, settings) {
+    launch(tempFile('profile.json', { name: AGENT, model: { api: 'mock', params: { rules } }, embedding: 'mock' }), settings);
 }
 
 export async function openPage() {

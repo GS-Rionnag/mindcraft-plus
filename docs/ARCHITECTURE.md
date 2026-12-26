@@ -267,6 +267,15 @@ OutsideAgents ─────┘                  src/body/skills/              
   It thinks in a thread (`thinker.js`), and says seven ticks ahead what the keys do, each with the number of its tick, so that a
   slow thought holds up no key. It knows no water, ladder or door: `travel` then goes on with the walker and gives it back
   later. How it was made and measured is in `lab/movement/README.md`.
+- `works/` lets a calm walk of `goTo` cut a step into a bank or open a ridge where that is clearly quicker than walking round.
+  Only in the owner's own worlds, in survival and in sight mode. `may_dig.js` is the only place that says what may be broken: natural
+  ground by name, and nothing beside what somebody built. Not known is never allowed. `prices.js` works out from the game's own
+  numbers how long a block takes, `search.js` looks for the quickest way with such jobs in it, `check.js` looks at each plan again
+  without knowing the search, and `gate.js` keeps all of it idle on most walks. They run in a thread of their own (`worker.js`), so
+  the walk never waits for them. `works.js` is the side in the main thread: it takes its place while it walks up, looks at every
+  block once more before it presses the button, and walks round when anything is not as planned. The digging itself is `digAll`.
+  `node lab/movement/works.js` counts on real ground how often digging is quicker, and each job the bot does is a line in
+  `bots/<name>/works.jsonl`, with the time reckoned and the time taken.
 - `skills/ground.js` judges a straight walk by the blocks seen. Unseen is a problem of its own, never air.
 - `path/plan.js` plans a way over the blocks that were seen, with `Planning`, which the caller holds and gives a little
   time in every state until it has an answer. It knows no body: it gets the blocks through `get(x, y, z)` and gives moves,
