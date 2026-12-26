@@ -35,6 +35,7 @@ const WALKS_ON = 4; // blocks beyond where somebody was last, to look round a co
 const WAIT = 100; // states before it tries again to get to somebody it found no way to
 const GIVES_UP = 600; // states of that
 const CIRCLE = 300; // degrees. The view is some 100 wide
+const SNEAKS = 0.09; // blocks per state. Who goes slower than this sneaks, and it does so too
 const AHEAD_OF = 10; // states. That long it takes to turn to somebody, who is seen late as well
 const LOOK_STATES = 6; // for the mod to tell what is in view now
 
@@ -172,19 +173,21 @@ export class Companion {
         return false;
     }
 
-    /** One look all around, in one movement. @returns {Promise<boolean>} whether they came into view. */
-    async lookAround(way) {
+    /** One look all around, in one movement, until over() gives something. @returns {Promise<boolean>} whether they came into view. */
+    async lookAround(way, over = () => null) {
         let state = await this.ctx.nextState();
         const pitch = clamp(state.pitch, -10, 25);
-        for (let turned = 0, i = 0; turned < CIRCLE && i < 100 && !this.track.in_view; i++) {
+        for (let turned = 0, i = 0; turned < CIRCLE && i < 100 && !this.track.in_view && !over(state); i++) {
             await this.body.aimAlong(state.yaw + way * Math.min(100, CIRCLE - turned + 5), pitch);
             const { yaw } = state;
             state = await this.ctx.nextState();
             turned += Math.abs(wrap(state.yaw - yaw));
         }
+        if (over(state)) return this.track.in_view;
         if (!this.track.in_view) return this._seenAfterTurn();
         // the ground over there too, or travel() goes back the way it knows
-        for (let i = 0, after = 0, aimed = null; i < 45 && after < LOOK_STATES; i++) {
+        let i = 0, seen = 0;
+        for (let after = 0, aimed = null; i < 45 && after < LOOK_STATES && !over(state); i++) {
             // who goes by is somewhere else by the time that it has turned to them
             const { at: { x, y, z }, velocity } = this.track;
             const there = { x: x + velocity.x * AHEAD_OF, y, z: z + velocity.z * AHEAD_OF };
@@ -195,8 +198,10 @@ export class Companion {
             }
             state = await this.ctx.nextState();
             if (state.aimed) after++;
+            if (this.track.in_view) seen++;
         }
-        return this.track.in_view;
+        // who runs round it close by can have left the view just now, and is not lost for that
+        return this.track.in_view || seen > i / 2;
     }
 
     /**
@@ -219,9 +224,11 @@ export class Companion {
         if (over(state)) return false;
         // They are not where one could see them, so they went by, as when they turned round while it looked down in front of its feet.
         // It walked to where they had come from before it looked behind it, and was 16 blocks off by then
-        if (this._isOpen(state)) {
+        const is_open = this._isOpen(state);
+        if (is_open) {
             const { at } = track;
-            if (await this.lookAround(1)) return true;
+            if (await this.lookAround(1, over)) return true;
+            if (over(state)) return false;
             // it caught a glimpse of them. What it knew before that no longer counts
             if (track.at !== at && tries < 3) return this.regain(over, tries + 1);
         }
@@ -232,17 +239,17 @@ export class Companion {
             return track.in_view ? 'seen' : over(now);
         };
         const { left, reason } = await this.walk(() => on ? { ...on, radius: 0.7 } : { ...ground, radius: 0.5 }, watch, SEARCH);
-        if (left) return track.in_view;
+        if (left || is_open) return track.in_view; // it looked all around already, with nothing to hide them
         if (!on) this.no_way = reason;
         state = await this.ctx.nextState();
         const way = moving && Math.sign(wrap(yawTo({ x: 0, z: 0 }, velocity) - state.yaw)) || 1;
-        if (await this.lookAround(way)) return true;
+        if (await this.lookAround(way, over)) return true;
         if (on || reason || !moving) return false;
         // it had not seen the ground beyond until now
         on = this._beyond(ground, velocity);
         if (!on || over(await this.ctx.nextState())) return false;
         await this.walk(() => ({ ...on, radius: 0.7 }), watch, SEARCH);
-        return track.in_view || this.lookAround(way);
+        return track.in_view || this.lookAround(way, over);
     }
 
     /**
@@ -263,10 +270,17 @@ export class Companion {
         return track.in_view;
     }
 
-    /** Whether nothing that was seen can hide them from here, where they were and a little further the way they went. */
+    /**
+     * Whether nothing that was seen can hide them from here: where they were, a little further the way they went, and to both sides of
+     * that. Who goes round the end of a wall was seen walking past it, and it turned all round before it went to that corner.
+     */
     _isOpen(state) {
         const { at: { x, z }, velocity } = this.track;
-        return [0, 15].every(states => !lineOver(this.body.memory, state, { x: x + velocity.x * states, z: z + velocity.z * states }).problem);
+        const free = (dx, dz) => !lineOver(this.body.memory, state, { x: x + dx, z: z + dz }).problem;
+        return free(0, 0) && [0, 45, -45, 90, -90].every(turn => {
+            const [cos, sin] = [Math.cos, Math.sin].map(of => of(turn * Math.PI / 180) * 15);
+            return free(velocity.x * cos - velocity.z * sin, velocity.x * sin + velocity.z * cos);
+        });
     }
 
     /** A place a little further the way they went, by the ground that was seen there, or null. */
@@ -524,7 +538,7 @@ class Follower extends Companion {
      */
     async _walkBehind(watch) {
         const { track } = this;
-        let aimed = null, from = null, since = 0, closed = 0, way = null;
+        let aimed = null, from = null, since = 0, closed = 0, way = null, rests = false;
         for (;;) {
             const state = await this.ctx.nextState();
             // in the air there is nothing to decide
@@ -532,7 +546,9 @@ class Follower extends Companion {
             const left = watch(state);
             const gap = this.gap(state);
             // they turned and it cut the corner. To leave here would be to stand until they are some way off, and to run after them
-            if (!left && gap <= this.keep - SLIDES && track.moving && track.in_view && state.on_ground && !track.nears(state, COMING)) {
+            const slow = track.speed < SNEAKS;
+            rests = gap <= this.keep - SLIDES || rests && slow && gap < this.keep;
+            if (!left && rests && track.moving && track.in_view && state.on_ground && !track.nears(state, COMING)) {
                 await this.hold([]);
                 await this.keepInView(state);
                 aimed = from = null;
@@ -564,6 +580,8 @@ class Follower extends Companion {
             // the game goes on running until forward is let go. It came too near then, stood still, and ran again
             else if (this.held.includes('sprint')) keys.length = 0;
             if (rise <= (runs ? 1.3 : 0.8)) keys.push('jump');
+            // It tapped the key four times a second behind somebody who sneaks. Who sneaks does not get down a step
+            else if (keys.length && slow && track.moving && gap < this.keep + SETS_OFF && Math.abs(track.ground.y - state.y) < 0.1) keys.push('sneak');
             await this.hold(keys);
         }
     }
