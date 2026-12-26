@@ -1135,7 +1135,8 @@ class Traveller {
     _towardsBelow([low, high]) {
         const { state, plan, planned_goal: goal } = this;
         if (plan.status !== 'partial' || state.y - goal.y < BELOW) return [low, high];
-        const down = Math.min(this._down(goal), runView(this.view, false, true)[1]);
+        // in the open the ground on the way shows more of what is below. Lower than this is a nod at the top of every staircase
+        const down = Math.min(this._down(goal), this.roof ? runView(this.view, false, true)[1] : this.view.run_view_slope);
         return down > high ? [Math.max(low, down - AROUND), down] : [low, high];
     }
 

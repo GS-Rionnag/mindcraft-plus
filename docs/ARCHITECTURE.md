@@ -296,7 +296,7 @@ OutsideAgents ─────┘                  src/body/skills/              
   step has to show, and stay there until the slope ends. What a single edge hides it does not look down for: it comes into view by
   walking on. Going about in search of a way it looks at the ground near it. In a tunnel they rest lower, for all of it, since each bend has more ground
   not seen yet: up and down again at every bend is a nod. After a look up, as on a staircase, they stay up for a few blocks.
-  While no way is known to a goal far below, they go down to it, or it runs past the hole or the water that leads there. `tests/unit/run_view.test.js` and `travel.test.js` hold it to that.
+  While no way is known to a goal far below, they go down to it, or it runs past the hole or the water that leads there, in the open less far than under a roof. `tests/unit/run_view.test.js` and `travel.test.js` hold it to that.
   Eyes that are low after digging come up only as far as the near thing it goes to next. At a door they stay where they are if that
   is on the door. Its lower half is under the picture then, so a door is open or shut as whichever half was seen last.
 - `practice/limits.js` reads `human_limits.json`, which says what a person's hands and eyes can do. Nothing else holds such numbers.
