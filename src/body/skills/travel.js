@@ -928,7 +928,7 @@ class Traveller {
         // what comes after the straight line needs a slow and exact start
         const care = following && !ON_FOOT.has(following.type) && following.type !== 'swim';
         // in a jump or a fall one keeps looking where one goes
-        if (!this.airborne || left > 1.5 || falling) this.aim(yaw, this._overEdge(() => this._pitch(yaw, line)), left < 1.5 ? 8 : 2.5); // close to it, a small step turns the way to it a lot
+        if (!this.airborne || left > 1.5 || falling) this.aim(yaw, this._pitch(yaw, line), left < 1.5 ? 8 : 2.5); // close to it, a small step turns the way to it a lot
 
         if (!state.on_ground && !state.in_water) {
             if (falling || this.airborne_to) return this._steerInAir(this.airborne_to ?? to);
@@ -1056,8 +1056,12 @@ class Traveller {
         return side > 0.7;
     }
 
-    /** As it is, if that shows the ground ahead, or as little up or down as shows what has to be seen. */
     _pitch(yaw, line) {
+        return this._overEdge(() => this._pitchOnTheWay(yaw, line));
+    }
+
+    /** As it is, if that shows the ground ahead, or as little up or down as shows what has to be seen. */
+    _pitchOnTheWay(yaw, line) {
         const { state, plan } = this;
         if (this.body.sees_all) return this.keep(WALKING);
         if (plan.status === 'partial') {
