@@ -13,6 +13,7 @@ import { travelTo } from './walk.js';
 const MOST = 1000; // blocks in one box
 const REACH = 4.2; // the game allows 4.5 from the eye to the side of a block
 const EYE = 1.62;
+const EYE_LOWER = 0.35; // when one sneaks
 const HALF = 0.3; // of the player
 const TALL = 1.8;
 const SEARCH = 16; // blocks walked to find a way to a place to stand
@@ -136,12 +137,13 @@ class Filling {
     }
 
     /** The sides of blocks to click on for a block at a place, from an eye: [{ground, side, point, cost}]. */
-    sides(at, eye) {
+    sides(at, standing) {
         const found = [];
         for (const { side, way } of FACES) {
             const ground = at.map((v, i) => v - way[i]);
             const block = this.get(ground);
             if (!block || block.bottom !== 0 || HURTS.has(block.name)) continue;
+            const eye = needsSneak(block.name) ? { ...standing, y: standing.y - EYE_LOWER } : standing;
             // the top of a chest or a slab is lower, and beside it there may be nothing where one would click
             if (block.top !== 1 && !(side === 'up' && block.top >= 0.5 && block.top < 1)) continue;
             const middle = middleOf(ground);

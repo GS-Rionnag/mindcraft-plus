@@ -27,24 +27,29 @@ export const needsSneak = (name) => REACTS.test(name);
  */
 export async function placeAgainst(ctx, item, ground, side, spot, { point = null, quick = false } = {}) {
     const { body } = ctx;
-    let part = await body.partOf(ground, side);
-    ctx.check();
-    if (part.x === undefined && point) { // it tells only of what is in view now
-        const { target } = await aim(ctx, point);
-        // when it is on it now, there is no need to look for a better part
-        part = sameBlock(target?.block, ground) ? point : await body.partOf(ground, side);
+    let state;
+    /** Turns to that side. @returns why it cannot, or null. */
+    const turnThere = async () => {
+        let part = await body.partOf(ground, side);
         ctx.check();
-    }
-    if (part.x === undefined) return { problem: part.behind ? `${part.name} is in the way` : 'that side is not in view and within reach' };
-    await selectSlot(ctx, item.slot);
-    let state = await aim(ctx, part);
-    if (!sameBlock(state.target?.block, ground)) {
+        if (part.x === undefined && point) { // it tells only of what is in view now
+            state = await aim(ctx, point);
+            // when it is on it now, there is no need to look for a better part
+            part = sameBlock(state.target?.block, ground) ? point : await body.partOf(ground, side);
+            ctx.check();
+        }
+        if (part.x === undefined) return part.behind ? `${part.name} is in the way` : 'that side is not in view and within reach';
+        await selectSlot(ctx, item.slot);
+        state = await aim(ctx, part);
+        if (sameBlock(state.target?.block, ground)) return null;
         part = await body.partOf(ground, side);
         ctx.check();
-        if (part.x === undefined) return { problem: 'that side is not in view and within reach' };
+        if (part.x === undefined) return 'that side is not in view and within reach';
         state = await aim(ctx, part);
-        if (!sameBlock(state.target?.block, ground)) return { problem: 'something is in between' };
-    }
+        return sameBlock(state.target?.block, ground) ? null : 'something is in between';
+    };
+    let problem = await turnThere();
+    if (problem) return { problem };
     const count = async () => (await itemCounts(ctx))[item.name] ?? 0;
     const there = async () => {
         const [now] = await body.blocksAt([spot]);
@@ -59,7 +64,10 @@ export async function placeAgainst(ctx, item, ground, side, spot, { point = null
     try {
         if (sneak.length) {
             await body.hold(sneak);
-            for (let i = 0; i < 3; i++) await ctx.nextState();
+            for (let i = 0; i < 5; i++) await ctx.nextState();
+            // the eyes are lower now, and what was on the top of a chest is on its front, where the block would come before it
+            problem = await turnThere();
+            if (problem) return { problem };
         }
         await body.hold([...sneak, 'use'], ground);
         for (let i = 0; i < WAIT && !placed; i++) {

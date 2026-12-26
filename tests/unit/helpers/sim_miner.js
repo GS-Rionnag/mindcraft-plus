@@ -89,7 +89,7 @@ export class SimMiner extends SimBody {
             else this.world.set(x, Math.round(drop.y), z, name);
         }
         const { x, y, z } = this.player.pos;
-        if (/^(sand|gravel)$/.test(this.world.kind(Math.floor(x), Math.floor(y + 1.62), Math.floor(z)).seen.name)) this.buried++;
+        if (/^(sand|gravel)$/.test(this.world.kind(Math.floor(x), Math.floor(y + this.eyes), Math.floor(z)).seen.name)) this.buried++;
     }
 
     /** Lava goes down, or three blocks to the side, one block in 30 ticks. */
@@ -240,7 +240,7 @@ export class SimMiner extends SimBody {
 
     _to(point) {
         const { pos } = this.player;
-        const to = [point[0] - pos.x, point[1] - pos.y - 1.62, point[2] - pos.z];
+        const to = [point[0] - pos.x, point[1] - pos.y - this.eyes, point[2] - pos.z];
         const length = Math.hypot(...to);
         return { way: to.map(v => v / length), length };
     }

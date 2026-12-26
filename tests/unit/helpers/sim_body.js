@@ -123,6 +123,11 @@ export class SimBody extends EventEmitter {
         });
     }
 
+    /** How high the eyes are over the feet: lower for one who sneaks. */
+    get eyes() {
+        return this.has_control && this.keys.includes('sneak') && !this.player.isInWater ? 1.27 : 1.62;
+    }
+
     async _run() {
         this.game_clock.start(); // not for one that only moves with another, which has its own _run
         while (this.running) {
@@ -167,7 +172,7 @@ export class SimBody extends EventEmitter {
         const { x, y, z } = this.player.pos;
         const target = this._aimedBlock();
         return {
-            x, y, z, eye: y + 1.62, yaw: this.yaw, pitch: this.pitch, on_ground: this.player.onGround, in_water: this.player.isInWater,
+            x, y, z, eye: y + this.eyes, yaw: this.yaw, pitch: this.pitch, on_ground: this.player.onGround, in_water: this.player.isInWater,
             climbing: /ladder|vine/.test(this.world.kind(...[x, y, z].map(Math.floor)).seen.name), air: this.air, health: this.health, food: 20,
             world: 'sim', dimension: 'overworld', aimed: this.aimed, target, ...this._light(),
         };
@@ -175,7 +180,7 @@ export class SimBody extends EventEmitter {
 
     /** Daylight that is full under the sky and lost by one a block beside it, and by day no other light but torches. */
     _light() {
-        const [x, y, z] = [this.player.pos.x, this.player.pos.y + 1.62, this.player.pos.z].map(Math.floor);
+        const [x, y, z] = [this.player.pos.x, this.player.pos.y + this.eyes, this.player.pos.z].map(Math.floor);
         const open = (cx, cz) => { for (let up = y; up < y + 40; up++) if (this.world.kind(cx, up, cz).opaque) return false; return true; };
         let sky = 0;
         for (let dx = -6; dx <= 6; dx++) for (let dz = -6; dz <= 6; dz++) {
@@ -218,7 +223,7 @@ export class SimBody extends EventEmitter {
     /** 15 seconds of air with the eyes under water, then a heart each second. It comes back four times as fast. */
     _breathe() {
         const { x, y, z } = this.player.pos;
-        const eye = y + 1.62;
+        const eye = y + this.eyes;
         const wet = (at) => this.world.kind(Math.floor(x), at, Math.floor(z)).seen.liquid;
         const cell = Math.floor(eye);
         if (!wet(cell) || !wet(cell + 1) && eye - cell > 8 / 9) {
@@ -233,7 +238,7 @@ export class SimBody extends EventEmitter {
     _turn() {
         this.aimed = false;
         if (!this.aim || !this.has_control) return;
-        const eye = this.player.pos.offset(0, 1.62, 0);
+        const eye = this.player.pos.offset(0, this.eyes, 0);
         let { yaw, pitch } = this.aim;
         if (this.aim.point) {
             const [dx, dy, dz] = ['x', 'y', 'z'].map(axis => this.aim.point[axis] - eye[axis]);
@@ -254,7 +259,7 @@ export class SimBody extends EventEmitter {
     /** What a ray along the view meets, up to a distance: calls each(x, y, z, kind) and ends when that returns true. */
     _ray(direction, length, each) {
         const { pos } = this.player;
-        const eye = [pos.x, pos.y + 1.62, pos.z];
+        const eye = [pos.x, pos.y + this.eyes, pos.z];
         const cell = eye.map(Math.floor);
         const step = direction.map(Math.sign);
         const next = direction.map((v, i) => v === 0 ? Infinity : ((v > 0 ? cell[i] + 1 : cell[i]) - eye[i]) / v); // where it leaves the cell on each axis
@@ -304,7 +309,7 @@ export class SimBody extends EventEmitter {
 
     /** Tells the memory about blocks in view, as Seen.java does. */
     _look() {
-        const eye = this.player.pos.offset(0, 1.62, 0);
+        const eye = this.player.pos.offset(0, this.eyes, 0);
         const base = [eye.x, eye.y, eye.z].map(Math.floor);
         const forward = this._forward();
         const right = [-Math.cos(this.yaw * Math.PI / 180), 0, -Math.sin(this.yaw * Math.PI / 180)];
