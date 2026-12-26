@@ -21,6 +21,7 @@ import { LiveVideo } from './video.js';
 import { workspaces } from './orca.js';
 import { cleanJpeg } from './public_films.js';
 import { PublicSwitch } from './public_switch.js';
+import { GuestBox } from './guest_box.js';
 import { Recordings } from './recordings.js';
 import { Wishes, commitAt } from './wishes.js';
 import { commandWords, keyWords, withoutGame, momentWords, outcome, partWords } from './words.js';
@@ -37,7 +38,7 @@ const MOST_TILES = 1000;
 const SLOW_LINK = 512 * 1024; // bytes on the way to a page, above which it gets no more pictures
 const FILES = { '/live': ['index.html', 'text/html'], '/page.js': ['page.js', 'text/javascript'], '/page.css': ['page.css', 'text/css'],
     '/film': ['film.html', 'text/html'], '/film.js': ['film.js', 'text/javascript'], '/film.css': ['film.css', 'text/css'], '/make.js': ['make.js', 'text/javascript'], '/video.js': ['video.js', 'text/javascript'], '/seen.js': ['seen.js', 'text/javascript'], '/notes.js': ['notes.js', 'text/javascript'],
-    '/asked': ['asked.html', 'text/html'], '/asked.js': ['asked.js', 'text/javascript'], '/public.js': ['public.js', 'text/javascript'],
+    '/asked': ['asked.html', 'text/html'], '/asked.js': ['asked.js', 'text/javascript'], '/public.js': ['public.js', 'text/javascript'], '/guests.js': ['guests.js', 'text/javascript'],
     '/findings.js': ['findings.js', 'text/javascript'], '/findings.css': ['findings.css', 'text/css'], '/markdown.js': ['markdown.js', 'text/javascript'], '/study': ['study.html', 'text/html'], '/study.js': ['study.js', 'text/javascript'] };
 // workspaces that build tools: what they run is a check of those, whatever the bot does in it
 const TOOL_MAKERS = (process.env.TEST_WALL_TOOLS ?? 'test-wall,test-client').split(',');
@@ -75,7 +76,7 @@ function whatWasSeen({ at, old, doing, keys, part, jpeg }) {
 }
 
 export class Wall {
-    constructor({ machines = [new Here()], feedback = new Feedback(), who = workspaces, films = new Films(), recordings = new Recordings(), wishes = new Wishes(), for_all = null } = {}) {
+    constructor({ machines = [new Here()], feedback = new Feedback(), who = workspaces, films = new Films(), recordings = new Recordings(), wishes = new Wishes(), for_all = null, guests = null } = {}) {
         this.machines = machines;
         this.feedback = feedback;
         this.who = who;
@@ -83,6 +84,7 @@ export class Wall {
         this.recordings = recordings;
         this.wishes = wishes;
         this.for_all = for_all; // what of it the public page may show. Only the program itself gives it, so that no test writes into the owner's settings
+        this.guests = guests; // the invited people (guest_box.js), by the same rule
         this.mail_at = 0;
         this.video = new LiveVideo(this);
         this.runs = new Map(); // key: {machine, run, now, view, watched}
@@ -612,6 +614,10 @@ export function serve(wall, port) {
             if (req.method === 'POST') await wall.for_all.change(await said(req, MOST_BODY), wall);
             return json({ ...wall.for_all.told(wall), main: mainPage() });
         }
+        if (pathname === '/guests' && wall.guests) {
+            const got = req.method === 'POST' ? await wall.guests.change(await said(req, MOST_NOTE)) : null;
+            return json({ ...wall.guests.told(), ...got });
+        }
         if (req.method === 'POST' && what === 'films') return json(await wall.noteFilm(one, two, await said(req, MOST_NOTE)));
         if (req.method !== 'GET') return res.writeHead(405).end();
         const jpeg = (body) => body ? res.writeHead(200, { ...HEADERS, 'content-type': 'image/jpeg' }).end(body) : res.writeHead(404, HEADERS).end();
@@ -666,8 +672,14 @@ export function serve(wall, port) {
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
     const port = Number(process.env.TEST_WALL_PORT ?? 8600);
     const far = (process.env.TEST_WALL_FAR ?? 'nzxt').split(',').filter(name => name);
-    serve(new Wall({ machines: [new Here(), ...far.map(name => new Far(name))], for_all: new PublicSwitch() }), port).then(
-        () => console.log(`Films of the bot: http://127.0.0.1:${port}   Running tests: http://127.0.0.1:${port}/live`),
+    const wall = new Wall({ machines: [new Here(), ...far.map(name => new Far(name))], for_all: new PublicSwitch() });
+    wall.guests = new GuestBox(wall);
+    serve(wall, port).then(
+        () => {
+            // only the one that has the port. Whatever is wrong with the guests, it says so and the rest of the page goes on
+            wall.guests.start();
+            console.log(`Films of the bot: http://127.0.0.1:${port}   Running tests: http://127.0.0.1:${port}/live`);
+        },
         error => {
             console.error(error.code === 'EADDRINUSE' ? `The page runs already: http://127.0.0.1:${port}` : error.message);
             process.exit(1);

@@ -2,6 +2,7 @@
 .idea/
 node_modules/
 package-lock.json
+!tests/wall/guests/package-lock.json
 code_records/
 scratch.js
 bots/**/action-code/**

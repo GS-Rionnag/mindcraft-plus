@@ -604,7 +604,7 @@ function got(message) {
         drawBig();
     }
     if (message.feedback) {
-        notes = message.feedback;
+        notes = message.feedback.filter(({ guest }) => !guest); // theirs are in the list of the guests
         drawNotes();
     }
 }

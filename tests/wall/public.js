@@ -112,13 +112,22 @@ export class PublicPage {
     // ---- once in a while ----
 
     start() {
-        this.state.tell({ pid: process.pid, port: this.port, watching: 0 });
         this.watching = 0;
+        this._tell();
         this.timer = setInterval(() => {
             // what the owner's page says may be odd, and must not end this one
             try { this._tick(); } catch (error) { this._odd(error); }
         }, TICK_MS);
         if (this.on) this._read(); // so that the first visitor finds everything there
+    }
+
+    /** Tells the owner's page how many watch, and under which names the tests are shown. */
+    _tell() {
+        const live = Object.fromEntries((this.on ? this._shownRuns() : []).map(({ key }) => [this._id(key), key]));
+        const state = { pid: process.pid, port: this.port, watching: this.watching, live }, text = JSON.stringify(state);
+        if (text === this.told) return;
+        this.state.tell(state);
+        this.told = text;
     }
 
     _odd(error) { if (process.env.TEST_WALL_DEBUG) console.error(error); }
@@ -155,10 +164,8 @@ export class PublicPage {
             this.now_at = 0;
         }
         const watching = this.on ? this.limits.count('seen', STAYS_MS) : 0;
-        if (watching !== this.watching) {
-            this.watching = watching;
-            try { this.state.tell({ pid: process.pid, port: this.port, watching }); } catch { /* the owner's page has the old number */ }
-        }
+        this.watching = watching;
+        try { this._tell(); } catch { /* the owner's page has the old number */ }
         this.limits.forget();
         // also when nobody looks, so that the first visitor finds everything there
         if (this.on && !this.has_read && Date.now() - this.read_at > AGAIN_MS) this._read();

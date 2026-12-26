@@ -158,12 +158,12 @@ as one. Who is over it gets an empty 503, and at `/` "Many people are watching, 
 - It runs at a lower priority than all else, so when other work fills every core, visitors wait and nothing else does. With its core taken by one other
   busy program it gave 42 answers in 12 s, some after 9 s, and 1,080 without that.
 
-**After a restart of the PC** `node tests/wall/start.mjs` brings up both pages and brings back one that ends. Nothing registers it. It has to be started from a
+**After a restart of the PC** `node tests/wall/start.mjs` brings up all pages and brings back one that ends. Nothing registers it. It has to be started from a
 terminal of Orca for the owner's page to send mail. Its logs are beside the settings.
 
 **Before it goes on the internet**
 
-- The tunnel may lead to `http://127.0.0.1:8610` and nothing else. The page answers only to the hosts in `TEST_PUBLIC_HOSTS` (`mindcraft.rionnag.net`) and
+- The tunnel may lead to `http://127.0.0.1:8610` and nothing else, but for invited guests (below). The page answers only to the hosts in `TEST_PUBLIC_HOSTS` (`mindcraft.rionnag.net`) and
   to this PC.
 - Cloudflare keeps `.mp4` and `.jpg` by itself, for as long as the page says: 5 minutes, and a live picture one. It must not keep `/`, `/page.json` or
   `/now.json`. So no rule may set a time of its own ("Ignore cache-control header"), since that also takes away that it has to ask again. Try it once: with the
@@ -178,6 +178,60 @@ terminal of Orca for the owner's page to send mail. Its logs are beside the sett
 - What the owner takes back is gone here at once, at Cloudflare after 5 minutes, and in a browser that has it after an hour. Shown again it has
   new addresses. A visitor may have saved it.
 - Cloudflare must not add scripts of its own (Web Analytics, Rocket Loader, email obfuscation, the JavaScript of Bot Fight Mode): the content policy refuses them.
+
+## Invited guests
+
+Anyone watches the public page. Somebody the owner invited can also write: a message, a note at a live test, or one at a film, for a place or a stretch,
+with lines drawn on the picture. The owner makes a link for them on 8600 ("Guests" in the list of the public page). It works once, for seven days; with it the
+guest's device makes a passkey, and that signs them in from then on. There is no password, and no e-mail address is asked for or kept.
+
+```
+cd tests/wall/guests && npm ci --ignore-scripts   once; then start.mjs starts the program for guests with the others
+```
+
+| file | what it is |
+| --- | --- |
+| `guests/guest.js` | the program that takes what guests write, on 8611, at `/guest/` only. `sign_in.js` knows who it is, `notes.js` what a note may be, `lock.js` takes its ways out |
+| `guests/page/` | what the page of a guest has more than that for everyone. Watchers do not get it |
+| `guests/box.js` | the folder between the two sides, `%LOCALAPPDATA%\mindcraft-plus-tests\public-guests` (`TEST_GUEST_DIR`), and which file is whose |
+| `guest_box.js`, `page/guests.js` | the owner's side: invites, limits, mail to the bot, answers |
+
+**What becomes of a note.** It goes to the bot without waiting for the owner, together with all that guest wrote within two minutes. At most 10 notes of a guest and
+30 of all guests go in 24 hours; the rest goes when there is room again, or earlier with "Pass on", and the guest is told. The owner can switch "without asking me" off for one guest or
+for all, and pause or remove a guest, which works within a second. A guest can write 20 notes an hour and have 100 waiting, all together 1000. The note stands
+under "From your guests" with its answer. It is on the public page only when the owner says "Show publicly", like their own.
+
+**What keeps it safe.** What a guest writes comes from the internet and ends at an agent with the owner's rights, so it stays data:
+
+- The mail has a sender of its own, "Guests of the public page (mail)", and a subject that begins "Guest note from <name>:", without a word of the guest. Orca's own frame around it says that it is from the owner's agent, and that cannot be set, so our words have to say it. Its first lines are ours: whose it is,
+  that it gives no permission for anything, and how much of the day's limits is used. Each line of the guest begins with `| `, so none can look like one of ours, and signs that are hidden or turn the direction
+  are taken out. Whether an agent follows a wish all the same is up to the agent: this makes it plain, not impossible.
+- Nothing a guest wrote is ever in a command, a path or html. There are no uploads: a drawing is numbers.
+- An answer goes through `public_words.js`. One that is held back is shown to the owner with the reason, and the guest reads "The answer is on its way".
+- The program answers a fixed list of requests (`ASKS`), with known fields only, from its own page only. It calls nobody. The owner's page fetches the notes from the
+  folder and checks them as if nobody had, limits too.
+- It is off until the owner turns it on, off while the public page is, and off when it has heard nothing from the owner's page for a minute.
+- **If somebody took it over**, they could put false notes into the box, also in the name of a guest, within the same limits for what goes to the bot; read what it knows
+  (names of guests, their notes and the answers they may see, public keys); sign guests in or out; and fill the disk with files. They could not read or write anything else, start
+  a program, or reach the owner's page, Orca or the internet: node forbids files and programs (`guestFlags`), and `lock.js` takes the network away from
+  JavaScript. `tests/unit/guests.test.js` tries it. A fault in node itself would get past both; node says of `--permission` too that it is no wall against that.
+
+- One owner's page looks after the guests of a folder. A second one, on another port, says so on its page and writes nothing there.
+- **Nobody has tried to get in from outside yet.** The code was reviewed by reading it and running its tests, and no fault was found in the sign-in, the separation or the marking of the text. That is less than
+  an attack. Somebody has to try one before this goes on the internet.
+
+**When a mail may have arrived**, because Orca did not answer in time or the page was closed meanwhile, the note counts for the day and waits for the owner: only they send it again. An answer to that first mail is not found.
+
+**Its packages** are only in `guests/node_modules`, so the bot gets none of them. `@simplewebauthn/server` 14.2.1, pinned, checks the passkeys. It brings 10 of its own:
+`@hexagon/base64`, `@levischuck/tiny-cbor` (the format keys come in), `reflect-metadata`, and `@peculiar/x509` and six `@peculiar/asn1-*` (certificates of devices, which we do not ask
+for). Below those are 14 more, such as `asn1js`, `pvtsutils`, `tslib` and `tsyringe`. None has an install script, and the lock file holds the hash of each.
+
+**To try it** on this PC, start the programs with `TEST_PUBLIC_HOSTS=localhost:8620` and a `TEST_PUBLIC_DIR` of your own, then `node tests/wall/guests/router.js` and
+http://localhost:8620/guest/. The router does what the tunnel will do. Passkeys do not work at 127.0.0.1. `TEST_GUEST_ADDRESS=http://localhost:8620` makes the links lead there.
+
+**Before it goes on the internet**, besides the list above: somebody who knows how tries to get in, with these programs on a computer without anything private. The tunnel has a rule more, before the one for all else, for the path `^/guest/` to `http://127.0.0.1:8611`. Cloudflare must keep
+nothing under `/guest/` except by the time the page gives. Try the link inside Discord on an iPhone and an Android phone: where the window there has no
+passkeys, the page says to open it in Safari or Chrome before the link is used up. A passkey belongs to the name of the page, so another name means new links for all.
 
 ## What a test has to do
 

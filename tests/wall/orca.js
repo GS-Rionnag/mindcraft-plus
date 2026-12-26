@@ -23,7 +23,7 @@ export function orca(args) {
             let answer = null;
             try { answer = JSON.parse(out); } catch { /* not even that */ }
             if (answer?.ok) resolve(answer.result);
-            else if (error?.killed) reject(new Error('Orca did not answer in time. It may have arrived all the same'));
+            else if (error?.killed) reject(Object.assign(new Error('Orca did not answer in time. It may have arrived all the same'), { may_be_there: true }));
             else reject(new Error(answer?.error?.message ?? (error?.code === 'ENOENT' ? 'Orca is not installed here' : error?.message ?? 'Orca gave no answer')));
         });
     });
@@ -59,13 +59,17 @@ async function workspacesOf(where) {
  * a small one made for it.
  */
 export class Mailbox {
-    /** @param {string} file - where it remembers its terminal, since answers go there long after the page was closed. */
-    constructor(file) {
+    /**
+     * @param {string} file - where it remembers its terminal, since answers go there long after the page was closed.
+     * @param {string} title - of a terminal that is made for it and for nothing else, so that a letter can be told by its sender. Without it, that of the page.
+     */
+    constructor(file, title = null) {
         this.file = file;
+        this.title = title;
         let remembered = null;
         try { remembered = JSON.parse(readFileSync(file, 'utf8')).handle; } catch { /* none yet */ }
         this.remembered = remembered;
-        this.handle = own_terminal ?? remembered;
+        this.handle = (title ? null : own_terminal) ?? remembered;
     }
 
     async _open() {
@@ -74,11 +78,14 @@ export class Mailbox {
             if (terminals.some(({ handle }) => handle === this.handle)) return;
             this.handle = null;
         }
-        const { terminal } = await orca(['terminal', 'create', '--title', TITLE, '--keep-open', '--worktree', `path:${root}`]);
+        const { terminal } = await orca(['terminal', 'create', '--title', this.title ?? TITLE, '--keep-open', '--worktree', `path:${root}`]);
         this.handle = terminal.handle;
     }
 
-    /** Sends a question, which the bot answers. Returns the id of the message. */
+    /**
+     * Sends a question, which the bot answers. Returns the id of the message. Orca itself tells the bot that it is from the owner's agent and for
+     * the owner, whatever sender or --payload it is given, so what is of somebody else has to say so in its subject.
+     */
     async send(to, subject, body_file) {
         await this._open();
         mkdirSync(path.dirname(this.file), { recursive: true });
