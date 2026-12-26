@@ -29,18 +29,18 @@ const FILM = { width: 960, height: 540, per_tick: 2 }; // with 3 a sixth of them
 const { world, chapter, starts, recordings, film, day, days, ...about } = JSON.parse(process.env.BIG_DAY);
 
 let bot = null;
-/** The bot as its owner would have it, but for who thinks for it. @param {Object} [start] - of a chapter, of which it keeps what it remembered. */
-function startBot(url, orders, start) {
+/** The bot as its owner would have it, but for who thinks for it. @param {Object} [saved] - the start of a chapter, of which it keeps what it remembered. */
+function startBot(url, orders, saved) {
     rmSync(path.join(root, 'bots', NAME), { recursive: true, force: true }); // it remembers nothing of another day
-    if (start) {
+    if (saved) {
         mkdirSync(path.join(root, 'bots', NAME), { recursive: true });
-        writeFileSync(path.join(root, 'bots', NAME, 'memory.json'), start.memory);
+        writeFileSync(path.join(root, 'bots', NAME, 'memory.json'), saved.memory);
     }
     const profile = tempFile('day.json', { name: NAME, cooldown: 0, model: { api: 'lmstudio', model: 'stand-in', url }, embedding: 'mock' });
     const who_asked = pathToFileURL(path.join(root, 'tests/client/recording/who_asked.js')).href;
     bot = start(process.execPath, ['main.js'], { cwd: root, env: { ...process.env, NODE_OPTIONS: `--import ${who_asked}`, MINDCRAFT_ORDERS: orders,
         MINDCRAFT_CLIENT_FILE: tempFile('day.client.json', { port: AGENT_PORT, token }), MINDSERVER_PORT, PROFILES: JSON.stringify([profile]),
-        SETTINGS_JSON: JSON.stringify({ body: 'client', init_message: '', load_memory: !!start, chat_ingame: false, narrate_behavior: false, listen_cooldown: 50 }) } });
+        SETTINGS_JSON: JSON.stringify({ body: 'client', init_message: '', load_memory: !!saved, chat_ingame: false, narrate_behavior: false, listen_cooldown: 50 }) } });
 }
 
 /** What happened since it was last asked, with the time of each. */
@@ -96,7 +96,7 @@ async function watch(events, state, describes, dir) {
         }
         const begun = live.take(events).flatMap(({ row, task }) => story.next(row, task)).filter(id => id !== chapter);
         if (begun.length && chapter) return `went on to ${begun[0]}`;
-        if (starts) for (const id of begun) await saveStart(starts, id, { ...describes, begun: story.begun }, { memory: path.join(root, 'bots', NAME, 'memory.json'), seen: relay.from_mod });
+        if (starts) for (const id of begun) await saveStart(starts, id, { ...describes, begun: story.begun }, { memory: path.join(root, 'bots', NAME, 'memory.json'), seen: relay.from_mod }).catch(error => console.error(error)); // the day goes on without it
         const at = [now.x, now.y, now.z];
         if (inventory !== last || !places.some(place => Math.hypot(...place.map((value, i) => value - at[i])) < NEW_PLACE)) {
             gained = Date.now();
@@ -125,16 +125,16 @@ async function main() {
     writeFileSync(orders, '');
     startRelay();
     aboutTest('A whole day: the bot is told only to get ready for its first night, and finds out the rest by itself');
-    const start = chapter && chapter !== CHAPTERS[0].id ? startOf(world, chapter) : null; // the day itself starts with the first
+    const saved = chapter && chapter !== CHAPTERS[0].id ? startOf(world, chapter) : null; // the day itself starts with the first
     part({ n: day, of: days, name: 'The big run', about: chapter ? `Only one part of the day: ${CHAPTERS.find(({ id }) => id === chapter).title}` : 'From an old house over a stream to the trees, into an old mine for iron, and home before dark' });
     doing('The world is being opened');
     await startGame({ options: GAME_OPTIONS, film: !!film });
-    const describes = await open(start?.world ?? world);
+    const describes = await open(saved?.world ?? world);
     const brain = await serve(listen(events, state));
-    startBot(brain.url, orders, start);
+    startBot(brain.url, orders, saved);
     await until('the bot to be in the game', () => relay.connections > 0 && relayOpen(), 60);
     await focus();
-    if (start) await giveBack(start);
+    if (saved) await giveBack(saved);
     else {
         // people are a little hungry when a day begins
         await run('effect give @a hunger 30 200 true');
@@ -146,7 +146,7 @@ async function main() {
     await driver('motion'); // what was before does not belong to the day
     const dir = begin({ scenario: chapter ? `The big run, only ${chapter}` : 'The big run', world, agent: 'client-courses', stand_in: true, machine: process.platform === 'win32' ? 'this PC' : 'nzxt', ...about }, { folder: recordings });
     await driver('tape', { folder: dir, ...film ? { film: FILM } : {} });
-    if (!start) {
+    if (!saved) {
         relay.from_mod.length = 0;
         await type(`/bot !goal("${GOAL}")`); // the others remember it
     }
