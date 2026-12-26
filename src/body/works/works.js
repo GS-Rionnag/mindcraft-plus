@@ -82,6 +82,7 @@ export class Works {
         this.states = 0;
         this.asked = null; // {low, goal, learned, states}: what the thread was last told and asked
         this.trail = [];
+        this.first = {}; // the ticks at which it first asked and heard the answer, for the log
         this.broke = new Map(); // when, by place
         this.at = (x, y, z) => stuffOf(this.memory.get(x, y, z));
         this.thread = thread();
@@ -154,6 +155,7 @@ export class Works {
             if (asked && this.job && !this.over) this.job = null; // it was for another goal
         }
         const { x, y, z } = state;
+        this.first.asked ??= state.tick;
         Object.assign(this.asked, { learned: this.memory.learned, states: this.states, at: { x, y, z } });
         this.thread.postMessage({ what: 'ask', id: this.id, question: ++this.question, at: { x, y, z }, struck: this.struck, keep: this.job });
     }
@@ -163,6 +165,7 @@ export class Works {
             if (this.job?.question === question) this.job.round = round;
             return;
         }
+        this.first.answered ??= this.body.state.tick;
         if (question !== this.question) return;
         this.body.emit('works_thought', { open, ms, jobs: plan?.jobs ?? [] });
         if (this.over || this.working) return;
@@ -222,7 +225,7 @@ export class Works {
         } finally {
             this.working = false;
         }
-        body.emit('works', { kind: job.kind, stand: job.stand, exit: job.exit, blocks, reckoned: Math.round(job.ticks), taken, end, way: Math.round(job.plan_ticks), round: job.round && Math.round(job.round) });
+        body.emit('works', { kind: job.kind, stand: job.stand, exit: job.exit, blocks, reckoned: Math.round(job.ticks), taken, end, way: Math.round(job.plan_ticks), round: job.round && Math.round(job.round), first: this.first });
     }
 
     /** Comes to rest, faces what it is to dig, and takes a small step if it slid past the place or under a block. */

@@ -74,8 +74,11 @@ async function walk(app, name, change, picture) {
     const began = states.findIndex((state, i) => i && Math.hypot(state.x - states[0].x, state.z - states[0].z) > 0.1);
     const came = states.findIndex(state => Math.hypot(state.x - to[0] - 0.5, state.z - to[2] - 0.5) < 1.5 && Math.abs(state.y - to[1]) < 0.6);
     const now = await status(), done = logged().slice(jobs);
+    const { first } = done[0] ?? {}, step = states[Math.max(0, began)].tick;
     return {
         name, change, x, arrived: result.done && came >= 0 && Math.hypot(now.x - to[0] - 0.5, now.z - to[2] - 0.5) < 2, ticks: came < 0 ? null : states[came].tick - states[Math.max(0, began)].tick,
+        // ticks from its first question about digging to the answer, and to its first step
+        answer: first && first.answered - first.asked, step: first && step - first.asked,
         jobs: done, gone: before.filter((block, i) => block !== after[i]).length, least: result.least,
         presses: Array.from({ length: Math.floor(keys.length / 5) }, (_, i) => keys[i * 5]).filter((down, i, all) => down && !all[i - 1]).length, text: result.text.slice(0, 300),
         way: states.filter((_, i) => i % 5 === 0).map(({ tick, x: at_x, y, z }) => [tick - states[0].tick, Math.round((at_x - x) * 10) / 10, Math.round((y - F) * 10) / 10, Math.round(z * 10) / 10]),
@@ -115,6 +118,15 @@ function makeFilm(name, takes) {
     if (made.status === 0) for (const file of readdirSync(pictures)) if (takes.some(({ picture }) => file.startsWith(picture))) rmSync(path.join(pictures, file));
 }
 
+/** All scenes one after the other, for who has a minute. */
+function joinFilms(names) {
+    const list = path.join(film, 'list.txt');
+    writeFileSync(list, names.map(name => `file '${name}.mp4'\n`).join(''));
+    const made = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', path.join(film, 'digging_on_the_way.mp4')], { encoding: 'utf8' });
+    rmSync(list);
+    check('the film of all scenes', made.status === 0, made.stderr || String(made.error));
+}
+
 async function main() {
     const wanted = args.length ? args : Object.keys(SCENES), rows = [];
     for (const name of wanted) if (!SCENES[name]) throw new Error(`There is no scene ${name}: ${Object.keys(SCENES).join(', ')}`);
@@ -134,7 +146,7 @@ async function main() {
             doing(change === 'dig' ? 'The bot may dig on its way' : 'To compare, the bot walks round and may not dig');
             const picture = film && i === 0 ? `works-${name}-${change}-` : null, row = await walk(app, name, change, picture);
             rows.push(row);
-            console.log(`      ${name}, ${change}, time ${i + 1}: ${row.arrived ? inSeconds(row.ticks) : 'did not arrive'}, ${row.jobs.map(job => `${job.kind} at ${job.stand.join(' ')}: ${job.blocks.length} blocks in ${job.taken} of ${job.reckoned} ticks, ${job.end}`).join('; ') || 'nothing dug'}`);
+            console.log(`      ${name}, ${change}, time ${i + 1}: ${row.arrived ? inSeconds(row.ticks) : 'did not arrive'}, ${row.jobs.map(job => `${job.kind} at ${job.stand.join(' ')}: ${job.blocks.length} blocks in ${job.taken} of ${job.reckoned} ticks, ${job.end}`).join('; ') || 'nothing dug'}${row.answer === undefined ? '' : `. Its first answer came after ${row.answer} ticks, its first step after ${row.step}`}`);
             if (picture) takes.push({ picture, row });
         }
         if (film) {
@@ -143,6 +155,7 @@ async function main() {
         }
         judge(name, rows);
     }
+    if (film) joinFilms(wanted);
     if (out) writeFileSync(out, JSON.stringify(rows));
     await app.close();
 }
