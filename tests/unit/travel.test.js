@@ -112,6 +112,23 @@ test('through water and out of it', async () => {
     near(await go(world, [0, 64, 18]), [0, 64, 18]);
 });
 
+test('thrown past the bank as it comes out of the water, it walks to its place and does not hop round it', async () => {
+    for (const [x, z] of [[0, 0.7], [0.6, 0.6], [-0.7, 0.3], [0.5, -0.2]]) {
+        const world = new SimWorld();
+        world.fill(-20, 60, 2, 20, 63, 6, 'water');
+        let thrown = false, hops = 0;
+        const result = await go(world, [0, 64, 7], { states: 300, on_tick({ player, keys }) {
+            if (thrown && player.onGround && keys.includes('jump')) hops++;
+            if (thrown || player.pos.z < 6.9 || player.isInWater) return;
+            thrown = true;
+            Object.assign(player.vel, { x, y: 0.35, z });
+        } });
+        assert.ok(thrown);
+        assert.equal(hops, 0);
+        near(result, [0, 64, 7]);
+    }
+});
+
 test('up a ladder and down again', async () => {
     const world = new SimWorld();
     world.fill(-1, 64, 6, 1, 69, 9, 'stone');
