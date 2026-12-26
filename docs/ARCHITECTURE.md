@@ -340,7 +340,7 @@ OutsideAgents ─────┘                  src/body/skills/              
   minutes, since it was last away (dead, in another world, not in the game), and since anything within 2 blocks of it was seen
   to change. `_checkLanding` asks the mod in every state on the way there whether any other landing is in view (`blocksAt`).
   If not, there is a short glance from 2 blocks before the edge: down no lower than shows the landing, and up again as soon as
-  it is seen (`_overEdge`), but at first only by 7 degrees, since more is a nod. While it is not seen, it slows down, sneaks up
+  it is seen (`_overEdge`), but at first only by 5.5 degrees, since more is a nod. While it is not seen, it slows down, sneaks up
   to the edge and does not leave the ground. Steps of one block get no look.
 - On an edge with a drop that hurts, `travel` turns while it sneaks, and does not jump while it still slides to the side. In
   the air it works out where it comes down with the keys it holds, and steers back to the way when that is beside it.

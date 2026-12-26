@@ -68,7 +68,7 @@ const KNOWN_MS = 5 * 60 * 1000; // for which a landing that was seen is taken to
 const LOOK_BEFORE = 2; // blocks before the edge at which the eyes go down for it, so that they are there in time
 const LANDING_IN_VIEW = 34; // degrees from the middle of the view, which ends at 35. With more the eyes go down further than they have to
 const EYES = 1.62; // blocks over the feet
-const UP_AGAIN = 7; // degrees that the eyes come up at once after such a glance, so that the horizon is well in the picture. More is a nod: the rest comes with the way
+const UP_AGAIN = 5.5; // degrees that the eyes come up at once after such a glance, so that the horizon is in the picture again. With 7 there were more nods: the rest comes with the way
 const AT_EDGE = 0.8; // blocks from the middle of the landing under a drop, where it comes into view
 
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;

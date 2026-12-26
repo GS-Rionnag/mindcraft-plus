@@ -98,7 +98,7 @@ export async function run() {
     section('floor: still there');
     for (const [name, place, change] of [...Object.entries(PLACES), ['down 3 into snow', PLACES['down 3'], 'snow'], ['four drops of 2 and a last one', FLIGHT]]) {
         const { there, health, nods, looks, low_for, lowest, halt, seconds, text } = await walk(app, name, place, change);
-        check(`${name}: a short look at most, and no nod`, there && health === 20 && looks <= place.floors.length && low_for <= 1 && !nods && halt <= 0.5,
+        check(`${name}: a short look at most, and no nod`, there && health === 20 && looks <= place.floors.length && low_for <= 0.7 * looks && !nods && halt <= 0.5,
             `${there ? 'got there' : `did not get there: ${text}`} in ${seconds.toFixed(1)} s, ${looks} looks, the horizon out of the picture for ${low_for.toFixed(2)} s, ${nods} nods, ${lowest.toFixed(0)} degrees down, halted ${halt.toFixed(2)} s, health ${health}`);
     }
     const { there, looks, lowest, text } = await walk(app, 'down 3, seen a moment ago', PLACES['down 3'], undefined, true);

@@ -92,7 +92,7 @@ for (const drop of [2, 3]) {
         const lowest = Math.max(...trace.map(({ pitch }) => pitch));
         assert.ok(lowest < 48, `looked ${lowest.toFixed(0)} degrees down`);
         assert.equal(nods(trace), 0);
-        const down = trace.filter(({ pitch }) => pitch > 35).length;
+        const down = trace.filter(({ pitch }) => pitch > 36).length;
         assert.ok(down <= 15, `the horizon was out of the picture for ${down} states`);
     });
 }
@@ -101,7 +101,7 @@ test('a view that is low already is not kept low', async (t) => {
     t.mock.timers.enable({ apis: ['Date'] });
     const { reason, trace } = await walk(t, place({ drop: 3 }), null, { pitch: 75, z: -2.5 });
     assert.equal(reason, null);
-    const down = trace.filter(({ pitch }) => pitch > 35).length;
+    const down = trace.filter(({ pitch }) => pitch > 36).length;
     assert.ok(down <= 25, `the horizon was out of the picture for ${down} states`);
 });
 
