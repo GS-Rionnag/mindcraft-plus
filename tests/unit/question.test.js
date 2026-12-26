@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import process from 'node:process';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { estimate, armourOf, blowsFor, through } from '../../src/body/estimate.js';
@@ -243,6 +247,26 @@ test('hit from behind while it stands there: it is asked about what it did not s
 
 // ---- when it may be asked ----
 
+test('one that is let be is not asked about again within a minute, whatever job comes next, unless it does something new', () => among([at('zombie', 0.5, 9, { speed: 0 })], () => [0.5, says('ignore', 'never')], async (t) => {
+    const { body, runner, asked, told } = t;
+    const jobs = async (n) => {
+        for (let i = 0; i < n; i++) {
+            const { message } = await runner.run('stay', { states: 60 }, me);
+            told.push(message);
+            await runner.release(me); // as when there is nothing more to do for a moment
+        }
+    };
+    await jobs(15);
+    assert.equal(asked.length, 1);
+    assert.deepEqual(body.hits, [], 'the answer goes on, and not the order');
+    assert.equal(told.filter(text => /quick question was answered/.test(text)).length, 1);
+    await jobs(6);
+    assert.equal(asked.length, 2, 'a minute later it is');
+    body.mobs[0].speed = 0.1; // it comes
+    await jobs(2);
+    assert.ok(asked.length === 3 || asked.length === 4, `${asked.length}`); // that it hits is new as well
+}, { orders: 'zombie: kill, leave at 6' }));
+
 test('three failures in a row: it is not asked for a minute, and then again', async () => {
     const asker = new Asker(() => Promise.resolve(''));
     for (let i = 0; i < 2; i++) asker.count(false);
@@ -305,6 +329,49 @@ test('open process: one for many questions, and a fresh one before it has heard 
     assert.ok(!started[0].args.includes('--bare') && started[0].args.includes('--no-session-persistence'));
     assert.equal(started[0].args[started[0].args.indexOf('--tools') + 1], '');
     model.close();
+});
+
+test('open process: no key goes along, nor settings and instructions of a project', async () => {
+    const before = process.env.ANTHROPIC_API_KEY;
+    process.env.ANTHROPIC_API_KEY = 'made up for this test';
+    try {
+        const { model } = cli(() => 'yes');
+        let with_options;
+        const { spawn } = model.params;
+        model.params.spawn = (args, options) => { with_options = { args, options }; return spawn(args, options); };
+        await send(model, 'q');
+        const { args, options: { env } } = with_options;
+        assert.deepEqual(Object.keys(env).filter(name => /^anthropic|^claude/i.test(name) && !/^CLAUDE_(CONFIG_DIR|CODE_DISABLE_NONESSENTIAL_TRAFFIC)$/i.test(name)), []);
+        assert.equal(args[args.indexOf('--setting-sources') + 1], '');
+        assert.ok(args.includes('--setting-sources') && args.includes('--strict-mcp-config'));
+        model.close();
+    } finally {
+        if (before === undefined) delete process.env.ANTHROPIC_API_KEY;
+        else process.env.ANTHROPIC_API_KEY = before;
+    }
+});
+
+test('open process: one that hangs is ended with all it started, also below the shell that Windows needs', { skip: process.platform !== 'win32' && 'there is no shell between them elsewhere' }, async () => {
+    const folder = mkdtempSync(path.join(tmpdir(), 'claude-open-'));
+    const pid_file = path.join(folder, 'pid');
+    writeFileSync(path.join(folder, 'hang.cjs'), `require('fs').writeFileSync(${JSON.stringify(pid_file)}, String(process.pid)); setTimeout(() => {}, 60_000);`);
+    writeFileSync(path.join(folder, 'cli.cmd'), `@"${process.execPath}" "${path.join(folder, 'hang.cjs')}"\r\n`);
+    const model = new ClaudeOpen(null, null, { cli_path: path.join(folder, 'cli.cmd') });
+    const wait = async (done) => { for (let i = 0; i < 500 && !done(); i++) await new Promise(resolve => { setTimeout(resolve, 20); }); return done(); };
+    const lives = (pid) => { try { return process.kill(pid, 0); } catch { return false; } };
+    let pid;
+    try {
+        const answer = model.sendRequest([{ role: 'user', content: 'hello' }], 'rules').catch(err => err.message);
+        assert.ok(await wait(() => existsSync(pid_file) && readFileSync(pid_file, 'utf8')), 'it runs');
+        pid = Number(readFileSync(pid_file, 'utf8'));
+        assert.ok(lives(pid));
+        model.close();
+        assert.equal(await answer, 'closed');
+        assert.ok(await wait(() => !lives(pid)), 'it is gone');
+    } finally {
+        if (pid && lives(pid)) process.kill(pid);
+        rmSync(folder, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+    }
 });
 
 test('open process: a question beside one that is still out goes to another', async () => {

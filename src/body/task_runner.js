@@ -443,7 +443,13 @@ class TaskContext {
         }
     }
 
-    async _react(reaction) {
+    /** A skill may wait at two places at once, as one that walks and looks about: then both wait for the same one. */
+    _react(reaction) {
+        this.reacting ??= this._doReaction(reaction).finally(() => { this.reacting = null; });
+        return this.reacting;
+    }
+
+    async _doReaction(reaction) {
         const { run, asked, plain_body: body } = this;
         this.disturbed++;
         // on its way to an edge it would slide over that, unless it sneaks

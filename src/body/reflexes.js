@@ -212,7 +212,7 @@ export class Reflexes {
         const { choice } = this;
         const meant = new Set(); // one that falls over is no threat any more, and is still one of them
         const wanted = (entity) => {
-            const is_it = this._isCovered(entity, this.body.state) || !!choice.unseen && isThreat(entity, flatDistance(entity, this.body.state), this.hurt?.by);
+            const is_it = this._isCovered(entity, this.body.state) || !!choice.unseen && !spared(entity) && isThreat(entity, flatDistance(entity, this.body.state), this.hurt?.by);
             if (this.choice === choice && is_it) meant.add(entity.id);
             return this.choice === choice && meant.has(entity.id);
         };
@@ -228,7 +228,7 @@ export class Reflexes {
         const fight = new Fight(own, wanted, {
             low: choice.leave ?? 0,
             hurt_from: choice.unseen?.from ?? (typeof hidden === 'number' ? yawTo(start, this.body.memory.entity(hidden)) : undefined),
-            also: choice.spare && ((entity, away) => away < NOTICE && isThreat(entity, away, fight.hurt_by) && (!choice.spare.includes(entity.id) || entity.id === fight.hurt_by)),
+            also: choice.spare && ((entity, away) => away < NOTICE && !spared(entity) && isThreat(entity, away, fight.hurt_by) && (!choice.spare.includes(entity.id) || entity.id === fight.hurt_by)),
         });
         let ended, name;
         try {

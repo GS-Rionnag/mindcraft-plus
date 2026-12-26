@@ -62,10 +62,6 @@ export class OutsideAgents {
         this.told = told;
         this.meetings = meetings;
         this.ownerSaid = ownerSaid;
-        // between two tasks nobody asks for the result
-        runner.on('reflex', (text, driver) => { if (this.drivers.has(driver)) driver.news = [...driver.news ?? [], text].slice(-10); });
-        // what happened in one vision mode is not told in the other
-        this.body.on('vision', () => { for (const driver of this.drivers) driver.news = []; });
         this.stopped = kept.get('outside'); // why, a key of STOPS
         this.unfinished = null; // the task that was cut off by that, as {name, params, driver}
         this.task = null; // the latest: {id, name, driver, began, result, ended}
@@ -121,7 +117,7 @@ export class OutsideAgents {
             if (news && TASKS[tool] && !(is_new && !this.body.sees_all)) return error(`${news} Nothing was done now. Ask again if you still want it.`);
             const where = this._where();
             const asked_before = this.task?.params; // status and wait repeat what was asked for
-            const answer = this._withNews(driver, TASKS[tool] ? await this._start(driver, tool, params) : await this[`_${tool}`](driver, params));
+            const answer = TASKS[tool] ? await this._start(driver, tool, params) : await this[`_${tool}`](driver, params);
             if (mode !== this._mode()) return error(`${this._news(driver) ?? SIGHT} What you asked for ended with that.`);
             if (this.body.sees_all) this.told.learn(where, answer.text, { own: [params, asked_before, this.task?.params], sight: this._sightMemory(), now: this.body.memory });
             const heard = driver.heard?.length ? gameData(`Since your last call: ${driver.heard.join('\n')}`) : null;
@@ -130,13 +126,6 @@ export class OutsideAgents {
         } finally {
             this._holdOn(driver);
         }
-    }
-
-    _withNews(driver, answer) {
-        const { news } = driver;
-        if (!news?.length) return answer;
-        driver.news = [];
-        return { ...answer, text: `${answer.text}\nBetween your tasks:\n${gameData(news.join('\n'))}` };
     }
 
     // ---- the vision mode ----

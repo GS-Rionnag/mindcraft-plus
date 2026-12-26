@@ -19,7 +19,7 @@ import { ClientModes, Reflexes } from './reflexes.js';
 import { KeptStops } from './kept_stops.js';
 import { Meetings } from './meetings.js';
 import { Asker } from './question.js';
-import { ordersHelp } from './orders.js';
+import { nameIn, ordersHelp } from './orders.js';
 import { Mind, SeeAllFolder, divertConsole } from './minds.js';
 import { MAY_ACT, OutsideAgents } from './outside_agents.js';
 import { Notebook } from './remember/notebook.js';
@@ -47,6 +47,8 @@ const REMEMBERED = '<REMEMBERED>'; // where that goes in a prompt
 const AGREES = /^[^\p{L}\p{N}]*(y|yes|yeah|yep|yup|ok|okay|sure|fine|of course|al+ ?right|absolutely|definitely|please do|go ahead|go for it|do it|(please )?open (it|them)|you (may|can)(?=\W*$| (now )?(open|use) (it|them))|ja|jawel|klar|oui|sí|si|sim|claro|да)(?![\p{L}\p{N}])/iu;
 const REFUSES = /(?<![\p{L}\p{N}])(no|nope|nah|not|never|leave|alone|stop|wait|later|cancel|keep|shut|closed|locked|hands off|nee|niet|nooit|laat|nein|nicht|non|нет)(?![\p{L}\p{N}])|n['’]t(?![\p{L}\p{N}])|\bdont\b/iu;
 const HARMLESS = /\b(no problem|no worries|not a problem|why not|(i )?don['’]?t (mind|worry))\b/gi; // words of a yes that sound like a no
+// a no in what the owner wrote of a player or an animal
+const FORBIDS = /(?<![\p{L}\p{N}])(no|nope|nah|not|never|stop|leave|alone|cancel|nee|niet|nooit|nein|nicht|kein\p{L}*|non|pas|нет|не)(?![\p{L}\p{N}])|n['’`]t(?![\p{L}\p{N}])|\b(do|does|did|ca|wo|should|must)nt\b/iu;
 const isYes = (words) => AGREES.test(words) && !REFUSES.test(words.replace(HARMLESS, ''));
 const SPOKEN = 3; // of the owner's latest messages say what is being talked about
 
@@ -150,6 +152,7 @@ export class ClientAgent extends Agent {
             asker: this.asker,
             said: () => this._mindNow().owner_wrote ?? [],
             isKind: isCreature,
+            spent: words => this.wordSpent(words),
             folder: `./bots/${this.name}`,
             keep: settings.load_memory,
             show: line => {
@@ -662,15 +665,19 @@ export class ClientAgent extends Agent {
         Promise.resolve(this.begun.run(this._open(), () => this.gatherMessage(from, message))).catch(err => console.error('Error handling message:', err));
     }
 
+    /** An order the owner gave their word for was for one job, and that is over: for another they have to say it again. */
+    wordSpent(words) {
+        this.owner_wrote = (this.owner_wrote ?? []).filter(line => !words.some(word => nameIn(word).test(line)));
+    }
+
     /**
-     * Whether the owner wrote a player's name lately. The model alone does not decide to attack somebody: what it reads from other
+     * Whether the owner wrote a player's name lately, and no line with a no in it then or since: "don't hit my pets" names them too. The model alone does not decide to attack somebody: what it reads from other
      * players could talk it into that.
      */
     ownerNamed(player) {
-        // the whole name and as it is written: Steve is another than .Steve, and not every name has Latin letters
         if (!/[\p{L}\p{N}]/u.test(player)) return false;
-        const name = new RegExp(`(?<![\\p{L}\\p{N}_.-])${player.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')}(?![\\p{L}\\p{N}_])`, 'iu');
-        return (this.owner_wrote ?? []).some(line => name.test(line));
+        const lines = this.owner_wrote ?? [];
+        return lines.slice(lines.findLastIndex(line => FORBIDS.test(line.replace(HARMLESS, ''))) + 1).some(line => nameIn(player).test(line));
     }
 
     handleMessage(source, message, max_responses = null) {

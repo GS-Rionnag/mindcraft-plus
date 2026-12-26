@@ -75,6 +75,9 @@ function split(text, separator) {
 
 class Unreadable extends Error {}
 
+const LONGEST = 30; // words of one condition
+const judged = new Map(); // words: whether they are a condition, while one text is read
+
 function readWho(clause, row, isKind) {
     const own = clause.match(/^(player|named|entity|a creature named) "?(.+?)"?$/i);
     const text = clause.toLowerCase();
@@ -139,6 +142,7 @@ function readCondition(clause, row, isKind) {
     if (readWho(clause, row, isKind)) return;
     // "zombies within 8 blocks", without a comma between them
     const words = clause.split(/\s+/);
+    if (words.length > LONGEST) throw new Unreadable(`"${words.slice(0, 8).join(' ')} ..." is too long for one condition. Put a comma between them`);
     for (let i = words.length - 1; i > 0; i--) {
         const parts = [words.slice(0, i), words.slice(i)].map(some => some.join(' '));
         const tried = structuredClone(row);
@@ -150,8 +154,13 @@ function readCondition(clause, row, isKind) {
     throw new Unreadable(`"${clause}" is no creature of the game and no condition you can use`);
 }
 
-/** Whether the words are a condition, and no creature. */
+/** Whether the words are a condition, and no creature. Each is looked at once: without that the time doubles with every word. */
 function isConditions(words) {
+    if (!judged.has(words)) judged.set(words, judge(words));
+    return judged.get(words);
+}
+
+function judge(words) {
     const row = { who: [], is: {}, health: [], distance: [] };
     try {
         readCondition(words, row, () => false);
@@ -181,8 +190,11 @@ function readChoices(text, row, offered) {
     if (!ANYWHERE.includes(row.do.at(-1))) throw new Unreadable(`the last choice has to be one that is possible also while you stand: ${ANYWHERE.join(', ')}`);
 }
 
+/** A name in a line: the whole of it and as it is written. Steve is another than .Steve, and not every name has Latin letters. */
+export const nameIn = (name) => new RegExp(`(?<![\\p{L}\\p{N}_.-])${name.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')}(?![\\p{L}\\p{N}_])`, 'iu');
+
 /** For whom the owner's own word is needed, as the words the owner must have written, in one of its forms. */
-const needsOwner = (who) => who.player !== undefined ? [who.player] : who.named !== undefined ? [who.named] : who.pet ? ['pet', 'pets'] : VILLAGERS.includes(who.type) ? [who.type.replace('_', ' '), `${who.type.replace('_', ' ')}s`] : null;
+export const needsOwner = (who) => who.player !== undefined ? [who.player] : who.named !== undefined ? [who.named] : who.pet ? ['pet', 'pets'] : VILLAGERS.includes(who.type) ? [who.type.replace('_', ' '), `${who.type.replace('_', ' ')}s`] : null;
 
 function readRow(line, { offered, isKind, ownerSaid }) {
     const [left, ...rest] = split(line.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, ''), /:/);
@@ -201,7 +213,7 @@ function readRow(line, { offered, isKind, ownerSaid }) {
     readChoices(right, row, offered);
     for (const who of row.who) {
         const words = needsOwner(who);
-        if (words && !words.some(ownerSaid)) throw new Unreadable(`the owner has not written "${words[0]}" in the game. Orders about a player, pet, villager or named creature need the owner's own word`);
+        if (words && !words.some(ownerSaid)) throw new Unreadable(`the owner has not written "${words[0]}" in the game, or has said no since, or it was for a job that is over. Orders about a player, pet, villager or named creature need the owner's own word, for each job anew. Ask the owner`);
     }
     return row;
 }
@@ -216,6 +228,7 @@ function readRow(line, { offered, isKind, ownerSaid }) {
  * @returns {{rows: Object[], problems: string[]}} with a problem in any line none of them is to be taken.
  */
 export function parseOrders(text, { offered = ANYWHERE, isKind, ownerSaid = () => false }) {
+    judged.clear();
     const rows = [], problems = [];
     const lines = split(String(text ?? '').replace(/```\w*/g, ''), /[\n;]/);
     if (lines.length === 1 && /^(none|no orders)\.?$/i.test(lines[0])) return { rows, problems };
@@ -279,7 +292,7 @@ leave at: with this health of 20 or less, and one of them within 16 blocks, you 
 Creatures count from 24 blocks, and only those you see or saw in the last 3 seconds. Each goes by the first line that fits it. When several lines want something done at once, the upper one goes first. What fits no line is ignored, also when it hits you, and you are told.
 The orders hold until you write others, in all your jobs and between them. While you do a task that is a fight or an escape itself, they rest. They never take the controls from the owner.
 By yourself, without an order, you only get out of lava, fire and water without air, and away from a creeper that hisses within 7 blocks. A line with "hissing" that fits it goes before that.
-Players, pets, villagers and creatures with a name are left out of all this, unless the owner wrote of them: "player Steve", "pet", "villager", "named Bob".
+Players, pets, villagers and creatures with a name are left out of all this, unless the owner wrote of them: "player Steve", "pet", "villager", "named Bob". Such an order is for one job and ends with it, or when the owner stops you. When in doubt, ask the owner.
 FACTS, for normal difficulty, calculated from the game unless it says otherwise:
 ${FACTS.map(fact => `- ${fact}`).join('\n')}`;
 }

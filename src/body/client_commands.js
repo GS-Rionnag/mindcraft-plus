@@ -294,7 +294,7 @@ export function clientActions() {
             perform: (agent, target, num, min_health) => {
                 const player = playerOf(agent, target);
                 if (player === undefined) return agent.runTask('attack', { target, num, min_health });
-                if (!agent.ownerNamed(player)) return `You attack a player only when the owner asks for it and writes the name. The owner has not written "${player}".`;
+                if (!agent.ownerNamed(player)) return `You attack a player only when the owner asks for it and writes the name. The owner has not written "${player}", or has said no since. Ask them.`;
                 return agent.runTask('attackPlayer', { player_name: player, min_health });
             },
         }),

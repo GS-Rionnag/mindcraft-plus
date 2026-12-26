@@ -82,7 +82,12 @@ class Open {
 
     close(error = new Error('closed')) {
         this._end(error);
-        this.child.kill();
+        const { child } = this;
+        if (process.platform !== 'win32' || !child.pid) return child.kill();
+        // there it runs below a shell, and kill() would end only that. A number that is free again could be another's, so not after it ended
+        if (child.exitCode !== null || child.signalCode !== null) return;
+        const kill = () => { child.kill(); };
+        spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', kill).on('exit', code => { if (code) kill(); });
     }
 }
 

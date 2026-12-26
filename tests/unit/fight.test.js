@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 import { TASKS } from '../../src/body/skills/index.js';
 import { Approach, facts } from '../../src/body/skills/danger.js';
 import { getAway } from '../../src/body/skills/evade.js';
+import { Fight } from '../../src/body/skills/fight.js';
 import { isLit, isShooter, isThreat, kitOf, spared, toSpare } from '../../src/body/skills/foes.js';
 import { KEY_TICKS } from '../../src/body/human.js';
 import { step, wayOut } from '../../src/body/skills/footwork.js';
@@ -255,6 +256,14 @@ test('whom it takes for a threat', () => {
     assert.deepEqual(toSpare([{ id: 1, living: true }, { id: 2, living: true }, { id: 3, living: true }, { id: 4 }], 1, [{ id: 2 }]), [3]);
 });
 
+test('it does not stand and wait for a zombie while a skeleton shoots, also one that it is to leave alone', () => {
+    const zombie = { id: 1, type: 'zombie', living: true, enemy: true, fresh: true, away: 9 }, skeleton = { ...zombie, id: 2, type: 'skeleton', holds: 'bow' };
+    const waits = (...others) => Fight.prototype._comes.call({ all: [zombie, ...others], threats: [zombie], came: { id: 1, at: 0 }, states: 1, body: Object.assign(new EventEmitter(), { memory: { entities: [] } }) }, zombie);
+    assert.equal(waits(), true);
+    assert.equal(waits({ ...skeleton, id: 3, type: 'cow', enemy: false }), true);
+    assert.equal(waits(skeleton), false);
+});
+
 test('what it fights with', () => {
     const item = (slot, name, more) => ({ slot, name, count: 1, ...more });
     assert.equal(kitOf([item(0, 'wooden_sword'), item(3, 'diamond_sword'), item(4, 'iron_axe')], 0).melee.slot, 3);
@@ -277,4 +286,10 @@ test('only what the owner wrote names a player to attack', () => {
     assert.equal(named(['attack Ste-ve'], 'Ste-ve'), true);
     assert.equal(named(['attack \u0412\u0430\u0441\u044f'], '\u0412\u0430\u0441\u044f'), true);
     assert.equal(named(['hello'], '§§'), false);
+    // a no in it, or in a line since
+    for (const line of ["don't hit Steve", 'dont attack Steve', 'never touch Steve', 'Steve is no enemy', 'do not fight Steve', 'leave Steve alone', 'Steve nicht angreifen', 'stop hitting Steve', 'he isn’t bad, Steve']) assert.equal(named([line], 'Steve'), false, line);
+    assert.equal(named(['attack Steve', "don't hit him"], 'Steve'), false);
+    assert.equal(named(['attack Steve', '!stop'], 'Steve'), false);
+    assert.equal(named(["don't hit Steve", 'now attack Steve'], 'Steve'), true);
+    assert.equal(named(["don't worry, attack Steve, I want him gone"], 'Steve'), true);
 });

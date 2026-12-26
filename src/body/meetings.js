@@ -3,7 +3,7 @@ import path from 'path';
 import process from 'process';
 import { REACTION_TICKS } from './human.js';
 import { speedOf } from './estimate.js';
-import { fits, orderText, parseOrders } from './orders.js';
+import { fits, nameIn, needsOwner, orderText, parseOrders } from './orders.js';
 import { ANSWER_MS, question, readAnswer } from './question.js';
 import { SEE_ALL_FOLDER } from './see_all_folder.js';
 import { approachOf, hurters } from './skills/danger.js';
@@ -39,6 +39,7 @@ const AGAIN_MS = 2000; // between two questions about the same
 const HEALTH_LOST = 4; // after which it is asked again
 const ACTS_AT = 10; // blocks at which an order has to begin, if no answer has come
 const SAID_LINES = 3; // of the owner
+const LET_BE_MS = 60_000; // for so long one that is let be is not asked about again
 const EARLIER = 5; // meetings that are told of
 const FILE_BYTES = 2_000_000;
 
@@ -132,8 +133,12 @@ export class Meetings {
      * @param {boolean} [options.keep] - the orders of an earlier start of mindcraft still count.
      * @param {Asker} [options.asker] - asks the quick model. Without one the orders decide alone.
      * @param {function(): string[]} [options.said] - what the owner wrote last.
+     * @param {function(string[])} [options.spent] - hears of the words of the owner that no longer count, since the job they were for is over.
      */
-    constructor(runner, { isKind, show = () => {}, folder = null, keep = false, asker = null, said = () => [] }) {
+    constructor(runner, { isKind, show = () => {}, folder = null, keep = false, asker = null, said = () => [], spent = () => {} }) {
+        this.spent = spent;
+        this.players = new Set(); // names, which are kept out of what is written down
+        this.let_be = null; // the last answer to leave some alone, as {answer, until, did: Map(id: Set of what it did then)}
         this.asker = asker;
         this.said = said;
         this.earlier = []; // {kind, do, seconds, lost} of meetings that are over
@@ -147,6 +152,7 @@ export class Meetings {
         this.meeting = null;
         this.track = []; // where the player was in the last states
         this._reset();
+        this._wordsOver(); // the job is over that they were for
         approachOf(this.body);
         this.body.on('state', state => { this._see(state); });
         this.body.on('vision', ({ see_all }) => this._switchTo(see_all));
@@ -172,6 +178,8 @@ export class Meetings {
         const { rows, problems } = parseOrders(text, { offered: this.offered, isKind: this.isKind, ownerSaid });
         if (problems.length) return { ok: false, text: `Nothing was changed. These orders cannot be used:\n${problems.join('\n')}` };
         this.book.set(name, { rows, asked: true });
+        for (const { player } of rows.flatMap(({ who }) => who)) if (player) this.players.add(player);
+        this.let_be = null;
         if (this.runner.driver?.name === name) {
             this._reset();
             this.runner.choose(null, this.runner.driver);
@@ -179,6 +187,28 @@ export class Meetings {
         if (!rows.length) return { ok: true, text: 'You have no orders for creatures now. Your jobs go on whatever creatures do, and you are told.' };
         const unseen = rows.some(({ who }) => who.some(({ unseen: is, enemy }) => is || enemy)) ? '' : '\nNo line fits an attacker that you do not see: then your job goes on.';
         return { ok: true, text: `Your orders for creatures, as they were understood:\n${this.text(name)}${unseen}` };
+    }
+
+    /**
+     * The owner's word for a player, pet, villager or named creature is for one job, and not for good.
+     * @param {string[]} [names] - of the drivers whose job is over. All of them if not given.
+     * @returns {string} what to tell them, if there was such an order.
+     */
+    _wordsOver(names = [...this.book.orders.keys()]) {
+        const over = [];
+        for (const name of names) {
+            const about = this.book.orders.get(name);
+            const words = about?.rows?.flatMap(({ who }) => who.flatMap(one => needsOwner(one) ?? [])) ?? [];
+            if (!words.length) continue;
+            over.push(...about.rows.filter(({ who }) => who.some(needsOwner)).map(row => `"${orderText({ ...row, why: '' })}"`));
+            const rows = about.rows.map(row => ({ ...row, who: row.who.filter(one => !needsOwner(one)) })).filter(({ who }) => who.length);
+            this.book.set(name, { ...about, rows });
+            this.spent(words);
+            if (this.runner.driver?.name !== name) continue;
+            this._reset();
+            this.runner.choose(null, this.runner.driver);
+        }
+        return over.length ? `Over with this job, since the owner's word was for this one only: ${over.join(', ')}. For another ask the owner again.` : '';
     }
 
     /** The orders of a driver as text, or null when it has written none. */
@@ -289,6 +319,7 @@ export class Meetings {
         const approach = approachOf(this.body), by = hurters(this.body, state);
         const all = [];
         for (const entity of this.body.memory.entities) {
+            if (entity.player) this.players.add(entity.player);
             if (!entity.living || entity.dying || now - entity.seen_at > KNOWN_MS) continue;
             const away = distance(entity, state);
             if (away >= SEEN_FAR) continue;
@@ -369,6 +400,7 @@ export class Meetings {
         }
         if (!about.length && !unseen) return;
         if (before) before.last = now;
+        if (this._areLetBe(about, unseen, state, now)) return;
         if (this.now?.choice.low) return; // it gets away, and that is no question
         // it takes a moment to see where they go, and where the player does
         if (about.some(({ id, is }) => is.coming === undefined && now - this.first_seen.get(id) < LOOKS_MS) || this.was_moving === undefined && runner.current && !this.busy_since) {
@@ -391,6 +423,21 @@ export class Meetings {
             question: this.asker.ask(text), text, costs, stop: this.stops, driver: runner.driver, job: runner.current?.reflex ? null : runner.current, has_job: !!job,
             ids: new Set(about.map(({ id }) => id).concat(unseen ? [null] : [])), who: about.map(({ type, baby }) => ({ type, ...baby !== undefined && { baby } })), until: now + Math.min(ANSWER_MS, Math.max(0, reaches || 0)),
         };
+    }
+
+    /**
+     * Whether all of them were let be by an answer less than a minute ago, and do nothing they did not do then. That answer goes on, also in
+     * the next job: a few short ones beside a zombie used up the questions of an hour.
+     */
+    _areLetBe(about, unseen, state, now) {
+        const { let_be } = this;
+        if (!let_be || now >= let_be.until || let_be.driver !== this.runner.driver || unseen || let_be.health - state.health >= HEALTH_LOST) return false;
+        if (!about.every(({ id, is }) => let_be.did.has(id) && Object.keys(is).every(what => !is[what] || let_be.did.get(id).has(what)))) return false;
+        if (this.answer !== let_be.answer) {
+            this.answer = let_be.answer;
+            this.asked_about = { kinds: new Set(about.map(kindOf)), count: about.length, health: let_be.health, job: this.runner.current, moving: this.was_moving, at: now, last: now };
+        }
+        return true;
     }
 
     _pace() {
@@ -461,6 +508,10 @@ export class Meetings {
         }
         const who = read.all ? asking.who : [...asking.ids].map(id => id === null ? { unseen: true } : { id });
         this.answer = { who, number: undefined, distance: [], health: [], is: {}, do: read.do, leave, why: read.why, asked: { at, seconds, costs: asking.costs, note, failed: false } };
+        this.let_be = read.do[0] !== 'ignore' ? null : {
+            answer: this.answer, until: Date.now() + LET_BE_MS, driver: runner.driver, health: this.health,
+            did: new Map(there.map(({ id, is }) => [id, new Set(Object.keys(is).filter(what => is[what]))])),
+        };
     }
 
     /** Whether an order waits for the answer to a question about the same creatures. To get away at a low health waits for nothing. */
@@ -632,7 +683,8 @@ export class Meetings {
         const way = this._heading(state) ?? state.yaw;
         const nearest = creatures.toSorted((a, b) => a.away - b.away)[0];
         this.show(`${listed(creatures)} ${whereabouts(nearest, state, way)}: ${what} (${asked ? `asked, ${asked.seconds.toFixed(1)} s` : 'order'})`);
-        if (asked && !due.low && !same) this._report(`About ${listed(due.creatures)} a quick question was answered: ${due.row.do.join(', else ')}${due.row.why ? `, "${due.row.why}"` : ''}.${asked.note}`);
+        if (asked && !due.low && !same && asked.told !== due.do) this._report(`About ${listed(due.creatures)} a quick question was answered: ${due.row.do.join(', else ')}${due.row.why ? `, "${due.row.why}"` : ''}.${asked.note}`);
+        if (asked && !due.low) asked.told = due.do;
         return meeting.choices.at(-1);
     }
 
@@ -679,13 +731,19 @@ export class Meetings {
         if (run.by === 'vision') return;
         const sum = this._sum();
         if (sum) run.log.push(sum);
+        // when it broke off the job itself, for another, the order may have been written for that one
+        const over = run.driver && run.by !== run.driver && this._wordsOver([run.driver.name]);
+        if (over) run.log.push(over);
     }
 
     _stop(why) {
         this._over(why);
         this._reset();
+        this.let_be = null;
         this.busy_since = null;
         this.driver = null;
+        const over = this._wordsOver();
+        if (over) this.runner.current?.log.push(over);
     }
 
     /** The owner switched the vision mode. What is known of creatures in one is not told or written down in the other. */
@@ -698,6 +756,13 @@ export class Meetings {
         this._stop();
         this.asker?.beginAnew();
         this.book.switchTo(see_all);
+    }
+
+    /** Names of other players stand in what a job was for, in orders, and in the reasons for those. */
+    _withoutNames(text, key) {
+        if (/^player(_name)?$/.test(key)) return 'a player';
+        for (const name of this.players) text = text.replace(new RegExp(nameIn(name), 'giu'), 'a player');
+        return text;
     }
 
     /** The meeting is over, and is written down. */
@@ -717,7 +782,7 @@ export class Meetings {
         try {
             mkdirSync(folder, { recursive: true });
             if ((statSync(file, { throwIfNoEntry: false })?.size ?? 0) > FILE_BYTES) renameSync(file, `${file}.old`);
-            appendFileSync(file, JSON.stringify(this.last) + '\n');
+            appendFileSync(file, JSON.stringify(this.last, (key, value) => typeof value === 'string' ? this._withoutNames(value, key) : value) + '\n');
         } catch (err) {
             console.error('Could not write down a meeting with creatures:', err.message);
         }

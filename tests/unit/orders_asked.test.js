@@ -98,6 +98,33 @@ test('the model changes its orders with a command, and only the owner\'s words l
     agent.owner_wrote = ['if Steve comes near, fight him'];
     assert.match(agent.writeOrders('player Steve: kill, leave at 5'), /1\. player Steve: kill/);
     assert.match(agent.writeOrders('villager: kill, leave at 5'), /owner's own word/);
+    agent.owner_wrote.push("and don't hit my pets");
+    assert.match(agent.writeOrders('pet: kill, leave at 5'), /owner's own word.*Ask the owner/);
+}));
+
+test('the owner\'s word is for one job: after it the order is gone, and they are asked again', () => withOrders(async (t) => {
+    const agent = brainAgent(t);
+    t.meetings.spent = words => agent.wordSpent(words);
+    agent._askForOrders = () => {};
+    const steve = 'zombie: kill, leave at 5\nplayer Steve: kill, leave at 5';
+    agent.owner_wrote = ['if Steve comes near, fight him', 'and get wood'];
+    assert.match(agent.writeOrders(steve), /1\. /);
+    // a job that it breaks off for another is not the one it was for
+    const first = agent.runTask('goTo', FAR);
+    await until(t.body, state => state.z > 1);
+    const second = agent.runTask('goTo', NEAR);
+    await first;
+    assert.match(t.meetings.text('andy'), /Steve/);
+    assert.match(await second, /Over with this job.*player Steve.*ask the owner again/);
+    assert.equal(t.meetings.text('andy'), '1. zombie: kill, leave at 5');
+    assert.match(agent.writeOrders(steve), /owner's own word/);
+    assert.deepEqual(agent.owner_wrote, ['and get wood']);
+
+    // nor does it outlast a stop, or a restart
+    agent.owner_wrote = ['fight Steve'];
+    assert.match(agent.writeOrders(steve), /1\. /);
+    agent.stopByOwner();
+    assert.equal(t.meetings.text('andy'), '1. zombie: kill, leave at 5');
 }));
 
 test('the question of its own does not drop the conversation that runs at the same time, nor is it dropped', async () => {
@@ -150,7 +177,7 @@ test('what happens between two tasks of an outside agent is told with its next a
     t.meetings.asked('Claude');
     await t.outside.call(t.claude, 'goTo', NEAR);
     t.runner.emit('reflex', 'You killed a zombie.', t.claude);
-    assert.match((await t.outside.call(t.claude, 'status', {})).text, /Between your tasks:\n<game_data[^]*You killed a zombie\./);
+    assert.match((await t.outside.call(t.claude, 'status', {})).text, /^<game_data[^>]*>\nSince your last call: You killed a zombie\.(?![^]*You killed)/);
     assert.doesNotMatch((await t.outside.call(t.claude, 'status', {})).text, /You killed/);
 }));
 

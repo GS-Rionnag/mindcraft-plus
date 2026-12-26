@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import process from 'node:process';
 import { CHOICES, orderText, ordersHelp, parseOrders } from '../../src/body/orders.js';
 import { TASKS, offeredBy } from '../../src/body/skills/index.js';
 import { isCreature, useVersion } from '../../src/utils/mcdata.js';
@@ -57,6 +58,14 @@ test('an order that cannot be read is refused with the reason, and none is taken
     assert.match(problem('arrow: kill, leave at 5'), /no creature/);
     assert.equal(read('zombie: kill, leave at 5\nhusk: hug').problems.length, 1);
     assert.deepEqual(read('none'), { rows: [], problems: [] });
+});
+
+test('a whole sentence with a colon after it is refused at once, and does not keep the bot busy for minutes', () => {
+    const words = 'because my armour is thin I would rather fight single undead but stay clear of bigger groups that come near the oak trees here tonight please'.split(' ');
+    const began = process.hrtime.bigint();
+    for (const n of [12, 18, words.length]) assert.match(problem(`${words.slice(0, n).join(' ')}: kill, leave at 6`), /is no creature|too long/);
+    assert.match(problem(`${'zombie '.repeat(5000)}: kill, leave at 6`), /too long for one condition/);
+    assert.ok(process.hrtime.bigint() - began < 1_000_000_000n);
 });
 
 test('players, pets, villagers and named creatures need a word of the owner', () => {

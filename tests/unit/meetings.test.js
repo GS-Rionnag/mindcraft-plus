@@ -90,6 +90,19 @@ test('ignore: it walks on and hits nobody, and is told what that cost', () => am
     assert.ok(more.length <= (/Something unseen/.test(message) ? 1 : 0) && more.every(line => /^something unseen .*: ignore \(order\)$/.test(line)), t.lines.join());
 }));
 
+test('a job that waits at two places at once has one fight, and not the same one twice', () => {
+    const two = { run: (ctx) => Promise.all([stay(ctx, { states: 60 }), stay(ctx, { states: 60 })]) };
+    return among([at('zombie', 0.5, 8)], 'zombie: kill, leave at 6', async (t) => {
+        let fights = 0;
+        const { _kill } = t.reflexes;
+        t.reflexes._kill = (...args) => { fights++; return _kill.apply(t.reflexes, args); };
+        const { status, message } = await t.runner.run('two', {}, me);
+        assert.equal(status, 'done', message);
+        assert.equal(message.match(/You killed a zombie/g)?.length, 1, message);
+        assert.equal(fights, 1);
+    }, { tasks: { two } });
+});
+
 test('leave at 10: it gets away at that health, whatever was chosen', async () => {
     for (const what of ['kill', 'ignore']) {
         await among(FENCE, `zombie: ${what}, leave at 10`, async (t) => {
@@ -441,6 +454,17 @@ test('players, pets, villagers and the named are left out, unless the owner name
     }, { ownerSaid: word => word === 'pet' });
 });
 
+test('one with a name is not hit back either, in a fight with others or when it comes from behind', async () => {
+    const orders = 'enemy: kill, leave at 3\nunseen attacker: kill, leave at 3';
+    for (const mobs of [[at('zombie', 0.5, 4, { name_tag: 'Bob', damage: 1 }), at('zombie', 1.5, 7)], [at('zombie', 0.5, -3, { name_tag: 'Bob', damage: 1 })]]) {
+        await among(mobs, orders, async (t) => {
+            const { message } = await t.runner.run('stay', { states: 120 }, me);
+            assert.match(message, /hit you/);
+            assert.deepEqual(t.body.hits.filter(({ id }) => id === 100), [], message);
+        });
+    }
+});
+
 // ---- between jobs, and who has the say ----
 
 test('orders hold between two jobs, and what was done then is told', () => among([at('zombie', 0.5, 18)], 'zombie, within 10 blocks: kill, leave at 6', async (t) => {
@@ -515,6 +539,23 @@ test('while a task fights itself the orders rest', () => among([at('zombie', 0.5
 }));
 
 // ---- what is kept ----
+
+test('the names of other players are not written down, wherever they stand', async () => {
+    const folder = mkdtempSync(path.join(tmpdir(), 'meetings-'));
+    try {
+        await among([at('player', 0.5, 6)], 'player Steve: ignore, leave never (steve is a friend)', async (t) => {
+            await t.runner.run('stay', { states: 60, player_name: 'Alex_1', target: { player: 'Steve' } }, me);
+            t.runner.stop('command');
+        }, { folder, ownerSaid: () => true });
+        const text = readFileSync(path.join(folder, 'meetings.jsonl'), 'utf8');
+        assert.match(text, /"player_name":"a player"/);
+        assert.match(text, /a player is a friend/);
+        assert.doesNotMatch(text, /Steve|Alex/i);
+        assert.doesNotMatch(readFileSync(path.join(folder, 'orders.json'), 'utf8'), /Steve/i, 'the order was for that job');
+    } finally {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
 
 test('each meeting is written down: scene, choice, who chose and what it cost, and no name of a player', async () => {
     const folder = mkdtempSync(path.join(tmpdir(), 'meetings-'));
