@@ -138,7 +138,7 @@ export class TaskRunner extends EventEmitter {
 
     /** Between two tasks the driver thinks, and the bot stands there with nobody to see to it. */
     _watch(state) {
-        if (this.stopped || !this.driver || !this.body.has_control || state.waiting_for) return;
+        if (this.stopped || !this.driver && !this.current || !this.body.has_control || state.waiting_for) return;
         const note = this.reflexes.note();
         if (note && this.current) this.current.log.push(note);
         else if (note) this.emit('reflex', note, this.driver);

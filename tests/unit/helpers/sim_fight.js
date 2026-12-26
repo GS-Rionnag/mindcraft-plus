@@ -73,7 +73,6 @@ export class SimFight extends SimBody {
             this.aim = { point: { x: foe.x + this.goes.x * LEAD, y: Math.min(Math.max(this.player.pos.y + 1.62, foe.y + foe.height * 0.4), foe.y + foe.height * 0.65), z: foe.z + this.goes.z * LEAD } };
         }
         this._mobs();
-        this._breathe();
         this._follow(foe);
         const shield = this.has_control && this.keys.includes('use') && this.items.some(({ slot, name }) => slot === 40 && name === 'shield') && !/bow$/.test(this.holding);
         this.blocking = shield ? this.blocking + 1 : 0;

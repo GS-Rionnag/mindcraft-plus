@@ -3,7 +3,8 @@ import { lineOver } from './ground.js';
 // Steps while the eyes are on something else, as in a fight. The keys give eight directions around the view, and the best of
 // them that is known to be safe is taken. What was not seen is not stepped on, so one does not back off over an edge.
 
-const KEYS = [['forward'], ['forward', 'right'], ['right'], ['back', 'right'], ['back'], ['back', 'left'], ['left'], ['forward', 'left']];
+/** By eighths of a turn to the right. */
+export const KEYS = [['forward'], ['forward', 'right'], ['right'], ['back', 'right'], ['back'], ['back', 'left'], ['left'], ['forward', 'left']];
 const LOOK = 1.6; // blocks a step is judged ahead
 const RISE = 0.7; // blocks before a step up at which to jump
 

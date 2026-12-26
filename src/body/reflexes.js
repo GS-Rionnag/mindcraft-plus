@@ -1,5 +1,6 @@
 import { isLit, isThreat, spared } from './skills/foes.js';
 import { getAway } from './skills/evade.js';
+import { KEYS } from './skills/footwork.js';
 import { Fight } from './skills/fight.js';
 import { HOTBAR, selectSlot } from './skills/hands.js';
 import { distance, flatDistance, settle, yawTo } from './skills/look.js';
@@ -18,7 +19,12 @@ const NEAR = 16; // blocks at which an enemy counts for the health to get away a
 const TELL_PLAYER_MS = 10_000;
 const WATER = 12; // blocks to go to put out a fire. It burns out by itself in the time a longer way takes
 const RISES = 0.12; // blocks a tick, of a swimmer with jump held
+const SWIMS = 0.09; // blocks a tick to the side
 const SPARE_AIR = 40; // ticks
+const UNSEEN_ABOVE = 60; // ticks more when what is over the water was not seen: it may be a lid
+const LOOKS_FOR_AIR = 100; // ticks more under a lid, when no way out is known
+const DOUSES = 14; // ticks water needs to run over the flames around
+const OUT = 10; // ticks out of the lava after which it is out. A swimmer bobs
 const BREATHES = 200; // of 300. With so much it goes on
 
 const MODES = {
@@ -202,7 +208,13 @@ export class Reflexes {
         const [x, y, z] = [state.x, state.eye, state.z].map(Math.floor);
         let up = 0;
         while (up < 24 && memory.get(x, y + up, z)?.liquid) up++;
-        return up / RISES + SPARE_AIR;
+        const need = up / RISES + SPARE_AIR;
+        const over = memory.get(x, y + up, z);
+        if (!over) return need + UNSEEN_ABOVE;
+        if (over.top === undefined || state.air > need + 12 / SWIMS + LOOKS_FOR_AIR) return need;
+        // under a lid
+        const to = this._openWater(state);
+        return need + (to ? flatDistance(to, state) / SWIMS : LOOKS_FOR_AIR);
     }
 
     /** Up, or first to where the way up is open. */
@@ -211,9 +223,10 @@ export class Reflexes {
         let state = await ctx.nextState();
         for (let i = 0; i < 300 && state.in_water && state.air < BREATHES; i++) {
             const to = this._openWater(state);
-            const aside = to && flatDistance(to, state) > 0.7;
-            if (aside && i % 4 === 0) await body.aimAlong(yawTo(state, to), -20);
-            await body.hold(aside ? ['jump', 'forward'] : ['jump']);
+            // a hole one block wide lets the body through only when it is under its middle
+            const aside = to && flatDistance(to, state) > 0.15;
+            if (i % 4 === 0) await body.aimAlong(aside && flatDistance(to, state) > 0.7 ? yawTo(state, to) : state.yaw, to ? -20 : -60);
+            await body.hold(aside ? ['jump', ...keysTo(state, to)] : ['jump']);
             state = await ctx.nextState();
         }
         await body.hold([]);
@@ -243,28 +256,37 @@ export class Reflexes {
     async _leaveLava(ctx) {
         const { body } = ctx;
         let state = await ctx.nextState();
-        for (let i = 0; i < 200 && (state.in_lava || !state.on_ground && i < 20); i++) {
-            const to = this._shore(state) ?? this.safe;
+        // every half second costs two hearts, so it keeps to one shore, and goes there with the keys while the view still turns
+        let to = null;
+        for (let i = 0, out = 0; i < 200 && out < OUT && !(state.on_ground && !state.in_lava); i++) {
+            if (!to || !this._stands(to)) to = this._shore(state) ?? this.safe;
             if (to && i % 4 === 0) await body.aimAlong(yawTo(state, to), Math.min(Math.max(state.pitch, -10), 10));
-            await body.hold(to ? ['jump', 'forward'] : ['jump']);
+            await body.hold(to ? ['jump', ...keysTo(state, to)] : ['jump']);
             state = await ctx.nextState();
+            out = state.in_lava ? 0 : out + 1;
         }
         await body.hold([]);
         if (state.in_lava) return { end: true, text: 'You are in lava and cannot get out.' };
         return { text: `You fell into lava and got out. Your health is ${Math.round(state.health)} of 20.` };
     }
 
-    _shore(state) {
+    /** Whether one can stand at a place, as far as was seen. */
+    _stands(at) {
         const { memory } = this.body;
+        const [x, y, z] = [at.x, at.y, at.z].map(Math.floor);
+        const free = (up) => { const block = memory.get(x, y + up, z); return !!block && block.top === undefined && !HOT.test(block.name); };
+        const ground = memory.get(x, y - 1, z);
+        return ground?.top !== undefined && !HOT.test(ground.name) && free(0) && free(1);
+    }
+
+    _shore(state) {
         const [x0, y0, z0] = [state.x, state.y, state.z].map(Math.floor);
-        const free = (x, y, z) => { const block = memory.get(x, y, z); return !!block && block.top === undefined && !HOT.test(block.name); };
         let best = null, least = Infinity;
         for (let x = x0 - 8; x <= x0 + 8; x++) for (let z = z0 - 8; z <= z0 + 8; z++) for (let y = y0 - 1; y <= y0 + 2; y++) {
             const away = Math.hypot(x + 0.5 - state.x, z + 0.5 - state.z) + Math.max(0, y - y0) * 1.5;
             if (away >= least) continue;
-            const ground = memory.get(x, y - 1, z);
-            if (ground?.top === undefined || HOT.test(ground.name) || !free(x, y, z) || !free(x, y + 1, z)) continue;
-            [best, least] = [{ x: x + 0.5, y, z: z + 0.5 }, away];
+            const at = { x: x + 0.5, y, z: z + 0.5 };
+            if (this._stands(at)) [best, least] = [at, away];
         }
         return best;
     }
@@ -286,6 +308,8 @@ export class Reflexes {
             await settle(ctx, 15);
             await click(ctx);
             const out = await put_out(12);
+            // taken up at once it leaves the flames around, and there is no way out between them
+            for (let i = 0; out && i < DOUSES; i++) state = await ctx.nextState();
             await click(ctx); // and takes the water up again
             await body.aimAlong(state.yaw, 15);
             if (out) return { text: `You were on fire and put it out with your water bucket. ${lost(state)}` };
@@ -322,12 +346,15 @@ export class Reflexes {
             }
             return { text: `You stood in fire and stepped out of it. ${lost(state)}` };
         }
-        return {};
+        return state.on_fire ? { text: `You are on fire, and there is no water near that you know of. ${lost(state)}` } : {};
     }
 }
 
 const HOT = /lava|fire$|magma|campfire|cactus|sweet_berry|wither_rose/;
 class Out extends Error {}
+
+/** The keys that lead to a place whichever way one looks. */
+const keysTo = (state, to) => KEYS[(Math.round((yawTo(state, to) - state.yaw) / 45) % 8 + 8) % 8];
 
 const healthOf = ({ health }) => `Your health is ${Math.round(health)} of 20.`;
 const tell = (names) => Object.entries(Object.groupBy(names, name => name)).map(([name, all]) => all.length > 1 ? `${all.length} of ${name}` : `a ${name}`).join(' and ');

@@ -93,6 +93,11 @@ async function reset({ when = 'night', kit = 'sword', health = 20 }) {
         const said = await ask(command);
         if (/too many|unknown|incorrect|invalid/i.test(said)) throw new Error(`${command}: ${said}`);
     }
+    // it may burn or be short of air from the round before
+    await server(`execute at @p run setblock ~ ~ ~ water`);
+    await until('the fire to be out', () => !body.state.on_fire, 5);
+    await server(`fill -1 ${G} -1 2 ${G + 1} 2 air`);
+    await until('its breath', () => body.state.air === 300 && !body.state.in_water, 10);
     await sleep(500);
     await server('kill @e[type=!player]'); // what fell to the ground
     await server('effect clear @p');
@@ -515,6 +520,7 @@ const SCENES = {
         await reset({ kit: 'fists' });
         await server(`fill -3 ${G - 2} 6 3 ${G - 1} 9 lava`);
         await server(`fill 7 ${G - 1} 4 9 ${G - 1} 8 water`);
+        await until('it to see the lava', () => body.memory.get(0, G - 1, 7)?.name === 'lava', 5);
         const task = run('goTo', { target: { block_loc: [12, G, 20] }, closeness: 2 });
         await until('it to walk', () => runner.current && body.state.z > 1.5, 10);
         await server(`tp @p ${near(-1, 1).toFixed(1)} ${G - 1} 8`);

@@ -22,8 +22,8 @@ beforeEach(() => {
 afterEach(() => { mock.timers.reset(); mock.restoreAll(); });
 
 /** A player with reflexes among creatures: gives {body, runner, modes, reflexes} to fn. */
-async function among(mobs, fn, { modes = {}, items = SWORD, health } = {}) {
-    const body = new SimFight(new SimWorld(), {}, { items, mobs, health, random: seeded(3), clock: () => mock.timers.tick(50) });
+async function among(mobs, fn, { modes = {}, items = SWORD, health, world = new SimWorld(), start = {} } = {}) {
+    const body = new SimFight(world, start, { items, mobs, health, random: seeded(3), clock: () => mock.timers.tick(50) });
     const own = new ClientModes(modes);
     const reflexes = new Reflexes(body, own);
     const runner = new TaskRunner(body, TASKS, reflexes);
@@ -187,6 +187,48 @@ test('it goes up for air in time, the earlier the deeper it is', () => among([],
     const open = reflexes._openWater({ x: 3.5, z: 0.5, eye: 64.1 });
     assert.equal(Math.abs(open.x - 3.5), 1, 'beside the lid over it');
 }));
+
+test('a player who hits it is told of also in a task that nobody drives', () => among([at('player', 0.5, 8)], async ({ body, runner }) => {
+    body.on('state', ({ z }) => {
+        if (z > 2 && !body.hurt.count) body._hurt(1, body.mobs[0]);
+    });
+    assert.match((await runner.run('goTo', goal(25))).message, /The player Steve hit you\./);
+}));
+
+test('out of lava it swims to one shore, and does not sink back when it bobs up', async () => {
+    for (const [x, z] of [[-1.5, 8], [0.5, 8], [1.5, 7], [-2.5, 8.5], [0.5, 7.5]]) {
+        const world = new SimWorld();
+        world.fill(-3, 62, 6, 3, 63, 9, 'lava');
+        await among([], async ({ body, runner }) => {
+            let pushed = false, hot = 0;
+            body.on_tick = ({ player }) => {
+                if (!pushed && player.pos.z > 1.5) [pushed, player.pos.x, player.pos.y, player.pos.z] = [true, x, 63, z];
+                body.in_lava = player.isInLava;
+                hot += body.in_lava;
+            };
+            const { message } = await runner.run('goTo', { target: { block_loc: [12, 64, 20] }, closeness: 2 }, me);
+            assert.match(message, /You fell into lava and got out/);
+            assert.ok(pushed && hot < 45, `${hot} ticks in it from ${x} ${z}`);
+        }, { world });
+    }
+});
+
+test('under a lid with one hole it comes up through that in time', async () => {
+    const world = new SimWorld();
+    world.fill(-4, 63, 4, 4, 71, 12, 'glass');
+    world.fill(-3, 64, 5, 3, 70, 11, 'water');
+    world.fill(3, 71, 11, 3, 71, 11, 'air');
+    await among([], async ({ body, runner }) => {
+        let least = 300;
+        body.on('state', ({ air }) => { least = Math.min(least, air); });
+        body.air = 200;
+        const wait = { run: async (ctx) => { for (let i = 0; i < 400; i++) await ctx.nextState(); } };
+        runner.tasks = { ...TASKS, wait };
+        const { message } = await runner.run('wait', {}, me);
+        assert.match(message, /came up to breathe/);
+        assert.ok(least > 0 && body.health === 20, `air ${least}, health ${body.health}`);
+    }, { world, start: { x: 0.5, y: 64, z: 8, pitch: 20 } });
+});
 
 test('the modes as the commands and the web page use them', () => {
     const modes = new ClientModes({ hunting: true });
