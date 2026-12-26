@@ -10,8 +10,11 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.tags.ItemTags;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.BowItem;
+import net.minecraft.world.item.CrossbowItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.state.BlockState;
@@ -31,6 +34,39 @@ public final class Hands {
     /** The block the crosshair is on, within reach, or null. For the mod itself: it does not ask whether sight allows it. */
     public static BlockPos targetBlock(Minecraft minecraft) {
         return minecraft.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK ? hit.getBlockPos() : null;
+    }
+
+    /** Whether the player holds a bow drawn, which shoots when let go. */
+    public static boolean drawsBow(LocalPlayer player) {
+        return player.isUsingItem() && player.getUseItem().getItem() instanceof BowItem;
+    }
+
+    /** Whether the player holds a crossbow with a bolt in it, which the next click shoots. */
+    public static boolean holdsLoadedCrossbow(LocalPlayer player) {
+        return CrossbowItem.isCharged(player.getMainHandItem());
+    }
+
+    /** Whether a blow with what is in hand also reaches those beside the one that is hit. */
+    public static boolean sweeps(LocalPlayer player) {
+        return player.getMainHandItem().is(ItemTags.SWORDS);
+    }
+
+    /** The block the crosshair is on in the tick that begins now, creatures left out, or null. As targetBlock. */
+    public static BlockPos nextTarget(Minecraft minecraft) {
+        LocalPlayer player = minecraft.player;
+        Vec3 eye = player.getEyePosition();
+        Vec3 way = Vec3.directionFromRotation(player.getXRot(), player.getYRot());
+        return firstOutline(minecraft.level, eye, eye.add(way.scale(player.blockInteractionRange())));
+    }
+
+    /** How much of a block is gone after a tick with what is held, 1 or more when it breaks at once. */
+    public static double breakingSpeed(Minecraft minecraft, BlockPos pos) {
+        if (pos == null) return 0;
+        return isCreative(minecraft) ? 1 : minecraft.level.getBlockState(pos).getDestroyProgress(minecraft.player, minecraft.level, pos);
+    }
+
+    public static boolean isCreative(Minecraft minecraft) {
+        return minecraft.gameMode.getPlayerMode().getName().equals("creative");
     }
 
     /** What the crosshair is on, within reach: {block, name}, {entity} or null, which is also said of what sight hides. */

@@ -1,0 +1,761 @@
+// A film of the bot, frame by frame: the owner marks stretches, draws on the picture and writes what a person would do.
+// A frame is known by its number. The server read from the file when each one shows.
+
+import { $, LOST, allBegun, begun, dayOf, make, put, setBegun } from '/make.js';
+
+const video = $('video');
+const film = { id: null, times: [], notes: [], letters: [] };
+let frame = 0; // the one on the screen, or on its way there
+let note = null; // the one being written: {id, from, to, text, lines, pictures}
+let repeats = false;
+let draws = false;
+let dropped = null; // the note that was deleted last, to put it back
+let near_count = 120; // frames in the lower strip
+let near_from = 0;
+let answers_timer = null;
+
+const two = (n) => String(n).padStart(2, '0');
+const clock = (s) => `${Math.floor(s / 60)}:${two(Math.floor(s % 60 + 1e-6))}.${two(Math.floor((s + 1e-6) * 100 % 100))}`;
+const last = () => film.times.length - 1;
+const within = (value, low, high) => Math.min(high, Math.max(low, value));
+// begun: the frame that was on the screen at the first word, which a note without a stretch belongs to
+const empty = () => ({ id: null, from: null, to: null, begun: null, text: '', lines: [], pictures: {} });
+const capital = (text) => text ? text[0].toUpperCase() + text.slice(1) : '';
+const failed = (error) => put($('state'), error instanceof TypeError ? LOST : error.message);
+
+async function ask(where, what) {
+    const answer = await fetch(where, what && { method: 'POST', body: JSON.stringify(what) });
+    if (!answer.ok) throw new Error(await answer.text() || 'The page has lost its server. Start it again with: npm run wall');
+    return answer.json();
+}
+
+// ---- time ----
+
+/** The frame that shows at a time of the film. */
+function frameAt(time) {
+    let low = 0, high = last();
+    while (low < high) {
+        const middle = Math.ceil((low + high) / 2);
+        if (film.times[middle] <= time + 1e-4) low = middle;
+        else high = middle - 1;
+    }
+    return low;
+}
+
+/** The middle of a frame: at its very beginning a browser may show the one before. */
+const middleOf = (at) => (film.times[at] + (film.times[at + 1] ?? film.end)) / 2;
+
+/** The frame on the screen, also in the middle of playing. */
+const onScreen = () => video.paused || video.seeking ? frame : frameAt(video.currentTime);
+
+/** For when the page is loaded again, or this film opened again: it goes on where it was, and not at the beginning. */
+function rememberPlace() {
+    try { if (film.id) sessionStorage.setItem(`at-${film.id}`, String(onScreen())); } catch { /* then it begins anew */ }
+}
+addEventListener('pagehide', rememberPlace);
+
+let wanted = null; // where to go when the browser is done with the last jump
+function goTo(at) {
+    frame = within(Math.round(at), 0, last());
+    if (video.seeking) wanted = frame;
+    else video.currentTime = middleOf(frame);
+    draw();
+}
+video.addEventListener('seeked', () => {
+    if (wanted !== null) video.currentTime = middleOf(wanted);
+    wanted = null;
+    rememberPlace();
+    draw();
+});
+
+function stop() {
+    if (!video.paused) video.pause();
+}
+video.addEventListener('pause', () => {
+    if (video.ended) frame = last();
+    else if (!video.seeking) goTo(frameAt(video.currentTime));
+    rememberPlace();
+});
+for (const event of ['play', 'pause', 'ended']) video.addEventListener(event, () => { put($('play'), video.paused ? 'Play' : 'Stop'); draw(); });
+
+function play() {
+    if (!video.paused) return video.pause();
+    setDraws(false);
+    if (repeats && marked() && (frame < note.from || frame >= note.to)) goTo(note.from);
+    else if (frame >= last()) goTo(0);
+    video.play().catch(failed);
+}
+
+function shown(_, { mediaTime }) {
+    if (!video.paused) {
+        frame = frameAt(mediaTime);
+        if (repeats && marked() && frame >= note.to) goTo(note.from);
+        draw();
+    }
+    video.requestVideoFrameCallback(shown);
+}
+video.requestVideoFrameCallback(shown);
+
+function step(count) {
+    stop();
+    goTo((wanted ?? frame) + count);
+}
+
+function setSpeed(value) {
+    $('speed').value = value;
+    video.playbackRate = Number(value);
+}
+function faster(by) {
+    const { options, selectedIndex } = $('speed');
+    setSpeed(options[within(selectedIndex + by, 0, options.length - 1)].value);
+}
+
+// ---- the stretch and the note ----
+
+const marked = () => note !== null && note.from !== null;
+
+// the new note of a film has a place in the browser's storage, and each older one that is being changed
+const placeOf = (id) => `note-${film.id}${id ? `-${id}` : ''}`;
+const same = (a, b) => a.text === b.text && a.from === b.from && a.to === b.to && JSON.stringify(a.lines) === JSON.stringify(b.lines);
+
+/** Every word is stored as it is written, so that no click, key or closed page costs one. */
+function remember() {
+    const { pictures: _, ...words } = note;
+    const kept = note.id && film.notes.find(({ id }) => id === note.id);
+    const nothing = kept ? same(kept, note) : !marked() && !note.text;
+    setBegun(placeOf(note.id), nothing ? null : { ...words, film_id: film.id, film: film.name });
+}
+
+function mark(from, to) {
+    const [a, b] = [from, to].map(value => within(value, 0, last()));
+    Object.assign(note, { from: Math.min(a, b), to: Math.max(a, b) });
+    put($('state'), '');
+    changed();
+}
+/** The beginning or the end, by the keyboard. The other end follows when it would be on the wrong side. */
+function markBegin() { mark(frame, marked() ? Math.max(frame, note.to) : frame); }
+function markEnd() { mark(marked() ? Math.min(frame, note.from) : frame, frame); }
+
+function changed() {
+    remember();
+    drawNote();
+    draw();
+}
+
+function openNote(kept) {
+    note = { ...empty(), ...kept, lines: [...kept?.lines ?? []] };
+    const words = begun(placeOf(kept?.id));
+    if (words && (words.from === null || words.to <= last())) Object.assign(note, { text: words.text, from: words.from, to: words.to, begun: words.begun ?? null, lines: words.lines ?? [] });
+    $('text').value = note.text;
+    setDraws(false);
+    setRepeats(repeats && marked());
+    if (kept) {
+        stop();
+        goTo(note.from);
+        showNear(note.from, note.to);
+    }
+    changed();
+    drawNotes();
+}
+
+/** Takes the stretch away with what is drawn in it. What is written stays. */
+function unmark() {
+    if (note.id) {
+        setBegun(placeOf(note.id), null);
+        return openNote(null);
+    }
+    // the words stay where they were begun, as those without a stretch do
+    Object.assign(note, { begun: note.text ? note.begun ?? note.from : null, from: null, to: null, lines: [], pictures: {} });
+    setRepeats(false);
+    changed();
+}
+
+function setRepeats(on) {
+    repeats = on;
+    $('again').setAttribute('aria-pressed', on);
+}
+
+async function keep() {
+    note.text = $('text').value;
+    if (!note.text.trim() && !note.lines.length) {
+        put($('state'), 'Write something first, or draw on the picture.');
+        return $('text').focus();
+    }
+    // words without a stretch are about what was on the screen when they were begun
+    if (!marked()) mark(note.begun ?? onScreen(), note.begun ?? onScreen());
+    $('keep').disabled = $('text').readOnly = true;
+    const mine = note;
+    const place_of_mine = placeOf(mine.id), film_id = film.id;
+    try {
+        await makePictures();
+        const { id, from, to, text, lines, pictures } = mine;
+        const kept = await ask(`/films/${film_id}/keep`, { note: { id, from, to, text, lines }, pictures });
+        setBegun(place_of_mine, null);
+        if (film.id !== film_id) return drawBegun();
+        film.notes = [...film.notes.filter(other => other.id !== kept.note.id), kept.note].sort((a, b) => a.from - b.from || a.to - b.to);
+        if (note !== mine) return drawNotes(); // another one was opened meanwhile
+        openNote(null);
+        $('text').blur(); // the keys are the film's again
+        put($('state'), 'Kept.');
+    } catch (error) {
+        failed(error);
+    } finally {
+        $('keep').disabled = $('text').readOnly = false;
+    }
+}
+
+/** Makes the pictures of drawings that have none: after the page was loaded again, or a line was taken back from another frame. */
+async function makePictures() {
+    const mine = note, before = frame;
+    const kept = film.notes.find(({ id }) => id === mine.id);
+    const on = (lines, at) => JSON.stringify(lines?.filter(entry => entry.frame === at));
+    for (const at of new Set(mine.lines.map(entry => entry.frame))) {
+        if (mine.pictures[at] || film.gone || on(kept?.lines, at) === on(mine.lines, at)) continue;
+        stop();
+        goTo(at);
+        for (const end = Date.now() + 5000; (video.seeking || wanted !== null) && Date.now() < end;) await new Promise(resolve => { setTimeout(resolve, 30); });
+        if (note !== mine) return;
+        keepPicture(at);
+    }
+    if (frame !== before) goTo(before);
+}
+
+async function drop(kept) {
+    try {
+        await ask(`/films/${film.id}/drop`, { note: { id: kept.id } });
+        dropped = kept;
+        film.notes = film.notes.filter(other => other !== kept);
+        if (note.id === kept.id) openNote(null);
+        drawNotes();
+        draw();
+    } catch (error) { failed(error); }
+}
+
+async function putBack() {
+    try {
+        await ask(`/films/${film.id}/put-back`, {});
+        film.notes = [...film.notes, dropped].sort((a, b) => a.from - b.from);
+        dropped = null;
+        drawNotes();
+        draw();
+    } catch (error) { failed(error); }
+}
+
+async function send() {
+    const { id } = film;
+    $('send').disabled = true;
+    put($('state'), 'Being sent');
+    try {
+        const { state, problem } = await ask(`/films/${id}/send`, {});
+        // this stands under the field, and is not to be read as if what is in it was sent
+        const more = begun(placeOf(note?.id)) ? ' What stands in the field is not kept yet, and was not sent.' : '';
+        if (film.id === id) put($('state'), state === 'sent' ? `Sent to mindcraft+. The answer comes below.${more}` : `The notes are kept, but were not sent: ${problem}`);
+    } catch (error) { if (film.id === id) failed(error); }
+    $('send').disabled = false;
+    await again();
+}
+
+/** What is new: that notes are sent, and what came back. */
+async function again() {
+    clearTimeout(answers_timer);
+    const { id } = film;
+    try {
+        const { notes, letters } = await ask(`/films/${id}`);
+        if (id !== film.id) return;
+        Object.assign(film, { notes, letters });
+        put($('trouble'), '');
+        drawNotes();
+        draw();
+        await lookForFilms();
+    } catch (error) { put($('trouble'), error instanceof TypeError ? 'The page has lost its server. Start it again with: npm run wall' : error.message); }
+    answers_timer = setTimeout(again, 20000);
+}
+
+// ---- drawing on the picture ----
+
+let line = null;
+
+function setDraws(on) {
+    draws = on;
+    if (on) stop();
+    $('draw').setAttribute('aria-pressed', on);
+    $('stage').classList.toggle('draws', on);
+    draw();
+}
+
+const place = ({ clientX, clientY }) => {
+    const { left, top, width, height } = $('drawing').getBoundingClientRect();
+    return [(clientX - left) / width, (clientY - top) / height].map(value => Math.round(within(value, 0, 1) * 10000) / 10000);
+};
+$('drawing').addEventListener('pointerdown', event => {
+    if (!draws || event.button) return;
+    $('drawing').setPointerCapture(event.pointerId);
+    line = { frame, points: [place(event)] };
+    note.lines.push(line);
+});
+$('drawing').addEventListener('pointermove', event => {
+    if (!line) return;
+    for (const part of event.getCoalescedEvents?.() ?? [event]) line.points.push(place(part));
+    draw();
+});
+for (const event of ['pointerup', 'pointercancel']) $('drawing').addEventListener(event, () => {
+    if (!line) return;
+    const at = line.frame;
+    line = null;
+    keepPicture(at);
+    if (!marked()) return mark(at, at);
+    // what is drawn on belongs to the stretch
+    mark(Math.min(note.from, at), Math.max(note.to, at));
+});
+
+function undo() {
+    const gone = note.lines.pop();
+    if (!gone) return;
+    delete note.pictures[gone.frame]; // the line is still in it
+    keepPicture(gone.frame);
+    changed();
+}
+
+/** The picture with what was drawn, for the agent, while it is on the screen. */
+function keepPicture(at) {
+    if (!note.lines.some(entry => entry.frame === at)) return delete note.pictures[at];
+    if (at !== frame || video.seeking) return;
+    const canvas = document.createElement('canvas');
+    [canvas.width, canvas.height] = [video.videoWidth, video.videoHeight];
+    const pen = canvas.getContext('2d');
+    pen.drawImage(video, 0, 0);
+    drawLines(pen, note.lines.filter(entry => entry.frame === at), canvas.width, canvas.height);
+    note.pictures[at] = canvas.toDataURL('image/jpeg', 0.85);
+}
+
+function drawLines(pen, lines, width, height) {
+    const thick = Math.max(3, width / 320);
+    pen.lineCap = pen.lineJoin = 'round';
+    // dark around bright, to be seen on snow and in a cave
+    for (const [colour, extra] of [['#1a0d14cc', 2.5], ['#ff5fa8', 0]]) {
+        pen.strokeStyle = colour;
+        pen.lineWidth = thick + extra;
+        for (const { points } of lines) {
+            pen.beginPath();
+            pen.moveTo(points[0][0] * width, points[0][1] * height);
+            for (const [x, y] of points.length > 1 ? points : [points[0]]) pen.lineTo(x * width, y * height);
+            pen.stroke();
+        }
+    }
+}
+
+// ---- what is on the screen ----
+
+const colour = (name) => { // canvases know no light-dark()
+    const probe = colour.probe ??= document.body.appendChild(make('i'));
+    probe.style.color = `var(${name})`;
+    return getComputedStyle(probe).color;
+};
+
+/** Clears a canvas that is as large as it is shown, and gives the pen. */
+function sheet(canvas) {
+    const { clientWidth: width, clientHeight: height } = canvas;
+    const sharp = devicePixelRatio;
+    if (canvas.width !== Math.round(width * sharp) || canvas.height !== Math.round(height * sharp)) [canvas.width, canvas.height] = [Math.round(width * sharp), Math.round(height * sharp)];
+    const pen = canvas.getContext('2d');
+    pen.setTransform(sharp, 0, 0, sharp, 0, 0);
+    pen.clearRect(0, 0, width, height);
+    return { pen, width, height };
+}
+
+function showNear(from, to = from) {
+    if (to - from + 1 > near_count * 0.9) near_count = Math.min(film.times.length, Math.ceil((to - from + 1) * 1.25));
+    near_from = (from + to - near_count) / 2;
+}
+
+function draw() {
+    if (!draw.waits) draw.waits = requestAnimationFrame(() => { draw.waits = null; drawNow(); });
+}
+
+function drawNow() {
+    if (!film.id) return;
+    // while it jumps, the picture is still the one of before
+    const late = video.seeking && performance.now() - (draw.jumps ??= performance.now()) > 400;
+    if (!video.seeking) draw.jumps = null;
+    else setTimeout(draw, 200);
+    put($('clock'), `${clock(film.times[frame])} of ${clock(film.end)}, frame ${frame}${late ? '. The picture is still coming' : ''}`);
+    drawPlace();
+    const { pen, width, height } = sheet($('drawing'));
+    // while it plays a drawing stays for a moment, or nobody would see it
+    const lines = [...film.notes.filter(({ id }) => id !== note.id).flatMap(kept => kept.lines), ...note.lines]
+        .filter(({ frame: at }) => at === frame || !video.paused && at < frame && film.times[frame] - film.times[at] < 0.7);
+    drawLines(pen, lines, width, height);
+    $('undo').style.visibility = note.lines.length ? '' : 'hidden';
+    drawWhole();
+    drawNear();
+}
+
+const spans = () => [...film.notes.filter(({ id }) => id !== note.id).map(({ from, to }) => ({ from, to, name: '--kept' })), ...marked() ? [{ from: note.from, to: note.to, name: '--mark' }] : []];
+
+function drawWhole() {
+    const { pen, width, height } = sheet($('whole'));
+    const x = (at) => at / film.times.length * width;
+    pen.fillStyle = colour('--edge');
+    pen.fillRect(0, height / 2 - 2, width, 4);
+    pen.fillStyle = colour('--quiet');
+    pen.fillRect(0, height / 2 - 2, x(frame), 4);
+    for (const { from, to, name } of spans()) {
+        pen.fillStyle = colour(name);
+        pen.fillRect(x(from), height / 2 - 7, Math.max(3, x(to + 1) - x(from)), 14);
+    }
+    // which part of it the lower strip shows
+    pen.strokeStyle = colour('--quiet');
+    pen.strokeRect(x(Math.max(0, near_from)) + 0.5, 2.5, Math.max(4, x(Math.min(last() + 1, near_from + near_count)) - x(Math.max(0, near_from))) - 1, height - 5);
+    pen.fillStyle = colour('--ink');
+    pen.fillRect(x(frame) - 1, 0, 3, height);
+    $('whole').setAttribute('aria-valuemax', last());
+    $('whole').setAttribute('aria-valuenow', frame);
+    $('whole').setAttribute('aria-valuetext', clock(film.times[frame]));
+}
+
+function drawNear() {
+    if (!marking) {
+        // it follows when the frame gets near its ends
+        const edge = near_count * 0.1;
+        if (frame < near_from + edge || frame > near_from + near_count - edge) near_from = frame - near_count * (video.paused ? 0.5 : 0.2);
+        near_from = Math.round(near_count >= film.times.length ? (film.times.length - near_count) / 2 : within(near_from, 0, film.times.length - near_count));
+    }
+    const { pen, width, height } = sheet($('near'));
+    const each = width / near_count;
+    const x = (at) => (at - near_from) * each;
+    const top = 20, tall = height - top - 6;
+    pen.font = '11px "Segoe UI", system-ui, sans-serif';
+    for (let at = Math.max(0, Math.floor(near_from)); at <= Math.min(last(), near_from + near_count); at++) {
+        pen.fillStyle = colour('--edge');
+        if (each >= 4) pen.fillRect(x(at) + 0.5, top, each - 1, tall);
+        const second = Math.floor(film.times[at] + 1e-4);
+        if (at && second === Math.floor(film.times[at - 1] + 1e-4)) continue;
+        if (each < 4) pen.fillRect(x(at), top, 1, tall);
+        if (second % Math.ceil(50 / (each * near_count / Math.max(1, film.times[within(Math.round(near_from + near_count), 0, last())] - film.times[within(Math.round(near_from), 0, last())])))) continue;
+        pen.fillStyle = colour('--quiet');
+        pen.fillText(`${Math.floor(second / 60)}:${two(second % 60)}`, x(at) + 1, 13);
+    }
+    for (const { from, to, name } of spans()) {
+        const mine = name === '--mark';
+        pen.fillStyle = colour(mine ? '--mark_ground' : name);
+        if (mine) pen.fillRect(x(from), top, x(to + 1) - x(from), tall);
+        else pen.fillRect(x(from), height - 5, x(to + 1) - x(from), 5);
+        if (!mine) continue;
+        pen.fillStyle = colour(name);
+        for (const at of [x(from), x(to + 1) - 3]) pen.fillRect(at, top - 3, 3, tall + 6);
+    }
+    pen.fillStyle = colour('--ink');
+    pen.fillRect(x(frame), top, Math.max(2, each), tall);
+}
+
+const plural = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
+const whereText = ({ from, to }) => from === to ? clock(film.times[from]) : `${clock(film.times[from])} to ${clock(film.times[to])}`;
+
+/** What the note belongs to, by name, so that nobody has to guess. */
+function drawPlace() {
+    if (!note) return;
+    const at = note.begun ?? frame;
+    const lines = note.lines.length ? `, ${plural(note.lines.length, 'line')} drawn` : '';
+    put($('stretch'), marked() ? `${whereText(note)}, ${note.from === note.to ? `frame ${note.from}` : `frames ${note.from} to ${note.to}`}${lines}`
+        : `${note.begun === null ? 'It will belong to the frame on the screen' : 'It belongs to the frame where you began to write'}: ${clock(film.times[at])}, frame ${at}`);
+    $('here').hidden = marked() || note.begun === null || note.begun === frame;
+}
+
+function drawNote() {
+    put($('note_title'), note.id ? 'Change this note' : 'New note');
+    drawPlace();
+    $('stretch_tools').hidden = !marked() && !note.id;
+    put($('clear'), note.id ? 'Leave it as it was' : 'Unmark');
+    put($('keep'), note.id ? 'Keep the change' : 'Keep note');
+}
+
+/** One whose letter is gone from the list was sent long ago. One whose letter did not go out counts as new. */
+const stateOf = ({ letter }) => letter ? film.letters.find(({ id }) => id === letter)?.state ?? 'sent' : 'kept';
+const isNew = (kept) => ['kept', 'failed'].includes(stateOf(kept));
+const SENT = { sent: 'Sent', sending: 'Being sent' };
+
+function drawNotes() {
+    const fresh = film.notes.filter(isNew).length;
+    $('send').hidden = !fresh;
+    put($('send'), `Send ${plural(fresh, 'new note')}`);
+    $('notes').replaceChildren(...film.notes.map(kept => {
+        const where = make('button', 'where', whereText(kept));
+        where.type = 'button';
+        where.addEventListener('click', () => openNote(kept));
+        const away = make('button', '', 'Delete');
+        away.type = 'button';
+        away.addEventListener('click', () => drop(kept));
+        return make('li', kept.id === note?.id ? 'on' : '', where, kept.text ? make('p', '', kept.text) : null,
+            make('div', 'foot', [kept.lines.length && 'With a drawing', SENT[stateOf(kept)] ?? 'Not sent yet', kept.id !== note?.id && begun(placeOf(kept.id)) && 'You began to change it'].filter(part => part).join('. '), away));
+    }));
+    if (dropped) {
+        const back = make('button', '', 'Put it back');
+        back.type = 'button';
+        back.addEventListener('click', putBack);
+        $('notes').append(make('li', '', make('div', 'foot', 'The note is deleted.', back)));
+    }
+    if (!film.notes.length && !dropped) $('notes').append(make('li', 'empty', 'No note to this film yet.'));
+    $('letters_box').hidden = !film.letters.length;
+    $('letters').replaceChildren(...[...film.letters].reverse().map(({ state, problem, answers, at }) => {
+        const when = new Date(at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
+        const row = make('li', '', make('p', '', state === 'sent' ? `Sent ${when}.${answers.length ? '' : ' No answer yet.'}` : state === 'sending' ? 'Being sent' : `Not sent: ${problem ?? 'the page was closed'}`));
+        for (const { text } of answers) row.append(make('blockquote', '', text));
+        return row;
+    }));
+}
+
+/** The picture as large as fits, in its own shape, so that a place on it is a place in the film. */
+function layOut() {
+    if (!film.id) return;
+    const { clientWidth } = $('watch');
+    const height = Math.max(200, innerHeight - $('watch').getBoundingClientRect().top - scrollY - 230);
+    const width = Math.min(clientWidth, height * film.width / film.height);
+    Object.assign($('stage').style, { width: `${width}px`, height: `${width * film.height / film.width}px` });
+    draw();
+}
+
+// ---- mouse ----
+
+/** Calls move with where the mouse is over a strip, from 0 to 1, from the press until it is let go. */
+function drag(canvas, { begin, move, end }) {
+    let down = false;
+    const at = ({ clientX }) => {
+        const { left, width } = canvas.getBoundingClientRect();
+        return (clientX - left) / width;
+    };
+    canvas.addEventListener('pointerdown', event => {
+        if (event.button) return;
+        down = true;
+        canvas.setPointerCapture(event.pointerId);
+        stop();
+        begin(at(event), event);
+    });
+    canvas.addEventListener('pointermove', event => { if (down) move(at(event)); });
+    for (const name of ['pointerup', 'pointercancel']) canvas.addEventListener(name, () => {
+        if (down) end?.();
+        down = false;
+    });
+}
+
+const inWhole = (part) => goTo(Math.floor(part * film.times.length));
+drag($('whole'), { begin: inWhole, move: inWhole });
+
+let marking = null; // {from: the end that stays, moved, part, timer}
+const inNear = (part) => within(Math.floor(near_from + part * near_count), 0, last());
+function markTo(part) {
+    marking.part = part;
+    const at = inNear(part);
+    if (!marking.moved && at === marking.first) return;
+    marking.moved = true;
+    mark(marking.from, at);
+    goTo(at);
+}
+drag($('near'), {
+    begin(part) {
+        const at = inNear(part);
+        const close = 8 / $('near').clientWidth * near_count; // frames within 8 pixels
+        // an end that is there already is taken and moved
+        const from = marked() && note.to > note.from ? Math.abs(near_from + part * near_count - note.from) < close ? note.to : Math.abs(near_from + part * near_count - note.to - 1) < close ? note.from : at : at;
+        marking = { from, first: at, moved: false, part };
+        goTo(at);
+        // past the end of the strip it moves on
+        marking.timer = setInterval(() => {
+            const past = marking.part > 1 ? marking.part - 1 : marking.part < 0 ? marking.part : 0;
+            if (!past || !marking.moved) return;
+            near_from = within(near_from + Math.sign(past) * Math.ceil(near_count * Math.min(0.05, Math.abs(past))), 0, Math.max(0, film.times.length - near_count));
+            markTo(marking.part);
+        }, 50);
+    },
+    move: markTo,
+    end() {
+        clearInterval(marking.timer);
+        const { moved } = marking;
+        marking = null;
+        if (moved && matchMedia('(pointer: fine)').matches) $('text').focus();
+        draw();
+    },
+});
+$('near').addEventListener('wheel', event => {
+    event.preventDefault();
+    const at = (event.clientX - $('near').getBoundingClientRect().left) / $('near').clientWidth;
+    const under = near_from + at * near_count;
+    near_count = Math.round(within(near_count * (event.deltaY > 0 ? 1.25 : 0.8), 20, Math.max(20, film.times.length)));
+    near_from = under - at * near_count;
+    draw();
+}, { passive: false });
+
+// a click must not leave the keyboard on a button, where Space would press it again
+for (const id of ['controls', 'stretch_tools']) $(id).addEventListener('mousedown', event => { if (event.target.tagName === 'BUTTON') event.preventDefault(); });
+$('back').addEventListener('click', () => step(-1));
+$('next').addEventListener('click', () => step(1));
+$('play').addEventListener('click', play);
+$('draw').addEventListener('click', () => setDraws(!draws));
+$('undo').addEventListener('click', undo);
+$('again').addEventListener('click', () => {
+    setRepeats(!repeats);
+    if (repeats && video.paused) play();
+});
+$('clear').addEventListener('click', unmark);
+$('speed').addEventListener('change', () => {
+    setSpeed($('speed').value);
+    $('speed').blur();
+});
+$('text').addEventListener('input', () => {
+    note.text = $('text').value;
+    if (!note.text) note.begun = null;
+    else if (!marked()) note.begun ??= onScreen();
+    drawNote();
+    put($('state'), '');
+    remember();
+});
+$('note').addEventListener('submit', event => {
+    event.preventDefault();
+    keep().catch(failed);
+});
+$('here').addEventListener('click', () => {
+    note.begun = onScreen();
+    changed();
+});
+$('send').addEventListener('click', () => send());
+$('which').addEventListener('change', () => {
+    location.hash = $('which').value;
+    $('which').blur(); // the keys are the film's
+});
+
+// ---- keyboard ----
+
+const KEYS = {
+    ' ': play, ArrowLeft: (event) => step(event.shiftKey ? -perSecond() : -1), ArrowRight: (event) => step(event.shiftKey ? perSecond() : 1),
+    ArrowUp: () => faster(1), ArrowDown: () => faster(-1), Home: () => step(-Infinity), End: () => step(Infinity),
+    i: markBegin, o: markEnd, d: () => setDraws(!draws), n: () => $('text').focus(), r: () => { if (marked()) $('again').click(); },
+    Escape: () => { if (draws) setDraws(false); else if (note.id) openNote(null); else if (!note.lines.length) unmark(); }, // a drawing is not lost by a key
+};
+const perSecond = () => Math.max(1, Math.round(film.times.length / film.end));
+
+addEventListener('keydown', event => {
+    if (!film.id) return;
+    const { target, key } = event;
+    if (key === 'Enter' && event.ctrlKey) {
+        event.preventDefault();
+        return keep();
+    }
+    if (target === $('text')) {
+        if (key === 'Escape') target.blur();
+        return;
+    }
+    if (event.ctrlKey && key === 'z') {
+        event.preventDefault();
+        return undo();
+    }
+    if (event.ctrlKey || event.altKey || event.metaKey || target.tagName === 'SELECT' || key === ' ' && ['BUTTON', 'SUMMARY'].includes(target.tagName)) return;
+    const does = KEYS[key.length === 1 ? key.toLowerCase() : key];
+    if (!does) return;
+    event.preventDefault();
+    does(event);
+});
+
+// ---- which film ----
+
+async function open(id) {
+    rememberPlace(); // of the film that was open
+    const got = await ask(`/films/${id}`);
+    clearTimeout(answers_timer);
+    Object.assign(film, got);
+    dropped = note = null;
+    put($('state'), '');
+    // so that a reload shows this film again, also when a newer one has come
+    history.replaceState(null, '', `#${id}`);
+    near_count = Math.min(120, Math.max(20, film.times.length));
+    near_from = 0;
+    frame = 0;
+    try { frame = within(Number(sessionStorage.getItem(`at-${id}`)) || 0, 0, last()); } catch { /* from the beginning */ }
+    wanted = null;
+    video.src = `/films/${id}/video`;
+    setSpeed($('speed').value);
+    $('film').hidden = false;
+    $('older').hidden = !film.older && !film.gone;
+    if (film.gone) {
+        put($('older'), 'This film is gone, or was made again under the same name, so it cannot be played. Your notes to it are here, and can still be sent.');
+    } else if (film.older) {
+        const { newer } = film.older;
+        const link = newer && make('a', '', capital(newer.name));
+        if (link) link.href = `#${newer.id}`;
+        $('older').replaceChildren(...newer ? ['This shows an older version. The newer one is ', link, '.'] : ['This shows an older version.']);
+    }
+    // an earlier version of the page kept a changed note in the place of the new one
+    const old = begun(placeOf(null));
+    if (old?.id) {
+        setBegun(placeOf(null), film.notes.some(kept => kept.id === old.id) ? null : { ...old, id: null });
+        if (film.notes.some(kept => kept.id === old.id)) setBegun(placeOf(old.id), old);
+    }
+    openNote(null);
+    drawBegun();
+    if (marked()) goTo(note.from);
+    $('which').value = id;
+    document.title = `${film.name[0].toUpperCase()}${film.name.slice(1)}, a film of the bot`;
+    layOut();
+    drawNotes();
+    answers_timer = setTimeout(again, 20000);
+}
+video.addEventListener('error', () => { if (!film.gone) put($('trouble'), 'The browser cannot play this film.'); });
+video.addEventListener('loadeddata', () => goTo(frame));
+
+/** Words that were begun to other films than the open one, also to those that are gone. Without this the owner takes them for lost. */
+let films_there = [];
+function drawBegun() {
+    const rows = allBegun('note-').filter(([, { text, film_id }]) => text && film_id && film_id !== film.id);
+    $('begun_box').hidden = !rows.length;
+    $('begun').replaceChildren(...rows.map(([key, { text, film: name, film_id }]) => {
+        const away = make('button', '', 'Delete');
+        away.type = 'button';
+        away.addEventListener('click', () => {
+            setBegun(key, null);
+            drawBegun();
+        });
+        const there = films_there.find(({ id }) => id === film_id);
+        const back = there && make('a', '', 'Go on writing');
+        if (back) back.href = `#${film_id}`;
+        return make('li', '', make('p', '', text), make('div', 'foot', `To "${there?.name ?? name}"${there ? '' : ', a film that is gone'}. Not kept yet.`, back, away));
+    }));
+}
+
+let listed = '';
+/** Puts the films in the list, unless they are there already. */
+async function lookForFilms() {
+    const films = await ask('/films');
+    films_there = films;
+    drawBegun();
+    const text = JSON.stringify(films);
+    if (text === listed || document.activeElement === $('which')) return films;
+    listed = text;
+    $('nothing').hidden = films.length > 0;
+    $('which_label').hidden = !films.length;
+    const option = ({ id, name, at, seconds, notes }) => new Option([capital(name), dayOf(at), `${clock(seconds).slice(0, -3)} long`, notes && plural(notes, 'note')].filter(text => text).join(', '), id);
+    const old = make('optgroup', '', ...films.filter(({ older }) => older).map(option));
+    old.label = 'Older versions';
+    $('which').replaceChildren(...films.filter(({ older }) => !older).map(option), ...old.children.length ? [old] : []);
+    if (film.id) $('which').value = film.id;
+    return films;
+}
+
+async function begin() {
+    clearTimeout(begin.again);
+    try {
+        const films = await lookForFilms();
+        put($('trouble'), '');
+        const id = location.hash.slice(1);
+        if (films.length) await open(films.some(entry => entry.id === id) ? id : films[0].id);
+        else begin.again = setTimeout(begin, 5000);
+    } catch (error) {
+        put($('trouble'), error instanceof TypeError ? 'The page has no server. Start it with: npm run wall' : error.message);
+        if (!film.id) return;
+        // the list names the film that is shown, so that the other one can be chosen again
+        $('which').value = film.id;
+        history.replaceState(null, '', `#${film.id}`);
+    }
+}
+addEventListener('hashchange', begin);
+new ResizeObserver(layOut).observe($('watch'));
+addEventListener('resize', layOut);
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', draw);
+begin().catch(() => {});

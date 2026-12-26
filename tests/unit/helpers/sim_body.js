@@ -14,7 +14,7 @@ const THIN = 3 / 16;
 
 /** The boxes of a block, as [x1, y1, z1, x2, y2, z2]. */
 function shapes({ name, facing, open, half }) {
-    if (/^(air|water|lava|short_grass|vine|snow)$/.test(name)) return [];
+    if (/^(air|water|lava|short_grass|vine|snow|(wall_)?torch)$/.test(name)) return [];
     if (name.endsWith('_slab')) return [half === 'top' ? [0, 0.5, 0, 1, 1, 1] : [0, 0, 0, 1, 0.5, 1]];
     if (name.endsWith('_fence')) return [[0.375, 0, 0.375, 0.625, 1.5, 0.625]];
     if (name.endsWith('_stairs')) {
@@ -113,7 +113,10 @@ export class SimBody extends EventEmitter {
         this.air = 300;
         this.health = 20;
         this.on_tick = null; // called with this every tick
-        this._run().catch(error => { this.failed = error; });
+        this._run().catch(error => {
+            this.failed = error;
+            this.emit('state', this.state); // or whoever waits for the next would wait for ever
+        });
     }
 
     async _run() {
@@ -297,7 +300,7 @@ export class SimBody extends EventEmitter {
                 const point = cell.map((v, i) => v + (shape[0][i] + shape[0][i + 3]) / 2);
                 point[axis] = cell[axis] + (base[axis] > cell[axis] ? shape[0][axis + 3] : shape[0][axis]);
                 return [point];
-            }) : [cell.map(v => v + 0.5)];
+            }) : [0, 0.35, -0.35].map(off => [cell[0] + 0.5, cell[1] + 0.5 + off, cell[2] + 0.5]); // as Sight.java
             for (const point of points) {
                 const to = [point[0] - eye.x, point[1] - eye.y, point[2] - eye.z];
                 const depth = dot(to, forward);

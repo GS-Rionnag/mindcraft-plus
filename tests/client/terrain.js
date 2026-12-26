@@ -9,11 +9,12 @@ import path from 'node:path';
 import process from 'node:process';
 import { agent, connected, startAgent } from './lib/agent.js';
 import { check, count, killAll, seconds, sleep, until } from './lib/checks.js';
-import { endGame, driver, focus, newWorld, removeWorld, server, startGame, status, type } from './lib/game.js';
+import { endGame, driver, focus, newWorld, pace, removeWorld, server, startGame, status, type } from './lib/game.js';
 import { nod } from './lib/nod.js';
 import { connectApp } from './lib/outside.js';
 import { game, removeTemp } from './lib/places.js';
 import { relay, startRelay } from './lib/relay.js';
+import { about, part } from './lib/wall.js';
 import { goThere, movement } from './topics/travel.js';
 
 const walks = Number(process.argv[2] ?? 5);
@@ -77,6 +78,7 @@ async function measured(what, work) {
 }
 
 async function main() {
+    about(`The bot walks ${LENGTH} blocks over hills and rivers it has never seen`);
     startRelay();
     startAgent([]);
     await startGame();
@@ -104,6 +106,7 @@ async function main() {
         const start = goal && await (way.length === 2 ? putAt(way[0]) : drop(x, z));
         if (!start) continue;
         i++;
+        part({ n: i, of: walks, name: `walk ${i}` });
         const to = [goal.x, goal.y + 0.01, goal.z].map(Math.floor);
         const { answer, states, from } = await measured(`walk ${i}`, () => goThere(app, { block_loc: to }, 90, 3));
         const now = await status();
@@ -137,6 +140,7 @@ async function main() {
         console.log(`      ${text.replaceAll('\n', ' ').slice(0, 700)}\n      the head nodded ${nod(pitch).toFixed(0)} degrees at most`);
     }
     console.log(`\n      got there ${went}/${walks}`);
+    console.log(`      ${await pace()}`);
     await app.close();
 }
 

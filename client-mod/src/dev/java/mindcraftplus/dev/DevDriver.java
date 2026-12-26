@@ -10,6 +10,8 @@ import java.io.PrintWriter;
 import java.net.InetAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
@@ -20,6 +22,7 @@ import mindcraftplus.client.MindcraftClient;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.screens.TitleScreen;
@@ -51,6 +54,7 @@ import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
@@ -130,19 +134,77 @@ public final class DevDriver implements ClientModInitializer {
     private static final int MOST_FRAMES = 3 * 60 * 3600;
     private static JsonArray frames = new JsonArray();
 
+    /** Writes down every few seconds how evenly the game runs, for the program that decides whether the machine can hold another. */
+    private static void tellPace(Path file) {
+        Thread teller = new Thread(() -> {
+            try {
+                while (true) {
+                    Thread.sleep(5000);
+                    boolean playing = Minecraft.getInstance().player != null;
+                    Files.writeString(file, "{\"playing\":" + playing + ",\"ticks\":" + tick_pace.lately() + ",\"frames\":" + frame_pace.lately() + "}");
+                }
+            } catch (IOException | InterruptedException gone) {
+                // the test has ended and its folder is gone
+            }
+        }, "mindcraft-dev-pace");
+        teller.setDaemon(true);
+        teller.start();
+    }
+
+    private static final Pace frame_pace = new Pace();
+    private static final Pace tick_pace = new Pace(); // of the client: 50 when it keeps up
+    private static final Pace server_pace = new Pace(); // the work of a tick of the world, which has 50 at most
+    private static long server_tick;
+
     private static void watchFrame() {
         LocalPlayer player = Minecraft.getInstance().player;
+        frame_pace.beat();
         if (player == null || frames.size() >= MOST_FRAMES) return;
         frames.add(System.nanoTime() / 1_000_000);
         frames.add(Math.round(player.getYRot() * 1000) / 1000.0);
         frames.add(Math.round(player.getXRot() * 1000) / 1000.0);
     }
 
+    private static String film; // the beginning of the names of the pictures, or null
+    private static int pictures;
+
+    private static void takePicture(Minecraft minecraft) {
+        if (film == null || minecraft.player == null || minecraft.isPaused()) return;
+        Screenshot.grab(minecraft.gameDirectory, film + String.format("%05d.png", pictures++), minecraft.getMainRenderTarget(), 1, done -> { });
+    }
+
+    // how it digs, for every tick: whether attack is down, how far the crack is (0 to 9, -1 without one), whether the block with
+    // the crack broke, yaw and pitch
+    private static final int MOST_DIGGING = 5 * 20 * 600;
+    private static JsonArray digging = new JsonArray();
+    private static BlockPos cracked;
+
+    private static void watchDigging(Minecraft minecraft) {
+        LocalPlayer player = minecraft.player;
+        if (player == null || digging.size() >= MOST_DIGGING) return;
+        int crack = minecraft.gameMode.getDestroyStage();
+        boolean broke = cracked != null && minecraft.level.getBlockState(cracked).isAir();
+        cracked = crack >= 0 && minecraft.hitResult instanceof BlockHitResult hit ? hit.getBlockPos().immutable() : null;
+        digging.add(minecraft.options.keyAttack.isDown() ? 1 : 0);
+        digging.add(crack);
+        digging.add(broke ? 1 : 0);
+        digging.add(Math.round(player.getYRot() * 100) / 100.0);
+        digging.add(Math.round(player.getXRot() * 100) / 100.0);
+    }
+
     @Override
     public void onInitializeClient() {
         String port = System.getenv("MINDCRAFT_DEV_PORT");
         if (port == null) return;
+        FineTimer.keep();
         ClientTickEvents.END_CLIENT_TICK.register(DevDriver::watchHead);
+        ClientTickEvents.END_CLIENT_TICK.register(minecraft -> tick_pace.beat());
+        String pace_file = System.getenv("MINDCRAFT_DEV_PACE_FILE");
+        if (pace_file != null) tellPace(Path.of(pace_file));
+        ServerTickEvents.START_SERVER_TICK.register(server -> server_tick = System.nanoTime());
+        ServerTickEvents.END_SERVER_TICK.register(server -> server_pace.add(System.nanoTime() - server_tick));
+        ClientTickEvents.END_CLIENT_TICK.register(DevDriver::watchDigging);
+        ClientTickEvents.END_CLIENT_TICK.register(DevDriver::takePicture);
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("mindcraft-client-dev", "frames"), (graphics, delta) -> watchFrame());
         Thread thread = new Thread(() -> serve(Integer.parseInt(port)), "mindcraft-dev");
         thread.setDaemon(true);
@@ -159,8 +221,21 @@ public final class DevDriver implements ClientModInitializer {
                 JsonObject answer = new JsonObject();
                 try {
                     // not by way of the render thread, which would drop a frame each time it waits for the world
-                    if (request.get("op").getAsString().equals("console")) console(minecraft.getSingleplayerServer(), request, answer);
-                    else answer = minecraft.submit(() -> handle(minecraft, request)).join();
+                    String op = request.get("op").getAsString();
+                    if (op.equals("console")) console(minecraft.getSingleplayerServer(), request, answer);
+                    else if (op.equals("view")) Drawing.view(request, answer);
+                    else if (op.equals("screenshot") && Drawing.WINDOWLESS) {
+                        // it has to be drawn first. The answer comes when it is taken, and other requests go on meanwhile
+                        minecraft.execute(() -> {
+                            handle(minecraft, request);
+                            Drawing.later(() -> {
+                                JsonObject taken = new JsonObject();
+                                taken.add("id", request.get("id"));
+                                out.println(taken);
+                            });
+                        });
+                        continue;
+                    } else answer = minecraft.submit(() -> handle(minecraft, request)).join();
                 } catch (RuntimeException failed) {
                     answer.addProperty("error", failed.toString());
                 }
@@ -270,19 +345,49 @@ public final class DevDriver implements ClientModInitializer {
                 motion = new JsonArray();
                 frames = new JsonArray();
             }
+            case "digging" -> {
+                answer.add("ticks", digging);
+                digging = new JsonArray();
+            }
+            // a picture every tick, until it is asked again without a name
+            case "film" -> {
+                if (Drawing.WINDOWLESS && request.has("name")) needsWindow(); // nothing is drawn, so each picture would be an old one
+                film = request.has("name") ? request.get("name").getAsString() : null;
+                pictures = 0;
+            }
             case "reload" -> minecraft.reloadResourcePacks(); // as when a server sends a resource pack
             case "toggles" -> {
                 minecraft.options.toggleAttack().set(request.get("on").getAsBoolean());
                 minecraft.options.toggleCrouch().set(request.get("on").getAsBoolean());
                 minecraft.options.toggleSprint().set(request.get("on").getAsBoolean());
             }
-            case "minimize" -> GLFW.glfwIconifyWindow(window);
-            case "restore" -> GLFW.glfwRestoreWindow(window);
-            case "take_focus" -> GLFW.glfwFocusWindow(window);
+            case "minimize" -> {
+                if (Drawing.WINDOWLESS) needsWindow();
+                GLFW.glfwIconifyWindow(window);
+            }
+            case "restore" -> {
+                if (Drawing.WINDOWLESS) needsWindow();
+                GLFW.glfwRestoreWindow(window);
+            }
+            case "take_focus" -> {
+                if (Drawing.WINDOWLESS) needsWindow();
+                GLFW.glfwFocusWindow(window);
+            }
+            // how evenly it ran since this was last asked
+            case "pace" -> {
+                answer.add("frames", frame_pace.take());
+                answer.add("ticks", tick_pace.take());
+                answer.add("server", server_pace.take());
+            }
             case "screenshot" -> Screenshot.grab(minecraft.gameDirectory, request.get("name").getAsString(), minecraft.getMainRenderTarget(), 1, done -> { });
             default -> throw new IllegalArgumentException("unknown op");
         }
         return answer;
+    }
+
+    /** Windows would show a hidden window when it is told this. */
+    private static void needsWindow() {
+        throw new IllegalStateException("this needs a game with a window: set CLIENT_TEST_WINDOW=1");
     }
 
     private static JsonObject items(MinecraftServer server) {
@@ -332,6 +437,7 @@ public final class DevDriver implements ClientModInitializer {
         answer.addProperty("height", minecraft.getWindow().getScreenHeight());
         answer.addProperty("gui_scale", minecraft.getWindow().getGuiScale());
         answer.addProperty("fps", minecraft.getFps());
+        answer.addProperty("windowless", Drawing.WINDOWLESS);
         JsonArray down = new JsonArray();
         for (var mapping : minecraft.options.keyMappings) if (mapping.isDown()) down.add(mapping.getName());
         answer.add("down", down);
@@ -347,5 +453,7 @@ public final class DevDriver implements ClientModInitializer {
         answer.addProperty("z", minecraft.player.getZ());
         answer.addProperty("yaw", minecraft.player.getYRot());
         answer.addProperty("pitch", minecraft.player.getXRot());
+        answer.addProperty("health", minecraft.player.getHealth());
+        answer.addProperty("food", minecraft.player.getFoodData().getFoodLevel());
     }
 }
