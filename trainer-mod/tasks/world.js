@@ -50,7 +50,8 @@ async function build() {
         const area = `${x - AROUND} ${z - AROUND} ${x + AROUND} ${z + AROUND}`;
         await must(`forceload add ${area}`);
         await until(`the land at ${name}`, async () => (await Promise.all([[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0]].map(([i, j]) => lib.driver('console', { command: `execute if loaded ${x + i * AROUND} 0 ${z + j * AROUND}` })))).every(({ text }) => /passed/.test(text)) || await sleep(500), 90);
-        for (const command of build) await must(there([x, z], command));
+        const ground = await heightAt(x, z); // before anything is built there
+        for (const command of build) await must(`execute positioned ${x} ${ground} ${z} run ${command}`);
         await must(`forceload remove ${area}`);
         console.log(`built: ${name}`);
     }
@@ -104,7 +105,8 @@ async function tryIt(body, runner) {
     const began = Date.now();
     let number = 0, short = 0;
     for (const { name, at: [x, z] } of task.hidden.places) {
-        const y = Number(/-?\d+/.exec((await must(`forceload add ${x} ${z}`)) && (await heightAt(x, z)))[0]);
+        await must(`forceload add ${x} ${z}`);
+        const y = await heightAt(x, z);
         const leg = Date.now();
         let said = '', left = Infinity;
         for (let again = 0; again < 3 && left > 6; again++) {
@@ -133,7 +135,7 @@ async function heightAt(x, z) {
     await must(there([x, z], 'summon marker ~ ~ ~ {Tags:["ground"]}'));
     const text = await must('data get entity @e[type=marker,tag=ground,limit=1] Pos[1]');
     await must('kill @e[type=marker,tag=ground]');
-    return text.slice(text.lastIndexOf(':') + 1);
+    return Math.floor(Number(/-?[\d.]+(?=d?$)/.exec(text.trim())[0]));
 }
 
 async function main() {
