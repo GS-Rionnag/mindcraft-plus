@@ -8,7 +8,7 @@ export const NATURAL = names(`
     stone granite diorite andesite deepslate tuff calcite cinnabar sulfur dirt coarse_dirt rooted_dirt grass_block podzol mycelium mud clay
     sand red_sand suspicious_sand suspicious_gravel gravel sandstone red_sandstone terracotta white_terracotta orange_terracotta
     yellow_terracotta brown_terracotta red_terracotta light_gray_terracotta snow snow_block ice packed_ice blue_ice moss_block
-    pale_moss_block moss_carpet pale_moss_carpet coal_ore iron_ore copper_ore gold_ore redstone_ore lapis_ore diamond_ore emerald_ore
+    pale_moss_block coal_ore iron_ore copper_ore gold_ore redstone_ore lapis_ore diamond_ore emerald_ore
     deepslate_coal_ore deepslate_iron_ore deepslate_copper_ore deepslate_gold_ore deepslate_redstone_ore deepslate_lapis_ore
     deepslate_diamond_ore deepslate_emerald_ore nether_gold_ore nether_quartz_ore raw_iron_block raw_copper_block amethyst_block
     dripstone_block basalt smooth_basalt blackstone netherrack crimson_nylium warped_nylium soul_sand soul_soil end_stone sculk
@@ -21,7 +21,7 @@ const FALLS = new Set(names('sand red_sand suspicious_sand gravel suspicious_gra
 const PLANT = new RegExp('^(short_grass|tall_grass|fern|large_fern|dead_bush|bush|short_dry_grass|tall_dry_grass|leaf_litter|vine|glow_lichen|hanging_roots|cobweb|' +
     'wildflowers|pink_petals|dandelion|poppy|blue_orchid|allium|azure_bluet|(red|orange|white|pink)_tulip|oxeye_daisy|cornflower|lily_of_the_valley|(open|closed)_eyeblossom|' +
     'sunflower|lilac|rose_bush|peony|firefly_bush|cactus_flower|sugar_cane|(red|brown)_mushroom|cave_vines(_plant)?|spore_blossom|big_dripleaf_stem|small_dripleaf|' +
-    'pale_hanging_moss|sculk_vein)$');
+    'pale_hanging_moss|sculk_vein|(pale_)?moss_carpet)$');
 /** Grows by itself and is in the way. It is left where it is, but it does not mean that somebody lives here. */
 const WILD = /^(?!stripped_).*_log$|^(bamboo|cactus|sweet_berry_bush|melon|pumpkin|cocoa|(flowering_)?azalea|(red|brown)_mushroom_block|mushroom_stem|big_dripleaf|pointed_dripstone|bone_block|bee_nest|creaking_heart|lily_pad)$/;
 const IN_WATER = /^(water|bubble_column|seagrass|tall_seagrass|kelp|kelp_plant)$/;
@@ -37,13 +37,16 @@ const NUMBERS = new Map(NATURAL.map((name, i) => [name, FIRST + i]));
 const FALLING = new Set([...FALLS].map(name => NUMBERS.get(name)));
 const DIRT = NUMBERS.get('dirt');
 
-/** @param {{name, liquid}} [block] - as the memory has it. None was never seen. */
+const THIN_SNOW = 0.3; // blocks. It lies on what is under it, and goes with that
+
+/** @param {{name, top, liquid}} [block] - as the memory has it. None was never seen. */
 export function stuffOf(block) {
     if (!block) return UNSEEN;
-    const { name, liquid } = block;
+    const { name, top = 0, liquid } = block;
     if (/^(cave_|void_)?air$/.test(name)) return AIR;
     if (HARMFUL.test(name)) return LAVA;
     if (IN_WATER.test(name)) return WATER;
+    if (name === 'snow' && top < THIN_SNOW) return STUFF.PLANT;
     const stuff = NUMBERS.get(name) ?? (name.endsWith('_leaves') ? STUFF.LEAVES : PLANT.test(name) ? STUFF.PLANT : WILD.test(name) ? STUFF.WILD : GROWN.test(name) ? STUFF.GROWN : BUILT);
     return liquid && stuff !== BUILT && stuff !== STUFF.GROWN ? WATER : stuff;
 }
@@ -139,6 +142,8 @@ export function objection(at, { cells, stand, exit = null }) {
     const unseen = cells.filter(([x, y, z]) => at(x, y, z) === UNSEEN), lava = unseen.length ? near(at, unseen, FROM_LAVA, LAVA) : null;
     if (lava) return `lava at ${text(lava)}, near what was not seen`;
     if (!exit) return null;
+    const crop = [stand, exit].find(place => at(...place) === STUFF.GROWN);
+    if (crop) return `something that grows for somebody at ${text(crop)}`; // the first click would break it
     if (evenWall(at, stand, exit)) return 'it looks like a wall that somebody built';
     const bare = cells.find(cell => at(...cell) !== UNSEEN && bareTop(at, cell));
     if (bare) return `bare dirt on top at ${text(bare)} looks as if somebody put it there`;

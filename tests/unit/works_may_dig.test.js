@@ -29,8 +29,9 @@ test('an uneven ridge of stone may be opened', () => assert.equal(saying(JOB), n
 test('what is in the lists is in the game, and nothing in two of them', () => {
     const { blocksByName } = minecraftData('26.1');
     assert.deepEqual(NATURAL.filter(name => !blocksByName[name]), ['cinnabar', 'sulfur']); // newer than the data
-    for (const name of NATURAL) assert.equal(nameOf(stuffOf({ name })), name);
-    assert.ok(Math.max(...NATURAL.map(name => stuffOf({ name }))) < 256);
+    for (const name of NATURAL) assert.equal(nameOf(stuffOf({ name, top: 1 })), name);
+    assert.equal(stuffOf({ name: 'snow', top: 0.125 }), STUFF.PLANT);
+    assert.ok(Math.max(...NATURAL.map(name => stuffOf({ name, top: 1 }))) < 256);
 });
 
 test('what people make counts as built, also what is made of wild things', () => {
@@ -66,6 +67,7 @@ test('not trees, nor what grows for somebody, nor the block under it', () => {
     assert.match(saying(JOB, [0, 65, 5, 'oak_log']), /tree/);
     assert.match(saying(JOB, [0, 65, 5, 'wheat']), /for somebody|something/);
     assert.match(saying({ stand: [0, 64, 3], exit: [0, 66, 5], cells: [[0, 65, 4]] }, [0, 64, 4, 'dirt'], [0, 65, 4, 'grass_block'], [0, 66, 4, 'oak_sapling']), /grows/);
+    assert.match(saying(JOB, [0, 64, 4, 'wheat']), /for somebody/);
     assert.equal(saying(JOB, [0, 65, 5, 'oak_leaves']), null);
 });
 

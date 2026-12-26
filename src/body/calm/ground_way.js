@@ -7,7 +7,7 @@ const UP = 1.05, DOWN = 3.05; // blocks one can jump up, and drop without being 
 const DEEPEST = 12; // a drop that hurts is a way too, if there is no other
 const BEYOND = 25; // blocks of way beyond the body that are worked out too
 const HALF = 0.3;
-const AROUND = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2]];
+export const AROUND = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2]];
 
 export const GROUND = {
     doubt: 1.8, // what a block of way through the unknown costs against one that is known
@@ -28,7 +28,7 @@ export function downCost(settings, down, ahead) {
 }
 
 /** The smallest first. */
-class Heap {
+export class Heap {
     constructor() { this.items = []; }
     push(cost, node) {
         const { items } = this;
@@ -142,7 +142,7 @@ export class GroundWay {
 
     /** From the goal, and from every place where one would have to go and look. `next` is what comes out of it. */
     _begin() {
-        const { goal, settings, columns, blocks: { width } } = this, heap = new Heap();
+        const { goal, columns, blocks: { width } } = this, heap = new Heap();
         for (let i = 0; i < columns.length; i++) {
             const x = i % width, z = Math.floor(i / width);
             for (const floor of columns[i].floors) {
@@ -153,13 +153,19 @@ export class GroundWay {
                     const edge = this._edge(x, z, floor);
                     if (!edge) continue;
                     const to = { x: edge.x + 0.5, y: edge.y + 0.5, z: edge.z + 0.5, to: null, unknown: true };
-                    to.left = Math.hypot(goal.x - to.x, goal.z - to.z) * settings.doubt + 1;
+                    to.left = this._unseen(to);
                     Object.assign(next, { left: to.left + 1, to, ahead: 0 });
                 }
                 heap.push(next.left, floor);
             }
         }
         return heap;
+    }
+
+    /** What the way costs from a place that nobody has seen. */
+    _unseen({ x, z }) {
+        const { goal, settings } = this;
+        return Math.hypot(goal.x - x, goal.z - z) * settings.doubt + 1;
     }
 
     /** @returns {boolean} whether it is done, and holds from now on */
