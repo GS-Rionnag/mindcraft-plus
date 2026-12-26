@@ -38,6 +38,7 @@ Running bots needs a Minecraft server and, for real models, API keys in `keys.js
 | `npm run test:client -- walk owner` | the same for only these topics, each a file in `tests/client/topics/`. `-- --list` names them |
 | `node tests/client/terrain.js 5` | the same. Five walks of 100 blocks over natural terrain. With `SEE_ALL=1` in see-all. `TRAVEL_REPEAT=5 npm run test:client -- travel` repeats the obstacle courses |
 | `node tests/client/digging.js` | the same. Measures the ticks from a break to the next crack, for a tunnel, a trunk and a vein. `--film name` also takes a picture each tick, with `CLIENT_TEST_WINDOW=1` |
+| `node tests/unit/look_around_times.js` | nothing. 400 searches of each kind in the simulation, in minutes: how often it finds, how soon, how the head goes. `--against <commit>` for before |
 | `node tests/client/courses/run.js` | the same. Scores the bot on practice courses: `tests/client/courses/README.md` |
 | `npm run test:client -- real_focus` | `CLIENT_TEST_WINDOW=1` and a desktop nobody uses: it takes the computer's focus |
 | `node tests/remote/remote.mjs -- npm test` | the ssh alias `nzxt`. Runs any of these on a second machine: [tests/remote/README.md](tests/remote/README.md) |
@@ -94,7 +95,7 @@ Baseline on 2026-12-24 (Node 22.24.0, Windows 11), so you can tell new failures 
 - What a person's hands and eyes can do, such as how fast the head turns and how long a reaction takes, is said in
   `human_limits.json` for looking around and in `src/body/human.js` for the rest, and nowhere else. The owner tunes both.
 - Whatever looks for something it does not see uses `src/body/skills/look_around.js`. No skill turns the head step by step.
-  To see what is at a place use `glanceAt`; the crosshair goes onto a thing only for `lookAt`, a click or digging.
+  It is found when the eyes (`src/body/gaze.js`) know it, not when the mod tells of it. To see what is at a place use `glanceAt`; the crosshair goes onto a thing only for `lookAt`, a click or digging.
 - Outside agents get no key or mouse tools and no way to switch the vision mode. What they are given from the game goes
   through `gameData`. `src/body/mcp.js` must write nothing to stdout.
 - The messages between `src/body/client_link.js` and the mod have a version, `PROTOCOL`, in both. Change them together.

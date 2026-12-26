@@ -1,21 +1,25 @@
 // How the bot looks around for things in a real client: how soon it is on them, how often it misses them, and how the head
 // moves on the way. With --against it plays the skills of another commit too, on the same body and in the same game.
 //
-// Usage: node tests/client/look_around.js [--against main] [--rounds 1] [--film folder] [scene ...]
+// Usage: node tests/client/look_around.js [--against main] [--speeds 270,220] [--rounds 1] [--film folder] [scene ...]
 //
-//   block, chest, cow   one at each of 12 directions
+// --speeds plays each search at each of these speeds of the head (look_speed in human_limits.json), too.
+//
+//   block, chest, ore, tree, cow   one at each of 12 directions
 //   exact               the same for a block that it is asked to look at, so that the crosshair goes onto it
 //   nothing             a whole circle for what is not there
 //   passes              how many single blocks cross the screen and leave it unnoticed, by how far away they are
 //   notice              how many of twelve blocks around it are noticed while the head goes round
 //   owner               the owner takes over at 20 random moments of a sweep, and lets it go on
 //   delay               how many frames the head turns on after a state before it obeys what is asked on that state. Only when named
-//   film                pictures for a film of block, chest and cow, with --film. Only when named, and only with a window
+//   film                pictures for a film of chest, ore, tree and cow, or of --things chest,ore, into the folder --film. Only when named.
+//                       With CLIENT_TEST_GPU=1 or a window, or there are few of them
 //
 // The numbers go to client-mod/run/dev/look_around/, a file for each scene.
 
+import { Buffer } from 'node:buffer';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
@@ -33,7 +37,9 @@ const option = (name, value) => args.includes(name) ? args.splice(args.indexOf(n
 const against = option('--against', null);
 const rounds = Number(option('--rounds', 1));
 const film = option('--film', null);
-const chosen = args.length ? args : ['block', 'chest', 'cow', 'exact', 'nothing', 'passes', 'notice', 'owner'];
+const things = option('--things', 'chest,ore,tree,cow').split(',');
+const speeds = option('--speeds', '').split(',').filter(speed => speed);
+const chosen = args.length ? args : ['block', 'chest', 'ore', 'tree', 'cow', 'exact', 'nothing', 'passes', 'notice', 'owner'];
 const results = path.join(game, 'look_around');
 
 const HOME = [0.5, -60, 0.5];
@@ -42,18 +48,20 @@ const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
 
 // ---- the skills, of this worktree and of another commit ----
 
-async function skillsIn(folder, now = false) {
+async function skillsIn(folder, now = false, to_go = now) {
     const skill = async (name) => await import(pathToFileURL(path.join(folder, 'src/body/skills', name)).href);
     const [{ find, settle }, { search }, { aim }] = [await skill('look.js'), await skill('container.js'), await skill('hands.js')];
     // before, a search ended with the crosshair on the thing. Now it ends when the thing is well on the screen
     return {
         async find(ctx, { target, range }) {
-            ctx.run.found = await find(ctx, target, range, now);
+            ctx.run.found = await find(ctx, target, range, to_go);
+            ctx.run.known = Date.now();
             if (now) await settle(ctx);
         },
         async exact(ctx, { target, range }) { ctx.run.found = await find(ctx, target, range); },
         async search(ctx, { name }) {
             const [place] = await search(ctx, [name]);
+            ctx.run.known = Date.now();
             if (place && now) await settle(ctx);
             else if (place) await aim(ctx, place.point);
             else ctx.fail('There is none.');
@@ -66,13 +74,27 @@ function otherSkills() {
     const folder = path.join(mod, 'run/look_around_against');
     rmSync(folder, { recursive: true, force: true });
     mkdirSync(folder, { recursive: true });
-    const packed = spawnSync('git', ['archive', against, 'src', 'package.json'], { cwd: root, maxBuffer: 1e9 });
+    const has_limits = !spawnSync('git', ['cat-file', '-e', `${against}:human_limits.json`], { cwd: root }).status;
+    const packed = spawnSync('git', ['archive', against, 'src', 'package.json', ...has_limits ? ['human_limits.json'] : []], { cwd: root, maxBuffer: 1e9 });
     const tar = spawnSync('tar', ['-x'], { cwd: folder, input: packed.stdout });
     if (packed.status || tar.status) throw new Error(`Cannot get ${against}: ${packed.stderr}${tar.stderr}`);
-    return skillsIn(folder);
+    return skillsIn(folder, has_limits); // with those a search ended as now
 }
 
-const WAYS = against ? ['before', 'now'] : ['now'];
+const NOWS = speeds.length ? speeds.map(speed => `eyes${speed}`) : ['now'];
+const WAYS = against ? ['before', ...NOWS] : NOWS;
+const NOW = NOWS.at(-1);
+const isNow = ({ way }) => way !== 'before';
+
+/** The numbers of the person for one way, which are read at each look. */
+function setLimits(way) {
+    if (!way.startsWith('eyes')) return delete process.env.MINDCRAFT_LIMITS;
+    const file = path.join(results, `limits-${way}.json`);
+    const { person } = JSON.parse(readFileSync(path.join(root, 'human_limits.json'), 'utf8'));
+    mkdirSync(results, { recursive: true });
+    writeFileSync(file, JSON.stringify({ person: { ...person, look_speed: Number(way.slice(4)) } }));
+    process.env.MINDCRAFT_LIMITS = file;
+}
 const tasks = {};
 
 const link = new ClientLink({ port: RELAY_PORT, token });
@@ -126,15 +148,21 @@ const forget = () => {
 };
 
 async function play(name, params) {
+    setLimits(name.split(' ')[0]);
+    let eyes = null;
+    const onLooked = (what) => { eyes = what; };
+    body.on('looked', onLooked);
     await driver('motion');
+    const began = Date.now();
     const run = runner.run(name, params);
     const task = runner.current;
     const { status: end, message } = await run;
+    body.off('looked', onLooked);
     const motion = movement(await driver('motion'));
     if (Math.abs(wrap(motion.at[0].yaw)) > 2) throw new Error(`It began at ${motion.at[0].yaw} degrees and not at 0.`);
     await driver('focus_event', { focused: false }); // the real mouse passing over the window would stop it
     if (end === 'interrupted') throw new Error(`Someone used the window: ${message}`);
-    return { found: task?.found ?? null, message, ...motion };
+    return { found: task?.found ?? null, known: task?.known ? task.known - began : null, eyes, message, ...motion };
 }
 
 /** Notes the way of the head from now on, and whether what stands in a direction crosses the screen and leaves it before it is told. */
@@ -160,6 +188,13 @@ const THINGS = {
     cow: { put: ([x, y, z]) => `summon cow ${x + 0.5} ${y} ${z + 0.5} {NoAI:1b,Silent:1b}`, away: () => 'tp @e[type=cow] 0 -200 0', task: 'find', params: { target: { entity_type: 'cow' }, range: 64 } },
 };
 
+const ground = ([x, , z]) => `${x - 1} -60 ${z - 1} ${x + 1} -57 ${z + 1}`;
+THINGS.ore = { put: ([x, y, z]) => [`fill ${ground([x, y, z])} stone`, `setblock ${Math.abs(x) > Math.abs(z) ? `${x - Math.sign(x)} -59 ${z}` : `${x} -59 ${z - Math.sign(z)}`} iron_ore`],
+    away: (at) => `fill ${ground(at)} air`, task: 'find', params: { target: { block_type: 'iron_ore' }, range: 64 } };
+THINGS.tree = { put: ([x, y, z]) => [`fill ${x - 1} -57 ${z - 1} ${x + 1} -56 ${z + 1} oak_leaves[persistent=true]`, `fill ${x} -60 ${z} ${x} -57 ${z} oak_log`],
+    away: ([x, , z]) => `fill ${x - 1} -60 ${z - 1} ${x + 1} -56 ${z + 1} air`, task: 'find', params: { target: { block_type: 'oak_log' }, range: 64 } };
+const commands = async (lines) => { for (const line of [lines].flat()) await server(line); };
+
 THINGS.exact = { ...THINGS.block, task: 'exact' };
 
 const middleOf = (list) => list.toSorted((a, b) => a - b)[Math.floor(list.length / 2)];
@@ -172,7 +207,8 @@ function report(name, rows) {
             const hit = some.filter(row => row.found);
             if (!some.length) continue;
             console.log(`      ${way.padEnd(6)} ${name}, ${where}: found ${hit.length} of ${some.length}; seconds until the head rests ${inWords(hit.map(row => row.ends / 1000), 2)}; ` +
-                `stops ${some.reduce((sum, row) => sum + row.stops, 0)}; top speed ${inWords(some.map(row => row.top))}; ran past ${inWords(hit.map(row => row.past))}; rests ${inWords(hit.map(row => row.off))} degrees beside it; told ${inWords(some.filter(row => row.late !== null).map(row => row.late))} degrees after it came into view; turned ${inWords(some.map(row => row.turned))}`);
+                `stops ${some.reduce((sum, row) => sum + row.stops, 0)}; top speed ${inWords(some.map(row => row.top))}; ran past ${inWords(hit.map(row => row.past))}; rests ${inWords(hit.map(row => row.off))} degrees beside it, on the side it turned to when above 0: ${inWords(hit.map(row => row.lies))}; known after ${inWords(hit.map(row => row.known / 1000), 2)} s; ` +
+                `turned back over 3 degrees ${hit.filter(row => row.back > 3).length} of ${hit.length}; looks a second ${inWords(hit.filter(row => row.eyes).map(row => row.eyes.looks / row.eyes.ended * 1000), 1)}; told ${inWords(some.filter(row => row.late !== null).map(row => row.late))} degrees after it came into view; turned ${inWords(some.map(row => row.turned))}`);
         }
     }
     mkdirSync(results, { recursive: true });
@@ -196,7 +232,7 @@ async function around(name) {
                     if (event === 'seen' && told === null && (types.some(type => type.name === params.name || type.name === params.target?.block_type) || entities?.some(({ type }) => type === params.target?.entity_type))) told = body.state.yaw;
                 };
                 link.on('event', onSeen);
-                await server(put(at));
+                await commands(put(at));
                 await sleep(350);
                 const passing = watchPassing(at, () => told !== null);
                 const { at: path_of_head, ...row } = await play(`${way} ${task}`, params);
@@ -206,13 +242,16 @@ async function around(name) {
                 link.off('event', onSeen);
                 // how far the head had turned on, when it was told, since the edge of the view came to the thing
                 const late = told === null ? null : 51 - Math.abs(wrap(end.yaw - told));
-                rows.push({ way, angle, far, late, went_by, in_view: Math.abs(wrap(angle)) < 51, off, ...row, head: path_of_head.map(({ ms, yaw, pitch }) => [ms, yaw, pitch]) });
-                await server(away(at));
+                const turned_to = Math.sign(path_of_head.reduce((most, { yaw }) => Math.abs(yaw) > Math.abs(most) ? yaw : most, 0));
+                const lies = wrap(Math.atan2(HOME[0] - at[0] - 0.5, at[2] + 0.5 - HOME[2]) * 180 / Math.PI - end.yaw) * (turned_to || 1);
+                const back = Math.max(...path_of_head.map(({ yaw }) => yaw * turned_to)) - end.yaw * turned_to;
+                rows.push({ way, angle, far, late, went_by, in_view: Math.abs(wrap(angle)) < 51, off, lies, back, ...row, head: path_of_head.map(({ ms, yaw, pitch }) => [ms, yaw, pitch]) });
+                await commands(away(at));
             }
         }
     }
     report(name, rows);
-    const now = rows.filter(row => row.way === 'now');
+    const now = rows.filter(isNow);
     check(`${name}: found in every direction`, now.every(row => row.found), now.filter(row => !row.found).map(row => `${row.angle} degrees, ${row.far} away`).join('; '));
     const most = name === 'exact' ? 3 : 37; // what was on the screen at first is not turned to
     check(`${name}: ${name === 'exact' ? 'the crosshair is on it' : 'it is well on the screen'} at the end`, now.every(row => !row.found || row.off < (row.in_view && name !== 'exact' ? 51 : most)), Math.max(...now.map(row => row.off)).toFixed(1));
@@ -226,6 +265,8 @@ const ABOUT = {
     block: 'A gold block stands somewhere around the bot, and it looks around until it sees it',
     chest: 'A chest stands somewhere around the bot, and it looks around until it sees it',
     cow: 'A cow stands somewhere around the bot, and it looks around until it sees it',
+    ore: 'An iron ore is in a rock somewhere around the bot, and it looks around until it sees it',
+    tree: 'A tree stands somewhere around the bot, and it looks around until it sees it',
     exact: 'The bot is asked to look at a gold block, and looks right at it',
     nothing: 'What the bot looks for is not there, and it looks around once and stops',
     passes: 'One block stands somewhere behind the bot, and we count how often it crosses the screen and the bot does not notice it',
@@ -238,6 +279,8 @@ const ABOUT = {
 const SCENES = {
     block: () => around('block'),
     chest: () => around('chest'),
+    ore: () => around('ore'),
+    tree: () => around('tree'),
     cow: () => around('cow'),
     exact: () => around('exact'),
 
@@ -257,11 +300,11 @@ const SCENES = {
         }
         await home();
         forget();
-        const twice = await play('now find', { target: { block_type: 'beacon' }, range: 64 });
-        console.log(`      now    when it can be far off, with the second look: seconds ${((twice.ends - twice.begins) / 1000).toFixed(2)}, turned ${twice.turned.toFixed(0)}, stops ${twice.stops}`);
+        const twice = await play(`${NOW} find`, { target: { block_type: 'beacon' }, range: 64 });
+        console.log(`      ${NOW} when it can be far off, with the second look: seconds ${((twice.ends - twice.begins) / 1000).toFixed(2)}, turned ${twice.turned.toFixed(0)}, stops ${twice.stops}`);
         mkdirSync(results, { recursive: true });
         writeFileSync(path.join(results, 'nothing.json'), JSON.stringify(rows));
-        const now = rows.filter(row => row.way === 'now');
+        const now = rows.filter(isNow);
         check('a circle with nothing there has no stop on the way', now.every(row => !row.stops));
     },
 
@@ -281,7 +324,7 @@ const SCENES = {
                 await server(`setblock ${at.join(' ')} gold_block`);
                 await sleep(200);
                 const passing = watchPassing(at, () => told);
-                const { found, ends, begins } = await play('now find', { target: { block_type: 'gold_block' }, range: 64 });
+                const { found, ends, begins } = await play(`${NOW} find`, { target: { block_type: 'gold_block' }, range: 64 });
                 if (passing()) missed.push(Math.round(far));
                 if (!found) lost++;
                 seconds_each.push((ends - begins) / 1000);
@@ -314,7 +357,7 @@ const SCENES = {
                 for (const [color, ...at] of places) await server(`setblock ${at.join(' ')} ${color}_wool`);
                 await sleep(200);
                 still = 0;
-                await play('now find', { target: { block_type: 'beacon' }, range: 64 });
+                await play(`${NOW} find`, { target: { block_type: 'beacon' }, range: 64 });
                 body.off('state', onState);
                 link.off('event', onSeen);
                 for (const [color, x, , z] of places) {
@@ -342,7 +385,7 @@ const SCENES = {
             await home();
             forget();
             runner.allow();
-            const run = runner.run('now find', { target: { block_type: thing ? 'gold_block' : 'beacon' }, range: 64 });
+            const run = runner.run(`${NOW} find`, { target: { block_type: thing ? 'gold_block' : 'beacon' }, range: 64 });
             await until('the bot to play', async () => (await status()).bot, 5);
             await sleep(150 + Math.random() * 1000);
             await driver('focus_event', { focused: true });
@@ -407,36 +450,67 @@ const SCENES = {
     },
 
     async film() {
-        const takes = [];
-        mkdirSync(film, { recursive: true });
-        for (const line of ['fill -14 -60 13 -9 -57 13 oak_planks', 'fill 9 -60 -16 13 -57 -16 stone_bricks', 'place feature oak -12 -60 -6', 'place feature oak 13 -60 9', 'place feature birch 5 -60 18',
+        for (const line of ['fill -14 -60 13 -9 -57 13 oak_planks', 'fill 9 -60 -16 13 -57 -16 stone_bricks', 'place feature oak -14 -60 -6', 'place feature oak 13 -60 9', 'place feature birch 5 -60 18',
             'place feature oak -6 -60 -18', 'fill 16 -60 -4 16 -58 2 cobblestone', 'setblock 7 -60 6 hay_block', 'setblock -7 -60 7 pumpkin']) await server(line);
         await sleep(9000); // until what stands in the chat has faded
-        for (const [name, at] of [['block', [-8, -60, -7]], ['chest', [6, -60, -9]], ['cow', [-4, -60, -11]]]) {
+        const takes = [], places = { chest: [6, -60, -9], ore: [-8, -60, -8], tree: [9, -60, 1], cow: [-4, -60, -11] };
+        const usual = Math.random;
+        for (const name of things) {
+            // the same turn each time, and nothing told lately, or it would not begin alike
+            const { put, away, task, params } = { ...THINGS[name], ...(name === 'tree' && { params: { target: { block_type: 'birch_log' }, range: 64 }, put: at => THINGS.tree.put(at).map(line => line.replace('oak', 'birch')) }) };
             for (const way of WAYS) {
-                const { put, away, task, params } = THINGS[name];
-                await sleep(8500); // the mod tells what it told before only after 8 seconds
+                await sleep(8500);
                 await home();
                 forget();
-                await server(put(at));
-                await sleep(600);
-                await driver('film', { name: `look-${name}-${way}-` });
-                await sleep(500);
-                const { at: head, ...row } = await play(`${way} ${task}`, params);
+                await commands(put(places[name]));
+                const pictures = await record(path.join(film, `${name}-${way}`));
+                await sleep(1500);
+                Math.random = () => 0.3;
+                try {
+                    const { at: head, ...row } = await play(`${way} ${task}`, params);
+                    takes.push({ name, way, ...row, head: head.map(({ ms, yaw, pitch }) => [ms, yaw, pitch]) });
+                } finally {
+                    Math.random = usual;
+                }
                 await sleep(1200);
-                await driver('film');
-                takes.push({ name, way, ...row, frames: head.length });
-                await server(away(at));
+                console.log(`      ${name} ${way}: ${await pictures()} pictures`);
+                await commands(away(places[name]));
             }
         }
-        await sleep(3000); // the last pictures are still being written
         writeFileSync(path.join(film, 'takes.json'), JSON.stringify(takes));
-        console.log(`      the pictures are in ${path.join(game, 'screenshots')}`);
+        check('a film was taken of each', takes.every(({ found }) => found), takes.filter(({ found }) => !found).map(({ name, way }) => `${name} ${way}`).join(', ') || undefined);
     },
 };
 
+/** Keeps every picture the game gives in a folder, with a list for ffmpeg of how long each shows. @returns a function that ends it. */
+async function record(folder) {
+    rmSync(folder, { recursive: true, force: true });
+    mkdirSync(folder, { recursive: true });
+    const shown = []; // {file, at}
+    let on = true, last = -1;
+    const taking = (async () => {
+        while (on) {
+            const { jpeg, n } = await driver('view', { width: 1280, fps: 30 });
+            if (jpeg && n !== last) {
+                last = n;
+                const file = `${String(shown.length).padStart(5, '0')}.jpg`;
+                shown.push({ file, at: Date.now() });
+                writeFileSync(path.join(folder, file), Buffer.from(jpeg, 'base64'));
+            }
+            await sleep(5);
+        }
+    })();
+    await until('the first picture', () => shown.length > 3, 20);
+    return async () => {
+        on = false;
+        await taking;
+        writeFileSync(path.join(folder, 'list.txt'), shown.map(({ file, at }, i) => `file '${file}'\nduration ${((shown[i + 1]?.at ?? at + 33) - at) / 1000}`).join('\n'));
+        return shown.length;
+    };
+}
+
 async function main() {
-    for (const way of WAYS) for (const [name, run] of Object.entries(way === 'now' ? await skillsIn(root, true) : await otherSkills())) tasks[`${way} ${name}`] = { run };
+    for (const way of WAYS) for (const [name, run] of Object.entries(way === 'before' ? await otherSkills() : await skillsIn(root, true))) tasks[`${way} ${name}`] = { run };
     await link.listen();
     await startGame();
     await newWorld();

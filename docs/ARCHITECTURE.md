@@ -243,16 +243,21 @@ OutsideAgents ─────┘                  src/body/skills/              
   dimension has its own; the sections looked at longest ago are dropped when it is full. It emits `changed`, and `seen` for
   all that is told as it is told.
 - `skills/look_around.js` is the one way to look around for something. `lookAround` has the mod turn the head round in one
-  movement (`LookRound` there), asks a function in every state whether there is something, and a reaction time later has
-  the head come to rest, which the mod does out of the speed it has, where the thing is well on the screen (`restingPlace`).
+  movement (`LookRound` there), and a reaction time after something came onto the screen has it come to rest with that well on the
+  screen. The mod works out where (`LookRound.beside`), since only it knows how fast the head turns.
   Only `lookAt` puts the crosshair on it (`exact`); what digs or clicks aims for itself when it gets there. `glanceAt` in
   `look.js` looks in the same way to a place that is known. `Lookout` is that function for things: it collects what the mod
   tells while it is in view, and keeps asking for views, so that small things are noticed too while the head turns. It
   begins with the side where such a thing was seen last, else with the side less seen. Within 24 blocks nothing went by
   unnoticed in the game (`node tests/client/look_around.js notice` counts it); further off it looks a second time, slower,
   before it says that there is none, unless it is a creature or nothing that far can be seen here. `glance` is what one sees
-  at first sight: what was told just now, and what is remembered and still on the screen, since the mod tells a block that
+  without turning: what was told just now, and what is remembered and still on the screen, since the mod tells a block that
   stays in view only every 8 seconds. What was seen before is gone to without looking around. `practice/limits.js` reads the numbers of the person from `human_limits.json`, at every look.
+- `gaze.js`, class `Gaze`: where the eyes are on the screen during a search, apart from the crosshair. What is wanted and on the screen
+  is noticed out of the corner of the eye. The head brakes for it, the eyes jump to it and rest there, and only when they know what it
+  is does it count as found. All of that is counted from when it came onto the screen, in states and not by the clock. With nothing to
+  look at the eyes are ahead of the head on the side it turns to. Memory of blocks, aiming, digging and fights do not go through it.
+  With `body.shows_gaze`, which the owner sets by `/bot eyes`, each state goes to the mod, which draws a circle there (`EyesShown`).
 - `skills/walk.js` has `goTo` and `travelTo(ctx, target, near)`, which other skills use to get somewhere. `skills/travel.js`
   does the work: it asks the planner in `path/` for moves over the memory, heads for the furthest block of them that a
   straight line leads to (`skills/ground.js`), and does jumps over gaps, swimming, ladders and doors one at a time. It plans
@@ -347,6 +352,7 @@ that is all that holds it back.
 | `control/Guard` | For each physical event: let it pass, swallow it, or stop the bot. An event is physical unless `InputOut` is sending |
 | `motor/` | Per tick makes the held keys match what was asked; per frame moves the mouse along `AimCurve`, or along `LookRound` while it looks around and comes to rest from that. Follows a creature by the middle part of its body (`MiddlePart`, over what is in the way by `Heights`), clicks when it is under the crosshair and the weapon is charged, and lets go of a bow when the arrow would hit (`Flight`). Neither goes off when something to spare is in the way, or was a moment ago (`Spared`). `BowInHand`: when to change the slot, so that a drawn bow does not go off because a button came up |
 | `reader/` | `Reader`: the player's own state. `Sight`: what a ray from the eye reaches inside the field of view. `Seen`: looks along each tick, for 2 ms, and sends the blocks that are new, changed or not sent for 8 s. `Wanted`: where the blocks that are looked for could be, to aim rays there first; only what those rays reach is told. `Looks`: what one sees of a creature, such as whether it is tame, angry or draws a bow. A name goes along only when the game shows it. Of others comes just `named`, for sparing them: do not tell the model. `Hurt`: from where the player was hurt, and by whom if that is in view. `Hands`: what the crosshair is on, where to aim at a block, how fast each tool breaks it |
+| `EyesShown` | The circle that shows where the eyes are, which Node says as a direction in the world. Off, and Node says nothing, until `/bot eyes` |
 | `control/Vision` | The vision mode, and whether the owner typed the command for it |
 | `reader/Everything` | For see-all: the nearest blocks of each type, a box of blocks, and all entities, read from the loaded chunks |
 | `screen/` | `Screens`: which open screen is the bot's own, clicks in it, and closing it without a loss. `ScreenReader`: what it shows. `CursorPath`: the way of the cursor |
