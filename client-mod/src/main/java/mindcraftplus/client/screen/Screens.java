@@ -68,6 +68,7 @@ public final class Screens {
         long began;
         long until;
         int moves;
+        boolean dragged; // the cursor is where the bar has to go, and the screen has yet to see it
 
         Click(int id, int index, int button, boolean shift, int times, int offer) {
             this.id = id;
@@ -364,9 +365,16 @@ public final class Screens {
         double time = (now - click.began) / 1e9;
         double[] at = click.path.at(time, x, y);
         InputOut.cursorTo(at[0], at[1]);
-        if (time < click.path.seconds() + 0.05) return; // the screen takes the last move in with the next frame
+        if (time < click.path.seconds()) return;
+        // the screen takes the last move in with the next frame, however long that takes. Let go before that, the list stayed where
+        // it was, and every click after it went to another row
+        if (!click.dragged) {
+            click.dragged = true;
+            return;
+        }
         button(LEFT, false, false);
         scrolled = rows;
+        click.dragged = false;
         click.path = null;
         click.phase = Phase.MOVE;
     }
