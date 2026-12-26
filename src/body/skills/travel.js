@@ -33,6 +33,7 @@ const STEEP = 12; // blocks: a step down so near keeps the eyes from coming up, 
 const UP_FAR = 8; // blocks for which the head may stay up after a look up, as the next steps of a staircase need another
 const DEEP_FAR = 15; // blocks for which it stays as low as a look at the ground took it
 const FIRST_DOWN = 25; // degrees down that it looks at first where a walk begins
+const COMPANY = 16; // blocks to a foe or a player within which that first look shows the ground at once
 const FIRST_LOOK = 3; // blocks from where the walk begins
 const BELOW = 3; // blocks under the feet from which a goal is looked down to
 const FAR_BELOW = 6; // blocks under the feet from which only a hole or a long way leads to it
@@ -390,9 +391,10 @@ class Traveller {
         const { unseen, at } = lineOver(this.world, this.state, ahead);
         if (!unseen) return;
         // No further down than it takes, and at first no further than it can come up from without a nod: that was one at the start of
-        // nearly every walk. Lower only if the ground in front does not show then, since there may be a hole. Not in a tunnel, whose floor it saw as it looked along it
+        // nearly every walk. Lower only if the ground in front does not show then, since there may be a hole. Not in a tunnel, whose floor it saw as it looked along it.
+        // With a foe or somebody near it wants to know its ground at once: it turned away from a zombie twice, and got too close to another
         const pitch = clamp(this.glimpse({ x: at[0] + 0.5, y: Math.min(at[1], this.state.y), z: at[2] + 0.5 }), ...WALKING);
-        const steps = pitch <= FIRST_DOWN || left < NEAR_GOAL ? [pitch] : this._underRoof() || this._roofAhead() ? [this.view.run_view_slope] : [FIRST_DOWN, pitch];
+        const steps = pitch <= FIRST_DOWN || left < NEAR_GOAL || this._hasCompany() ? [pitch] : this._underRoof() || this._roofAhead() ? [this.view.run_view_slope] : [FIRST_DOWN, pitch];
         for (const down of steps) {
             if (!this._isUnseen(ahead)) break;
             // what is beside its feet a lower look does not show either
@@ -407,6 +409,11 @@ class Traveller {
                 if ((await this.next()).aimed) after++;
             }
         }
+    }
+
+    /** Whether a foe or a player that it knows of is near. */
+    _hasCompany() {
+        return this.memory.entities.some(one => (one.enemy || one.type === 'player') && distance(one, this.state) < COMPANY);
     }
 
     /** Whether the first steps towards a point lead over ground it has not seen. What a step further on hides shows as it comes there. */

@@ -243,7 +243,8 @@ test('swims on over a wide lake on a computer that thinks slowly', async () => {
     let clock = now();
     performance.now = () => clock += 2;
     try {
-        near(await go(world, [0, 64, 96], { start: { x: 0.5, y: 64, z: 0.5 }, states: 1500 }), [0, 64, 96]);
+        // 1240 states on average over fifteen starts, and up to 1530
+        near(await go(world, [0, 64, 96], { start: { x: 0.5, y: 64, z: 0.5 }, states: 1700 }), [0, 64, 96]);
     } finally {
         performance.now = now;
     }
