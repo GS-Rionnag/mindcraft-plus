@@ -2,8 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CalmPlanner } from '../../src/body/calm/calm_planner.js';
 import { forTheWalker } from '../../src/body/calm/leave.js';
+import { kindOf } from '../../src/body/calm/kinds.js';
 import { GENTLE, LIMITS } from '../../src/body/calm/limits.js';
-import { Blocks, FULL, Player } from '../../src/body/calm/physics.js';
+import { AIR, Blocks, FULL, Player } from '../../src/body/calm/physics.js';
 import { Style, readStyle, styleNames } from '../../src/body/calm/style.js';
 
 const weaver = readStyle('weaver');
@@ -78,4 +79,12 @@ test('an edge, stairs and a door ahead are for the walker, unseen ground and a s
     assert.equal(forTheWalker(memory((x, y, z) => y < 64 ? stone : z === 2 && y === 64 ? { name: 'stone_stairs', top: 1 } : air), at), 'at stairs');
     // it goes along the edge and not over it
     assert.equal(forTheWalker(memory((x, y, z) => y < (z > 2 ? 50 : 64) ? stone : air), { ...at, x: 1.5 }, { x: 1.2, z: 0.5 }), null);
+});
+
+test('far below the goal the walker finds the way, and a wooden door is no wall for the planner', () => {
+    const flat = { get: (x, y) => y < 64 ? { name: 'stone', top: 1 } : { name: 'air' } }, at = { x: 0.5, y: 64, z: 0.5, yaw: 0, on_ground: true };
+    assert.equal(forTheWalker(flat, at, at, { x: 10, y: 74, z: 0 }), 'far below the goal');
+    assert.equal(forTheWalker(flat, at, at, { x: 60, y: 74, z: 0 }), null);
+    assert.equal(kindOf({ name: 'oak_door', top: 1 }), AIR);
+    assert.equal(kindOf({ name: 'iron_door', top: 1 }), FULL);
 });

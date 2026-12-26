@@ -6,6 +6,7 @@ export function kindOf(block) {
     const { liquid, top, name } = block;
     if (/^(packed_|frosted_)?ice$/.test(name)) return ICE;
     if (liquid || classify(block).hurts) return NOT_FOR_FEET;
-    if (top === undefined) return AIR;
+    // the walker opens it (leave.js). Taken for a wall, a house had no way in
+    if (top === undefined || /(?<!iron)_(door|fence_gate)$/.test(name)) return AIR;
     return top >= 1 ? top > 1 ? upTo(24) : FULL : upTo(Math.round(top * 16));
 }

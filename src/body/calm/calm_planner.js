@@ -46,7 +46,7 @@ const LOOKS = 40, NEAR = 5; // degrees to the side that are surely in view, and 
 const IN_VIEW = 28; // degrees up or down from the middle of the view that it surely sees
 const FEET = 60; // degrees down that show what one stands on
 const STILL = 3; // degrees by which the head may be off before it moves
-const HURT = 40, BAD = 200; // ticks for half a heart, and for what is no place for feet
+const HURT = 200, BAD = 200; // ticks for half a heart, and for what is no place for feet. At 40 it jumped down four blocks to save the way round
 const LEVEL = 1.05; // blocks down that one can jump up again
 const DEEP = 3; // blocks one may drop
 const HALT = 10; // ticks in which one comes to rest
@@ -61,6 +61,7 @@ const CLEAR = 4; // blocks over the feet that nothing may be in: a jump hits a l
 const NEAR_HOLE = 4; // blocks to a drop within which it has none
 const ASKEW = 12; // degrees by which the view may be off the way when one begins
 const PATIENCE = 8; // ticks in a row that one may cost too much before it is broken off
+const JERK = 20; // and ticks that end it at once
 const ROUGH = 2.5; // ticks by which two estimates of the same plan can differ
 
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
@@ -322,7 +323,7 @@ export class CalmPlanner extends Planner {
         const cheap = loss < settings.ahead * style.style.slower / 100 + ROUGH;
         this.dear = cheap ? 0 : (this.dear ?? 0) + 1;
         // one under way is not broken off for a tick in which it seems to cost more: that would be a jerk
-        if (cheap || going && this.dear < PATIENCE && loss < HURT / 2) return plan;
+        if (cheap || going && this.dear < PATIENCE && loss < JERK) return plan;
         if (going) style.end(t);
         else style.cancel(t);
         return best;

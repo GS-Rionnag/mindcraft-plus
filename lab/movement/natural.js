@@ -20,7 +20,7 @@ import { travel } from '../../src/body/skills/travel.js';
 import { SimBody } from '../../tests/unit/helpers/sim_body.js';
 import { CalmPlanner, EASY } from '../../src/body/calm/calm_planner.js';
 import { Doubts } from '../../src/body/calm/calm_walk.js';
-import { QUIET, forTheWalker } from '../../src/body/calm/leave.js';
+import { comeToRest, forTheWalker, quietFor } from '../../src/body/calm/leave.js';
 import { GroundWay } from './ground_way.js';
 import { CALM, GENTLE, LIMITS } from './limits.js';
 import { HEAD, added, look, rates, row, sway } from './look.js';
@@ -133,14 +133,14 @@ export async function goIt(terrain, one, options, hands) {
         body.planned = null;
         Object.assign(body, hands, { running: true });
         body._run().catch(error => { body.failed = error; });
-        const { x, z } = body.me, lost = gave_up === true;
+        const { x, z } = body.me, lost = gave_up === true, enough = quietFor(gave_up), go = gave_up === 'at an edge' ? async (ctx, goal) => { await comeToRest(ctx); return travel(ctx, goal); } : travel;
         let quiet = 0, before;
         const past = (state) => {
-            quiet = forTheWalker(body.memory, state, before) ? 0 : quiet + 1;
+            quiet = forTheWalker(body.memory, state, before, one.goal) ? 0 : quiet + 1;
             before = state;
-            if (quiet > QUIET && state.on_ground && (!lost || Math.hypot(state.x - x, state.z - z) > 8)) throw new Past();
+            if (quiet > enough && state.on_ground && (!lost || Math.hypot(state.x - x, state.z - z) > 8)) throw new Past();
         };
-        const { reason } = await finish(body, body, one, travel, LONGEST - body.trace.length, past);
+        const { reason } = await finish(body, body, one, go, LONGEST - body.trace.length, past);
         if (reason !== 'past') break;
     }
     if (stuck === 4) {
@@ -178,7 +178,7 @@ export function planIt(terrain, one, { told = false, view = GENTLE, gives_up = f
         state = { x: body.me.x, y: body.me.y, z: body.me.z, yaw: body.me.yaw, pitch: body.pitch };
         if (body.wet || Math.hypot(state.x - goal.x, state.z - goal.z) < 1 && Math.abs(state.y - goal.y) < 1.3) break;
         gave_up = !!doubts && doubts.after(planner.way.floorUnder(planner.now) ? planner.way.left(planner.now) : null, HEALTH - body.me.damage);
-        if (gives_up && !gave_up && forTheWalker(body.memory, body.state, before)) gave_up = 'at an edge';
+        if (gives_up && !gave_up) gave_up = forTheWalker(body.memory, body.state, before, goal);
         before = body.state;
         if (gave_up) break;
     }

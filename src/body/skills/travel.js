@@ -1,6 +1,6 @@
 import { Planning } from '../path/plan.js';
 import { calmWalk, notByFoot } from '../calm/calm_walk.js';
-import { QUIET, forTheWalker } from '../calm/leave.js';
+import { comeToRest, forTheWalker, quietFor } from '../calm/leave.js';
 import { distance, flatDistance, yawTo } from './look.js';
 import { HURTS, isHidden, isOpaque, lineOver, swimOver, withInferred } from './ground.js';
 import { AirSearch, SWIM_STATES, isDeep, swimLength, wayToLand, wayUp } from './air.js';
@@ -1808,12 +1808,13 @@ async function goCalmly(ctx, goal) {
         ctx.body.emit('calm', { there, why, thinking, style });
         if (there || stuck && ++times_stuck === MOST_STUCK) return;
         // the walker has it until it has been on dry ground for a while, or past the edge, the door or the place without a way
-        const { memory, state: from } = ctx.body, enough = notByFoot(ctx.body.state) ? DRY_STATES : QUIET;
+        const { memory, state: from } = ctx.body, enough = notByFoot(ctx.body.state) ? DRY_STATES : quietFor(why);
+        if (why === 'at an edge') await comeToRest(ctx);
         const past = Object.create(ctx);
         let dry = 0, before;
         past.nextState = async () => {
             const state = await ctx.nextState();
-            dry = notByFoot(state) || forTheWalker(memory, state, before) ? 0 : state.on_ground ? dry + 1 : dry;
+            dry = notByFoot(state) || forTheWalker(memory, state, before, goal()) ? 0 : state.on_ground ? dry + 1 : dry;
             before = state;
             if (dry > enough && state.on_ground && (!stuck || flatDistance(from, state) > PAST_STUCK)) throw new BackOnLand();
             return state;
