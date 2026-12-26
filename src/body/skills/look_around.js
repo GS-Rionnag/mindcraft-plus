@@ -12,6 +12,7 @@ const TICK_MS = 50;
 const LAG_MS = 50; // from when something is in view until it is known here, and back until the head moves by it
 const RUN_ON = 0.42; // of its speed times the time to slow down: how far the head goes until it rests when it just slows down
 const SCREEN = 9 / 16; // how high the screen is for its width
+const STUCK = 8; // states in which the head does not turn on, though it should. In a boat it can turn only so far
 const SLOWEST = 200; // states. A window that is minimized draws few pictures, and the head moves with those
 
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
@@ -22,7 +23,8 @@ const clamp = (value, [least, most]) => Math.min(Math.max(value, least), most);
  * that begins to slow down a reaction time after the thing was seen. When nothing is found it goes on to the end and rests
  * there. It does not wait until the head rests.
  * @param {Object} how
- * @param {function(Object): (Object|null|Promise)} how.notice - gets each state, and gives what is to be looked at, as
+ * @param {function(Object, number): (Object|null|Promise)} how.notice - gets each state, and the yaw at which the head would
+ *   rest if it slowed down now, and gives what is to be looked at, as
  *   {point} or {yaw, pitch}, or null. It may change its mind until the head turns there.
  * @param {number[]} how.height - the least and the most pitch the view may have on the way. Within that it stays as it is.
  * @param {{x, z}} [how.last] - where such a thing was seen before, to begin with that side.
@@ -42,32 +44,48 @@ export async function lookAround(ctx, { notice, height, last, heard, all = false
     const reaction = person.look_reaction_ms + (random() * 2 - 1) * person.look_reaction_varies_ms;
     let found = null, seen_for = null, turned = 0, { yaw } = state;
     const yaws = []; // one for each state on the way
-    await body.lookRound({
-        turn: CIRCLE * (way ?? wayRound(body.memory, state, last, random, heard)), pitch: clamp(state.pitch, height),
+    let side = way ?? wayRound(body.memory, state, last, random, heard), still = 0, stuck = false;
+    const goRound = () => body.lookRound({
+        turn: CIRCLE * side, pitch: clamp(state.pitch, height),
         speed: again ? person.look_again_speed : person.look_speed, varies: person.look_speed_varies_percent / 100, drift: person.look_height_drift,
         speed_up: person.look_speed_up_ms / 1000, slow_down: person.look_slow_down_ms / 1000,
     });
+    const restsAt = () => {
+        const speed = state.aimed || yaws.length < 2 ? 0 : wrap(yaws.at(-1) - yaws.at(-2)) / TICK_MS;
+        return yaw + speed * (LAG_MS + RUN_ON * person.look_slow_down_ms);
+    };
+    await goRound();
     for (let i = 0; i < SLOWEST; i++) {
         state = await ctx.nextState();
-        turned += Math.abs(wrap(state.yaw - yaw));
+        const step = Math.abs(wrap(state.yaw - yaw));
+        turned += step;
+        still = step < 0.1 ? still + 1 : 0;
         ({ yaw } = state);
         yaws.push(yaw);
-        found = await notice(state) ?? found;
+        found = await notice(state, restsAt()) ?? found;
         ctx.check();
         if (found) seen_for = seen_for === null ? inViewFor(found, yaws, state) : seen_for + TICK_MS;
         if (found && (all ? turned >= CIRCLE - ENDS : seen_for + LAG_MS >= reaction - TICK_MS / 2)) break;
         if (state.aimed) break;
+        if (still < STUCK) continue;
+        if (stuck) { // on this side too
+            await body.aimAlong(yaw, state.pitch);
+            break;
+        }
+        stuck = true;
+        [side, still, turned] = [-side, 0, 0];
+        await goRound();
     }
     if (!found) { // what came into view last may not have been told yet
         await look_well?.();
-        found = await notice(await ctx.nextState());
+        state = await ctx.nextState();
+        found = await notice(state, state.yaw);
         ctx.check();
     }
     if (found?.point && !exact) {
-        const speed = state.aimed || yaws.length < 2 ? 0 : wrap(yaws.at(-1) - yaws.at(-2)) / TICK_MS;
-        const runs_on = { ...state, yaw: state.yaw + speed * (LAG_MS + RUN_ON * person.look_slow_down_ms) };
+        const runs_on = { ...state, yaw: state.aimed ? state.yaw : restsAt() };
         const rest = restingPlace(runs_on, found.point, random);
-        if (speed || rest !== runs_on) await body.aimAlong(rest.yaw, rest.pitch);
+        if (!state.aimed || rest !== runs_on) await body.aimAlong(rest.yaw, rest.pitch);
     } else if (found?.point) await body.aimAt(found.point);
     else if (found) await body.aimAlong(found.yaw, found.pitch);
     ctx.check();
@@ -157,7 +175,7 @@ export class Lookout {
 
     /** Looks over the whole view, which takes some ticks. */
     async _view() {
-        const { blocks, entities } = await this.ctx.body.view(this.range);
+        const { blocks, entities } = await this.ctx.body.view(this.range, true);
         if (this.wanted.block) for (const [name, { nearest }] of Object.entries(blocks)) for (const at of nearest) this._block(name, at);
         this._entities(entities);
     }
