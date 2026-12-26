@@ -14,7 +14,6 @@ import { gzipSync } from 'node:zlib';
 import { WebSocket } from 'ws';
 import { Feedback } from '../wall/feedback.js';
 import { Films } from '../wall/films.js';
-import { History } from '../wall/history.js';
 import { Here } from '../wall/machines.js';
 import { frames } from '../wall/mp4.js';
 import { Recordings } from '../wall/recordings.js';
@@ -97,6 +96,7 @@ test('what goes on is said from the task, the keys and the test, in that order',
     const status = { x: 1, bot: true, screen: null, down: ['key.forward', 'key.sprint', 'key.jump'] };
     assert.equal(momentWords(run, { status, task: { name: 'goTo', params: { target: { block_type: 'gold_block' } } } }), 'The bot goes to the gold block, running and jumping');
     assert.equal(momentWords(run, { status }), 'The bot is running and jumping: a pit in the way');
+    assert.equal(momentWords({ state: 'runs', started: Date.now(), test: {}, log: { lines: [] } }, { status: { x: 1, bot: true, down: [] } }), null, 'the game has begun, whatever the test says');
     assert.equal(momentWords(run, null), 'A pit in the way');
     assert.equal(momentWords({ ...run, test: null, log: null }), null);
     assert.deepEqual(keyWords(['key.forward', 'key.attack', 'key.hotbar.3']), ['W', 'Left button', '3']);
@@ -113,16 +113,6 @@ test('an end is passed, failed with the first reason, stopped or scored', () => 
     assert.deepEqual(partWords({ test: null, log: { topics: 1, section: 'x' }, parts: ['a', 'b', 'c'] }), { n: 2, of: 3, name: null });
     const fights = commandWords(['node', 'tests/client/fights.js', '--times', '5', 'flee', 'zombie:day:fists', 'pen'], null);
     assert.deepEqual(partWords({ test: null, log: { passed: 1, failed: 0, lines: ['x'] }, ...fights }), { n: 2, of: 3, name: 'a zombie by day with bare hands' });
-});
-
-test('history never grows past its limits, and finds a moment', () => {
-    const history = new History({ run_bytes: 1000, all_bytes: 1500 });
-    for (let i = 0; i < 50; i++) for (const key of ['a', 'b']) history.add(key, { at: 1000 * i, body: Buffer.alloc(100) });
-    assert.ok(history.bytes <= 1500 && history.runs.get('a').bytes <= 1000);
-    assert.equal(history.add('a', { at: 49100, body: Buffer.alloc(100) }), false); // too soon after the last
-    assert.equal(history.at('a', 47400).at, 47000);
-    assert.deepEqual(history.before('a', 49000, 2).map(({ at }) => at), [45000, 47000]);
-    assert.equal(history.at('none', 1), null);
 });
 
 test('the queue writes a run down, passes its output and exit code on, and says who and why', async () => {
@@ -234,11 +224,16 @@ test('a page sees a running test, gets pictures only of what it shows, and the o
         assert.equal(await say({ key: run.key, text: 'x' }, { origin: 'http://evil.example' }), 403);
         assert.equal(await say({ key: run.key, text: 'x' }, {}), 403);
         assert.equal(sent.length, 0);
-        assert.equal(await say({ key: run.key, at: Date.now(), text: 'It turns "round"' }), 200);
-        assert.match(sent[0].text, /It turns "round"[\s\S]*Part: 3 of 8, walk[\s\S]*goes to the gold block[\s\S]*orca_session_id:agent-1/);
+        // what the page says was on the screen when the writing began, and not what is there by now
+        const jpeg = Buffer.from([0xff, 0xd8, 1, 2, 3]);
+        const shown = { at: new Date(2026, 0, 2, 3, 4, 5).getTime(), doing: 'The bot looks round', keys: ['A'], part: { n: 2, of: 8, name: 'turn' }, jpeg: jpeg.toString('base64') };
+        assert.equal(await say({ key: run.key, text: 'It turns "round"', seen: shown }), 200);
+        assert.match(sent[0].text, /It turns "round"[\s\S]*Part: 2 of 8, turn[\s\S]*When: 2026-01-02 03:04:05[\s\S]*The bot looks round. Held: A[\s\S]*orca_session_id:agent-1[\s\S]*picture\.jpg/);
         const [kept] = wall.feedback.entries;
         assert.equal(kept.state, 'sent');
-        assert.ok(existsSync(path.join(wall.feedback.dir, kept.id, 'picture.jpg')));
+        assert.deepEqual(readFileSync(path.join(wall.feedback.dir, kept.id, 'picture.jpg')), jpeg);
+        assert.deepEqual(readdirSync(path.join(wall.feedback.dir, kept.id)).filter(name => name.endsWith('.jpg')), ['picture.jpg']);
+        assert.ok(!readFileSync(path.join(wall.feedback.dir, kept.id, 'feedback.json'), 'utf8').includes('body'));
         assert.ok(!readFileSync(path.join(wall.feedback.dir, kept.id, 'test.json'), 'utf8').includes('"token"'));
         mail = [{ id: 'msg_2', thread: 'msg_1', text: 'It is fixed', at: 'now' }, { id: 'msg_3', thread: 'other', text: 'no', at: 'now' }];
         assert.equal(await wall.feedback.look(), true);
@@ -253,7 +248,7 @@ test('a page sees a running test, gets pictures only of what it shows, and the o
         assert.equal(await child.done, 1);
         const ended = await until('the end', () => [...seen.runs.values()].find(({ state }) => state === 'ended'));
         assert.deepEqual([ended.how, ended.reason], ['failed', '1 of 2 checks failed. It: it arrives']);
-        assert.ok(wall.history.list(run.key).length > 0, 'the last minutes are still there');
+        assert.equal(wall.runs.get(run.key).last, null, 'no picture of it is kept');
     } finally {
         page.close();
         await until('the page to be gone', () => !wall.pages.size);
@@ -280,17 +275,17 @@ test('a page of another site gets nothing', async () => {
     server.closeAllConnections();
 });
 
-test('a test that fails to feedback keeps the moment', async () => {
+test('a note that could not be sent is kept, and can be sent again', async () => {
     const { dir } = folders();
     let works = false;
     const feedback = new Feedback(path.join(dir, 'feedback'), { handle: 't', send: () => works ? Promise.resolve('msg_9') : Promise.reject(new Error('Orca is closed')) });
-    const { id } = feedback.keep({ at: Date.now(), text: '', test: { about: 'x', command: 'y', machine: 'this PC' } });
+    const { id } = feedback.keep({ at: Date.now(), text: 'it looks away', test: { about: 'x', command: 'y', machine: 'this PC' } });
     await feedback.send(id);
     assert.deepEqual([feedback.entries[0].state, feedback.entries[0].problem], ['failed', 'Orca is closed']);
     works = true;
     const again = new Feedback(path.join(dir, 'feedback'), feedback.mailbox); // the page was started anew
-    await again.send(id, 'now with words');
-    assert.deepEqual([again.entries[0].state, again.entries[0].text], ['sent', 'now with words']);
+    await again.send(id);
+    assert.deepEqual([again.entries[0].state, again.entries[0].text], ['sent', 'it looks away']);
 });
 
 test('the words are on the disk before the mail goes, and a page that was closed meanwhile says so', async () => {
@@ -298,20 +293,20 @@ test('the words are on the disk before the mail goes, and a page that was closed
     const at = path.join(dir, 'feedback');
     let arrives;
     const feedback = new Feedback(at, { handle: 'a', send: () => new Promise(resolve => { arrives = resolve; }) });
-    const { id } = feedback.keep({ at: Date.now(), test: { about: 'x' } });
-    const sending = feedback.send(id, 'the words of the owner');
+    const { id } = feedback.keep({ at: Date.now(), text: 'the words of the owner', test: { about: 'x' } });
+    const sending = feedback.send(id);
     const [entry] = new Feedback(at, {}).entries; // the page was killed here, and started anew
     assert.deepEqual([entry.text, entry.state], ['the words of the owner', 'failed']);
     assert.match(entry.problem, /may have arrived/);
     arrives('msg_1');
     assert.equal((await sending).state, 'sent');
 
-    const other = feedback.keep({ at: Date.now(), test: { about: 'y' } });
+    const other = feedback.keep({ at: Date.now(), text: 'more words', test: { about: 'y' } });
     mkdirSync(path.join(at, other.id, 'message.md')); // so that it cannot be written
-    await assert.rejects(feedback.send(other.id, 'more words'), /only on this page/);
+    await assert.rejects(feedback.send(other.id), /only on this page/);
     assert.equal(feedback.entries.at(-1).state, 'failed');
     rmSync(path.join(at, other.id, 'message.md'), { recursive: true });
-    const again = feedback.send(other.id, 'more words');
+    const again = feedback.send(other.id);
     arrives('msg_2');
     assert.equal((await again).state, 'sent');
 });
@@ -350,26 +345,26 @@ test('a run that plays on another computer promises no picture from a window her
     assert.equal(sees({ where: 'nzxt', live: true }), 'live');
 });
 
-test('words to a test that is gone from the page are kept, and more words to a sent moment are a new one', async () => {
+test('words to a test that is gone from the page are kept, a second note is a new one, and none goes without words', async () => {
     const { dir } = folders();
     const wall = new Wall({ machines: [], feedback: new Feedback(path.join(dir, 'feedback'), { handle: 'a', send: () => Promise.resolve('msg_1') }), who: () => Promise.resolve([]) });
-    const first = await wall.say({ key: 'here/1', at: 5, text: 'it looks away', about: 'The bot digs' });
+    const first = await wall.say({ key: 'here/1', text: 'it looks away', about: 'The bot digs' });
     assert.deepEqual([first.state, first.test.about], ['sent', 'The bot digs']);
-    const second = await wall.say({ key: 'here/1', id: first.id, text: 'and then back' });
+    const second = await wall.say({ key: 'here/1', text: 'and then back', seen: { at: 5, jpeg: 'bm8gcGljdHVyZQ==' } });
+    assert.deepEqual([second.at, second.picture], [5, false]); // that was no picture
     assert.notEqual(second.id, first.id);
     assert.deepEqual(wall.feedback.entries.map(({ text }) => text), ['it looks away', 'and then back']);
-    await assert.rejects(wall.say({ key: 'here/1', text: ' ' }), /not known/);
+    await assert.rejects(wall.say({ key: 'here/1', text: ' ' }), /no words/);
+    await assert.rejects(wall.say({ id: 'gone' }), /not known/);
 });
 
 test('a letter about a test that is gone from the page says which one it was', async () => {
     const { dir } = folders();
     const wall = new Wall({ machines: [], feedback: new Feedback(path.join(dir, 'feedback'), { handle: 'a', send: () => Promise.resolve('msg_1') }), who: () => Promise.resolve([]) });
     const mailed = ({ id }) => readFileSync(path.join(dir, 'feedback', id, 'message.md'), 'utf8');
-    const first = await wall.say({ key: 'here/7-a', at: 5, text: 'it looks away', about: 'The bot digs', whose: 'mining', session: 's-1', machine: 'this PC' });
+    const first = await wall.say({ key: 'here/7-a', text: 'it looks away', about: 'The bot digs', whose: 'mining', session: 's-1', machine: 'this PC' });
     assert.match(mailed(first), /Test: The bot digs\n[^]*Whose: workspace mining, agent orca_session_id:s-1\nWhere: this PC\nThe run: here\/7-a\n/);
-    assert.match(mailed(first), /There is no picture of the moment/);
-    // more words to it, from a page that has forgotten the rest
-    assert.match(mailed(await wall.say({ key: 'here/7-a', id: first.id, text: 'and then back' })), /Test: The bot digs\n[^]*workspace mining/);
+    assert.match(mailed(first), /There is no picture to it/);
     const nameless = mailed(await wall.say({ key: 'here/8-b', text: 'what was that' }));
     assert.match(nameless, /The run: here\/8-b/);
     assert.doesNotMatch(nameless, /null|undefined/);
