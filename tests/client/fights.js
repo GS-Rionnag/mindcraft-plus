@@ -20,7 +20,7 @@ import { killAll, seconds, sleep, until } from './lib/checks.js';
 import { KEY, driver, endGame, newWorld, press, release, removeWorld, server, startGame, status, type } from './lib/game.js';
 import { nod } from './lib/nod.js';
 import { RELAY_PORT, game, removeTemp, token } from './lib/places.js';
-import { about, part, watchRunner } from './lib/wall.js';
+import { about, checked, part, watchRunner } from './lib/wall.js';
 
 const args = process.argv.slice(2);
 const tracing = args.includes('--trace') && args.splice(args.indexOf('--trace'), 1).length > 0;
@@ -710,7 +710,7 @@ async function main() {
     const chosen = args.length ? args : MAIN;
     const unknown = chosen.filter(name => !SCENES[name]);
     if (unknown.length) throw new Error(`No such case: ${unknown}`);
-    about('The bot fights creatures in the real game, and must not die');
+    about('The bot fights creatures, or gets away from them, and has to stay alive');
     await link.listen();
     await startGame();
     await driver('pause_unfocused', { on: false }); // the server stands still in a paused game
@@ -721,12 +721,12 @@ async function main() {
         'gamerule immediate_respawn true', 'gamerule keep_inventory true', 'weather clear', 'scoreboard objectives add deaths deathCount', 'scoreboard objectives add arrows minecraft.used:minecraft.bow']) await server(command);
     console.log(`the world is ready after ${seconds()} s`);
     let bad = 0;
-    for (const [i, name] of chosen.entries()) {
-        part({ n: i + 1, of: chosen.length, name: name.replaceAll(/[_:]/g, ' '), about: aboutCase(name) });
+    for (const name of chosen) {
         const count = { won: 0, died: 0, failed: 0 };
         const lines = [];
         let disturbed = 0;
         for (let round = 0; round < times; round++) {
+            part({ n: chosen.indexOf(name) * times + round + 1, of: chosen.length * times, name, about: `${aboutCase(name)}${times > 1 ? `, time ${round + 1} of ${times}` : ''}` });
             const focus_changes = (await status()).outside_focus.length;
             const before = await deaths();
             trace = [];
@@ -754,6 +754,7 @@ async function main() {
             if (wrong !== null) await driver('screenshot', { name: `fight-${name.replaceAll(':', '-')}-${round + 1}.png` });
         }
         if (count.died || count.failed) bad++;
+        checked(aboutCase(name), !count.died && !count.failed, `won ${count.won} of ${times}, died ${count.died}`);
         console.log(`${count.died || count.failed ? 'FAIL' : 'PASS'}  ${name}: won ${count.won} of ${times}, died ${count.died}  [${lines.join('; ')}]${disturbed ? `, ${disturbed} disturbed and done again` : ''} (${seconds()} s)`);
     }
     return bad;

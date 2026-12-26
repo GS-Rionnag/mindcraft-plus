@@ -85,6 +85,14 @@ public final class Drawing {
 
     // ---- each frame ----
 
+    private static int drawn;
+
+    /** How many frames were drawn since this was last asked. They cost time, so a test that was watched ran less evenly. */
+    static int count() {
+        int count = drawn;
+        drawn = 0;
+        return count;
+    }
     /** What drawing takes of the game's own thread, and fetching the pictures of a video. */
     static final Pace draw_pace = new Pace();
     static final Pace fetch_pace = new Pace();
@@ -106,9 +114,17 @@ public final class Drawing {
         Video.settle();
         Change.step();
         long now = System.nanoTime();
+        boolean film = Film.due();
         boolean video = Video.due();
         if (!WINDOWLESS) return;
         drawing = shaping = false;
+        if (Film.on()) { // the chunks are shaped in every frame, and pictures may take what time they need
+            lastNeeded = now;
+            active = warm = shaping = true;
+            drawing = film || video || !waiting.isEmpty();
+            began = 0;
+            return;
+        }
         boolean viewed = now - asked < ASKED;
         if (viewed || !waiting.isEmpty() || Video.on() || Video.waits()) lastNeeded = now;
         if (now - lastNeeded > ASKED) {
@@ -158,7 +174,8 @@ public final class Drawing {
 
     /** Whether anyone looks, so that what moves in the pictures of blocks has to move. */
     public static boolean active() {
-        return !WINDOWLESS || active && !Video.waits() && !Change.busy(); // while the game changes they would be copied again and again
+        // while the game changes to the card they would be copied again and again. One that began there does not change, and may be filmed
+        return !WINDOWLESS || active && (Change.BEGAN_THERE || !Video.waits() && !Change.busy());
     }
 
     /**
@@ -167,8 +184,8 @@ public final class Drawing {
      */
     public static void size(WindowRenderState window) {
         if (!WINDOWLESS || !drawing) return;
-        // the video keeps one size, or each picture for something else would change it twice
-        int times = NO_DISPLAY && !Change.onCard() || !waiting.isEmpty() ? 1 : Video.on() ? Math.ceilDiv(Video.width(), window.width) : warm ? Math.ceilDiv(width, window.width) : 1;
+        // a film and a video keep one size, or each picture for something else would change it twice
+        int times = NO_DISPLAY && !Change.onCard() || !waiting.isEmpty() ? 1 : Video.on() ? Math.ceilDiv(Video.width(), window.width) : warm && !Film.on() ? Math.ceilDiv(width, window.width) : 1;
         window.width *= times;
         window.height *= times;
         window.guiScale *= times;
@@ -185,6 +202,8 @@ public final class Drawing {
     public static void drawn() {
         Minecraft minecraft = Minecraft.getInstance();
         long now = System.nanoTime();
+        drawn++;
+        Film.drawn(minecraft.getMainRenderTarget());
         Video.drawn(minecraft.getMainRenderTarget());
         if (WINDOWLESS) {
             if (began != 0) {
@@ -203,7 +222,7 @@ public final class Drawing {
                     telling = false;
                 }
             }
-            if (Video.on()) {
+            if (Film.on() || Video.on()) {
                 if (now - asked >= ASKED || now - lastDrawn < (long) (SECOND / fps) - SECOND / 120) return;
                 lastDrawn = now;
             }

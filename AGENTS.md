@@ -37,12 +37,12 @@ Running bots needs a Minecraft server and, for real models, API keys in `keys.js
 | `npm run test:client` | nothing: the game has no window and draws nothing. `CLIENT_TEST_WINDOW=1` gives it one, which needs a desktop, and clicking it can fail the test. What differs: [tests/client/README.md](tests/client/README.md) |
 | `npm run test:client -- walk owner` | the same for only these topics, each a file in `tests/client/topics/`. `-- --list` names them |
 | `node tests/client/terrain.js 5` | the same. Five walks of 100 blocks over natural terrain. With `SEE_ALL=1` in see-all. `TRAVEL_REPEAT=5 npm run test:client -- travel` repeats the obstacle courses |
-| `node tests/client/digging.js` | the same. Measures the ticks from a break to the next crack, for a tunnel, a trunk and a vein. `--film name` also takes a picture each tick, with `CLIENT_TEST_WINDOW=1` |
+| `node tests/client/digging.js` | the same. Measures the ticks from a break to the next crack, for a tunnel, a trunk and a vein. `--film name` also films it |
 | `node tests/client/courses/run.js` | the same. Scores the bot on practice courses: `tests/client/courses/README.md` |
 | `npm run test:client -- real_focus` | `CLIENT_TEST_WINDOW=1` and a desktop nobody uses: it takes the computer's focus |
 | `node tests/remote/remote.mjs -- npm test` | the ssh alias `nzxt`. Runs any of these on a second machine: [tests/remote/README.md](tests/remote/README.md) |
 | `node tests/client/video.js` | nzxt. Whether a game can be watched as a smooth video, and what that costs it |
-| `npm run wall` | nothing. Opens no window: the page with every running test, live, is http://127.0.0.1:8600, and `/film` there plays films. `tests/wall/README.md` |
+| `npm run wall` | nothing. Opens no window: http://127.0.0.1:8600/live shows every running test, `/film` there plays films of the bot, and `/asked` says what the owner asked for. `tests/wall/README.md` |
 | `npm run challenge` | a Paper server with RCON |
 
 There is no CI, so run lint and unit tests yourself and put the results in the PR.
@@ -67,7 +67,7 @@ Baseline on 2026-12-24 (Node 22.24.0, Windows 11), so you can tell new failures 
 - `src/utils/`: game data, bot creation, tick loop
 - `profiles/`: bot profiles; `profiles/defaults/` holds the base prompts and modes
 - `patches/`: changes to npm packages
-- `tests/`: `unit/`, `agent/` (in-world), `client/` (the mod in a real client; a topic to a file), `remote/` (runs a command on another machine), `wall/` (the page that shows running tests and films), `challenges/` (benchmarks, with their own `AGENTS.md`, which agents must not edit)
+- `tests/`: `unit/`, `agent/` (in-world), `client/` (the mod in a real client; a topic to a file), `remote/` (runs a command on another machine), `wall/` (the pages with films, running tests and what the owner asked for), `challenges/` (benchmarks, with their own `AGENTS.md`, which agents must not edit)
 - `bots/`, `sessions/`: runtime data, ignored by git except the two templates in `bots/`
 
 ## Conventions
