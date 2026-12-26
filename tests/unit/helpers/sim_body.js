@@ -17,11 +17,12 @@ const FACE = { south: [0, 0, 1], north: [0, 0, -1], east: [1, 0, 0], west: [-1, 
 const THIN = 3 / 16;
 
 /** The boxes of a block, as [x1, y1, z1, x2, y2, z2]. */
-function shapes({ name, facing, open, half }) {
+function shapes({ name, facing, open, half, hinge }) {
     if (/^(air|water|lava|(soul_)?fire|short_grass|vine|(wall_)?torch)$/.test(name)) return [];
     if (/^(farmland|dirt_path)$/.test(name)) return [[0, 0, 0, 1, 15 / 16, 1]];
     if (/^(mud|soul_sand)$/.test(name)) return [[0, 0, 0, 1, 14 / 16, 1]];
     if (name.endsWith('_slab')) return [half === 'top' ? [0, 0.5, 0, 1, 1, 1] : [0, 0, 0, 1, 0.5, 1]];
+    if (name.endsWith('_carpet')) return [[0, 0, 0, 1, 1 / 16, 1]];
     if (name.endsWith('_fence')) return [[0.375, 0, 0.375, 0.625, 1.5, 0.625]];
     if (name.endsWith('_stairs')) {
         const [x, , z] = FACE[facing]; // the way up
@@ -31,8 +32,10 @@ function shapes({ name, facing, open, half }) {
     if (name === 'ladder') return panel(FACE[facing]);
     if (name.endsWith('_door')) {
         const [x, , z] = FACE[facing];
-        return panel(open ? [-z, 0, x] : [x, 0, z]);
+        const side = hinge === 'right' ? -1 : 1;
+        return panel(open ? [-z * side, 0, x * side] : [x, 0, z]);
     }
+    if (name.endsWith('_fence_gate')) return open ? [] : [FACE[facing][0] ? [0.375, 0, 0, 0.625, 1.5, 1] : [0, 0, 0.375, 1, 1.5, 0.625]];
     return [[0, 0, 0, 1, 1, 1]];
 }
 
@@ -320,10 +323,10 @@ export class SimBody extends EventEmitter {
         if (this.used) return;
         this.used = true;
         const target = this._aimedBlock();
-        if (!target?.name.endsWith('_door')) return;
+        if (!/_(door|fence_gate)$/.test(target?.name) || target.name === 'iron_door') return;
         const [x, y, z] = target.block;
-        const other = this.world.kind(x, y, z).seen.half === 'upper' ? y - 1 : y + 1;
-        for (const at of [y, other]) {
+        const { half } = this.world.kind(x, y, z).seen; // a gate has none
+        for (const at of half ? [y, half === 'upper' ? y - 1 : y + 1] : [y]) {
             const text = this.world.blocks.get(`${x},${at},${z}`);
             this.world.set(x, at, z, text.includes('open=true') ? text.replace('open=true', 'open=false') : text.replace('open=false', 'open=true'));
         }

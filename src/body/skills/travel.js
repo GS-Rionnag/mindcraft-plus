@@ -73,6 +73,7 @@ class Traveller {
         this.goal = goal;
         this.ignore = []; // points where looking taught nothing
         this.blocked = new Map(); // blocks a move to failed, and how often
+        this.hung = 0; // states on the leaf of an open door
         this.failures = 0;
         this.feet_looks = 0;
         this.held = '';
@@ -509,7 +510,7 @@ class Traveller {
         const own = blockOf(this._foothold());
         this.start = own; // not where the last move of the old plan ended
         if (state.on_ground && this.moves.length && !this._clearTo(this.moves[0]) && flatDistance(middle(own), state) > 0.2 && !same(this.moves[0].to, own)
-            && this._holdsUp({ ...middle(own), y: state.y }, 3.1)) // its middle may be over a drop
+            && this._holdsUp({ ...middle(own), y: state.y }, 0.6)) // its middle may be over a drop, or off the doorstep it just got onto
             this.moves = [{ type: 'walk', to: own }, ...this.moves];
         return undefined;
     }
@@ -848,6 +849,7 @@ class Traveller {
         this.sure = this.index;
         this.phase = null;
         this.leg = null;
+        this.hung = 0;
     }
 
     _clearTo(move) {
@@ -902,7 +904,8 @@ class Traveller {
             const keys = off < 90 ? this.held_running ?? ['forward'] : [];
             const beside = this._missing(keys);
             if (beside) return this._steerInAir(beside);
-            return this.hold(keys);
+            const aside = keys.includes('forward') && this._besideLeaf();
+            return this.hold(aside ? [...keys, aside] : keys);
         }
         this.airborne_to = null;
         if (off > 100) return this.hold(this._brake(to)); // turning around on the spot
@@ -921,7 +924,29 @@ class Traveller {
         if (sprint) keys.push('sprint');
         this.held_running = [...keys];
         if (jump || state.in_water) keys.push('jump');
+        const aside = this._besideLeaf();
+        if (aside && keys.includes('forward')) keys.push(aside);
         this.hold(keys);
+    }
+
+    /**
+     * The key to the side when it hangs on the leaf of an open door. That leaves only 0.2 blocks more than it is wide, and
+     * the mod does not tell on which side it is. So it goes to the middle of what one side leaves free, also from one jump
+     * to the next into a doorway a block up, and when it hangs there still, to that of the other.
+     */
+    _besideLeaf() {
+        const { state, velocity } = this;
+        const yaw = Math.round(state.yaw / 90) * Math.PI / 2;
+        const ahead = { x: -Math.sin(yaw), z: Math.cos(yaw) };
+        const [x, z] = [Math.floor(state.x + ahead.x * 0.7), Math.floor(state.z + ahead.z * 0.7)];
+        const isDoor = (y) => /_door$/.test(this.world.get(x, y, z)?.name);
+        const feet = Math.floor(state.y + 0.01);
+        if (isDoor(feet) && Math.hypot(velocity.x, velocity.z) < (state.on_ground ? 0.05 : 0.01)) this.hung++;
+        if (this.hung < 3 || !isDoor(feet) && !isDoor(feet + 1)) return null;
+        const side = Math.floor((this.hung - 3) / 8) % 2 ? 1 : -1; // 1 is to the right
+        // by where it slides to: keys come late, and it slid past the middle and off a narrow doorstep into lava
+        const off = -(state.x + velocity.x * 3 - x - 0.5) * ahead.z + (state.z + velocity.z * 3 - z - 0.5) * ahead.x - side * 0.09;
+        return Math.abs(off) < 0.04 ? null : off < 0 ? 'right' : 'left';
     }
 
     /** It drifted off the straight line to a move further on: back to the nearest ones it had left out for that. */
