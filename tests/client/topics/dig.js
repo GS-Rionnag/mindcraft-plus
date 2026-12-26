@@ -129,7 +129,7 @@ export async function run() {
                 return Math.hypot(x - x_there, y - y_there, z - z_there) < 0.1;
             });
             if (Date.now() - sent > 500) console.log(`      ${name}, time ${i + 1}: came there only after ${Date.now() - sent} ms`);
-            await sleep(2500); // until it shows
+            await sleep(3000); // until it shows, and the light there is what tells the way out
             const parts = [];
             const wrong = await play(async (...call) => {
                 const result = await task(app, ...call);
