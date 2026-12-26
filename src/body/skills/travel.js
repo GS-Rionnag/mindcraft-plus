@@ -965,6 +965,7 @@ class Traveller {
         this.leg ??= { x: state.x, y: state.y, z: state.z };
         if (state.on_ground && this._offCourse(to)) {
             this.replan = true;
+            if (this._brake(to).length) this.hold(this._brake(to)); // with the keys still held it would go on over an edge
             return;
         }
         const yaw = running && !running.aside ? running.yaw : left > 0.3 || !this.aimed ? yawTo(state, to) : this.aimed.yaw;
@@ -1017,8 +1018,8 @@ class Traveller {
         }
         const slow = falling && left < 1.3 || care && left < (following.type === 'jump' ? 0.5 : 0.8);
         if (slow && this.speed > 0.13) return this.hold([]);
-        // turning, it slides on as it went, and may slide over an edge
-        if (off > 20 && this._brake(to).length) return this.hold(this._brake(to));
+        // turning, it slides on as it went, and may slide over an edge. So it does along the side of a step it does not jump up
+        if ((off > 20 || !falling && (!jump || needless)) && this._brake(to).length) return this.hold(this._brake(to));
         const keys = side ? side.keys : off > (look === yaw ? 45 : 15) ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : ['forward'];
         if (sprint) keys.push('sprint');
         this.held_running = [...keys];
@@ -1283,7 +1284,11 @@ class Traveller {
     /** No keys, or on an edge with a fall that hurts, or sliding onto one, back from it to a point. Sneaking it cannot fall. */
     _brake(to) {
         const { state, velocity } = this;
-        if (!state.on_ground || this._holdsUp({ x: state.x + velocity.x * GROUND_SLIDE, y: state.y, z: state.z + velocity.z * GROUND_SLIDE }, 3.1)) return [];
+        const slid = { x: state.x + velocity.x * GROUND_SLIDE, y: state.y, z: state.z + velocity.z * GROUND_SLIDE };
+        // what stops it that way holds it as well as ground does
+        if (this._inTheWay(slid.x, state.y, state.z)) slid.x = state.x;
+        if (this._inTheWay(slid.x, state.y, slid.z)) slid.z = state.z;
+        if (!state.on_ground || this._holdsUp(slid, 3.1)) return [];
         return [...keysTowards(state, { x: to.x - state.x, z: to.z - state.z }), 'sneak'];
     }
 
