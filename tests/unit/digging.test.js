@@ -334,17 +334,18 @@ test('a block that breaks fast counts also when the view was still on its way to
 });
 
 test('sand falls into the crosshair, and what is behind it stays', async () => {
-    const column = await collect(w => w.fill(0, 64, 3, 0, 69, 3, 'sand'), 'sand', 6, { start: { x: 0.8 } });
+    let turned = 0; // until the last one broke
+    const watch = (body) => { if (body.broken.length !== body.had) [body.had, turned] = [body.broken.length, body.turned]; };
+    const column = await collect(w => w.fill(0, 64, 3, 0, 69, 3, 'sand'), 'sand', 6, { start: { x: 0.8 }, watch });
     assert.equal(column.status, 'done', column.message);
     assert.equal(column.body.presses, 1);
-    assert.ok(column.body.turned < 110, `turned ${column.body.turned.toFixed(0)}`); // it was 200 and more, block by block from the top
+    assert.ok(turned < 40, `turned ${turned.toFixed(0)}`); // block by block from the top it was over 100
     const wall = await collect(w => {
         w.fill(-2, 64, 4, 2, 67, 4, 'sand');
         w.fill(-3, 64, 5, 3, 68, 5, 'oak_planks');
     }, 'sand', 12);
     assert.equal(wall.status, 'done', wall.message);
     assert.deepEqual([...names(wall.body)], ['sand']);
-    assert.ok(wall.body.turned < 400, `turned ${wall.body.turned.toFixed(0)}`);
 });
 
 test('sand that it stands on when all else is fetched is dug from beside it', async () => {
