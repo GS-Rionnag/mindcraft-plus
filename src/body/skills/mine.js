@@ -69,8 +69,8 @@ export function digProblem(state, name, at, get) {
         const above = get(x, y + 1, z);
         if (above && FALLS.test(above.name)) return `${above.name} would fall on you`;
         if (FALLS.test(name)) return 'it would fall on you';
-        // a tree holds nothing that falls
-        if (!above && !isLog(name) && !isLeaves(name)) return 'you cannot see what is above it, over your head';
+        // a tree holds nothing that falls, nor do plants
+        if (!above && !isLog(name) && (!SOFT.test(name) || name === 'snow')) return 'you cannot see what is above it, over your head';
     }
     return null;
 }
@@ -103,6 +103,9 @@ async function blockAt(ctx, at) {
     return block;
 }
 
+/** Whether sand or gravel lies on a block. When it came down just now it can hide it, which looks as if the block were gone. */
+export const isUnderSand = (memory, [x, y, z]) => FALLS.test(memory.get(x, y + 1, z)?.name);
+
 /** Puts a tool for a block in hand, and gives how many ticks it takes. Throws CannotDig. */
 async function tooledUp(ctx, at, any_tool) {
     const { body } = ctx;
@@ -114,8 +117,10 @@ async function tooledUp(ctx, at, any_tool) {
     let { ticks } = digging;
     if (tool.slot !== selected) {
         await selectSlot(ctx, tool.slot);
-        ({ ticks } = await body.digging(at));
+        const now = await body.digging(at);
         ctx.check();
+        if (!now.tools) throw new CannotDig('it is out of view', true);
+        ({ ticks } = now);
     }
     if (ticks === undefined) throw new CannotDig('it cannot be broken');
     if (ticks > LONGEST) throw new CannotDig(`breaking it would take ${Math.round(ticks / 20)} seconds`);
@@ -127,7 +132,8 @@ async function tooledUp(ctx, at, any_tool) {
  * @param {{yaw, pitch}} [options.view] - that has the crosshair on it. Without one it goes to a part of it that is seen.
  * @param {function(Object): Object | null} [options.next] - the view for the block after it. The crosshair goes there as far as
  *   it can stay on this one.
- * @returns {Promise<boolean>} false for one that was gone before it broke, such as sand that fell out of its place.
+ * @returns {Promise<boolean>} false for one that was gone before it broke, such as sand that fell out of its place, and for one
+ *   that sand came down on, which hides it.
  */
 async function digOne(ctx, { at, name }, { cleared = 0, any_tool = false, view = null, next = null } = {}) {
     const { body } = ctx;
@@ -145,7 +151,9 @@ async function digOne(ctx, { at, name }, { cleared = 0, any_tool = false, view =
             part = await body.partOf(at);
             ctx.check();
         }
-        if (part.x === undefined) {
+        // with the eye in it, as in tall grass, none of its sides shows, and the crosshair is on it all the same
+        if (part.x === undefined && !part.behind && sameBlock(state.target?.block, at)) part = null;
+        if (part && part.x === undefined) {
             const [way, way_name] = part.behind ? [part.behind, part.name] : [state.target?.block, state.target?.name];
             if (cleared < MAX_CLEARED && way && !sameBlock(way, at) && SOFT.test(way_name)) {
                 await digOne(ctx, { at: way, name: way_name }, { cleared: cleared + 1 });
@@ -177,6 +185,7 @@ async function digOne(ctx, { at, name }, { cleared = 0, any_tool = false, view =
     const broke = () => on ? !FALLS.test(name) || on >= Math.floor(ticks / 2) : ticks <= 2;
     for (let left = ticks * 1.5 + 60; left > 0; left--) {
         state = await ctx.nextState();
+        if (inOwnColumn(state, at) && at[1] < state.y - 0.5) throw new CannotDig('you stand on it', true); // a blow can push one there
         if (sameBlock(state.target?.block, at)) {
             off = 0;
             if (++on === Math.max(2, ticks - LEANS_BEFORE)) {
@@ -194,7 +203,7 @@ async function digOne(ctx, { at, name }, { cleared = 0, any_tool = false, view =
         part = await body.partOf(at);
         ctx.check();
         // where a block was can be hidden, as in the leaves of a tree. No part of it is left where one was just now
-        if (!now && part.x === undefined && state.target?.entity === undefined) return broke();
+        if (!now && part.x === undefined && state.target?.entity === undefined) return !isUnderSand(body.memory, at) && broke();
         // something walked in between, or the view is a little off. A leaf that is still there after another try goes
         const { block, name: other } = state.target ?? {};
         if (aims && block && SOFT.test(other) && cleared < MAX_CLEARED) {

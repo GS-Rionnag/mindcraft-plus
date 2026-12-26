@@ -1,6 +1,7 @@
 import { EventEmitter } from 'events';
 import { HUMAN } from './human.js';
 import { WorldMemory } from './memory.js';
+import { WayOut } from './outside.js';
 import { Notebook } from './remember/notebook.js';
 
 // names of players come from the server, which can put anything in them: a line of its own, for instance
@@ -42,6 +43,7 @@ export class ClientBody extends EventEmitter {
         this.vision_id = 0; // another one after each switch
         this.regions = new Map(); // when each part of the world was asked for, by place
         this.memory = this.sight_memory = new WorldMemory(); // what was seen, also what is out of view now
+        this.way_out = new WayOut();
         this.notes = notes;
         // what see-all shows is never noted, and corrects no note
         notes.block = (x, y, z) => this.sight_memory.get(x, y, z);
@@ -66,11 +68,13 @@ export class ClientBody extends EventEmitter {
                 this.sight_memory.enter(event.world, event.dimension); // the notes go by it, also while see-all is on
                 this.notes.enter(event.world, event.dimension);
                 for (const seen of this.early.splice(0)) if (seen.world === event.world && seen.dimension === event.dimension) notes.see(seen);
+                if (!this.state || event.dead) this.memory.back_at = this.sight_memory.back_at = Date.now(); // it was out of this world, or dead
                 this._doubt(event);
                 // its own death, seen to happen. With the program started while dead it does not know when that was
                 if (!event.dead) this.notes.stand(event);
                 else if (this.state?.dead === false && this.state.world === event.world) this.notes.noteDeath([event.x, event.y, event.z].map(Math.floor));
                 this.state = event.creature ? { ...event, creature: named(event.creature) } : event;
+                this.way_out.note(this.state, this.memory);
                 this.emit('state', this.state);
             } else if (event.event === 'seen') {
                 if (!this.sees_all && (event.world !== this.state?.world || event.dimension !== this.state.dimension)) this.early.push(event);
@@ -101,6 +105,7 @@ export class ClientBody extends EventEmitter {
         this.sees_all = see_all;
         this.vision_id = vision_id;
         this.regions.clear();
+        this.way_out = new WayOut(); // what see-all told of the way ends with it, too
         this.memory = see_all ? new WorldMemory() : this.sight_memory;
         if (this.state) this.memory.enter(this.state.world, this.state.dimension);
         this.link.giveUp(LOOKS, `The owner switched to ${see_all ? 'see-all' : 'sight'} in the meantime.`);

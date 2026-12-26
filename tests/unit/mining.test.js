@@ -55,6 +55,7 @@ test('what is not safe to dig is left alone', () => {
     assert.equal(problem([1, 65, 0], { '1,65,0': 'stone', '1,66,0': null }, { ...START, x: 0.7000001 }), null, 'one that the body stands against is not over the head');
     assert.match(problem([0, 66, 0], { '0,66,0': 'stone', '0,67,0': null }), /cannot see what is above/);
     assert.equal(problem([0, 66, 0], { '0,66,0': 'oak_log', '0,67,0': null }), null, 'a tree');
+    assert.equal(problem([0, 65, 0], { '0,65,0': 'tall_grass', '0,66,0': null }), null, 'a plant that one stands in');
     assert.equal(problem([0, 64, 2], { '0,64,2': 'sand', '0,65,2': 'sand' }), null, 'sand that falls beside one');
 });
 

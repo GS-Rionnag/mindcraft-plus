@@ -27,6 +27,7 @@ const F = -50; // the feet
 const seam = (block, ...boxes) => boxes.map(box => `fill ${box} ${block}`);
 /** What each builds, where it starts, and the task. All of it is in a large block of stone, with a room of 5 by 5 and 4 high. */
 const SCENES = {
+    'stair': [[], ['digDown', { distance: 8 }]],
     // two high, six ahead and then five to the side
     'tunnel': [seam('coal_ore', `0 ${F} 3 0 ${F + 1} 8`, `1 ${F} 8 5 ${F + 1} 8`), ['collectBlocks', { type: 'coal_ore', num: 22 }]],
     'trunk': [seam('oak_log', `0 ${F} 2 0 ${F + 3} 2`), ['collectBlocks', { type: 'oak_log', num: 4 }]],

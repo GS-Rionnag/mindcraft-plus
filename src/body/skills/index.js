@@ -7,6 +7,7 @@ import { attack, attackPlayer, hitOnce, shoot } from './fight.js';
 import { lookAt } from './look.js';
 import { collectBlocks } from './mine.js';
 import { moveAway, stay } from './place.js';
+import { digDown, goToSurface } from './stair.js';
 import { showVillagerTrades, tradeWithVillager } from './trade.js';
 import { consume, placeHere } from './use.js';
 import { useOn } from './use_on.js';
@@ -96,6 +97,19 @@ export const TASKS = {
             num: { type: 'integer', minimum: 1, maximum: 2304, description: 'How many items to collect. 1 if not given.' },
         },
         optional: ['num'],
+    },
+    digDown: {
+        run: digDown,
+        description: 'Dig down by a number of blocks, as a stair that you can walk back up, so you also end up about as far to the side. ' +
+            'You stop before lava, water and a drop, and at what somebody may have built, and are told why. With torches in your hotbar you place one where it gets dark.',
+        params: { distance: { type: 'integer', minimum: 1, maximum: 384, description: 'How many blocks to go down. 10 if not given.' } },
+        optional: ['distance'],
+    },
+    goToSurface: {
+        run: goToSurface,
+        description: 'Get out of a cave or a mine into the open: by the way you came in if you know it, and else by digging a stair up.',
+        params: {},
+        optional: [],
     },
     consume: {
         run: consume,

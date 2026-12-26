@@ -48,6 +48,11 @@ export class LabBody extends SimBody {
         };
     }
 
+    /** Only stairs go by it, and looking for torches costs more than all else here. */
+    _light() {
+        return { sky: 15, light: 15 };
+    }
+
     tick() {
         if (!this.me) return; // still being made
         const { me, player } = this;

@@ -79,6 +79,15 @@ test('a trunk is one press, with no more than the wait of the game between the b
     assert.deepEqual(body.keys, []);
 });
 
+test('a stair down is dug with the button held, and the view hardly moves', async () => {
+    const { status, message, body } = await play(() => {}, 'digDown', { distance: 8 });
+    assert.equal(status, 'done', message);
+    assert.ok(body.presses <= 2, `${body.presses} presses`);
+    assert.ok(middle(body.pauses) <= 7 && Math.max(...body.pauses) <= 12, body.pauses.join(' '));
+    assert.ok(body.turned / body.broken.length < 5, `${body.turned / body.broken.length} degrees a block`);
+    assert.deepEqual(body.keys, []);
+});
+
 test('a tunnel goes round a corner, and nothing beside or behind it breaks', async () => {
     const build = w => {
         rock(w);
@@ -123,22 +132,25 @@ test('lava that shows behind a block is not dug up to', async () => {
 });
 
 test('the owner stops it between two blocks, and nothing breaks after that', async () => {
-    let at_stop = null;
-    const { status, body } = await collect(w => {
+    const wall = w => {
         rock(w);
         w.fill(-1, 64, 3, 1, 66, 4, 'iron_ore');
-    }, 'iron_ore', 18, {
-        watch: (it) => {
-            if (it.broken.length < 5 || !it.has_control) return;
-            at_stop ??= it.broken.length;
-            it.keys = [];
-            it.has_control = false;
-            it.emit('control', { bot: false, reason: 'input' });
-        },
-    });
-    assert.notEqual(status, 'done');
-    assert.equal(body.broken.length, at_stop);
-    assert.deepEqual(body.keys, []);
+    };
+    for (const task of [[wall, 'collectBlocks', { type: 'iron_ore', num: 18 }], [() => {}, 'digDown', { distance: 8 }]]) {
+        let at_stop = null;
+        const { status, body } = await play(...task, {
+            watch: (it) => {
+                if (it.broken.length < 5 || !it.has_control) return;
+                at_stop ??= it.broken.length;
+                it.keys = [];
+                it.has_control = false;
+                it.emit('control', { bot: false, reason: 'input' });
+            },
+        });
+        assert.notEqual(status, 'done');
+        assert.equal(body.broken.length, at_stop);
+        assert.deepEqual(body.keys, []);
+    }
 });
 
 test('sand and gravel that fall out of their place are not told as broken', async () => {
