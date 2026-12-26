@@ -15,6 +15,7 @@ const REST_MS = 35; // and while it stands and waits for the plan, where nothing
 const WALKING = [5, 35];
 const DOWN_FAR = 8; // blocks ahead in which a step down is a reason to look down
 const UP_FAR = 8; // blocks for which the head may stay up after a look up, as the next steps of a staircase need another
+const DEEP_FAR = 15; // blocks for which it stays as low as a look at the ground took it
 const FIRST_LOOK = 3; // blocks from where the walk begins
 const BELOW = 3; // blocks under the feet from which a goal is looked down to
 const AROUND = 5; // degrees that the view may be off it before the head follows
@@ -80,6 +81,7 @@ class Traveller {
         this.low_until = 0; // the state up to which the first look goes on
         this.came = 0; // blocks since it set out
         this.up_to = 0; // how far it has come when the view goes down again after a look up
+        this.deep_to = 0; // how far it has come when a view lower than that comes up to it
         this.low_to = 0; // how far it has come when the view goes up again
         this.ignore = []; // points where looking taught nothing
         this.blocked = new Map(); // blocks a move to failed, and how often
@@ -1028,7 +1030,7 @@ class Traveller {
         const { look } = plan;
         const unseen = plan.status === 'partial' && !this.body.sees_all && flatDistance(look, state) < 12 &&
             Math.abs(wrap(yawTo(state, look) - yaw)) < 40 && !this.memory.get(...blockOf(look));
-        let [low, high] = this._towardsBelow(runView(this.view, line?.rises[0] < 4 || this.came < this.up_to, this._goesDown()));
+        let [low, high] = this._towardsBelow(runView(this.view, line?.rises[0] < 4 || this.came < this.up_to, this._goesDown(), this.came < this.deep_to));
         // a way to something high up, such as a ladder, shows only with the head up
         const up = goal.y - state.y > 2 && flatDistance(goal, state) < 20 ? Math.atan2(goal.y - state.eye, flatDistance(goal, state)) * 180 / Math.PI : -90;
         const most = Math.max(IN_VIEW - up, -15);
@@ -1055,6 +1057,7 @@ class Traveller {
     /** After a look down there is more to see down there soon, and up at once and down again is a nod. Only the look where a walk begins is just that. */
     _lowAfter(pitch) {
         if (pitch <= this.view.run_view_down) return;
+        if (pitch > this.view.run_view_slope + 2) this.deep_to = this.came + DEEP_FAR;
         if (this.came < FIRST_LOOK) this.low_until = this.states + this.view.run_view_glimpse_ms / 50;
         else this.low_to = this.came + this.view.run_view_slope_blocks;
     }
