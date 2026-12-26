@@ -29,8 +29,12 @@ export function wholeOf([x, y, z], { name, half, facing, joined }, block) {
     return { name, at: [x, y, z], other: others.length === 1 ? others[0] : null }; // of beds end to end one cannot tell
 }
 
-/** A name as it is kept. */
-export const placeName = (given) => oneLine(given).normalize('NFC').replaceAll('"', '').slice(0, 40).trim();
+const MOST_LETTERS = 40;
+/** A name as it is kept. A long one ends with a whole word, since names are compared by those. */
+export function placeName(given) {
+    const name = oneLine(given).normalize('NFC').replaceAll('"', '').trim();
+    return name.length <= MOST_LETTERS ? name : name.slice(0, MOST_LETTERS + 1).replace(/ [^ ]*$/, '').slice(0, MOST_LETTERS);
+}
 
 const wordsOf = (text) => text.normalize('NFC').toLowerCase().split(/[^\p{L}\p{M}\p{N}]+/u).filter(word => word);
 /** What the name of a place comes down to: "My Home!" and "home" are the same one. */

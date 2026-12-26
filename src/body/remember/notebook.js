@@ -279,8 +279,10 @@ export class Notebook {
     /** Whether it is the server it is taken for, by notes of it that were seen to be right or wrong: [{note, same}]. */
     _weigh(signs) {
         if (signs.some(({ same }) => same)) return this._certain(true);
-        // what is gone from a place with a name was taken, more often than it is another server
-        for (const { note } of signs) this.against.set(this._idOf(note), !note.kind && !this._spots().some(spot => near(spot.at, note.at)));
+        // what is gone from a place with a name was taken, more often than it is another server. That holds
+        // too for one that the owner forgot or moved on this visit
+        const spots = [...this._spots(), ...this.older.spots.values()];
+        for (const { note } of signs) this.against.set(this._idOf(note), !note.kind && !spots.some(spot => near(spot.at, note.at)));
         if ([...this.against.values()].filter(says => says).length >= DIFFERENT) this._setAside();
     }
 
@@ -400,6 +402,11 @@ export class Notebook {
             if (!moved.length) continue;
             for (const note of moved) {
                 this._drop(from, note);
+                if (note.forgets === to_key) { // the name was forgotten before it was given to this place
+                    for (const key of keysOf(note)) if (to.spots.has(key)) this._drop(to, to.spots.get(key));
+                    delete note.forgets;
+                }
+                if (note.kind === 'thing') this._putBack(to, note);
                 const there = keysOf(note).map(key => mapOf(to, note).get(key)).filter(old => old);
                 const owners = note.by && there.some(({ by }) => !by); // what an agent named does not take the place of what the owner did
                 if (note.forgotten) {
@@ -704,7 +711,7 @@ export class Notebook {
 
     /** Notes the things near a place with a name that it did not know. @returns {boolean} whether there were some. */
     _learn({ types, cells }) {
-        const spots = this._spots(), { things, changes } = this.place;
+        const spots = this._spots(), { things } = this.place;
         const kept = types.map(({ name }) => isKept(name));
         if (!spots.length || !kept.includes(true)) return false;
         let learned = false;
@@ -715,12 +722,16 @@ export class Notebook {
             const { seen_at = Date.now() } = types[cells[i]]; // as the memory has it, for what was seen before
             const thing = wholeOf(at, types[cells[i]], this.block);
             this._add(this.place, this._mark({ kind: 'thing', ...thing, seen_at }));
-            // it was put back
-            for (const change of halves(thing).map(half => changes.get(half.join()))) if (change && sameThing(change.name, thing.name)) this._drop(this.place, change);
+            this._putBack(this.place, thing);
             this.looked.set(key, seen_at);
             learned = true;
         }
         return learned;
+    }
+
+    /** A thing stands where it was said to be gone. */
+    _putBack(place, thing) {
+        for (const change of halves(thing).map(half => place.changes.get(half.join()))) if (change && sameThing(change.name, thing.name)) this._drop(place, change);
     }
 
     /** Notes the things near a place that were seen before it got its name. */
@@ -753,7 +764,8 @@ export class Notebook {
         const owners = by && old && this._ownersOnly(old);
         if (owners) return owners;
         if (!old && (spots.length >= MOST_SPOTS || by && spots.filter(spot => spot.by).length >= MOST_SPOTS / 2)) return { done: false, text: 'You remember as many places here as you can. The owner has to say which one to forget.' };
-        this._add(this.place, this._mark({ kind: 'spot', name, at: [...at], by, last_at: Date.now() }));
+        const before = this.place.spots.get(plainPlace(name)), forgets = before?.forgotten ?? before?.forgets; // still to be carried out
+        this._add(this.place, this._mark({ kind: 'spot', name, at: [...at], by, ...(forgets && { forgets }), last_at: Date.now() }));
         this._tidy();
         this._learnAround(at);
         this._save(this.place, true);

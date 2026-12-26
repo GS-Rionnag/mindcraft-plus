@@ -335,6 +335,58 @@ test('the owner can forget a place on a server before anything there was seen', 
     }
 });
 
+test('a home that was forgotten or moved stays so when the owner stands in the empty old house', async t => {
+    for (const change of [notes => notes.forgetPlace('home'), notes => notes.namePlace('home', [40, 64, 0]), notes => notes.namePlace('home', [5000, 64, 5000])]) {
+        const dir = folder(t), barrels = { '3,64,0': 'barrel', '3,64,2': 'barrel' };
+        const first = await visit(t, dir, 1);
+        first.see(barrels);
+        first.notes.namePlace('home', HOME);
+        for (const z of [0, 2]) first.notes.noteChest({ name: 'barrel', block: [3, 64, z] }, { coal: 1 }, false);
+        const second = await visit(t, dir, 2);
+        second.see(gone(barrels));
+        assert.ok(change(second.notes).done);
+        second.see(gone(barrels));
+        assert.deepEqual(second.notes.news, ['I take this to be "Tom\'s server".']);
+        const expected = second.lines('home').includes('- "home"');
+        const third = await visit(t, dir, 3);
+        assert.doesNotMatch(third.lines('home'), /"home" \(0, 64, 0\)/);
+        assert.equal(third.lines('home').includes('- "home"'), expected);
+    }
+});
+
+test('a door that was put back while the bot was away is no longer said to be gone, whatever it sees first', async t => {
+    for (const order of [[DOOR, BED], [BED, DOOR]]) {
+        const dir = folder(t);
+        const first = await visit(t, dir, 1);
+        first.see(THINGS);
+        first.notes.namePlace('home', HOME);
+        const second = await visit(t, dir, 2);
+        second.see({ ...BED, ...gone(DOOR) });
+        assert.match(second.recall('changed'), /oak_door .* is gone/);
+        const third = await visit(t, dir, 3);
+        for (const blocks of order) third.see(blocks);
+        assert.doesNotMatch(third.recall('changed'), /is gone/);
+        const fourth = await visit(t, dir, 4);
+        fourth.see({ ...BED, ...gone(DOOR) });
+        assert.equal(fourth.notes.news.at(-1), 'At "home" the oak_door at (2, 64, 0) is gone.', 'it is known again');
+    }
+});
+
+test('what the owner forgot stays forgotten when an agent takes the name for another place', async t => {
+    for (const seen of [false, true]) for (const twice of [false, true]) {
+        const dir = folder(t);
+        const first = await visit(t, dir, 1);
+        first.see(THINGS);
+        first.notes.namePlace('home', HOME);
+        const second = await visit(t, dir, 2);
+        assert.ok(second.notes.forgetPlace('home').done);
+        if (twice) second.notes.namePlace('home', [800, 64, 0], 'Claude');
+        assert.ok(second.notes.namePlace('home', [900, 64, 0], 'Claude').done);
+        if (seen) second.see(BED);
+        assert.match((await visit(t, dir, 3)).lines('home'), /- "home" \(900, 64, 0\).* as Claude told you/);
+    }
+});
+
 test('what changed at home can be asked for after a portal and on the next day, and for a week', async t => {
     const barrels = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`${i % 10 - 5},64,${5 + Math.floor(i / 10)}`, 'barrel']));
     const dir = await known(t, { ...THINGS, ...barrels });
@@ -434,6 +486,9 @@ test('a name is found by whole words, in every script', t => {
     for (const words of ['who messed with this door?', 'who met you there?', 'homeless']) assert.equal(saysPlace(words, 'home'), false, words);
     for (const [words, name] of [['this is home!', 'My Home'], ['go to the iron-farm now', 'iron farm'], ['go to the ironfarm', 'iron farm'], ['ここは家です', '家'], ['cafe\u0301 is here', 'caf\u00e9']]) assert.ok(saysPlace(words, name), words);
     assert.notEqual(plainPlace('\u0e1b\u0e48\u0e32'), plainPlace('\u0e1b\u0e49\u0e32'), 'forest and aunt');
+    const said = 'this is the big house beside the river on the hill north';
+    assert.ok(saysPlace(said, said.slice(8)), 'cut off at the end of a word');
+    assert.ok(saysPlace('家'.repeat(60), '家'.repeat(50)));
     const { notes } = start(t, null);
     const long = 'the place behind the two hills where the river bends';
     assert.ok(notes.namePlace(long, HOME).done);
