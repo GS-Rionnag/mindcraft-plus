@@ -328,9 +328,10 @@ async function proveLong() {
     const began = Date.now();
     while (Date.now() - began < minutes * 60_000) {
         await sleep(Math.min(60_000, minutes * 6_000));
+        await lib.driver('motion'); // the test mod keeps all movements until it is asked for them, about 2 MB a minute
         const said = await measure(RATE);
         memory.push(said.memory / 1e6);
-        if (memory.length % 5 === 0) console.log(`      ${((Date.now() - began) / 60_000).toFixed(0)} min: ${memory.at(-1).toFixed(0)} MB of memory in use, ${(statSync(file).size / 1e6).toFixed(1)} MB in the file`);
+        if (memory.length % 5 === 1) console.log(`      ${((Date.now() - began) / 60_000).toFixed(0)} min: ${memory.at(-1).toFixed(0)} MB of memory in use, ${(statSync(file).size / 1e6).toFixed(1)} MB in the file`);
     }
     await end(lib);
     const bytes = readFileSync(file);
