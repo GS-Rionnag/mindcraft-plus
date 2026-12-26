@@ -102,8 +102,8 @@ export class SimBody extends EventEmitter {
         };
         this.memory = new WorldMemory();
         this.memory.enter('sim', 'overworld');
-        this.ticks = 0;
-        this.ears = new Ears(() => this.ticks * 50);
+        this.heard_ticks = 0; // not ticks, which the simulated fight counts by itself
+        this.ears = new Ears(() => this.heard_ticks * 50);
         this.ears.enter('sim', 'overworld');
         this.creatures = []; // {id, type, x, y, z, height}, seen as blocks are
         this.has_control = false;
@@ -137,7 +137,7 @@ export class SimBody extends EventEmitter {
     }
 
     tick() {
-        this.ticks++;
+        this.heard_ticks++;
         this._turn();
         const { player } = this;
         const holds = (key) => this.has_control && this.keys.includes(key);

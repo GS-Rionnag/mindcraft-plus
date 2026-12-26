@@ -111,9 +111,9 @@ async function search(t, { creatures = [], sounds = [], target = { entity_type: 
         if (to_go) await settle(ctx);
     } } });
     prepare?.(body);
-    const begins = body.ticks + Math.max(1, ...sounds.map(({ ticks }) => ticks));
-    while (body.ticks < begins) {
-        for (const { sound = 'entity.cow.ambient', from, ticks } of sounds) if (begins - body.ticks === ticks) body.play(sound, [from.x, from.y + 1, from.z]);
+    const begins = body.heard_ticks + Math.max(1, ...sounds.map(({ ticks }) => ticks));
+    while (body.heard_ticks < begins) {
+        for (const { sound = 'entity.cow.ambient', from, ticks } of sounds) if (begins - body.heard_ticks === ticks) body.play(sound, [from.x, from.y + 1, from.z]);
         await body.nextState();
     }
     const from = body.trace.length;
