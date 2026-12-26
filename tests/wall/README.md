@@ -102,9 +102,11 @@ box "Show publicly"; notes that were sent together go together. It writes `%LOCA
 cannot be read, the page is off.
 
 **Many visitors** (`public_limits.js`): one picture a second of each game for all, 640 pixels wide, and none when nobody looks. A test that a visitor
-opens shows the same pictures. A smooth video is only for the owner's page: there is no address for it here, and `public_owner.js` never asks for it. One visitor gets 15
-answers a second after a first 90, all together 900; live and still pictures 3 MB a second, films 3 MB a second and 48 at once. The
-visitor is the address in `CF-Connecting-IP`; without it all count as one. Who is over it reads "Many people are watching, try again in a minute".
+opens shows the same pictures. The smooth video at `/video` is only for the owner's page, since it takes the graphics card: there is no address for it here, and
+`public_owner.js` never asks for it. One visitor gets 15 answers a second after a first 90, all together 900. Live and still pictures get 3 MB a second,
+films 3 MB a second and 48 at once, all other answers 1 MB a second and 40 KB for one visitor. A film ends after 5 minutes, or when its visitor takes less
+than 50 KB a second for 30 s; the browser asks for the rest. The visitor is the address in `CF-Connecting-IP`, of IPv6 its first 56 bits; without it all count
+as one. Who is over it gets an empty 503, and at `/` "Many people are watching, try again in a minute" while there are bytes for it.
 
 **Try it**
 
@@ -123,7 +125,8 @@ visitor is the address in `CF-Connecting-IP`; without it all count as one. Who i
   which would give most of them its copies: here six of seven live pictures were over the limit of 3 MB a second, and a visitor got the next one.
 
 **After a restart of the PC** `node tests/wall/start.mjs` brings up both pages and brings back one that ends. Nothing registers it. It has to be started from a
-terminal of Orca for the owner's page to send mail. Its logs are beside the settings.
+terminal of Orca for the owner's page to send mail. Its logs are beside the settings. The public page is not told the rest of that terminal's environment,
+in which there may be keys.
 
 **Before it goes on the internet**
 
@@ -131,6 +134,8 @@ terminal of Orca for the owner's page to send mail. Its logs are beside the sett
   to this PC.
 - Cloudflare needs a rule that keeps `/film/*` and `/picture/*` as long as the page says, which is 5 minutes, and `/live/*` a minute. It must not keep
   `/`, `/page.json` or `/now.json`. After the 5 minutes it asks whether the film is the same, and does not get it again.
+- Cloudflare needs a rate limiting rule for each address, for example 100 requests in 10 s. A refusal of this program is small, but only Cloudflare keeps
+  thousands of them a second off this PC and its line.
 - What the owner takes back is gone here at once, at Cloudflare after 5 minutes, and in a browser that has it after an hour. Shown again it has
   new addresses. A visitor may have saved it.
 - Cloudflare must not add scripts of its own (Web Analytics, Rocket Loader, email obfuscation): the content policy refuses them.

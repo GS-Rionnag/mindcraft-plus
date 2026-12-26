@@ -381,6 +381,35 @@ test('the public page never asks for the smooth video of a test, only for a smal
     assert.deepEqual(sent, [{ look: { tiles: { 'here/1798231387915-1': 640 }, big: null, small: true } }]);
 });
 
+test('nothing on the public side gets to the smooth video, at /video of the owner\'s page', async () => {
+    // a visitor
+    const { port, get, close } = await site({ limits: new Limits({ visitor: { per_s: 1000, most: 1000 } }) });
+    try {
+        for (const where of ['/video', '/video/', '/video.js', '/video?open=1', '/live/../video', '/%76ideo', '//video', 'http://127.0.0.1:8600/video']) {
+            assert.equal(status(await get(where)), 404, where);
+            assert.equal(status(await raw(port, `GET ${where} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n`)), 404, `web socket ${where}`);
+        }
+    } finally {
+        await close();
+    }
+    // the program itself: all that it can ask the owner's page for
+    const asked = [];
+    const { fetch: real_fetch, WebSocket: RealSocket } = globalThis;
+    globalThis.fetch = where => { asked.push(where); return Promise.resolve(new Response('{}')); };
+    globalThis.WebSocket = class extends EventTarget { constructor(where) { super(); asked.push(where); } close() {} };
+    try {
+        const owner = new OwnerPage({ port: 1 });
+        const looks = Object.getOwnPropertyNames(OwnerPage.prototype).filter(name => !['constructor', '_ask', '_json', '_hear', '_see', '_gone', 'look', 'close'].includes(name));
+        for (const name of looks) for (const id of ['x', '../video', '..', 'video']) for (const note of [undefined, 1, '../../../video']) await Promise.resolve().then(() => owner[name](id, note)).catch(() => {});
+    } finally {
+        Object.assign(globalThis, { fetch: real_fetch, WebSocket: RealSocket });
+    }
+    const wheres = [...new Set(asked.map(where => where.replace('//127.0.0.1:1', '')))].sort();
+    assert.deepEqual(wheres, ['http:/changed/all', 'http:/films', 'http:/films/video', 'http:/films/video/note/1/clip.mp4', 'http:/films/video/note/NaN/clip.mp4', 'http:/films/video/video', 'http:/films/x', 'http:/films/x/note/1/clip.mp4', 'http:/films/x/note/NaN/clip.mp4', 'http:/films/x/video', 'http:/kept/video', 'http:/kept/x', 'http:/wishes', 'ws:/live']);
+    // and what a visitor's browser gets
+    for (const name of ['app.js', 'index.html', 'off.html']) assert.doesNotMatch(readFileSync(path.join(wall_dir, 'public', name), 'utf8'), /WebSocket|VideoDecoder|["'`]\/video/, name);
+});
+
 test('a film ends when it takes too long or its visitor is too slow, and not when it only waits for its turn', async () => {
     const name = 'a'.repeat(32), size = 30e6, film = path.join(folder(), 'film.mp4');
     writeFileSync(film, Buffer.alloc(size));
