@@ -26,6 +26,7 @@ const UP_FAR = 8; // blocks for which the head may stay up after a look up, as t
 const DEEP_FAR = 15; // blocks for which it stays as low as a look at the ground took it
 const FIRST_LOOK = 3; // blocks from where the walk begins
 const BELOW = 3; // blocks under the feet from which a goal is looked down to
+const FAR_BELOW = 6; // blocks under the feet from which only a hole or a long way leads to it
 const AROUND = 5; // degrees that the view may be off it before the head follows
 const IN_VIEW = 28; // degrees up or down from the middle of the view that are surely in it
 const LOOK_FAR = 16; // blocks of a straight line judged ahead
@@ -1135,8 +1136,9 @@ class Traveller {
     _towardsBelow([low, high]) {
         const { state, plan, planned_goal: goal } = this;
         if (plan.status !== 'partial' || state.y - goal.y < BELOW) return [low, high];
-        // in the open the ground on the way shows more of what is below. Lower than this is a nod at the top of every staircase
-        const down = Math.min(this._down(goal), this.roof ? runView(this.view, false, true)[1] : this.view.run_view_slope);
+        // so low for a few steps down in the open is a nod at the top of every staircase. For a deep hole it is needed, or it does not see it
+        const deep = this.roof || state.y - goal.y > FAR_BELOW;
+        const down = Math.min(this._down(goal), deep ? runView(this.view, false, true)[1] : this.view.run_view_slope);
         return down > high ? [Math.max(low, down - AROUND), down] : [low, high];
     }
 
