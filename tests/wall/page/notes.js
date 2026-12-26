@@ -44,6 +44,9 @@ export const pairOf = (pairs, number) => (number === null ? pairs[0] : pairs.fin
 export const afterWords = (after) => !after ? 'Now. The newer film is gone' : after.same ? after.other_task ? 'Now, at the same place. It did something else there' : 'Now, at the same place'
     : after.found === false ? 'Now. The newer run did not come to this part, so this is its beginning' : 'Now. It did not come to this place, so this is the start of the chapter';
 
+/** Whether a note can be made one about a finding: there is nothing in it yet, or it is about that already. Words never move to another stretch. */
+export const canBeAbout = (note, { title, from, to }) => !note.text && !note.lines.length || note.finding === title && note.from === from && note.to === to;
+
 /** Words that were begun and have no field of their own on the page: to other films, and to notes of this one that are gone. */
 export function strayWords(all, film, dropped = null) {
     return all.filter(([, { text, film_id, id }]) => text && film_id && (film_id !== film.id || id && id !== dropped?.id && !film.notes.some(kept => kept.id === id)));
@@ -115,7 +118,7 @@ export class NoteList {
         const fixed = isFixed(kept, film);
         const where = button(does.where(kept), () => fixed && !begun(placeOf(film.id, kept.id)) ? does.show(kept) : does.open(kept));
         where.className = 'where';
-        const facts = [kept.number && `Note ${kept.number}`, kept.lines.length && 'With a drawing', !kept.state && (SENT[stateOf(kept, film)] ?? 'Not sent yet'),
+        const facts = [kept.number && `Note ${kept.number}`, kept.finding && `About "${kept.finding}"`, kept.lines.length && 'With a drawing', !kept.state && (SENT[stateOf(kept, film)] ?? 'Not sent yet'),
             more && (fixed ? 'You began to write more to it' : 'You began to change it')].filter(part => part).join('. ');
         const go_on = more && fixed ? button('Go on writing', () => does.open(kept)) : null;
         const row = make('li', kept.id === open_id ? 'on' : '', where, kept.text ? make('p', '', kept.text) : null, ...kept.states ? this._became(kept) : [],

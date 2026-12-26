@@ -80,7 +80,7 @@ whoever resolves the next sync knows what to keep.
   `tests/unit/orders.test.js`, `tests/unit/orders_asked.test.js`, `tests/unit/meetings.test.js`, `tests/unit/question.test.js`,
   `tests/make_fight_facts.js`, `src/models/claude_open.js`,
   `tests/unit/recipes.test.js`, `tests/make_recipes.js`, `tests/unit/outside_agents.test.js`, `tests/unit/see_all.test.js`,
-  `tests/wall/`, `tests/unit/wall.test.js`, `tests/unit/public_page.test.js`, `tests/unit/client_courses.test.js`, `tests/unit/company.test.js`, `tests/unit/name_tags.test.js`, `tests/unit/tag_numbers.js`, `tests/unit/use_and_trade.test.js`,
+  `tests/wall/`, `tests/unit/wall.test.js`, `tests/unit/public_page.test.js`, `tests/unit/findings.test.js`, `tests/unit/client_courses.test.js`, `tests/unit/company.test.js`, `tests/unit/name_tags.test.js`, `tests/unit/tag_numbers.js`, `tests/unit/use_and_trade.test.js`,
   `tests/unit/remember.test.js`, `tests/unit/get_iron.test.js`, `tests/unit/home.test.js`,
   `tests/unit/recording.test.js`, `tests/unit/film_room.test.js`, `tests/unit/big_*.test.js`,
   `tests/unit/path*`, `tests/unit/helpers/`,

@@ -15,6 +15,7 @@ import { createCanvas, loadImage } from 'canvas';
 import { WebSocketServer } from 'ws';
 import { Feedback } from './feedback.js';
 import { Films, sendFilm } from './films.js';
+import { foundIn, reportOf, reportPicture } from './findings.js';
 import { Far, Here } from './machines.js';
 import { LiveVideo } from './video.js';
 import { workspaces } from './orca.js';
@@ -36,7 +37,8 @@ const MOST_TILES = 1000;
 const SLOW_LINK = 512 * 1024; // bytes on the way to a page, above which it gets no more pictures
 const FILES = { '/live': ['index.html', 'text/html'], '/page.js': ['page.js', 'text/javascript'], '/page.css': ['page.css', 'text/css'],
     '/film': ['film.html', 'text/html'], '/film.js': ['film.js', 'text/javascript'], '/film.css': ['film.css', 'text/css'], '/make.js': ['make.js', 'text/javascript'], '/video.js': ['video.js', 'text/javascript'], '/seen.js': ['seen.js', 'text/javascript'], '/notes.js': ['notes.js', 'text/javascript'],
-    '/asked': ['asked.html', 'text/html'], '/asked.js': ['asked.js', 'text/javascript'], '/public.js': ['public.js', 'text/javascript'] };
+    '/asked': ['asked.html', 'text/html'], '/asked.js': ['asked.js', 'text/javascript'], '/public.js': ['public.js', 'text/javascript'],
+    '/findings.js': ['findings.js', 'text/javascript'], '/findings.css': ['findings.css', 'text/css'], '/markdown.js': ['markdown.js', 'text/javascript'], '/study': ['study.html', 'text/html'], '/study.js': ['study.js', 'text/javascript'] };
 // workspaces that build tools: what they run is a check of those, whatever the bot does in it
 const TOOL_MAKERS = (process.env.TEST_WALL_TOOLS ?? 'test-wall,test-client').split(',');
 const MOST_BODY = 4 * 1024 * 1024; // words, with the one picture they are about
@@ -470,18 +472,22 @@ export class Wall {
         return null;
     }
 
+    /** The film whose file has something beside it that an agent wrote, for a film that is still there. One that was made again has that of another. */
+    _besides({ run, file, found_at }) { return run ? file : found_at ?? null; }
+
     /** Everything about a film: when each frame shows, its notes and what came back. */
     async film(id) {
         const found = this._film(id);
         if (!found) return null;
         this._mail().catch(() => {});
-        const { file: _, was_at: __, kept: ___, run, ...known } = found.film;
+        const { file: _, was_at: __, kept: ___, found_at: ____, run, ...known } = found.film;
         // what the owner said to a note and nobody got
         const unsent = this.feedback.entries.filter(entry => entry.note && this.feedback.isUnsent(entry.id));
         const notes = found.keeper.notes(id).map(note => ({ ...note, not_sent: unsent.filter(entry => note.number && String(entry.note.number) === String(note.number)).map(({ id: letter, problem }) => ({ id: letter, problem })) }));
         const letters = this.feedback.entries.filter(entry => entry.film?.id === id && (!this.feedback.isUnsent(entry.id) || notes.some(note => note.letter === entry.id))).map(({ id: letter, state, problem, answers, at }) => ({ id: letter, state, problem, answers, at }));
         // older and gone are told for each, since the page puts one film over the other
-        return { older: null, gone: false, ...known, notes, letters, run: run ? this.recordings.about(found.film) : null, version: await this._filmVersion(found.film) };
+        const beside = this._besides(found.film);
+        return { older: null, gone: false, ...known, notes, letters, found: beside && foundIn(beside, found.film.end), run: run ? this.recordings.about(found.film) : null, version: await this._filmVersion(found.film) };
     }
 
     /** One whose letter did not go out counts as new: it can be changed, and goes with the next letter. */
@@ -532,7 +538,7 @@ export class Wall {
         const notes = keeper.notes(id).filter(entry => this._isNew(entry));
         if (!notes.length) throw new Error('There is no new note to send.');
         const files = keeper.pictures(id, notes);
-        const told = notes.map(({ from, to, from_s, to_s, text: words, lines, number: name, chapter, rows }, i) => ({ from, to, from_s, to_s, text: words, lines, number: name, chapter, rows,
+        const told = notes.map(({ from, to, from_s, to_s, text: words, lines, finding, number: name, chapter, rows }, i) => ({ from, to, from_s, to_s, text: words, lines, finding, number: name, chapter, rows,
             pictures: files.map(file => file.name).filter(file => file.startsWith(`note-${name ?? i + 1}-`)) }));
         const summary = notes.length === 1 ? notes[0].text : `${notes.length} notes to a film: ${notes.map(entry => entry.text).filter(words => words).join(' / ')}`;
         const { id: letter } = this.feedback.keep({ at: Date.now(), text: summary, test: { about: `Film: ${film.name}`, part: null }, files,
@@ -625,6 +631,16 @@ export function serve(wall, port) {
                 const file = wall.recordings.file(one, three, name);
                 if (file?.endsWith('.mp4')) return sendFilm(req, res, { file, size: statSync(file).size }, HEADERS);
                 if (file) return res.writeHead(200, { ...HEADERS, 'content-type': file.endsWith('.png') ? 'image/png' : 'image/jpeg' }).end(readFileSync(file));
+            } else if (two === 'report') {
+                const film = wall._film(one)?.film;
+                const beside = film && wall._besides(film);
+                if (beside && three) {
+                    const file = reportPicture(beside, film.end, three);
+                    if (file) return res.writeHead(200, { ...HEADERS, 'content-type': 'image/png' }).end(readFileSync(file));
+                } else {
+                    const text = beside && reportOf(beside, film.end);
+                    if (text !== null && text !== undefined) return json({ name: film.name, text });
+                }
             } else {
                 const film = await wall.film(one);
                 if (film) return json(film);
