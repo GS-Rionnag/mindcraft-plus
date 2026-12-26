@@ -730,8 +730,11 @@ function startPlace(search, from) {
     const own = search.place(x, y, z);
     if (own && !own.unknown) return own;
     const near = [];
+    let held = false; // by a block under a part of it
     for (const ox of [-0.3, 0.3]) for (const oz of [-0.3, 0.3]) {
         const nx = Math.floor(from.x + ox), nz = Math.floor(from.z + oz);
+        const under = search.cell(nx, y - 1, nz);
+        if (under?.solid && Math.abs(y - 1 + under.top - height) < 0.1) held = true;
         for (const ny of [y, y - 1]) {
             const place = search.place(nx, ny, nz);
             if (place?.stand && !place.door && Math.abs(place.height - height) < 0.1) near.push(place);
@@ -739,12 +742,13 @@ function startPlace(search, from) {
     }
     const off = (place) => Math.hypot(place.x + 0.5 - from.x, place.z + 0.5 - from.z);
     if (near.length) return near.sort((a, b) => off(a) - off(b))[0];
-    // in something that hurts or holds: any way out is a good one
+    // in something that hurts or holds: any way out is a good one. And on the very edge of a block that is no
+    // place to stand itself, such as leaves with a vine over them, it can step off
     const cell = search.cell(x, y, z);
-    if (!cell.hurts) return null;
+    if (!cell.hurts && !(held && cell.free)) return null;
     const place = {
         x, y, z, key: search.key(x, y, z), height, stand: true, swim: false, climb: false, door: false, narrow: 0,
-        floor: { ...floorOf(1), holds_back: true }, under: false, cost: 0,
+        floor: { ...floorOf(1), holds_back: cell.hurts }, under: false, cost: 0,
     };
     search.places.set(place.key, place);
     return place;
