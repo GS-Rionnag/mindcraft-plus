@@ -2,7 +2,7 @@
 // as a straight line that costs a little more. It has the same methods as Way, so the planner can use either.
 
 import { kindOf } from './kinds.js';
-import { AIR, NOT_FOR_FEET, TOPS, UNKNOWN } from './physics.js';
+import { AIR, LEAVES, NOT_FOR_FEET, TOPS, UNKNOWN } from './physics.js';
 
 const UP = 1.05, DOWN = 3.05; // blocks one can jump up, and drop without being hurt
 const BEYOND = 25; // blocks of way beyond the body that are worked out too
@@ -16,6 +16,7 @@ export const GROUND = {
     climb: 0.6, // blocks of way that a step up costs on top
     hurt: 12, // and for each half heart that a drop costs: the way one goes in the time that the planner gives for it
     drop: 4, // and a step down that one cannot jump up again, since the way on may turn out to be none
+    crown: 4, // and each block of way over leaves, as CROWN there
     // the same on top if nobody has seen how it goes on from down there: it may be a trap. As ONE_WAY of the bot's own planner
     // (src/body/path/plan.js). With this many blocks of way seen from its foot on it costs nothing on top
     blind: 15,
@@ -107,7 +108,7 @@ export class GroundWay {
             }
             if (over === UNKNOWN || over === AIR && above === UNKNOWN) unknown = true;
             if (over !== AIR || above !== AIR || TOPS[kind] > 1) continue;
-            floors.push({ x: x + 0.5, y: y + TOPS[kind], z: z + 0.5, left: Infinity, to: null, room: blocks.get(x, y + 3, z) === AIR });
+            floors.push({ x: x + 0.5, y: y + TOPS[kind], z: z + 0.5, left: Infinity, to: null, room: blocks.get(x, y + 3, z) === AIR, crown: kind === LEAVES });
         }
         let all = true;
         for (let y = 0; y < blocks.height && all; y++) all = blocks.get(x, y, z) === UNKNOWN;
@@ -173,7 +174,7 @@ export class GroundWay {
                     if (!edge) continue;
                     const to = { x: edge.x + 0.5, y: edge.y + 0.5, z: edge.z + 0.5, to: null, unknown: true };
                     to.left = this._unseen(to);
-                    Object.assign(next, { left: to.left + 1, to, ahead: 0 });
+                    Object.assign(next, { left: to.left + 1 + (floor.crown ? this.settings.crown : 0), to, ahead: 0 });
                 }
                 heap.push(next.left, floor);
             }
@@ -245,7 +246,7 @@ export class GroundWay {
                 if (up > UP || up < -settings.deepest || up > 0.6 && !floor.room || next.done) continue;
                 if (dx && dz && !(this._passes(x + dx, z, floor.y, at_y) && this._passes(x, z + dz, floor.y, at_y))) continue;
                 // straight on to where this one goes, if one can walk there in a line
-                const beyond = here.to, climb = Math.max(0, up) * settings.climb + downCost(settings, -up, here.ahead);
+                const beyond = here.to, climb = Math.max(0, up) * settings.climb + downCost(settings, -up, here.ahead) + (floor.crown ? settings.crown : 0);
                 let left = here.left + far + climb, to = null;
                 if (beyond && !beyond.unknown) {
                     const straight = (beyond.next ?? beyond).left + Math.hypot(beyond.x - floor.x, beyond.z - floor.z) + here.climbs + climb;
@@ -362,6 +363,7 @@ export class GroundWay {
                     // the top of a wall may not have been seen, but that it is one
                     return open && !(shut && (this._isWall(ax, y, az) || this._shut({ x, y, z }))) ? far - s : -1;
                 }
+                if (floor.crown) return -1;
                 if (ax === cx && az === cz) [y, last_x, last_z] = [floor.y, cx, cz];
             }
         }

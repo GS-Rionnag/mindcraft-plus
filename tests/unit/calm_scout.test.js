@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { AIR, Blocks, FULL, UNKNOWN } from '../../src/body/calm/physics.js';
+import { GroundWay } from '../../src/body/calm/ground_way.js';
+import { AIR, Blocks, FULL, LEAVES, UNKNOWN } from '../../src/body/calm/physics.js';
 import { Scout } from '../../src/body/calm/scout.js';
 
 const SEEN = [{ name: 'stone', bottom: 0, top: 1 }, { name: 'air' }];
@@ -28,4 +29,15 @@ test('not where nobody has seen the ground three blocks on, until somebody has',
     scout.learn(SEEN, cells, { x: 100, y: 50, z: 200 });
     const answers = Array.from({ length: 20 }, () => scout.after(state)); // the way is worked out anew over some states
     assert.equal(answers.at(-1), true);
+});
+
+test('its way leads round leaves, and over them where there is no other', () => {
+    const over = (wide) => {
+        const blocks = new Blocks(21, 12, 60);
+        blocks.fill(0, 0, 0, 20, 5, 59, FULL);
+        blocks.fill(10 - wide, 5, 15, 10 + wide, 5, 35, LEAVES);
+        return new GroundWay(blocks, { x: 10.5, y: 6, z: 50.5 }).floorUnder(state).left;
+    };
+    assert.ok(over(3) < 52, `${over(3)}`); // 45 straight on
+    assert.ok(over(10) > 100 && over(10) < Infinity, `${over(10)}`);
 });

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { kindOf } from '../../src/body/calm/kinds.js';
 import { random } from './learn.js';
-import { AIR, Blocks, FULL, ICE, NOT_FOR_FEET, UNKNOWN } from './physics.js';
+import { AIR, Blocks, FULL, ICE, LEAVES, NOT_FOR_FEET, UNKNOWN } from './physics.js';
 import { RESULTS } from './train.js';
 
 const EVEN = { name: 'stone', bottom: 0, top: 1 }, NOTHING = { name: 'air' };
@@ -125,7 +125,7 @@ export function surface({ blocks }, x, z) {
     for (let y = blocks.height - 1; y > 0; y--) {
         const kind = blocks.get(x, y, z);
         if (kind === AIR) continue;
-        return kind === FULL || kind === ICE ? y + 1 : null;
+        return kind === FULL || kind === ICE || kind === LEAVES ? y + 1 : null;
     }
     return null;
 }

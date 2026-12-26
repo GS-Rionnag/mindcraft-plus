@@ -29,6 +29,7 @@ const NOTHING = {
     trapdoor: false, // an open one, which is a thin panel on one side
     panel: -1, // the side a thin panel is on
     facing: -1, stairs: false, slippery: false, holds_back: false, crop: false,
+    crown: false, // leaves: they hold, but that is up in a tree
 };
 
 export const AIR = NOTHING;
@@ -66,6 +67,6 @@ export function classify(block) {
         ...NOTHING, free: false, solid: true, bottom, top, narrow,
         footing: narrow > 0 || !(NO_FOOTING.has(name) || NO_FOOTING_ENDS.test(name)),
         facing, stairs: /_stairs$/.test(name) && block.half === 'bottom' && facing >= 0,
-        slippery: SLIPPERY.has(name), holds_back: HOLDS_BACK.has(name), crop: name === 'farmland',
+        slippery: SLIPPERY.has(name), holds_back: HOLDS_BACK.has(name), crop: name === 'farmland', crown: name.endsWith('_leaves'),
     };
 }

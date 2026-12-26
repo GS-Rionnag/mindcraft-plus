@@ -341,3 +341,13 @@ test('out of lava one block deep without taking care at its edges', async () => 
         assert.ok(burns < 45, `${burns} ticks in lava`); // of 50 it dies
     }
 });
+
+test('goes down the slope and not out onto the crowns of trees that are level with it', async () => {
+    // the ground falls away by a block every two, and leaves go on level from its top, as far as another tree that leads down nowhere
+    const world = new SimWorld((x, z) => Math.max(53, 63 - Math.max(0, Math.floor((z - 4) / 2))));
+    world.fill(-3, 63, 5, 3, 63, 22, 'oak_leaves');
+    const { trace, end } = await go(world, [0, 54, 32]);
+    assert.ok(Math.hypot(end.x - 0.5, end.z - 32.5) < 1, `ended at ${end.x} ${end.y} ${end.z}`);
+    assert.ok(deepestFall(trace) <= 3.1);
+    assert.ok(trace.filter(({ y, z }) => z > 8 && y > 63.5).length < 5, 'on the leaves');
+});

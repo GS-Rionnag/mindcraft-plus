@@ -41,6 +41,8 @@ export const UNKNOWN = 3;
 export const NOT_FOR_FEET = 4;
 /** Ice, also packed ice. A foot slides on it. */
 export const ICE = 5;
+/** Leaves, which are whole to a body too. The way does not lead over them where there is another. */
+export const LEAVES = 6;
 /** The kind for a block that is solid up to a height in sixteenths, such as snow. */
 export const upTo = (sixteenths) => 8 + sixteenths;
 export const TOPS = Float64Array.from({ length: 33 }, (_, kind) => kind >= 8 ? (kind - 8) / 16 : [0, 1, 0.5, 1, 0, 1][kind] ?? 1);
