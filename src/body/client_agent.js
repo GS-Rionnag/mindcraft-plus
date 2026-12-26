@@ -29,7 +29,8 @@ import { TaskRunner } from './task_runner.js';
 import { ToldPlaces } from './told_places.js';
 
 const GAME_DATA = '26.1'; // block, item and entity names of 26.1.2, to check commands against
-const VIEW_MS = 1500; // how long a look at the surroundings serves, so that a prompt takes one and not two
+const VIEW_MS = 1500; // how long a look at the surroundings serves
+const SAME_PROMPT_MS = 100; // and after its end at least, since it can take seconds, and a prompt takes one and not two
 
 const ABOUT_BODY = `You play through the owner's own Minecraft client, with their keyboard and mouse: the character you move is theirs.
 Messages come from the owner, and your replies are shown only to them. They can take the controls back at any time, and then you stop until they ask for something.
@@ -751,7 +752,13 @@ export class ClientAgent extends Agent {
 
     /** What is in view, from the last moment. */
     recentView() {
-        if (!this.last_view || Date.now() - this.last_view.at > VIEW_MS) this.last_view = { at: Date.now(), view: this.body.view() };
+        const { at, ended } = this.last_view ?? { at: 0, ended: 0 };
+        // while one is under way there is no second. An owner who asked for something waited twice as long for the bot
+        if (Date.now() > Math.max(at + VIEW_MS, ended + SAME_PROMPT_MS)) {
+            const look = this.last_view = { at: Date.now(), ended: Infinity, view: this.body.view() };
+            const end = () => { look.ended = Date.now(); };
+            look.view.then(end, end);
+        }
         return this.last_view.view;
     }
 

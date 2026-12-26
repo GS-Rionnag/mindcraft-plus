@@ -301,3 +301,20 @@ test('the body hands control over when the client disconnects', () => {
     assert.deepEqual(events, [{ bot: true, reason: 'taken' }, { bot: false, reason: 'disconnected' }]);
     assert.equal(body.state, null);
 });
+
+test('what was seen before a death, or before it left the game, counts as seen before it was away', (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+    const link = new EventEmitter();
+    const body = new ClientBody(link);
+    const be = (more) => {
+        t.mock.timers.tick(1000);
+        link.emit('event', { event: 'state', world: 'server:a', dimension: 'overworld', x: 0, y: 64, z: 0, ...more });
+        return body.memory.back_at;
+    };
+    assert.equal(be(), 2000);
+    assert.equal(be(), 2000, 'only walking about');
+    assert.equal(be({ dead: true }), 4000);
+    assert.equal(be(), 4000);
+    link.emit('disconnected');
+    assert.equal(be(), 6000);
+});

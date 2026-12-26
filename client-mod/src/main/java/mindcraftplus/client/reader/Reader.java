@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -12,6 +13,7 @@ import net.minecraft.world.food.FoodProperties;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.CrossbowItem;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.ItemEnchantments;
 
@@ -21,6 +23,11 @@ public final class Reader {
 
     static double round(double value) {
         return Math.round(value * 1000) / 1000.0;
+    }
+
+    /** The highest of these levels of light that is reached, or 0. */
+    private static int step(int light, int some, int full) {
+        return light >= full ? full : light >= some ? some : 0;
     }
 
     public static JsonObject self(Minecraft minecraft) {
@@ -44,6 +51,11 @@ public final class Reader {
         state.addProperty("food", player.getFoodData().getFoodLevel());
         state.addProperty("dead", player.isDeadOrDying());
         state.addProperty("dimension", Sight.name(minecraft.level.dimension().identifier()));
+        // how bright it is where the eyes are: with the night in it, and what daylight there is by day. As a person tells it, so not the
+        // exact number: dark, dim or bright, and under the sky, under trees or away from both
+        BlockPos eyes = BlockPos.containing(player.getEyePosition());
+        state.addProperty("light", step(minecraft.level.getMaxLocalRawBrightness(eyes), 4, 10));
+        state.addProperty("sky", step(minecraft.level.getBrightness(LightLayer.SKY, eyes), 9, 15));
         state.addProperty("gamemode", minecraft.gameMode.getPlayerMode().getName());
         return state;
     }
