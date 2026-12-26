@@ -1,5 +1,5 @@
 // Plays one filmed day of the big run in which the real Claude decides, on nzxt:
-//   node tests/client/courses/big/claude_day.js [--from <commit>]
+//   node tests/client/courses/big/claude_day.js [--first] [--from <commit>]
 // The owner allowed three on one day of the calendar, over all agents. The count is claude_days.json beside the recordings on this PC, and
 // there.mjs has one of its own for whoever does not come through here. The film comes to results/<name>/recordings, and not to the owner's page by itself.
 
@@ -14,14 +14,14 @@ import { hideBin } from 'yargs/helpers';
 import { recordings_folder } from '../../recording/store.js';
 import { book, cleanResults, dateOf, settle } from './claude.js';
 
-const argv = yargs(hideBin(process.argv)).option('from', { type: 'string', describe: 'The commit to play, if not this workspace as it is' }).strict().parse();
+const argv = yargs(hideBin(process.argv)).option('first', { type: 'boolean', describe: 'Before all others: only for a day that the owner watches' }).option('from', { type: 'string', describe: 'The commit to play, if not this workspace as it is' }).strict().parse();
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
 const count = path.join(recordings_folder(), 'claude_days.json');
 const now = new Date();
 const name = `claude-${dateOf(now)}-${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}`;
 
 book(count, { run: name, now });
-const { status } = spawnSync(process.execPath, ['tests/remote/remote.mjs', '--claude', '--games', '1', '--minutes', '40', '--with', 'tests/client/courses/results/land/worlds', ...argv.from ? ['--from', argv.from] : [], '--',
+const { status } = spawnSync(process.execPath, ['tests/remote/remote.mjs', '--claude', ...argv.first ? ['--first'] : [], '--games', '1', '--minutes', '40', '--with', 'tests/client/courses/results/land/worlds', ...argv.from ? ['--from', argv.from] : [], '--',
     'node', 'tests/client/courses/run.js', '--suite', 'big', '--courses', 'day', '--film', '--claude', '--name', name], { cwd: root, stdio: 'inherit' });
 const results = path.join(root, 'tests/client/courses/results', name);
 if (existsSync(results)) {
