@@ -5,7 +5,8 @@
 // README.md here says how it works. While no page is open it does nothing at all.
 
 import { Buffer } from 'node:buffer';
-import { readFileSync, realpathSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFileSync, readdirSync, realpathSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import process from 'node:process';
@@ -35,6 +36,9 @@ const TOOL_MAKERS = (process.env.TEST_WALL_TOOLS ?? 'test-wall,test-client').spl
 const MOST_BODY = 4 * 1024 * 1024; // words, with the one picture they are about
 const MOST_NOTE = 24 * 1024 * 1024; // with the pictures that were drawn on
 const HEADERS = { 'content-security-policy': "default-src 'self'; img-src 'self' blob: data:; frame-ancestors 'none'", 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' };
+
+// an open page loads itself anew when the server that comes back has other files
+const VERSION = readdirSync(path.join(here, 'page')).sort().reduce((hash, name) => hash.update(readFileSync(path.join(here, 'page', name))), createHash('sha256')).digest('hex').slice(0, 12);
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const folder = (text) => String(text ?? '').replaceAll('\\', '/').toLowerCase().replace(/\/$/, '');
@@ -309,6 +313,7 @@ export class Wall {
     connect(socket) {
         const page = { tiles: {}, big: null, told: new Map() };
         this.pages.set(socket, page);
+        this._send(socket, { version: VERSION });
         this._wake();
         this._tellFeedback(socket);
         this._tellRuns();

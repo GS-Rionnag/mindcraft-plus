@@ -545,7 +545,13 @@ function gotPicture(data) {
     if (tiles.has(key)) showIn(tiles.get(key), picture);
 }
 
+let version = null; // of the files of this page
+
 function got(message) {
+    if (message.version) {
+        if (version && version !== message.version) location.reload(); // what was begun is in the browser's storage
+        version = message.version;
+    }
     if (message.keys) {
         for (const run of message.runs) runs.set(run.key, run);
         keys = message.keys;
