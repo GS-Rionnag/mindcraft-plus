@@ -170,6 +170,7 @@ export class Wrist {
         this.yaw = yaw;
         this.speed = 0;
         this.by_size = limits.turn_by_size ?? null;
+        this.free = { top: this.top, change: this.change };
         this.size = 0; // degrees that the turn under way has to go at most
     }
 
@@ -184,6 +185,16 @@ export class Wrist {
         this.speed = Math.min(top, Math.max(-top, Math.min(this.speed + change, Math.max(this.speed - change, want))));
         const steps = Math.round(this.speed / this.step);
         this.yaw += steps * this.step;
+        return steps;
+    }
+
+    /** Goes along a line that is soft itself: no faster than the hand can, but without a start and an end of its own. */
+    follow(wish) {
+        const { step, free: { top, change } } = this, off = Math.max(-top, Math.min(top, wish - this.yaw));
+        this.speed = Math.min(this.speed + change, Math.max(this.speed - change, off));
+        this.size = 0;
+        const steps = Math.round(this.speed / step);
+        this.yaw += steps * step;
         return steps;
     }
 

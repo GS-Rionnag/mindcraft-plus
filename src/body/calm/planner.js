@@ -84,7 +84,7 @@ export class Planner {
         const { next, later } = this, fingers = this.fingers.copy(), wrist = Object.assign(Object.create(Wrist.prototype), this.wrist);
         const unsteady = this.unsteady?.twin(), mouse = this.mouse?.twin();
         return Array.from({ length: count }, (_, i) => {
-            const steps = wrist.tick(next.yaw[Math.min(i, next.yaw.length - 1)]), keys = fingers.tick(next.keys[Math.min(i, next.keys.length - 1)]);
+            const wish = next.yaw[Math.min(i, next.yaw.length - 1)], steps = next.soft ? wrist.follow(wish) : wrist.tick(wish), keys = fingers.tick(next.keys[Math.min(i, next.keys.length - 1)]);
             return { keys: unsteady ? unsteady.tick(keys) : keys, mouse: mouse ? mouse.tick(steps) : steps };
         });
     }
@@ -116,7 +116,7 @@ export class Planner {
     }
 
     _do(best) {
-        const { out, group } = this, steps = this.wrist.tick(best.yaw[0]);
+        const { out, group } = this, steps = best.soft ? this.wrist.follow(best.yaw[0]) : this.wrist.tick(best.yaw[0]);
         this.told = this.fingers.tick(best.keys[0]);
         const before = { unsteady: this.unsteady?.twin(), mouse: this.mouse?.twin() };
         out.mouse = this.mouse ? this.mouse.tick(steps) : steps;
@@ -125,7 +125,7 @@ export class Planner {
         this.did.push({ keys: this.told, really: out.keys, mouse: steps, before });
         const old = this.did[this.did.length - 2 - this.delay];
         if (old) old.before = null;
-        for (const plan of group) {
+        for (const plan of best.soft ? [...group, best] : group) {
             // the end of a plan stays as it was for one more tick
             plan.keys.copyWithin(0, 1);
             plan.yaw.copyWithin(0, 1);

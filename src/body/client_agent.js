@@ -13,6 +13,7 @@ import { useVersion } from '../utils/mcdata.js';
 import { profileDefaults } from '../utils/profiles.js';
 import { handleTranslation } from '../utils/translator.js';
 import { getReady } from './calm/calm_walk.js';
+import { styleNames } from './calm/style.js';
 import { ClientBody } from './client_body.js';
 import { clientActions, clientQueries, endedByStop } from './client_commands.js';
 import { ClientLink, clientConfig } from './client_link.js';
@@ -132,7 +133,7 @@ export class ClientAgent extends Agent {
         const link = new ClientLink(clientConfig());
         // not in bots/, where loading an older session deletes what is newer
         this.body = new ClientBody(link, new Notebook(`./memories/${this.name}`, undefined, './memories'));
-        this.body.calm = settings.client_walk === 'calm';
+        this.body.calm = settings.client_walk === 'calm' ? {} : styleNames().includes(settings.client_walk) ? { style: settings.client_walk } : false;
         if (this.body.calm) getReady();
         this.runner = new TaskRunner(this.body, TASKS);
         this.driver = { name: this.name };

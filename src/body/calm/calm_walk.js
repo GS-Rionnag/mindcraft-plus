@@ -1,16 +1,20 @@
 import { Worker } from 'node:worker_threads';
 import { distance, flatDistance } from '../skills/look.js';
+import { threatsTo } from '../skills/danger.js';
 import { kindOf } from './kinds.js';
+import { forTheWalker } from './leave.js';
 import { LIMITS } from './limits.js';
 import { KEYS, UNKNOWN } from './physics.js';
 
 // Walks over dry ground by the calm planner (calm_planner.js), which thinks in a thread of its own (thinker.js). It knows
-// neither water nor ladders nor doors, and says so: then the walker of travel.js gets the body past them.
+// neither water nor ladders nor doors nor stairs and is slow at deep edges, and says so: then the walker of travel.js gets the body past them.
 
 export const SIZE = { width: 96, height: 64, length: 96 }; // the piece of world it plans in, in blocks
 export const EDGE = 24; // blocks from its side at which it takes the next piece, if the goal is not in this one
 const NO_NEARER = 160; // states without getting nearer, after which it gives up
 const NO_WAY = 40; // and states in which it knows no way at all
+const WEAK = 10; // half hearts below which it has no habits
+const FOES_EACH = 5; // states from one look for foes to the next
 const HUNGRY = 6; // food at which nobody can sprint
 const NAMES = Object.keys(KEYS);
 
@@ -75,11 +79,14 @@ export class Doubts {
 /**
  * @param {boolean} [options.going] - it was on its way already, so it does not look around before it goes.
  * @param {function(): {x, y, z, radius}} goal - asked again and again, since what is walked to can move
+ * body.calm.style is the name of a style (style.js), with body.calm.mood and body.calm.seed for its luck. None if there is none.
  * body.calm.how can hold other settings and another view for the planner, for the lab to compare.
  * @returns {Promise<{there: boolean, why?: string, stuck?: boolean, thinking?: Object}>} thinking: how long the ticks took it
  */
 export async function calmWalk(ctx, goal, { going = false } = {}) {
     const { body } = ctx, { memory } = body, worker = thread(), id = ++walks;
+    const { style: name, mood, seed: luck } = body.calm ?? {}, seed = Math.floor(Math.random() * 2 ** 31), style = name ? { name, mood, seed: (luck ?? seed) + id } : null;
+    let foes = false, states = 0, before;
     let state = await ctx.nextState(), to = goal(), low = lowOf(state, to), failed = null, left = Infinity, over = false, ended;
     const doubts = new Doubts(state.health);
     const box = () => ({ low, size: SIZE, cells: memory.box(low, SIZE, kindOf, UNKNOWN) });
@@ -102,10 +109,11 @@ export async function calmWalk(ctx, goal, { going = false } = {}) {
     memory.on('seen', seen);
     const result = { there: false };
     try {
-        worker.postMessage({ what: 'begin', id, box: box(), start: { ...state }, goal: to, how: body.calm?.how, going, seed: Math.floor(Math.random() * 2 ** 31) });
+        worker.postMessage({ what: 'begin', id, box: box(), start: { ...state }, goal: to, how: { ...body.calm?.how, style }, going, seed });
         const { world, dimension } = state;
         for (;;) {
             result.why = failed ? failed.message : state.world !== world || state.dimension !== dimension ? 'in another world' : notByFoot(state);
+            if (!result.why && distance(state, to) > to.radius) result.why = forTheWalker(memory, state, before);
             if (result.why) break;
             if (distance(state, to) <= to.radius && state.on_ground) {
                 result.there = true;
@@ -126,7 +134,9 @@ export async function calmWalk(ctx, goal, { going = false } = {}) {
                 doubts.anew();
             }
             const { tick, x, y, z, yaw, pitch } = state;
-            worker.postMessage({ what: 'state', state: { tick, x, y, z, yaw, pitch } });
+            if (style && states++ % FOES_EACH === 0) foes = threatsTo(body, state).length > 0;
+            worker.postMessage({ what: 'state', state: { tick, x, y, z, yaw, pitch, wary: foes || state.health < WEAK } });
+            before = state;
             state = await ctx.nextState();
         }
     } finally {
@@ -135,6 +145,7 @@ export async function calmWalk(ctx, goal, { going = false } = {}) {
         worker.postMessage({ what: 'end' });
         if (body.has_control) await body.hold([]).catch(() => {});
         result.thinking = await thinking;
+        if (style) result.style = style;
         worker.off('message', answer);
         worker.off('error', gone);
     }

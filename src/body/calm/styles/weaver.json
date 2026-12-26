@@ -1,0 +1,27 @@
+{
+    "about": [
+        "Goes left and right over open ground while it runs and jumps. A new style is another file like this one, and its name is the file's.",
+        "Two numbers in brackets are the least and the most: each time one between them is taken by chance.",
+        "habits: weight is how often it is chosen beside the others. sides: how many times it goes to one side and then to the other.",
+        "degrees: how far the view goes to a side. hold: ticks of a twentieth of a second it stays there. turn: ticks it takes to go over to the other side, longer is softer.",
+        "jump: whether it jumps all the while. tired: the part of its chance that is left right after it was used. fresh: ticks until that is back.",
+        "rest: ticks without a habit after one. ahead: blocks of level, open ground that a habit needs in front, wide: and to each side.",
+        "slower: the most time that a habit may cost, in percent against the quickest way it knows.",
+        "moods: what each mood does to the chance, the degrees and the rest. Danger, a drop, a roof and little health switch habits off in every mood."
+    ],
+    "slower": 4,
+    "ahead": 6.5,
+    "wide": 1,
+    "rest": [6, 36],
+    "habits": {
+        "weave": { "weight": 6, "sides": [3, 8], "degrees": [10, 22], "hold": [1, 14], "turn": [11, 19], "jump": true, "tired": 0.45, "fresh": 160 },
+        "slant": { "weight": 1.5, "sides": [1, 2], "degrees": [8, 18], "hold": [22, 50], "turn": [12, 20], "jump": true, "tired": 0.2, "fresh": 300 },
+        "hops": { "weight": 1.5, "sides": [1, 1], "degrees": [0, 4], "hold": [24, 60], "turn": [10, 16], "jump": true, "tired": 0.3, "fresh": 240 }
+    },
+    "moods": {
+        "hurry": { "chance": 0.5, "degrees": 0.6, "rest": 1.5 },
+        "normal": { "chance": 1, "degrees": 1, "rest": 1 },
+        "playful": { "chance": 1.5, "degrees": 1.15, "rest": 0.5 },
+        "careful": { "chance": 0.25, "degrees": 0.6, "rest": 3 }
+    }
+}

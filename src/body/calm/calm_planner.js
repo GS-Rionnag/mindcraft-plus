@@ -6,6 +6,7 @@ import { LIMITS, PERSON } from './limits.js';
 import { normal, random } from './luck.js';
 import { AIR, FULL, KEYS, UNKNOWN, touched } from './physics.js';
 import { PLAN, Planner, arrival, newPlayer } from './planner.js';
+import { Style, readStyle } from './style.js';
 
 /**
  * What the calm planner goes by. A movement costs ticks, so that hands and view do nothing for nothing. Tuned on the lab's
@@ -52,6 +53,15 @@ const HALT = 10; // ticks in which one comes to rest
 const SNEAKLESS = 127 & ~KEYS.sneak; // ducked, it got into gaps too low to stand in, where the way knows no floor, and stayed there
 const ASIDE = KEYS.left | KEYS.right;
 const STEP = LIMITS.degrees_per_step;
+const NO_EFFORT = { turn: 0, start: 0, back: 0, rest: 0, press: 0, jump: 0, side: 0, backwards: 0 };
+// for the habits of a style
+const FAR = 14; // blocks to the place on its way whose direction it goes in
+const LEFT = 10; // blocks to the goal from which on it begins none, and it ends one at half of that
+const CLEAR = 4; // blocks over the feet that nothing may be in: a jump hits a lower roof
+const NEAR_HOLE = 4; // blocks to a drop within which it has none
+const ASKEW = 12; // degrees by which the view may be off the way when one begins
+const PATIENCE = 8; // ticks in a row that one may cost too much before it is broken off
+const ROUGH = 2.5; // ticks by which two estimates of the same plan can differ
 
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
 
@@ -61,7 +71,7 @@ export class CalmPlanner extends Planner {
      * @param {Blocks} blocks - what is known, which is kept up to date with learn()
      * @param {{start: {x, y, z, yaw}, goal: {x, y, z}}} walk - in the box's own numbers
      */
-    constructor(blocks, { start, goal }, { settings = EASY, allowed = SNEAKLESS, ...options } = {}) {
+    constructor(blocks, { start, goal }, { settings = EASY, allowed = SNEAKLESS, style = null, ...options } = {}) {
         super({ blocks, start, goal: null }, new GroundWay(blocks, goal, settings), { settings, allowed, ...options });
         this._aimFor(goal);
         this.blocks = blocks;
@@ -74,6 +84,8 @@ export class CalmPlanner extends Planner {
         this.nodding = options.mouse ? random((options.seed ?? 1) + 31000) : null;
         this.turned = { way: 0, at: -100 }; // the last movement of the view, and when
         this.out.down = 0; // mouse steps down
+        this.style = style && new Style(readStyle(style.name), style.seed ?? options.seed ?? 1, style.mood);
+        this.wary = false; // whether something is on that leaves no room for habits, such as a fight. Whoever knows sets it
     }
 
     _aimFor(goal) {
@@ -279,10 +291,106 @@ export class CalmPlanner extends Planner {
         return Math.max(0, off - LOOKS) * this.settings.eyes;
     }
 
+    _choose() {
+        const best = super._choose();
+        return this.style ? this._inStyle(best) : best;
+    }
+
+    /** What the style would like to do here, if it is allowed: it is no danger and costs hardly any time. Else the best plan. */
+    _inStyle(best) {
+        const { style, now, settings, wrist } = this, t = this.did.length, going = style.now !== null;
+        if (going && t >= style.now.ends) {
+            style.end(t);
+            return best;
+        }
+        const way_on = this._farOn();
+        if (way_on === null || !this._isOpen(way_on, going)) {
+            style.end(t);
+            return best;
+        }
+        if (!going) {
+            const off = wrap(wrist.yaw - way_on);
+            if (!now.on_ground || Math.abs(off) > ASKEW) return best;
+            style.begin(t, off);
+            if (!style.now) return best;
+            this.heading = way_on;
+        } else this.heading += Math.max(-1.5, Math.min(1.5, wrap(way_on - this.heading) * 0.1)); // the place it goes for changes, the view should not jump
+        const plan = this._styled(t);
+        this.time_only = true;
+        const least = this._rate(best, Infinity), loss = this._rate(plan, Infinity) - least;
+        this.time_only = false;
+        const cheap = loss < settings.ahead * style.style.slower / 100 + ROUGH;
+        this.dear = cheap ? 0 : (this.dear ?? 0) + 1;
+        // one under way is not broken off for a tick in which it seems to cost more: that would be a jerk
+        if (cheap || going && this.dear < PATIENCE && loss < HURT / 2) return plan;
+        if (going) style.end(t);
+        else style.cancel(t);
+        return best;
+    }
+
+    _styled(t) {
+        const { style, heading, wrist, settings: { ahead } } = this, yaw = new Float32Array(ahead);
+        let at = wrist.yaw, last = style.at(t), off = wrap(heading + last - at);
+        for (let i = 0; i < ahead; i++) {
+            const next = style.at(t + i + 1), mend = off * 0.1; // what the hand did otherwise is made good bit by bit, or the view trembles
+            at += next - last + mend;
+            off -= mend;
+            last = next;
+            yaw[i] = at;
+        }
+        return { keys: new Uint8Array(ahead).fill(KEYS.forward | KEYS.sprint | (style.now.jump ? KEYS.jump : 0)), yaw, soft: true };
+    }
+
+    /** The direction of the farthest place on its way that it can go to in a line, or null if it does not know the way. */
+    _farOn() {
+        const { way, now } = this, floor = way.floorUnder(now);
+        if (!floor) return null;
+        let to = way.next(now);
+        const from = { x: now.x, y: floor.y, z: now.z };
+        for (let node = to.node?.to; node && !node.unknown && Number.isFinite(node.x) && Math.hypot(node.x - now.x, node.z - now.z) < FAR && way.line(from, node); node = node.to) to = node;
+        return Math.hypot(to.x - now.x, to.z - now.z) < 1 ? null : Math.atan2(now.x - to.x, to.z - now.z) * 180 / Math.PI;
+    }
+
+    /** Whether there is room for a habit: open ground that it knows, no roof, no drop, not nearly there. */
+    _isOpen(way_on, going) {
+        this.shut = this._shutBy(way_on, going);
+        return !this.shut;
+    }
+
+    /** Whether there is a fall that hurts near by, to the sides or ahead. */
+    _dropAhead(y, dx, dz) {
+        const { now, blocks } = this, feet = Math.floor(y + 0.01);
+        for (let ahead = -1; ahead <= NEAR_HOLE + 2; ahead++) for (let side = -NEAR_HOLE; side <= NEAR_HOLE; side++) {
+            const x = Math.floor(now.x + dx * ahead - dz * side), z = Math.floor(now.z + dz * ahead + dx * side);
+            let down = 0;
+            while (down <= DEEP && blocks.get(x, feet - down, z) === AIR) down++;
+            if (down > DEEP) return true;
+        }
+        return false;
+    }
+
+    /** What is in the way of a habit, or null. */
+    _shutBy(way_on, going) {
+        const { way, now, blocks, style: { style }, any_hole } = this;
+        if (this.wary) return 'wary';
+        if (way.left(now) < (going ? LEFT / 2 : LEFT)) return 'nearly there';
+        const { y } = way.floorUnder(now), dx = -Math.sin(way_on * Math.PI / 180), dz = Math.cos(way_on * Math.PI / 180), far = going ? style.ahead / 2 : style.ahead;
+        if (any_hole && this._dropAhead(y, dx, dz)) return 'a drop';
+        for (const side of [0, -style.wide, style.wide]) {
+            const from = { x: now.x - dz * side, y, z: now.z + dx * side };
+            if (side && !way.line({ x: now.x, y, z: now.z }, from) || !way.line(from, { x: from.x + dx * far, z: from.z + dz * far })) return side ? 'too narrow' : 'something ahead';
+            for (let s = 0; s < far; s++) for (let up = 2; up < CLEAR; up++) {
+                const kind = blocks.get(Math.floor(from.x + dx * s), Math.floor(y + 0.01) + up, Math.floor(from.z + dz * s));
+                if (kind !== AIR && kind !== UNKNOWN) return 'a roof';
+            }
+        }
+        return null;
+    }
+
     /** Ticks to the goal if it did this, and what the movements cost. */
     _try(plan, luck = -1) {
         const start = luck < 0 ? null : this._start(luck), unsteady = start?.unsteady, mouse = start?.mouse;
-        const { trial, way, course: { goal }, settings, did, later, before } = this, { effort } = settings, n = did.length;
+        const { trial, way, course: { goal }, settings, did, later, before } = this, effort = this.time_only ? NO_EFFORT : settings.effort, n = did.length;
         Object.assign(trial, start?.player ?? this.now);
         const fingers = (this.other_fingers ??= this.fingers.copy()).become(this.fingers), wrist = Object.assign(this.other_wrist ??= new Wrist(0), this.wrist), hurt = trial.damage, told = this.told_keys ??= [];
         let steps_before = did[n - 1]?.mouse ?? 0, stood = this.level ?? trial.y, toil = 0, paid = false, pressed = this.told ?? 0, { way: turned, at: turned_at } = this.turned;
@@ -297,7 +405,7 @@ export class CalmPlanner extends Planner {
             before.yaw = trial.yaw;
             before.on_ground = trial.on_ground;
             before.keys = trial.keys;
-            const steps = wrist.tick(plan.yaw[t]), keys = told[t] = fingers.tick(plan.keys[t]);
+            const steps = plan.soft ? wrist.follow(plan.yaw[t]) : wrist.tick(plan.yaw[t]), keys = told[t] = fingers.tick(plan.keys[t]);
             const turn = (mouse ? mouse.tick(steps) : this.mouse ? steps_before : steps) * STEP;
             steps_before = steps;
             if (steps) {

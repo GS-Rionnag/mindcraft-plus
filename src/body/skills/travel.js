@@ -1,5 +1,6 @@
 import { Planning } from '../path/plan.js';
 import { calmWalk, notByFoot } from '../calm/calm_walk.js';
+import { QUIET, forTheWalker } from '../calm/leave.js';
 import { distance, flatDistance, yawTo } from './look.js';
 import { HURTS, isHidden, isOpaque, lineOver, swimOver, withInferred } from './ground.js';
 import { AirSearch, SWIM_STATES, isDeep, swimLength, wayToLand, wayUp } from './air.js';
@@ -61,7 +62,7 @@ const MAX_RESCUES = 3; // before it gives up a way that runs out of air
 const NEAR_LAND = 32; // blocks it swims to land when it ends in deep water
 const PAST = 0.5; // blocks past a place beside a ladder that it heads for, to get off in that direction and to the middle of it
 const DRY_STATES = 30; // on land after water or a ladder, after which the calm planner goes on
-const MAX_TURNS = 20; // times it does so in one walk
+const MAX_TURNS = 40; // times it does so in one walk
 const ON_FOOT = new Set(['walk', 'step', 'drop']);
 
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
@@ -1800,16 +1801,18 @@ class BackOnLand extends Error {}
 /** As far as the calm planner brings it, with the walker for what that cannot do. Off unless body.calm is set. */
 async function goCalmly(ctx, goal) {
     for (let turn = 0; turn < MAX_TURNS; turn++) {
-        const { there, stuck, why, thinking } = await calmWalk(ctx, goal);
-        ctx.body.emit('calm', { there, why, thinking });
+        const { there, stuck, why, thinking, style } = await calmWalk(ctx, goal, { going: turn > 0 });
+        ctx.body.emit('calm', { there, why, thinking, style });
         if (there || stuck) return;
-        // the walker has it until it has been on dry ground for a while
+        // the walker has it until it has been on dry ground for a while, or past the edge or the door
+        const { memory } = ctx.body, enough = notByFoot(ctx.body.state) ? DRY_STATES : QUIET;
         const past = Object.create(ctx);
-        let dry = 0;
+        let dry = 0, before;
         past.nextState = async () => {
             const state = await ctx.nextState();
-            dry = state.on_ground && !notByFoot(state) ? dry + 1 : 0;
-            if (dry > DRY_STATES) throw new BackOnLand();
+            dry = notByFoot(state) || forTheWalker(memory, state, before) ? 0 : state.on_ground ? dry + 1 : dry;
+            before = state;
+            if (dry > enough && state.on_ground) throw new BackOnLand();
             return state;
         };
         try {

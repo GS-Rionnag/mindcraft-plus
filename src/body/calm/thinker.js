@@ -67,6 +67,7 @@ function step({ state }, newest) {
     here.yaw = mind.wrist.yaw + ((here.yaw - mind.wrist.yaw + 180) % 360 + 360) % 360 - 180;
     while (coming.length && coming[0].at <= t - mind.delay) mind.learn(coming[0].types, coming.shift().cells, low);
     if (!newest && mind.next) return mind.skip(mind.did.length, here);
+    mind.wary = state.wary;
     const began = performance.now();
     let late = false;
     mind.until = began + THINK_MS;
@@ -88,7 +89,7 @@ function work() {
         if (message.what === 'begin') begin(message);
         else if (message.what === 'end') {
             for (const list of [times, plays]) list.sort((a, b) => a - b);
-            parentPort.postMessage({ id: walk, ended: { ticks: mind.did.length, late: late_ticks, astray: mind.astray, middle: times[times.length >> 1] ?? 0, worst: times.at(-1) ?? 0, plays: plays[plays.length >> 1] ?? 0 } });
+            parentPort.postMessage({ id: walk, ended: { ticks: mind.did.length, late: late_ticks, astray: mind.astray, middle: times[times.length >> 1] ?? 0, worst: times.at(-1) ?? 0, plays: plays[plays.length >> 1] ?? 0, habits: mind.style?.log } });
             mind = null;
         } else if (!mind) continue;
         else if (message.what === 'move') move(message);
