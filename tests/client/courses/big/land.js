@@ -1,5 +1,5 @@
-// What people left on the land of the big run, as commands: a small house, a footbridge with two planks missing, a rock with coal by the stream, and
-// an old mine. Where they go comes from search.js, and how high the ground is from a map of survey.js. Nothing here depends on one land.
+// What people left on the land of the big run, as commands: a small house, a footbridge with two planks missing, a rock with coal by the stream,
+// an old mine, and a path with lanterns to it. Where they go comes from search.js, and how high the ground is from a map of survey.js. Nothing here depends on one land.
 
 const SIDES = { east: [1, 0], south: [0, 1], west: [-1, 0], north: [0, -1] };
 const NAMES = Object.keys(SIDES);
@@ -93,6 +93,30 @@ function rock(land, { far, over }) {
     return null;
 }
 
+const POSTS = 9; // blocks from one post of the path to the next
+/** The path from the bridge to the mine, trodden into the grass, with a lantern on a post now and then. Trees stand over it where they did. */
+function path(land, { far, mine: at, into }) {
+    const [dx, dz] = SIDES[into];
+    const way = land.way(far, [at[0] - dx, at[1] - dz], 200);
+    const commands = [];
+    const on = new Set(way.map(String));
+    let due = POSTS - 3; // steps to the next post, or to the first spot after that where one can stand
+    way.forEach(([x, z], i) => {
+        const y = land.ground([x, z]);
+        // here and there it is grown over
+        if (i % 7 !== 3) commands.push(`fill ${x} ${y} ${z} ${x} ${y} ${z} dirt_path replace grass_block`);
+        commands.push(`fill ${x} ${y + 1} ${z} ${x} ${y + 3} ${z} air replace #minecraft:leaves`);
+        if (due-- > 0) return;
+        const post = [[0, 1], [0, -1], [1, 0], [-1, 0]].map(([dx, dz]) => [x + dx, z + dz]).find(spot => land.dry(spot) && !land.logs(spot) && !on.has(String(spot)) && land.ground(spot) === y);
+        if (!post) return;
+        due = POSTS - 1;
+        const [px, pz] = post;
+        commands.push(`fill ${px - 1} ${y + 1} ${pz - 1} ${px + 1} ${y + 4} ${pz + 1} air replace #minecraft:leaves`,
+            `fill ${px} ${y + 1} ${pz} ${px} ${y + 2} ${pz} spruce_fence`, `setblock ${px} ${y + 3} ${pz} lantern`);
+    });
+    return { commands };
+}
+
 const LOOSE = ['air', 'cave_air', 'water', 'lava', 'gravel', 'sand', 'dirt'];
 const DOWN = 6; // the ladder of the mine, in blocks
 
@@ -133,7 +157,7 @@ function mine(land, { mine: at, into }) {
 
 /** Everything on a site of search.js: the commands, and the places by name. */
 export function build(land, site) {
-    const parts = { house: house(land, site), bridge: bridge(land, site), rock: rock(land, site), mine: mine(land, site) };
+    const parts = { house: house(land, site), bridge: bridge(land, site), rock: rock(land, site), path: path(land, site), mine: mine(land, site) };
     const [x, z] = site.wood;
     // between the wood and the hill
     const cows = [0.4, 0.5, 0.6].map((part, i) => [0, 1].map(axis => Math.round(site.wood[axis] + (site.mine[axis] - site.wood[axis]) * part + (axis ? i * 2 : -i * 3)))).filter(at => land.dry(at) && !land.logs(at));

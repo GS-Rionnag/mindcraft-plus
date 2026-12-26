@@ -200,7 +200,7 @@ test('the house, the bridge and the mine stand on the land, and their places can
     const all = [...blocks.values()];
     const count = (name) => all.filter(block => block.startsWith(name)).length;
     assert.equal(count('iron_ore'), 2);
-    assert.ok(count('coal_ore') >= 6 && count('ladder') >= 6 && count('lantern') === 1);
+    assert.ok(count('coal_ore') >= 6 && count('ladder') >= 6 && count('lantern') >= 4);
     assert.equal(count('cobblestone') + all.filter(block => /_log/.test(block)).length, 0, 'nothing a wish asks for');
     assert.ok(creatures.length >= 1);
 });
