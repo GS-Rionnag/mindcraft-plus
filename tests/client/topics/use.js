@@ -7,7 +7,7 @@ import { driver, focus, home, server, status } from '../lib/game.js';
 import { connectApp, first } from '../lib/outside.js';
 import { doing } from '../lib/wall.js';
 
-export const about = 'The bot uses tools on animals and blocks, and buys from a villager without a trade too many';
+export const about = 'The bot uses things on animals and blocks, and buys from a villager without a trade too many';
 
 const times = Number(process.env.USE_TIMES ?? 1);
 const only = process.env.USE_SCENES?.split(',');
