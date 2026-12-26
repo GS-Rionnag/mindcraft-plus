@@ -121,6 +121,7 @@ export class SimBody extends EventEmitter {
     }
 
     async _run() {
+        this.game_clock.start(); // not for one that only moves with another, which has its own _run
         while (this.running) {
             this.game_clock.tick();
             this.tick();

@@ -14,11 +14,14 @@ Date.now = () => clocks.getStore()?.now() ?? real.now();
 performance.now = () => clocks.getStore()?.thought() ?? real.thought();
 
 export class GameClock {
-    /** From here on this is the clock of the function that makes it, and of all that it calls. */
     constructor() {
         this.at = real.now();
         this.think = real.thought();
         this.stopped = null; // when, by the real clock
+    }
+
+    /** From here on this is the clock of the function that calls it, and of all that this calls. For a body that ticks by itself. */
+    start() {
         clocks.enterWith(this);
     }
 

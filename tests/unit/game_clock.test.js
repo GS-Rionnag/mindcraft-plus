@@ -1,7 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
+import { MiningBody } from './helpers/mining_body.js';
+import { ScreenBody } from './helpers/screen_body.js';
+import { SeeingBody } from './helpers/seeing_body.js';
 import { SimBody, SimWorld } from './helpers/sim_body.js';
+import { SimFight } from './helpers/sim_fight.js';
+import { SimMiner } from './helpers/sim_miner.js';
 
 const states = async (body, count) => {
     for (let i = 0; i < count; i++) await new Promise(resolve => { body.once('state', resolve); });
@@ -22,6 +27,45 @@ test('for who plays a simulated body the clock goes by its ticks, also beside ot
     };
     for (const off of await Promise.all([10, 40, 200].map(play))) assert.ok(off <= 50, `off by ${off} ms`);
 });
+
+/** Another player who moves with the body and does not tick by itself. */
+class Friend extends SimBody {
+    constructor(world) {
+        super(world);
+        this.stop();
+    }
+    _run() { return Promise.resolve(); }
+}
+class WithFriend extends SimBody {
+    constructor(world) {
+        super(world);
+        this.friend = new Friend(world);
+    }
+}
+
+const BODIES = {
+    SimBody: () => new SimBody(new SimWorld()),
+    SimMiner: () => new SimMiner(new SimWorld(), {}, () => 0.5),
+    SimFight: () => new SimFight(new SimWorld(), {}, { mobs: [{ type: 'cow', x: 3, z: 3 }] }),
+    SeeingBody: () => new SeeingBody(new SimWorld()),
+    'a body with another beside it': () => new WithFriend(new SimWorld()),
+    MiningBody: () => new MiningBody(),
+    ScreenBody: () => new ScreenBody(),
+};
+for (const [name, make] of Object.entries(BODIES)) {
+    test(`the clock goes by the ticks of ${name}`, async () => {
+        const body = make();
+        try {
+            await states(body, 1);
+            const began = Date.now();
+            await states(body, 100);
+            assert.equal(Date.now() - began, 5000);
+        } finally {
+            clearInterval(body.timer);
+            body.stop?.();
+        }
+    });
+}
 
 test('a machine that is slow does not take away the time to think', async () => {
     const body = new SimBody(new SimWorld());
