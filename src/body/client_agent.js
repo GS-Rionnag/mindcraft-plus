@@ -29,7 +29,7 @@ const VIEW_MS = 1500; // how long a look at the surroundings serves, so that a p
 const ABOUT_BODY = `You play through the owner's own Minecraft client, with their keyboard and mouse: the character you move is theirs.
 Messages come from the owner, and your replies are shown only to them. They can take the controls back at any time, and then you stop until they ask for something.
 $VISION_MODE
-For now you can only look around, go to places, dig and collect blocks, eat or place what is in your hotbar, equip and discard items, craft, use chests and furnaces, and fight. If asked for more, say that you cannot do it yet.
+For now you can only look around, go to places, dig and collect blocks, eat or place what is in your hotbar, equip and discard items, craft, use chests and furnaces, follow somebody, stay, move away, give things to players, and fight. If asked for more, say that you cannot do it yet.
 `;
 
 const VISION_MODES = {
@@ -503,7 +503,9 @@ export class ClientAgent extends Agent {
             if (!this.mayAct()) return;
             this.cut.task = null; // it does something else now
             result = await this.runner.run(name, params, this.driver);
-        });
+            // following somebody is over when something else is wanted, and not after the usual 10 minutes
+        }, TASKS[name]?.lasts ? { timeout: -1 } : {});
+        if (result?.status === 'interrupted' && result.by === 'owner' && result.message) this.bot.modes.behavior_log += `What ${name} did until then: ${result.message}\n`;
         if (result?.status === 'done' || result?.status === 'failed') return `Action output:\n${result.message}`;
     }
 

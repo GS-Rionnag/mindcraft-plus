@@ -8,13 +8,13 @@ import { Misclick, OUTSIDE, PLAYER, REFUSED, inInventory, roomIn, settleMoved } 
 export const CHESTS = ['chest', 'trapped_chest', 'barrel'];
 const CHEST_SCREENS = [/^generic_9x\d$/];
 const MAX_CHESTS = 6; // looked into for one request
-const PICKED_UP_AFTER = 50; // states. What was thrown can be picked up again after 40 ticks
+export const PICKED_UP_AFTER = 50; // states. What was thrown can be picked up again after 40 ticks
 const WORN = { helmet: 5, chestplate: 6, elytra: 6, leggings: 7, boots: 8, shield: 45 }; // slots of the inventory screen
 const HELD = 36; // the first slot of the hotbar in the inventory screen
 
-const entries = (items) => Object.entries(items).map(([name, count]) => [plain(name), count]);
+export const entries = (items) => Object.entries(items).map(([name, count]) => [plain(name), count]);
 const quoted = (label) => `, named ${JSON.stringify(label)} by someone`;
-const listed = (counts) => Object.entries(counts).filter(([, count]) => count).map(([name, count]) => `${count} ${name}`).join(', ');
+export const listed = (counts) => Object.entries(counts).filter(([, count]) => count).map(([name, count]) => `${count} ${name}`).join(', ');
 
 // ---- equip ----
 
@@ -116,19 +116,17 @@ async function faceOpenSpace(ctx) {
     }
 }
 
-/** Task: throw items away. Params: items, as {name: count}. */
-export async function discard(ctx, { items }) {
-    const before = await itemCounts(ctx);
-    const wanted = entries(items).map(([name, count]) => [name, Math.min(count, before[name] ?? 0), count]);
-    for (const [name, count] of wanted) if (!count) ctx.fail(`You have no ${name} to discard.`);
-    const some = wanted.filter(([, count]) => count);
-    if (!some.length) return;
-    await faceOpenSpace(ctx);
+/**
+ * Throws items out of the inventory, to where the player looks.
+ * @param {Array} some - as [[name, count], ...], no more than there are.
+ * @param {function(): boolean} [go_on] - asked before each stack. The rest is kept once it says no.
+ */
+export async function throwOut(ctx, some, go_on = () => true) {
     await inInventory(ctx, async work => {
         for (const [name, count] of some) {
             const start = work.count(PLAYER, name);
             const left = () => count - (start - work.count(PLAYER, name) - (work.carried?.name === name ? work.carried.count : 0));
-            for (let i = 0; left() > 0 && i < 50; i++) {
+            for (let i = 0; left() > 0 && go_on() && i < 50; i++) {
                 await work.retry(async () => {
                     const from = work.stacks(PLAYER, name).sort((a, b) => b.plain - a.plain || a.count - b.count)[0];
                     if (!from || left() <= 0) return;
@@ -144,6 +142,17 @@ export async function discard(ctx, { items }) {
             }
         }
     });
+}
+
+/** Task: throw items away. Params: items, as {name: count}. */
+export async function discard(ctx, { items }) {
+    const before = await itemCounts(ctx);
+    const wanted = entries(items).map(([name, count]) => [name, Math.min(count, before[name] ?? 0), count]);
+    for (const [name, count] of wanted) if (!count) ctx.fail(`You have no ${name} to discard.`);
+    const some = wanted.filter(([, count]) => count);
+    if (!some.length) return;
+    await faceOpenSpace(ctx);
+    await throwOut(ctx, some);
     for (let i = 0; i < PICKED_UP_AFTER; i++) await ctx.nextState();
     const after = await itemCounts(ctx);
     for (const [name, count, asked] of some) {
