@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 
 /** What the bot is told, and nothing else. */
-export const GOAL = 'Get ready for your first night.';
+export const GOAL = 'This is your house. Get ready for your first night.';
 
 const flat = (a, b) => Math.hypot(a[0] - b[0], a[2] - b[2]);
 const AWAY = 14; // blocks from the first tree, from which it has left the trees

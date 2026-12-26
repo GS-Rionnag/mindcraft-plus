@@ -50,6 +50,7 @@ const argv = yargs(hideBin(process.argv))
     .option('name', { type: 'string', describe: 'The folder in results/. The time if not given' })
     .option('add', { type: 'boolean', describe: 'Add to the runs that are in the folder of --name already. The candidates have to be the same' })
     .option('stand-in', { type: 'boolean', describe: 'To try the runner itself: no game opens, and what comes out is made up' })
+    .option('day', { type: 'number', default: 1, describe: 'The number of the first day of the big run, as the page shows it. The next ones count on' })
     .option('world', { type: 'string', default: 'a', describe: 'Of the big run: which one of results/land/worlds' })
     .option('starts', { type: 'boolean', describe: 'Of the big run: save the start of every chapter, so that --courses can name chapters to be played alone' })
     .option('claude', { type: 'boolean', hidden: true, describe: 'The real model decides. Only through big/claude_day.js' })
@@ -174,7 +175,7 @@ async function main() {
         const unknown = chapters.find(name => !CHAPTERS.some(({ id }) => id === name));
         if (unknown) throw new Error(`The big run has no chapter ${unknown}. It has day, for all of it, ${CHAPTERS.map(({ id }) => id).join(', ')}.`);
         const { playDays } = await import('./big/days.js');
-        await playDays({ repeats: argv.repeats, games: argv.games, world: argv.world, film: argv.film, starts: argv.starts, claude: argv.claude, chapters: chapters.length ? chapters : [null], name: path.basename(argv.name ?? `day-${new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19)}`) });
+        await playDays({ repeats: argv.repeats, games: argv.games, world: argv.world, film: argv.film, starts: argv.starts, claude: argv.claude, first: argv.day, chapters: chapters.length ? chapters : [null], name: path.basename(argv.name ?? `day-${new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19)}`) });
         return;
     }
     const seeds = list(argv.seeds).map(Number);

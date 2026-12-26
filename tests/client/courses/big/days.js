@@ -25,9 +25,9 @@ export function describeDay({ dir, result, seconds, chapters, questions }) {
     return `${result}, ${seconds} s, of these ${Math.round(thought)} s thinking over ${questions} questions; ${chapters.join(' > ')}; odd moments: ${Object.entries(counts).map(([kind, count]) => `${KINDS[kind].name} ${count}`).join(', ') || 'none'}`;
 }
 
-/** @param {{repeats: number, games: number, name: string, world: string, film: boolean, starts: boolean, claude: boolean, chapters: string[]}} how - filmed days go where the owner is shown them. starts
+/** @param {{repeats: number, games: number, name: string, world: string, film: boolean, starts: boolean, claude: boolean, first: number, chapters: string[]}} how - first is the number of the first day. filmed days go where the owner is shown them. starts
  * saves the start of every chapter, and chapters are then played alone from there */
-export async function playDays({ repeats, games, name, world, film = false, starts = false, claude = false, chapters = [null] }) {
+export async function playDays({ repeats, games, name, world, film = false, starts = false, claude = false, first = 1, chapters = [null] }) {
     const out = path.join(here, '../results', name);
     // what a run on another machine leaves outside its own code never comes back, and nobody deletes it there. to_page.js brings it on
     const recordings = film && !claude && !process.env.MINDCRAFT_TESTS_RUN ? recordings_folder() : path.join(out, 'recordings');
@@ -49,7 +49,7 @@ export async function playDays({ repeats, games, name, world, film = false, star
             const number = next++;
             await new Promise(resolve => {
                 let day = null;
-                const child = fork(path.join(here, 'day.js'), [], { env: { ...process.env, CLIENT_TEST_SLOT: String(slot), BIG_DAY: JSON.stringify({ ...about, chapter: jobs[number], starts: starts ? saved(number + 1) : null, day: number + 1 }) } });
+                const child = fork(path.join(here, 'day.js'), [], { env: { ...process.env, CLIENT_TEST_SLOT: String(slot), BIG_DAY: JSON.stringify({ ...about, chapter: jobs[number], starts: starts ? saved(number + 1) : null, day: first + number }) } });
                 child.on('message', message => { day = message.day; });
                 child.on('exit', () => {
                     days.push({ ...day ?? { result: 'was not played' }, day: number + 1, chapter: jobs[number] });
