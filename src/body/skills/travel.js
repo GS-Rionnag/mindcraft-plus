@@ -11,6 +11,7 @@ const THINK_MS = 15; // of a state, which is 50 ms. Nearly all plans take less
 const REST_MS = 35; // and while it stands and waits for the plan, where nothing is late but the plan
 // The head moves only for a reason. Any pitch in here shows the ground ahead, so one in here is kept
 const WALKING = [5, 35];
+const EYES_ON = 45; // degrees between the way and whom it goes to, within which it walks with its eyes on them
 const UPHILL = [-15, 12]; // what is over the head further on has to be seen too
 const IN_VIEW = 28; // degrees up or down from the middle of the view that are surely in it
 const LOOK_FAR = 16; // blocks of a straight line judged ahead
@@ -115,7 +116,14 @@ class Traveller {
 
     /** The pitch nearest to the present one that is between two. */
     keep([low, high]) {
-        return clamp(this.aimed?.pitch ?? this.state.pitch, low, high);
+        return clamp(this._eyes()?.pitch ?? this.aimed?.pitch ?? this.state.pitch, low, high);
+    }
+
+    /** The direction to a creature that it goes to and keeps its eyes on, {yaw, pitch}, while that is in view. Null for any other journey. */
+    _eyes() {
+        const at = this.ctx.eyes_on?.();
+        const flat = at && flatDistance(at, this.state);
+        return flat > 1 ? { yaw: yawTo(this.state, at), pitch: Math.atan2(this.state.eye - at.y - at.height * 0.6, flat) * 180 / Math.PI } : null;
     }
 
     /** The pitch nearest to the present one that has a point in view. */
@@ -897,7 +905,10 @@ class Traveller {
         // what comes after the straight line needs a slow and exact start
         const care = following && !ON_FOOT.has(following.type) && following.type !== 'swim';
         // in a jump or a fall one keeps looking where one goes
-        if (!this.airborne || left > 1.5 || falling) this.aim(yaw, this._pitch(yaw, line), left < 1.5 ? 8 : 2.5); // close to it, a small step turns the way to it a lot
+        const eyes = line && !falling && !care && !(line.rises[0] < 3) && left > 1.5 ? this._eyes() : null;
+        const looks = eyes && Math.abs(wrap(eyes.yaw - yaw)) < EYES_ON; // to the side it goes with the feet, and not with the view
+        if (looks) this.aim(eyes.yaw, this._pitch(yaw, line), 5);
+        else if (!this.airborne || left > 1.5 || falling) this.aim(yaw, this._pitch(yaw, line), left < 1.5 ? 8 : 2.5); // close to it, a small step turns the way to it a lot
 
         if (!state.on_ground && !state.in_water) {
             if (falling || this.airborne_to) return this._steerInAir(this.airborne_to ?? to);
@@ -920,7 +931,7 @@ class Traveller {
         if (slow && this.speed > 0.13) return this.hold([]);
         // turning, it slides on as it went, and may slide over an edge
         if (off > 20 && this._brake(to).length) return this.hold(this._brake(to));
-        const keys = off > 45 ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : ['forward'];
+        const keys = off > (looks ? 12 : 45) ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : ['forward'];
         if (sprint) keys.push('sprint');
         this.held_running = [...keys];
         if (jump || state.in_water) keys.push('jump');
