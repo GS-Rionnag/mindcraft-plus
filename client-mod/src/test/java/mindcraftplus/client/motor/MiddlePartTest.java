@@ -116,6 +116,25 @@ class MiddlePartTest {
     }
 
     @Test
+    void aBlowOutOfAJumpLandsInTheMiddleTooAndTheViewGoesThereOnlyOnce() {
+        Random random = new Random(1);
+        double up = 0.5;
+        for (double[] kind : new double[][] {KINDS[0], KINDS[1], KINDS[2]}) for (int i = 0; i < 50; i++) for (double end = 2; end <= 2.7; end += 0.1) {
+            MiddlePart part = MiddlePart.any(random);
+            // it walks up during the jump, and the blow falls where the eyes are half a block higher
+            double start = part.falling(creature(kind, 3.6 + kind[0] / 2, 0), EYE.y + up, 3.6, 5);
+            double pitch = start;
+            for (double away = 3.6; away >= end; away -= 0.1) pitch = part.falling(creature(kind, away + kind[0] / 2, 0), EYE.y + up, away, pitch);
+            Vec3 eye = EYE.add(0, up, 0);
+            AABB it = creature(kind, end + kind[0] / 2, 0);
+            Vec3 on = it.clip(eye, eye.add(Heights.way(0, pitch).scale(20))).orElseThrow();
+            double height = (on.y - it.minY) / it.getYsize();
+            assertTrue(height > MiddlePart.LOW - 0.01 && height < MiddlePart.HIGH + 0.06, kind[1] + " high, " + end + " blocks: at " + height);
+            assertTrue(Math.abs(pitch - start) < 6, kind[1] + " high, " + end + " blocks: from " + start + " to " + pitch);
+        }
+    }
+
+    @Test
     void whereItStoodIsForgottenAfterAWhile() {
         Stood stood = new Stood();
         assertEquals(70, stood.height(70));
