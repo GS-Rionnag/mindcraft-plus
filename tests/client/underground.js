@@ -28,11 +28,25 @@ async function drop(x, z) {
             const now = await status();
             return Math.max(Math.abs(now.x - x), Math.abs(now.z - z)) < range + 2;
         }, 3).catch(() => false);
-        if (came) return;
+        if (came) {
+            // it comes from above, and may slide or swim for a moment
+            let last = await status();
+            await until('the player to stand', async () => {
+                await sleep(200);
+                const now = await status();
+                const still = Math.hypot(now.x - last.x, now.y - last.y, now.z - last.z) < 0.001;
+                last = now;
+                return still;
+            }, 10).catch(() => false);
+            return;
+        }
         console.log(`      there is no ground within ${range} blocks of ${x}, ${z}`);
     }
     throw new Error(`There is no ground near ${x}, ${z}`);
 }
+
+/** Whether nothing but leaves is over the player, by the game's own map of heights. */
+const inTheOpen = async () => /passed/i.test((await driver('console', { command: 'execute as @p at @s positioned over motion_blocking_no_leaves if entity @s[distance=..1.5]' })).text);
 
 async function main() {
     about('The bot digs down in natural ground and gets back up into the open');
@@ -64,9 +78,9 @@ async function main() {
         say(`place ${i}, down to ${Math.round(low.y - top.y)}`, (down.done && Math.round(top.y - low.y) === DEPTH || / because of (a drop|lava|water|.*may have built|.*would come down on you)|Get on dry ground first/.test(down.text)) && down.least === 20, down);
         const back = await task(app, 'goToSurface');
         const now = await status();
-        // down a slope the first steps lie in the open too: each of those has grass on it
-        const slope = Number(/(\d+) grass_block/.exec(down.text)?.[1] ?? 0);
-        say(`place ${i}, back up to ${Math.round(now.y - top.y)}`, back.done && now.y > top.y - Math.max(3, slope + 1) && back.least === 20, back);
+        // down a slope the first steps lie in the open too, so it can be out before it is as high as it was
+        const open = await inTheOpen();
+        say(`place ${i}, back up to ${Math.round(now.y - top.y)}${open ? ', in the open' : ''}`, back.done && (open || now.y > top.y - 3) && back.least === 20, back);
 
         // a hole that it never saw the way into
         await focus();
