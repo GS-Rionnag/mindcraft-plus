@@ -224,7 +224,7 @@ OutsideAgents ─────┘                  src/body/skills/              
   against a side of another, for other skills to use. When lava or water comes in it stops for good: from a stair down it
   climbs out, and above a stair up it closes the hole, since lava runs down after one. Its report says which of them worked.
 - `outside.js` tells whether the player is out in the open, from `sky` in the state (the daylight where its eyes are) and what
-  was seen around it. `body.way_out` is where it last was so, which is the way out of a cave or mine it went into.
+  was seen around it. `skills/pit.js` tells the foot of a pit or ravine from that. `body.way_out` is where it last was so, which is the way out of a cave or mine it went into.
 - `skills/screen.js` is the hands in an inventory screen. `Work` compares every click with what the game's rules make of it
   (`afterClick`), and after a misclick puts down what is on the cursor and looks again. `inScreen` closes the screen
   whatever happens. `container.js` gets to a chest, table or furnace and opens it, `items.js` equips, discards and uses
