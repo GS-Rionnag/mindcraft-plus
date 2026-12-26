@@ -1,6 +1,6 @@
 # The big run
 
-One long day in one piece of natural land. The bot is told one thing, `/bot !goal("Get ready for your first night.")`, and nearly everything that the
+One long day in one piece of natural land. The bot is told one thing, `/bot !goal("This is your house. Get ready for your first night.")`, and nearly everything that the
 small courses check comes up by itself: a chest, a jump, felling, crafting, rough ground, a mine, digging down, a furnace, and the way home.
 
 **It is easier than a normal game.** No monsters come, also not underground, the sun stands still in the morning, and who dies stands at the house again with everything

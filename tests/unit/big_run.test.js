@@ -16,7 +16,7 @@ import { Land as Survey, sites } from '../client/courses/big/search.js';
 import { LiveRows } from '../client/recording/live.js';
 import { strictFormat, stringifyTurns } from '../../src/utils/text.js';
 
-const GOAL = 'Get ready for your first night.';
+const GOAL = 'This is your house. Get ready for your first night.';
 const profile = JSON.parse(readFileSync(new URL('../../profiles/defaults/_default.json', import.meta.url), 'utf8'));
 const DOCS = ['goTo', 'lookAt', 'collectBlocks', 'consume', 'placeHere', 'discard', 'craftRecipe', 'viewChest', 'takeFromChest', 'putInChest', 'smeltItem', 'endGoal'];
 const MAX_MESSAGES = 30; // as in settings.js, and three quarters of them are shortened at once as in history.js
