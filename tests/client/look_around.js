@@ -466,11 +466,11 @@ const SCENES = {
     async film_heard() {
         await server('difficulty easy'); // endermen are not there in a peaceful world
         for (const line of ['place feature oak -12 -60 9', 'place feature birch 9 -60 14', 'fill 16 -60 -4 16 -58 2 cobblestone', 'setblock 7 -60 9 hay_block',
-            'fill 5 -60 -13 11 -56 -8 oak_planks', 'fill 6 -59 -12 10 -57 -9 air', 'setblock 4 -59 -10 glass', 'setblock 8 -58 -8 glass']) await server(line);
+            'fill 3 -60 -9 11 -56 -6 oak_planks', 'fill 4 -59 -8 10 -57 -7 air', 'setblock 6 -58 -6 glass', 'setblock 8 -58 -6 glass']) await server(line);
         await filmed([
-            { name: 'enderman', at: [5, -60, -6], thing: THINGS.enderman, sounds: 'enderman' },
+            { name: 'enderman', at: [8, -60, -3], thing: THINGS.enderman, sounds: 'enderman' },
             { name: 'cow', at: [-9, -60, 0], thing: THINGS.cow, sounds: 'cow' },
-            { name: 'hidden', at: [8, -60, -15], thing: THINGS.cow, sounds: 'cow' }, // behind the house
+            { name: 'hidden', at: [7, -60, -11], thing: THINGS.cow, sounds: 'cow' }, // behind the house
             { name: 'silent', at: [-9, -60, 0], thing: THINGS.cow },
         ]);
     },
@@ -490,8 +490,11 @@ async function filmed(scenes) {
             await sleep(600);
             await driver('film', { name: `look-${name}-${way}-` });
             await sleep(500);
-            if (sounds) await sound(sounds, [at[0] + 0.5, at[1], at[2] + 0.5]);
-            await sleep(600);
+            const heard = await heardWhile(async () => {
+                if (sounds) await sound(sounds, [at[0] + 0.5, at[1], at[2] + 0.5]);
+                await sleep(600);
+            });
+            check(`${name}, ${way}: ${sounds ? 'the sound is heard' : 'nothing is heard'}`, heard.length === (sounds ? 1 : 0), JSON.stringify(heard));
             const { at: head, ...row } = await play(`${way} ${task}`, params);
             await sleep(1200);
             await driver('film');
