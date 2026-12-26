@@ -98,13 +98,14 @@ const OFFSETS = [];
 for (let x = -22; x <= 22; x++) for (let z = -22; z <= 22; z++) for (let y = -9; y <= 6; y++) if (Math.hypot(x, z) <= 22) OFFSETS.push([x, y, z]);
 OFFSETS.sort((a, b) => Math.hypot(...a) - Math.hypot(...b));
 const NEAR = OFFSETS.findIndex(at => Math.hypot(...at) > 7);
+const same = (a, b) => a.every((v, i) => v === b[i]);
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
 
 export class SimBody extends EventEmitter {
     /**
      * @param {Notebook} [notes] - what it remembers from an earlier day.
-     * @param {number} [start.view_ticks] - how long a look over the whole view takes. With it the body also tells only blocks
-     *   in view when asked for some, and those that stay in view again after 160 ticks, as the mod does.
+     * @param {number} [start.view_ticks] - how long a look over the whole view takes. With it the body also tells those that
+     *   stay in view again after 160 ticks, as the mod does.
      */
     constructor(world, { x = 0.5, y = 64, z = 0.5, yaw = 0, pitch = 0, view_ticks = 0 } = {}, notes = new Notebook()) {
         super();
@@ -447,20 +448,6 @@ export class SimBody extends EventEmitter {
         return this.view_ticks > 0 && this.lived - (this.told_at.get(placeKey(...cell)) ?? -Infinity) >= 160;
     }
 
-    /** Whether a ray to the middle of a block reaches it, inside the view. */
-    _seesBlock(at) {
-        const eye = this.player.pos.offset(0, 1.62, 0);
-        const way = [at[0] + 0.5 - eye.x, at[1] + 0.5 - eye.y, at[2] + 0.5 - eye.z], away = Math.hypot(...way);
-        const [yaw, pitch] = this._angles({ x: at[0] + 0.5, y: at[1] + 0.5, z: at[2] + 0.5 });
-        if (Math.abs(wrap(yaw - this.yaw)) > 51 || Math.abs(pitch - this.pitch) > 35) return false;
-        let seen = false;
-        this._ray(way.map(v => v / away), away, (cell, kind, hit) => {
-            seen = cell.every((n, i) => n === at[i]);
-            return seen || hit && kind.seen.name !== 'glass';
-        });
-        return seen;
-    }
-
     // ---- as ClientBody ----
 
     nextState() {
@@ -489,8 +476,37 @@ export class SimBody extends EventEmitter {
         for (const type of Object.values(blocks)) type.count = type.nearest.length;
         return { blocks, entities: [] };
     }
+    /** Those of them that are in view now, as in Sight.java, which the memory learns too. */
     blocksAt(positions) {
-        return Promise.resolve(positions.filter(at => !this.view_ticks || this._seesBlock(at)).map(at => this.memory.get(...at)).filter(block => block));
+        const seen = positions.filter(at => this._seesBlock(at));
+        if (seen.length) this.memory.learn({ world: 'sim', dimension: 'overworld', types: seen.map(at => this.world.kind(...at).seen), cells: seen.flatMap((at, i) => [i, ...at]) });
+        return Promise.resolve(seen.map(([x, y, z]) => ({ x, y, z, ...this.world.kind(x, y, z).seen })));
+    }
+    /** By the middle of each side and points towards its corners, or for what a body passes through by points up its middle. */
+    _seesBlock(cell) {
+        const { pos } = this.player;
+        const eye = [pos.x, pos.y + 1.62, pos.z];
+        const forward = this._forward();
+        const yaw = this.yaw * Math.PI / 180, pitch = this.pitch * Math.PI / 180;
+        const right = [-Math.cos(yaw), 0, -Math.sin(yaw)], up = [-Math.sin(yaw) * Math.sin(pitch), Math.cos(pitch), Math.cos(yaw) * Math.sin(pitch)];
+        const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        const { boxes, outline = boxes } = this.world.kind(...cell);
+        const [box] = outline;
+        const points = box ? [0, 1, 2].flatMap(axis => [0, 0.4, -0.4].flatMap(a => [0, 0.4, -0.4].map(b => {
+            const parts = [a, b];
+            return cell.map((v, i) => v + (i !== axis ? (box[i] + box[i + 3]) / 2 + parts.shift() * (box[i + 3] - box[i]) : eye[i] > v + (box[i] + box[i + 3]) / 2 ? box[i + 3] : box[i]));
+        }))) : [0, 0.35, -0.35].map(height => [cell[0] + 0.5, cell[1] + 0.5 + height, cell[2] + 0.5]);
+        return points.some(point => {
+            const to = point.map((v, i) => v - eye[i]);
+            const depth = dot(to, forward), length = Math.hypot(...to);
+            if (depth <= 0 || Math.abs(dot(to, right)) > depth * 1.24 || Math.abs(dot(to, up)) > depth * 0.7) return false;
+            let seen = false;
+            this._ray(to.map(v => v / length), length + 0.05, (at, other, hit) => {
+                seen = same(at, cell);
+                return seen || hit && other.seen.name !== 'glass';
+            });
+            return seen;
+        });
     }
     aimAt(point) { return this._act(() => { this.aim = { point }; }); }
     aimAlong(yaw, pitch) { return this._act(() => { this.aim = { yaw, pitch }; }); }

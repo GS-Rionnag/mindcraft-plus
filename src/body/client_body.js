@@ -68,6 +68,7 @@ export class ClientBody extends EventEmitter {
                 this.sight_memory.enter(event.world, event.dimension); // the notes go by it, also while see-all is on
                 this.notes.enter(event.world, event.dimension);
                 for (const seen of this.early.splice(0)) if (seen.world === event.world && seen.dimension === event.dimension) notes.see(seen);
+                if (!this.state || event.dead) this.memory.back_at = this.sight_memory.back_at = Date.now(); // it was out of this world, or dead
                 this._doubt(event);
                 // its own death, seen to happen. With the program started while dead it does not know when that was
                 if (!event.dead) this.notes.stand(event);

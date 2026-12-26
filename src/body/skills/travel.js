@@ -63,6 +63,13 @@ const MAX_RESCUES = 3; // before it gives up a way that runs out of air
 const NEAR_LAND = 32; // blocks it swims to land when it ends in deep water
 const PAST = 0.5; // blocks past a place beside a ladder that it heads for, to get off in that direction and to the middle of it
 const ON_FOOT = new Set(['walk', 'step', 'drop']);
+const SMALL_DROP = 1.1; // blocks, which are walked down without a look at where one lands
+const KNOWN_MS = 5 * 60 * 1000; // for which a landing that was seen is taken to be there still
+const LOOK_BEFORE = 2; // blocks before the edge at which the eyes go down for it, so that they are there in time
+const LANDING_IN_VIEW = 34; // degrees from the middle of the view, which ends at 35. With more the eyes go down further than they have to
+const EYES = 1.62; // blocks over the feet
+const UP_AGAIN = 5.5; // degrees that the eyes come up at once after such a glance, so that the horizon is in the picture again. With 7 there were more nods: the rest comes with the way
+const AT_EDGE = 0.8; // blocks from the middle of the landing under a drop, where it comes into view
 
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
 const clamp = (value, low, high) => Math.min(Math.max(value, low), high);
@@ -138,6 +145,8 @@ class Traveller {
         this.felt = new Map(); // blocks that turned out not to be what it remembers, on the way to air
         // for finding air. A way that failed on foot may still do
         this.waters = { get: (x, y, z) => { const key = `${x},${y},${z}`; return this.felt.get(key) ?? this.memory.get(x, y, z) ?? this.been.get(key); } };
+        this.glanced = Infinity; // how low the eyes went for a glance at a landing, until they are up again
+        this.seen_again = new Map(); // when the mod said that a block is in view, by place
         this.own = new Map(); // what must be where the body is, seen or not. It counts more than an old look
         const seen = (x, y, z) => this.own.get(`${x},${y},${z}`) ?? this.memory.get(x, y, z);
         this.world = {
@@ -987,6 +996,7 @@ class Traveller {
     // ---- moving ----
 
     _move() {
+        this._checkLanding();
         const move = this.moves[this.index];
         this.waiting = false;
         if (this._homeFirst(move)) return;
@@ -998,6 +1008,65 @@ class Traveller {
             return this.rest();
         }
         return this[`_${move.type}`](move, from);
+    }
+
+    /**
+     * The next jump or deep drop near ahead. The floor there may be gone since it was seen, so if that is long ago it has to be in
+     * view again before the feet leave the ground. The mod tells only what is in view, so it is asked in every state, and for all
+     * landings ahead, since one look may show a whole flight of them.
+     */
+    _checkLanding() {
+        const { state, moves } = this;
+        const height = ([x, y, z]) => y + (this.world.get(x, y, z)?.top ?? 0);
+        const ahead = [];
+        for (let i = this.index; i < moves.length && flatDistance(middle(moves[i].to), state) < LOOK_FAR; i++) {
+            const { type, to } = moves[i], from = moves[i - 1]?.to ?? this.start ?? blockOf(state);
+            if (type !== 'jump' && !(type === 'drop' && height(from) - height(to) > SMALL_DROP)) continue;
+            const own = this.memory.get(...to);
+            // what one comes down on. A layer of snow has no top, but hides the block under it
+            const floor = own?.top !== undefined || own?.liquid || own?.name === 'snow' ? to : [to[0], to[1] - 1, to[2]];
+            ahead.push({ to, type, floor, eye: type === 'drop' ? height(from) + EYES : state.eye, near: flatDistance(middle(to), state) < flatDistance(middle(from), middle(to)) + LOOK_BEFORE });
+        }
+        this.landing = ahead[0] ?? null;
+        const unsure = ahead.filter(landing => this._unsure(landing));
+        // with the block to stand in, where something may have come
+        if (unsure.length) this._ask(this.body.blocksAt(unsure.flatMap(({ to, floor }) => floor === to ? [to] : [to, floor])).then(seen => {
+            for (const { x, y, z, name } of seen) if (name === this.memory.get(x, y, z)?.name) this.seen_again.set(`${x},${y},${z}`, Date.now());
+        }));
+    }
+
+    /** Whether the floor of a landing has yet to come into view again, as after a day. What was seen a few minutes ago is not checked again, unless something changed there. */
+    _unsure(landing = this.landing) {
+        if (!landing) return false;
+        const floor = this.memory.get(...landing.floor);
+        return !floor || this._isOld(floor) || this.memory.changedNear(landing.to, 2, this._seenAt(floor));
+    }
+
+    _seenAt({ x, y, z, seen_at }) {
+        return Math.max(seen_at, this.seen_again.get(`${x},${y},${z}`) ?? 0);
+    }
+
+    _isOld(block) {
+        const at = this._seenAt(block);
+        return Date.now() - at > KNOWN_MS || at < this.memory.back_at;
+    }
+
+    /** The usual pitch, but for a glance at the landing ahead, no lower than shows it from the edge. As soon as it is seen the eyes come up again. */
+    _overEdge(usual) {
+        const { landing, state } = this;
+        const pitch = usual(); // in any case, since it counts how far it has come
+        if (!landing?.near || !this._unsure()) {
+            const up = Math.min(pitch, this.glanced - UP_AGAIN);
+            if (this.aimed?.pitch < up + 2.5) this.glanced = Infinity;
+            return up;
+        }
+        const { to: [, y], type, eye } = landing; // of a drop, from its edge, which can be lower than where it is now
+        // under a drop it shows only from the edge, so the eyes go at once to where it will be then. The far part of it shows first.
+        // Not seen from over the edge either, it is not there any more: then they go down to see what is
+        const flat = Math.min(flatDistance(middle(landing.to), state), type === 'drop' ? AT_EDGE : Infinity);
+        const least = Math.atan2(eye - y, flat < 0.7 ? flat : flat + 0.4) * 180 / Math.PI - LANDING_IN_VIEW;
+        this.glanced = Math.max(least, 30);
+        return clamp(pitch, least, Math.max(least, WALKING[1]));
     }
 
     _done(move) {
@@ -1057,7 +1126,8 @@ class Traveller {
         // what comes after the straight line needs a slow and exact start
         const care = following && !ON_FOOT.has(following.type) && following.type !== 'swim';
         // in a jump or a fall one keeps looking where one goes
-        const eyes = line && !falling && !care && left > 0.8 ? this._eyes() : null;
+        // a landing that it has to see again goes before whom it looks at
+        const eyes = line && !falling && !care && left > 0.8 && !(this.landing?.near && this._unsure()) ? this._eyes() : null;
         // for a jump it has to face the step more or less
         const looks = eyes && Math.abs(wrap(eyes.yaw - yaw)) < (line.rises[0] < 1.2 ? 25 : EYES_ON); // to the side it goes with the feet, and not with the view
         // close to it, a small step turns the way to it a lot. There it looks to where the way goes on, and gets to it with the keys
@@ -1067,7 +1137,7 @@ class Traveller {
         const pitch = this._pitch(looks ? yaw : look, line);
         // up to one that stands higher, as far as the ground ahead stays in the picture
         if (looks) this.aim(look, Math.max(Math.min(pitch, eyes.pitch + 6), Math.min(pitch, EYES_UP)), 5);
-        else if (!this.airborne || left > 1.5 || falling) this.aim(look, pitch, left < 1.5 ? 8 : 2.5);
+        else if (!this.airborne || left > 1.5 || falling) this.aim(look, pitch, left < 1.5 && this.glanced === Infinity ? 8 : 2.5);
 
         if (!state.on_ground && !state.in_water) {
             if (falling || this.airborne_to) return this._steerInAir(this.airborne_to ?? to);
@@ -1100,6 +1170,10 @@ class Traveller {
                 return this.hold(this._brake(middle(moves[step].to)));
             }
         }
+        // the look needs a moment, and at a run it would be over the edge before the keys are up
+        if (this.landing?.near && this.landing.type === 'drop' && this.speed > 0.24 && this._unsure()) return this.hold(['sneak']);
+        // sneaking it does not go over the edge. Begun earlier the faster it is, since keys can come late
+        if (falling && left < 0.6 + this.speed && this._unsure()) return this.hold([...keysTowards(state, { x: to.x - state.x, z: to.z - state.z }), 'sneak']);
         const slow = falling && left < 1.3 || care && left < (following.type === 'jump' ? 0.5 : 0.8);
         if (slow && this.speed > 0.13) return this.hold([]);
         // turning, it slides on as it went, and may slide over an edge. So it does along the side of a step it does not jump up
@@ -1330,7 +1404,8 @@ class Traveller {
                 const block = this.world.get(Math.floor(x + dx), at, Math.floor(z + dz));
                 if (HURTS.has(block?.name)) return false;
                 const top = block?.top;
-                if (top !== undefined && at + top <= y + 0.1 && at + top >= y - below) return true;
+                // a floor further down that it saw long ago may be gone, and to slide off onto it is no better than to drop there
+                if (top !== undefined && at + top <= y + 0.1 && at + top >= y - below) return !(y - at - top > SMALL_DROP && block.seen_at !== undefined && this._isOld(block));
             }
             return false;
         }));
@@ -1416,8 +1491,12 @@ class Traveller {
         return side > 0.7;
     }
 
-    /** As it is, if that shows the ground ahead, or as little up or down as shows what has to be seen. */
     _pitch(yaw, line) {
+        return this._overEdge(() => this._pitchOnTheWay(yaw, line));
+    }
+
+    /** As it is, if that shows the ground ahead, or as little up or down as shows what has to be seen. */
+    _pitchOnTheWay(yaw, line) {
         const { state, plan, planned_goal: goal } = this;
         this.states++;
         this.came += this.speed;
@@ -1557,13 +1636,13 @@ class Traveller {
         this.phase.states++;
 
         if (this.phase.name === 'line') {
-            this.aim(yaw, this.keep([5, 30]), 0.5);
+            this.aim(yaw, this._overEdge(() => this.keep([5, 30])), 0.5);
             const running = this.speed > 0.1 && (this.velocity.x * along.x + this.velocity.z * along.z) / this.speed > 0.98;
             // the longest jumps need an exact start. For a short one it is enough to face the other side
             const easy = length < 3.2;
             const aligned = Math.abs(wrap(yaw - state.yaw)) < (easy ? 20 : 3) && side < (easy ? 0.25 : 0.12);
-            if (aligned && ((running || easy) && gone < 0.3 || this._stepOnto(this._runUp(takeoff, along, length)))) this.phase.name = 'run';
-            else if (!aligned) this._stepOnto(this._runUp(takeoff, along, length));
+            if (aligned && !this._unsure() && ((running || easy) && gone < 0.3 || this._stepOnto(this._runUp(takeoff, along, length)))) this.phase.name = 'run';
+            else if (!aligned || this._unsure()) this._stepOnto(this._runUp(takeoff, along, length));
             if (this.phase.states > 100) this._failed();
             if (this.phase?.name !== 'run') return;
         }
