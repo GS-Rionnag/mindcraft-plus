@@ -8,6 +8,7 @@ import { createInterface } from 'node:readline';
 import { buildClient } from './build.js';
 import { kill, sleep, start, until } from './checks.js';
 import { DRIVER_PORT, RELAY_PORT, game, no_display, tempFile, token, windowless } from './places.js';
+import { said, showGame } from './wall.js';
 
 export { buildClient, windowless };
 
@@ -19,6 +20,7 @@ let client = null;
 let world = null;
 let server_socket = null;
 let listening = false;
+const last = { at: 0, answer: null }; // the newest state of the game
 // A game keeps about 300 MB. What it took while it started is given back, since many games run beside each other
 const JVM = ['-Xms64m', '-Xmx1200m', '-XX:MaxHeapFreeRatio=25', '-XX:MinHeapFreeRatio=10', '-XX:G1PeriodicGCInterval=15000',
     ...(process.env.CLIENT_TEST_JVM?.split(' ').filter(option => option) ?? [])]; // more options for java, to try them
@@ -45,10 +47,11 @@ function listen() {
             for (const settle of waiting.values()) settle({ error: why });
             waiting.clear();
         });
-        send = (op, params) => new Promise((resolve, reject) => {
+        send = (op, params, { patient = false } = {}) => new Promise((resolve, reject) => {
             if (socket.destroyed) return reject(new Error(`${op}: ${why}`));
-            // a game that hangs keeps its connection open, and would hold the test and its place in the queue for good
-            const hung = setTimeout(() => {
+            // a game that hangs keeps its connection open, and would hold the test and its place in the queue for good. Whoever
+            // only looks on (patient) does not end it
+            const hung = patient ? null : setTimeout(() => {
                 why = `the game hung, with no answer for ${ANSWER_S} s`;
                 socket.destroy(); // which tells all who wait
                 kill(client);
@@ -66,7 +69,14 @@ function listen() {
 
 /** Asks the second mod in the client for something. The ops are in client-mod/src/dev, DevDriver.java. */
 export function driver(op, params = {}) {
-    return send ? send(op, params) : Promise.reject(new Error(`${op}: the game is not running`));
+    return ask(op, params);
+}
+
+async function ask(op, params, options) {
+    if (!send) throw new Error(`${op}: the game is not running`);
+    const answer = await send(op, params, options);
+    if (op === 'status') Object.assign(last, { at: Date.now(), answer });
+    return answer;
 }
 
 /** What the game is told by its surroundings when it has no window. */
@@ -98,6 +108,8 @@ export const took = {};
  */
 export async function startGame({ options = [], args = [], built } = {}) {
     listen();
+    const look = (op, params) => ask(op, params, { patient: true });
+    showGame({ status: () => look('status', {}), last, look, screenshots: path.join(game, 'screenshots') });
     mkdirSync(game, { recursive: true });
     // quiet, no welcome screens, and pausing when unfocused as in a normal game
     writeFileSync(path.join(game, 'options.txt'), ['onboardAccessibility:false', 'pauseOnLostFocus:true', 'soundCategory_master:0.0',
@@ -163,6 +175,7 @@ export const tap = async (key) => { await press(key); await release(key); };
 
 /** Types a command in the game, as the owner would. */
 export async function type(text) {
+    said('owner', text);
     await tap(KEY.SLASH);
     await until('the chat screen', async () => (await status()).screen === 'ChatScreen');
     await driver('type', { text: text.substring(1) });
