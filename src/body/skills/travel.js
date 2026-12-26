@@ -375,7 +375,7 @@ class Traveller {
     _leaving() {
         const { state } = this;
         const feet = Math.floor(state.y + 0.01);
-        return this.speed > 0.1 && state.on_ground && state.y - feet < 0.05 && this._under(0.299).every(([x, z]) => {
+        return this.speed > 0.1 && state.on_ground && state.y - feet < 0.05 && this._under().every(([x, z]) => {
             // a wall it only touches does not hold it, nor does what is under that
             const block = this.memory.get(x, feet - 1, z);
             return block && (block.top === undefined && !block.liquid || block.top < 0.9);
@@ -446,9 +446,10 @@ class Traveller {
     }
 
     /** The columns its body is over, some of them more than once. */
-    _under(half = 0.3) {
+    _under() {
         const { x, z } = this.state;
-        return [-half, half].flatMap(dx => [-half, half].map(dz => [Math.floor(x + dx), Math.floor(z + dz)]));
+        // a little less than its half: it touches a wall it stands against, and what is under that does not hold it
+        return [-0.29999, 0.29999].flatMap(dx => [-0.29999, 0.29999].map(dz => [Math.floor(x + dx), Math.floor(z + dz)]));
     }
 
     /** What it must be standing on, {x, y, z, top}, when none of the blocks it knows can be that. Undefined when it cannot tell. */
