@@ -38,22 +38,21 @@ public final class Motor {
      * @param speed of the arrow, in blocks per tick, to aim where the two meet and let go of the bow there. 0 for no shooting
      * @param loaded whether it is a loaded crossbow, which a click shoots
      * @param spare creatures that must not be hit: a sweep of the sword reaches those beside this one, and an arrow those in its way
+     * @param known these, those that may be hit, and the creature itself. A sweep must not reach anybody else, seen or not
      */
-    public record Orders(int id, boolean strike, double speed, boolean loaded, Set<Integer> spare) {}
+    public record Orders(int id, boolean strike, double speed, boolean loaded, Set<Integer> spare, Set<Integer> known) {}
 
     private static final double ALONG = 1; // degrees a direction may be off
     private static final int LOST = 10; // ticks a creature that is out of sight is still aimed at where it was
     private static final double CHARGED = 0.95; // of the weapon. A hit before that does little
-    // of a sword, for a blow that does not sweep: the game has it do so from 0.9 on, and the server may be two ticks ahead
-    private static final double SOFT = 0.55;
-    private static final double SOFT_MOST = 0.69;
     private static final double SWEEP = 1.4; // blocks around it that a sword reaches too, with some room
     private static final double LANDS = 0.55; // blocks over the ground under which a blow falls out of a jump
-    private static final double LOOKS = 0.2; // blocks over the ground from where it looks in a jump
+    private static final double LOOKS = 0.5; // blocks over the ground from where it looks in a jump: there the blow falls
+    private static final int THROWN = 16; // ticks after a blow in which the enemy may be in the air for it
     private static final double SOON_CHARGED = 0.75; // of the weapon, from where the view gets ready
     private static final int RED = 7; // ticks after a blow. For 10 another does nothing
     private static final double HOP = 1.4; // blocks a jump goes up at most
-    private static final int PATIENCE = 4; // ticks
+    private static final int PATIENCE = 2; // ticks. With more a spider or a slime gets its own blow in first
     private static final double STARE = 12; // degrees kept from the eyes of an enderman
     private static final int DRAWN = 21; // ticks
     private static final double ARROW_ROOM = 1; // blocks between an arrow and what is to be spared
@@ -81,6 +80,7 @@ public final class Motor {
     private AABB creatureWas;
     private final Random random = new Random();
     private MiddlePart part = new MiddlePart(0, 0, 0); // of the creature to aim at, until the next blow
+    private final Stood stood = new Stood(); // that creature
     private Vec3 eyeWas;
     private List<Vec3> stares = List.of();
     private int unseen;
@@ -136,6 +136,7 @@ public final class Motor {
             creatureMoves = creatureWalks = Vec3.ZERO;
             unseen = seen = 0;
             part = MiddlePart.any(random);
+            stood.forget();
             waited = 0;
             over = false;
         }
@@ -231,7 +232,7 @@ public final class Motor {
     public void tick() {
         Set<Key> now = EnumSet.copyOf(CARRIED);
         now.retainAll(wanted);
-        jump.tick(Minecraft.getInstance().player.getY(), Minecraft.getInstance().player.onGround());
+        jump.tick(Minecraft.getInstance().player.getY(), Minecraft.getInstance().player.onGround(), Minecraft.getInstance().options.keyJump.isDown());
         // after a screen the game ignores attack until it has seen the button up for a tick
         Minecraft minecraft = Minecraft.getInstance();
         LocalPlayer player = minecraft.player;
@@ -252,7 +253,7 @@ public final class Motor {
             strike = !buttons_up && at.orders.strike && canStrike(at.orders);
             if (!buttons_up && at.orders.loaded && canShoot(at.orders)) {
                 Orders one = at.orders;
-                aim = new Aim.Creature(new Orders(one.id, one.strike, one.speed, false, one.spare)); // once
+                aim = new Aim.Creature(new Orders(one.id, one.strike, one.speed, false, one.spare, one.known)); // once
                 shoot = true;
             } else if (!buttons_up && at.orders.speed > 0 && now.contains(Key.USE) && canShoot(at.orders)) {
                 wanted.remove(Key.USE); // until asked for again
@@ -317,6 +318,7 @@ public final class Motor {
         AABB now = sight.creature(orders.id);
         if (now == null) {
             creatureWas = null;
+            stood.forget();
             creatureMoves = creatureWalks = Vec3.ZERO;
             seen = 0;
             if (++unseen > LOST) aim = null;
@@ -330,6 +332,7 @@ public final class Motor {
             creatureWalks = creatureWalks.scale(0.7).add(walked.scale(0.3));
         }
         creatureWas = creature = now;
+        stood.tick(now.minY);
         eyeWas = eye;
         unseen = 0;
         seen++;
@@ -354,27 +357,35 @@ public final class Motor {
         if (unseen > 0 || creature == null || player.isUsingItem()) return false;
         double charge = player.getAttackStrengthScale(0);
         boolean beside = beside(orders);
-        // From the ground a sword does not sweep when it is hardly more than half charged. Node sees to that where one cannot jump
-        boolean soft = beside && player.onGround() && charge >= SOFT && charge <= SOFT_MOST;
-        if (!soft && charge < CHARGED) return false;
+        if (charge < CHARGED) return false;
         Sight sight = Sight.now();
         if (sight.stillHurt(orders.id)) return false;
         Vec3 eye = player.getEyePosition();
         Vec3 on = Heights.hit(creature, eye, view(player), player.entityInteractionRange()).filter(point -> sight.first(orders.id, point)).orElse(null);
         if (on == null) return false;
-        // Out of a jump the blow comes late on the way down, and the view need not go up and down with the jump. With one to spare beside it
-        // the blow must fall in the air, where a sword has no sweep
-        if (!player.onGround() && !player.isInWater() && !player.onClimbable() && (!jump.falls() || !beside && player.getY() > jump.ground() + LANDS)) return false;
-        if (beside) return soft || !player.onGround() && jump.full() && jump.falls() && !jump.lands();
+        boolean air = !player.onGround() && !player.isInWater() && !player.onClimbable();
+        // Out of a jump the blow comes late on the way down: that does half as much again, and the view need not go up and down with the jump. With one to spare beside it
+        // any tick of the way down will do, and the one in which the head meets a ceiling, since a sword has no sweep in the air
+        if (air && jump.own() && (beside ? !jump.falls() && !jump.stopped() : !jump.falls() || player.getY() > jump.ground() + LANDS)) return false;
+        boolean free = !player.onGround() && !jump.lands(sight.floor(player.getBoundingBox()));
+        if (beside) return free;
+        if (free && jump.falls()) return true; // one tick later it is no longer a critical
         // one that runs in is under the crosshair before the view is where it goes. Nobody hits that early, but nobody waits for long either
-        return MiddlePart.isOn(creature, on) || Math.abs(player.getXRot() - toPitch) <= ALONG || ++waited > PATIENCE;
+        // one that the last blow threw up comes down to where the view waits for it
+        return MiddlePart.isOn(creature, on) || !isThrown() && Math.abs(player.getXRot() - toPitch) <= ALONG || ++waited > PATIENCE;
     }
 
-    /** Whether a sweep would reach one to spare. */
+    /** Whether the last blow has the creature in the air. */
+    private boolean isThrown() {
+        double up = creature.minY - stood.height(creature.minY);
+        return sinceClick < THROWN && up > 0.05 && up < HOP;
+    }
+
+    /** Whether a sweep would reach one to spare, or somebody of whom Node said nothing. */
     private boolean beside(Orders orders) {
         if (!Hands.sweeps(Minecraft.getInstance().player)) return false;
         AABB space = creature.inflate(SWEEP, 0.5, SWEEP);
-        return spared.boxes(orders.spare).stream().anyMatch(space::intersects);
+        return spared.boxes(orders.spare).stream().anyMatch(space::intersects) || Sight.now().bystander(creature, orders.known);
     }
 
     /** Whether an arrow let go of now flies free and hits the creature where it will be then, with nothing to spare near its way. */
@@ -550,8 +561,12 @@ public final class Motor {
         Vec3 eyes = player.getEyePosition();
         // in a jump it looks from about where the blow will fall, or the head would nod with every jump
         double above = player.getY() - jump.ground();
-        boolean jumps = !player.onGround() && above > 0 && above < HOP;
-        Vec3 eye = jumps ? eyes.subtract(0, Math.max(0, above - LOOKS), 0) : eyes;
+        boolean air = !player.onGround() && above > 0 && above < HOP;
+        boolean jumps = air && jump.own();
+        boolean ready = player.getAttackStrengthScale(0) >= SOON_CHARGED && sinceClick >= RED;
+        // nor does it go along when a blow throws the player up, until it is time to hit back
+        double hop = jumps ? Math.max(0, above - LOOKS) : air && !ready ? above : 0;
+        Vec3 eye = eyes.subtract(0, hop, 0);
         double reach = player.entityInteractionRange();
         boolean near = Heights.near(creature, eye, reach);
         // sideways as far ahead as this turn is behind
@@ -561,25 +576,28 @@ public final class Motor {
         double yaw = part.yaw(creature, eye, ahead, player.getYRot());
         double aside = from + AimCurve.wrap(yaw - ahead); // as if it stood still
         // a blow throws it back and up, and it comes again. The view follows that only when the next blow is due
-        double soon = aim instanceof Aim.Creature at && beside(at.orders) ? SOFT - CHARGED + SOON_CHARGED : SOON_CHARGED;
-        boolean due = player.getAttackStrengthScale(0) >= soon && sinceClick >= RED && (!jumps || jump.falls() && above < LANDS);
+        boolean due = ready && !isThrown() && (!jumps || jump.falls() && above < LANDS);
         boolean waits = !near || !due;
         // up and down by where it is now: one that is knocked back and charges again would have the head nod
         double[] body = Heights.of(creature, eye, aside, 0.3, 0.85);
-        double pitch = part.pitch(creature, eye, aside, jumps ? jump.ground() : player.getY(), player.getXRot(), waits);
+        double pitch = jumps && !isThrown() ? part.falling(creature, eyes.y - above + LOOKS, Heights.front(creature, eye, aside), player.getXRot())
+            : part.pitch(creature, eye, aside, stood.height(creature.minY), player.getXRot(), waits);
         Predicate<Vec3> away = way -> stares.stream().noneMatch(stare -> stare.subtract(eye).normalize().dot(way) > Math.cos(Math.toRadians(STARE)));
         if (!away.test(Heights.way(aside, pitch))) pitch = body[1];
         // over the fence it stands behind, and not into it
         if (near && waits && over) pitch = player.getXRot();
         if (!waits) {
             Sight sight = Sight.now();
-            double top = Math.min(body[0], pitch);
-            double bottom = Math.max(body[1], pitch);
-            double there = Heights.onto(creature, eye, aside, pitch, top, bottom, reach, sight::open, away);
-            if (!Heights.hits(creature, eye, aside, there, reach, sight::open, away)) {
+            double[] whole = Heights.whole(creature, eye, aside);
+            double top = Math.min(whole[0], pitch);
+            double bottom = Math.max(whole[1], pitch);
+            // as canStrike has it: the boat that one sits in is in the way too
+            Predicate<Vec3> open = aim instanceof Aim.Creature at ? point -> sight.first(at.orders.id, point) : sight::open;
+            double there = Heights.onto(creature, eye, aside, pitch, top, bottom, reach, open, away);
+            if (!Heights.hits(creature, eye, aside, there, reach, open, away)) {
                 // a post before the one side of it
-                there = Heights.onto(creature, eye, from, pitch, top, bottom, reach, sight::open, away);
-                if (Heights.hits(creature, eye, from, there, reach, sight::open, away)) yaw = ahead;
+                there = Heights.onto(creature, eye, from, pitch, top, bottom, reach, open, away);
+                if (Heights.hits(creature, eye, from, there, reach, open, away)) yaw = ahead;
             }
             over = Math.abs(there - pitch) > ALONG;
             pitch = there;

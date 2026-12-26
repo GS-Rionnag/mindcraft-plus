@@ -130,6 +130,7 @@ net/minecraft/client/multiplayer/ServerData.ip
 net/minecraft/client/player/LocalPlayer.blockInteractionRange
 net/minecraft/client/player/LocalPlayer.entityInteractionRange
 net/minecraft/client/player/LocalPlayer.getAirSupply
+net/minecraft/client/player/LocalPlayer.getBoundingBox
 net/minecraft/client/player/LocalPlayer.getAttackStrengthScale
 net/minecraft/client/player/LocalPlayer.getEyePosition
 net/minecraft/client/player/LocalPlayer.getEyeY
@@ -150,8 +151,10 @@ net/minecraft/client/player/LocalPlayer.hasEffect
 net/minecraft/client/player/LocalPlayer.hurtTime
 net/minecraft/client/player/LocalPlayer.isDeadOrDying
 net/minecraft/client/player/LocalPlayer.isEyeInFluid
+net/minecraft/client/player/LocalPlayer.isInLava
 net/minecraft/client/player/LocalPlayer.isInPowderSnow
 net/minecraft/client/player/LocalPlayer.isInWater
+net/minecraft/client/player/LocalPlayer.isOnFire
 net/minecraft/client/player/LocalPlayer.isUnderWater
 net/minecraft/client/player/LocalPlayer.isUsingItem
 net/minecraft/client/player/LocalPlayer.onClimbable
@@ -159,6 +162,7 @@ net/minecraft/client/player/LocalPlayer.onGround
 net/minecraft/client/renderer/GameRenderer.getMainCamera
 net/minecraft/client/server/IntegratedServer.getWorldPath
 net/minecraft/core/DefaultedRegistry.getKey
+net/minecraft/core/Holder.unwrapKey
 net/minecraft/core/NonNullList.get
 net/minecraft/core/NonNullList.iterator
 net/minecraft/core/NonNullList.size
@@ -202,6 +206,7 @@ net/minecraft/world/entity/Entity.getX
 net/minecraft/world/entity/Entity.getY
 net/minecraft/world/entity/Entity.getZ
 net/minecraft/world/entity/Entity.hasCustomName
+net/minecraft/world/entity/Entity.isAlliedTo
 net/minecraft/world/entity/Entity.isCustomNameVisible
 net/minecraft/world/entity/Entity.isInvisibleTo
 net/minecraft/world/entity/EquipmentSlot.CHEST
@@ -266,6 +271,7 @@ net/minecraft/world/item/ItemStack.isDamageableItem
 net/minecraft/world/item/ItemStack.isEmpty
 net/minecraft/world/item/ItemStack.isSameItemSameComponents
 net/minecraft/world/item/enchantment/ItemEnchantments.getLevel
+net/minecraft/world/item/enchantment/ItemEnchantments.isEmpty
 net/minecraft/world/item/enchantment/ItemEnchantments.keySet
 net/minecraft/world/item/trading/MerchantOffer.getCostA
 net/minecraft/world/item/trading/MerchantOffer.getCostB

@@ -16,8 +16,12 @@ const KINDS = { // speed in blocks per tick
 };
 const AIR = 300; // ticks under water
 const UNDER_WATER = 7; // blocks an arrow gets there
-const SWEEP = 1.4, REMEMBERED = 60, LOST = 10; // as Motor.java and Spared.java have them
+const LEAD = 2 / 11 * 20; // ticks
+const SWEEP = 1.4, SWEEP_NOW = 1.1, REMEMBERED = 60, LOST = 10; // as Motor.java and Spared.java have them
 const SWORDS = { iron_sword: [6, 12.5], stone_sword: [5, 12.5], wooden_sword: [4, 12.5] };
+const AXES = { iron_axe: [9, 22.2], stone_axe: [9, 25] };
+const SHOWS = 3; // ticks until the player sees what a blow did. Then it flies up and back for a dozen, as recorded in the real client
+const THROWN = 0.17, THROWN_RUNNING = 0.36; // blocks in the first tick of that
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
 
 export class SimFight extends SimBody {
@@ -27,6 +31,8 @@ export class SimFight extends SimBody {
         this.clock = clock; // called every tick, to let 50 ms pass: how long ago something was seen counts
         this.items = items;
         this.selected = 0;
+        this.on_fire = this.in_lava = false;
+        this.food = 20;
         this.health = health;
         this.charge = 100;
         this.strikes = this.shots = 0;
@@ -57,9 +63,16 @@ export class SimFight extends SimBody {
         this.clock();
         this.ticks++;
         const foe = this.orders && this.mobs.find(({ id }) => id === this.orders.id);
-        if (foe && this._sees(foe)) this.aim = { point: { x: foe.x, y: Math.min(Math.max(this.player.pos.y + 1.62, foe.y + foe.height * 0.3), foe.y + foe.height * 0.85), z: foe.z } };
+        if (foe && this._sees(foe)) {
+            // as Motor.java, as far ahead as the view is behind
+            const off = { id: foe.id, x: foe.x - this.player.pos.x, z: foe.z - this.player.pos.z };
+            const was = this.off?.id === foe.id ? this.off : off;
+            this.off = off;
+            this.goes = this.goes?.id === foe.id ? this.goes : { id: foe.id, x: 0, z: 0 };
+            for (const axis of ['x', 'z']) this.goes[axis] = (this.goes[axis] + off[axis] - was[axis]) / 2;
+            this.aim = { point: { x: foe.x + this.goes.x * LEAD, y: Math.min(Math.max(this.player.pos.y + 1.62, foe.y + foe.height * 0.4), foe.y + foe.height * 0.65), z: foe.z + this.goes.z * LEAD } };
+        }
         this._mobs();
-        this._breathe();
         this._follow(foe);
         const shield = this.has_control && this.keys.includes('use') && this.items.some(({ slot, name }) => slot === 40 && name === 'shield') && !/bow$/.test(this.holding);
         this.blocking = shield ? this.blocking + 1 : 0;
@@ -78,12 +91,18 @@ export class SimFight extends SimBody {
         for (const answer of this.answers) if (--answer.ticks === 0) answer.give();
         for (const arrow of this.flying) if (--arrow.ticks === 0 && !arrow.foe.gone) this._reach(arrow.foe, 8);
         const { onGround, pos } = this.player;
-        if (onGround) this.stood = this.top = pos.y;
-        this.top = Math.max(this.top ?? pos.y, pos.y);
-        const [damage, period] = SWORDS[this.holding] ?? [1, 5];
+        // as Jump.java has it
+        const went = pos.y - (this.before ?? pos.y);
+        this.stopped = !onGround && this.rise > 0 && went < this.rise - 0.01;
+        this.rise = onGround ? 0.42 : this.stopped ? 0 : (went - 0.08) * 0.98;
+        this.sinks = went < 0;
+        this.before = pos.y;
+        if (onGround) this.stood = pos.y;
+        const [damage, period] = SWORDS[this.holding] ?? AXES[this.holding] ?? [1, 5];
         this.charge = Math.min(this.charge + 1, period);
         this.strength = this.charge / period;
-        if (this.has_control && foe && this.orders?.strike && !shield && (this.strength >= 0.95 || this._isSoft()) && !foe.red && this._onIt(foe) && this._free(foe)) this._strike(foe, damage);
+        this.beside = !!foe && this._isBeside(foe);
+        if (this.has_control && foe && this.orders?.strike && !shield && this.strength >= 0.95 && !foe.red && this._isTime() && this._onIt(foe) && this._free()) this._strike(foe, damage);
         super.tick();
     }
 
@@ -134,28 +153,47 @@ export class SimFight extends SimBody {
         }
     }
 
-    _falls() {
-        const { onGround, vel, pos } = this.player;
-        return !onGround && vel.y < -0.1 && pos.y + vel.y > (this.stood ?? 64) + 0.01 && this.top - (this.stood ?? 64) > 1.22;
+    /** Whether the server may have it on the ground when a blow gets there. */
+    _lands() {
+        const { vel, pos } = this.player;
+        return this.sinks && pos.y + (vel.y - 0.08) * 0.98 <= (this.stood ?? 64) + 0.01;
     }
 
-    /** Charged so little that a sword does not sweep. The mod hits so only with one to spare beside the enemy. */
-    _isSoft() {
-        return !!SWORDS[this.holding] && this.player.onGround && this.strength >= 0.55 && this.strength <= 0.69;
+    _falls() {
+        return !this.player.onGround && this.sinks && !this._lands();
+    }
+
+    /** The mod waits for the way down, and further down with nobody to spare beside the enemy. */
+    _isTime() {
+        const { onGround, isInWater, pos } = this.player;
+        return onGround || isInWater || (this.beside ? this.sinks || this.stopped : this.sinks && pos.y < (this.stood ?? 64) + 0.55);
     }
 
     _spared() {
         return (this.orders?.spare ?? []).map(id => this.last_seen.get(id)).filter(last => last && this.ticks - last.at < REMEMBERED);
     }
 
-    /** Whether the sweep of a sword reaches none of those to spare, where they were seen last. */
-    _free(foe) {
-        const beside = !!SWORDS[this.holding] && this._spared().some(({ x, z, width, at }) => {
+    /** Whether the sweep of a sword reaches one to spare, where it was seen last. */
+    _isBeside(foe) {
+        return !!SWORDS[this.holding] && (this._bystander(foe) || this._spared().some(({ x, z, width, at }) => {
             const room = SWEEP + (foe.width + width) / 2 + (this.ticks > at ? 0.6 : 0);
             return Math.abs(x - foe.x) < room && Math.abs(z - foe.z) < room;
+        }));
+    }
+
+    /** The mod holds a sweep back for others too, seen or not, and does not say so. */
+    _bystander(foe) {
+        const known = [foe.id, ...this.orders?.fair ?? []];
+        const { x, z } = this.player.pos;
+        return this.mobs.some(mob => {
+            const room = SWEEP_NOW + (foe.width + mob.width) / 2;
+            return !known.includes(mob.id) && !mob.gone && !mob.dying && (!mob.enemy || mob.named) && Math.abs(mob.x - foe.x) < room && Math.abs(mob.z - foe.z) < room && Math.hypot(mob.x - x, mob.z - z) < 3.1;
         });
-        // a blow that falls out of a jump has no sweep
-        return beside ? this._isSoft() || this._falls() : this.strength >= 0.95;
+    }
+
+    /** A blow in the air has no sweep. */
+    _free() {
+        return !this.beside || !this.player.onGround && !this._lands();
     }
 
     /** Those of a list that are near the way of an arrow along the view. */
@@ -194,7 +232,7 @@ export class SimFight extends SimBody {
             this.unasked++;
             fire();
         } else if (!item.loaded) {
-            if (this.pull >= 25) item.loaded = true; // while the button is held yet
+            if (this.pull >= (this.loads ?? 25)) item.loaded = true; // while the button is held yet
             this.pull = use ? (this.pull ?? 0) + 1 : 0;
         }
         this.used = use;
@@ -205,18 +243,27 @@ export class SimFight extends SimBody {
         const { strength } = this;
         damage *= 0.2 + 0.8 * strength ** 2;
         this.charge = 0;
-        const reached = [foe, ...SWORDS[this.holding] && strength > 0.9 && !this.sprinting && !this._falls() ? this.mobs.filter(mob => mob !== foe && !mob.gone && Math.hypot(mob.x - foe.x, mob.z - foe.z) < 1.4) : []];
-        for (const mob of reached) this._reach(mob, mob === foe ? damage : 1, mob === foe && this.sprinting ? 0.9 : 0.4);
+        if (this._falls() && !this.sprinting && !this.player.isInWater) {
+            damage *= 1.5;
+            this.criticals = (this.criticals ?? 0) + 1;
+        }
+        const reached = [foe, ...SWORDS[this.holding] && strength > 0.9 && !this.sprinting && (this.player.onGround || this._lands()) ? this.mobs.filter(mob => mob !== foe && !mob.gone && this._isSwept(mob, foe)) : []];
+        for (const mob of reached) this._reach(mob, mob === foe ? damage : 1, mob === foe && this.sprinting ? THROWN_RUNNING : THROWN);
     }
 
-    _reach(mob, damage, push = 0.4) {
+    /** As the game has it: a block around the box of the one that is hit, and within three of the player. */
+    _isSwept(mob, foe) {
+        const { x, z } = this.player.pos, room = 1 + (foe.width + mob.width) / 2;
+        return Math.abs(mob.x - foe.x) < room && Math.abs(mob.z - foe.z) < room && Math.hypot(mob.x - x, mob.z - z) < 3;
+    }
+
+    _reach(mob, damage, push = THROWN) {
         const { x, z } = this.player.pos;
         this.hits.push({ id: mob.id, type: mob.type });
         mob.health -= damage;
         mob.red = 10;
         const away = Math.hypot(mob.x - x, mob.z - z) || 1;
-        mob.vx = (mob.x - x) / away * push;
-        mob.vz = (mob.z - z) / away * push;
+        mob.thrown = { in: SHOWS, x: (mob.x - x) / away * push, z: (mob.z - z) / away * push, up: 0.4, high: 0 };
         if (mob.health <= 0) mob.dying = mob.dying || 1;
     }
 
@@ -225,7 +272,8 @@ export class SimFight extends SimBody {
         const away = Math.hypot(foe.x - x, foe.z - z);
         const off = Math.abs(wrap(Math.atan2(x - foe.x, foe.z - z) * 180 / Math.PI - this.yaw));
         if (foe.fenced?.(this.player.pos)) return false; // something stands between, though it is seen over that
-        return away < 2.9 + foe.width / 2 && Math.sin(off * Math.PI / 180) * away < foe.width / 2 - 0.05 && off < 90
+        const eye = this.player.pos.y + 1.62, up = Math.max(0, eye - foe.y - foe.height, foe.y - eye);
+        return away < Math.sqrt(Math.max(0, 2.9 ** 2 - up ** 2)) + foe.width / 2 && Math.sin(off * Math.PI / 180) * away < foe.width / 2 - 0.05 && off < 90
             && !this.mobs.some(mob => mob !== foe && !mob.gone && Math.hypot(mob.x - x, mob.z - z) < away - 0.3 && Math.abs(wrap(Math.atan2(x - mob.x, mob.z - z) * 180 / Math.PI - this.yaw)) < 8);
     }
 
@@ -243,6 +291,20 @@ export class SimFight extends SimBody {
             if (mob.red) mob.red--;
             const dx = pos.x - mob.x, dz = pos.z - mob.z, away = Math.hypot(dx, dz) || 1e-3;
             mob.y = this._floor(mob);
+            if (mob.thrown && --mob.thrown.in < 0) {
+                const { thrown } = mob;
+                mob.x += thrown.x;
+                mob.z += thrown.z;
+                thrown.high += thrown.up;
+                thrown.up = (thrown.up - 0.08) * 0.98;
+                thrown.x *= 0.91;
+                thrown.z *= 0.91;
+                if (thrown.high > 0) {
+                    mob.y += thrown.high;
+                    continue;
+                }
+                mob.thrown = null;
+            }
             let speed = mob.speed * (this.world.kind(...[mob.x, mob.y, mob.z].map(Math.floor)).seen.liquid ? 0.5 : 1);
             if (!mob.enemy && !mob.damage) speed = mob.still || away < 2 ? 0 : speed;
             if (mob.type === 'skeleton') {
@@ -253,9 +315,9 @@ export class SimFight extends SimBody {
                     this.arrows.push({ x: pos.x + (this.random() - 0.5) * away * 0.06, z: pos.z + (this.random() - 0.5) * away * 0.06, ticks: Math.round(away / 1.6), damage: mob.damage, from: mob });
                 } else if (!mob.draw && --mob.wait <= 0) mob.draw = 1;
             } else if (mob.type === 'creeper') {
-                if (away < 3 || mob.swell > 0 && away < 7) mob.swell++;
-                else mob.swell = Math.max(0, mob.swell - 1);
-                if (mob.swell > 0) speed = 0;
+                mob.lit = away < 3 || !!mob.lit && away < 7; // once it goes out, it lights again only from near by
+                mob.swell = Math.max(0, mob.swell + (mob.lit ? 1 : -1));
+                if (mob.lit) speed = 0;
                 if (mob.swell >= 30) {
                     mob.gone = true;
                     if (away < 6) this._hurt(Math.max(1, Math.round((1 - away / 6) * mob.damage)), mob);
@@ -306,7 +368,7 @@ export class SimFight extends SimBody {
 
     _state() {
         const seen = this.orders && this.mobs.find(mob => mob.id === this.orders.id && this._sees(mob));
-        return { ...super._state(), health: this.health, charge: this.strength, strikes: this.strikes, shots: this.shots, hurt: { ...this.hurt, ago: this.hurt_at === undefined ? undefined : this.ticks - this.hurt_at }, using: this.blocking || this.drawn || this.pull || undefined,
+        return { ...super._state(), health: this.health, charge: this.strength, strikes: this.strikes, shots: this.shots, hurt: { ...this.hurt, ago: this.hurt_at === undefined ? undefined : this.ticks - this.hurt_at }, food: this.food, on_fire: this.on_fire, in_lava: this.in_lava, using: this.blocking || this.drawn || this.pull || undefined,
             creature: seen ? this._told(seen) : undefined, target: null };
     }
 
