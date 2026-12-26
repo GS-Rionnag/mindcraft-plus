@@ -212,9 +212,8 @@ test('a chest under a window at the back wall is reached from every side', async
 
 test('a double chest it cannot get to counts once, and its own chest further on is tried', async t => {
     const inside = [], boxes = { '9,64,10': inside, '10,64,10': inside, '-4,64,7': IRON };
-    const blocks = { ...house(), ...glass(8, 11, 65, 6), '9,64,6': 'oak_planks', '9,64,10': 'chest facing=north joined=east', '10,64,10': 'chest facing=north joined=west' };
-    const { results: [{ status, message }], opened } = await day(t, folder(t), { boxes, blocks, start: { x: 9.5, z: -2.5 },
-        before: notes => notes.noteChest(chestAt(9, 64, 10), { iron_ingot: 5 }, false) }, GET_IRON);
+    const blocks = { ...house(), ...glass(7, 12, 64, 6), ...glass(7, 12, 65, 6), '9,64,10': 'chest facing=north joined=east', '10,64,10': 'chest facing=north joined=west' };
+    const { results: [{ status, message }], opened } = await day(t, folder(t), { boxes, blocks, start: { x: 9.5, z: -0.5 } }, GET_IRON);
     assert.equal(status, 'done', message);
     assert.deepEqual(opened, ['-4,64,7']);
 });
