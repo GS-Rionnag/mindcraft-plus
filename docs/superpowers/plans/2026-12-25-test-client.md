@@ -22,7 +22,10 @@ aim is many at once with nothing lost: the real game, not one written anew.
 - **A hidden window** on Windows, since the game wants a graphics context to load. On Linux no window system and pictures by the
   processor, so that the graphics card there is left alone.
 - **Still 60 frames.** The bot moves the mouse once a frame, so more or fewer would be another bot.
-- **Games have cores of their own** on the second machine, two each. Other commands share theirs: most ask for more than they use.
+- **Games go first** on the second machine, on all cores, and simulations get what is left. `nice` does not do that there: each ssh
+  connection is a group of its own to the processor. So the runs go into two groups of the user's own systemd, with weights.
+- **As many games as run evenly**, instead of a number. Each writes down how long its ticks and frames take, and the next starts only
+  while those are as they should be.
 - **Runs wait only behind runs with the same rules** there. Every workspace brings its own copy of the script. When two copies
   each let the other go first, nothing started for ten minutes on an idle machine.
 - **Not faster than real time.** The client does at most 20 ticks a second (`Minecraft.getTickTargetMillis`), so a higher tick rate

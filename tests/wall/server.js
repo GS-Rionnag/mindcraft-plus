@@ -159,29 +159,32 @@ export class Wall {
     /** Whose run it is: the workspace, the agent and what it works on. */
     _whose({ by, for: for_whom, whose, root, why }) {
         // what the run says itself first. An agent may also run a copy of the code that lies in some other folder
-        const place = this.places.find(({ name }) => for_whom && name && whoseName(name) === whoseName(for_whom))
+        const place = this.places.find(({ name, path: at }) => for_whom && name && [name, path.basename(at)].some(text => whoseName(text) === whoseName(for_whom)))
             ?? this.places.find(({ agents }) => by && agents.some(({ id }) => id === by))
             ?? this.places.find(({ path: at }) => at && (root && folder(at) === folder(root) || whose && whoseName(path.basename(at)) === whose));
         const agent = place?.agents.find(({ id }) => id === by) ?? place?.agents.find(({ works, does }) => works && does) ?? place?.agents.find(({ does }) => does);
-        // the name of some folder says nothing to the owner, and is left out
-        const name = place?.name ?? null;
+        // a copy of the code in some folder, started by nobody Orca knows, has only the name of that folder. Before Orca has
+        // answered nobody is known, and that says nothing
+        const name = place?.name ?? (this.places.length && for_whom && for_whom !== 'other' ? `folder ${for_whom}` : null);
         return { whose: name && name.replaceAll(/[_-]+/g, ' '), session: by ?? agent?.id ?? null, why: why ?? agent?.does ?? null };
     }
 
     _view({ key, machine, run, now, version = null }) {
         const { about, parts, each, vague, tool } = commandWords(run.command ?? [], run.root);
         const known = { ...run, parts, each };
+        // one that plays on another computer has no window here, and shows a picture only if it can be asked itself
+        const elsewhere = run.where && run.where !== 'here' ? run.where : null;
         const ended = run.state === 'ended' ? { ended: run.ended, ...outcome(known) } : {};
         const told = run.test?.passed || run.test?.failed ? run.test : run.log;
         const { why, ...whose } = this._whose(run);
         // when the command says nothing, what the agent works on says more
         const instead = vague && !run.test?.about ? why ?? (run.game === false ? 'Something is worked out without a game' : null) : null;
         return {
-            key, machine: run.where && run.where !== 'here' ? run.where : machine.label, far: machine.name !== 'here', state: run.state, place: run.place, alone: run.alone, about: run.test?.about ?? instead ?? about, part: partWords(known),
+            key, machine: elsewhere ?? machine.label, far: machine.name !== 'here', state: run.state, place: run.place, alone: run.alone, about: run.test?.about ?? instead ?? about, part: partWords(known),
             doing: run.state === 'runs' ? momentWords(known, now) : null, ...whose, why: instead ? null : why,
             tool: run.test?.tool ?? (!!tool || TOOL_MAKERS.some(name => whose.whose === name.replaceAll(/[_-]+/g, ' '))),
             queued: run.queued, started: run.started, first: run.kind === 0, last: run.kind === 3, passed: told?.passed ?? 0, failed: told?.failed ?? 0,
-            game: run.game ?? !withoutGame(run.command), sees: run.live || machine.windows ? 'live' : run.shot_at ? 'shot' : null, told: !!(run.test || run.log?.lines.length), version, ...ended,
+            game: run.game ?? !withoutGame(run.command), sees: run.live || machine.windows && !elsewhere ? 'live' : run.shot_at ? 'shot' : null, told: !!(run.test || run.log?.lines.length), version, ...ended,
             // for the public page: whether the queue started it, and whether about is said by the test or its command, not by the agent
             by_queue: run.placed === true || /^\d{13}-\d+$/.test(run.id), about_told: !!run.test?.about || !vague,
         };
@@ -357,7 +360,7 @@ export class Wall {
     }
 
     /** Keeps a moment of a test for the owner, and sends it if asked to. */
-    async say({ key, at, text = null, send = true, id = null, about = null }) {
+    async say({ key, at, text = null, send = true, id = null, ...told_test }) {
         let entry = id ? this.feedback.entries.find(kept => kept.id === id) : null;
         // more words to one that is on its way already are a new one
         const anew = !entry || !this.feedback.isUnsent(id) && !!text?.trim() && text.trim() !== entry.text;
@@ -366,15 +369,18 @@ export class Wall {
         if (anew && !known) {
             // the test is gone from the list, and what was written to it is not
             if (!text?.trim()) throw new Error('This test is not known any more.');
-            entry = this.feedback.keep({ at: when, text: String(text), test: { about: String(about ?? 'A test that is gone from the page').slice(0, 400), part: null, whose: null, session: null, why: null, machine: null, command: '' } });
+            // which one it was the page still knows, or the moment that was marked before
+            const words = (name) => told_test[name] ? String(told_test[name]).slice(0, 400) : null;
+            const test = entry?.test ?? { about: words('about') ?? 'A test that is gone from the page', part: null, whose: words('whose'), session: words('session'), why: words('why'), machine: words('machine'), command: '' };
+            entry = this.feedback.keep({ at: when, text: String(text), test: { ...test, key: String(key ?? '').slice(0, 400) || test.key }, more: { key } });
         } else if (anew) {
             const { view, run, now } = known;
             const moment = this.history.at(key, when);
             const { port, token, ...told } = run;
             entry = this.feedback.keep({
                 at: when, text: String(text ?? ''), moment, before: this.history.before(key, moment?.at ?? when, 5),
-                test: { about: view.about, part: moment?.part ?? view.part, whose: view.whose, session: view.session, why: view.why, machine: view.machine, command: (run.command ?? []).join(' ') },
-                more: { run: told, now },
+                test: { key, about: view.about, part: moment?.part ?? view.part, whose: view.whose, session: view.session, why: view.why, machine: view.machine, command: (run.command ?? []).join(' ') },
+                more: { key, run: told, now },
             });
         }
         if (!entry) throw new Error('This moment is not known any more.');

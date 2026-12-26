@@ -188,7 +188,8 @@ function unmark() {
         setBegun(placeOf(note.id), null);
         return openNote(null);
     }
-    Object.assign(note, { from: null, to: null, lines: [], pictures: {} });
+    // the words stay where they were begun, as those without a stretch do
+    Object.assign(note, { begun: note.text ? note.begun ?? note.from : null, from: null, to: null, lines: [], pictures: {} });
     setRepeats(false);
     changed();
 }
@@ -214,7 +215,7 @@ async function keep() {
         const { id, from, to, text, lines, pictures } = mine;
         const kept = await ask(`/films/${film_id}/keep`, { note: { id, from, to, text, lines }, pictures });
         setBegun(place_of_mine, null);
-        if (film.id !== film_id) return;
+        if (film.id !== film_id) return drawBegun();
         film.notes = [...film.notes.filter(other => other.id !== kept.note.id), kept.note].sort((a, b) => a.from - b.from || a.to - b.to);
         if (note !== mine) return drawNotes(); // another one was opened meanwhile
         openNote(null);
@@ -265,12 +266,15 @@ async function putBack() {
 }
 
 async function send() {
+    const { id } = film;
     $('send').disabled = true;
     put($('state'), 'Being sent');
     try {
-        const { state, problem } = await ask(`/films/${film.id}/send`, {});
-        put($('state'), state === 'sent' ? 'Sent to mindcraft+. The answer comes below.' : `The notes are kept, but were not sent: ${problem}`);
-    } catch (error) { failed(error); }
+        const { state, problem } = await ask(`/films/${id}/send`, {});
+        // this stands under the field, and is not to be read as if what is in it was sent
+        const more = begun(placeOf(note?.id)) ? ' What stands in the field is not kept yet, and was not sent.' : '';
+        if (film.id === id) put($('state'), state === 'sent' ? `Sent to mindcraft+. The answer comes below.${more}` : `The notes are kept, but were not sent: ${problem}`);
+    } catch (error) { if (film.id === id) failed(error); }
     $('send').disabled = false;
     await again();
 }
@@ -893,6 +897,9 @@ async function open(id) {
     Object.assign(film, got);
     $('public_film').dataset.public = film.id;
     dropped = note = null;
+    put($('state'), '');
+    // so that a reload shows this film again, also when a newer one has come
+    history.replaceState(null, '', `#${id}`);
     near_count = Math.min(120, Math.max(20, film.times.length));
     near_from = 0;
     frame = 0;
@@ -917,6 +924,7 @@ async function open(id) {
         if (film.notes.some(kept => kept.id === old.id)) setBegun(placeOf(old.id), old);
     }
     openNote(null);
+    drawBegun();
     if (marked()) goTo(note.from);
     $('which').value = id;
     document.title = film.run ? capital(film.name) : `${capital(film.name)}, a film of the bot`;
@@ -929,18 +937,22 @@ async function open(id) {
 video.addEventListener('error', () => { if (!film.gone) put($('trouble'), 'The browser cannot play this film.'); });
 video.addEventListener('loadeddata', () => goTo(frame));
 
-/** Words to films that are gone from the list, which no other place shows. */
-function drawBegun(films) {
-    const rows = allBegun('note-').filter(([, { text, film_id }]) => text && film_id && !films.some(({ id }) => id === film_id));
+/** Words that were begun to other films than the open one, also to those that are gone. Without this the owner takes them for lost. */
+let films_there = [];
+function drawBegun() {
+    const rows = allBegun('note-').filter(([, { text, film_id }]) => text && film_id && film_id !== film.id);
     $('begun_box').hidden = !rows.length;
-    $('begun').replaceChildren(...rows.map(([key, { text, film: name }]) => {
+    $('begun').replaceChildren(...rows.map(([key, { text, film: name, film_id }]) => {
         const away = make('button', '', 'Delete');
         away.type = 'button';
         away.addEventListener('click', () => {
             setBegun(key, null);
-            drawBegun(films);
+            drawBegun();
         });
-        return make('li', '', make('p', '', text), make('div', 'foot', `To "${name}", a film that is gone. Not kept yet.`, away));
+        const there = films_there.find(({ id }) => id === film_id);
+        const back = there && make('a', '', 'Go on writing');
+        if (back) back.href = `#${film_id}`;
+        return make('li', '', make('p', '', text), make('div', 'foot', `To "${there?.name ?? name}"${there ? '' : ', a film that is gone'}. Not kept yet.`, back, away));
     }));
 }
 
@@ -948,7 +960,8 @@ let listed = '';
 /** Puts the films in the list, unless they are there already. */
 async function lookForFilms() {
     const films = await ask('/films');
-    drawBegun(films);
+    films_there = films;
+    drawBegun();
     const text = JSON.stringify(films);
     if (text === listed || document.activeElement === $('which')) return films;
     listed = text;
@@ -970,6 +983,7 @@ async function begin() {
     clearTimeout(begin.again);
     try {
         const films = await lookForFilms();
+        put($('trouble'), '');
         const id = location.hash.slice(1);
         // what the owner has begun comes first, and then the newest
         const first = films.find(entry => entry.id === id) ?? films.find(({ unsent }) => unsent) ?? films.find(({ latest }) => latest) ?? films[0];
@@ -978,6 +992,10 @@ async function begin() {
         await lookForChanged();
     } catch (error) {
         put($('trouble'), error instanceof TypeError ? 'The page has no server. Start it with: npm run wall' : error.message);
+        if (!film.id) return;
+        // the list names the film that is shown, so that the other one can be chosen again
+        $('which').value = film.id;
+        history.replaceState(null, '', `#${film.id}`);
     }
 }
 addEventListener('hashchange', begin);

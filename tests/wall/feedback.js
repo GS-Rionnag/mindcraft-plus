@@ -74,9 +74,10 @@ export function letter(entry, dir) {
         `When: ${clock(entry.at)}${moment?.old ? ' (the picture is the last one the test had made, and older)' : ''}`,
         moment?.doing && `What went on: ${line(moment.doing)}${moment.keys?.length ? `. Held: ${moment.keys.join(', ')}` : ''}`,
         `Whose: workspace ${test.whose ?? 'not known'}${test.session ? `, agent orca_session_id:${test.session}` : ''}${test.why ? `, working on "${line(test.why)}"` : ''}`,
-        `Where: ${test.machine}. Command: ${line(test.command).slice(0, 500)}`,
+        `Where: ${test.machine ?? 'not known'}${test.command ? `. Command: ${line(test.command).slice(0, 500)}` : ''}`,
+        test.key && `The run: ${line(test.key)}`,
         '',
-        `Pictures of the moment and the seconds before, and everything known about it: ${dir}`,
+        entry.picture ? `Pictures of the moment and the seconds before, and everything known about it: ${dir}` : `There is no picture of the moment. What is known about it: ${dir}`,
         '',
         'Please pass this to the agent whose test it is. Reply to this message with what comes of it: the owner reads your reply on the page, so write it for them, in plain words.',
     ];
