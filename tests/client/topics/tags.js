@@ -130,8 +130,9 @@ async function drawnTag() {
     return { count: count < 4 ? 0 : count, jpeg: picture.jpeg };
 }
 
+/** At noon, since at dusk the sky is as pink as the tags, and they are too dim to be counted. */
 async function setRule([, commands, { sneak = false } = {}]) {
-    for (const line of [`tp ${ME} 0.5 -60 0.5 0 0`, `tp ${FRIEND} 30.5 -60 -20.5`, 'kill @e[type=!player]', 'fill -6 -60 5 6 -50 5 air', DARK.replace('black_concrete', 'air'),
+    for (const line of ['time set noon', `tp ${ME} 0.5 -60 0.5 0 0`, `tp ${FRIEND} 30.5 -60 -20.5`, 'kill @e[type=!player]', 'fill -6 -60 5 6 -50 5 air', DARK.replace('black_concrete', 'air'),
         `effect clear ${FRIEND}`, `team leave ${ME}`, 'team modify tags nametagVisibility always', ...commands]) await server(line);
     friend.bot.setControlState('sneak', sneak);
     await sleep(700); // until all of it has reached the game
