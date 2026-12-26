@@ -95,6 +95,16 @@ test('goToSurface digs a stair up out of a cave, a tunnel, a shaft and from unde
     }
 });
 
+test('it begins where it stands, also when it remembers air under its feet', async () => {
+    // the ground was made since it was last there
+    const { results: [result] } = await play(cave, [UP], { start: { x: 0.2, y: 50, z: 0.8 }, prepare: body => {
+        const cells = [];
+        for (let x = -2; x <= 2; x++) for (let z = -2; z <= 2; z++) cells.push(0, x, 49, z);
+        body.memory.learn({ world: 'sim', dimension: 'overworld', types: [{ name: 'air' }], cells });
+    } });
+    assert.equal(result.status, 'done', result.message);
+});
+
 test('gravel that comes down late, as on a busy server, does not end the way up', async () => {
     // it lay in the step that was open by then, or in the face, and what it hid was taken for dug
     for (const n of [1, 3, 10, 15, 22]) {
