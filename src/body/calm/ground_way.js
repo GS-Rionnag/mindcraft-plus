@@ -6,9 +6,9 @@ import { AIR, NOT_FOR_FEET, TOPS, UNKNOWN } from './physics.js';
 const UP = 1.05, DOWN = 3.05; // blocks one can jump up, and drop without being hurt
 const BEYOND = 25; // blocks of way beyond the body that are worked out too
 const HALF = 0.3;
-const BEHIND = 12; // blocks behind an unseen place in which a wall is looked for
+const BEHIND = 12; // blocks of unseen ground behind an unseen place up to which a wall is looked for. Over ground that was seen it looks on
 const WIDE = 2; // blocks to both sides that it has to reach, since a trunk is no wall
-const AROUND = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2]];
+export const AROUND = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2]];
 
 export const GROUND = {
     doubt: 1.8, // what a block of way through the unknown costs against one that is known
@@ -32,7 +32,7 @@ export function downCost(settings, down, ahead) {
 }
 
 /** The smallest first. */
-class Heap {
+export class Heap {
     constructor() { this.items = []; }
     push(cost, node) {
         const { items } = this;
@@ -177,20 +177,23 @@ export class GroundWay {
 
     /**
      * Whether a wall that was seen is right behind an unseen place, towards the goal. All that was not seen counted as open, so it
-     * went along the foot of a ridge from niche to niche.
+     * went along the foot of a ridge from niche to niche. The wall can be far off: what lay unseen behind its back, over a meadow it
+     * knew, seemed a way through a ridge on the other side of that meadow.
      */
     _shut(at) {
         const { goal } = this, far = Math.hypot(goal.x - at.x, goal.z - at.z), dx = (goal.x - at.x) / far, dz = (goal.z - at.z) / far;
         if (!far) return false;
-        for (const side of [0, -WIDE, WIDE]) if (!this._wallOn(at.x - dz * side, at.y, at.z + dx * side, dx, dz, Math.min(far, BEHIND))) return false;
-        return true;
+        // at a slant a line at the side can begin on the other side of the wall, which then is between
+        const between = (side) => side && this._wallOn(at.x, at.y, at.z, -dz * Math.sign(side), dx * Math.sign(side), WIDE);
+        return [0, -WIDE, WIDE].every(side => between(side) || this._wallOn(at.x - dz * side, at.y, at.z + dx * side, dx, dz, far));
     }
 
     _wallOn(x, y, z, dx, dz, far) {
-        for (let s = 0; s < far; s += 0.4) {
+        for (let s = 0, dark = 0; s < far && dark < BEHIND; s += 0.4) {
             const cx = Math.floor(x + dx * s), cz = Math.floor(z + dz * s), floor = this._step(cx, cz, y);
             if (floor) ({ y } = floor);
             else if (this._isWall(cx, y, cz)) return true;
+            else dark += 0.4;
         }
         return false;
     }

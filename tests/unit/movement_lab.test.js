@@ -313,6 +313,10 @@ test('what is unseen in front of a wall is no way through', () => {
     const { way, straight } = ridge();
     assert.equal(straight, -1);
     assert.ok(way._shut({ x: 20.5, y: 4.5, z: 21.5 })); // the corner in the niche
+    // what lies unseen behind its back, 17 blocks of seen floor before the ridge. Where the ridge was seen to end there may be a way
+    const back = { x: 20.5, y: 4.5, z: 2.5 }, behind = (all) => all.fill(0, 3, 0, 39, 13, 2, UNKNOWN);
+    assert.ok(ridge(behind).way._shut(back));
+    assert.ok(!ridge(all => { behind(all); all.fill(17, 3, 20, 24, 3, 39, FULL); all.fill(17, 4, 20, 24, 13, 39, 0); }).way._shut(back));
     // the wall itself, of which nobody saw the top
     assert.equal(ridge(all => all.fill(0, 4, 20, 39, 7, 20, FULL)).straight, -1);
     // a trunk, which one goes round, and nothing at all
@@ -362,4 +366,21 @@ test('the walker jumps at a sprint only where it has seen that nothing is in the
     assert.ok(!clearAhead(memory((x, y, z) => z === 3 && y === 64 ? wall : undefined), from));
     assert.ok(!clearAhead(memory((x, y, z) => z === 2 && y === 66 ? wall : undefined), from)); // a roof
     assert.ok(!clearAhead(memory((x, y, z) => z === 4 && y === 63 ? null : undefined), from)); // not seen
+});
+
+test('it goes at once where the way is plain, looks first where it has not seen it, and longer before a ledge it cannot get up again', () => {
+    const stands = (change) => {
+        const all = new Blocks(20, 14, 60);
+        all.fill(0, 0, 0, 19, 5, 59, FULL);
+        for (let x = 0; x < 20; x++) for (let y = 0; y < 14; y++) for (let z = 52; z < 60; z++) all.set(x, y, z, UNKNOWN);
+        change?.(all);
+        const planner = new CalmPlanner(all, { start: { x: 10.5, y: 6, z: 8.5, yaw: 0 }, goal: { x: 10.5, y: all.get(10, 5, 40) ? 6 : 3, z: 48.5 } });
+        planner.first = 0; // as thinker.js says when something was seen before
+        for (let t = 0; ; t++) if (planner.act(t, { x: 10.5, y: 6, z: 8.5, yaw: 0, pitch: 0 }).keys || t > 60) return t;
+    };
+    const unseen = stands(all => { for (let x = 0; x < 20; x++) for (let y = 0; y < 14; y++) for (let z = 13; z < 60; z++) all.set(x, y, z, UNKNOWN); });
+    const plain = stands(), wall = stands(all => all.fill(3, 6, 20, 19, 9, 20, FULL)), ledge = stands(all => all.fill(0, 3, 11, 19, 5, 51, 0));
+    assert.ok(plain <= 2 && wall <= 2, `${plain} ticks on open ground, ${wall} with a wall further on`);
+    assert.ok(unseen >= 8 && unseen <= 11, `${unseen} ticks before what it has not seen`);
+    assert.ok(ledge >= 13 && ledge <= 17, `${ledge} ticks before a ledge`);
 });

@@ -7,8 +7,8 @@ import { KEYS, UNKNOWN } from './physics.js';
 // Walks over dry ground by the calm planner (calm_planner.js), which thinks in a thread of its own (thinker.js). It knows
 // neither water nor ladders nor doors, and says so: then the walker of travel.js gets the body past them.
 
-const SIZE = { width: 96, height: 64, length: 96 }; // the piece of world it plans in, in blocks
-const EDGE = 24; // blocks from its side at which it takes the next piece, if the goal is not in this one
+export const SIZE = { width: 96, height: 64, length: 96 }; // the piece of world it plans in, in blocks
+export const EDGE = 24; // blocks from its side at which it takes the next piece, if the goal is not in this one
 const NO_NEARER = 160; // states without getting nearer, after which it gives up
 const NO_WAY = 40; // and states in which it knows no way at all
 const HUNGRY = 6; // food at which nobody can sprint
@@ -34,7 +34,7 @@ function thread() {
 export const getReady = () => { thread(); };
 
 /** Where the piece of world begins, in which both the body and what is ahead of it are. */
-function lowOf(state, goal) {
+export function lowOf(state, goal) {
     const far = flatDistance(goal, state), ahead = far && Math.min(far / 2, 22) / far;
     return {
         x: Math.floor(state.x + (goal.x - state.x) * ahead - SIZE.width / 2),
@@ -43,7 +43,7 @@ function lowOf(state, goal) {
     };
 }
 
-const room = (low, at) => Math.min(at.x - low.x, low.x + SIZE.width - at.x, at.z - low.z, low.z + SIZE.length - at.z);
+export const room = (low, at) => Math.min(at.x - low.x, low.x + SIZE.width - at.x, at.z - low.z, low.z + SIZE.length - at.z);
 
 /** Why it cannot walk from here, or null. */
 export function notByFoot({ in_water, climbing, food }) {
@@ -73,19 +73,21 @@ export class Doubts {
 }
 
 /**
+ * @param {boolean} [options.going] - it was on its way already, so it does not look around before it goes.
  * @param {function(): {x, y, z, radius}} goal - asked again and again, since what is walked to can move
  * body.calm.how can hold other settings and another view for the planner, for the lab to compare.
  * @returns {Promise<{there: boolean, why?: string, stuck?: boolean, thinking?: Object}>} thinking: how long the ticks took it
  */
-export async function calmWalk(ctx, goal) {
+export async function calmWalk(ctx, goal, { going = false } = {}) {
     const { body } = ctx, { memory } = body, worker = thread(), id = ++walks;
-    let state = await ctx.nextState(), to = goal(), low = lowOf(state, to), failed = null, left = Infinity, ended;
+    let state = await ctx.nextState(), to = goal(), low = lowOf(state, to), failed = null, left = Infinity, over = false, ended;
     const doubts = new Doubts(state.health);
     const box = () => ({ low, size: SIZE, cells: memory.box(low, SIZE, kindOf, UNKNOWN) });
     const thinking = new Promise(resolve => { ended = resolve; });
     const answer = (message) => {
         if (message.id !== id) return;
         if (message.ended) return ended(message.ended);
+        if (over) return; // else the last steps came after it had let go, and it ran on for some blocks
         ({ left } = message);
         const { degrees_per_pixel: pixel = LIMITS.degrees_per_step } = state, pixels = (steps) => Math.round(steps * LIMITS.degrees_per_step / pixel);
         body.play(message.steps.map(({ keys, mouse, down }) => ({ keys: NAMES.filter(name => keys & KEYS[name]), right: pixels(mouse), down: pixels(down) })), message.from).catch(error => { failed ??= error; });
@@ -100,7 +102,7 @@ export async function calmWalk(ctx, goal) {
     memory.on('learned', seen);
     const result = { there: false };
     try {
-        worker.postMessage({ what: 'begin', id, box: box(), start: { ...state }, goal: to, how: body.calm?.how, seed: Math.floor(Math.random() * 2 ** 31) });
+        worker.postMessage({ what: 'begin', id, box: box(), start: { ...state }, goal: to, how: body.calm?.how, going, seed: Math.floor(Math.random() * 2 ** 31) });
         const { world, dimension } = state;
         for (;;) {
             result.why = failed ? failed.message : state.world !== world || state.dimension !== dimension ? 'in another world' : notByFoot(state);
@@ -128,6 +130,7 @@ export async function calmWalk(ctx, goal) {
             state = await ctx.nextState();
         }
     } finally {
+        over = true;
         memory.off('learned', seen);
         worker.postMessage({ what: 'end' });
         if (body.has_control) await body.hold([]).catch(() => {});
