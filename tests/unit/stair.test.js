@@ -114,7 +114,8 @@ test('gravel that comes down late, as on a busy server, does not end the way up'
             };
         } });
         assert.equal(result.status, 'done', `${n}: ${result.message}`);
-        assert.ok(body.buried < 80, `${n}: ${body.buried} ticks with gravel in the face`);
+        // four blocks by hand take 72, and the server may stand still in between. It was 300 and more
+        assert.ok(body.buried < 100, `${n}: ${body.buried} ticks with gravel in the face`);
     }
 });
 
