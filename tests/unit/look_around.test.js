@@ -17,10 +17,11 @@ const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
 const secondsOf = (trace) => trace.length / 20;
 
 /** Runs a skill in a simulated world, and gives what it returned and how the head went. */
-async function look(t, skill, { world = new SimWorld(), start, prepare } = {}) {
+async function look(t, skill, { world = new SimWorld(), start, prepare, stands = 0 } = {}) {
     const body = new SimBody(world, start);
     t.after(() => body.stop());
     prepare?.(body);
+    for (let i = 0; i < stands; i++) await body.nextState();
     let result;
     const runner = new TaskRunner(body, { ...TASKS, look: { run: async ctx => { result = await skill(ctx); } } });
     const from = body.trace.length;
@@ -129,32 +130,20 @@ test('what is remembered is gone to at once, without looking around', async t =>
     assert.ok(body.aimed);
 });
 
-/** A chest behind a wall that is too long to see around, so many blocks to the south. The player has seen both and faces east. */
+/** A chest behind a wall that is too long to see around, so many blocks to the south. The player has seen both and faces
+ * east, where the wall ends sooner. */
 const behindWall = (far, chest = 'chest') => {
     const world = new SimWorld();
-    world.fill(-6, 64, 4, 6, 67, 4, 'stone');
+    world.fill(-10, 64, 4, 6, 67, 4, 'stone');
     world.set(0, 64, far, chest);
     const cells = [0, 0, 64, far];
-    for (let x = -6; x <= 6; x++) for (let y = 64; y <= 67; y++) cells.push(1, x, y, 4);
-    return { world, start: { yaw: -90 }, prepare: body => {
-        body.memory.learn({ world: 'sim', dimension: 'overworld', types: [{ name: 'chest', bottom: 0, top: 1 }, { name: 'stone', bottom: 0, top: 1 }], cells });
+    // and the ground on this side, which one crosses to see all that
+    for (let x = -14; x <= 10; x++) for (let z = -3; z <= 6; z++) for (let y = 63; y <= 67; y++) cells.push(y < 64 ? 2 : z === 4 && x >= -10 && x <= 6 ? 1 : 3, x, y, z);
+    return { world, start: { yaw: -90, view_ticks: 20 }, prepare: body => {
+        body.memory.learn({ world: 'sim', dimension: 'overworld', types: [{ name: 'chest', bottom: 0, top: 1 }, { name: 'stone', bottom: 0, top: 1 }, { name: 'grass_block', bottom: 0, top: 1 }, { name: 'air' }], cells });
         body.lookRound = () => assert.fail('it looked around');
-        // as the mod, which tells only what is in view. The simulated body gives what it remembers
-        body.blocksAt = positions => Promise.resolve(positions.filter(at => inView(body, at)).map(at => body.memory.get(...at)).filter(block => block));
     } };
 };
-
-function inView(body, at) {
-    const { x, z, eye, yaw, pitch } = body.state;
-    const way = [at[0] + 0.5 - x, at[1] + 0.5 - eye, at[2] + 0.5 - z], away = Math.hypot(...way);
-    if (Math.abs(wrap(Math.atan2(-way[0], way[2]) * 180 / Math.PI - yaw)) > 51 || Math.abs(-Math.asin(way[1] / away) * 180 / Math.PI - pitch) > 35) return false;
-    let seen = false;
-    body._ray(way.map(v => v / away), away, (cell, kind, hit) => {
-        seen = cell.every((n, i) => n === at[i]);
-        return seen || hit;
-    });
-    return seen;
-}
 
 test('to a chest behind a wall it sets off at once, and does not turn to it first', async t => {
     for (const far of [10, 20, 30]) {
@@ -165,7 +154,7 @@ test('to a chest behind a wall it sets off at once, and does not turn to it firs
             const sets_off = trace.findIndex(({ moved }) => moved > 0.05);
             assert.ok(sets_off < 25, `it stood for ${sets_off} ticks`);
             const before = trace.slice(0, sets_off + 1);
-            assert.ok(before.every((state, i) => !i || state.yaw >= -91 && Math.abs(wrap(state.yaw)) > 15), 'it looked at the wall');
+            assert.ok(before.every(({ yaw }) => yaw >= -91 && Math.abs(yaw) > 30), `it looked at the wall: ${before.map(({ yaw }) => yaw.toFixed(0)).join(' ')}`);
             assert.ok(Math.hypot(trace.at(-1).x - 0.5, trace.at(-1).z - far - 0.5) < 3.2);
         }
     }
@@ -195,13 +184,66 @@ test('it turns to what it remembers only when that can be seen from here', () =>
     assert.ok(!maySee(world, state, { x: 0.5, y: 64.5, z: 9.5 }));
 });
 
-test('all chests but those known are found on the way round, and it ends with the nearest', async t => {
+test('for another chest than those known it turns only until it sees one', async t => {
     const world = new SimWorld();
     for (const [x, z] of [[-10, -4], [7, -6], [2, -5], [0, 4]]) world.set(x, 64, z, 'chest');
-    const { result, trace, steps } = await look(t, ctx => search(ctx, ['chest'], 32, [{ block: [0, 64, 4] }]), { world });
-    assert.deepEqual(result.map(({ block }) => block.join()), ['2,64,-5', '7,64,-6', '-10,64,-4']);
-    assert.equal(stood(steps), 0);
-    assert.ok(trace.length > 20);
+    const known = [{ block: [0, 64, 4] }];
+    for (let i = 0; i < 3; i++) {
+        const { result, steps, turned } = await look(t, ctx => search(ctx, ['chest'], 32, known), { world });
+        assert.ok(result.length && !result.some(({ block }) => known.some(other => other.block.join() === block.join())));
+        assert.ok(stood(steps) <= 1);
+        assert.ok(turned < 250, `turned ${turned}`);
+        known.push(...result);
+        if (known.length === 4) break;
+    }
+});
+
+/** How long the player has been standing there, in ticks. The mod does not tell again what it told in the last 160. */
+const STANDS = [20, 100, 400];
+const SLOW = { view_ticks: 20 };
+
+test('all chests on the screen are seen at once, however long they have been there', async t => {
+    const world = new SimWorld();
+    for (const [x, z] of [[2, 6], [-1, 4], [7, 9]]) world.set(x, 64, z, 'chest');
+    for (const stands of STANDS) {
+        const all = await look(t, ctx => search(ctx, ['chest']), { world, stands, start: SLOW });
+        assert.deepEqual(all.result.map(({ block }) => block.join()), ['-1,64,4', '2,64,6', '7,64,9'], `after ${stands} ticks`);
+        assert.equal(all.turned, 0);
+        // the first was not enough
+        const others = await look(t, ctx => search(ctx, ['chest'], 32, [{ block: [-1, 64, 4] }]), { world, stands, start: SLOW });
+        assert.deepEqual(others.result.map(({ block }) => block.join()), ['2,64,6', '7,64,9'], `after ${stands} ticks`);
+        assert.equal(others.turned, 0);
+    }
+});
+
+test('the nearest tree on the screen is taken, however long it has been there', async t => {
+    for (const stands of STANDS) {
+        for (let seed = 1; seed <= 2; seed++) {
+            const world = new SimWorld();
+            for (let i = 1; i <= 30; i++) {
+                const at = (n) => Math.floor((Math.sin(seed * 97 + i * n) * 43758.5453 % 1) * 22);
+                const [x, z] = [at(12.9898), at(78.233)];
+                if (z > 3) world.fill(x, 64, z, x, 67, z, 'oak_log');
+            }
+            const { result, body, turned } = await look(t, ctx => find(ctx, { block_type: 'oak_log' }, 64, true), { world, stands, start: SLOW });
+            const away = ([x, y, z]) => Math.hypot(x, y + 0.5 - 65.62, z);
+            const nearest = Math.min(...[...world.blocks.keys()].map(at => at.split(',').map(Number)).filter(at => body._sees(at)).map(away));
+            assert.equal(turned, 0);
+            assert.ok(away(result.block) < nearest + 0.01, `after ${stands} ticks it took one ${away(result.block)} away, and there is one at ${nearest}`);
+        }
+    }
+});
+
+test('it looks a second time only for what stays in its place, and where one can see far', async t => {
+    const room = new SimWorld();
+    room.fill(-6, 63, -6, 6, 68, 6, 'stone');
+    room.fill(-5, 64, -5, 5, 67, 5, 'air');
+    const closed = await look(t, ctx => find(ctx, { block_type: 'gold_block' }), { world: room });
+    assert.equal(closed.end.status, 'failed');
+    assert.ok(Math.abs(closed.turned - 300) < 10, `turned ${closed.turned}`);
+    const creature = await look(t, ctx => find(ctx, { entity_type: 'cow' }));
+    assert.equal(creature.end.status, 'failed');
+    assert.ok(Math.abs(creature.turned - 300) < 10, `turned ${creature.turned}`);
 });
 
 test('to throw something away it turns to an opening in the walls around it', async t => {

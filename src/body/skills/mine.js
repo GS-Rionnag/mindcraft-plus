@@ -586,7 +586,7 @@ class Collecting {
             this.add(at, name);
             return this.wanted(name) && !this.skipped.has(key(at)) ? { point: middleOf(at) } : null;
         };
-        const eyes = new Lookout(ctx, { block: noticed }, RANGE);
+        const eyes = new Lookout(ctx, { names: memory.names.filter(this.wanted), block: noticed }, RANGE);
         try {
             await eyes.glance();
             state = await ctx.nextState();

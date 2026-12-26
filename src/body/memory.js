@@ -13,6 +13,10 @@ const BEHIND = { north: [0, 0, 1], south: [0, 0, -1], west: [1, 0, 0], east: [-1
 const cellOf = (x, y, z) => ((y & 15) << 8) | ((z & 15) << 4) | (x & 15);
 const sectionOf = (x, y, z) => (((x >> 4) + FAR) * 2 ** 22 + (z >> 4) + FAR) * 256 + (y >> 4) + 128;
 
+const placeOf = (section, cell) => [section.x * SIZE + (cell & 15), section.y * SIZE + (cell >> 8), section.z * SIZE + ((cell >> 4) & 15)];
+/** How far the nearest corner of a section is. */
+const nearestPart = (section, from) => Math.hypot(...['x', 'y', 'z'].map(axis => Math.max(section[axis] * SIZE - from[axis], 0, from[axis] - (section[axis] + 1) * SIZE)));
+
 /** What was seen in one dimension of one world. */
 class Place {
     constructor() {
@@ -175,17 +179,46 @@ export class WorldMemory extends EventEmitter {
         let best, best_distance = range;
         for (const section of ids.size ? this.place.sections.values() : []) {
             if (![...section.kinds].some(id => ids.has(id))) continue;
-            // how far its nearest corner is
-            const away = Math.hypot(...['x', 'y', 'z'].map(axis => Math.max(section[axis] * SIZE - from[axis], 0, from[axis] - (section[axis] + 1) * SIZE)));
-            if (away > best_distance) continue;
+            if (nearestPart(section, from) > best_distance) continue;
             for (let cell = 0; cell < CELLS; cell++) {
                 if (!ids.has(section.types[cell])) continue;
-                const [x, y, z] = [section.x * SIZE + (cell & 15), section.y * SIZE + (cell >> 8), section.z * SIZE + ((cell >> 4) & 15)];
+                const [x, y, z] = placeOf(section, cell);
                 const distance = Math.hypot(x + 0.5 - from.x, y + 0.5 - from.y, z + 0.5 - from.z);
                 if (distance <= best_distance && allowed([x, y, z])) [best, best_distance] = [[x, y, z], distance];
             }
         }
         return best && this.get(...best);
+    }
+
+    /** All remembered blocks of some types within a range of a point, the nearest first. */
+    all(names, from, range, allowed = () => true) {
+        const ids = new Set(this.kinds.flatMap((kind, id) => names.includes(kind?.name) ? [id] : []));
+        const found = [];
+        for (const section of ids.size ? this.place.sections.values() : []) {
+            if (nearestPart(section, from) > range || ![...section.kinds].some(id => ids.has(id))) continue;
+            for (let cell = 0; cell < CELLS; cell++) {
+                if (!ids.has(section.types[cell])) continue;
+                const [x, y, z] = placeOf(section, cell);
+                const distance = Math.hypot(x + 0.5 - from.x, y + 0.5 - from.y, z + 0.5 - from.z);
+                if (distance <= range && allowed([x, y, z])) found.push({ x, y, z, name: this.kinds[section.types[cell]].name, distance });
+            }
+        }
+        return found.sort((a, b) => a.distance - b.distance);
+    }
+
+    /** Whether anything further from a point than this, air too, was seen in the last so many ms. */
+    sawBeyond(from, distance, ms) {
+        const since = Date.now() - ms;
+        for (const section of this.place.sections.values()) {
+            const corner = Math.hypot(...['x', 'y', 'z'].map(axis => Math.max(Math.abs(section[axis] * SIZE - from[axis]), Math.abs((section[axis] + 1) * SIZE - from[axis]))));
+            if (section.last < since || corner <= distance) continue;
+            for (let cell = 0; cell < CELLS; cell++) {
+                if (!section.types[cell] || section.times[cell] < since - this.began) continue;
+                const [x, y, z] = placeOf(section, cell);
+                if (Math.hypot(x + 0.5 - from.x, y + 0.5 - from.y, z + 0.5 - from.z) > distance) return true;
+            }
+        }
+        return false;
     }
 
     /** The entities seen lately, where each was last, with seen_at. The one seen last comes last. */

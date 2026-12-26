@@ -18,27 +18,25 @@ const NEAR = 4; // blocks from the eye, within reach of any part of it that is s
 /**
  * The blocks of some types that can be seen, the nearest first: [{name, block, point}]. When there
  * is none in view it goes by what was seen before, and only then looks around.
- * @param {Object[]} [known] - what an earlier search found, which was not enough: look all around for others.
+ * @param {Object[]} [known] - what earlier searches found, which was not enough. Others are wanted.
  */
 export async function search(ctx, names, range = 32, known = []) {
     if (ctx.body.sees_all) return searchAll(ctx, names, range, known);
     const old = new Set(known.map(({ block }) => block.join()));
     const placeOf = (name, at) => names.includes(name) && !old.has(at.join()) ? { name, block: at, point: middleOf(at) } : null;
-    const eyes = new Lookout(ctx, { block: placeOf }, range);
+    const eyes = new Lookout(ctx, { names, block: placeOf }, range);
     try {
-        if (!known.length) {
-            const found = await eyes.glance();
-            if (found.length) return found;
-            for (let i = 0; i < TRIPS; i++) {
-                const place = await recall(ctx, names, range);
-                if (place) return [place];
-                const others = eyes.nearest(await ctx.nextState()); // it may have come by one
-                if (others.length) return others;
-            }
+        const found = await eyes.glance();
+        if (found.length) return found;
+        for (let i = 0; i < TRIPS; i++) {
+            const place = await recall(ctx, names, range, old);
+            if (place) return [place];
+            const others = eyes.nearest(await ctx.nextState()); // it may have come by one
+            if (others.length) return others;
         }
         const state = await ctx.nextState();
-        const [last] = names.map(name => ctx.body.memory.nearest(name, state)).filter(block => block && !old.has([block.x, block.y, block.z].join()));
-        return await eyes.around({ height: HEIGHT, last, all: known.length > 0 });
+        const [last] = names.map(name => ctx.body.memory.nearest(name, state, Infinity, at => !old.has(at.join()))).filter(block => block);
+        return await eyes.around({ height: HEIGHT, last });
     } finally {
         eyes.close();
     }
@@ -58,9 +56,9 @@ async function searchAll(ctx, names, range, known) {
 }
 
 /** The nearest that was seen before, unless it is seen to be gone, by a look or on the way there. */
-async function recall(ctx, names, range) {
+async function recall(ctx, names, range, old) {
     const state = await ctx.nextState();
-    const blocks = names.map(name => ctx.body.memory.nearest(name, state, range)).filter(block => block);
+    const blocks = names.map(name => ctx.body.memory.nearest(name, state, range, at => !old.has(at.join()))).filter(block => block);
     const away = (block) => distance(middleOf([block.x, block.y, block.z]), { ...state, y: state.eye });
     const [block] = blocks.sort((a, b) => away(a) - away(b));
     if (!block) return null;

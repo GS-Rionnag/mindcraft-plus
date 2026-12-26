@@ -240,14 +240,14 @@ const beside = (a, b) => a[1] === b[1] && Math.abs(a[0] - b[0]) + Math.abs(a[2] 
 /**
  * Opens one chest after the other until the work is done.
  * @param {function(Work, Object): Promise<boolean>} fn - returns whether that was all.
- * @param {boolean} [others] - whether to look around for other chests when these were not enough.
+ * @param {boolean} [others] - whether to look for other chests, one after the other, when these were not enough.
  */
 async function eachChest(ctx, places, fn, others = false) {
     let opened = 0;
     const done = [];
     const problems = [];
     const queue = [...places];
-    for (let place = queue.shift(); place; place = queue.shift() ?? (others && opened < MAX_CHESTS ? await more() : undefined)) {
+    for (let place = queue.shift(); place; place = queue.shift() ?? (others && opened + problems.length < MAX_CHESTS ? await more() : undefined)) {
         // the other half of a double chest that was looked into
         if (done.some(other => other.big && other.name === place.name && beside(other.block, place.block))) continue;
         const { problem, result } = await atBlock(ctx, place, CHEST_SCREENS, async work => {
@@ -263,8 +263,9 @@ async function eachChest(ctx, places, fn, others = false) {
     }
 
     async function more() {
-        others = false;
-        queue.push(...(await search(ctx, CHESTS, 32, places)).slice(0, MAX_CHESTS - opened));
+        const found = (await search(ctx, CHESTS, 32, places)).slice(0, MAX_CHESTS - opened);
+        places.push(...found);
+        queue.push(...found);
         return queue.shift();
     }
     if (!opened) problems.forEach(problem => ctx.fail(problem));

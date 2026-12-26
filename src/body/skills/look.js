@@ -100,7 +100,7 @@ export async function find(ctx, target, range = 64, to_go = false) {
     if (body.sees_all) return findAnywhere(ctx, target, range, to_go);
     const missed = new Set(); // what was not where it was remembered
     const eyes = new Lookout(ctx, target.block_type
-        ? { block: (name, at) => name === target.block_type ? foundBlock(name, at) : null }
+        ? { names: [target.block_type], block: (name, at) => name === target.block_type ? foundBlock(name, at) : null }
         : { entity: entity => matches(entity, target) ? foundEntity(entity) : null }, range);
     try {
         for (;;) {
