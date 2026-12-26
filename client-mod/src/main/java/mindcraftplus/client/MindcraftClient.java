@@ -50,10 +50,12 @@ import net.minecraft.world.phys.Vec3;
 
 /** Puts the parts together: who has control, what Node asks for, and what the owner sees. Runs on the game's thread. */
 public final class MindcraftClient implements ClientModInitializer {
-    private static final int PROTOCOL = 12;
+    private static final int PROTOCOL = 15;
     private static final int PRESS = 1; // as GLFW has it
     private static final double AIM_ROOM = 0.1; // blocks
     private static final int MAX_POSITIONS = 512;
+    private static final int MAX_STEPS = 2400; // two minutes
+    private static int ticks; // since the game began, to say for which one a step is meant
     private static final int MAX_REGION = 200_000; // blocks
     private static final int MAX_NAME = 24;
     private static final int MAX_WHY = 40;
@@ -307,6 +309,8 @@ public final class MindcraftClient implements ClientModInitializer {
         JsonObject state = Reader.self(minecraft);
         state.addProperty("event", "state");
         state.addProperty("world", seen.world(minecraft));
+        state.addProperty("tick", ++ticks);
+        state.addProperty("degrees_per_pixel", Motor.degreesPerPixel(minecraft.options));
         state.addProperty("bot", botHasControl);
         state.addProperty("aimed", motor.aimed());
         state.addProperty("strikes", motor.strikes());
@@ -433,18 +437,27 @@ public final class MindcraftClient implements ClientModInitializer {
                     request.has("room") ? Math.clamp(number(request, "room"), 0.005, 1) : AIM_ROOM);
             }
             case "hold" -> {
-                Set<Motor.Key> keys = EnumSet.noneOf(Motor.Key.class);
-                for (JsonElement key : request.getAsJsonArray("keys")) {
-                    keys.add(Motor.Key.valueOf(key.getAsString().toUpperCase(Locale.ROOT)));
-                }
                 Set<BlockPos> on = null;
                 if (request.has("on")) {
                     on = new HashSet<>();
                     for (JsonElement at : request.getAsJsonArray("on")) on.add(position(at));
                 }
-                motor.hold(keys, on);
+                motor.hold(keys(request), on);
                 String reason = request.has("why") ? plain(request.get("why").getAsString()).trim() : "";
                 why = reason.length() > MAX_WHY ? reason.substring(0, MAX_WHY) : reason;
+            }
+            case "play" -> {
+                if (waitingFor != null) return error("A screen is open.");
+                List<Motor.Step> steps = new ArrayList<>();
+                for (JsonElement element : request.getAsJsonArray("steps")) {
+                    JsonObject step = element.getAsJsonObject();
+                    steps.add(new Motor.Step(keys(step), pixels(step, "right"), pixels(step, "down")));
+                    if (steps.size() > MAX_STEPS) return error("Too many steps.");
+                }
+                // a step for a tick that is over is of no use any more
+                int late = request.has("from") ? ticks + 1 - request.get("from").getAsInt() : 0;
+                if (late > 0) steps = steps.subList(Math.min(late, steps.size()), steps.size());
+                if (late <= 0 || !steps.isEmpty()) motor.play(steps, request.has("instead") && request.get("instead").getAsBoolean());
             }
             case "screen" -> {
                 return screens.read();
@@ -491,6 +504,18 @@ public final class MindcraftClient implements ClientModInitializer {
     private static BlockPos position(JsonElement element) {
         JsonArray at = element.getAsJsonArray();
         return new BlockPos(at.get(0).getAsInt(), at.get(1).getAsInt(), at.get(2).getAsInt());
+    }
+
+    private static Set<Motor.Key> keys(JsonObject request) {
+        Set<Motor.Key> keys = EnumSet.noneOf(Motor.Key.class);
+        for (JsonElement key : request.getAsJsonArray("keys")) {
+            keys.add(Motor.Key.valueOf(key.getAsString().toUpperCase(Locale.ROOT)));
+        }
+        return keys;
+    }
+
+    private static int pixels(JsonObject step, String name) {
+        return step.has(name) ? Math.clamp(step.get(name).getAsInt(), -2000, 2000) : 0;
     }
 
     private static double number(JsonObject request, String name) {

@@ -1,5 +1,8 @@
 package mindcraftplus.client.motor;
 
+import java.util.ArrayDeque;
+import java.util.Collection;
+import java.util.Deque;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.List;
@@ -32,6 +35,11 @@ public final class Motor {
     }
 
     /**
+     * What the hands do in one tick: the keys that are down in it, and the pixels the mouse moves before it.
+     */
+    public record Step(Set<Key> keys, int right, int down) {}
+
+    /**
      * What to do with a creature the view stays on.
      * @param strike to click whenever the crosshair is on it and the weapon is ready
      * @param speed of the arrow, in blocks per tick, to aim where the two meet and let go of the bow there. 0 for no shooting
@@ -40,6 +48,7 @@ public final class Motor {
      */
     public record Orders(int id, boolean strike, double speed, boolean loaded, Set<Integer> spare) {}
 
+    private static final int MOVE_NANOS = 20_000_000; // the mouse has done its part of a step this long after the tick before
     private static final double ALONG = 1; // degrees a direction may be off
     private static final int LOST = 10; // ticks a creature that is out of sight is still aimed at where it was
     private static final double CHARGED = 0.95; // of the weapon. A hit before that does little
@@ -73,6 +82,10 @@ public final class Motor {
     private boolean aimed;
     private long lastFrame;
     private boolean rested;
+    private final Deque<Step> steps = new ArrayDeque<>();
+    private int movedRight; // of the first step
+    private int movedDown;
+    private long lastTick;
     private AABB creature; // where the creature aimed at was seen last
     private Vec3 creatureMoves = Vec3.ZERO; // a tick, as seen from the eye
     private Vec3 creatureWalks = Vec3.ZERO; // a tick, over the ground
@@ -98,18 +111,41 @@ public final class Motor {
      *     on one of them, and for attack see AttackHold.
      */
     public void hold(Set<Key> keys, Set<BlockPos> on) {
+        forgetSteps();
         this.on = on;
         wanted.clear();
         wanted.addAll(keys);
     }
 
+    /**
+     * Adds steps to do one a tick, for when the exact tick matters. The keys of the last one stay down until told otherwise.
+     * @param instead whether they take the place of steps still waiting. Who sends one a tick would else stay a tick behind
+     *     for good after being late once
+     */
+    public void play(Collection<Step> more, boolean instead) {
+        // the mouse may have gone a part of the first one's way in this tick already. The one that takes its place goes on from
+        // there: forgotten, that part was gone twice, and the view turned too far whenever an answer came late in a tick
+        if (instead) steps.clear();
+        on = null;
+        aim = null;
+        aimed = false;
+        steps.addAll(more);
+    }
+
+    private void forgetSteps() {
+        steps.clear();
+        movedRight = movedDown = 0;
+    }
+
     /** @param room how far from the point, in blocks, is still on what is aimed at */
     public void aimAt(Vec3 point, double room) {
+        forgetSteps();
         aim = new Aim.At(point, room);
         aimed = false;
     }
 
     public void aimAlong(double yaw, double pitch) {
+        forgetSteps();
         aim = new Aim.Along(yaw, pitch);
         aimed = false;
     }
@@ -124,6 +160,7 @@ public final class Motor {
             waited = 0;
             over = false;
         }
+        forgetSteps();
         aim = new Aim.Creature(orders);
         aimed = false;
         if (creature == null) follow(orders);
@@ -184,6 +221,11 @@ public final class Motor {
 
     /** Lets go of everything, but remembers what was asked, for when the owner closes chat. */
     public void rest() {
+        if (!steps.isEmpty()) {
+            // the rest of them was meant for where the player would have been
+            forgetSteps();
+            wanted.clear();
+        }
         if (curve != null) curve.stop();
         lastFrame = 0;
         rested = true;
@@ -212,6 +254,15 @@ public final class Motor {
     }
 
     public void tick() {
+        lastTick = System.nanoTime();
+        Step step = steps.peek();
+        if (step != null) {
+            moveMouse(step, 1); // what no frame came for in time
+            steps.remove();
+            wanted.clear();
+            wanted.addAll(step.keys);
+        }
+        movedRight = movedDown = 0;
         Set<Key> now = EnumSet.copyOf(CARRIED);
         now.retainAll(wanted);
         jump.tick(Minecraft.getInstance().player.getY(), Minecraft.getInstance().player.onGround());
@@ -267,6 +318,17 @@ public final class Motor {
             shots++;
             sinceClick = 0;
         }
+    }
+
+    /** Moves the mouse until this part of a step's way is done. */
+    private void moveMouse(Step step, double part) {
+        int right = (int) (step.right * part) - movedRight;
+        int down = (int) (step.down * part) - movedDown;
+        if (right == 0 && down == 0) return;
+        movedRight += right;
+        movedDown += down;
+        Options options = Minecraft.getInstance().options;
+        InputOut.moveMouse(options.invertMouseX().get() ? -right : right, options.invertMouseY().get() ? -down : down);
     }
 
     private boolean mayAttack(Minecraft minecraft, BlockPos seen) {
@@ -466,9 +528,17 @@ public final class Motor {
         return wanted.stream().map(keys::get).anyMatch(isEventKey);
     }
 
+    /** How far the view turns for a pixel of the mouse, by the owner's settings. */
+    public static double degreesPerPixel(Options options) {
+        double sensitivity = options.sensitivity().get() * 0.6 + 0.2;
+        return sensitivity * sensitivity * sensitivity * 8 * 0.15;
+    }
+
     /** Moves the mouse for one frame. */
     public void frame() {
         long now = System.nanoTime();
+        Step step = steps.peek();
+        if (step != null) moveMouse(step, Math.min(1, (now - lastTick) / (double) MOVE_NANOS));
         double seconds = lastFrame == 0 ? 0 : (now - lastFrame) / 1e9;
         lastFrame = now;
         Minecraft minecraft = Minecraft.getInstance();
@@ -505,9 +575,8 @@ public final class Motor {
         }
         pitch = Math.clamp(pitch, -90, 90);
         Options options = minecraft.options;
-        double sensitivity = options.sensitivity().get() * 0.6 + 0.2;
         // the game's own formula: pixels times this, times 0.15, are degrees
-        double degreesPerPixel = sensitivity * sensitivity * sensitivity * 8 * 0.15;
+        double degreesPerPixel = degreesPerPixel(options);
         int[] move = curve.frame(player.getYRot(), player.getXRot(), yaw, pitch, seconds, degreesPerPixel, size);
         int dx = options.invertMouseX().get() ? -move[0] : move[0];
         int dy = options.invertMouseY().get() ? -move[1] : move[1];

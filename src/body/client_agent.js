@@ -12,6 +12,7 @@ import { createModel, selectAPI } from '../models/_model_map.js';
 import { useVersion } from '../utils/mcdata.js';
 import { profileDefaults } from '../utils/profiles.js';
 import { handleTranslation } from '../utils/translator.js';
+import { getReady } from './calm/calm_walk.js';
 import { ClientBody } from './client_body.js';
 import { clientActions, clientQueries, endedByStop } from './client_commands.js';
 import { ClientLink, clientConfig } from './client_link.js';
@@ -117,6 +118,8 @@ export class ClientAgent extends Agent {
         this.bot = new AgentRecord();
         const link = new ClientLink(clientConfig());
         this.body = new ClientBody(link);
+        this.body.calm = settings.client_walk === 'calm';
+        if (this.body.calm) getReady();
         this.runner = new TaskRunner(this.body, TASKS);
         this.driver = { name: this.name };
         this.kept = new KeptStops(`./bots/${this.name}/stopped.json`);

@@ -12,7 +12,9 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -22,6 +24,7 @@ import mindcraftplus.client.MindcraftClient;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.minecraft.client.KeyMapping;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
@@ -55,6 +58,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
 import net.minecraft.world.phys.AABB;
@@ -99,6 +103,31 @@ public final class DevDriver implements ClientModInitializer {
 
     public static void focusChanged(boolean focused) {
         if (!asked_focus) outside_focus.add((focused ? "gained " : "lost ") + java.time.LocalTime.now());
+    }
+
+    /** Where the player was after each tick, while asked to write it down. For lab/movement. */
+    private static JsonArray record;
+
+    private static void writeDown(Minecraft minecraft) {
+        if (minecraft.player == null || minecraft.isPaused()) return;
+        if (record != null) {
+            JsonArray row = new JsonArray();
+            row.add(minecraft.player.getX());
+            row.add(minecraft.player.getY());
+            row.add(minecraft.player.getZ());
+            row.add(minecraft.player.getYRot());
+            row.add(minecraft.player.onGround());
+            row.add(minecraft.player.isSprinting());
+            row.add(minecraft.player.getHealth());
+            row.add(minecraft.player.verticalCollision && !minecraft.player.verticalCollisionBelow);
+            int keys = 0;
+            var options = minecraft.options;
+            KeyMapping[] all = {options.keyUp, options.keyDown, options.keyLeft, options.keyRight, options.keyJump, options.keySprint, options.keyShift};
+            for (int i = 0; i < all.length; i++) if (all[i].isDown()) keys |= 1 << i;
+            row.add(keys);
+            row.add(minecraft.player.getXRot());
+            record.add(row);
+        }
     }
 
     public static void sent(Packet<?> packet) {
@@ -275,6 +304,7 @@ public final class DevDriver implements ClientModInitializer {
     public void onInitializeClient() {
         String port = System.getenv("MINDCRAFT_DEV_PORT");
         if (port == null) return;
+        ClientTickEvents.END_CLIENT_TICK.register(DevDriver::writeDown);
         FineTimer.keep();
         ClientTickEvents.END_CLIENT_TICK.register(DevDriver::watchHead);
         Happenings.watch();
@@ -463,10 +493,62 @@ public final class DevDriver implements ClientModInitializer {
                 answer.add("ticks", tick_pace.take());
                 answer.add("server", server_pace.take());
             }
+            case "record" -> {
+                if (record != null) answer.add("ticks", record);
+                record = request.get("on").getAsBoolean() ? new JsonArray() : null;
+            }
+            case "blocks" -> blocks(minecraft.getSingleplayerServer(), request, answer);
             case "screenshot" -> Screenshot.grab(minecraft.gameDirectory, request.get("name").getAsString(), minecraft.getMainRenderTarget(), 1, done -> { });
             default -> throw new IllegalArgumentException("unknown op");
         }
         return answer;
+    }
+
+    /**
+     * Every block between two corners, whether seen or not, so that a test knows the ground it is on. types: {name, bottom,
+     * top, liquid, odd}, runs: [type, how many times, ...] with x fastest, then z, then y. odd: not as wide as a block.
+     */
+    private static void blocks(MinecraftServer server, JsonObject request, JsonObject answer) {
+        int[] low = {number(request, "x1"), number(request, "y1"), number(request, "z1")}, high = {number(request, "x2"), number(request, "y2"), number(request, "z2")};
+        server.submit(() -> {
+            var level = server.overworld();
+            Map<BlockState, Integer> ids = new HashMap<>();
+            JsonArray types = new JsonArray(), runs = new JsonArray();
+            int last = -1, count = 0;
+            for (int y = low[1]; y <= high[1]; y++) for (int z = low[2]; z <= high[2]; z++) for (int x = low[0]; x <= high[0]; x++) {
+                BlockPos at = new BlockPos(x, y, z);
+                BlockState state = level.getBlockState(at);
+                Integer id = ids.get(state);
+                if (id == null) {
+                    ids.put(state, id = types.size());
+                    JsonObject type = new JsonObject();
+                    type.addProperty("name", BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath());
+                    var shape = state.getCollisionShape(level, at);
+                    if (!shape.isEmpty()) {
+                        var box = shape.bounds();
+                        type.addProperty("bottom", box.minY);
+                        type.addProperty("top", box.maxY);
+                        if (box.getXsize() < 1 || box.getZsize() < 1) type.addProperty("odd", true);
+                    }
+                    if (!state.getFluidState().isEmpty()) type.addProperty("liquid", true);
+                    if (!state.canOcclude()) type.addProperty("clear", true);
+                    types.add(type);
+                }
+                if (id != last) {
+                    if (count > 0) {
+                        runs.add(last);
+                        runs.add(count);
+                    }
+                    last = id;
+                    count = 0;
+                }
+                count++;
+            }
+            runs.add(last);
+            runs.add(count);
+            answer.add("types", types);
+            answer.add("runs", runs);
+        }).join();
     }
 
     /** Windows would show a hidden window when it is told this. */

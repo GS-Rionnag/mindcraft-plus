@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { setImmediate } from 'node:timers';
+import { setImmediate, setTimeout } from 'node:timers';
 import minecraftData from 'minecraft-data';
 import prismarine_physics from 'prismarine-physics';
 import { Vec3 } from 'vec3';
@@ -126,7 +126,7 @@ export class SimBody extends EventEmitter {
             this.game_clock.tick();
             this.tick();
             // whoever waits for the state acts on it before the next tick, as the socket is far quicker than a tick
-            await new Promise(resolve => { setImmediate(resolve); });
+            await new Promise(resolve => { this.tick_ms ? setTimeout(resolve, this.tick_ms) : setImmediate(resolve); });
         }
     }
 
@@ -136,7 +136,13 @@ export class SimBody extends EventEmitter {
     }
 
     tick() {
-        this._turn();
+        this.ticks = (this.ticks ?? 0) + 1;
+        if (this.steps?.length) {
+            const { keys, right, down } = this.steps.shift();
+            this.keys = keys;
+            this.yaw += right * 0.15;
+            this.pitch += down * 0.15;
+        } else this._turn();
         const { player } = this;
         const holds = (key) => this.has_control && this.keys.includes(key);
         if (!holds('forward') || player.isCollidedHorizontally || player.isInWater) this.sprinting = false;
@@ -163,7 +169,7 @@ export class SimBody extends EventEmitter {
         const { x, y, z } = this.player.pos;
         const target = this._aimedBlock();
         return {
-            x, y, z, eye: y + 1.62, yaw: this.yaw, pitch: this.pitch, on_ground: this.player.onGround, in_water: this.player.isInWater,
+            tick: this.ticks, x, y, z, eye: y + 1.62, yaw: this.yaw, pitch: this.pitch, on_ground: this.player.onGround, in_water: this.player.isInWater,
             climbing: /ladder|vine/.test(this.world.kind(...[x, y, z].map(Math.floor)).seen.name), air: this.air, health: this.health, food: 20,
             world: 'sim', dimension: 'overworld', aimed: this.aimed, target,
         };
@@ -355,7 +361,8 @@ export class SimBody extends EventEmitter {
     }
     aimAt(point) { return this._act(() => { this.aim = { point }; }); }
     aimAlong(yaw, pitch) { return this._act(() => { this.aim = { yaw, pitch }; }); }
-    hold(keys) { return this._act(() => { this.keys = keys; }); }
+    hold(keys) { return this._act(() => { this.keys = keys; this.steps = null; }); }
+    play(steps, from) { return this._act(() => { this.steps = steps.slice(Math.max(0, this.ticks + 1 - from)); this.aim = null; }); }
     takeControl() { this.has_control = true; return Promise.resolve(); }
     releaseControl() { this.has_control = false; return Promise.resolve(); }
     _act(act) {
