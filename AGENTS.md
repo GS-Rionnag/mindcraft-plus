@@ -90,8 +90,6 @@ Baseline on 2026-12-24 (Node 22.24.0, Windows 11), so you can tell new failures 
   `client-mod/input-only-allowed.txt`; read the top of that file before adding to it. Never weaken the check.
 - Code in `src/body/` uses the body, never a mineflayer `bot`. Skills run through `TaskRunner`, which must not know the
   agent. What the mod did not see is unknown: never treat it as air.
-  The one exception, for ground and not for air, is `behindStep` in `src/body/skills/ground.js`: the strip one block wide right behind a
-  step down of one block, when both sides of it were seen, nothing that hurts is near and nothing was dug there. Do not widen it.
 - A new skill for the body is an entry in `TASKS` (`src/body/skills/index.js`), which makes it a tool for outside agents as
   it stands; the built-in brain needs a command in `client_commands.js`. Report what could not be done with `ctx.fail`.
 - What a person's hands and eyes can do, such as how fast the head turns and how long a reaction takes, is said in

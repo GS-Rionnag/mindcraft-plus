@@ -7,7 +7,6 @@ const CELLS = SIZE ** 3;
 const MAX_SECTIONS = 1500; // 48 MB, or a walk of some 5 km over open ground
 const MAX_ENTITIES = 300;
 const ENTITY_MS = 10 * 60 * 1000; // a creature seen longer ago than this can be anywhere
-const MAX_OPENED = 100000; // places
 const FAR = 2 ** 21;
 const BEHIND = { north: [0, 0, 1], south: [0, 0, -1], west: [1, 0, 0], east: [-1, 0, 0] }; // a ladder, by where it faces
 
@@ -23,7 +22,6 @@ class Place {
     constructor() {
         this.sections = new Map(); // by sectionOf: {x, y, z, types, times, kinds, last}
         this.entities = new Map(); // by id
-        this.opened = new Set(); // x,y,z where a block was, and was gone later. It stays when the section is let go of
         this.found = null; // the section looked in last, since the next question is mostly about the same one
         this.found_key = null;
     }
@@ -96,10 +94,8 @@ export class WorldMemory extends EventEmitter {
         const changed = [];
         for (let i = 0; i < cells.length; i += 4) {
             const [x, y, z] = [cells[i + 1], cells[i + 2], cells[i + 3]];
-            const kind = types[cells[i]];
-            const before = this._kindAt(place, x, y, z);
             if (this._put(place, ids[cells[i]], x, y, z, now)) changed.push([x, y, z]);
-            if (before?.top !== undefined && kind.top === undefined) place.opened.add(`${x},${y},${z}`);
+            const kind = types[cells[i]];
             const holds = kind.name === 'ladder' ? BEHIND[kind.facing] : kind.half === 'lower' && kind.name.endsWith('_door') ? [0, -1, 0] : null;
             if (holds) this._forgetPassable(place, x + holds[0], y + holds[1], z + holds[2], now);
         }
@@ -111,22 +107,9 @@ export class WorldMemory extends EventEmitter {
             if (place.entities.size <= MAX_ENTITIES && now - seen_at < ENTITY_MS) break;
             place.entities.delete(id);
         }
-        for (const at of place.opened) {
-            if (place.opened.size <= MAX_OPENED) break;
-            place.opened.delete(at);
-        }
         if (this.count > this.max_sections) this._shrink();
         if (place === this.place) this.emit('seen', { types, cells, entities });
         if (changed.length && place === this.place) this.emit('changed', changed);
-    }
-
-    _kindAt(place, x, y, z) {
-        return this.kinds[place.section(sectionOf(x, y, z))?.types[cellOf(x, y, z)] ?? 0];
-    }
-
-    /** Whether a block was seen there that was gone later: dug by the bot or by somebody else, or blown up. */
-    wasOpened(x, y, z) {
-        return this.place.opened.has(`${x},${y},${z}`);
     }
 
     /** @returns {boolean} whether another block was remembered there. */

@@ -13,7 +13,7 @@
         "run_view_up, run_view_down: how many degrees below straight ahead it looks while it walks or runs over level ground, at least and at most. With 35 only the next few blocks show.",
         "run_view_slope: the same, at least, in tunnels, where each bend has more ground it has not seen, and for a few blocks on a steep slope, where one step hides the next.",
         "run_view_slope_blocks: for how many blocks after the last such place it keeps looking there, as long as there is a roof over it. With fewer the head goes up and down more often.",
-        "run_view_glimpse_ms: how long the first look at the ground takes, where a walk begins."
+        "run_view_glimpse_ms: how long the first look at the ground takes, where a walk begins under a roof. In the open the first look has no such time."
     ],
     "person": {
         "look_reaction_ms": 200,

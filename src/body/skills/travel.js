@@ -1,6 +1,6 @@
 import { Planning } from '../path/plan.js';
 import { distance, flatDistance, yawTo } from './look.js';
-import { HURTS, behindStep, isHidden, isOpaque, lineOver, swimOver } from './ground.js';
+import { HURTS, isHidden, isOpaque, lineOver, swimOver } from './ground.js';
 import { AirSearch, SWIM_STATES, isDeep, swimLength, wayToLand, wayUp } from './air.js';
 import { runView } from './run_view.js';
 import { person } from '../practice/limits.js';
@@ -16,6 +16,7 @@ const WALKING = [5, 35];
 const DOWN_FAR = 8; // blocks ahead in which a step down is a reason to look down
 const NEAR_GOAL = 8; // blocks
 const NEAR_LOW = 37; // degrees. Lower than that, too little of the way is in view
+const ROOF_FAR = 10; // blocks without a roof until it is out in the open: in a cave the ceiling is now lower, now higher
 const STEEP = 12; // blocks for which the eyes stay low after they had to look down under the sky: where one step hides the next, more come
 const UP_FAR = 8; // blocks for which the head may stay up after a look up, as the next steps of a staircase need another
 const DEEP_FAR = 15; // blocks for which it stays as low as a look at the ground took it
@@ -93,7 +94,8 @@ class Traveller {
         this.states = 0; // since it set out
         this.low_until = 0; // the state up to which the first look goes on
         this.came = 0; // blocks since it set out
-        this.roof = false; // whether there is one over it
+        this.roof = false; // whether there is one over it, or was a few blocks ago
+        this.roof_to = 0; // how far it has come when there is none any more
         this.up_to = 0; // how far it has come when the view goes down again after a look up
         this.deep_to = 0; // how far it has come when a view lower than that comes up to it
         this.steep_to = 0; // the same under the sky, after a look down
@@ -114,29 +116,14 @@ class Traveller {
         // for finding air. A way that failed on foot may still do
         this.waters = { get: (x, y, z) => { const key = `${x},${y},${z}`; return this.felt.get(key) ?? this.memory.get(x, y, z) ?? this.been.get(key); } };
         this.own = new Map(); // what must be where the body is, seen or not. It counts more than an old look
-        const seen = {
-            get: (x, y, z) => this.own.get(`${x},${y},${z}`) ?? this.memory.get(x, y, z),
-            wasOpened: (x, y, z) => this.memory.wasOpened(x, y, z),
-        };
-        this.looked_at = new Set(); // those of the strips below that it looked at, since the way ends or turns on them
-        this.guesses = new Map(); // the strips behind a step that it took for ground, and what is beyond each
-        this.crossing = null; // the point beyond one that is a hole after all, on the way over it
-        const guess = (x, y, z, key) => {
-            // a look at it that did not show it leaves it unknown
-            const strip = this.looked_at.has(key) ? undefined : behindStep(seen, x, y, z);
-            if (strip && !this.guesses.has(key)) {
-                if (this.guesses.size > 5000) this.guesses.clear();
-                this.guesses.set(key, strip.beyond);
-            }
-            return strip;
-        };
+        const seen = (x, y, z) => this.own.get(`${x},${y},${z}`) ?? this.memory.get(x, y, z);
         this.world = {
             get: (x, y, z) => {
                 const key = `${x},${y},${z}`;
                 // a way that failed twice is not tried a third time
                 if (this.blocked.get(key) >= 2) return { x, y, z, name: 'barrier', bottom: 0, top: 1 };
-                const block = seen.get(x, y, z);
-                return block?.half === 'lower' && block.open !== undefined ? wholeDoor(block, seen.get(x, y + 1, z)) : block ?? guess(x, y, z, key);
+                const block = seen(x, y, z);
+                return block?.half === 'lower' && block.open !== undefined ? wholeDoor(block, seen(x, y + 1, z)) : block;
             },
         };
     }
@@ -337,14 +324,6 @@ class Traveller {
             return null;
         }
         if (this._hanging()) return 'you are in the air and do not come down. You may be flying, or sitting on something';
-        if (this._overHole()) return undefined;
-        const guess = this.standing && !this.replan && this._turnsOnGuess();
-        if (guess && !this.looked_at.has(guess.key)) {
-            this.looked_at.add(guess.key);
-            await this._lookFor(guess);
-            this.replan = true;
-            return undefined;
-        }
         // what is walked to has moved
         if (this.plan && distance(goal, this.planned_goal) > 1.5) this.replan = true;
         if (this.plan?.status === 'partial' && this.memory.learned !== this.learned && this._careless()) {
@@ -387,66 +366,6 @@ class Traveller {
         if (this.index >= this.moves.length) return this._end(goal);
         this._move();
         return undefined;
-    }
-
-    /**
-     * A strip that was only taken for ground is run across. Where the way ends or turns on it, it comes down right on it, and so it has
-     * to be seen first. @returns {{x, y, z} | null} the strip to look at, once that is near.
-     */
-    _turnsOnGuess() {
-        const move = this.moves[this.index];
-        if (!move || flatDistance(middle(move.to), this.state) > 2.5) return null;
-        const [x, y, z] = move.to, next = this.moves[this.index + 1]?.to;
-        const beyond = this.guesses.get(`${x},${y - 1},${z}`);
-        if (!beyond || this.memory.get(x, y - 1, z) || next?.[0] === x + beyond[0] && next[2] === z + beyond[1]) return null;
-        return { x: x + 0.5, y: y - 0.1, z: z + 0.5, key: `${x},${y - 1},${z}` };
-    }
-
-    /**
-     * The strip behind a step was taken for ground, and shows to be a hole when it is all but over it. To brake then is what makes it
-     * fall in: at the speed it has it comes down beyond. Only when it is slow enough does it hold on to the edge.
-     * @returns {boolean} whether that is what it does now.
-     */
-    _overHole() {
-        const { state, velocity } = this;
-        if (this.crossing) {
-            const { to, from, states } = this.crossing;
-            if (state.on_ground && state.y < from - 0.5 || state.y < to.y - 0.3 || states > 25) {
-                this.crossing = null;
-                this.replan = true;
-                return false;
-            }
-            this.crossing.states++;
-        } else {
-            if (this.guesses.size === 0 || this.stood === undefined || state.in_water || state.climbing || state.y > this.stood + 0.01 || state.y < this.stood - 0.6) return false;
-            const y = Math.floor(this.stood + 0.01) - 1;
-            const at = { x: state.x + velocity.x * GROUND_SLIDE, z: state.z + velocity.z * GROUND_SLIDE };
-            const holds = [-0.3, 0.3].some(dx => [-0.3, 0.3].some(dz => {
-                const block = this.memory.get(Math.floor(at.x + dx), y, Math.floor(at.z + dz));
-                return !block || block.top !== undefined;
-            }));
-            if (holds) return false;
-            const [x, z] = [Math.floor(at.x), Math.floor(at.z)];
-            const beyond = this.guesses.get(`${x},${y - 1},${z}`);
-            const strip = this.memory.get(x, y - 1, z);
-            // when it is not seen yet, and was to come down right on it, it goes over it as well
-            if (!beyond || (strip ? strip.top !== undefined : !this._turnsOnGuess())) return false;
-            if (this.speed < 0.1 && state.on_ground) {
-                this.hold(['sneak']);
-                this.replan = true;
-                return this.speed > 0.01;
-            }
-            // straight over it as it runs, onto the middle of what is beyond
-            const [dx, dz] = beyond;
-            const aside = (now, speed, along, cell) => clamp(now + speed / Math.max(Math.abs(along), 0.05), cell + 0.2, cell + 0.8);
-            const to = { x: dx ? x + dx + 0.5 : aside(state.x, velocity.x, velocity.z, x), y, z: dz ? z + dz + 0.5 : aside(state.z, velocity.z, velocity.x, z) };
-            this.crossing = { to, from: this.stood, states: 0 };
-            this.thinking = null;
-        }
-        const { to } = this.crossing;
-        if (state.on_ground) this.hold([...keysTowards(state, { x: to.x - state.x, z: to.z - state.z }), ...this.held.includes('sprint') ? ['sprint'] : []]);
-        else this._steerInAir(to);
-        return true;
     }
 
     /** Whether it has been in the air without falling for longer than a jump has it, or for longer than any fall takes. */
@@ -1181,13 +1100,14 @@ class Traveller {
 
     /**
      * Whether the way goes down in a tunnel, or did a few steps ago, or it had to look down there. The view rests lower for the whole of it
-     * and does not go down at every step. Under the sky what a step down hides is mostly known by behindStep.
+     * and does not go down at every step.
      */
     _staysLow() {
         const { state, moves } = this;
         if (!this._underRoof()) return false;
         const far = this.came < this.low_to ? 2 * DOWN_FAR : DOWN_FAR; // up again only for a longer stretch
-        for (let i = this.index; i < moves.length; i++) {
+        // a way that is known to its end has nothing to look for down there, as out of the door of a house and down its step
+        if (this.plan.status === 'partial') for (let i = this.index; i < moves.length; i++) {
             if (flatDistance(middle(moves[i].to), state) > far) break;
             if (moves[i].to[1] < state.y - 0.6) {
                 this.low_to = this.came + this.view.run_view_slope_blocks;
@@ -1202,9 +1122,9 @@ class Traveller {
         const [x, y, z] = blockOf(this.state);
         const over = [2, 3, 4].map(up => this.memory.get(x, y + up, z));
         // what is over it at a bend is often not seen yet, and then it is as it was a step before
-        if (over.some(isOpaque)) this.roof = true;
-        else if (over.every(block => block)) this.roof = false;
-        return this.roof;
+        if (over.some(isOpaque)) this.roof_to = this.came + ROOF_FAR;
+        else if (over.some(block => !block) && this.roof) this.roof_to = Math.max(this.roof_to, this.came + 0.01);
+        return this.roof = this.came < this.roof_to;
     }
 
     /** In the air: forwards, back or sideways, whatever brings it down on a point. */

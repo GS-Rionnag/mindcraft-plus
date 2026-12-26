@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { travel } from '../../src/body/skills/travel.js';
 import { person } from '../../src/body/practice/limits.js';
 import { Planning } from '../../src/body/path/plan.js';
-import { behindStep, lineOver } from '../../src/body/skills/ground.js';
+import { lineOver } from '../../src/body/skills/ground.js';
 import { WorldMemory } from '../../src/body/memory.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
 import { nod } from '../client/lib/nod.js';
@@ -331,28 +331,6 @@ test('down a steep slope it does not look down anew for every few steps', async 
     assert.ok(nods.every(n => n <= 1), `nods: ${nods}`);
 });
 
-test('only the strip behind a step down of one block is taken for ground without having been seen', () => {
-    const AIR = { name: 'air' }, STONE = { name: 'stone', bottom: 0, top: 1 }, WATER = { name: 'water', liquid: true }, LAVA = { name: 'lava', liquid: true }, CACTUS = { name: 'cactus', bottom: 0, top: 1 };
-    // the edge is at x -1, the strip at x 0, and the ground beyond at x 1, one block lower
-    const strip = (changes = {}, then = null) => {
-        const memory = new WorldMemory();
-        memory.enter('w', 'overworld');
-        const learn = (blocks) => { const all = Object.entries(blocks).filter(([, kind]) => kind); memory.learn({ world: 'w', dimension: 'overworld', types: all.map(([, kind]) => kind), cells: all.flatMap(([at], i) => [i, ...at.split(',').map(Number)]) }); };
-        learn({ '-1,64,0': STONE, '-1,65,0': AIR, '-1,66,0': AIR, '0,64,0': AIR, '0,65,0': AIR, '1,63,0': STONE, '1,64,0': AIR, '1,65,0': AIR, ...changes });
-        if (then) learn(then);
-        const before = memory.learned, found = behindStep(memory, 0, 63, 0);
-        assert.equal(memory.learned, before);
-        return found;
-    };
-    assert.deepEqual(strip(), { x: 0, y: 63, z: 0, name: 'stone', bottom: 0, top: 1, guessed: true, beyond: [1, 0] });
-    for (const [what, changes, then] of [
-        ['air was seen there', { '0,63,0': AIR }], ['the ground beyond was not seen', { '1,63,0': null }], ['the edge was not seen', { '-1,64,0': null }],
-        ['the air over it was not seen', { '0,64,0': null }], ['a step of two', { '-1,65,0': STONE }], ['a strip two wide', { '1,63,0': null, '2,63,0': STONE }], ['lower beyond', { '1,63,0': AIR, '1,62,0': STONE }],
-        ['water beside it', { '0,63,1': WATER }], ['lava round the corner', { '1,63,1': LAVA }], ['lava beyond', { '2,63,0': LAVA }], ['a cactus beside it', { '0,64,-1': CACTUS }], ['what is under it was seen', { '0,62,0': STONE }],
-        ['somebody dug beside it', { '0,63,1': STONE }, { '0,63,1': AIR }], ['it is a hole one block to the side', { '0,63,1': AIR, '0,62,1': AIR }], ['the step itself was dug', { '0,64,0': STONE }, { '0,64,0': AIR }],
-    ]) assert.equal(strip(changes, then), undefined, what);
-});
-
 test('it does not fall into a hole that a step down hides', async () => {
     // a trench one block wide and 12 deep right behind each step, which shows only from the edge
     for (const drop of [1, 2]) for (const x of [0, 9]) {
@@ -366,27 +344,6 @@ test('it does not fall into a hole that a step down hides', async () => {
         body.stop();
         for (const state of body.trace) assert.ok(state.y > level(Math.floor(state.z)) - 1, `it fell in at ${state.z.toFixed(1)}, steps of ${drop}`);
     }
-});
-
-test('over a hidden hole that shows only as it runs off the edge it goes on, and does not brake', async () => {
-    // steps every three blocks, each with a trench behind it. It once let go of the keys on the last state on the edge and fell in from these starts
-    await Promise.all([[2, 0.623, 0.7148], [2, 0.4547, 0.3149], [0, 0.6022, 0.1152]].map(async ([off, x, z]) => {
-        const level = (at) => 110 - Math.max(0, Math.floor((at + off - 3) / 3));
-        const world = new SimWorld((_, at) => at > 1 && level(at) !== level(at - 1) ? level(at) - 12 : level(at));
-        const end = [38, 39, 37].find(at => level(at) === level(at - 1));
-        const { trace, reason } = await go(world, [0, level(end) + 1, end], { radius: 1, start: { x, y: level(0) + 1, z } });
-        assert.equal(reason, null);
-        for (const state of trace) assert.ok(state.y > level(Math.floor(state.z)) - 1, `it fell in at ${state.z.toFixed(1)}`);
-    }));
-});
-
-test('where the way turns on the strip behind a step it does not come down in a hole there', async () => {
-    // steps every six blocks, each with a trench behind it. From here it ran along one, saw the hole beside it, and went down on the next block of it
-    const level = (at) => 110 - Math.max(0, Math.floor((at + 1) / 6));
-    const world = new SimWorld((_, at) => at > 1 && level(at) !== level(at - 1) ? level(at) - 12 : level(at));
-    const { trace, reason } = await go(world, [-20, 105, 37], { radius: 1, start: { x: 0.4269, y: 111, z: 0.5822 } });
-    assert.equal(reason, null);
-    for (const state of trace) assert.ok(state.y > level(Math.floor(state.z)) - 1, `it fell in at ${state.z.toFixed(1)}`);
 });
 
 test('past the corner of a flight of steps is no straight line up it', () => {
