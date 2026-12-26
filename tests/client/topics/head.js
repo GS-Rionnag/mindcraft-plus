@@ -8,6 +8,8 @@ import { game } from '../lib/places.js';
 import { relay } from '../lib/relay.js';
 import { goThere } from './travel.js';
 
+export const about = 'The bot moves its head only when a person would, and does not nod around a walk';
+
 // The head moves only for a reason a person would have. While it walks the eyes rest near the horizon: they go down for ground it has not
 // seen, as where it first stands, and up again right after. Where it looks at a thing it stays.
 

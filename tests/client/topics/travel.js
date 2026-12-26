@@ -7,6 +7,9 @@ import { connectApp, first } from '../lib/outside.js';
 import { nod } from '../lib/nod.js';
 import { game } from '../lib/places.js';
 import { relay } from '../lib/relay.js';
+import { doing } from '../lib/wall.js';
+
+export const about = 'The bot finds its way around obstacles it has never seen: walls, gaps, water, stairs, doors';
 
 // Getting around obstacles, each on ground the bot has never seen, so that it has to find its way.
 //   TRAVEL=wall,door   only these courses        TRAVEL_REPEAT=5   each this often
@@ -16,9 +19,9 @@ export const order = 60;
 const G = -60; // where the feet are on the flat world
 const oak = (x, z, half) => `oak_door[facing=south,half=${half},open=false,hinge=left]`;
 
-/** Each builds at an origin, facing south: commands with ~ replaced, the start, and where to go. halt: seconds it may stand still, wide: blocks it may stray to the side, nods: degrees the head may go up or down and back, alive: it is enough that it ends on land with its health, past: when it went at least this far south first. */
+/** Each builds at an origin, facing south: commands with ~ replaced, the start, and where to go. halt: seconds it may stand still, wide: blocks it may stray to the side, nods: degrees the head may go up or down and back, look: states at the start for a first look at the ground, which do not count for that, alive: it is enough that it ends on land with its health, past: when it went at least this far south first. */
 export const COURSES = {
-    flat: { build: [], to: [20, 0, 98], halt: 0.3, limit: 40, nods: 25 },
+    flat: { build: [], to: [20, 0, 98], halt: 0.3, limit: 40, nods: 4, look: 45 },
     wall: { build: ['fill -6 0 8 6 3 8 stone'], to: [0, 0, 14], halt: 1 },
     dead_end: { build: ['fill -5 0 8 5 3 8 stone', 'fill -5 0 0 -5 3 8 stone', 'fill 5 0 0 5 3 8 stone'], to: [0, 0, 14], halt: 2 },
     steps: {
@@ -131,6 +134,7 @@ export async function run() {
         const course = COURSES[name];
         let worked = 0;
         for (let i = 0; i < repeat; i++) {
+            doing(`Course "${name.replaceAll('_', ' ')}"${repeat > 1 ? `, try ${i + 1} of ${repeat}` : ''}`);
             const { origin, start, to: [x, y, z] } = await build(course);
             const { answer, states, from } = await goThere(app, { block_loc: [x, y, z] }, course.limit);
             const now = await status();
@@ -139,7 +143,7 @@ export async function run() {
             const wet = !course.over || Math.min(...states.map(({ message }) => message.y)) > start - 1;
             const aside = Math.max(...states.map(({ message }) => Math.abs(message.x - origin[0] - 0.5)));
             const straight = !course.wide || aside <= course.wide;
-            const nods = nod(states.map(({ message }) => message.pitch));
+            const nods = nod(states.slice(course.look ?? 0).map(({ message }) => message.pitch));
             const leaked = course.hidden && relay.from_mod.slice(from).some(({ text }) => text.includes(course.hidden));
             const air = Math.min(...states.map(({ message }) => message.air));
             const hurt = (states[0]?.message.health ?? 20) - Math.min(...states.map(({ message }) => message.health));
