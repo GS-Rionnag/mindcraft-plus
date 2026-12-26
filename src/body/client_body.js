@@ -1,4 +1,5 @@
 import { EventEmitter } from 'events';
+import { HUMAN } from './human.js';
 import { WorldMemory } from './memory.js';
 import { WayOut } from './outside.js';
 
@@ -11,7 +12,8 @@ const plainLabel = (stack) => stack?.label === undefined ? stack : { ...stack, l
 const plainScreen = ({ screen }) => screen && { ...screen, title: plainName(screen.title), carried: plainLabel(screen.carried), slots: screen.slots.map(plainLabel) };
 const COLUMN = 16; // blocks along the sides of what is asked for at once
 const LEARNED_MS = 30000; // how long that need not be asked for again. What changes near the player is sent by itself
-const named = (entity) => entity.player === undefined ? entity : { ...entity, player: plainName(entity.player) };
+const named = (entity) => entity.player === undefined && entity.name_tag === undefined ? entity
+    : { ...entity, ...entity.player !== undefined && { player: plainName(entity.player) }, ...entity.name_tag !== undefined && { name_tag: plainName(entity.name_tag) } };
 
 /**
  * The bot's body in the owner's Minecraft client: what it can sense and do, and nothing about who decides. Skills use
@@ -52,9 +54,9 @@ export class ClientBody extends EventEmitter {
         link.on('event', event => {
             if (event.event === 'state') {
                 this.memory.enter(event.world, event.dimension);
-                this.state = event;
-                this.way_out.note(event, this.memory);
-                this.emit('state', event);
+                this.state = event.creature ? { ...event, creature: named(event.creature) } : event;
+                this.way_out.note(this.state, this.memory);
+                this.emit('state', this.state);
             } else if (event.event === 'seen') {
                 this.memory.learn({ ...event, entities: event.entities?.map(named) });
             } else if (event.event === 'vision') {
@@ -108,6 +110,8 @@ export class ClientBody extends EventEmitter {
     /**
      * Everything in view: {blocks: {type: {count, nearest: [[x, y, z], ...]}}, entities: [{id, type, player, x, y, z, height}]}.
      * Small and distant things can be missed, as a person would. With see-all it is everything around, and nearest has up to 24.
+     * A creature also has living, width and, where that shows: enemy,
+     * baby, tame, leashed, named (that it has a name, which is for sparing it and not to be told on), name_tag (the name, when it shows), angry, dying, burning, wears (items, from head to feet), holds (an item), using (for how many ticks it has drawn a bow), swelling (0 to 1).
      * @param {number} [range]
      * @param {string[]} [only] - the types of block that matter. Only see-all goes by it, and then needs much less time.
      * @param {boolean} [open] - with see-all: nearest has only blocks with a side that is not closed in. count has all.
@@ -173,7 +177,7 @@ export class ClientBody extends EventEmitter {
 
     /** @param {string} driver - who plays now, which the owner sees on screen. */
     takeControl(driver = 'bot') {
-        return this.link.ask('take', { driver });
+        return this.link.ask('take', { driver, human: HUMAN });
     }
 
     /** Gives the owner control, with every key let go. */
@@ -244,6 +248,19 @@ export class ClientBody extends EventEmitter {
      */
     aimAt({ x, y, z, room }) {
         return this.link.ask('aim', { x, y, z, room });
+    }
+
+    /**
+     * Turns to a creature and stays on it while it is in view. state.creature is what is seen of it, every tick.
+     * @param {Object} [orders] - what the mod does by itself, in the tick it is right, until told to aim anew:
+     * @param {boolean} [orders.strike] - click whenever the weapon is ready and the crosshair is on it. state.strikes counts the clicks.
+     * @param {number} [orders.speed] - of the arrow, in blocks per tick: aim where the two meet, and let go of use there once the bow is
+     *   drawn. use then has to be held anew. state.shots counts them.
+     * @param {boolean} [orders.loaded] - it is a loaded crossbow: click use there instead, once.
+     * @param {number[]} [orders.spare] - ids of creatures that a blow or an arrow must not reach.
+     */
+    aimAtCreature(id, { strike, speed, loaded, spare } = {}) {
+        return this.link.ask('aim', { entity: id, strike, speed, loaded, spare });
     }
 
     /** Turns to a direction, in degrees as the game shows them. */

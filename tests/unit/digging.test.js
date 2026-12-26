@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { apart, bestView, leanTo } from '../../src/body/skills/line.js';
 import { TASKS } from '../../src/body/skills/index.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
+import { gameClock, inTurn } from './helpers/game_clock.js';
 import { SimWorld } from './helpers/sim_body.js';
 import { SimMiner } from './helpers/sim_miner.js';
 
@@ -13,6 +14,7 @@ async function play(build, name, params, { start = {}, seed = 17, watch = () => 
     const world = new SimWorld();
     build(world);
     const body = new SimMiner(world, start, () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+    const setClock = gameClock(body);
     body.on('state', () => {
         watch(body, world);
         if (body.trace.length < 2400 || !body.has_control) return;
@@ -22,6 +24,7 @@ async function play(build, name, params, { start = {}, seed = 17, watch = () => 
     try {
         return { ...await new TaskRunner(body, TASKS).run(name, params), body, world };
     } finally {
+        setClock();
         body.stop();
     }
 }
@@ -95,7 +98,7 @@ test('a tunnel goes round a corner, and nothing beside or behind it breaks', asy
         w.fill(0, 64, 9, 0, 65, 9, 'oak_planks'); // behind the last one before the corner
         w.fill(6, 64, 8, 6, 65, 8, 'oak_planks'); // and behind the last of all
     };
-    for (const { status, message, body } of await Promise.all([1, 17, 99].map(seed => collect(build, 'coal_ore', 22, { seed })))) {
+    for (const { status, message, body } of await inTurn([1, 17, 99], seed => collect(build, 'coal_ore', 22, { seed }))) {
         assert.equal(status, 'done', message);
         assert.deepEqual([...names(body)], ['coal_ore']);
         assert.ok(middle(body.pauses) <= 7, body.pauses.join(' '));
@@ -109,7 +112,7 @@ test('a vein gives all of its ore, also what fell into the hole behind', async (
         w.fill(-1, 64, 3, 1, 65, 3, 'iron_ore');
         w.fill(0, 65, 4, 1, 66, 4, 'iron_ore');
     };
-    for (const { status, message, body } of await Promise.all([1, 3, 5, 1234].map(seed => collect(build, 'iron_ore', 9, { seed })))) {
+    for (const { status, message, body } of await inTurn([1, 3, 5, 1234], seed => collect(build, 'iron_ore', 9, { seed }))) {
         assert.equal(status, 'done', message);
         assert.deepEqual([...names(body)], ['iron_ore']);
         assert.equal(body.presses, 1);
@@ -166,6 +169,7 @@ test('a tunnel that was filled up again since is dug to its end, though the way 
     const world = new SimWorld();
     const body = new SimMiner(world, {}, () => 0.4);
     const runner = new TaskRunner(body, TASKS);
+    const setClock = gameClock(body);
     const results = [];
     try {
         for (let i = 0; i < 3; i++) {
@@ -178,6 +182,7 @@ test('a tunnel that was filled up again since is dug to its end, though the way 
             results.push(await runner.run('collectBlocks', { type: 'coal_ore', num: 22 }));
         }
     } finally {
+        setClock();
         body.stop();
     }
     assert.deepEqual(results.map(({ status }) => status), ['done', 'done', 'done'], results.at(-1).message);
@@ -227,4 +232,60 @@ test('a drop that came down elsewhere than where it was last seen in the air is 
         turned += body.turned;
     }
     assert.ok(turned < 4000, `turned ${turned}`);
+});
+
+test('where trees touch it goes back to a trunk that it began, and looks for one behind leaves', async () => {
+    const oak = (w, x, z, logs) => {
+        w.fill(x - 2, logs + 61, z - 2, x + 2, logs + 62, z + 2, 'oak_leaves');
+        w.fill(x - 1, logs + 63, z - 1, x + 1, logs + 64, z + 1, 'oak_leaves');
+        w.fill(x, 64, z, x, logs + 63, z, 'oak_log');
+    };
+    const build = w => {
+        oak(w, 4, 6, 4);
+        oak(w, 8, 7, 5);
+        oak(w, 5, 10, 4);
+    };
+    // the first two left a trunk they had begun, and the others never saw the third one
+    for (const seed of [1, 2, 19, 24]) {
+        const { status, message } = await collect(build, 'wood', 10, { seed });
+        assert.equal(status, 'done', `seed ${seed}: ${message}`);
+    }
+});
+
+test('a block that breaks fast counts also when the view was still on its way to it', async () => {
+    // the first look at these is a little off, and it breaks during the second
+    for (const [x, z] of [[-3, 6], [6, 5], [0, 6], [2, 4], [5, 4], [0, 7], [-5, 3], [-4, 8]]) {
+        const { status, message, body } = await collect(w => {
+            w.fill(x, 64, z, x, 66, z, 'stone');
+            w.set(x, 67, z, 'iron_ore');
+        }, 'iron_ore', 1, { watch: body => body.tool = 4.5 });
+        assert.equal(status, 'done', `${x} ${z}: ${message}`);
+        assert.equal(body.broken.length, 1);
+    }
+});
+
+test('sand that it stands on when all else is fetched is dug from beside it', async () => {
+    // with answers a tick late it climbs on the last one for a drop, in 4 of these
+    for (let seed = 1; seed <= 12; seed++) {
+        const world = new SimWorld();
+        world.fill(0, 64, 4, 0, 66, 4, 'sand');
+        let next = seed;
+        const body = new SimMiner(world, { x: 0.5 + (seed % 4) * 0.2 }, () => (next = (next * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+        const setClock = gameClock(body);
+        for (const name of ['partOf', 'blocksAt']) {
+            const ask = body[name].bind(body);
+            body[name] = async (...params) => {
+                const answer = await ask(...params);
+                await body.nextState();
+                return answer;
+            };
+        }
+        try {
+            const { status, message } = await new TaskRunner(body, TASKS).run('collectBlocks', { type: 'sand', num: 3 });
+            assert.equal(status, 'done', `seed ${seed}: ${message}`);
+        } finally {
+            setClock();
+            body.stop();
+        }
+    }
 });
