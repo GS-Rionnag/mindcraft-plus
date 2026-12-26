@@ -541,9 +541,9 @@ export class Fight {
         // for a blow out of a jump it walks: one that runs hits no harder for falling
         if (this.jumped || this.critical && this.since_strike >= COMES_BACK - EARLY && ready <= FALLS + EARLY)
             return { wish: this.then > this.from - 0.3 ? to : this.then < hits + 0.6 ? pushed(back) : crowd.length ? pushed({ x: 0, z: 0 }) : null };
-        // in to be there when the weapon is, and out of its reach until then. Bare hands are ready again so soon that it walks: a blow out of a run
-        // throws the enemy further than the next one reaches
-        if (ready <= 3) return { wish: foe.away > reach - 0.2 ? to : foe.away < hits ? pushed(back) : crowd.length ? pushed({ x: 0, z: 0 }) : null, sprint: !!weaponOf(this.kit.melee.name) };
+        // in to be there when the weapon is, and out of its reach until then. Also with bare hands: walking in, it lost
+        // 8 of 12 real fights against two zombies, and 1 running in, though the simulated ones said the opposite
+        if (ready <= 3) return { wish: foe.away > reach - 0.2 ? to : foe.away < hits ? pushed(back) : crowd.length ? pushed({ x: 0, z: 0 }) : null, sprint: true };
         if (foe.away < reach + 0.2) return { wish: pushed(this.cornered ? across : back) };
         return { wish: crowd.length ? pushed({ x: 0, z: 0 }) : null };
     }

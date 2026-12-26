@@ -35,14 +35,11 @@ for (const [weapon, items] of [['a sword', SWORD], ['an axe', [{ slot: 0, name: 
     });
 }
 
-test('with bare hands it does not jump, and walks: they hit again before the enemy is down', async () => {
-    let ran = 0;
+test('with bare hands it does not jump: they hit again before the enemy is down', async () => {
     const { body, log, failed, jumps } = await fight('zombie', { items: [] }, [at('zombie', 0.5, 4)]);
     assert.equal(failed, false, log);
     assert.equal(jumps, 0);
     assert.equal(body.health, 20);
-    await among([at('zombie', 0.5, 4)], attack('zombie'), { items: [], known: true, on_tick: own => { if (own.strikes && own.keys.includes('sprint')) ran++; } });
-    assert.ok(ran < 10, `ran for ${ran} ticks`);
 });
 
 test('does not jump under a low ceiling, beside a drop, for a creeper or a spider', async () => {
