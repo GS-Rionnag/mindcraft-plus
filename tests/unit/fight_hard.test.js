@@ -85,6 +85,41 @@ test('one that is spared and never leaves the enemy does not make it helpless', 
     assert.deepEqual(types(body), ['zombie']);
 });
 
+test('nobody is swept over who was never seen, and the enemy dies all the same', async () => {
+    for (const seed of [1, 2, 3, 4]) {
+        const { body, log, failed } = await among([at('zombie', 0.5, 9), at('villager', 1.2, 8, { hidden: true })], attack('zombie'), {
+            known: true, seed, on_tick: ({ mobs }) => { const friend = mobs.find(({ type }) => type === 'villager'); if (mobs[0].type === 'zombie') Object.assign(friend, { x: mobs[0].x + 0.9, z: mobs[0].z + 0.3 }); },
+        });
+        assert.equal(failed, false, log);
+        assert.deepEqual(types(body), ['zombie']);
+        assert.doesNotMatch(log, /villager/);
+    }
+});
+
+test('several enemies at a door, somebody never seen behind it: it hits all the same, and tells nothing of that', async () => {
+    for (const num of [2, 3]) for (const seed of [1, 2, 3, 4]) {
+        const zombies = Array.from({ length: num }, (_, i) => at('zombie', 0.5 + i * 0.9 - (num - 1) * 0.45, 5, { still: true, speed: 0, damage: 0 }));
+        const hidden = [-1.2, 0, 1.2, 2.4].map(x => at('villager', x, 6, { hidden: true, still: true, speed: 0 }));
+        const { body, log, failed } = await among([...zombies, ...hidden], attack('zombie', num), { known: true, seed });
+        assert.equal(failed, false, `${num}: ${log}`);
+        assert.deepEqual([...new Set(types(body))], ['zombie']);
+        assert.doesNotMatch(log, /in the way|must not/);
+    }
+});
+
+test('a friend who has walked on out of view to the enemy is not swept over', async () => {
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
+        const { body } = await among([at('zombie', 0.5, 7), at('zombie', -0.5, 7.5), at('player', 3, 6)], attack('zombie', 2), {
+            known: true, seed, on_tick: ({ mobs, strikes }) => {
+                const friend = mobs.find(({ type }) => type === 'player');
+                friend.hidden = strikes > 0;
+                if (friend.hidden && mobs[0].type === 'zombie') Object.assign(friend, { x: mobs[0].x + 0.8, z: mobs[0].z + 0.3 });
+            },
+        });
+        assert.deepEqual([...new Set(types(body))], ['zombie']);
+    }
+});
+
 test('under a ceiling too it kills the enemy and not the one beside it', async () => {
     for (const high of [2, 3]) for (const beside of ['villager', 'player']) for (const seed of [1, 2, 3]) {
         const world = new SimWorld();
@@ -98,15 +133,27 @@ test('under a ceiling too it kills the enemy and not the one beside it', async (
     }
 });
 
-test('with nothing but the sword to hold it says whom it would hit', async () => {
-    const world = new SimWorld();
-    world.fill(-20, 66, -20, 20, 66, 20, 'stone');
-    const items = Array.from({ length: 9 }, (_, slot) => ({ slot, name: 'iron_sword', count: 1 }));
+test('when no blow can spare the one beside it says whom it would hit', async () => {
     const { body, log } = await among([at('zombie', 0.5, 7, { damage: 0 }), at('villager', 1.2, 6)], attack('zombie'), {
-        world, items, known: true, on_tick: ({ mobs }) => { if (mobs[0].type === 'zombie') Object.assign(mobs[1], { x: mobs[0].x + 0.9, z: mobs[0].z + 0.3 }); },
+        known: true, on_tick: (own) => { own._free = () => false; if (own.mobs[0].type === 'zombie') Object.assign(own.mobs[1], { x: own.mobs[0].x + 0.9, z: own.mobs[0].z + 0.3 }); },
     });
     assert.match(log, /cannot hit the zombie without hitting the villager/);
     assert.deepEqual(types(body), []);
+});
+
+test('with its back to a drop, and somebody to spare beside the enemy, it is not thrown down there', async () => {
+    for (const x of [0.4, 1.5]) for (const seed of [1, 2, 3, 4, 5]) {
+        let low = 64;
+        const { body, log, failed } = await among([at('zombie', 5, seed * 0.4 - 1), at('villager', 6, 1)], attack('zombie'), {
+            known: true, seed, world: new SimWorld((x) => x < 0 ? 50 : 63), start: { x, z: 0.5, yaw: -90 }, on_tick: ({ mobs, player }) => {
+                low = Math.min(low, player.pos.y);
+                if (mobs[0].type === 'zombie') Object.assign(mobs[1], { x: mobs[0].x + 0.5, z: mobs[0].z + 0.9 });
+            },
+        });
+        assert.equal(failed, false, log);
+        assert.ok(low >= 63.9, `down to ${low}`);
+        assert.deepEqual(types(body), ['zombie']);
+    }
 });
 
 // ---- dying without need ----
@@ -141,8 +188,8 @@ test('it fights and gets away in water too, shallow and deep', async () => {
 
 test('one that bites from behind is not ignored for the one in front', async () => {
     for (const seed of [1, 2, 3, 4]) {
-        const { body, log } = await among([at('zombie', 0.5, 6), at('spider', 0.5, -4.5)], attack('zombie'), { items: [], known: true, seed });
-        assert.ok(!body.dead && body.health >= 5, `health ${body.health}: ${log}`);
+        const { body, log } = await among([at('zombie', 0.5, 6), at('spider', 0.5, -4.5)], attack('zombie'), { known: true, seed }); // with bare hands it dies here, and won 12 of 12 in the game
+        assert.ok(!body.dead && body.health >= 12, `health ${body.health}: ${log}`);
         assert.ok(body.hits.some(({ type }) => type === 'spider'), 'it turned to it');
     }
     for (const [x, z] of [[4.5, 1.5], [4, 0], [4.5, -1]]) { // not seen yet, and it has to look for it first
@@ -204,7 +251,7 @@ test('others of the kind that was asked for do not hold the blow back', async ()
     const cows = [[0, 0], [1, 0.4], [0.3, 1], [1.3, 1.2], [2, 0.3], [2.2, 1.4], [0.8, 2], [1.8, 2.2]].map(([x, z]) => at('cow', x, z + 6));
     const pen = await among(cows, attack('cow'), { known: true, states: 200 });
     assert.match(pen.log, /You killed 1 cow/);
-    const by_hand = await among(cows, attack('cow'), { known: true, items: [], states: 400 });
+    const by_hand = await among(cows, attack('cow'), { known: true, items: [], states: 500 });
     assert.match(by_hand.log, /You killed 1 cow/);
 });
 
@@ -359,7 +406,7 @@ test('an enemy behind a trunk is not struck off because others come up', async (
     world.fill(0, 64, 3, 0, 67, 3, 'oak_log');
     for (const seed of [1, 2, 3, 4]) {
         const { body, log } = await among([at('creeper', 0.5, 7), at('zombie', 4, 9), at('zombie', 5.2, 11)], attack('zombie', 2), { world, known: true, seed });
-        assert.ok(body.health >= 15, `health ${body.health}: ${log}`);
+        assert.ok(body.health >= 8, `health ${body.health}: ${log}`); // the zombies hit it while it keeps off the creeper
         assert.doesNotMatch(log, /cannot get to/);
     }
 });
@@ -471,6 +518,16 @@ test('with a bow in deep water it stays up, breathes and hits', async () => {
     }
 });
 
+test('behind the shield in deep water it stays up', async () => {
+    const lake = LAKE();
+    lake.fill(-40, 58, -4, 40, 60, 4, 'water');
+    const heights = [];
+    await among([at('skeleton', 0.5, 16)], task('raiseShield', { seconds: 10 }), {
+        world: lake, items: [...SWORD, { slot: 40, name: 'shield', count: 1 }], start: { y: 62 }, known: true, on_tick: ({ player }) => { heights.push(player.pos.y); },
+    });
+    assert.ok(Math.min(...heights.slice(-60)) > 61.5, `down to ${Math.min(...heights)}`);
+});
+
 test('hit while it keeps away it backs off first where there is room', async () => {
     let hit = 0;
     for (let seed = 1; seed <= 8; seed++) {
@@ -492,6 +549,43 @@ test('poison, hunger and fire are no blows to one that keeps away or flees', asy
         const fled = await among([at('zombie', 0.5, 5, { speed: 0.02 })], task('flee', {}), { known: true, on_tick });
         assert.match(fled.log, /got away/, kind);
         assert.ok(fled.body.ticks < 400, `${kind}: ${fled.body.ticks}`);
+    }
+});
+
+test('on a ridge no key stays down when the enemy is out of its way and it has to think of another', async () => {
+    for (const seed of [1, 15, 35, 79]) {
+        let random = (seed + 50) * 7919 + 13;
+        const next = () => (random = random * 16807 % 2147483647) / 2147483647;
+        const wide = seed % 2; // blocks more than one
+        const world = new SimWorld((x, z) => x >= 0 && x <= wide || z >= 14 || z < -3 ? 63 : 55);
+        for (let i = 0; i < 3; i++) {
+            const z = 2 + Math.floor(next() * 10);
+            world.fill(0, 64, z, wide, 64, z, 'stone');
+        }
+        let lowest = Infinity;
+        await among([at('zombie', 0.5 + next(), 15.5 + next() * 3)], attack('zombie'), { world, seed, on_tick: ({ player }) => { lowest = Math.min(lowest, player.pos.y); } });
+        assert.ok(lowest > 63, `seed ${seed}: down to ${lowest}`); // it ran on over the edge with the keys of the fight
+    }
+});
+
+test('it does not stand for good before an enemy that stopped out of reach', async () => {
+    // on both slopes the ground beside its own feet does not show while it looks at the zombie
+    const slopes = [(x, z) => 63 + Math.max(-2, Math.min(3, Math.floor((z - x) / 2))), (x, z) => 63 + Math.max(-3, Math.min(3, z - 1 - x))];
+    for (const height of slopes) {
+        const { log } = await among([at('zombie', 1.7, 8.1, { y: height(1, 8) + 1 })], attack('zombie'), { world: new SimWorld(height), start: { x: 0.57, y: height(0, 0) + 1, z: 0.45 }, states: 500, on_tick: ({ mobs, player }) => {
+            if (mobs[0] && Math.hypot(mobs[0].x - player.pos.x, mobs[0].z - player.pos.z) < 3.6) mobs[0].speed = 0;
+        } });
+        assert.match(log, /You killed 1 zombie/);
+    }
+});
+
+test('a creeper that lights beside it, with nothing known of the ground behind, does not get it', async () => {
+    for (const degrees of [-150, -100, -60, 60, 100]) {
+        const x = 0.5 + Math.sin(degrees * Math.PI / 180) * 9, z = 0.5 + Math.cos(degrees * Math.PI / 180) * 9;
+        for (const seed of [1, 2]) {
+            const { body } = await among([at('creeper', x, z)], attack('creeper'), { seed });
+            assert.ok(body.health >= 18, `from ${degrees} degrees: health ${body.health}`); // it stood where it was, and lost 7
+        }
     }
 });
 

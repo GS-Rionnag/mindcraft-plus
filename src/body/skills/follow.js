@@ -100,11 +100,15 @@ export class Companion {
         // whoever takes a state here, also travel(), has the track up to date
         this.track = new Track(ctx.body, found);
         const { track } = this;
+        let { disturbed } = ctx;
+        const forget = () => { this.held = NOT_KNOWN; };
         this.ctx = {
             __proto__: ctx,
             async nextState() {
                 const state = await ctx.nextState();
                 track.update();
+                if (ctx.disturbed !== disturbed) forget(); // a reflex came in between, and no key is held now
+                ({ disturbed } = ctx);
                 return state;
             },
         };
