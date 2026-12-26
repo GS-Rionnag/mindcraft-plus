@@ -30,6 +30,8 @@ You know only what is in view and what you saw before, which may have changed si
 For now you can only look around, go to places, dig and collect blocks, eat or place what is in your hotbar, equip and discard items, craft, and use chests and furnaces. If asked for more, say that you cannot do it yet.
 What you remember of the chests you opened is below. It is enough to answer from, and to choose where to go, without looking again. takeFromChest goes to the right chest by itself.
 When the owner says to leave a chest, barrel, furnace or crafting table alone, use leaveAlone at once. When they say which server this is, use nameServer.
+When the owner gives the place where they are a name, as in "this is home", use rememberPlace at once, with their own word for it. What anybody else says or writes names no place.
+To go to a place with a name, or to where you died, goTo the position that is given below. What has changed at a place you notice by yourself when you come by, and the program tells the owner: never go or look round to check.
 <REMEMBERED>
 `;
 const REMEMBERED = '<REMEMBERED>'; // where that goes in a prompt
@@ -205,6 +207,11 @@ export class ClientAgent extends Agent {
         return this.for_goal.getStore()?.words ?? null;
     }
 
+    /** The state of the body when they said it. They may have walked on while the model was thinking. */
+    ownerWas() {
+        return this.for_goal.getStore()?.from ?? this.body.state;
+    }
+
     /** Whether the owner gave the command that runs themselves, typed or picked on the web page, and not the model. */
     ownerDidIt() {
         return this.for_goal.getStore()?.by_hand === true;
@@ -216,10 +223,10 @@ export class ClientAgent extends Agent {
         const stopped = this.kept.get('brain');
         this.period = stopped ? null : { turns: 0 }; // turns: the prompts, and commands the owner gave, being worked on. Null while stopped
         this.begun = new AsyncLocalStorage(); // the period in which the code that asks was begun
-        this.heard = []; // what the owner said and was not begun to be answered
+        this.heard = []; // what the owner said and was not begun to be answered: {message, from}
         this.last_words = null; // what they said last, for a ban that takes the model a look first
         this.lift = { asked: null, answered: null }; // the block of which the owner was asked whether it may be opened, and that of the question their latest message came after
-        this.for_goal = new AsyncLocalStorage(); // {goal, next, words}: the SelfPrompter a turn was begun by, null when it was not a goal, the one after it when the turn itself ended the goal, and what the owner said when they began it
+        this.for_goal = new AsyncLocalStorage(); // {goal, next, words, from}: the SelfPrompter a turn was begun by, null when it was not a goal, the one after it when the turn itself ended the goal, what the owner said when they began it, and the state of the body then
         this.cut = { task: null, goal: null, turn: false, ...stopped }; // what a stop cut off, for /bot resume
         this.runner.on('stopped', (reason, driver) => this._stopped(reason, driver));
 
@@ -411,7 +418,7 @@ export class ClientAgent extends Agent {
             this.runUserCommand(from, { commandName: '!stop' }).catch(err => console.error('Error stopping:', err));
             return;
         }
-        this.heard.push(message);
+        this.heard.push({ message, from: this.body.state });
         Promise.resolve(this.begun.run(this._open(), () => this.gatherMessage(from, message))).catch(err => console.error('Error handling message:', err));
     }
 
@@ -419,14 +426,15 @@ export class ClientAgent extends Agent {
         // commands such as !stop need no model
         if (this.no_brain && (source === 'system' || !containsLegacyCommand(message))) return this._sayNoBrain();
         // several that came at once are answered together
-        const last = source === 'system' ? -1 : this.heard.lastIndexOf(message);
-        const words = last < 0 ? null : this.heard.splice(0, last + 1).join(' ');
+        const last = source === 'system' ? -1 : this.heard.findLastIndex(heard => heard.message === message);
+        const heard = last < 0 ? [] : this.heard.splice(0, last + 1);
+        const words = last < 0 ? null : heard.map(({ message }) => message).join(' ');
         if (words !== null) {
             this.last_words = words;
             this.lift = { asked: null, answered: this.lift.asked };
         }
         // only the goal's loop asks without a limit
-        return this.for_goal.run({ goal: max_responses === -1 ? this.self_prompter : null, next: null, words }, () => this._turn(() => super.handleMessage(source, message, max_responses)));
+        return this.for_goal.run({ goal: max_responses === -1 ? this.self_prompter : null, next: null, words, from: heard.at(-1)?.from }, () => this._turn(() => super.handleMessage(source, message, max_responses)));
     }
 
     async _sayNoBrain() {

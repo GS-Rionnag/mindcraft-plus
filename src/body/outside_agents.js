@@ -218,6 +218,16 @@ export class OutsideAgents {
         return this._remembered(driver, this.body.notes.nameServer(name, false));
     }
 
+    _rememberPlace(driver, { name }) {
+        const { state, notes } = this.body;
+        if (!state) return error(NO_WORLD);
+        return this._remembered(driver, notes.namePlace(name, [state.x, state.y, state.z].map(Math.floor), driver.name));
+    }
+
+    _forgetPlace(driver, { name }) {
+        return this._remembered(driver, this.body.notes.forgetPlace(name, driver.name));
+    }
+
     /** The owner reads it too, since the bot did not hear them say it. */
     _remembered(driver, { text, done }) {
         if (!done) return error(gameData(text));

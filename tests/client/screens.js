@@ -232,6 +232,55 @@ const SCENES = {
             expect('with the player', (await all()).own, { iron_ingot: 10 });
         });
     },
+    /**
+     * The owner says that this is home. While the bot is away one thing goes, or nothing does: it walks home, tells the one
+     * thing and is silent about the rest. Each round is two visits with a change and four without.
+     */
+    async home(round) {
+        const things = {
+            door: ['oak_door', 'fill 0 -60 4 0 -59 4 air'], bed: ['red_bed', 'fill 2 -60 7 2 -60 8 air'], chest: ['chest', 'fill -3 -60 8 -2 -60 8 air'],
+            furnace: ['furnace', 'setblock 3 -60 6 air'], barrel: ['barrel', 'setblock -3 -60 6 air'],
+        };
+        const build = async () => {
+            for (const command of [
+                'fill -4 -61 4 4 -57 9 oak_planks hollow',
+                'setblock 0 -60 4 oak_door[facing=south,half=lower]', 'setblock 0 -59 4 oak_door[facing=south,half=upper]',
+                'setblock 2 -60 7 red_bed[facing=south,part=foot]', 'setblock 2 -60 8 red_bed[facing=south,part=head]',
+                'setblock -3 -60 8 chest[facing=north,type=left]', 'setblock -2 -60 8 chest[facing=north,type=right]',
+                'setblock 3 -60 6 furnace[facing=west]', 'setblock -3 -60 6 barrel', 'kill @e[type=item]',
+            ]) await server(command);
+        };
+        await build();
+        await withNotes(async folder => {
+            const goHome = () => good('goTo', { target: { block_loc: [0, -60, 6] }, closeness: 1 });
+            await goHome();
+            await sleep(500);
+            const { done, text: answer } = body.notes.namePlace('home', [0, -60, 6]);
+            if (!done || !/I know 5/.test(answer)) throw new Error(answer);
+            const names = Object.keys(things);
+            const visits = [null, names[round % 5], null, null, names[(round + 2) % 5], null];
+            for (const [i, thing] of visits.entries()) {
+                await body.releaseControl();
+                await server('tp @a 0.5 -60 -40.5 0 0');
+                if (thing) await server(things[thing][1]);
+                await sleep(300);
+                if (thing || i % 2) await restartBot(folder); // else it is the same bot that comes back
+                await goHome();
+                await sleep(500);
+                const news = body.notes.news.splice(0);
+                const right = thing ? news.length === 1 && news[0].startsWith(`At "home" the ${things[thing][0]} `) && news[0].endsWith('is gone.') : !news.length;
+                if (!right) throw new Error(`visit ${i + 1}, without the ${thing}: ${JSON.stringify(news)}`);
+                if (!thing) continue;
+                await build(); // before its eyes, and it learns that
+                await sleep(1500);
+                if (body.notes.news.length) throw new Error(`while it was built: ${body.notes.news}`);
+            }
+            await server('kill @a');
+            await until('the death', () => /You died at \(0, -60, \d\)/.test(body.notes.recall(body.state, 'died')), 5);
+            await driver('respawn');
+            await until('to live again', () => body.state?.dead === false, 10);
+        });
+    },
     /** Three double chests side by side: the game tells which halves belong together, so each has one note. */
     async row() {
         for (const x of [-3, -1, 1]) for (const [at, type] of [[x, 'left'], [x + 1, 'right']]) await server(`setblock ${at} -60 5 chest[facing=north,type=${type}]`);

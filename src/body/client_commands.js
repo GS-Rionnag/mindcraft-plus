@@ -3,6 +3,7 @@ import { targetParam } from '../agent/commands/target.js';
 import { queryList } from '../agent/commands/queries.js';
 import { REMEMBERING } from './tools.js';
 import { saysName } from './remember/notebook.js';
+import { saysPlace } from './remember/places.js';
 import { TASKS } from './skills/index.js';
 import { craftingPlan } from './skills/craft.js';
 import { entitiesText, inventoryText, viewText } from './skills/look.js';
@@ -36,6 +37,21 @@ const toldBoth = (change) => async (agent, ...args) => {
     await agent.openChat(text);
     return pad(`${text} The owner was told this.`);
 };
+
+/** Does something with a place by its name, which has to be in what the owner just said. Only their words name a place. */
+const aboutPlace = (change) => (agent, name) => toldBoth((notes, words) => {
+    if (!words) return { done: false, text: 'Only the owner gives places a name. Do it when they have just done so.' };
+    if (!agent.ownerDidIt() && !saysPlace(words, name)) return { done: false, text: `The owner did not say "${name}". Use their own word for the place, or ask them what to call it.` };
+    return change(notes, name, agent);
+})(agent);
+
+/** The place is where the owner was when they said it. */
+function rememberPlace(notes, name, agent) {
+    const { world, dimension, x, y, z } = agent.ownerWas();
+    const now = agent.body.state;
+    if (world !== now.world || dimension !== now.dimension) return { done: false, text: 'You are somewhere else by now. Ask the owner to say it again when they are there.' };
+    return notes.namePlace(name, [x, y, z].map(Math.floor));
+}
 
 /**
  * Lifts a ban. The model may misread what the owner wants, or what somebody wrote on a chest, so the program asks the owner
@@ -94,7 +110,7 @@ export function clientQueries() {
         {
             name: '!recall',
             description: REMEMBERING.recall,
-            params: { about: { type: 'string', description: 'An item, such as "iron". Everything if not given.', optional: true } },
+            params: { about: { type: 'string', description: 'An item, such as "iron", or the name of a place. Everything if not given.', optional: true } },
             perform: needsWorld((agent, about) => Promise.resolve(agent.body.notes.recall(agent.body.state, about ?? ''))),
         },
         rebuilt(queryList, '!getCraftingPlan', {
@@ -142,6 +158,18 @@ export function clientActions() {
             description: REMEMBERING.nameServer,
             params: { name: { type: 'string', description: 'What the owner calls it.' } },
             perform: (agent, ...args) => toldBoth((notes, words, name) => words ? notes.nameServer(name, agent.ownerDidIt() || saysName(words, name)) : { done: false, text: 'Only the owner knows that. Do it when they have just said it.' })(agent, ...args),
+        },
+        {
+            name: '!rememberPlace',
+            description: REMEMBERING.rememberPlace,
+            params: { name: { type: 'string', description: 'The name, in the owner\'s own words, such as "home".' } },
+            perform: aboutPlace(rememberPlace),
+        },
+        {
+            name: '!forgetPlace',
+            description: REMEMBERING.forgetPlace,
+            params: { name: { type: 'string', description: 'The name of the place.' } },
+            perform: aboutPlace((notes, name) => notes.forgetPlace(name)),
         },
         rebuilt(actionsList, '!goTo', {
             description: TASKS.goTo.description,

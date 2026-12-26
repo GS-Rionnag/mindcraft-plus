@@ -32,7 +32,7 @@ export class ClientBody extends EventEmitter {
         notes.block = (x, y, z) => this.memory.get(x, y, z);
         notes.nearest = (...args) => this.memory.nearest(...args);
         this.left_at = null; // the block the bot had the crosshair on when it was done, until the owner looks at something else
-        this.memory.on('seen', seen => notes.see(seen));
+        this.memory.on('seen', seen => { if (!this.sees_all) notes.see(seen); });
         link.on('connected', hello => {
             this.player = hello.player;
             this.emit('connected');
@@ -48,6 +48,9 @@ export class ClientBody extends EventEmitter {
                 this.memory.enter(event.world, event.dimension);
                 this.notes.enter(event.world, event.dimension);
                 this._doubt(event);
+                // its own death, seen to happen. With the program started while dead it does not know when that was
+                if (!event.dead) this.notes.stand(event);
+                else if (this.state?.dead === false && this.state.world === event.world) this.notes.noteDeath([event.x, event.y, event.z].map(Math.floor));
                 this.state = event;
                 this.emit('state', event);
             } else if (event.event === 'seen') {

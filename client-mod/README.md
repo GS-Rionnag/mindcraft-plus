@@ -153,6 +153,10 @@ leave and come back, because it cannot tell whether that is the same world.
 | `/bot where did we have coal?` | It answers from memory, without moving |
 | `/bot never take from my barrel` | That barrel stays shut, whoever asks, and it is not dug either. It reads your words back to you with the place, so check that it is the right one |
 | `/bot you can use my barrel again` | It asks whether it may open that one, and does so from then on when you say yes |
+| `/bot this is home` | Stand there and say it. It remembers the place, and the doors, beds, chests and furnaces that it has seen within 16 blocks. When one is gone the next time it sees the spot, it tells you once |
+| `/bot go home` | It goes there, also after a restart |
+| `/bot forget home` | It forgets the place. To move it, say "this is home" somewhere else |
+| `/bot where did I die?` | It knows the last three places in this world, also those in the Nether when you are back |
 | `/bot this is Tom's server` | Say it once for each server. When you join it again, the bot says "I take this to be Tom's server" and uses what it noted there. Until a server has a name, it forgets its notes of it when you leave |
 
 - A ban is for one block at one place. If it saw others of the kind near there, it says which ones are still allowed. When the
@@ -161,6 +165,12 @@ leave and come back, because it cannot tell whether that is the same world.
 - On a server the bans of every name that you gave to that address go on, and so do those from before it had a name. Only you
   lift them.
 - When a chest is gone, or no longer holds what it remembered, it says so once and corrects its notes.
+- It notices a change only when the spot comes into view, and never goes to check. What it saw happen it does not tell you. A
+  door that is open or shut is no change. Something new is learned without a word.
+- After three things in ten minutes it only says that more has changed. Ask it what, and it says what it has seen.
+- Only your own words to the bot name a place. An agent that you connected can do it too: the bot then tells you, and the place is
+  marked as told by that agent. It cannot move or forget one that you named.
+- It knows where you died only when mindcraft was running then.
 - Everything is in the folder `memories`, on this PC only. `yours.txt` there has what you told it to leave alone. You may edit
   it: a line that you take out no longer holds. The rest only the program writes.
 - When two chests are not where it noted them on that server, and none is, it says once that this does not look like Tom's

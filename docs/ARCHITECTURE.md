@@ -230,6 +230,11 @@ OutsideAgents ─────┘                  src/body/skills/              
   The mod says which way a chest is `joined` to its other half, so that a double one has one note. A note is corrected when the
   chest is opened, and dropped when something else is seen in its place. What is seen counts, never the note. `lines` gives a
   prompt ten lines at most, picked by the bans and by the words of the goal and the owner's latest messages.
+- Places with a name (`namePlace`) are in the same notes, with the doors, beds, chests and furnaces within 16 blocks of them (`things`, what counts
+  is in `places.js`). `see` compares these with what comes into view and nothing ever looks for them. One that is gone goes into `news`, which
+  `ClientAgent` says to the owner without the model, and into the lines of the prompt, unless it was still seen there in the last 12 seconds: then the change was watched.
+  A name comes only from the owner: `rememberPlace` of the brain works in a turn that they began, with a word that is in what they said, and
+  takes the position they had then. Where the player died comes from `dead` in the mod's state turning true.
 - `remember/yours.js` has what the owner told it to leave alone, in their words, in `yours.txt`. The program only adds lines, and the
   owner may edit it. The model says which block is meant, but the ban holds in code: `atBlock` opens nothing that is under one, and `mine.js` does
   not dig it. The brain's commands take the words from the owner's own message, and work only in a turn that it began. Only `leaveAlone` also takes their latest words later,
@@ -240,7 +245,7 @@ OutsideAgents ─────┘                  src/body/skills/              
   `server:<mark>#<visit>`. The mark is an HMAC of the address (`ServerMark`), with a random key that stays in the game's folder, so
   the address is in no message, prompt, log or file. The owner names a server once (`nameServer`), and at the next visit with that
   mark the name is taken by itself. It is a guess then, and so is a name the owner has just given: the notes under it are only
-  read, and new ones are kept in a folder of the visit. The first noted chest that is seen where it was makes it certain. The visit's notes
+  read, and new ones are kept in a folder of the visit. The first noted chest, or thing at a place with a name, that is seen where it was makes it certain. The visit's notes
   then go into those of the name, which are corrected from there on. Two that are not there, and none that is, set the name aside for the visit.
   When neither happens, the visit's notes go under the name when the next visit begins, and replace nothing. Without a name they are
   dropped then. Until the owner has said the name themselves on this visit, or a chest has confirmed one that they gave once, bans from all servers
