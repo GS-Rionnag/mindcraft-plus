@@ -22,8 +22,12 @@ export async function run() {
     await server(`tp @a ${x + 0.5} -40 ${z + 0.5} 0 0`);
     await server('effect give @a slow_falling 6 0 true');
     await sleep(2000);
-    await server(`fill ${x - 48} -63 ${z - 48} ${x + 48} -61 ${z + 48} water`);
-    await until('the player to be in the water', async () => (await status()).y < -60.5, 20);
+    let tries = 0;
+    await until('the player to be in the water', async () => {
+        // on a busy PC the server may not have loaded the place yet, and refuses
+        if (tries++ % 20 === 0) await server(`fill ${x - 48} -63 ${z - 48} ${x + 48} -61 ${z + 48} water`);
+        return (await status()).y < -60.5;
+    }, 20);
 
     const stops = {
         'a key': () => tap(KEY.W),
