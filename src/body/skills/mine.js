@@ -537,7 +537,8 @@ class Collecting {
 
     /**
      * Whether leaves can be those of a tree. They hang on its trunk, so what lies on the ground or against anything else is a hedge
-     * or a roof that somebody built, which is not to be cut open. A tree that touches a slope is taken for one too.
+     * or a roof that somebody built, which is not to be cut open. So is what hangs from a beam. A tree that touches a slope is
+     * taken for one too.
      */
     isCrown(leaves) {
         const { memory } = this.ctx.body;
@@ -549,7 +550,22 @@ class Collecting {
         const lies = ([x, y, z]) => isOther([x, y - 1, z]) || isOther([x, y + 1, z])
             // the ground under it does not show, but that beside it does
             || sides.some(([dx, dz]) => isOther([x + dx, y, z + dz]) || isOther([x + dx, y - 1, z + dz]) && !isLeaves(memory.get(x + dx, y, z + dz)?.name));
-        return new Set(leaves.map(({ at }) => at[1])).size >= CROWN_LAYERS && !leaves.some(({ at }) => lies(at));
+        const log = (...at) => isLog(memory.get(...at)?.name ?? '');
+        const underBeam = ([x, y, z]) => log(x, y + 1, z)
+            && (log(x - 1, y + 1, z) && log(x + 1, y + 1, z) || log(x, y + 1, z - 1) && log(x, y + 1, z + 1));
+        // the foot of a hedge can be below the feet, or out of view behind a wall: down to where the leaves end
+        const end = ([x, y, z]) => {
+            for (let low = y; low > y - 8; low--) {
+                const name = memory.get(x, low, z)?.name;
+                if (name === 'air') return 'hangs';
+                if (name && !isLeaves(name)) return 'unknown';
+                if (lies([x, low, z]) || underBeam([x, low, z])) return 'built';
+            }
+            return 'unknown';
+        };
+        const ends = leaves.map(({ at }) => end(at));
+        return new Set(leaves.map(({ at }) => at[1])).size >= CROWN_LAYERS && !ends.includes('built')
+            && ends.filter(what => what === 'hangs').length * 2 > ends.length;
     }
 
     /** Whether nothing seen speaks against standing there: no water, lava or drop. */
