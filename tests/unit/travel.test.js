@@ -155,6 +155,26 @@ test('a door is opened with one click and without a nod, also from a step below 
     }
 });
 
+test('out of a house and back in, with a door that stands otherwise than it was left, and in a narrow window', async () => {
+    for (const [wide, facing] of [[0.4, 'south'], [0.4, 'north'], [1.24, 'south']]) {
+        const world = new SimWorld();
+        world.fill(-4, 64, 0, 4, 67, 9, 'oak_planks');
+        world.fill(-3, 64, 1, 3, 66, 8, 'air');
+        const door = (open) => ['lower', 'upper'].forEach((half, up) => world.set(0, 64 + up, 0, `oak_door facing=${facing} open=${open} half=${half}`));
+        door(false);
+        const out = await go(world, [6, 64, -12], { start: { z: 5.5, pitch: 10 }, before: (body) => { body.wide = wide; } });
+        near(out, [6, 64, -12]);
+        for (const open of [false, true]) { // it left it open
+            door(open);
+            const { x, y, z, yaw, pitch } = out.end;
+            const back = await go(world, [1, 64, 6], { start: { x, y, z, yaw, pitch }, before: (body) => { body.wide = wide; body.memory = out.body.memory; } });
+            near(back, [1, 64, 6]);
+            const blocks = back.trace.reduce((sum, { moved }) => sum + moved, 0);
+            assert.ok(blocks < 26, `${blocks.toFixed(0)} blocks back in, with the door ${open ? 'open' : 'shut'}`);
+        }
+    }
+});
+
 test('a way that is shut while walking is given up for another', async () => {
     const world = new SimWorld();
     world.fill(-8, 64, 10, 8, 67, 10, 'stone');
