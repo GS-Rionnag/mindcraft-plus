@@ -9,6 +9,7 @@
 //   passes              how many single blocks cross the screen and leave it unnoticed, by how far away they are
 //   notice              how many of twelve blocks around it are noticed while the head goes round
 //   owner               the owner takes over at 20 random moments of a sweep, and lets it go on
+//   delay               how many frames the head turns on after a state before it obeys what is asked on that state. Only when named
 //   film                pictures for a film of block, chest and cow, with --film. Only when named, and only with a window
 //
 // The numbers go to client-mod/run/dev/look_around/, a file for each scene.
@@ -230,6 +231,7 @@ const ABOUT = {
     passes: 'One block stands somewhere behind the bot, and we count how often it crosses the screen and the bot does not notice it',
     notice: 'The bot looks around, and we count how much of what goes by it notices',
     owner: 'The owner takes over while the bot looks around, and the view has to stop at once',
+    delay: 'The bot turns its head and we measure how soon it obeys',
     film: 'Pictures for a film of the bot looking around',
 };
 
@@ -375,6 +377,33 @@ const SCENES = {
         console.log(`      degrees a second just before: ${speeds.join(' ')}`);
         check('the view stops at once when the owner takes over', after.every(degrees => degrees === 0), `at most ${Math.max(...after)} degrees after the game had the key, which took up to ${Math.max(...late)} ms`);
         check('and it can go on each time', went_on >= times * 0.5, `${went_on}`);
+    },
+
+    /** What the simulated head in tests/unit has to copy. Letting go of the controls stops the head in the frame that hears of it, so it shows exactly. */
+    async delay() {
+        const frames = [], ms = [];
+        for (let i = 0; i < 40 * rounds; i++) {
+            await home();
+            await driver('motion');
+            await body.takeControl('test');
+            await body.lookRound({ turn: 300, pitch: 0, speed: 270, varies: 0, drift: 0, speed_up: 0.25, slow_down: 0.38 });
+            for (let k = 0; k < 7; k++) await body.nextState();
+            const { yaw } = await body.nextState();
+            const from = performance.now();
+            await body.releaseControl();
+            ms.push(performance.now() - from);
+            await sleep(100);
+            const { frames: all } = await driver('motion');
+            const yaws = [];
+            for (let k = 0; k < all.length; k += 3) yaws.push(all[k + 1]);
+            const last = yaws.findLastIndex((now, k) => k > 0 && now !== yaws[k - 1]);
+            const told = yaws.findLastIndex((now, k) => k <= last && Math.abs(wrap(now - yaw)) < 0.01); // the picture before the tick
+            if (told >= 0) frames.push(last - told);
+        }
+        const counts = {};
+        for (const n of frames) counts[n] = (counts[n] ?? 0) + 1;
+        console.log(`      frames that still turn after a state: ${JSON.stringify(counts)}; ms until the answer ${inWords(ms, 1)}`);
+        check('what is asked on a state holds within 3 frames', frames.length > 0 && frames.every(n => n <= 3), `${frames.length} of ${40 * rounds} measured`);
     },
 
     async film() {

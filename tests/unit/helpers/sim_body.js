@@ -11,6 +11,11 @@ import { WorldMemory } from '../../../src/body/memory.js';
 const data = minecraftData('1.21.4');
 const FACE = { south: [0, 0, 1], north: [0, 0, -1], east: [1, 0, 0], west: [-1, 0, 0] };
 const THIN = 3 / 16;
+const FRAMES = 3; // pictures in a tick
+const STEPS = 4; // of the turning in each
+// For how many pictures the head goes on as before after a state, when something else is asked on it. In the game (tests/client/look_around.js
+// delay) it was none 1 time in 40, one 35 times and two 4 times
+const LATE = [1, 1, 1, 2, 1, 1, 1, 1];
 
 /** The boxes of a block, as [x1, y1, z1, x2, y2, z2]. */
 function shapes({ name, facing, open, half }) {
@@ -112,6 +117,10 @@ export class SimBody extends EventEmitter {
         this.yaw = yaw;
         this.pitch = pitch;
         this.speed = [0, 0];
+        this.on_way = []; // what was asked of the head and has not got there: {frames, act}
+        this.asked = 0;
+        this.looked_for = null; // the types of block that a view is open for
+        this.creatures = []; // {id, type, x, y, z, height, walks: [x, z] a tick}. Those that walk do it through everything
         this.next_far = NEAR;
         this.trace = [];
         this.running = true;
@@ -155,6 +164,7 @@ export class SimBody extends EventEmitter {
         if (holds('use')) this._use();
         else this.used = false;
         this._breathe();
+        for (const creature of this.creatures) if (creature.walks) [creature.x, creature.z] = [creature.x + creature.walks[0], creature.z + creature.walks[1]];
         this._look();
         this.state = this._state();
         this.trace.push({ ...this.state, keys: this.keys.join(), moved: Math.hypot(player.pos.x - before.x, player.pos.y - before.y, player.pos.z - before.z) });
@@ -210,13 +220,32 @@ export class SimBody extends EventEmitter {
         }
     }
 
-    /** As AimCurve.java. */
+    /** Each picture, as Motor.java. */
     _turn() {
         this.aimed = false;
-        if (!this.aim || !this.has_control) return;
-        if (this.round) return this._round();
-        const [yaw, pitch] = this.aim.point ? this._angles(this.aim.point) : [this.aim.yaw, this.aim.pitch];
-        for (let i = 0; i < 12; i++) {
+        if (!this.has_control) return;
+        const from = this.yaw;
+        for (let i = 0; i < FRAMES; i++) {
+            for (const order of this.on_way) order.frames--;
+            while (this.on_way[0]?.frames < 0) this.on_way.shift().act();
+            if (!this.aim) continue;
+            if (this.round) this._round();
+            else this._spring();
+        }
+        if (this.round || !this.aim) return;
+        const [yaw, pitch] = this._aimsAt();
+        this.aimed = Math.hypot(wrap(yaw - this.yaw), pitch - this.pitch) < 0.6;
+        this.fastest = Math.max(this.fastest ?? 0, Math.abs(this.yaw - from) * 20);
+    }
+
+    _aimsAt() {
+        return this.aim.point ? this._angles(this.aim.point) : [this.aim.yaw, this.aim.pitch];
+    }
+
+    /** As AimCurve.java. */
+    _spring() {
+        const [yaw, pitch] = this._aimsAt();
+        for (let i = 0; i < STEPS; i++) {
             const off = [wrap(yaw - this.yaw), pitch - this.pitch];
             for (const axis of [0, 1]) this.speed[axis] += (121 * off[axis] - 22 * this.speed[axis]) * 0.05 / 12;
             const speed = Math.hypot(...this.speed);
@@ -224,7 +253,6 @@ export class SimBody extends EventEmitter {
             this.yaw += this.speed[0] * 0.05 / 12;
             this.pitch += this.speed[1] * 0.05 / 12;
         }
-        this.aimed = Math.hypot(wrap(yaw - this.yaw), pitch - this.pitch) < 0.6;
     }
 
     /** As LookRound.java. Without an aim it goes round, and with one it comes to rest there. */
@@ -232,8 +260,7 @@ export class SimBody extends EventEmitter {
         const { round, aim } = this;
         const jerk = (way, axis, left) => 60 * way / left ** 3 - 36 * this.speed[axis] / left ** 2 - 9 * round.pull[axis] / left;
         const way = Math.sign(round.turn);
-        const from = this.yaw;
-        for (let t = 0; t < 12; t++) {
+        for (let t = 0; t < STEPS; t++) {
             const dt = 0.05 / 12;
             const [yaw, pitch] = aim.point ? this._angles(aim.point) : [aim.yaw ?? round.from + round.turn, aim.pitch ?? round.pitch];
             const to_go = aim.round ? way * (yaw - this.yaw) : 0;
@@ -252,14 +279,21 @@ export class SimBody extends EventEmitter {
             this.yaw += this.speed[0] * dt;
             this.pitch += this.speed[1] * dt;
             if (round.left && round.left < 0.03) {
-                this.aimed = !!aim.round; // on a thing it is the spring that comes to rest
                 this.round = null;
                 this.speed = [0, 0];
                 if (aim.round) this.aim = { yaw: this.yaw, pitch: this.pitch };
                 break;
             }
         }
-        this.fastest = Math.max(this.fastest ?? 0, Math.abs(this.yaw - from) * 20);
+    }
+
+    /** As LookRound.beside. */
+    _beside(yaw, { ahead, most }) {
+        const speed = this.speed[0], off = wrap(yaw - this.yaw);
+        const way = Math.abs(speed) > 1 ? Math.sign(speed) : Math.sign(off);
+        const least = this.round ? 0.42 * Math.abs(speed) * 0.52 * this.round.slow_down : 0;
+        const to = Math.max(least, off * way - ahead);
+        return this.yaw + way * Math.min(to, off * way + most);
     }
 
     _angles(point) {
@@ -379,7 +413,29 @@ export class SimBody extends EventEmitter {
                 return hit && kind.seen.name !== 'glass';
             });
         }
-        if (cells.length) this.memory.learn({ world: 'sim', dimension: 'overworld', types, cells });
+        for (const place of this.looked_for ? this.world.blocks.keys() : []) { // as Wanted.java
+            const at = place.split(',').map(Number);
+            const { seen } = this.world.kind(...at);
+            if (!this.looked_for.includes(seen.name) || this.memory.get(...at)?.name === seen.name && !this._due(at) || !this._seesBlock(at)) continue;
+            types.push(seen);
+            cells.push(types.length - 1, ...at);
+            this.told_at.set(placeKey(...at), this.lived);
+        }
+        const entities = this.creatures.length && (this.round || this.lived % 4 === 0) ? this._creaturesSeen() : [];
+        if (cells.length || entities.length) this.memory.learn({ world: 'sim', dimension: 'overworld', types, cells, entities });
+    }
+
+    _creaturesSeen() {
+        const eye = this.player.pos.offset(0, 1.62, 0);
+        return this.creatures.filter(({ x, y, z, height }) => {
+            const middle = { x, y: y + height / 2, z };
+            const [yaw, pitch] = this._angles(middle);
+            if (Math.abs(wrap(yaw - this.yaw)) > 51 || Math.abs(pitch - this.pitch) > 35) return false;
+            const way = [x - eye.x, middle.y - eye.y, z - eye.z], away = Math.hypot(...way);
+            let hidden = false;
+            this._ray(way.map(v => v / away), away, (cell, kind, hit) => hidden = hit && kind.seen.name !== 'glass');
+            return !hidden;
+        }).map(({ walks, ...creature }) => creature);
     }
 
     _due(cell) {
@@ -407,8 +463,10 @@ export class SimBody extends EventEmitter {
         return new Promise(resolve => { this.once('state', resolve); });
     }
     /** Of what was set in the world, that is, and not the ground: whatever a ray to its middle reaches. */
-    async view(range = 64) {
+    async view(range = 64, only = null) {
+        if (this.view_ticks) this.looked_for = only;
         for (let i = 0; i < this.view_ticks; i++) await this.nextState();
+        this.looked_for = null;
         const blocks = {};
         const eye = this.player.pos.offset(0, 1.62, 0);
         for (const place of this.world.blocks.keys()) {
@@ -426,22 +484,26 @@ export class SimBody extends EventEmitter {
             if (seen) (blocks[name] ??= { count: 0, nearest: [] }).nearest.push(at);
         }
         for (const type of Object.values(blocks)) type.count = type.nearest.length;
-        return { blocks, entities: [] };
+        return { blocks, entities: this._creaturesSeen() };
     }
     blocksAt(positions) {
         return Promise.resolve(positions.filter(at => !this.view_ticks || this._seesBlock(at)).map(at => this.memory.get(...at)).filter(block => block));
     }
-    aimAt(point) { return this._act(() => { this.aim = { point }; }); }
-    aimAlong(yaw, pitch) { return this._act(() => { this.aim = { yaw, pitch }; }); }
+    aimAt(point) { return this._later(() => { this.aim = { point }; }); }
+    aimAlong(yaw, pitch, beside) { return this._later(() => { this.aim = { yaw: beside ? this._beside(yaw, beside) : yaw, pitch }; }); }
     lookRound({ turn, pitch, speed, speed_up, slow_down }) {
-        return this._act(() => {
+        return this._later(() => {
             this.aim = { round: true };
             this.round = { turn, pitch, speed, speed_up, slow_down, from: this.yaw, pull: [0, 0], left: 0 };
         });
     }
     hold(keys) { return this._act(() => { this.keys = keys; }); }
     takeControl() { this.has_control = true; return Promise.resolve(); }
-    releaseControl() { this.has_control = false; this.aim = this.round = null; this.speed = [0, 0]; return Promise.resolve(); }
+    releaseControl() { this.has_control = false; this.aim = this.round = null; this.speed = [0, 0]; this.on_way = []; return Promise.resolve(); }
+    /** For the head. It gets there in one of the next pictures. */
+    _later(act) {
+        return this._act(() => { this.on_way.push({ frames: LATE[this.asked++ % LATE.length], act }); });
+    }
     _act(act) {
         if (!this.has_control) return Promise.reject(new Error('The owner has control.'));
         act();
