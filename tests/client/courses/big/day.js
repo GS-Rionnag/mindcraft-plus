@@ -1,5 +1,5 @@
 // Plays the big run once, as a process of its own: one game, one bot with the stand-in for its model, and one recording.
-// days.js starts it, with what to do as JSON in BIG_DAY: {world, claude, chapter, starts, day, days, recordings, film, commit, branch, command}. It tells how it went with process.send.
+// days.js starts it, with what to do as JSON in BIG_DAY: {world, claude, chapter, starts, day, recordings, film, commit, branch, command}. It tells how it went with process.send.
 
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -27,7 +27,7 @@ const LOOK_S = 1;
 const NAME = `day${process.env.CLIENT_TEST_SLOT ?? ''}`; // of the bot, whose folder is its own in each game
 
 const FILM = { width: 960, height: 540, per_tick: 2 }; // with 3 a sixth of them came too late on nzxt, beside other games
-const { world, claude, chapter, starts, recordings, film, day, days, ...about } = JSON.parse(process.env.BIG_DAY);
+const { world, claude, chapter, starts, recordings, film, day, ...about } = JSON.parse(process.env.BIG_DAY);
 
 let bot = null;
 /** The bot as its owner would have it, but for who thinks for it. @param {Object} [saved] - the start of a chapter, of which it keeps what it remembered. */
@@ -72,6 +72,8 @@ function listen(events, state) {
     };
 }
 
+const titleOf = (id) => CHAPTERS.find(chapter => chapter.id === id).title;
+
 /** Watches the day until it is over. @returns why it ended */
 async function watch(events, state, describes, dir) {
     const story = new Story(describes), live = new LiveRows(dir);
@@ -96,6 +98,8 @@ async function watch(events, state, describes, dir) {
             await type('/bot resume');
         }
         const begun = live.take(events).flatMap(({ row, task }) => story.next(row, task)).filter(id => id !== chapter);
+        // without a number, as another order is no fault and some never come
+        if (begun.length) part({ name: titleOf(begun.at(-1)) });
         if (begun.length && chapter) return `went on to ${begun[0]}`;
         if (starts) for (const id of begun) await saveStart(starts, id, { ...describes, begun: story.begun }, { memory: path.join(root, 'bots', NAME, 'memory.json'), seen: relay.from_mod }).catch(error => console.error(error)); // the day goes on without it
         const at = [now.x, now.y, now.z];
@@ -126,9 +130,8 @@ async function main() {
     const orders = tempFile('orders.jsonl', '');
     writeFileSync(orders, '');
     startRelay();
-    aboutTest('A whole day: the bot is told only to get ready for its first night, and finds out the rest by itself');
+    aboutTest(chapter ? `The big run, only one part of the day: ${titleOf(chapter)}` : `The big run, day ${day}`);
     const saved = chapter && chapter !== CHAPTERS[0].id ? startOf(world, chapter) : null; // the day itself starts with the first
-    part({ n: day, of: days, name: 'The big run', about: chapter ? `Only one part of the day: ${CHAPTERS.find(({ id }) => id === chapter).title}` : 'From an old house over a stream to the trees, into an old mine for iron, and home before dark' });
     doing('The world is being opened');
     await startGame({ options: GAME_OPTIONS, film: !!film });
     const describes = await open(saved?.world ?? world);
