@@ -82,8 +82,8 @@ public final class Seen {
     }
 
     /**
-     * Which world this is. An address does not tell: another world may be there the next time, or be behind it, so each
-     * visit to a server counts as a world of its own. A server can also move the player to another of its worlds without a
+     * Which world this is: "single:folder#when it was made" or "server:mark of the address#visit". An address does not tell:
+     * another world may be there the next time, or be behind it, so each visit to a server counts as a world of its own. A server can also move the player to another of its worlds without a
      * word, and the only sign is that the game makes the level anew. That counts too, also when it was the same one after all.
      */
     public String world(Minecraft minecraft) {
@@ -93,7 +93,9 @@ public final class Seen {
             world = single(minecraft.getSingleplayerServer().getWorldPath(LevelResource.ROOT).normalize());
         } else {
             if (level != null && place.equals(dimension)) visit++;
-            world = "server:" + (minecraft.getCurrentServer() == null ? "" : minecraft.getCurrentServer().ip) + "#" + visit;
+            // the address itself goes to nobody
+            String address = minecraft.getCurrentServer() == null ? null : minecraft.getCurrentServer().ip;
+            world = "server:" + ServerMark.of(address, minecraft.gameDirectory.toPath()) + "#" + visit;
         }
         level = minecraft.level;
         dimension = place;
