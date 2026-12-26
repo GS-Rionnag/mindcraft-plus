@@ -56,9 +56,12 @@ export function chaptersOf(rows, events, world, result = 'home') {
         const { title, about } = CHAPTERS.find(chapter => chapter.id === id);
         // until there are saved starts, a chapter is as old as the whole land
         const edition = createHash('sha256').update(JSON.stringify([hash, about.map(name => places[name])])).digest('hex').slice(0, 12);
-        return { id, title, edition, from, to: (found[i + 1]?.[1] ?? rows.length) - 1, result: i < found.length - 1 || /^(home$|went on to )/.test(result) ? 'done' : result };
+        return { id, title, edition, from, to: (found[i + 1]?.[1] ?? rows.length) - 1, result: i < found.length - 1 || wentWell(result) ? 'done' : result };
     });
 }
+
+/** @param {string} result - of a day, or of a chapter played alone. */
+export const wentWell = (result) => /^(home$|went on to )/.test(result);
 
 /** Near the start, and neither in a mine under it nor on a hill over it. */
 export const isHome = (at, { places }) => flat(at, places.start) <= HOME && Math.abs(at[1] - places.start[1]) <= FLOORS;

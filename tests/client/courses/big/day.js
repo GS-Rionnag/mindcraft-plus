@@ -11,11 +11,11 @@ import { kill, killAll, sleep, start, until } from '../../lib/checks.js';
 import { driver, endGame, focus, gameRuns, removeWorld, startGame, status, type } from '../../lib/game.js';
 import { AGENT_PORT, MINDSERVER_PORT, removeTemp, root, tempFile, token } from '../../lib/places.js';
 import { relay, relayOpen, startRelay } from '../../lib/relay.js';
-import { about as aboutTest, doing, part } from '../../lib/wall.js';
+import { about as aboutTest, checked, doing, part } from '../../lib/wall.js';
 import { GAME_OPTIONS } from '../lib/one_game.js';
 import { serve } from './brain.js';
 import { realBrain } from './claude.js';
-import { CHAPTERS, GOAL, Story, chaptersOf, howItEnded, isHome } from './index.js';
+import { CHAPTERS, GOAL, Story, chaptersOf, howItEnded, isHome, wentWell } from './index.js';
 import { knowCommands, listen } from './listen.js';
 import { giveBack, saveStart, startOf } from './starts.js';
 import { open, run } from './world.js';
@@ -154,6 +154,9 @@ async function main() {
     } catch (error) {
         console.error(error);
     }
+    // or the page calls every day passed that did not crash
+    if (chapter) checked('The bot plays this part to its end', wentWell(result), result);
+    else checked('The bot comes home without dying', wentWell(result), result);
     const inventory = await run('data get entity TestOwner Inventory').catch(() => '');
     const carried = [...inventory.matchAll(/count: (\d+)[^{}]*?id: "minecraft:(\w+)"/g)].map(([, count, id]) => `${count} ${id}`);
     // what was filmed is told when the film is written to its end
