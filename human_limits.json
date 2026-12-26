@@ -9,18 +9,28 @@
         "look_speed_up_ms: until it is at full speed. look_slow_down_ms: from full speed to rest. Shorter is snappier. It takes as little as half of that when it would run past the thing otherwise.",
         "look_height_drift: how many degrees the view goes up and down by itself on the way.",
         "look_off_middle_percent: how far from the middle of the screen the thing may stay: 0 is under the crosshair, 100 at the edge. look_off_middle_varies_percent: how much more or less, at most.",
+        "eyes_ is for the eyes, which move on the screen by themselves. Something is found only when they were on it.",
+        "eyes_ahead_percent: how far from the middle towards the edge they wait, on the side the head turns to.",
+        "eyes_start_ms: from when something shows until they jump to it.",
+        "eyes_know_ms: how long they rest on it until it is clear what it is. eyes_know_varies_ms: how much more or less, at most.",
+        "eyes_screen_degrees: how wide the screen is for a person before it. 49 is one of 27 inches at 65 cm.",
         "Only when it is asked to look at exactly that thing does the crosshair go onto it."
     ],
     "person": {
         "look_reaction_ms": 200,
         "look_reaction_varies_ms": 40,
-        "look_speed": 270,
+        "look_speed": 220,
         "look_again_speed": 130,
         "look_speed_varies_percent": 12,
         "look_speed_up_ms": 250,
-        "look_slow_down_ms": 380,
+        "look_slow_down_ms": 280,
         "look_height_drift": 3,
         "look_off_middle_percent": 45,
-        "look_off_middle_varies_percent": 10
+        "look_off_middle_varies_percent": 10,
+        "eyes_ahead_percent": 55,
+        "eyes_start_ms": 190,
+        "eyes_know_ms": 150,
+        "eyes_know_varies_ms": 50,
+        "eyes_screen_degrees": 49
     }
 }

@@ -19,6 +19,11 @@ const LIMITS = {
     look_height_drift: [0, 20],
     look_off_middle_percent: [0, 80],
     look_off_middle_varies_percent: [0, 20],
+    eyes_ahead_percent: [0, 80],
+    eyes_start_ms: [0, 1000],
+    eyes_know_ms: [0, 1000],
+    eyes_know_varies_ms: [0, 500],
+    eyes_screen_degrees: [20, 90],
 };
 
 /** @returns {{person: Object}} Throws with what is wrong with the file. */
