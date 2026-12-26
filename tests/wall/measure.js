@@ -1,7 +1,7 @@
-// Whether the page slows a test: the same walks in one game, in turns with nobody looking, with a tile and with the big
-// view of the page. It uses the page that runs, which should be open nowhere else, or starts one for itself.
+// Whether the page slows a test: the same walks in one game, in turns with nobody looking, with a tile, with the big
+// view in single pictures, and with it as a video. It uses the page that runs, which should be open nowhere else, or starts one for itself.
 //
-// Usage: node tests/wall/measure.js [rounds, 6]
+// Usage: node tests/wall/measure.js [rounds, 6] [ways, closed,tile,big,video]
 
 import process from 'node:process';
 import { WebSocket } from 'ws';
@@ -17,7 +17,8 @@ import { about, part } from '../client/lib/wall.js';
 import { COURSES, build, goThere } from '../client/topics/travel.js';
 
 const rounds = Number(process.argv[2] ?? 6);
-const WAYS = { closed: null, tile: { width: 320 }, big: { width: 1280, big: true } };
+const WAYS = { closed: null, tile: { width: 320 }, big: { width: 1280, big: true }, video: { width: 1280, big: true, video: true } };
+const names = (process.argv[3] ?? Object.keys(WAYS).join()).split(',');
 const TICK = 50;
 const mean = (values) => values.reduce((sum, value) => sum + value, 0) / Math.max(1, values.length);
 const at = (values, part_of) => [...values].sort((a, b) => a - b)[Math.floor(part_of * (values.length - 1))] ?? 0;
@@ -29,19 +30,40 @@ function openPage() {
     page.socket = new WebSocket(`ws://${host}/live`, { origin: `http://${host}` });
     page.socket.on('message', (data, binary) => {
         if (binary) return page.pictures++;
-        for (const run of JSON.parse(data.toString()).runs ?? []) if (run.state === 'runs' && run.about === ABOUT) page.key = run.key;
+        for (const run of JSON.parse(data.toString()).runs ?? []) if (run.state === 'runs' && run.about === ABOUT) Object.assign(page, { key: run.key, video: run.video });
     });
-    page.look = way => page.socket.send(JSON.stringify({ look: way ? { tiles: { [page.key]: way.width }, big: way.big ? page.key : null } : { tiles: {}, big: null } }));
+    page.look = way => {
+        page.socket.send(JSON.stringify({ look: way ? { tiles: { [page.key]: way.width }, big: way.big ? page.key : null } : { tiles: {}, big: null } }));
+        page.film?.close();
+        page.film = way?.video ? watch(page) : null;
+    };
     return page;
+}
+
+/** Takes the video as the page does, and says what has arrived. */
+function watch(page) {
+    const film = new WebSocket(`ws://127.0.0.1:${PORT}/video`, { origin: `http://127.0.0.1:${PORT}` });
+    let got = 0;
+    const telling = setInterval(() => { if (film.readyState === 1) film.send(JSON.stringify({ got })); }, 80);
+    film.on('open', () => film.send(JSON.stringify({ open: { key: page.key, width: 1280, height: 720, fps: 60 } })));
+    film.on('message', (data, binary) => {
+        if (!binary) return JSON.parse(data.toString()).end && console.log(`the video ended: ${data}`);
+        got = JSON.parse(data.subarray(4, 4 + data.readUInt32BE(0)).toString()).n;
+        page.pictures++;
+    });
+    film.on('error', () => {});
+    film.on('close', () => clearInterval(telling));
+    return film;
 }
 
 const PORT = process.env.TEST_WALL_PORT ?? 8600;
 const answers = () => fetch(`http://127.0.0.1:${PORT}/`).then(({ ok }) => ok, () => false);
 
-const ABOUT = 'Whether looking at a test slows it: the same walks with the page closed and open';
+// with the time, since another one may run beside it, and each must look at itself
+const ABOUT = `Whether looking at a test slows it: the same walks with the page closed and open, since ${new Date().toLocaleTimeString()} (${process.pid})`;
 
 async function main() {
-    about(ABOUT, { tool: true });
+    about(ABOUT); // not as a check of the tools: those never get the graphics card, and with it the video
     startRelay();
     startAgent([]);
     await startGame();
@@ -55,8 +77,8 @@ async function main() {
     }
     const page = openPage();
     await until('the page to know this test', () => page.key, 20);
-    const found = Object.fromEntries(Object.keys(WAYS).map(name => [name, { frames: [], answers: [], walks: [], arrived: 0, pictures: 0 }]));
-    const names = Object.keys(WAYS);
+    if (names.includes('video')) await until('a video: all places on the graphics card may be taken', () => page.video, 20);
+    const found = Object.fromEntries(names.map(name => [name, { frames: [], answers: [], walks: [], arrived: 0, pictures: 0 }]));
     for (let round = 0; round < rounds; round++) {
         for (let i = 0; i < names.length; i++) {
             const name = names[(i + round) % names.length]; // in turns, so that whatever else the PC does meets all alike
