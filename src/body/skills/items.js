@@ -13,6 +13,7 @@ export const PICKED_UP_AFTER = 50; // states. What was thrown can be picked up a
 const THROW = 4.5; // blocks. With something nearer in front, what is thrown bounces back or lands at the feet
 const ROOM = 12; // degrees to keep from the edge of an opening, or half of it when it is narrower
 const SLIT = 4; // degrees. Narrower than this nothing gets through
+const BEHIND = 140; // degrees to each side of straight behind: all that is not on the screen
 const WORN = { helmet: 5, chestplate: 6, elytra: 6, leggings: 7, boots: 8, shield: 45 }; // slots of the inventory screen
 const HELD = 36; // the first slot of the hotbar in the inventory screen
 
@@ -125,7 +126,8 @@ export async function faceOpenSpace(ctx) {
     };
     if (await look(openWay(body.memory, state, state.yaw) ?? state.yaw)) return; // mostly it was only the ground
     for (let i = 0; i < 2; i++) {
-        const yaw = openWay(body.memory, state, state.yaw, tried);
+        // the way one came in by is mostly out of view, and remembered
+        const yaw = openWay(body.memory, state, state.yaw, tried) ?? openWay(body.memory, { ...state, yaw: state.yaw + 180, half_view: BEHIND }, state.yaw, tried, true);
         if (yaw === null) break;
         if (await look(yaw)) return;
     }
@@ -133,15 +135,16 @@ export async function faceOpenSpace(ctx) {
         const yaw = openWay(body.memory, now, rests_at, tried);
         return yaw === null ? null : { yaw, pitch: 0 };
     };
-    if (await lookAround(ctx, { notice, height: [0, 0] })) await settle(ctx);
+    if (await lookAround(ctx, { notice, height: [0, 0], way: airySide(body.memory, state) })) await settle(ctx);
 }
 
 /**
  * The direction on the screen with free space in front of the eyes that is the least turning from another one, or null. By
  * what was seen there: what is not known is not free.
  * @param {number[]} [not] - directions that will not do.
+ * @param {boolean} [remembered] - an opening will do also when it is not known where it ends, as no more of it comes on the screen.
  */
-export function openWay(memory, state, from, not = []) {
+export function openWay(memory, state, from, not = [], remembered = false) {
     const { x, z, eye, yaw, half_view } = state;
     const near = memory.entities.filter(entity => Date.now() - entity.seen_at < 3000 && Math.hypot(entity.x - x, entity.z - z) < THROW && entity.y < eye && entity.y + entity.height > eye - 1);
     const FREE = 1, BLOCKED = 2, UNKNOWN = 3;
@@ -167,16 +170,35 @@ export function openWay(memory, state, from, not = []) {
         else if (begin) {
             const wide = side - begin.side;
             // one that is not whole on the screen may be the beginning of a wider one
-            if (wide >= 2 * ROOM || wide >= SLIT && begin.whole && what === BLOCKED) {
+            if (wide >= 2 * ROOM || wide >= SLIT && (remembered || begin.whole && what === BLOCKED)) {
                 const room = Math.min(ROOM, wide / 2);
-                const way = Math.min(Math.max(turn(from, yaw), begin.side + room - 0.5), side - room - 0.5);
-                if (best === null || Math.abs(turn(yaw + way, from)) < Math.abs(turn(best, from))) best = yaw + way;
+                const [first, last] = [begin.side + room - 0.5, side - room - 0.5];
+                // both ends too, for either can be the nearer one when all this is behind
+                for (const way of [Math.min(Math.max(turn(from, yaw), first), last), first, last])
+                    if (best === null || Math.abs(turn(yaw + way, from)) < Math.abs(turn(best, from))) best = yaw + way;
             }
             begin = null;
         }
         before = what;
     }
     return best;
+}
+
+/** The side on which more air is known near the eyes, as 1 or -1, or undefined. That is where an opening is, and not where nothing was seen yet. */
+function airySide(memory, { x, z, eye, yaw }) {
+    const known = (side) => {
+        let air = 0;
+        for (let off = 50; off < 180; off += 10) {
+            const way = (yaw + side * off) * Math.PI / 180;
+            for (let away = 1; away <= THROW; away += 0.5) {
+                const block = memory.get(Math.floor(x - Math.sin(way) * away), Math.floor(eye), Math.floor(z + Math.cos(way) * away));
+                if (!block || block.top !== undefined) break;
+                air++;
+            }
+        }
+        return air;
+    };
+    return Math.sign(known(1) - known(-1)) || undefined;
 }
 
 /** How many degrees it is to a yaw from another, the short way. */
