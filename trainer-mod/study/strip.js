@@ -18,15 +18,15 @@ const LATELY = 250_000; // microseconds of the mouse's way that are drawn
 const PIXELS = 5; // for a degree
 const TEXT = 15; // pictures, after which the words change, or nobody could read them
 
-/** Draws the hands of one moment. @param {Object} held - by name  @param {number[][]} way - yaw and pitch, the last one is now */
-export function drawHands(pen, { held, way, words, width = WIDTH, left = 24 }) {
+/** Draws the hands of one moment. @param {Object} held - by name  @param {number[][]} way - yaw and pitch, the last one is now. clicks: also the buttons of the mouse */
+export function drawHands(pen, { held, way, words, width = WIDTH, left = 24, clicks = true }) {
     pen.fillStyle = '#16181c';
     pen.fillRect(0, 0, width, HEIGHT);
     pen.textBaseline = 'middle';
     pen.textAlign = 'center';
     pen.font = '24px sans-serif';
     let x = left;
-    for (const [name, label, wide] of KEYS) {
+    for (const [name, label, wide] of clicks ? KEYS : KEYS.slice(0, -2)) {
         pen.fillStyle = held[name] ? '#ffd166' : '#2b2f36';
         pen.beginPath();
         pen.roundRect(x, 11, wide, HEIGHT - 22, 7);
@@ -64,21 +64,26 @@ export function wordsOf(way) {
     return said.length ? said.join(', ') : 'mouse still';
 }
 
+/** The way of the mouse before each moment, every 25 ms of it. The moments have to come in order. */
+export function waysBefore(pictures, times) {
+    const views = Array.from({ length: 11 }, (_, i) => viewAt(pictures, times.map(t => t - LATELY + i * LATELY / 10)));
+    return times.map((_, i) => views.map(list => list[i]));
+}
+
 async function main() {
     const [file, folder, out] = process.argv.slice(2), crf = process.argv.includes('--crf') ? process.argv[process.argv.indexOf('--crf') + 1] : '26', high = process.argv.includes('--height') ? process.argv[process.argv.indexOf('--height') + 1] : '1080';
     const all = [...parts(readFileSync(file))], { ticks, due } = forTheGame(all), pictures = all.filter(part => part.what === 'picture' && !Number.isNaN(part.yaw));
     const { row, from, ticks: count } = JSON.parse(readFileSync(path.join(folder, 'playback.json'), 'utf8'));
     const [part, of] = (process.argv.includes('--part') ? process.argv[process.argv.indexOf('--part') + 1] : '1/1').split('/').map(Number), first = Math.floor(count * (part - 1) / of), last = Math.floor(count * part / of);
     const times = Array.from({ length: (last - first) * FRAMES }, (_, i) => due[from + first + Math.floor(i / FRAMES)] + i % FRAMES * 50_000 / FRAMES);
-    // every 25 ms of the way that is drawn
-    const ways = Array.from({ length: 11 }, (_, i) => viewAt(pictures, times.map(t => t - LATELY + i * LATELY / 10)));
+    const ways = waysBefore(pictures, times);
     const ffmpeg = spawn('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-ss', ((row + first) / 20).toFixed(3), '-i', path.join(folder, 'film.mkv'), '-f', 'rawvideo', '-pix_fmt', 'bgra', '-s', `${WIDTH}x${HEIGHT}`, '-framerate', String(FPS), '-i', '-',
         '-filter_complex', `[0:v]setpts=PTS-STARTPTS,format=yuv420p[a];[1:v]format=yuv420p[b];[a][b]vstack=shortest=1,scale=-2:${high}:flags=lanczos`, '-frames:v', String(times.length), '-r', String(FPS), '-c:v', 'libx264', '-preset', 'medium', '-crf', crf, '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out], { stdio: ['pipe', 'inherit', 'inherit'] });
     const done = once(ffmpeg, 'exit'), canvas = createCanvas(WIDTH, HEIGHT), pen = canvas.getContext('2d');
     let words = '';
     ffmpeg.stdin.on('error', () => {}); // it may have all it needs
     for (let i = 0; i < times.length && ffmpeg.exitCode === null; i++) {
-        const way = ways.map(list => list[i]);
+        const way = ways[i];
         if (i % TEXT === 0) words = wordsOf(way);
         drawHands(pen, { held: bits(HELD, ticks[from + first + Math.floor(i / FRAMES)].held), way, words });
         if (!ffmpeg.stdin.write(canvas.toBuffer('raw'))) await Promise.race([once(ffmpeg.stdin, 'drain'), done]);

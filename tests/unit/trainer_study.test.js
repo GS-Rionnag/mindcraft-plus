@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { dueTimes, viewAt } from '../../trainer-mod/study/playback.js';
-import { runs, spread, turnsOf } from '../../trainer-mod/study/study.js';
+import { putAt, runs, spread, turnsOf } from '../../trainer-mod/study/study.js';
 
 /** The view 120 times a second: turns are [when, how long, how far], each as fast in its first half as in its second. */
 function pictures(seconds, turns) {
@@ -43,6 +43,12 @@ test('the time of a tick is when it was due, also after the game stood', () => {
 test('the view between two pictures is on the line between them, and none is made up over a gap', () => {
     const list = [{ t: 0, yaw: 0, pitch: 0 }, { t: 8000, yaw: 4, pitch: 2 }, { t: 9_000_000, yaw: 90, pitch: 0 }];
     assert.deepEqual(viewAt(list, [0, 2000, 8000, 5_000_000, 9_000_000]), [[0, 0], [1, 0.5], [4, 2], [4, 2], [90, 0]]);
+});
+
+test('being put elsewhere is no walking', () => {
+    const ticks = [0, 0.3, 0.6, 100, 100.3].map(x => ({ x, z: 0 }));
+    assert.deepEqual(putAt(ticks), [3]);
+    assert.deepEqual(putAt(ticks.slice(0, 3)), []);
 });
 
 test('pieces end at a gap, and a spread says how many there were', () => {

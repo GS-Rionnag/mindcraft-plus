@@ -31,6 +31,8 @@ const ROUND = 5; // ticks before and after such a look, in which the view goes t
 const RISES = 0.1; // blocks in the first tick of a jump. Under a roof two high it is 0.2, else 0.42
 const FLAT = 0.6; // blocks that a jump may end higher or lower and still be one on flat ground
 
+const PUT = 4; // blocks in one tick that nobody walks: something put it there
+
 export const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
 
 /** The parts of the land that the study sets apart, by the task. What is in none is open ground. */
@@ -45,16 +47,20 @@ export function spread(list) {
     return { n, p10: at(0.1), p25: at(0.25), half: at(0.5), p75: at(0.75), p90: at(0.9), mean: Math.round(sorted.reduce((a, b) => a + b, 0) / n * 1000) / 1000 };
 }
 
+/** Where somebody was put elsewhere, as the bot is after a way that it did not find: the ticks in which it stood there. */
+export const putAt = (ticks) => ticks.flatMap((tick, i) => i && Math.hypot(tick.x - ticks[i - 1].x, tick.z - ticks[i - 1].z) > PUT ? [i] : []);
+
 /** The ticks of a recording with what they mean: the way it goes at that moment, how fast, on what ground, and what it is doing. */
 export function readWalk(file) {
     const all = [...parts(readFileSync(file))], task = all.find(part => part.what === 'about').task;
     const ticks = all.filter(part => part.what === 'tick').map(tick => ({ ...tick, s: tick.t / 1e6 }));
     const pictures = all.filter(part => part.what === 'picture' && !Number.isNaN(part.yaw)).map(({ t, yaw, pitch }) => ({ s: t / 1e6, yaw, pitch }));
     const n = ticks.length, near = (i) => ticks[Math.max(0, Math.min(n - 1, i))];
+    const put = putAt(ticks);
     let path = 0;
     ticks.forEach((tick, i) => {
         const before = near(i - 1);
-        tick.moved = i && tick.s - before.s < 0.5 ? Math.hypot(tick.x - before.x, tick.z - before.z) : 0;
+        tick.moved = i && tick.s - before.s < 0.5 && !put.includes(i) ? Math.hypot(tick.x - before.x, tick.z - before.z) : 0;
         tick.path = path += tick.moved;
         tick.still = Math.abs(tick.yaw - before.yaw) + Math.abs(tick.pitch - before.pitch) < STILL;
         tick.ground = (tick.state & GROUND) !== 0;
@@ -86,6 +92,8 @@ export function readWalk(file) {
         if (to - from < SHORTEST && before && before === after && ['walks', 'searches'].includes(before) && ['walks', 'searches'].includes(ticks[from].does)) for (let i = from; i < to; i++) ticks[i].does = before;
         from = to;
     }
+    // what is told by the ticks before and after is not true near such a place
+    for (const at of put) for (let i = Math.max(0, at - FAR_S * TICKS); i < Math.min(n, at + FAR_S * TICKS); i++) ticks[i].does = 'is put elsewhere';
     return { file, task, ticks, pictures };
 }
 
