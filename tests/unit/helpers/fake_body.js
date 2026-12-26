@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { Notebook } from '../../../src/body/remember/notebook.js';
 
 /** A flat world of grass at y 63, with changes as {'x,y,z': name or null for not seen}. Feet are at 64. */
 export const world = (changes = {}) => (x, y, z) => {
@@ -40,6 +41,8 @@ export class FakeBody extends EventEmitter {
         this.has_control = false;
         this.log = [];
         this.memory = new FakeMemory(this.world);
+        this.notes = new Notebook(null, (x, y, z) => this.memory.get(x, y, z));
+        this.notes.enter('single:fake', 'overworld');
         this.timer = setInterval(() => this.tick(), 1);
     }
 

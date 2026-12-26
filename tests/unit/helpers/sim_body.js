@@ -5,6 +5,7 @@ import prismarine_physics from 'prismarine-physics';
 import { Vec3 } from 'vec3';
 import { useVersion } from '../../../src/utils/mcdata.js';
 import { WorldMemory } from '../../../src/body/memory.js';
+import { Notebook } from '../../../src/body/remember/notebook.js';
 import { GameClock } from './game_clock.js';
 
 useVersion('26.1'); // the names of all blocks, which ClientAgent gives the skills in play
@@ -98,10 +99,11 @@ const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
 
 export class SimBody extends EventEmitter {
     /**
+     * @param {Notebook} [notes] - what it remembers from an earlier day.
      * @param {number} [start.view_ticks] - how long a look over the whole view takes. With it the body also tells only blocks
      *   in view when asked for some, and those that stay in view again after 160 ticks, as the mod does.
      */
-    constructor(world, { x = 0.5, y = 64, z = 0.5, yaw = 0, pitch = 0, view_ticks = 0 } = {}) {
+    constructor(world, { x = 0.5, y = 64, z = 0.5, yaw = 0, pitch = 0, view_ticks = 0 } = {}, notes = new Notebook()) {
         super();
         this.view_ticks = view_ticks;
         this.told_at = new Map(); // the tick at which each block was told last
@@ -118,6 +120,11 @@ export class SimBody extends EventEmitter {
         this.wide = 1.24; // how far to the side it sees, for each block ahead. In a narrow window it is 0.4
         this.memory = new WorldMemory();
         this.memory.enter('sim', 'overworld');
+        this.notes = notes;
+        notes.block = (...at) => this.memory.get(...at);
+        notes.nearest = (...args) => this.memory.nearest(...args);
+        this.memory.on('seen', seen => notes.see(seen));
+        notes.enter('single:sim', 'overworld');
         this.has_control = false;
         this.keys = [];
         this.yaw = yaw;
@@ -349,7 +356,7 @@ export class SimBody extends EventEmitter {
             if (ahead <= 0 || Math.abs(dot(off, right)) > ahead * this.wide + 2 || Math.abs(dot(off, up)) > ahead * 0.7 + 1.5) return;
             const kind = this.world.kind(...cell);
             const known = this.memory.get(...cell);
-            if (known && known.name === kind.seen.name && known.open === kind.seen.open && !this._due(cell)) return;
+            if (known && known.name === kind.seen.name && known.open === kind.seen.open && known.joined === kind.seen.joined && !this._due(cell)) return;
             if (kind.opaque && [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].every(([x, y, z]) => this.world.kind(cell[0] + x, cell[1] + y, cell[2] + z).opaque)) return;
             const points = kind.boxes.length ? [0, 1, 2].flatMap(axis => {
                 const point = cell.map((v, i) => v + (kind.boxes[0][i] + kind.boxes[0][i + 3]) / 2);

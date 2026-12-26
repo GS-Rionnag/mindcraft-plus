@@ -292,6 +292,24 @@ export class Lookout {
     }
 }
 
+/**
+ * Whether a place that is not in view can come into view by turning the head: near enough to make it out, and with nothing
+ * known in between. Nobody turns to a thing behind a hill, though they know that it is there.
+ */
+export function maySee(memory, state, point) {
+    const from = [state.x, state.eye, state.z], way = [point.x - state.x, point.y - state.eye, point.z - state.z];
+    const length = Math.hypot(...way);
+    if (length > SURE) return false;
+    const at = [point.x, point.y, point.z].map(Math.floor).join();
+    for (let d = 0; d < length; d += 0.1) {
+        const cell = from.map((v, i) => Math.floor(v + way[i] * d / length));
+        if (cell.join() === at) return true;
+        const { top } = memory.get(...cell) ?? {};
+        if (top >= 1) return false;
+    }
+    return true;
+}
+
 /** 1 to go round to the right, -1 to the left. */
 export function wayRound(memory, state, last, random) {
     if (last) {
