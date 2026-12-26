@@ -596,7 +596,7 @@ const SCENES = {
     async fire_edge(round) {
         await reset({ kit: 'fists' });
         const [dx, dz] = [[1, 0], [-1, 0], [0, 1], [0, -1]][round % 4], pit = round % 2 === Math.floor(round / 4) % 2;
-        forgetBlocks(-4, G - 3, -4, 4, G - 1, 4);
+        forgetBlocks(-14, G - 3, -14, 14, G - 1, 14); // also the water of the scene before, or it walks there
         await server(`fill -4 ${G - 1} -4 4 ${G - 1} 4 netherrack`);
         await server(`fill ${3 * dx - 1} ${G - (pit ? 3 : 2)} ${3 * dz - 1} ${3 * dx + 1} ${G - 1} ${3 * dz + 1} ${pit ? 'air' : 'lava'}`);
         await server(`tp @p 0.5 ${G} 0.5 ${Math.floor(Math.random() * 360) - 180} ${[0, 25, 50][round % 3]}`);

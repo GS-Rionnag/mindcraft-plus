@@ -346,6 +346,7 @@ export class Fight {
      * Nor with others about: a skeleton shoots at who stands there, and two arrive together. */
     _comes(foe) {
         if (!foe.fresh || foe.type === 'creeper' || isShooter(foe) || !isThreat(foe, foe.away, this.hurt_by) || this.threats.some(({ id }) => id !== foe.id)) return false;
+        if (this.all.some(other => other.id !== foe.id && isShooter(other) && isThreat(other, other.away))) return false; // also one that is to be left alone
         if (approachOf(this.body).comes(foe.id)) this.came = { id: foe.id, at: this.states };
         return this.came.id === foe.id && this.states - this.came.at < COMING;
     }

@@ -516,8 +516,11 @@ export class Meetings {
         }
         this.next.states++;
         const { now } = this;
-        // the answer says to do what is being done by an order already: that goes on
-        if (now && now.key !== key && due.row.asked && this.busy_since && now.choice.do === due.do && !due.low && !now.choice.low) {
+        // to leave another alone is no reason to stop fighting one that is out of view for a moment
+        if (now?.choice.do === 'kill' && this.busy_since && due.do === 'ignore' && !due.creatures.some(({ id }) => now.choice.ids.includes(id))) return;
+        // The answer says to do what is being done by an order already: that goes on. So does a fight when the line changes, as from one that
+        // hit unseen to the zombie it was: begun anew each time, it stood there without a blow
+        if (now && now.key !== key && (due.row.asked || due.do === 'kill') && this.busy_since && now.choice.do === due.do && !due.low && !now.choice.low) {
             now.key = key;
             now.choice.record = this._tell(due, state);
         }

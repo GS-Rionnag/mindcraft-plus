@@ -558,3 +558,14 @@ test('room beside the way: known, known not to be there, and not known', async (
         assert.equal(roomBeside(body.memory, { ...body.state, z: 6 }, 0), true);
     });
 });
+
+test('a fight goes on when another line speaks of the same enemy, and when one that is to be left alone is all there is in view', async () => {
+    const orders = 'zombie: kill, leave at 2\nunseen attacker: kill, leave at 2\nskeleton: ignore, leave never';
+    for (const x of [-7, -4, 4, 7]) {
+        await among([at('zombie', x, 5), at('skeleton', 0.5, 12)], orders, async (t) => {
+            const { message } = await t.runner.run('stay', { states: 240 }, me);
+            assert.doesNotMatch(message, /You stopped fighting|undefined/, `${x}`);
+            assert.match(message, /You killed a zombie/, `${x}`);
+        });
+    }
+});

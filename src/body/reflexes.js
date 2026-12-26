@@ -242,7 +242,7 @@ export class Reflexes {
         // what cannot be got at, or was lost sight of, would be begun with again and again
         if (ended !== 'killed' || choice.ids) this._done(choice, { ok: ended === 'killed', why: ended });
         const killed = fight.killed.length ? `You killed ${tell(fight.killed)} on the way.` : '';
-        const left = ended === 'killed' ? '' : ended === 'gone' ? `The ${name} was out of view then.` : `You did not get the ${name}${fight.why ? `: ${fight.why}` : ''}.`;
+        const left = ended === 'killed' ? '' : ended === 'gone' ? `The ${name ?? 'one that hit you'} was out of view then.` : `You did not get the ${name ?? 'one that hit you'}${fight.why ? `: ${fight.why}` : ''}.`;
         return { text: `${[killed, left].filter(Boolean).join(' ')} ${healthOf(await ctx.nextState())}` };
     }
 
