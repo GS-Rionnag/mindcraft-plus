@@ -90,6 +90,63 @@ class MiddlePartTest {
         }
     }
 
+    /** As the game throws a zombie: {blocks back, blocks up} for each tick. */
+    private static double nods(double[] kind, double step) {
+        MiddlePart part = new MiddlePart(0.05, 0.02, 0.5);
+        Stood stood = new Stood();
+        double pitch = 0, high = 90, low = -90;
+        for (int tick = -20; tick <= 24; tick++) {
+            double at = Math.clamp(tick / 12.0, 0, 1);
+            AABB it = creature(kind, 2.4 + 1.2 * Math.sin(Math.clamp(tick / 24.0, 0, 1) * Math.PI), step + 0.95 * Math.sin(at * Math.PI));
+            stood.tick(it.minY);
+            pitch = part.pitch(it, EYE, 0, stood.height(it.minY), pitch, tick >= 0 && tick < 22);
+            if (tick < 0) continue;
+            high = Math.min(high, pitch);
+            low = Math.max(low, pitch);
+        }
+        return low - high;
+    }
+
+    @Test
+    void norOnAStepAboveOrBelow() {
+        for (double[] kind : new double[][] {KINDS[0], KINDS[1], KINDS[2]}) for (double step : new double[] {-1, 0, 0.5, 1}) {
+            double nod = nods(kind, step);
+            assertTrue(nod < 5, kind[1] + " high, " + step + " up: " + nod);
+        }
+    }
+
+    @Test
+    void aBlowOutOfAJumpLandsInTheMiddleTooAndTheViewGoesThereOnlyOnce() {
+        Random random = new Random(1);
+        double up = 0.5;
+        for (double[] kind : new double[][] {KINDS[0], KINDS[1], KINDS[2]}) for (int i = 0; i < 50; i++) for (double end = 2; end <= 2.7; end += 0.1) {
+            MiddlePart part = MiddlePart.any(random);
+            // it walks up during the jump, and the blow falls where the eyes are half a block higher
+            double start = part.falling(creature(kind, 3.6 + kind[0] / 2, 0), EYE.y + up, 3.6, 5);
+            double pitch = start;
+            for (double away = 3.6; away >= end; away -= 0.1) pitch = part.falling(creature(kind, away + kind[0] / 2, 0), EYE.y + up, away, pitch);
+            Vec3 eye = EYE.add(0, up, 0);
+            AABB it = creature(kind, end + kind[0] / 2, 0);
+            Vec3 on = it.clip(eye, eye.add(Heights.way(0, pitch).scale(20))).orElseThrow();
+            double height = (on.y - it.minY) / it.getYsize();
+            assertTrue(height > MiddlePart.LOW - 0.01 && height < MiddlePart.HIGH + 0.06, kind[1] + " high, " + end + " blocks: at " + height);
+            assertTrue(Math.abs(pitch - start) < 6, kind[1] + " high, " + end + " blocks: from " + start + " to " + pitch);
+        }
+    }
+
+    @Test
+    void whereItStoodIsForgottenAfterAWhile() {
+        Stood stood = new Stood();
+        assertEquals(70, stood.height(70));
+        stood.tick(64);
+        for (int i = 0; i < 15; i++) stood.tick(65);
+        assertEquals(64, stood.height(0));
+        stood.tick(65);
+        assertEquals(65, stood.height(0));
+        stood.forget();
+        assertEquals(70, stood.height(70));
+    }
+
     @Test
     void theViewIsLowBeforeAQuickOneIsThere() {
         // a spider that runs in: a tick before it can be hit, the view that has kept up is at its middle where it is a tick later

@@ -1,4 +1,4 @@
-import { attacks, isBlow, isLit, isShooter, kitOf } from './foes.js';
+import { attacks, blowsFor, isBlow, isLit, isShooter, kitOf } from './foes.js';
 import { distance } from './look.js';
 
 // What there is to know in a danger, in one short line, for a model that decides what to do about it. No advice is in it.
@@ -85,6 +85,11 @@ export class Approach {
         return this.hurt_at.has(id);
     }
 
+    /** Seconds since it did. */
+    hitAgo(id) {
+        return Math.round((Date.now() - this.hurt_at.get(id)) / 1000);
+    }
+
     /** true, false, or undefined when it was not watched for long enough. */
     comes(id) {
         const pace = this.were.get(id)?.pace;
@@ -93,8 +98,11 @@ export class Approach {
 }
 
 const watched = new WeakMap();
+/** What a stand-in for a body has the body itself under, so that one watcher does for all of them. */
+export const REAL = Symbol('the body itself');
 /** The one that watches for this body, from the first time it is asked for. */
 export function approachOf(body) {
+    body = body[REAL] ?? body;
     if (!watched.has(body)) watched.set(body, new Approach(body));
     return watched.get(body);
 }
@@ -115,10 +123,20 @@ export function threatsTo(body, state, { fresh = FRESH_MS, far = FAR } = {}) {
         .sort((a, b) => a.away - b.away);
 }
 
-function told(entity, approach, by) {
+/** A friend who hit once by mistake and then walks along is told of for long, and the age of the blow tells that apart. */
+const hitTold = (seconds) => seconds < 5 ? 'hit you' : `hit you ${seconds} seconds ago`;
+
+/** How long a fight with it would be. How hurt it is does not show, so this is for one that is not. */
+function blowsTold(entity, melee) {
+    const blows = entity.player === undefined && blowsFor(melee, entity);
+    if (!blows) return null;
+    return `takes ${blows.plain} ${blows.plain === 1 ? 'blow' : 'blows'} when unhurt${blows.critical < blows.plain ? `, ${blows.critical} if all are critical` : ''}`;
+}
+
+function told(entity, approach, by, melee) {
     const comes = approach.comes(entity.id);
     const does = isLit(entity) ? 'about to blow up' : isShooter(entity) && entity.using ? 'drawing its bow' : comes ? 'coming' : comes === false ? 'not coming' : null;
-    const looks = [entity.baby && 'baby', does, by.has(entity.id) && (approach.saw(entity.id) ? 'hit you' : 'stood where the blow came from'), entity.burning && 'burning', entity.holds && `holds ${entity.holds}`, entity.wears && `wears ${entity.wears.join(' and ')}`].filter(Boolean);
+    const looks = [entity.baby && 'baby', does, by.has(entity.id) && (approach.saw(entity.id) ? hitTold(approach.hitAgo(entity.id)) : 'stood where the blow came from'), entity.burning && 'burning', entity.holds && `holds ${entity.holds}`, entity.wears && `wears ${entity.wears.join(' and ')}`, blowsTold(entity, melee)].filter(Boolean);
     return `${entity.player === undefined ? entity.type : `player ${entity.player}`} (entity ${entity.id}) ${[`${Math.round(entity.away)} blocks away`, ...looks].join(', ')}`;
 }
 
@@ -128,12 +146,14 @@ function worn(items, slot) {
     return uses ? ` (${uses_left} of ${uses} uses left)` : '';
 }
 
+const enchanted = ({ enchants }) => enchants ? ` with ${Object.entries(enchants).map(([name, level]) => `${name} ${level}`).join(' and ')}` : '';
+
 /** What the player has for a fight: "iron_sword, bow with 12 arrows, shield". */
 function armed(items, selected) {
     const { melee, better, bow, shield, shield_at } = kitOf(items, selected);
     const arrows = items.filter(({ name }) => /^(arrow|spectral_arrow|tipped_arrow)$/.test(name)).reduce((sum, { count }) => sum + count, 0);
     return [
-        melee.name ? `${melee.name}${worn(items, melee.slot)}` : 'bare hands',
+        melee.name ? `${melee.name}${enchanted(melee)}${worn(items, melee.slot)}` : 'bare hands',
         better && `a better ${better} outside your hotbar`,
         bow && `${bow.name} with ${arrows} arrows`,
         shield ? 'shield' : shield_at !== undefined && 'a shield that is not in your off hand',
@@ -151,6 +171,7 @@ export function facts(body, state, { items, selected }) {
     const threats = threatsTo(body, state);
     const approach = approachOf(body), by = hurters(body, state);
     const more = threats.length - LISTED;
-    return `${approach.unseen ? 'You did not see who hit you. ' : ''}Enemies in view: ${threats.slice(0, LISTED).map(entity => told(entity, approach, by)).join('; ') || 'none'}${more > 0 ? `; ${more} more` : ''}. ` +
+    const { melee } = kitOf(items, selected);
+    return `${approach.unseen ? 'You did not see who hit you. ' : ''}Enemies in view: ${threats.slice(0, LISTED).map(entity => told(entity, approach, by, melee)).join('; ') || 'none'}${more > 0 ? `; ${more} more` : ''}. ` +
         `You have ${Math.round(state.health)} of 20 health, ${state.food} of 20 hunger, ${armed(items, selected)}.`;
 }

@@ -296,9 +296,11 @@ export class ClientBody extends EventEmitter {
      *   drawn. use then has to be held anew. state.shots counts them.
      * @param {boolean} [orders.loaded] - it is a loaded crossbow: click use there instead, once.
      * @param {number[]} [orders.spare] - ids of creatures that a blow or an arrow must not reach.
+     * @param {number[]} [orders.fair] - ids of others that a blow may reach. The mod holds a sweep back for anybody else who is not a plain
+     *   enemy, also for one it does not see, and does not say so.
      */
-    aimAtCreature(id, { strike, speed, loaded, spare } = {}) {
-        return this.link.ask('aim', { entity: id, strike, speed, loaded, spare });
+    aimAtCreature(id, { strike, speed, loaded, spare, fair } = {}) {
+        return this.link.ask('aim', { entity: id, strike, speed, loaded, spare, fair });
     }
 
     /** Turns to a direction, in degrees as the game shows them. */

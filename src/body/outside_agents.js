@@ -8,6 +8,7 @@ import { TOOLS, WAIT_MS } from './tools.js';
 
 const HOLD_MS = 30000; // an agent thinks between two tasks, and keeps the controls for this long
 const NAME_CHARS = 24;
+const HEARD = 5; // lines about what the bot did by itself, kept for the next answer
 const STOPS = {
     input: 'The owner took the controls with their keyboard or mouse',
     command: 'The owner told you to stop',
@@ -65,12 +66,17 @@ export class OutsideAgents {
             this._setStopped(reason);
             this.unfinished = runner.unfinished;
         });
-        this.body.on('vision', () => { this.task = this.unfinished = null; }); // both tell of the other mode
+        this.body.on('vision', () => { // all of it tells of the other mode
+            this.task = this.unfinished = null;
+            for (const driver of this.drivers) driver.heard = [];
+        });
+        // what the bot did by itself between two tasks. In a task it is in the task's own report
+        runner.on('reflex', (text, driver) => { if (this.drivers.has(driver)) driver.heard = [...driver.heard, text].slice(-HEARD); });
     }
 
     /** Takes a connection from mcp.js: {id, agent, tool, params} is answered with {id, text, error}. */
     connect(socket) {
-        const driver = { name: 'outside agent', yields: true, timer: null };
+        const driver = { name: 'outside agent', yields: true, timer: null, heard: [] };
         this.drivers.add(driver);
         socket.on('error', err => console.error('Outside agent connection error:', err.message));
         socket.on('message', async data => {
@@ -108,7 +114,9 @@ export class OutsideAgents {
             const answer = TASKS[tool] ? await this._start(driver, tool, params) : await this[`_${tool}`](driver, params);
             if (mode !== this._mode()) return error(`${this._news(driver) ?? SIGHT} What you asked for ended with that.`);
             if (this.body.sees_all) this.told.learn(where, answer.text, { own: [params, asked_before, this.task?.params], sight: this._sightMemory(), now: this.body.memory });
-            return news ? { ...answer, text: `${news}\n${answer.text}` } : answer;
+            const heard = driver.heard?.length ? gameData(`Since your last call: ${driver.heard.join('\n')}`) : null;
+            driver.heard = [];
+            return news || heard ? { ...answer, text: [news, heard, answer.text].filter(Boolean).join('\n') } : answer;
         } finally {
             this._holdOn(driver);
         }

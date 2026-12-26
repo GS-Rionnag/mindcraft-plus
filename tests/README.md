@@ -48,7 +48,7 @@ on loopback alone. `PLAYERS_TIMES=5 PLAYERS_SCENES=walk,give npm run test:client
 the simulator, in a few minutes: `node tests/unit/tag_numbers.js`.
 
 `client/fights.js` fights zombies, skeletons, spiders and creepers by day and night, one and several, in survival on normal difficulty,
-and is stopped by the owner halfway: `node tests/client/fights.js [--times 5] [case ...]`, and `--list` names the cases. It says for each how
+is stopped by the owner halfway, and walks through fire, lava and enemies with the reflexes on: `node tests/client/fights.js [--times 5] [case ...]`, and `--list` names the cases. It says for each how
 often the bot won and died. `tests/unit/fight.test.js` plays the same decisions against simulated creatures in seconds, and `fight_hard.test.js` what went wrong once.
 `helpers/sim_fight.js` does what the mod and the game do with an order: keep it so when they change.
 

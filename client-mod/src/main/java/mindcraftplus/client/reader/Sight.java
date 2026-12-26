@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BiConsumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -21,8 +22,11 @@ import net.minecraft.tags.FluidTags;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.NeutralMob;
+import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.EnderMan;
+import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.AbstractBannerBlock;
@@ -292,6 +296,25 @@ public final class Sight {
         return open(point);
     }
 
+    private static final double SWEEP = 1.1, SWEEP_UP = 0.35, SWEEP_FROM = 3.1; // blocks. The game has 1, 0.25 and, from the player, 3
+
+    /**
+     * Whether a sword that hits a creature would sweep over somebody it must not, seen or not. The one answer here about what is not seen: it only holds a
+     * blow back, and must never be told to anybody. An enemy does not count, unless it has a name or was calm until now.
+     * @param known those who may be hit. One to spare is not among them: he may have walked on since he was last seen
+     */
+    public boolean bystander(AABB creature, Set<Integer> known) {
+        // where the game sweeps, with little room: a wider space holds back blows that would reach nobody, such as behind a wall
+        AABB space = creature.inflate(SWEEP, SWEEP_UP, SWEEP);
+        Entity me = player; // the check of what the mod uses knows these reads as those of any entity
+        for (Entity entity : level.entitiesForRendering()) {
+            if (entity == player || known.contains(entity.getId()) || !(entity instanceof LivingEntity living) || entity instanceof ArmorStand || living.isDeadOrDying()) continue;
+            if (entity instanceof Enemy && !(entity instanceof NeutralMob) && !entity.hasCustomName()) continue;
+            if (space.intersects(entity.getBoundingBox()) && me.distanceToSqr(entity) < SWEEP_FROM * SWEEP_FROM && !me.isAlliedTo(entity)) return true; // nor does it reach the own pets
+        }
+        return false;
+    }
+
     /** Whether no block is between the eye and a point, not even grass: what a click would meet. */
     public boolean open(Vec3 point) {
         return BlockGetter.traverseBlocks(eye, point, level,
@@ -304,6 +327,19 @@ public final class Sight {
         return BlockGetter.traverseBlocks(from, to, level,
             (world, pos) -> world.getBlockState(pos).getCollisionShape(world, pos).clip(from, to, pos) != null ? Boolean.FALSE : null,
             world -> Boolean.TRUE);
+    }
+
+    /** The height of the ground close below the feet of the player, or minus infinity. With some room to the sides, for the next step. */
+    public double floor(AABB player) {
+        AABB below = new AABB(player.minX - 0.25, player.minY - 1, player.minZ - 0.25, player.maxX + 0.25, player.minY + 0.01, player.maxZ + 0.25);
+        double floor = Double.NEGATIVE_INFINITY;
+        for (BlockPos pos : BlockPos.betweenClosed(BlockPos.containing(below.minX, below.minY - 1, below.minZ), BlockPos.containing(below.maxX, below.maxY, below.maxZ))) {
+            for (AABB box : level.getBlockState(pos).getCollisionShape(level, pos).toAabbs()) {
+                AABB there = box.move(pos.getX(), pos.getY(), pos.getZ());
+                if (there.intersects(below) && there.maxY <= below.maxY) floor = Math.max(floor, there.maxY);
+            }
+        }
+        return floor;
     }
 
     /** The eyes of the endermen in view, which one must not look into. */

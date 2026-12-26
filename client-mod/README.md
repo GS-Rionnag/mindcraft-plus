@@ -187,7 +187,7 @@ It does not use on a player what can hurt them. What a screen or your inventory 
 
 | | |
 | --- | --- |
-| `/bot kill the zombie` | Fights the nearest of a kind with the best sword or axe in the hotbar, else with its fists. It steps in to hit and back out |
+| `/bot kill the zombie` | Fights the nearest of a kind with the best sword or axe in the hotbar, else with its fists. It steps in to hit and back out, and waits with its eyes on one that comes over rough ground |
 | `/bot shoot the skeleton` | Shoots with the bow or crossbow in the hotbar |
 | `/bot hit it once`, `keep away from it`, `run`, `hold up your shield` | Does just that. What to do about an enemy is the model's choice when you do not say |
 | `/bot attack Steve` | Attacks a player. It does so only when you write the name yourself |
@@ -196,6 +196,14 @@ It leaves alone what has a name, an owner or a lead, and villagers and golems, u
 shoot when one of them is in the way. An enemy with a name that hits it during a fight is hit back. From a player who hits it, it gets away and tells
 who it was, but it does not hit back. It backs off from a creeper that hisses and does not look endermen in the eyes. With a shield in
 the off hand it blocks arrows. At the health the model chose for this fight it stops, backs off and tells the model.
+
+## Staying alive
+
+While the bot has the controls it gets out of lava, puts out fire in water it saw near by or with a water bucket from the hotbar, comes up for
+air, and gets away from a creeper that hisses within 7 blocks. Then it goes on with what it was doing, or tells you why not. `/bot turn off
+self_preservation`, the web page, or `modes` in the profile switches that off. While you play it does nothing by itself.
+
+It does not fight, run or eat unasked. If a player hits it, it does nothing about it and tells you who it was, if it saw them.
 
 When you take over or open chat while it draws a bow, it changes to another hotbar slot first, so that no arrow flies off. When chat closes it takes
 the bow again.
@@ -265,8 +273,8 @@ wrong, mindcraft says what in its window and goes on with the numbers from befor
 
 ## What it cannot do yet
 
-Dig or build its way, or use an anvil or enchanting table. If you die you have to press Respawn. It fights when you ask for it, and does not
-defend itself.
+Dig or build its way, or use an anvil or enchanting table. If you die you have to press Respawn. It does not dodge
+arrows, and does not look after itself while nothing is asked of it, because you have the controls then.
 
 ## For developers
 

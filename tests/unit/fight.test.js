@@ -94,10 +94,10 @@ test('a crossbow never goes off before it is known who stands in the way', async
 });
 
 test('one that comes too near to shoot: the model has said what then', async () => {
-    const left = await among([at('zombie', 1, 9)], task('shoot', zombie), { items: BOW });
+    const left = await among([at('zombie', 1, 7)], task('shoot', zombie), { items: BOW });
     assert.match(left.log, /came too near to shoot\. You/);
     assert.equal(left.body.strikes, 0);
-    const fought = await among([at('zombie', 1, 9)], task('shoot', { ...zombie, when_near: 'fight' }), { items: BOW });
+    const fought = await among([at('zombie', 1, 7)], task('shoot', { ...zombie, when_near: 'fight' }), { items: BOW });
     assert.match(fought.log, /You killed 1 zombie/);
     assert.ok(fought.body.strikes > 0);
     assert.match((await among([at('zombie', 1, 12)], task('shoot', zombie))).log, /no bow or crossbow in your hotbar, or no arrows/);
@@ -128,7 +128,7 @@ test('the facts have what one sees: fire, armour, and how worn the sword is', ()
     const body = new EventEmitter();
     body.memory = { entity: () => undefined, entities: [{ id: 1, type: 'zombie', living: true, enemy: true, seen_at: Date.now(), x: 0, y: 64, z: 5, burning: true, holds: 'iron_shovel', wears: ['iron_helmet', 'iron_boots'] }] };
     const text = facts(body, { x: 0, y: 64, z: 0, health: 14, food: 20 }, { items: [{ slot: 0, name: 'stone_sword', count: 1, uses: 131, uses_left: 90 }], selected: 0 });
-    assert.equal(text, 'Enemies in view: zombie (entity 1) 5 blocks away, burning, holds iron_shovel, wears iron_helmet and iron_boots. You have 14 of 20 health, 20 of 20 hunger, stone_sword (90 of 131 uses left).');
+    assert.equal(text, 'Enemies in view: zombie (entity 1) 5 blocks away, burning, holds iron_shovel, wears iron_helmet and iron_boots, takes 5 blows when unhurt, 3 if all are critical. You have 14 of 20 health, 20 of 20 hunger, stone_sword (90 of 131 uses left).');
 });
 
 test('who comes nearer by itself is told from who is walked up to', () => {
@@ -175,6 +175,18 @@ test('those with a name, a master or a lead are not attacked by their kind', asy
     assert.equal(failed, true);
     assert.equal(body.strikes, 0);
     assert.match(log, /left alone: entity 100 is one to leave alone/);
+});
+
+test('one with a name that hits it in a fight is told of and not hit back, unless it was asked for', async () => {
+    const both = () => [at('zombie', 0.5, 9), at('zombie', 1.5, 5, { name_tag: 'Bob' })];
+    for (const seed of [1, 2, 3]) {
+        const { body, log } = await among(both(), attack('zombie'), { seed });
+        assert.ok(body.health < 20, 'Bob did hit it');
+        assert.deepEqual([...new Set(body.hits.map(({ id }) => id))], [100], log);
+        assert.match(log, /entity 101\).*hit you/);
+        const asked = await among(both(), task('attack', { target: { entity_id: 101 } }), { seed });
+        assert.ok(asked.body.hits.some(({ id }) => id === 101), asked.log);
+    }
 });
 
 test('one that is spared does not hide another of its kind that shows a moment later', async () => {

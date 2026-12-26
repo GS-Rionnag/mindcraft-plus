@@ -58,6 +58,21 @@ async function followed(world, friend, { params = {}, after = 100, start = {}, e
     return { ...result, gaps, gap: gaps.at(-1) };
 }
 
+test('it walks on after a reflex, which leaves it with no key held', async () => {
+    let once = 0;
+    const each = (body) => {
+        if (once || body.friend.pos.z < 12) return;
+        once = body.ticks;
+        body.ctx.disturbed = 1; // as TaskContext counts it
+        body.keys = [];
+    };
+    // straight ahead, so that the keys it had are the keys that it wants
+    const { gap, gaps } = await followed(new SimWorld(), { x: 0.5, z: 4.5, drive: route([[0, 40]]) }, { each });
+    assert.ok(once > 0);
+    assert.ok(gap < 5, `it ends ${gap} from them`);
+    assert.ok(Math.max(...gaps) < 9, `they got ${Math.max(...gaps)} ahead`);
+});
+
 test('it walks behind somebody, stops when they stop, and never touches them', async () => {
     const { gap, gaps, body, message } = await followed(new SimWorld(), { x: 0.5, z: 5.5, drive: route([20, [0, 40], [25, 50], 60, [25, 90]]) });
     assert.equal(message, '');

@@ -1,7 +1,7 @@
 import { REACTION_TICKS } from '../human.js';
 import { approachOf, hurters, situation } from './danger.js';
 import { backOut, unseenAt } from './evade.js';
-import { attacks, blowAt, hitsAt, isBlow, isLit, isShooter, isThreat, kitOf, reachTo, spared, toSpare, wouldUse } from './foes.js';
+import { attacks, blowAt, hitsAt, isBlow, isLit, isShooter, isThreat, kitOf, reachTo, spared, toSpare, weaponOf, wouldUse } from './foes.js';
 import { along, inShallows, inWater, lineTo, step, wayOut } from './footwork.js';
 import { HOTBAR } from './hands.js';
 import { distance, find, flatDistance, yawTo } from './look.js';
@@ -20,22 +20,28 @@ const LOST_MS = 4000; // out of view for longer than this, one that was fought i
 const NOTICE = 16; // blocks at which another enemy matters
 const HURT_AGAIN = 10; // states in which a second hit does nothing
 const CREEPER_OUT = 7.3; // blocks from which it goes out again
+const BLAST = 6; // blocks a creeper's blast reaches. One that hisses stands still, so further off one only runs to where it goes out
 const CREEPER_LIGHTS = 3; // blocks at which it lights
 const CREEPER_LURKS = 5; // blocks at which it is backed away from while another is fought
 const CREEPER_MS = 6000; // one that went out of view is still coming for so long
 const CREEPER_PACE = 2.6; // blocks a second
 const SHOOT_FROM = 6; // blocks. Nearer than this a bow is too slow
 const DRAW_STATES = 80; // of a bow that finds no free way
-const LOADED = 26; // states of a crossbow
 const SPARED_MS = 3000; // where one to spare was seen counts for so long
 const HELD_BACK = 6; // states a blow is held back for one to spare, before it jumps for it
+const NO_REASON = 15; // states a blow with a sword does not come and nobody to spare is seen. The mod does not say whether somebody is
+const ALONE = 10; // blocks to the next enemy. With one nearer, a jump that is only a try has to wait for longer
 const BESIDE = 3; // blocks from the enemy at which one to spare can be what holds it back
-const SOFT = 0.56, SOFT_MOST = 0.69; // charge at which a sword does not sweep, as Motor.java has it
-const ASIDE = 3; // states another slot is in the hand, for the sword to charge anew
-const HELD_LONG = 40; // states after which it does that also where no ceiling is seen
 const BEHIND = 40; // states for which one that hit and was not seen is taken to be there yet
+const THROW = 2.5; // blocks a blow throws it at most
 const TURN = 14; // states to turn round to it
 const JUMP = 14; // states
+const FALLS = 10; // states from the jump key to the one in which the mod lets the blow fall, low on the way down
+const COMES_BACK = 14; // states after a blow in which the enemy is thrown up and back, which shows only a moment later. A jump in between comes down out of reach
+const OFF_GROUND = 0.5; // blocks the eyes are higher then
+const EARLY = 2; // states before the jump in which it walks to where it is to be
+const OTHERS = 4; // blocks at which another enemy could hit it in the air. Within twice that there may be one: among more, a sweep and a push are worth more
+const TOO_QUICK = /spider$|^(wolf|hoglin|zoglin|piglin_brute|vindicator|ravager|silverfish|endermite|enderman)$/; // these are there before the blow falls. In simulated fights a jump cost more health there, and won no time
 const NO_NEARER = 20 * 8; // states of a journey that brings it no nearer
 const STRAY = 14; // blocks. Where no known way leads to it, it would go and look at ground it does not know, ever further off
 const NO_WAY = 3; // journeys that led nowhere
@@ -44,11 +50,17 @@ const NO_BLOW = 20; // states with the weapon ready and it in reach, after which
 const ROUND = 8; // states of going round, of every so many
 const GIVES_UP = 100; // of the same, after which it is let be
 const LOSSES = 3; // times it goes out of view
+const WAITS = 200; // states at most that it stands and looks at one that comes over ground on which there is no straight line, since the last blow
+const STUCK = 40; // states without a step to one that stands off
+const COMING = 15; // states for which one that came is taken to be coming yet
 const MAX_STATES = 20 * 180;
 const MOVED = 1; // blocks
 const DEAD = 'is dead', UNREACHED = 'cannot be got to', UNHIT = 'cannot be hit'; // why one is let be
 
 const nameOf = (entity) => entity.player ?? entity.type;
+
+/** For comparing fights with and without. */
+export const HABITS = { criticals: true };
 
 export class Fight {
     /**
@@ -73,7 +85,8 @@ export class Fight {
         this.shoot = shoot;
         this.hurt_from = hurt_from;
         this.hurt_ago = hurt_from === undefined ? 1000 : 0;
-        this.also = also ?? ((entity, away) => isThreat(entity, away, this.hurt_by) && away < NOTICE);
+        // one with a name is not hit back: that is for the one who asks to say, who is told of it
+        this.also = also ?? ((entity, away) => isThreat(entity, away, this.hurt_by) && !spared(entity) && away < NOTICE);
         this.stance = new Stance(ctx);
         this.killed = []; // names
         this.fought = new Map(); // id: name, of those that were hit
@@ -85,11 +98,16 @@ export class Fight {
         this.nearest = new Map(); // id: how near a journey to it got
         this.side = 1;
         this.left_alone = left_alone; // only for the choice of whom to face. One of them that comes is got out of the way of like any other
+        this.waited = 0; // states
+        this.came = { id: null, at: 0 }; // who came nearer last, and the state in which it did
+        this.stuck = 0; // states without a step to an enemy that is out of reach
         this.held_back = 0; // states
         this.no_blow = 0; // states
         this.no_ways = 0;
         this.in_air = 0; // states
         this.hissing = new Set(); // ids of creepers
+        this.going_out = new Set(); // of these, whose fuse burns back
+        this.swollen = new Map(); // id: how far, when last looked at
         this.noticed = new Map(ctx.body.memory.entities.map(({ id }) => [id, -REACTION_TICKS])); // id: the state in which it was first seen
     }
 
@@ -106,9 +124,8 @@ export class Fight {
     async look() {
         const { items, selected } = await this.body.inventory();
         this.ctx.check();
-        this.kit = kitOf(items, selected);
-        const free = Array.from({ length: HOTBAR }, (_, slot) => ({ slot, name: items.find(item => item.slot === slot)?.name }));
-        this.other = (free.find(({ name }) => !name) ?? free.find(({ name }) => !/sword$|bow$/.test(name)))?.slot;
+        this.against ??= this.target; // not another with each enemy: a change of weapon costs its charge
+        this.kit = kitOf(items, selected, this.against);
         this.selected = selected;
     }
 
@@ -176,7 +193,7 @@ export class Fight {
         this.since_strike++;
         if (state.strikes !== this.strikes) {
             this.strikes = state.strikes;
-            this.since_strike = this.no_blow = this.no_ways = 0;
+            this.since_strike = this.no_blow = this.no_ways = this.waited = 0;
             this.set_out.at = null;
             if (this.target) this.fought.set(this.target.id, nameOf(this.target));
             if (this.target && this.wanted(this.target)) this.struck = true;
@@ -221,6 +238,11 @@ export class Fight {
         this.all = all;
         this.lit = all.find(({ id }) => id === this.lit?.id) ?? this.lit; // the last that was seen of it
         // seen to hiss once, it does until it is over
+        this.going_out = new Set(all.filter(({ id, swelling = 0 }) => { // its fuse burns back: it does so only once the player is out of its reach
+            const before = this.swollen.get(id) ?? 0;
+            this.swollen.set(id, swelling);
+            return swelling < before || swelling === before && this.going_out.has(id);
+        }).map(({ id }) => id));
         this.hissing = new Set(all.filter(entity => isLit(entity) || entity.swelling > 0 && this.hissing.has(entity.id)).map(({ id }) => id));
         for (const { id } of all) if (!this.noticed.has(id)) this.noticed.set(id, this.states);
         const all_noticed = all.filter(({ id }) => this.states - this.noticed.get(id) >= REACTION_TICKS);
@@ -252,7 +274,7 @@ export class Fight {
         if (!foe.fresh && foe.type === 'creeper') return this._lookFor(foe);
         const line = lineTo(this.memory, state, foe, 0.02, inShallows(this.memory, foe));
         const reach = reachTo(foe, state);
-        const free = reach > 0 && (foe.away - 1.2 < line.length || foe.away < reach); // 0 for one that is too far up or down
+        const free = reach > 0 && (foe.away - 1.2 < line.length && !(this.stuck > STUCK) || foe.away < reach); // 0 for one that is too far up or down
         const crowd = this.threats.filter(({ id, away }) => id !== foe.id && away < 5);
         const behind = this._behind();
         if (behind) crowd.push(behind);
@@ -265,7 +287,7 @@ export class Fight {
         }
         this.drawn_for = 0;
         this.friend = this._besideIt(foe);
-        this.take(this._recharges(foe, reach) ? this.other : this.kit.melee.slot);
+        this.take(this.kit.melee.slot);
         if (this._leavesLit()) {
             this.way = null;
             return undefined;
@@ -273,10 +295,16 @@ export class Fight {
         this.in_air = state.on_ground ? 0 : this.in_air + 1;
         if (!free) {
             if (this.in_air && this.in_air < JUMP) return undefined; // from up there the ground looks like a drop
+            if (this._backsOffLit()) return undefined;
             if (this.no_way.get(foe.id) >= NO_WAY || this.no_ways >= NO_WAYS) {
                 // another of them may stand where one can get to
                 if (this.no_ways >= NO_WAYS || !this._leaves(foe, UNREACHED)) return { ended: 'no way', name: this.name };
                 this.no_way.delete(foe.id);
+                return undefined;
+            }
+            if (!(this.stuck > STUCK) && this._comes(foe) && this.waited++ < WAITS) {
+                stance.face(foe.id, blowAt(foe, state, this.toSpare(), this.fair(), false));
+                stance.hold(state.in_water ? ['jump'] : []);
                 return undefined;
             }
             this.way = foe;
@@ -286,7 +314,7 @@ export class Fight {
         this.no_way.delete(foe.id);
         this.cut_for.delete(foe.id);
 
-        const ready = Math.max(((this.soft ? SOFT : 0.95) - (state.charge ?? 1)) * this.kit.melee.ticks, HURT_AGAIN - this.since_strike, 0);
+        const ready = Math.max((0.95 - (state.charge ?? 1)) * this.kit.melee.ticks, HURT_AGAIN - this.since_strike, 0);
         const shield = this._shields(foe, crowd, ready, reach);
         this.held_back = ready <= 0 && !shield ? this.held_back + (foe.away < reach + 0.2) : 0;
         if (ready <= 0 && !shield && foe.away < reach) this.no_blow++;
@@ -297,15 +325,30 @@ export class Fight {
         // the mod lets go of one it did not see for half a second, and has to be asked again
         if (foe.fresh && state.creature?.id !== foe.id && this.states % 4 === 0) stance.aimed = null;
         stance.face(foe.id, blowAt(foe, state, this.toSpare(), this.fair(), !shield));
+        if (state.on_ground) this.ground = state.y;
+        if (!stance.keys.includes('forward')) this.runs = false;
+        const critical = !shield && this._jumpsToHit(foe, crowd, ready);
         const { wish, sprint } = this._where(foe, crowd, ready, reach, line);
-        const steps = wish && step(this.memory, state, wish, { last: stance.keys, wade: inShallows(this.memory, foe) && wish.x * (foe.x - state.x) + wish.z * (foe.z - state.z) > 0 });
+        // off the ground the steps are judged as from where it jumped
+        const steps = wish && step(this.memory, this.jumped ? { ...state, y: this.ground } : state, wish, { last: stance.keys, wade: inShallows(this.memory, foe) && wish.x * (foe.x - state.x) + wish.z * (foe.z - state.z) > 0 });
         this.cornered = !!wish && !steps;
+        this.stuck = this.cornered && foe.away > reach ? this.stuck + 1 : 0; // no step is known to be safe: a journey looks at the ground and plans
         const keys = steps ? [...steps.keys] : [];
-        if (steps?.jump || this._jumpsForIt()) keys.push('jump');
-        if (sprint && keys.includes('forward') && !keys.includes('left') && !keys.includes('right') && state.food > 6 && !shield) keys.push('sprint');
+        if (steps?.jump || critical || this._jumpsForIt(foe)) keys.push('jump');
+        if (sprint && !this.jumped && keys.includes('forward') && !keys.includes('left') && !keys.includes('right') && state.food > 6 && !shield) keys.push('sprint');
+        if (keys.includes('sprint')) this.runs = true;
         if (shield) keys.push('use');
         stance.hold(keys);
         return undefined;
+    }
+
+    /** Whether one is on its way here by itself. One waits for that and looks at it, and does not set off over steps with the eyes on the feet.
+     * Not for a creeper: who stood there had not seen the ground beside, knew no step back when it lit, and was blown up.
+     * Nor with others about: a skeleton shoots at who stands there, and two arrive together. */
+    _comes(foe) {
+        if (!foe.fresh || foe.type === 'creeper' || isShooter(foe) || !isThreat(foe, foe.away, this.hurt_by) || this.threats.some(({ id }) => id !== foe.id)) return false;
+        if (approachOf(this.body).comes(foe.id)) this.came = { id: foe.id, at: this.states };
+        return this.came.id === foe.id && this.states - this.came.at < COMING;
     }
 
     /** Lets one be for another that is wanted. @returns {boolean} whether there is another, in view or not. */
@@ -357,8 +400,14 @@ export class Fight {
     }
 
     /** Where one to spare stays beside the enemy a sword would never be let go. A blow that falls out of a jump has no sweep. */
-    _jumpsForIt() {
-        return this.held_back > HELD_BACK && !!this.friend && !this.soft;
+    _jumpsForIt(foe) {
+        if (this.held_back <= HELD_BACK || this.edge) return false; // off the ground a blow throws it further
+        if (this.friend) return true;
+        // nobody is seen who could be the reason, so it is a try. With another enemy near only after longer, since one cannot get out of the way in
+        // the air. But never to jump would be never to hit, for as long as somebody hidden stands there
+        if (this.state.creature?.id !== foe.id || !/sword/.test(this.kit.melee.name) || this.held_back % NO_REASON >= 3) return false;
+        if (this.threats.some(({ id, away }) => id !== foe.id && away < ALONE)) return this.held_back > 2 * NO_REASON;
+        return this.held_back % (2 * NO_REASON) >= NO_REASON;
     }
 
     /** One to spare who is beside the enemy. */
@@ -368,29 +417,41 @@ export class Fight {
     }
 
     /**
-     * Whether to have another slot in the hand for a moment. Under a ceiling no blow falls out of a jump, and one from the ground sweeps when the
-     * sword is charged. So it charges anew, and the mod hits before it is.
+     * Whether to press jump now, for a blow that falls on the way down and does half as much again. Off the ground one cannot get out of the way,
+     * so only where there is room, and so that the weapon is ready and the enemy there when it falls.
      */
-    _recharges(foe, reach) {
+    _jumpsToHit(foe, crowd, ready) {
         const { state } = this;
-        if (!this.friend || this.other === undefined || !/sword$/.test(this.kit.melee.name ?? '')) return this.soft = false;
-        if (this.held_back > HELD_BACK && (this._isLow() || this.held_back > HELD_LONG)) this.soft = true;
-        if (!this.soft) return false;
-        const since = this.states - (this.recharged ?? -100);
-        if (since < ASIDE) return true;
-        // after a blow at once: until the red is gone it is ready again
-        if (since < 2 * ASIDE + 2 || foe.away > reach + 1 || !(this.since_strike === ASIDE || this.since_strike > ASIDE && state.charge > SOFT_MOST)) return false;
-        this.recharged = this.states;
+        const closes = this.was?.id === foe.id && foe.fresh ? Math.max(-0.1, Math.min(0.3, this.was.away - foe.away)) : 0;
+        this.closes = this.was?.id === foe.id ? (this.closes ?? 0) * 0.7 + closes * 0.3 : 0;
+        this.was = { id: foe.id, away: foe.away };
+        if (this.jumped && (state.on_ground && this.states - this.jumped > 3 || this.states - this.jumped > JUMP)) this.jumped = 0;
+        const left = this.jumped ? Math.max(0, FALLS - this.states + this.jumped) : FALLS;
+        // how far off it is once the blow falls, and from how far that reaches
+        this.then = foe.away - this.closes * left;
+        if (this.jumped) return state.on_ground;
+        this.from = reachTo(foe, { ...state, eye: state.eye + OFF_GROUND });
+        // with bare hands it is no use: they hit again before the enemy is down, and the view would go up and down with it
+        this.critical = HABITS.criticals && !!weaponOf(this.kit.melee.name) && this.no_blow < NO_BLOW && state.on_ground && !state.in_water && !state.climbing && foe.fresh && foe.type !== 'creeper' && !foe.baby && !TOO_QUICK.test(foe.type) && !this.hissing.size
+            && crowd.every(({ away }) => away > OTHERS) && this.threats.filter(({ id, away }) => id !== foe.id && away < 2 * OTHERS).length <= 1 && foe.away < this.from + 2 && this._hasRoom();
+        if (!this.critical || this.runs || this.since_strike < COMES_BACK || ready > FALLS || this.then > this.from - 0.1 || this.then < hitsAt(foe) + 0.2 || foe.away < reachTo(foe, state) && ready <= 0) return false;
+        this.jumped = this.states;
         return true;
     }
 
-    /** Whether a ceiling was seen that cuts a jump short. */
-    _isLow() {
-        const { x, y, z } = this.state;
-        return [-0.3, 0.3].some(dx => [-0.3, 0.3].some(dz => [2, 3].some(up => {
-            const over = this.memory.get(Math.floor(x + dx), Math.floor(y + 0.01) + up, Math.floor(z + dz));
-            return over?.bottom !== undefined || over?.top !== undefined;
-        })));
+    /** Whether one can jump here and come down a step beside: nothing over the head, and firm ground around. */
+    _hasRoom() {
+        const { state, memory } = this;
+        const [x, y, z] = [state.x, state.y + 0.01, state.z].map(Math.floor);
+        for (const up of [2, 3]) {
+            const over = memory.get(x, y + up, z);
+            if (!over || over.bottom !== undefined || over.liquid) return false;
+        }
+        for (let i = 0; i < 8; i++) {
+            const way = along(i * 45);
+            if (lineTo(memory, state, { x: state.x + way.x, z: state.z + way.z }, 0.05).problem) return false;
+        }
+        return true;
     }
 
     /** A creeper that was there a moment ago: looks where it is now, before anything else, and backs off meanwhile. */
@@ -413,14 +474,27 @@ export class Fight {
         const { state, stance } = this;
         const lit = this.all.find(({ id }) => this.hissing.has(id));
         if (lit) this.lit = lit;
-        if (!lit || lit.away > CREEPER_OUT) {
+        if (!lit || lit.away > CREEPER_OUT || lit.away > BLAST && this.going_out.has(lit.id)) {
             this.running_to = undefined;
             return this.running = false;
         }
         const off = { x: state.x - lit.x, z: state.z - lit.z };
         if (!this.running && step(this.memory, state, off, { least: 0.6 })) return false;
+        let out = wayOut(this.memory, state, this.threats.filter(({ away }) => away < 10), this.running_to);
+        const end = out?.ends && { x: state.x + along(out.yaw).x * out.room, z: state.z + along(out.yaw).z * out.room };
+        // a corner that is hardly far enough, or hardly further off than here, is not worth turning round
+        const enough = lit.away > BLAST ? CREEPER_OUT + 0.7 : Math.min(CREEPER_OUT + 0.7, lit.away + (this.running ? 0.2 : 1.5));
+        const past = out && -(off.x * along(out.yaw).x + off.z * along(out.yaw).z) > lit.away * 0.4; // nor is a way that leads past it, right through the blast
+        if (past || end && flatDistance(end, lit) < enough && !(this.running && lit.away > BLAST)) {
+            // a wall behind is a corner. Ground that was never in view is not: who took it for one stood there until the blast
+            const away = lit.away || 1, behind = lineTo(this.memory, state, { x: state.x + off.x / away * 3, z: state.z + off.z / away * 3 }, 0.05);
+            if (!behind.unseen || lit.away > BLAST) {
+                this.running_to = undefined;
+                return this.running = false;
+            }
+            out = null;
+        }
         this.running = true;
-        const out = wayOut(this.memory, state, this.threats.filter(({ away }) => away < 10), this.running_to);
         // where nothing is known yet, a look there tells
         const yaw = out?.yaw ?? Math.atan2(-off.x, off.z) * 180 / Math.PI;
         this.running_to = yaw;
@@ -433,6 +507,17 @@ export class Fight {
         return true;
     }
 
+    /** With no free line to the target, away from a creeper that hisses: a journey would be cut at once, with the keys still down. */
+    _backsOffLit() {
+        const { state, stance } = this;
+        const lit = this.all.find(({ id, away }) => this.hissing.has(id) && away < CREEPER_OUT);
+        if (!lit) return false;
+        stance.face(lit.id, blowAt(lit, state, this.toSpare(), this.fair(), false));
+        const steps = step(this.memory, state, { x: state.x - lit.x, z: state.z - lit.z }, { last: stance.keys });
+        stance.hold(steps ? [...steps.keys, ...steps.jump ? ['jump'] : []] : []);
+        return true;
+    }
+
     /** Where to go, as a direction, or nothing to stand. */
     _where(foe, crowd, ready, reach, line) {
         const { state } = this;
@@ -440,7 +525,9 @@ export class Fight {
         const across = { x: -to.z * this.side, z: to.x * this.side };
         const mix = (a, b, share) => ({ x: a.x + b.x * share, z: a.z + b.z * share });
         const back = { x: -to.x, z: -to.z };
-        if (this.states % 14 === 0 && !this.cornered && this.no_blow < NO_BLOW) this.side = Math.random() < 0.5 ? -this.side : this.side;
+        const inland = this.no_blow < NO_BLOW ? this._edgeBehind(back) : null;
+        this.edge = !!inland;
+        if (this.states % 14 === 0 && !this.cornered && !inland && this.no_blow < NO_BLOW) this.side = Math.random() < 0.5 ? -this.side : this.side;
         if (this.cornered) this.side = -this.side;
 
         // away from the others, the more the nearer they are
@@ -473,13 +560,37 @@ export class Fight {
             if (foe.away > 6) return { wish: mix(to, across, 0.45), sprint: true };
             return { wish: foe.away > Math.min(reach, 2.2) ? to : across, sprint: foe.away > reach + 0.5 };
         }
-        if (foe.away > reach + 1.5) return { wish: pushed(to), sprint: line.length > 3 };
+        if (foe.away > reach + 1.5) return { wish: pushed(to), sprint: line.length > 3 && !this.critical };
         // a post, or one to spare, stands in the way, and not from every side: a few steps round it, and a moment for the view to settle
         if (this.no_blow >= NO_BLOW && this.no_blow % NO_BLOW < ROUND) return { wish: pushed(mix(across, to, foe.away > reach - 0.4 ? 0.5 : 0)) };
-        // in to be there when the weapon is, and out of its reach until then
+        // the next blow would throw it down there: round the enemy, until there is ground behind it
+        if (inland && (ready > 3 || this.friend)) return { wish: mix(across, inland, 0.5), sprint: true };
+        // for a blow out of a jump it walks: one that runs hits no harder for falling
+        if (this.jumped || this.critical && this.since_strike >= COMES_BACK - EARLY && ready <= FALLS + EARLY)
+            return { wish: this.then > this.from - 0.3 ? to : this.then < hits + 0.6 ? pushed(back) : crowd.length ? pushed({ x: 0, z: 0 }) : null };
+        // in to be there when the weapon is, and out of its reach until then. Also with bare hands: walking in, it lost
+        // 8 of 12 real fights against two zombies, and 1 running in, though the simulated ones said the opposite
         if (ready <= 3) return { wish: foe.away > reach - 0.2 ? to : foe.away < hits ? pushed(back) : crowd.length ? pushed({ x: 0, z: 0 }) : null, sprint: true };
         if (foe.away < reach + 0.2) return { wish: pushed(this.cornered ? across : back) };
         return { wish: crowd.length ? pushed({ x: 0, z: 0 }) : null };
+    }
+
+    /** The way from an edge or lava onto which a blow would throw it, or null when there is none. */
+    _edgeBehind(back) {
+        const { state, memory } = this;
+        const falls = (way) => {
+            const { problem, length } = lineTo(memory, state, { x: state.x + way.x * THROW, z: state.z + way.z * THROW }, 0);
+            return /drop|lava/.test(problem) ? THROW - Math.max(0, length) : 0;
+        };
+        if (!state.on_ground || !falls(back)) return null;
+        const inland = { x: 0, z: 0 };
+        for (let i = 0; i < 8; i++) {
+            const way = along(i * 45), near = falls(way);
+            inland.x -= way.x * near;
+            inland.z -= way.z * near;
+        }
+        const length = Math.hypot(inland.x, inland.z);
+        return length < 0.5 ? null : { x: inland.x / length, z: inland.z / length }; // on a ridge no side is better
     }
 
     /** Whether to have the shield up now. */
@@ -528,14 +639,15 @@ export class Fight {
         // under water an arrow gets nowhere, and there is no air
         const up = inWater(this.memory, state).deep ? ['jump'] : [];
         const clickable = !state.using && wouldUse(state);
-        // a crossbow is let go of when it is loaded, and the mod shoots it
-        // Until it is known whether it is loaded, use stays up: with a bolt in it that would shoot, whoever stands in the way
-        if (loading && state.using > LOADED && !this.loaded_at) this.loaded_at = this.states;
-        if (this.loaded_at && !this.asked && this.states - this.loaded_at >= 2) {
+        // The server says when a crossbow is loaded, and a slow one says it late. So the button stays down until the mod, which sees the bolt,
+        // lets go of it. Then it is time to ask, and the mod shoots
+        if (loading && state.using > 0) {
+            this.pulls = true;
+        } else if (this.pulls && !this.asked) {
             this.asked = true;
-            stance._ask(this.look().then(() => { this.loaded_at = this.asked = undefined; }));
+            stance._ask(this.look().then(() => { this.pulls = this.asked = undefined; }));
         }
-        const press = crossbow ? loading && !this.loaded_at : true;
+        const press = !crossbow || loading;
         // letting go of the button and pressing it again are two states
         const again = this.shots_held !== state.shots;
         this.shots_held = state.shots;
@@ -549,6 +661,7 @@ export class Fight {
     async _goNear() {
         const { way: foe, stance } = this;
         this.way = null;
+        stance.hold([]); // the journey thinks first, and does not know which keys are down
         const before = await this.stance.next();
         const { hurt, health } = before;
         // from where the first journey began, or each would lead further off than the last
@@ -556,7 +669,7 @@ export class Fight {
         const stray = Math.max(0, STRAY + Math.min(0, flatDistance(foe, this.set_out.at) - foe.away)); // never less than from here
         // the nearest any journey got to it, or one that went astray would count its way back
         const began = Math.min(foe.away, this.nearest.get(foe.id) ?? Infinity);
-        let nearest = began, since = 0, lost_way = false, cut = false;
+        let nearest = began, since = 0, lost_way = false, cut = false, comes = false;
         const comesUp = (state) => {
             this.state = state;
             if (state.health <= this.low || state.hurt?.count !== hurt?.count) return true;
@@ -571,17 +684,21 @@ export class Fight {
             if (away < nearest - 0.5) [nearest, since] = [away, 0];
             // it goes round and round, further and further away, when there is a way for a cow and not for a player
             lost_way = since > NO_NEARER || this.states > MAX_STATES;
-            there = (state.on_ground || state.in_water) && away < 6 && reachTo(at, state) > 0 && Date.now() - at.seen_at < FRESH_MS && lineTo(this.memory, state, at, 0.02, inShallows(this.memory, at)).length > away - 1.2;
+            there = (state.on_ground || state.in_water) && away < 6 && reachTo(at, state) > 0 && Date.now() - at.seen_at < FRESH_MS && lineTo(this.memory, state, at, 0.02, inShallows(this.memory, at)).length > away - 1.2 && (!(this.stuck > STUCK) || away < reachTo(at, state));
+            comes = !(this.stuck > STUCK) && (state.on_ground || state.in_water) && this.waited < WAITS && this._comes({ ...at, away, fresh: Date.now() - at.seen_at < FRESH_MS });
             cut = others && !there && !lost_way;
-            return others || there || lost_way;
+            return others || there || lost_way || comes;
         };
         let reason = null, there = false;
+        const own = cutShort(this.ctx, comesUp);
+        own.eyes_on = () => { const at = this.memory.entity(foe.id); return at && Date.now() - at.seen_at < FRESH_MS ? at : null; };
         try {
             // with a bow it goes there to get far enough off, or a free line, and need not arrive
-            reason = await travelTo(cutShort(this.ctx, comesUp), { name: foe.type, point: foe, entity: foe }, foe.type === 'creeper' ? CREEPER_LIGHTS + 1 : 1.5, undefined, { stray: this.shoot ? undefined : stray });
+            reason = await travelTo(own, { name: foe.type, point: foe, entity: foe }, foe.type === 'creeper' ? CREEPER_LIGHTS + 1 : 1.5, undefined, { stray: this.shoot ? undefined : stray });
         } catch (error) {
             if (!(error instanceof CutShort)) throw error;
         }
+        this.stuck = 0;
         stance.forget();
         this.state = await stance.next();
         // hit on the way, or there at once, it is not that there is no way
@@ -590,7 +707,7 @@ export class Fight {
         // that something else came up says nothing of the way, unless it goes on so
         const cut_for = cut && !nearer ? (this.cut_for.get(foe.id) ?? 0) + since : 0;
         this.cut_for.set(foe.id, cut_for >= NO_NEARER ? 0 : cut_for);
-        if (reason || !there && !nearer && this.state.health >= health && (!cut || cut_for >= NO_NEARER)) {
+        if (reason || !there && !comes && !nearer && this.state.health >= health && (!cut || cut_for >= NO_NEARER)) {
             this.no_way.set(foe.id, reason === NONE_NEAR ? NO_WAY : (this.no_way.get(foe.id) ?? 0) + 1);
             this.no_ways++;
             // now, since it may be out of view here, and then nothing else would strike it off
@@ -714,7 +831,7 @@ async function fightThem(ctx, target, wanted, what, { num = 1, min_health, once 
         if (ended === 'no shot') return over(`You have no free shot at the ${name}: something is in the way, or one that must not be hit.`);
         if (ended === 'no arrows') return over('You have no bow or crossbow in your hotbar, or no arrows.');
         if (ended === 'no blow' && friend) return over(`You cannot hit the ${name} without hitting the ${nameOf(friend)} beside it.`);
-        if (ended === 'no blow') return over(`You cannot hit the ${name}: something is in the way, or one that must not be hit.`);
+        if (ended === 'no blow') return over(`You cannot hit the ${name}: something is in the way.`); // whom the bot does not see it does not name, nor hint at
         if (ended === 'no way') return over(noWay(name, fight));
         return over(`You fought the ${name} for three minutes and it is still alive, so you stopped.`);
     }

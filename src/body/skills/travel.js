@@ -13,6 +13,8 @@ const THINK_MS = 15; // of a state, which is 50 ms. Nearly all plans take less
 const REST_MS = 35; // and while it stands and waits for the plan, where nothing is late but the plan
 // Any pitch in here shows the ground ahead. How low the eyes rest on the way is in run_view.js
 const WALKING = [5, 35];
+const EYES_ON = 80; // degrees between the way and whom it goes to, within which it walks with its eyes on them
+const EYES_UP = -20; // degrees up at most, meanwhile
 const DOWN_FAR = 8; // blocks ahead in which a step down is a reason to look down
 const NEAR_GOAL = 8; // blocks
 const NEAR_LOW = 37; // degrees. Lower than that, too little of the way is in view
@@ -55,6 +57,7 @@ const MAX_WAITS = 5; // states to stand while it does not know what holds it
 const LADDER_NEAR = Array.from({ length: 32 }, (_, i) => i % 2 ? -(i + 1) / 2 : i / 2 + 1);
 const QUICK_STATES = 8; // for a block, when it swims on without stopping. SWIM_STATES is for setting off in time
 const EARLY = 60; // states of air before it has to go, for that search
+const LOOKS_UP = 15; // states
 const MAX_RESCUE = 900; // states of looking for air, which is longer than anyone lives without
 const MAX_RESCUES = 3; // before it gives up a way that runs out of air
 const NEAR_LAND = 32; // blocks it swims to land when it ends in deep water
@@ -124,7 +127,7 @@ class Traveller {
         this.hung = 0; // states on the leaf of an open door
         this.failures = 0;
         this.feet_looks = 0;
-        this.held = '';
+        this.held = '?'; // whoever had the hands before may have keys down yet
         this.aimed = null;
         this.moves = [];
         this.index = 0;
@@ -175,7 +178,14 @@ class Traveller {
 
     /** The pitch nearest to the present one that is between two. */
     keep([low, high]) {
-        return clamp(this.aimed?.pitch ?? this.state.pitch, low, high);
+        return clamp(this._eyes()?.pitch ?? this.aimed?.pitch ?? this.state.pitch, low, high);
+    }
+
+    /** The direction to a creature that it goes to and keeps its eyes on, {yaw, pitch}, while that is in view. Null for any other journey. */
+    _eyes() {
+        const at = this.ctx.eyes_on?.();
+        const flat = at && flatDistance(at, this.state);
+        return flat > 1 ? { yaw: yawTo(this.state, at), pitch: Math.atan2(this.state.eye - at.y - at.height * 0.6, flat) * 180 / Math.PI } : null;
     }
 
     /** The pitch nearest to the present one that has a point in view. */
@@ -202,6 +212,13 @@ class Traveller {
         const before = this.state;
         this.state = await this.ctx.nextState();
         if (this.error) throw this.error;
+        // a reflex came in between: it stands elsewhere, looks elsewhere, and no key is held
+        if (before && this.ctx.disturbed !== this.disturbed) {
+            this.held = '?';
+            this.aimed = null;
+            this._forgetPlan();
+        }
+        this.disturbed = this.ctx.disturbed;
         const { state } = this;
         this.velocity = before ? { x: state.x - before.x, y: state.y - before.y, z: state.z - before.z } : { x: 0, y: 0, z: 0 };
         this.speed = Math.hypot(this.velocity.x, this.velocity.z);
@@ -749,7 +766,7 @@ class Traveller {
             // cells: the way it swims. known: that ends in air
             const back = () => this.trail?.slice(0, -1).toReversed() ?? null;
             let cells = back(), known = !!cells;
-            let search = null, still = 0, far = 1, decided = false;
+            let search = null, still = 0, far = 1, decided = false, looks_up = 0;
             let mark = this.state;
             for (let i = 0; i < MAX_RESCUE; i++) {
                 const { state } = this;
@@ -772,6 +789,10 @@ class Traveller {
                     this.trail = cells = search = null;
                     still = 0;
                 }
+                // water that was open may have ice or a lid on it since. It looks up at what stops it, and takes no way that it sees is closed
+                if (still > 5 && known && cells?.length && flatDistance(middle(cells.at(-1)), state) < 0.6) looks_up = i + LOOKS_UP;
+                const closed = known && cells?.length && this.waters.get(cells.at(-1)[0], cells.at(-1)[1] + 1, cells.at(-1)[2])?.top !== undefined;
+                if (closed) this.trail = cells = search = null;
                 const lost = cells?.length && distance(middle(cells[0]), state) > 2.5;
                 // the lower block of a wall right before it is out of view, so one that is solid is enough
                 const target = cells?.length && !known ? [0, 1].map(up => this.waters.get(cells.at(-1)[0], cells.at(-1)[1] + up, cells.at(-1)[2])) : null;
@@ -815,7 +836,7 @@ class Traveller {
                         }
                     }
                 }
-                this._swimTo(cells ?? [], cells !== null && !known);
+                this._swimTo(cells ?? [], cells !== null && !known, i < looks_up);
                 await this.next();
                 // by the way it made and not by its speed, since it bobs up and down before a wall too
                 if (distance(mark, this.state) > 0.3 || !cells && i <= 60) {
@@ -829,7 +850,7 @@ class Traveller {
         }
     }
 
-    _swimTo(cells, unseen) {
+    _swimTo(cells, unseen, looks_up = false) {
         const { state } = this;
         const next = cells[0] ?? blockOf(state);
         const to = middle(next);
@@ -837,7 +858,7 @@ class Traveller {
         const yaw = further ? yawTo(state, middle(further)) : this.aimed?.yaw ?? state.yaw;
         const end = cells.at(-1);
         // what is over it shows only with the head up
-        const pitch = unseen && end ? this.glimpse({ ...middle(end), y: end[1] + 1.5 }) : this.keep([-30, 30]);
+        const pitch = looks_up ? this.keep([-75, -55]) : unseen && end ? this.glimpse({ ...middle(end), y: end[1] + 1.5 }) : this.keep([-30, 30]);
         this.aim(yaw, clamp(pitch, -80, 80), 8);
         const left = flatDistance(to, state);
         const keys = left > 0.2 ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : [];
@@ -1036,11 +1057,17 @@ class Traveller {
         // what comes after the straight line needs a slow and exact start
         const care = following && !ON_FOOT.has(following.type) && following.type !== 'swim';
         // in a jump or a fall one keeps looking where one goes
+        const eyes = line && !falling && !care && left > 0.8 ? this._eyes() : null;
+        // for a jump it has to face the step more or less
+        const looks = eyes && Math.abs(wrap(eyes.yaw - yaw)) < (line.rises[0] < 1.2 ? 25 : EYES_ON); // to the side it goes with the feet, and not with the view
         // close to it, a small step turns the way to it a lot. There it looks to where the way goes on, and gets to it with the keys
         const passing = left < 1.5 && line && state.on_ground && this._open(to) && following && !care && !falling && !line?.rises.length && move.to[1] === following.to[1] ? moves.slice(this.index + 1).find(({ type, to }) => ON_FOOT.has(type) && flatDistance(middle(to), state) > 1.5) : null;
         const ahead = passing ? yawTo(state, middle(passing.to)) : yaw;
-        const look = passing && Math.abs(wrap(ahead - yaw)) < 100 ? ahead : yaw;
-        if (!this.airborne || left > 1.5 || falling) this.aim(look, this._pitch(look, line), left < 1.5 ? 8 : 2.5);
+        const look = looks ? eyes.yaw : passing && Math.abs(wrap(ahead - yaw)) < 100 ? ahead : yaw;
+        const pitch = this._pitch(looks ? yaw : look, line);
+        // up to one that stands higher, as far as the ground ahead stays in the picture
+        if (looks) this.aim(look, Math.max(Math.min(pitch, eyes.pitch + 6), Math.min(pitch, EYES_UP)), 5);
+        else if (!this.airborne || left > 1.5 || falling) this.aim(look, pitch, left < 1.5 ? 8 : 2.5);
 
         if (!state.on_ground && !state.in_water) {
             if (falling || this.airborne_to) return this._steerInAir(this.airborne_to ?? to);
@@ -1790,8 +1817,26 @@ class Traveller {
  */
 export async function travel(ctx, goal, { stay = false, search, stray } = {}) {
     const traveller = new Traveller(ctx, goal, search, stray);
-    const reason = await traveller.run(stay);
-    const { water } = traveller;
-    await ctx.body.hold(water === 'afloat' || water === 'no air' ? ['jump'] : []);
-    return { reason, water };
+    // it finds its way to air and out of flames itself. A reflex that came in would know less of the way
+    const own = ['air', 'flames'];
+    own.forEach(name => ctx.sees_to?.add(name));
+    try {
+        const reason = await traveller.run(stay);
+        const { water } = traveller;
+        await ctx.body.hold(water === 'afloat' || water === 'no air' ? ['jump'] : []);
+        return { reason, water };
+    } finally {
+        own.forEach(name => ctx.sees_to?.delete(name));
+    }
+}
+
+/** For one who is not travelling: to the nearest air, and stays there until it has its breath back. @returns {Promise<boolean>} whether it got there. */
+export async function toAir(ctx) {
+    const traveller = new Traveller(ctx, () => ({ ...ctx.body.state, radius: 1 }));
+    traveller.rescuing = true;
+    await traveller.next();
+    traveller.under = traveller.state.in_water && traveller.state.air < FULL_AIR;
+    const there = await traveller._toAir();
+    await ctx.body.hold(traveller.state.in_water ? ['jump'] : []);
+    return there;
 }
