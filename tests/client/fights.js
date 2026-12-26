@@ -34,10 +34,9 @@ const run = (name, params) => {
     runner.allow();
     return runner.run(name, /^(attack|hitOnce|shoot|raiseShield)$/.test(name) ? { min_health: 6, ...params } : params);
 };
-const FASTER = 5;
-/** Dusk, after which the time goes on. */
-async function night() {
-    await server('time set 13000');
+/** From dusk, or later in the night, the time goes on. */
+async function night(from = 13000) {
+    await server(`time set ${from}`);
     await server('gamerule advance_time true');
     await sleep(300);
 }
@@ -67,6 +66,12 @@ const KIT = {
 };
 
 async function calm() {
+    // one that a round which ran out of time left behind
+    if (runner.current) {
+        const { done } = runner.current;
+        runner.interrupt();
+        await Promise.race([done, sleep(5000)]);
+    }
     if (body.has_control) await body.releaseControl();
     await driver('focus_event', { focused: false });
     for (let i = 0; i < 3 && (await status()).screen; i++) {
@@ -506,28 +511,33 @@ const SCENES = {
         if (end !== 'failed' || !/only sleep at night/.test(message)) throw new Error(`${end}: ${message}`);
         return message;
     },
-    /** From dusk to morning in a hole, without a block at first, with zombies, a skeleton, a spider and a creeper about. The time runs FASTER times as fast, for them too. */
-    async shelter(round) {
+    /**
+     * The last two minutes of the night in a hole, without a block at first, with zombies, a skeleton, a spider and a creeper about. No time
+     * runs faster: under the ground the bot counts by the client's ticks, which would not.
+     */
+    async shelter(round, from = 22000) {
         await reset({ kit: 'fists' });
         // the holes of the round before, of which reset levels only the top
         await server(`fill -30 ${G - 3} -30 30 ${G - 2} 30 dirt`);
         // every other time the hotbar is full, and what it digs out goes into the bag
         if (round % 2) for (let i = 0; i < 9; i++) await server(`item replace entity @p hotbar.${i} with stick`);
-        await night();
+        await night(from);
         const task = run('takeShelter', {});
         await until('the lid', () => runner.current?.log.some(line => /over your head/.test(line)) || !runner.current, 60);
         for (const [kind, x, z] of [['zombie', 6, 6], ['zombie', -6, 6], ['skeleton', 8, -5], ['spider', -5, -6], ['creeper', 5, 9]]) await summon(kind, x, z);
         const { health } = body.state;
-        await server(`tick rate ${20 * FASTER}`);
         await sleep(3000);
         await driver('screenshot', { name: 'shelter.png' });
-        await until('the morning', () => body.time < 2000 || !runner.current, 700 / FASTER);
-        await server('tick rate 20');
+        await until('the morning', () => body.time < 2000 || !runner.current, (24200 - from) / 20 + 30);
         await server('kill @e[type=!player,type=!item]'); // what does not burn by day is another case
         const { status: end, message } = await task;
         const holes = Number(/\d+/.exec(await ask(`execute if blocks -10 ${G - 3} -10 10 ${G - 1} 10 100 ${G - 3} 100 all`))?.[0] ?? 0);
         if (end !== 'done' || body.state.health < health) throw new Error(`${end}, health ${health} to ${body.state.health}: ${message}`);
         return `health ${Math.round(body.state.health)}, ${holes ? 'level again' : 'the ground is not as before (grass is dirt)'}. ${message.replaceAll('\n', ' ')}`;
+    },
+    /** The same from dusk, ten minutes a round. */
+    shelter_all_night(round) {
+        return SCENES.shelter(round, 13000);
     },
 };
 for (const kind of ['zombie', 'skeleton', 'spider', 'creeper']) for (const when of ['day', 'night']) for (const kit of Object.keys(KIT))
@@ -537,7 +547,7 @@ for (const kind of ['zombie', 'skeleton', 'spider', 'creeper']) for (const when 
         return fight(kind, 1, { may_flee: true, .../bow$/.test(kit) && { task: 'shoot', when_near: 'fight' } });
     };
 
-const MAIN = Object.keys(SCENES).filter(name => !/:(shield|bow|crossbow|miner)$/.test(name));
+const MAIN = Object.keys(SCENES).filter(name => !/:(shield|bow|crossbow|miner)$|_all_night$/.test(name));
 
 async function main() {
     const chosen = args.length ? args : MAIN;
