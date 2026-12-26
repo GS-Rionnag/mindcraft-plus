@@ -7,7 +7,7 @@ const MOVING = 0.04; // blocks per state. Sneaking is 0.065
 const TRAIL_STEP = 0.5;
 const MAX_TRAIL = 200;
 const IN_AIR = 20; // states. A jump is over sooner
-const JUMP = 1.3; // blocks. Who is no higher than that over the ground comes down on it again
+const JUMP = 1.5; // blocks. Who is no higher than that over the ground comes down on it again
 const UP_DOWN = 12; // blocks to look for ground above and below
 const GLIMPSE = 60; // states out of view, after which one sighting still tells which way they go
 const NOTICE = 28; // states before they are here. To stop, and take a step aside, takes most of a second, and one sees them late
@@ -98,7 +98,10 @@ export class Track {
             const under = this._under(at);
             const jumps = under && at.y - under.y <= JUMP && !under.liquid;
             if (!jumps && this.states - this.grounded_at <= IN_AIR) return;
-            if (!under) return; // flies, or stands on something that was not seen
+            if (!under) { // flies, or stands on something that was not seen. The way they walked before leads nowhere now
+                this.trail = [];
+                return;
+            }
             this.ground = pointOf(under);
         }
         const last = this.trail.at(-1);
