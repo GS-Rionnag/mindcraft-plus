@@ -1,8 +1,8 @@
 // What a film costs the game, and whether its pictures are those of their rows. It walks and turns over natural land and films that.
 //
-// Usage: node tests/client/film.js [--per 0,1,2,3] [--seconds 15] [--kill]
+// Usage: node tests/client/film.js [--per 0,1,2,3] [--seconds 15] [--watched] [--kill]
 //
-// per is how many pictures a tick has, 0 for no film. With --kill the game is ended in the middle of the last film, which has to play all
+// per is how many pictures a tick has, 0 for no film. With --watched each is done a second time while somebody watches the video. With --kill the game is ended in the middle of the last film, which has to play all
 // the same. On nzxt: node tests/remote/remote.mjs --games 1 -- node tests/client/film.js. The films are in client-mod/run/<slot>/films, and
 // beside each is numbers.png: the corners of twenty of its pictures, where the game wrote the number of each. They should be those printed.
 
@@ -10,15 +10,17 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
+import { openVideo } from '../wall/source.mjs';
 import { check, count, killAll, sleep } from './lib/checks.js';
 import { driver, endGame, newWorld, pace, removeWorld, server, startGame } from './lib/game.js';
 import { game } from './lib/places.js';
 import { startRelay } from './lib/relay.js';
-import { about, doing } from './lib/wall.js';
+import { about, doing, door, packets } from './lib/wall.js';
 
 const given = (name, otherwise) => process.argv.includes(`--${name}`) ? process.argv[process.argv.indexOf(`--${name}`) + 1] : otherwise;
 const pers = given('per', '0,2').split(',').map(Number);
 const seconds = Number(given('seconds', 15));
+const watches = process.argv.includes('--watched') ? [false, true] : [false];
 const kills = process.argv.includes('--kill');
 const KEY_W = 87;
 const PICTURES = 20;
@@ -46,6 +48,23 @@ function look(folder, told, per) {
     console.log(`      ${(statSync(film).size / 1e6 / minutes).toFixed(1)} MB a minute. The pictures in numbers.png: ${some.map(n => `${n} row ${Math.floor(n / per)}`).join(', ')}`);
 }
 
+/** Watches as the page of all tests does. Returns how to end it, which says how even it was. */
+function watch() {
+    const times = [];
+    let end = null;
+    const video = openVideo(door(), { width: 1280, height: 720, fps: 60 }, packets(told => {
+        if (told.end) return void (end = told.end);
+        times.push(told.at);
+        if (told.n % 10 === 0) video.got(told.n);
+    }), why => { end ??= why; });
+    return () => {
+        video.close();
+        const apart = times.slice(1).map((time, i) => time - times[i]).sort((a, b) => a - b);
+        const rate = apart.length / ((times.at(-1) - times[0]) / 1000);
+        check('it can be watched all the time', !end && rate > 25, `${rate.toFixed(1)} pictures a second, 95% within ${apart[Math.floor(apart.length * 0.95)]} ms${end ? `, ended: ${end}` : ''}`);
+    };
+}
+
 async function main() {
     about('Checks that a film of the game is whole and does not slow the game down', { tool: true });
     process.env.MINDCRAFT_DEV_FILM_NUMBERS = '1';
@@ -54,10 +73,11 @@ async function main() {
     await newWorld('7');
     await server('time set 6000');
     await server('gamemode creative @a');
-    for (const per of pers) {
-        console.log(`\n-- ${per} pictures a tick`);
+    for (const [per, watched] of pers.flatMap(per => watches.map(watched => [per, watched]))) {
+        console.log(`\n-- ${per} pictures a tick${watched ? ', watched' : ''}`);
         doing(per ? `The game is filmed while it walks, with ${per * 20} pictures a second` : 'The same walk without a film, to compare');
-        const folder = path.join(game, 'films', String(per));
+        const close = watched ? watch() : null;
+        const folder = path.join(game, 'films', `${per}${watched ? '-watched' : ''}`);
         rmSync(folder, { recursive: true, force: true });
         await server('execute as @p at @s run spreadplayers 0 0 0 4 false @s');
         await sleep(3000);
@@ -65,7 +85,8 @@ async function main() {
         await driver('pace');
         await walk();
         console.log(`      ${await pace()}`);
-        if (kills && per === pers.at(-1)) {
+        close?.();
+        if (kills && per === pers.at(-1) && watched === watches.at(-1)) {
             endGame();
             await sleep(3000);
             look(folder, null, per);
