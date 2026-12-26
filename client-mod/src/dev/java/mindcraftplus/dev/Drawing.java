@@ -141,6 +141,11 @@ public final class Drawing {
         }
     }
 
+    /** Whether somebody watches a video. */
+    public static boolean streams() {
+        return Video.on();
+    }
+
     /** Whether this frame is drawn. */
     public static boolean on() {
         return drawing;

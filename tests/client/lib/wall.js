@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { giveCardBack, goFirst, takeCard, takeEncoder } from './card.js';
+import { giveCardBack, goFirst, likeOthers, takeCard, takeEncoder, whenNeeded } from './card.js';
 
 const dir = path.join(process.env.MINDCRAFT_TESTS_DIR || path.join(tmpdir(), 'mindcraft-plus-tests'), 'tests');
 const file = path.join(dir, `${Date.now()}-${process.pid}.json`);
@@ -150,6 +150,7 @@ export const givesVideo = quietly(can => {
     if (test.video === can) return;
     test.video = can;
     changed();
+    if (can) likeOthers();
 });
 
 // ---- what the page asks for while somebody looks ----
@@ -232,6 +233,8 @@ export function packets(each) {
     };
 }
 
+const BUSY = 'The graphics card is busy with other things now';
+
 /** The game sends its video to a port of its own, and it goes on from here with the state of the game. */
 async function startVideo(res, params) {
     if (!test.video) return res.writeHead(503).end();
@@ -240,7 +243,7 @@ async function startVideo(res, params) {
     const free = await takeCard().finally(() => { opening--; });
     if (res.destroyed) return leaveCard(); // nobody waited for it
     video?.stop('Somebody else opened it', false); // two asked at once
-    if (!free) return res.writeHead(200, { 'content-type': 'application/octet-stream' }).end(packed({ end: 'The graphics card is busy with other things now', again: true }));
+    if (!free) return res.writeHead(200, { 'content-type': 'application/octet-stream' }).end(packed({ end: BUSY, again: true }));
     const giveEncoderBack = await takeEncoder();
     goFirst(true);
     if (res.destroyed || video) { // somebody came later and was quicker
@@ -275,6 +278,7 @@ async function startVideo(res, params) {
             if (video !== mine) return;
             video = null;
             clearTimeout(late);
+            stopLooking();
             incoming.close();
             socket?.destroy(); // which tells the game
             giveEncoderBack?.();
@@ -283,6 +287,7 @@ async function startVideo(res, params) {
         },
     };
     const late = setTimeout(() => mine.stop('The game gives no pictures now', true), CONNECT_MS);
+    const stopLooking = whenNeeded(() => mine.stop(BUSY, true));
     video = mine;
     res.on('close', () => mine.stop('It was closed', true));
     res.on('error', () => {});
