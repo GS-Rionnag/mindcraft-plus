@@ -1,12 +1,13 @@
 // The test client: starting it, the owner's hands in it, and the state of the game.
 
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import process from 'node:process';
 import { createInterface } from 'node:readline';
 import { buildClient } from './build.js';
-import { CARD, giveCardBack, hasCard } from './card.js';
+import { CARD, giveCardBack, hasCard, roomForFilm } from './card.js';
 import { kill, sleep, start, until } from './checks.js';
 import { DRIVER_PORT, RELAY_PORT, game, no_display, tempFile, token, windowless } from './places.js';
 import { givesVideo, said, showGame } from './wall.js';
@@ -48,15 +49,15 @@ function listen() {
             for (const settle of waiting.values()) settle({ error: why });
             waiting.clear();
         });
-        send = (op, params, { patient = false } = {}) => new Promise((resolve, reject) => {
+        send = (op, params, { patient = false, within = ANSWER_S } = {}) => new Promise((resolve, reject) => {
             if (socket.destroyed) return reject(new Error(`${op}: ${why}`));
             // a game that hangs keeps its connection open, and would hold the test and its place in the queue for good. Whoever
             // only looks on (patient) does not end it
             const hung = patient ? null : setTimeout(() => {
-                why = `the game hung, with no answer for ${ANSWER_S} s`;
+                why = `the game hung, with no answer for ${within} s`;
                 socket.destroy(); // which tells all who wait
                 kill(client);
-            }, ANSWER_S * 1000);
+            }, within * 1000);
             waiting.set(next, answer => {
                 clearTimeout(hung);
                 if (answer.error) reject(new Error(`${op}: ${answer.error}`));
@@ -68,9 +69,9 @@ function listen() {
     server.listen(DRIVER_PORT, '127.0.0.1');
 }
 
-/** Asks the second mod in the client for something. The ops are in client-mod/src/dev, DevDriver.java. */
-export function driver(op, params = {}) {
-    return ask(op, params);
+/** Asks the second mod in the client for something. The ops are in client-mod/src/dev, DevDriver.java. @param {{within: number}} [options] - seconds, after which a game that did not answer is ended */
+export function driver(op, params = {}, options = {}) {
+    return ask(op, params, options);
 }
 
 async function ask(op, params, options) {
@@ -81,18 +82,19 @@ async function ask(op, params, options) {
 }
 
 /** What the game is told by its surroundings when it has no window. */
-function surroundings() {
+
+function surroundings(film) {
     const pace = process.env.MINDCRAFT_TESTS_PACE; // a folder, where a machine that runs many games wants to know how they run
-    return { ...drawing(), ...(pace ? { MINDCRAFT_DEV_PACE_FILE: path.join(pace, `${process.pid}.json`) } : {}) };
+    return { ...drawing(film), ...(pace ? { MINDCRAFT_DEV_PACE_FILE: path.join(pace, `${process.pid}.json`) } : {}) };
 }
 
-function drawing() {
+function drawing(film) {
     if (!windowless) return {};
     // sound goes nowhere, by the sound library's own way for that
     const env = { MINDCRAFT_DEV_WINDOWLESS: '1', ALSOFT_DRIVERS: 'null' };
     if (!no_display) return env;
-    // for films, where the owner of the machine allows it
-    if (process.env.CLIENT_TEST_GPU === '1') return { ...env, MINDCRAFT_DEV_NO_DISPLAY: '1', __EGL_VENDOR_LIBRARY_FILENAMES: '/usr/share/glvnd/egl_vendor.d/10_nvidia.json' };
+    // the processor is too slow for a film
+    if (film) return { ...env, MINDCRAFT_DEV_NO_DISPLAY: '1', MINDCRAFT_DEV_CARD: '1', __EGL_VENDOR_LIBRARY_FILENAMES: CARD };
     // the processor does what is left to draw, even if the machine has a graphics card: that may be busy with something else.
     // It has both drivers, since it goes over to the card while somebody watches a video. The driver of the card would start a thread of
     // its own if it were not told not to, which brings nothing here
@@ -108,8 +110,12 @@ export const took = {};
  * @param {string[]} options - lines for options.txt, over the usual ones.
  * @param {string[]} args - for gradlew, before the task.
  * @param {Object} built - what buildClient gave, if it is built already.
+ * @param {boolean} film - whether the op "tape" will be asked for a film. Without it a machine that has no screen draws too slowly for one.
  */
-export async function startGame({ options = [], args = [], built } = {}) {
+export async function startGame({ options = [], args = [], built, film = false } = {}) {
+    if (film && no_display && !existsSync(CARD)) throw new Error('No film can be made here: there is neither a screen nor an NVIDIA graphics card.');
+    if (film && spawnSync('ffmpeg', ['-version']).status !== 0) throw new Error('No film can be made here: ffmpeg is not installed.');
+    if (film && no_display) await roomForFilm();
     listen();
     const look = (op, params) => ask(op, params, { patient: true });
     showGame({ status: () => look('status', {}), last, look, screenshots: path.join(game, 'screenshots') });
@@ -120,14 +126,14 @@ export async function startGame({ options = [], args = [], built } = {}) {
         'inactivityFpsLimit:"minimized"', ...options].join('\n') + '\n');
     built ??= await buildClient({ args });
     took.build = built.seconds;
-    await open(built);
-    givesVideo(no_display && process.env.CLIENT_TEST_GPU !== '1' && hasCard());
+    await open(built, film);
+    givesVideo(no_display && hasCard());
 }
 
-async function open(built) {
+async function open(built, film) {
     let began = Date.now();
     const mine = client = start(built.java, [`@${built.file}`, ...JVM, built.main, ...built.args, '--username', 'TestOwner', '--width', '960', '--height', '540'], { cwd: game,
-        env: { ...process.env, ...surroundings(), MINDCRAFT_CLIENT_FILE: tempFile('mod.json', { port: RELAY_PORT, token }), MINDCRAFT_DEV_PORT: DRIVER_PORT } });
+        env: { ...process.env, ...surroundings(film), MINDCRAFT_CLIENT_FILE: tempFile('mod.json', { port: RELAY_PORT, token }), MINDCRAFT_DEV_PORT: DRIVER_PORT } });
     mine.on('exit', code => { // another one may have been started by then
         mine.gone = true;
         if (!mine.ending) console.log(mine.text.slice(-3000), '\nThe client exited with', code);
@@ -157,6 +163,13 @@ export function endGame() {
     if (client) client.ending = true;
 }
 
+/** Ends the client from outside, as a crash would. */
+export async function killGame() {
+    endGame();
+    kill(client);
+    await until('the game to be gone', () => client.gone, 15);
+}
+
 /** Deletes the world that was made, once the game is gone. */
 export function removeWorld() {
     if (world) rmSync(path.join(game, 'saves', world), { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
@@ -171,12 +184,26 @@ export async function newWorld(seed) {
     took.world = (Date.now() - began) / 1000;
 }
 
+/** Joins a world made before, by another run of the test client. */
+export async function oldWorld(name) {
+    world = name;
+    await driver('open_world', { name });
+    await until('the world', async () => (await status()).x !== undefined, 60);
+}
+
+/** The world is not deleted at the end, for a run that comes back to it. @returns its name */
+export function keepWorld() {
+    const name = world;
+    world = null;
+    return name;
+}
+
 export const status = () => driver('status');
 /** In words, how evenly the game ran since this was last asked. One that lags is no fair test of the bot. */
 export async function pace() {
-    const { frames, ticks, server } = await driver('pace');
+    const { frames, ticks, server, drawn } = await driver('pace');
     const says = ({ half, p95, p99, most }) => `half in ${half} ms, 95% in ${p95}, 99% in ${p99}, all in ${most}`;
-    return `ticks 50 ms apart: ${says(ticks)}; frames: ${says(frames)}; work of the world in a tick: ${says(server)}`;
+    return `ticks 50 ms apart: ${says(ticks)}; frames: ${says(frames)}; work of the world in a tick: ${says(server)}${windowless && drawn ? `; ${drawn} pictures were drawn, which cost time` : ''}`;
 }
 /** Runs a command as the server's console would. */
 export const server = (command) => driver('server', { command });

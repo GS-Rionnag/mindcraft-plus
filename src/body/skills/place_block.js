@@ -1,6 +1,7 @@
 import { aim, itemCounts, sameBlock, selectSlot } from './hands.js';
 
-// Placing one block. What to place where is for the skills that use it.
+// Placing one block against a side that the caller names: a torch on a wall, a lid on a hole. placeOnGround (use.js) picks a
+// place itself, and only on top of level ground, where a stair has none.
 
 const WAIT = 12; // states for the block to show
 

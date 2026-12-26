@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { Notebook } from '../../../src/body/remember/notebook.js';
 
 /** A flat world of grass at y 63, with changes as {'x,y,z': name or null for not seen}. Feet are at 64. */
 export const world = (changes = {}) => (x, y, z) => {
@@ -24,6 +25,8 @@ class FakeMemory extends EventEmitter {
     get(x, y, z) { return this.world(x, y, z) ?? undefined; }
     get names() { return []; }
     nearest() { return undefined; }
+    all() { return []; }
+    sawBeyond() { return true; }
     entity(id) { return this.entities.find(entity => entity.id === id); }
 }
 
@@ -38,6 +41,8 @@ export class FakeBody extends EventEmitter {
         this.has_control = false;
         this.log = [];
         this.memory = new FakeMemory(this.world);
+        this.notes = new Notebook(null, (x, y, z) => this.memory.get(x, y, z));
+        this.notes.enter('single:fake', 'overworld');
         this.timer = setInterval(() => this.tick(), 1);
     }
 
@@ -58,6 +63,8 @@ export class FakeBody extends EventEmitter {
     blocksAt(positions) { return Promise.resolve(positions.map(at => this.world(...at)).filter(block => block)); }
     aimAt({ x, z }) { return this._act('aimAt', () => { this.aim = s => ({ yaw: Math.atan2(-(x - s.x), z - s.z) * 180 / Math.PI }); }); }
     aimAlong(yaw) { return this._act('aimAlong', () => { this.aim = () => ({ yaw }); }); }
+    /** It is at the end at once. */
+    lookRound({ turn }) { const yaw = this.state.yaw + turn; return this._act('lookRound', () => { this.aim = () => ({ yaw }); }); }
     hold(keys) { return this._act('hold', () => { this.keys = keys; }); }
     takeControl(driver) { this.has_control = true; this.log.push('take'); this.driver = driver; return Promise.resolve(); }
     releaseControl() { this.owner('released'); return Promise.resolve(); }

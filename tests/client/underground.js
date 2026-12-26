@@ -6,7 +6,7 @@ import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { agent, connected, startAgent } from './lib/agent.js';
-import { check, count, killAll, seconds, sleep } from './lib/checks.js';
+import { check, count, killAll, seconds, sleep, until } from './lib/checks.js';
 import { driver, endGame, focus, newWorld, removeWorld, server, startGame, status } from './lib/game.js';
 import { connectApp } from './lib/outside.js';
 import { game, removeTemp } from './lib/places.js';
@@ -17,6 +17,22 @@ import { about, part } from './lib/wall.js';
 const places = Number(process.argv[2] ?? 5);
 const seed = Number(process.argv[3] ?? 7);
 const DEPTH = 14;
+
+/** On the ground near x, z. The game refuses a place that is all water or trees, and then the player stays where it was. */
+async function drop(x, z) {
+    for (const [dx, dz] of [[0, 0], [16, 0], [0, 16], [-16, 0], [0, -16], [32, 32]]) {
+        await server(`forceload add ${x + dx} ${z + dz}`);
+        await sleep(1500);
+        await server(`spreadplayers ${x + dx} ${z + dz} 0 8 false @a`);
+        const came = await until('the player to come there', async () => {
+            const now = await status();
+            return Math.hypot(now.x - x - dx, now.z - z - dz) < 14;
+        }, 3).catch(() => false);
+        if (came) return;
+        console.log(`      the game put nobody at ${x + dx}, ${z + dz}`);
+    }
+    throw new Error(`There is no ground near ${x}, ${z}`);
+}
 
 async function main() {
     about('The bot digs down in natural ground and gets back up into the open');
@@ -36,9 +52,7 @@ async function main() {
         const angle = i * 2.4, out = 90 * Math.sqrt(i);
         const [x, z] = [Math.round(spawn.x + out * Math.cos(angle)), Math.round(spawn.z + out * Math.sin(angle))];
         await focus();
-        await server(`forceload add ${x} ${z}`);
-        await sleep(1500);
-        await server(`spreadplayers ${x} ${z} 0 8 false @a`);
+        await drop(x, z);
         for (const line of ['clear @a', 'give @a iron_pickaxe 1', 'give @a iron_shovel 1', 'give @a torch 16']) await server(line);
         await app.call('resume', { restart_task: false });
         await sleep(2500);

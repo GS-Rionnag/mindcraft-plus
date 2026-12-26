@@ -83,11 +83,19 @@ export async function run() {
             for (const line of ['clear @a', 'effect clear @a', ...ground, ...commands, 'kill @e[type=!player]', 'give @a iron_pickaxe 1', 'give @a iron_shovel 1', place]) await server(line);
             await server('gamemode survival @a');
             await app.call('resume', { restart_task: false });
+            // on a busy machine it can still be where it was, and then it began to dig there
+            const [x_there, y_there, z_there] = place.split(' ').slice(2, 5).map(Number);
+            const sent = Date.now();
+            await until('the player to come there', async () => {
+                const { x, y, z } = await status();
+                return Math.hypot(x - x_there, y - y_there, z - z_there) < 0.1;
+            });
+            if (Date.now() - sent > 500) console.log(`      ${name}, time ${i + 1}: came there only after ${Date.now() - sent} ms`);
             await sleep(700);
             const parts = [];
             const wrong = await play(async (...call) => {
                 const result = await task(app, ...call);
-                parts.push(`${result.seconds} s ${result.turned} deg${result.least < 20 ? ` health ${result.least}` : ''}`);
+                parts.push(`${result.seconds} s ${result.turned} deg, ${result.nodded} up and down${result.least < 20 ? ` health ${result.least}` : ''}`);
                 return result;
             }).catch(error => error.message);
             took.push(parts.join(' + '));
