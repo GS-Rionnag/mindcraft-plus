@@ -141,7 +141,9 @@ async function digOne(ctx, { at, name }, { cleared = 0, any_tool = false, view =
             part = await body.partOf(at);
             ctx.check();
         }
-        if (part.x === undefined) {
+        // with the eye in it, as in tall grass, none of its sides shows, and the crosshair is on it all the same
+        if (part.x === undefined && !part.behind && sameBlock(state.target?.block, at)) part = null;
+        if (part && part.x === undefined) {
             const [way, way_name] = part.behind ? [part.behind, part.name] : [state.target?.block, state.target?.name];
             if (cleared < MAX_CLEARED && way && !sameBlock(way, at) && SOFT.test(way_name)) {
                 await digOne(ctx, { at: way, name: way_name }, { cleared: cleared + 1 });

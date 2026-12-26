@@ -10,7 +10,7 @@ const times = Number(process.env.DIG_TIMES ?? 1);
 const only = process.env.DIG_SCENES?.split(',');
 const TOP = -30; // of the ground that is built for it, for the flat world is only 4 blocks deep
 
-const ground = ['fill -24 -60 -24 24 -48 24 stone', 'fill -24 -47 -24 24 -35 24 stone', `fill -24 -34 -24 24 ${TOP - 2} 24 dirt`, `fill -24 ${TOP - 1} -24 24 ${TOP - 1} 24 grass_block`];
+const ground = ['fill -24 -60 -24 24 -48 24 stone', 'fill -24 -47 -24 24 -35 24 stone', `fill -24 -34 -24 24 ${TOP - 2} 24 dirt`, `fill -24 ${TOP - 1} -24 24 ${TOP - 1} 24 grass_block`, `fill -24 ${TOP} -24 24 ${TOP + 1} 24 air`];
 const cave = 'fill -2 -55 -2 2 -53 2 air';
 const start = { grass: `tp @a 0.5 ${TOP} 0.5 0 0`, cave: 'tp @a 0.5 -55 0.5 0 0' };
 const tell = ({ text }) => text.slice(0, 420);
@@ -27,6 +27,10 @@ const SCENES = {
     'down with torches': [['give @a torch 8'], start.grass, async (run) => {
         const down = await run('digDown', { distance: 16 });
         return down.done && /You placed [1-4] torch/.test(down.text) ? null : tell(down);
+    }],
+    'in tall grass': [[`fill -3 ${TOP} -3 3 ${TOP} 3 tall_grass[half=lower] strict`, `fill -3 ${TOP + 1} -3 3 ${TOP + 1} 3 tall_grass[half=upper] strict`], start.grass, async (run) => {
+        const down = await run('digDown', { distance: 4 });
+        return down.done ? null : tell(down);
     }],
     'a cave below': [['fill -20 -44 -20 20 -40 20 air'], start.grass, async (run) => {
         const down = await run('digDown', { distance: 16 });
