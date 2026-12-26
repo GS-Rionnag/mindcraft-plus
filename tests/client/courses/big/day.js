@@ -1,5 +1,5 @@
 // Plays the big run once, as a process of its own: one game, one bot with the stand-in for its model, and one recording.
-// days.js starts it, with what to do as JSON in BIG_DAY: {world, chapter, starts, day, days, recordings, film, commit, branch, command}. It tells how it went with process.send.
+// days.js starts it, with what to do as JSON in BIG_DAY: {world, claude, chapter, starts, day, days, recordings, film, commit, branch, command}. It tells how it went with process.send.
 
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -14,6 +14,7 @@ import { relay, relayOpen, startRelay } from '../../lib/relay.js';
 import { about as aboutTest, doing, part, said, task } from '../../lib/wall.js';
 import { GAME_OPTIONS } from '../lib/one_game.js';
 import { serve } from './brain.js';
+import { realBrain } from './claude.js';
 import { CHAPTERS, GOAL, Story, chaptersOf, isHome } from './index.js';
 import { giveBack, saveStart, startOf } from './starts.js';
 import { open, run } from './world.js';
@@ -26,7 +27,7 @@ const LOOK_S = 1;
 const NAME = `day${process.env.CLIENT_TEST_SLOT ?? ''}`; // of the bot, whose folder is its own in each game
 
 const FILM = { width: 960, height: 540, per_tick: 2 }; // with 3 a sixth of them came too late on nzxt, beside other games
-const { world, chapter, starts, recordings, film, day, days, ...about } = JSON.parse(process.env.BIG_DAY);
+const { world, claude, chapter, starts, recordings, film, day, days, ...about } = JSON.parse(process.env.BIG_DAY);
 
 let bot = null;
 /** The bot as its owner would have it, but for who thinks for it. @param {Object} [saved] - the start of a chapter, of which it keeps what it remembered. */
@@ -103,6 +104,7 @@ async function watch(events, state, describes, dir) {
             last = inventory;
             places.push(at);
         }
+        if (state.over) return state.over;
         if (state.ended) {
             await sleep(2000);
             await happened(events);
@@ -130,7 +132,8 @@ async function main() {
     doing('The world is being opened');
     await startGame({ options: GAME_OPTIONS, film: !!film });
     const describes = await open(saved?.world ?? world);
-    const brain = await serve(listen(events, state));
+    const real = claude ? realBrain(why => { state.over = why; }) : null;
+    const brain = await serve(listen(events, state), { think: real?.think });
     startBot(brain.url, orders, saved);
     await until('the bot to be in the game', () => relay.connections > 0 && relayOpen(), 60);
     await focus();
@@ -144,7 +147,7 @@ async function main() {
     await run('scoreboard objectives add died deathCount');
     await run('scoreboard players reset TestOwner died');
     await driver('motion'); // what was before does not belong to the day
-    const dir = begin({ scenario: chapter ? `The big run, only ${chapter}` : 'The big run', world, agent: 'client-courses', stand_in: true, machine: process.platform === 'win32' ? 'this PC' : 'nzxt', ...about }, { folder: recordings });
+    const dir = begin({ scenario: chapter ? `The big run, only ${chapter}` : 'The big run', world, agent: 'client-courses', stand_in: !claude, machine: process.platform === 'win32' ? 'this PC' : 'nzxt', ...about }, { folder: recordings });
     await driver('tape', { folder: dir, ...film ? { film: FILM } : {} });
     if (!saved) {
         relay.from_mod.length = 0;
@@ -169,7 +172,7 @@ async function main() {
     writeRun(dir, { ...readRunJson(dir), chapters });
     writeEvents(dir, [...all, ...chapters.map(({ from, id, title }) => ({ n: from, tick: rows[from].tick, wall: rows[from].wall, kind: 'chapter', text: title, data: { id } }))].sort((a, b) => a.n - b.n || a.wall - b.wall));
     writeFileSync(path.join(dir, 'bot.log'), bot.text.slice(-400000));
-    process.send?.({ day: { dir, result, carried, seconds: Math.round(rows.length / 20), chapters: chapters.map(({ id }) => id), spans: chapters.map(({ from, to }) => Math.round((to - from + 1) / 20)), questions: all.filter(({ kind }) => kind === 'question').length } });
+    process.send?.({ day: { dir, result, carried, seconds: Math.round(rows.length / 20), chapters: chapters.map(({ id }) => id), spans: chapters.map(({ from, to }) => Math.round((to - from + 1) / 20)), questions: all.filter(({ kind }) => kind === 'question').length, claude: real?.used ?? null } });
     await brain.close();
 }
 

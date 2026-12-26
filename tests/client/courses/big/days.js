@@ -22,13 +22,14 @@ export function describeDay({ dir, result, seconds, chapters, questions }) {
     return `${result}, ${seconds} s, of these ${Math.round(thought)} s thinking over ${questions} questions; ${chapters.join(' > ')}; odd moments: ${Object.entries(counts).map(([kind, count]) => `${KINDS[kind].name} ${count}`).join(', ') || 'none'}`;
 }
 
-/** @param {{repeats: number, games: number, name: string, world: string, film: boolean, starts: boolean, chapters: string[]}} how - filmed days go where the owner is shown them. starts
+/** @param {{repeats: number, games: number, name: string, world: string, film: boolean, starts: boolean, claude: boolean, chapters: string[]}} how - filmed days go where the owner is shown them. starts
  * saves the start of every chapter, and chapters are then played alone from there */
-export async function playDays({ repeats, games, name, world, film = false, starts = false, chapters = [null] }) {
+export async function playDays({ repeats, games, name, world, film = false, starts = false, claude = false, chapters = [null] }) {
     const out = path.join(here, '../results', name);
-    const recordings = film ? recordings_folder() : path.join(out, 'recordings');
+    // claude_day.js brings those of Claude to where they belong
+    const recordings = film && !claude ? recordings_folder() : path.join(out, 'recordings');
     mkdirSync(recordings, { recursive: true });
-    const about = { world, recordings, film, commit: git('rev-parse', 'HEAD'), branch: git('rev-parse', '--abbrev-ref', 'HEAD'), command: `node tests/client/courses/run.js ${process.argv.slice(2).join(' ')}` };
+    const about = { world, claude, recordings, film, commit: git('rev-parse', 'HEAD'), branch: git('rev-parse', '--abbrev-ref', 'HEAD'), command: `node tests/client/courses/run.js ${process.argv.slice(2).join(' ')}` };
     const days = [];
     const saved = (number) => path.join(out, 'starts', String(number));
     const jobs = chapters.flatMap(chapter => Array.from({ length: repeats }, () => chapter));

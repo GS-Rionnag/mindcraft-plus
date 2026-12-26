@@ -17,6 +17,8 @@
 //   --minutes <n>               it is ended after so long, 120 if not given
 //   --with <file or folder>     something git ignores that the command needs. Can be given more than once
 //   --env <NAME>                an environment variable to take along, or NAME=value. Can be given more than once
+//   --claude                    lets the command ask the owner's Claude. Only the filmed days that they allowed, see big/claude_day.js in
+//                               tests/client/courses: everything else is refused
 //   --no-back                   leave the files it made there
 //   --host <name>               the ssh name of the machine, nzxt if not given (or MINDCRAFT_TEST_HOST). local is this machine, without ssh:
 //                               agent.mjs is for that
@@ -41,6 +43,8 @@ const SECRETS = /(^|\/)(keys\.json.*|\.env(\..*)?|.*\.pem|id_[a-z0-9]+|credentia
 const LOOKS_LIKE_ONE = /(^|\/)keys\.example\.json$/i;
 const MAX_WITH_MB = 100;
 
+const CLAUDE_DAY = /^node tests\/client\/courses\/run\.js --suite big --courses day --film --claude --name claude-[\w-]+$/; // as in there.mjs
+
 const usage = (problem) => {
     console.error(problem);
     console.error('Usage: remote.mjs [--from <folder or commit>] [--cores n] [--games n] [--first | --last] [--memory GB] [--minutes n] [--with path] [--env NAME] [--no-back] [--host name] -- <command>');
@@ -51,16 +55,18 @@ const split = process.argv.indexOf('--');
 let command = split < 0 ? [] : process.argv.slice(split + 1);
 if (!command.length) usage('There is no command after --.');
 if (command.length === 1 && /\s/.test(command[0])) command = ['bash', '-c', command[0]]; // a whole line for a shell
-const options = { from: null, cores: 0, memory: 0, minutes: 120, with: [], env: [], back: true, games: 0, first: false, last: false, host: process.env.MINDCRAFT_TEST_HOST ?? 'nzxt' };
+const options = { from: null, cores: 0, memory: 0, minutes: 120, with: [], env: [], back: true, games: 0, first: false, last: false, claude: false, host: process.env.MINDCRAFT_TEST_HOST ?? 'nzxt' };
 for (let args = process.argv.slice(2, split); args.length;) {
     const name = args.shift().replace(/^--/, '');
     if (name === 'no-back') options.back = false;
-    else if (name === 'first' || name === 'last') options[name] = true;
+    else if (name === 'first' || name === 'last' || name === 'claude') options[name] = true;
     else if (!(name in options) || !args.length) usage(`Unknown option or no value: --${name}`);
     else if (Array.isArray(options[name])) options[name].push(args.shift());
     else if (typeof options[name] === 'number') options[name] = Number(args.shift());
     else options[name] = args.shift();
 }
+// there.mjs refuses it as well
+if (options.claude && (options.games !== 1 || !CLAUDE_DAY.test(command.join(' ')))) usage('--claude is only for the filmed days that the owner allowed. Start one with node tests/client/courses/big/claude_day.js');
 options.cores ||= options.games ? 2 * options.games : 4;
 options.memory ||= options.games ? 3 * options.games : 4;
 if (![options.cores, options.memory, options.minutes].every(n => n > 0)) usage('--cores, --memory and --minutes have to be numbers above 0.');
@@ -284,7 +290,7 @@ env.TEST_RUN_BY ??= process.env.ORCA_AGENT_SESSION_ID ?? '';
 env.TEST_RUN_FOR ??= path.basename(root);
 
 const id = `${Date.now()}-${randomBytes(3).toString('hex')}`;
-const speech = { cores: options.cores, memory: options.memory, minutes: options.minutes, games: options.games, first: options.first, last: options.last };
+const speech = { cores: options.cores, memory: options.memory, minutes: options.minutes, games: options.games, first: options.first, last: options.last, claude: options.claude };
 let stop = () => process.exit(130);
 
 /** Runs it there. refused is whether there was no connection at all, so that nothing has begun. */

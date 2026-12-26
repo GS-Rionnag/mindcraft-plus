@@ -11,7 +11,7 @@
 import { Buffer } from 'node:buffer';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, statfsSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, statfsSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
@@ -360,6 +360,27 @@ function surroundings(temp, more = {}) {
         MINDCRAFT_TESTS_DIR: at('state', 'runs'), CLIENT_SLOT_DIR: at('state', 'slots'), ...others };
 }
 
+// ---- Claude, for the filmed days that the owner allowed ----
+
+const CLAUDE_DAY = /^node tests\/client\/courses\/run\.js --suite big --courses day --film --claude --name claude-[\w-]+$/;
+// Claude Code finds its sign-in by the home folder, and a run has another one. Only this program gets the owner's, and nothing here looks into it or
+// writes down where it is. It tells the model which folder it runs in, so that is an empty one whose name says nothing
+const SIGNED_IN = `#!/bin/sh
+HOME=$(getent passwd "$(id -u)" | cut -d: -f6)
+export HOME
+cd "$MINDCRAFT_CLAUDE_FOLDER" || exit 1
+PATH="$HOME/.local/bin:$PATH" exec claude "$@"
+`;
+
+/** What a run needs to ask Claude, for its surroundings. end removes it. */
+function claudeFor(spec, temp) {
+    if (!spec.claude) return { env: {}, end() {} };
+    const folder = mkdtempSync('/tmp/day-');
+    const program = path.join(temp, 'claude');
+    writeFileSync(program, SIGNED_IN, { mode: 0o700 });
+    return { env: { MINDCRAFT_CLAUDE: program, MINDCRAFT_CLAUDE_FOLDER: folder }, end: () => rmSync(folder, { recursive: true, force: true }) };
+}
+
 // ---- cleaning up ----
 
 const runDir = (id) => at('runs', id);
@@ -454,6 +475,7 @@ function results(dir, since) {
 // ---- running ----
 
 async function run(spec, lines) {
+    if (spec.claude && (spec.games !== 1 || spec.folder || !CLAUDE_DAY.test(spec.command.join(' ')))) throw new Error('--claude is only for the filmed days that the owner allowed');
     let over = null; // why it was ended, and the exit code for that
     let child = null;
     const end = (why, code) => {
@@ -500,15 +522,17 @@ async function run(spec, lines) {
     note(`running on ${cpus.length} threads of ${os.hostname()}`);
     const pace = path.join(PACE, spec.id);
     if (spec.games) mkdirSync(pace, { recursive: true });
+    const claude = claudeFor(spec, temp);
     const before = [...group(!!spec.games, spec.id, spec.memory), 'nice', '-n', '10', 'taskset', '-c', cpus.join(',')];
     child = spawn(before[0], [...before.slice(1), ...spec.command], { cwd: path.join(dir, spec.folder), detached: true, stdio: ['ignore', 'inherit', 'inherit'],
-        env: surroundings(temp, { ...spec.env, ...(spec.games ? { CLIENT_TEST_SLOT: String(slot), MINDCRAFT_TESTS_PACE: pace, JAVA_TOOL_OPTIONS: `-XX:ActiveProcessorCount=${GAME_THREADS}` } : {}), MINDCRAFT_TESTS_RUN: spec.id }) });
+        env: surroundings(temp, { ...spec.env, ...claude.env, ...(spec.games ? { CLIENT_TEST_SLOT: String(slot), MINDCRAFT_TESTS_PACE: pace, JAVA_TOOL_OPTIONS: `-XX:ActiveProcessorCount=${GAME_THREADS}` } : {}), MINDCRAFT_TESTS_RUN: spec.id }) });
     const code = await new Promise(resolve => {
         child.on('error', error => { note(error.message); resolve(127); });
         child.on('exit', (code, signal) => resolve(code ?? 128 + (os.constants.signals[signal] ?? 0)));
     });
     if (code === 137 && !over) note(`something was killed. If it grew very fast, it may have gone over ${spec.memory * WALL_MEMORY} GB, ${WALL_MEMORY} times what it asked for with --memory`);
     killRun(spec.id, child.pid); // what it left running
+    claude.end();
     rmSync(pace, { recursive: true, force: true });
     clearInterval(watch);
     const { found, changed } = results(dir, began);

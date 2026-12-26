@@ -22,6 +22,7 @@ compare it with how it went in the whole day.
 | --- | --- |
 | `index.js` | the goal, and the chapters: found afterwards in what was written down. Another order, or one that never comes, is a result and no fault |
 | `brain.js` | decides in place of a model |
+| `claude.js`, `claude_day.js` | the real model in place of the stand-in, its limits, and the count of its days |
 | `day.js`, `days.js` | play one day in one game, and several at once |
 | `starts.js` | saves the starts of chapters, and gives the bot back what it knew |
 | `faults.js` | lists what went wrong in a set of days, by chapter and in how many of them, and the chapters that never came: `faults.js results/<name>/recordings` |
@@ -37,6 +38,16 @@ compare it with how it went in the whole day.
 requests, and writes its notes when the bot shortens the conversation. **It knows how the game is played and nothing about this land.** Every place it
 names is in the request, or 20 to 40 blocks away towards something that is; a unit test checks each answer. Do not teach it a place, a seed or a chapter to make
 a day go better. How long it thinks is made up, by a fixed list.
+
+**The real Claude** plays only filmed days: the owner allowed three on one day of the calendar, over all agents, and 60 questions in each.
+
+```
+node tests/client/courses/big/claude_day.js
+```
+
+That books the day in `claude_days.json` beside the recordings on this PC, refuses a fourth, plays on nzxt through the bot's own class for Claude Code, and writes
+down how many questions it took. Of all that runs there only the program `claude` gets the owner's home folder, for its sign-in. If it is not signed in, the
+day ends: ask the owner, and do not try another way. What Claude said, which model it was and how long it took are the `answer` events of the recording.
 
 ## The land
 
