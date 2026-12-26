@@ -255,7 +255,7 @@ export function cliffCourses(many, luck = 1) {
 }
 
 const RUNS = 3;
-/** Who goes the walks. They know only what they saw, and have a person's uneven hands. */
+/** Who goes the walks. They know only what they saw. The planner has a person's uneven hands, as in the game. */
 export const STYLES = {
     walker: { walker: true },
     hop: { walker: true, hop: true }, // the walker that jumps as it sprints
@@ -264,14 +264,17 @@ export const STYLES = {
     before: { settings: { ...EASY, eyes_from: 5, eyes_to: 35, pitch: 12, blind: 0, deep: 0, deepest: 12, sure: 0, stops: false, astray: false, slips_near_holes: 6, tries_near_holes: 300, work: 1e9 }, view: CALM }, // as the owner saw it in calm.mp4
 };
 
-async function run({ course: { ground, tunnel: at, bend, slant, ridge, one, name }, style, variant = {}, exact, seed }) {
+/** The walker's keys go to the mod as it says. With a person's hands a jump came a tick late once in a while, and it fell where in the game it does not. */
+const STEADY = { unsteady: null, mouse: null };
+
+async function run({ course: { ground, tunnel: at, bend, slant, ridge, one, name }, style, variant = {}, exact, shaky, seed }) {
     const terrain = ground ? surveyed(ground) : slant !== undefined ? slanted(slant).terrain : ridge ? niches(ridge).terrain : tunnel({ seed: at, bend }).terrain, how = STYLES[variant.of ?? style], { settings, view } = variant;
     const { later, unsteady, mouse } = exact ? {} : handsOf('person', 'fast', seed);
     // the walker looks for its way for a time and not for a number of steps, so it goes otherwise each time
     const go = variant.src && (await import(pathToFileURL(path.resolve(variant.src, 'body/skills/travel.js')))).travel;
-    if (how.walker) return { course: name, style, seed, ...await walkIt(terrain, one, { unsteady, mouse, go, hop: how.hop && { ...HOP, ...settings } }) };
+    if (how.walker) return { course: name, style, seed, ...await walkIt(terrain, one, { ...shaky ? { unsteady, mouse } : STEADY, go, hop: how.hop && { ...HOP, ...settings } }) };
     const effort = { ...how.settings.effort, ...settings?.effort };
-    const done = await goIt(terrain, one, { rules: variant.rules, seed, later, style: how.style && { name: how.style, seed }, unsteady, mouse, view: { ...LIMITS, ...how.view, ...view }, settings: { ...how.settings, ...settings, effort } }, exact ? {} : handsOf('person', 'fast', seed + 500));
+    const done = await goIt(terrain, one, { rules: variant.rules, seed, later, style: how.style && { name: how.style, seed }, unsteady, mouse, view: { ...LIMITS, ...how.view, ...view }, settings: { ...how.settings, ...settings, effort } }, shaky ? handsOf('person', 'fast', seed + 500) : STEADY);
     return { course: name, style, seed, ...done };
 }
 
@@ -330,7 +333,7 @@ async function main() {
     const option = (name, other) => { const at = process.argv.indexOf(name); return at < 0 ? other : process.argv[at + 1]; };
     const ground = process.argv.includes('--second') ? SECOND : process.argv.includes('--held-out') ? HELD_OUT : PRACTICE, variants = JSON.parse(option('--variants', '{}')), styles = [...option('--styles', Object.keys(STYLES).join()).split(',').filter(style => style), ...Object.keys(variants)], times = Number(option('--runs', RUNS));
     const where = option('--only', ''), out = option('--out', null);
-    const cliffs = Number(option('--cliffs', 0)), jobs = (cliffs ? cliffCourses(cliffs, Number(option('--luck', 1))) : groundCourses(ground)).filter(({ name }) => new RegExp(where).test(name)).flatMap(course => styles.flatMap(style => Array.from({ length: times }, (_, i) => ({ course, style, variant: variants[style], exact: process.argv.includes('--exact'), seed: i + 1 }))));
+    const cliffs = Number(option('--cliffs', 0)), jobs = (cliffs ? cliffCourses(cliffs, Number(option('--luck', 1))) : groundCourses(ground)).filter(({ name }) => new RegExp(where).test(name)).flatMap(course => styles.flatMap(style => Array.from({ length: times }, (_, i) => ({ course, style, variant: variants[style], exact: process.argv.includes('--exact'), shaky: process.argv.includes('--shaky'), seed: i + 1 }))));
     const rows = await spread(jobs, fileURLToPath(import.meta.url), 'natural');
     if (out) writeFileSync(path.join(RESULTS, `${out}.json`), JSON.stringify(rows));
     report(rows, styles);

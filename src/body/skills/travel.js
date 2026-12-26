@@ -1182,7 +1182,10 @@ class Traveller {
 
         if (!state.on_ground && !state.in_water) {
             if (falling || this.airborne_to) return this._steerInAir(this.airborne_to ?? to);
-            const keys = off < 90 ? this.held_running ?? ['forward'] : [];
+            const held = this.held_running ?? ['forward'];
+            // a key to the side is for the view of when it jumped, which turns on. Kept, it steered it beside the step each time, for half a minute
+            const turned = held.includes('left') || held.includes('right') ? [...keysTowards(state, { x: to.x - state.x, z: to.z - state.z }), ...held.filter(key => key === 'sprint')] : held;
+            const keys = off < 90 ? turned : [];
             const beside = !this.burns && this._missing(keys);
             if (beside) return this._steerInAir(beside);
             const aside = keys.includes('forward') && this._besideLeaf();
