@@ -1,13 +1,15 @@
 // The recordings of runs: tests/client/recording/. No game and no film.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { KEY } from '../client/courses/lib/ticks.js';
+import { findMoments } from '../client/courses/lib/moments.js';
+import { KEY, STATE } from '../client/courses/lib/ticks.js';
 import { sameMoment } from '../client/recording/moment.js';
 import { packNote } from '../client/recording/package.js';
-import { begin, finish, isClean, list, readRecording, readRunJson, rowAt, writeEvents, writeRun } from '../client/recording/store.js';
+import { begin, finish, isClean, list, packFilm, readRecording, readRunJson, rowAt, show, writeEvents, writeRun } from '../client/recording/store.js';
 import { tell } from '../client/recording/tell.js';
 import { callers, watch } from '../client/recording/who_asked.js';
 
@@ -56,20 +58,42 @@ test('a run whose process is gone is packed by the next who reads it, and stays 
     assert.deepEqual([rows.length, run.ended, run.result], [80, null, 'broke off']);
 });
 
+test('what the owner picked as best stays until they pick another', (t) => {
+    const folder = mkdtempSync(path.join(tmpdir(), 'recordings-'));
+    t.after(() => rmSync(folder, { recursive: true, force: true }));
+    assert.deepEqual(show(folder, { latest: 'one', best: 'one' }), { latest: 'one', best: 'one', by: 'rule' });
+    assert.deepEqual(show(folder, { best: 'two', by: 'owner' }), { latest: 'one', best: 'two', by: 'owner' });
+    assert.deepEqual(show(folder, { latest: 'three', best: 'three' }), { latest: 'three', best: 'two', by: 'owner' });
+    assert.equal(show(folder, { best: 'three', by: 'owner' }).best, 'three');
+});
+
 test('a run is not clean when pictures are missing or the ticks came late', () => {
     const rows = Array.from({ length: 300 }, (_, i) => row(i));
     assert.equal(isClean(rows, { pictures: 300, repeated: 3 }), true);
     assert.equal(isClean(rows, { pictures: 300, repeated: 4 }), false);
+    // a film that broke off
+    assert.equal(isClean(rows, { width: 960, per_tick: 2 }), false);
+    assert.equal(isClean(rows, { pictures: 300, repeated: 0, error: 'the film failed' }), false);
+    assert.equal(isClean(rows, null), true);
     assert.equal(isClean(rows.map((one, i) => ({ ...one, wall: T0 + 50 * i + (i > 150 ? 300 : 0) }))), false);
     assert.equal(rowAt(rows, T0 + 499), 9);
     assert.equal(rowAt(rows, T0 - 5), 0);
 });
 
-test('a moment is found in another run at the nearest place in the same chapter and task', () => {
+test('a moment is found in another run at the nearest place in the same chapter, and of several where it did the same', () => {
     const run = (shift, task = 'goTo the mine', edition = 'a') => ({ run: { chapters: [{ id: 'mine', edition, from: 0, to: 79 }] }, events: [{ kind: 'task', n: 0, text: task }],
         rows: Array.from({ length: 80 }, (_, i) => row(Math.max(0, i - shift))) });
-    assert.deepEqual(sameMoment(run(0), 20, run(15)), { n: 35, same: true });
-    assert.deepEqual(sameMoment(run(0), 20, run(15, 'collect coal')), { n: 0, same: false });
+    assert.deepEqual(sameMoment(run(0), 20, run(15)), { n: 35, same: true, other_task: false });
+    assert.deepEqual(sameMoment(run(0), 20, run(15, 'collect coal')), { n: 35, same: true, other_task: true }, 'it was there, and that is what the owner is told');
+    assert.deepEqual(sameMoment(run(0, 'goTo [158,63,40]'), 20, run(15, 'goTo [158,63,42]')), { n: 35, same: true, other_task: false });
+    const far = run(0);
+    for (const at of far.rows) at.at = [at.at[0], at.at[1], at.at[2] + 50];
+    assert.deepEqual(sameMoment(run(0), 20, far), { n: 0, same: false, other_task: false });
+    // it comes by twice, and the second time it does what it did in the first run
+    const twice = run(0, 'collect coal');
+    twice.rows = twice.rows.map((_, i) => run(0).rows[i % 40]);
+    twice.events.push({ kind: 'task', n: 40, text: 'goTo the mine' });
+    assert.equal(sameMoment(run(0), 20, twice).n, 60);
     assert.equal(sameMoment(run(0), 20, run(15, 'goTo the mine', 'b')), null);
 });
 
@@ -117,4 +141,113 @@ test('an order says which code of the bot gave it', async () => {
     assert.equal(await new Link().ask('hold', { keys: ['forward'], on: true }), 'hold');
     assert.equal(await new Link().ask('view'), 'view');
     assert.deepEqual(written.map(({ kind, text }) => [kind, text]), [['order', 'asks to hold forward']]);
+});
+
+/** A day without a fault: 30 tasks, each a walk there or back, with a pause to think before it and a chest opened after every fifth. */
+function day() {
+    const rows = [], events = [];
+    let x = 0;
+    const add = (count, more) => { for (let i = 0; i < count; i++) { const n = rows.length; rows.push({ ...row(n), at: [x += more.way ?? 0, 64, 0], keys: more.way ? KEY.W : 0, target: null, waits: 0, ...more }); } };
+    for (let task = 0; task < 30; task++) {
+        add(90, { waits: 1 });
+        events.push({ n: rows.length, kind: 'task', text: `goTo ${task}` });
+        const way = task % 2 ? -0.2 : 0.2;
+        add(200, { way, yaw: way > 0 ? -90 : 90 });
+        if (task % 5 === 0) add(60, { screen: 'ContainerScreen', state: STATE.screen, yaw: way > 0 ? -90 : 90 });
+    }
+    return { rows, events };
+}
+
+test('a faultless day with 30 pauses to think has no odd moment, and one real stop in it is found', () => {
+    const { rows, events } = day();
+    assert.deepEqual(findMoments(rows, events), []);
+    // stands still in the middle of a walk
+    const n = events[7].n + 100;
+    for (let i = n; i < rows.length; i++) rows[i] = { ...rows[i] };
+    for (let i = n; i < n + 30; i++) Object.assign(rows[i], { at: rows[n].at, keys: 0 });
+    const found = findMoments(rows, events);
+    assert.ok(found.some(({ kind, from }) => kind === 'stop' && Math.abs(from - n) < 3), JSON.stringify(found));
+});
+
+test('being dead is one moment and no stop', () => {
+    const rows = Array.from({ length: 200 }, (_, i) => ({ ...row(i), at: [i < 50 ? i * 0.2 : i < 100 ? 10 : 100 + i * 0.2, 64, 0], flags: i >= 50 && i <= 100 ? 2 : 0, keys: KEY.W, target: null }));
+    assert.deepEqual(findMoments(rows, []).map(({ kind }) => kind), ['died']);
+});
+
+const films = { skip: ['ffmpeg', 'ffprobe'].some(program => spawnSync(program, ['-version']).status !== 0) && 'there is no ffmpeg' };
+const FILM = { width: 64, height: 36, per_tick: 2 };
+const GONE = 2 ** 30; // no process has this number
+
+/** A recording of 40 rows with a film of so many pictures. */
+function filmed(folder, pictures, about = {}) {
+    const dir = begin({ film: FILM, ...about }, { folder, id: String(pictures) + Object.keys(about) });
+    writeFileSync(path.join(dir, 'ticks.jsonl'), Array.from({ length: 40 }, (_, i) => `${JSON.stringify(row(i))}\n`).join(''));
+    if (pictures) assert.equal(spawnSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=64x36:rate=40', '-frames:v', String(pictures), '-c:v', 'libx264', path.join(dir, 'film.mkv')]).status, 0);
+    return dir;
+}
+
+test('a film that is not whole says so, with why and how much of it there is, and the rows are kept', films, () => {
+    const folder = mkdtempSync(path.join(tmpdir(), 'films-'));
+    try {
+        const whole = filmed(folder, 80);
+        const told = { ...FILM, pictures: 80, repeated: 0 };
+        assert.deepEqual(packFilm(whole, told), told);
+        assert.equal(finish(whole, { result: 'home', film: told }).run.clean, true);
+        // ffmpeg ended in the middle, and the game told why
+        const half = filmed(folder, 30);
+        const packed = packFilm(half, { ...FILM, error: 'the film failed' });
+        assert.deepEqual(packed, { ...FILM, pictures: 30, error: 'the film failed' });
+        assert.equal(finish(half, { result: 'home', film: packed }).run.clean, false);
+        // the game was gone, or told nothing
+        assert.equal(packFilm(filmed(folder, 20), FILM).pictures, 20);
+        assert.match(packFilm(filmed(folder, 0), FILM).error, /nothing was filmed/);
+        const broken = filmed(folder, 0, { title: 'x' });
+        writeFileSync(path.join(broken, 'film.mkv'), 'no film');
+        const { error, pictures } = packFilm(broken, FILM);
+        assert.match(error, /ffmpeg/);
+        assert.equal(pictures, 0);
+        assert.ok(!existsSync(path.join(broken, 'film.mp4')));
+    } finally {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+test('a run that was ended in the middle keeps its film, and is still told apart from one that ended', films, () => {
+    const folder = mkdtempSync(path.join(tmpdir(), 'films-'));
+    try {
+        const dir = filmed(folder, 60, { pid: GONE });
+        writeEvents(dir, [{ wall: T0 + 500, kind: 'question', text: 'what next', data: {} }]);
+        const { run, rows, events } = readRecording(dir);
+        assert.equal(run.ended, null);
+        assert.equal(run.result, 'broke off');
+        assert.deepEqual(run.film, { ...FILM, pictures: 60, error: 'the run broke off' });
+        assert.ok(existsSync(path.join(dir, 'film.mp4')) && !existsSync(path.join(dir, 'film.mkv')));
+        assert.deepEqual([rows.length, events.length], [40, 1]);
+    } finally {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+test('a picture in a note is that of the row in its name, also the last one of the film', films, () => {
+    const folder = mkdtempSync(path.join(tmpdir(), 'films-'));
+    try {
+        for (const per_tick of [1, 2, 3]) {
+            // every row is six levels brighter than the one before
+            const dir = filmed(folder, 0, { film: { ...FILM, per_tick }, [`per${per_tick}`]: true });
+            const made = spawnSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', `color=black:size=64x36:rate=${20 * per_tick},format=gray,geq=lum='6*floor(N/${per_tick})'`, '-frames:v', String(40 * per_tick), '-c:v', 'libx264', '-qp', '10', '-pix_fmt', 'yuv420p', path.join(dir, 'film.mp4')], { encoding: 'utf8' });
+            assert.equal(made.status, 0, made.stderr);
+            finish(dir, { result: 'done', film: { ...FILM, per_tick, pictures: 40 * per_tick, repeated: 0 } });
+            const note_dir = path.join(dir, 'notes', '1');
+            mkdirSync(note_dir, { recursive: true });
+            writeFileSync(path.join(note_dir, 'note.json'), JSON.stringify({ number: 1, from: 10 * per_tick, to: 39 * per_tick, rows: [10, 39], text: 'x', lines: [] }));
+            packNote(note_dir);
+            const levels = [10, 16, 22, 27, 33, 39].map(n => spawnSync('ffmpeg', ['-loglevel', 'error', '-i', path.join(note_dir, `row-${n}.jpg`), '-vf', 'scale=1:1,format=gray', '-f', 'rawvideo', '-']).stdout[0]);
+            // the steps say it, whatever the range of the colours is
+            const step = (levels[5] - levels[0]) / 29;
+            assert.ok(step > 4, levels.join());
+            [10, 16, 22, 27, 33, 39].forEach((n, i) => assert.ok(Math.abs(levels[i] - (levels[0] + (n - 10) * step)) < step / 2, `${per_tick} a tick: ${levels.join()}`));
+        }
+    } finally {
+        rmSync(folder, { recursive: true, force: true });
+    }
 });

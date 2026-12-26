@@ -1,29 +1,33 @@
 // Measures how it digs in a real client: how long from one block that broke to the first crack in the next, how much the button is
-// down, and how far the view turns for a block. With --film it also takes a picture every tick,
-// which needs CLIENT_TEST_WINDOW=1.
+// down, and how far the view turns for a block. With --film it also films each time, beside the rows of its ticks, in
+// client-mod/run/<slot>/films/dig-<scene>-<name>-<time>.
 //
 // Usage: node tests/client/digging.js [--times 3] [--out file.json] [--film name] [scene ...]
 
-import { writeFileSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import process from 'node:process';
 import { connected, startAgent } from './lib/agent.js';
 import { check, count, killAll, seconds, sleep } from './lib/checks.js';
-import { driver, endGame, focus, home, newWorld, removeWorld, server, startGame } from './lib/game.js';
+import { driver, endGame, focus, home, newWorld, pace as evenness, removeWorld, server, startGame } from './lib/game.js';
 import { connectApp } from './lib/outside.js';
-import { removeTemp } from './lib/places.js';
+import { game, removeTemp } from './lib/places.js';
 import { startRelay } from './lib/relay.js';
 import { task } from './lib/task.js';
+import { about, part } from './lib/wall.js';
 
 const args = process.argv.slice(2);
 const option = (name) => args.includes(name) ? args.splice(args.indexOf(name), 2)[1] : null;
 const times = Number(option('--times') ?? 3);
 const out = option('--out');
 const film = option('--film');
+const FILM = { width: 960, height: 540, per_tick: 2 };
 const F = -50; // the feet
 
 const seam = (block, ...boxes) => boxes.map(box => `fill ${box} ${block}`);
 /** What each builds, where it starts, and the task. All of it is in a large block of stone, with a room of 5 by 5 and 4 high. */
 const SCENES = {
+    'stair': [[], ['digDown', { distance: 8 }]],
     // two high, six ahead and then five to the side
     'tunnel': [seam('coal_ore', `0 ${F} 3 0 ${F + 1} 8`, `1 ${F} 8 5 ${F + 1} 8`), ['collectBlocks', { type: 'coal_ore', num: 22 }]],
     'trunk': [seam('oak_log', `0 ${F} 2 0 ${F + 3} 2`), ['collectBlocks', { type: 'oak_log', num: 4 }]],
@@ -50,9 +54,10 @@ export function pace(ticks) {
 }
 
 async function main() {
+    about('The bot digs a tunnel, a tree trunk and an ore vein, and each pause between two blocks is measured');
     startRelay();
     startAgent([]);
-    await startGame();
+    await startGame({ film: !!film });
     await newWorld();
     await connected();
     await focus();
@@ -62,6 +67,7 @@ async function main() {
     for (const [name, [build, [skill, params]]] of Object.entries(SCENES)) {
         if (args.length && !args.includes(name)) continue;
         for (let i = 0; i < times; i++) {
+            part({ n: i + 1, of: times, name, about: `The bot digs a ${name}` });
             await focus();
             await app.call('stop');
             await server('gamemode creative @a');
@@ -70,11 +76,17 @@ async function main() {
             await server('gamemode survival @a');
             await app.call('resume', { restart_task: false });
             await sleep(film ? 11000 : 800); // what stands in the chat fades
+            const folder = path.join(game, 'films', `dig-${name}-${film}-${i + 1}`);
+            if (film) {
+                rmSync(folder, { recursive: true, force: true });
+                await driver('tape', { folder, film: FILM });
+            }
+            await driver('pace');
             await driver('digging');
-            if (film && i === 0) await driver('film', { name: `dig-${name}-${film}-` });
             const result = await task(app, skill, params);
-            if (film) await driver('film');
             const { ticks } = await driver('digging');
+            console.log(`      ${await evenness()}`);
+            if (film) await driver('tape', { stop: true });
             const measured = pace(ticks);
             results.push({ name, ...measured, done: result.done, seconds: result.seconds });
             check(`${name}, time ${i + 1}: ${measured.broken} blocks in ${measured.ticks} ticks, ${measured.median} ticks from a break to the next crack, turned ${measured.turned} a block, pressed ${measured.presses} times`,
@@ -83,7 +95,6 @@ async function main() {
     }
     if (out) writeFileSync(out, JSON.stringify(results));
     await home();
-    await sleep(film ? 3000 : 0); // the last pictures are still being written
     await app.close();
 }
 

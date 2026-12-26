@@ -6,7 +6,9 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BiConsumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -20,8 +22,11 @@ import net.minecraft.tags.FluidTags;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.NeutralMob;
+import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.EnderMan;
+import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.AbstractBannerBlock;
@@ -77,6 +82,11 @@ public final class Sight {
         return new Sight(Minecraft.getInstance());
     }
 
+    /** How many degrees one sees to either side of the middle of the view. */
+    public double halfWidth() {
+        return Math.toDegrees(Math.atan(tanSide));
+    }
+
     /** How far one can see through what is over the eyes. Rounded down from the game's fog. */
     private static double clearDistance(LocalPlayer player) {
         if (player.isEyeInFluid(FluidTags.LAVA)) return 1;
@@ -122,10 +132,13 @@ public final class Sight {
         }, world -> null);
     }
 
-    /** Whether nothing opaque is between the eye and the point, leaving out the block at target itself. */
+    /**
+     * Whether nothing opaque is between the eye and the point, leaving out the block at target itself. A chunk that is not there
+     * reads as air, but the game may not draw what is behind it, so nothing is clear through one.
+     */
     boolean clear(Vec3 point, BlockPos target) {
         return BlockGetter.traverseBlocks(eye, point, level,
-            (world, pos) -> pos.equals(target) ? Boolean.TRUE : stops(world.getBlockState(pos), pos, eye, point) ? Boolean.FALSE : null,
+            (world, pos) -> pos.equals(target) ? Boolean.TRUE : !hasChunk(pos) || stops(world.getBlockState(pos), pos, eye, point) ? Boolean.FALSE : null,
             world -> Boolean.TRUE);
     }
 
@@ -141,7 +154,11 @@ public final class Sight {
     }
 
     boolean loaded(BlockPos pos) {
-        return level.isInsideBuildHeight(pos.getY()) && level.getChunkSource().hasChunk(pos.getX() >> 4, pos.getZ() >> 4);
+        return level.isInsideBuildHeight(pos.getY()) && hasChunk(pos);
+    }
+
+    private boolean hasChunk(BlockPos pos) {
+        return level.getChunkSource().hasChunk(pos.getX() >> 4, pos.getZ() >> 4);
     }
 
     boolean sees(BlockPos pos, BlockState state) {
@@ -155,6 +172,7 @@ public final class Sight {
             return false;
         }
         AABB box = shape.bounds().move(pos);
+        if (box.contains(eye)) return true; // none of its sides faces who stands in it, as in tall grass
         for (Direction side : Direction.values()) {
             Vec3 normal = new Vec3(side.getStepX(), side.getStepY(), side.getStepZ());
             Vec3 half = new Vec3(box.getXsize() / 2, box.getYsize() / 2, box.getZsize() / 2);
@@ -210,11 +228,21 @@ public final class Sight {
             block.addProperty("top", collision.max(Direction.Axis.Y));
         }
         if (!state.getFluidState().isEmpty()) block.addProperty("liquid", true);
+        if (state.getFluidState().isSource()) block.addProperty("source", true);
         if (state.is(BlockTags.CLIMBABLE)) block.addProperty("climbable", true);
         state.getOptionalValue(BlockStateProperties.OPEN).ifPresent(open -> block.addProperty("open", open));
         state.getOptionalValue(BlockStateProperties.HORIZONTAL_FACING).ifPresent(facing -> block.addProperty("facing", String.valueOf(facing)));
         state.getOptionalValue(BlockStateProperties.DOUBLE_BLOCK_HALF).ifPresent(half -> block.addProperty("half", String.valueOf(half)));
         state.getOptionalValue(BlockStateProperties.HALF).ifPresent(half -> block.addProperty("half", String.valueOf(half)));
+        // which way a chest is joined to the other half of a double one, false for a small one. One sees that by its lid
+        state.getOptionalValue(BlockStateProperties.CHEST_TYPE).ifPresent(type -> {
+            Direction facing = state.getOptionalValue(BlockStateProperties.HORIZONTAL_FACING).orElseThrow();
+            switch (String.valueOf(type).toLowerCase(Locale.ROOT)) {
+                case "left" -> block.addProperty("joined", String.valueOf(facing.getClockWise()));
+                case "right" -> block.addProperty("joined", String.valueOf(facing.getCounterClockWise()));
+                default -> block.addProperty("joined", false);
+            }
+        });
         return block;
     }
 
@@ -264,6 +292,25 @@ public final class Sight {
         return open(point);
     }
 
+    private static final double SWEEP = 1.1, SWEEP_UP = 0.35, SWEEP_FROM = 3.1; // blocks. The game has 1, 0.25 and, from the player, 3
+
+    /**
+     * Whether a sword that hits a creature would sweep over somebody it must not, seen or not. The one answer here about what is not seen: it only holds a
+     * blow back, and must never be told to anybody. An enemy does not count, unless it has a name or was calm until now.
+     * @param known those who may be hit. One to spare is not among them: he may have walked on since he was last seen
+     */
+    public boolean bystander(AABB creature, Set<Integer> known) {
+        // where the game sweeps, with little room: a wider space holds back blows that would reach nobody, such as behind a wall
+        AABB space = creature.inflate(SWEEP, SWEEP_UP, SWEEP);
+        Entity me = player; // the check of what the mod uses knows these reads as those of any entity
+        for (Entity entity : level.entitiesForRendering()) {
+            if (entity == player || known.contains(entity.getId()) || !(entity instanceof LivingEntity living) || entity instanceof ArmorStand || living.isDeadOrDying()) continue;
+            if (entity instanceof Enemy && !(entity instanceof NeutralMob) && !entity.hasCustomName()) continue;
+            if (space.intersects(entity.getBoundingBox()) && me.distanceToSqr(entity) < SWEEP_FROM * SWEEP_FROM && !me.isAlliedTo(entity)) return true; // nor does it reach the own pets
+        }
+        return false;
+    }
+
     /** Whether no block is between the eye and a point, not even grass: what a click would meet. */
     public boolean open(Vec3 point) {
         return BlockGetter.traverseBlocks(eye, point, level,
@@ -276,6 +323,19 @@ public final class Sight {
         return BlockGetter.traverseBlocks(from, to, level,
             (world, pos) -> world.getBlockState(pos).getCollisionShape(world, pos).clip(from, to, pos) != null ? Boolean.FALSE : null,
             world -> Boolean.TRUE);
+    }
+
+    /** The height of the ground close below the feet of the player, or minus infinity. With some room to the sides, for the next step. */
+    public double floor(AABB player) {
+        AABB below = new AABB(player.minX - 0.25, player.minY - 1, player.minZ - 0.25, player.maxX + 0.25, player.minY + 0.01, player.maxZ + 0.25);
+        double floor = Double.NEGATIVE_INFINITY;
+        for (BlockPos pos : BlockPos.betweenClosed(BlockPos.containing(below.minX, below.minY - 1, below.minZ), BlockPos.containing(below.maxX, below.maxY, below.maxZ))) {
+            for (AABB box : level.getBlockState(pos).getCollisionShape(level, pos).toAabbs()) {
+                AABB there = box.move(pos.getX(), pos.getY(), pos.getZ());
+                if (there.intersects(below) && there.maxY <= below.maxY) floor = Math.max(floor, there.maxY);
+            }
+        }
+        return floor;
     }
 
     /** The eyes of the endermen in view, which one must not look into. */
@@ -329,26 +389,54 @@ public final class Sight {
         return id.getNamespace().equals("minecraft") ? id.getPath() : id.toString();
     }
 
-    /** Looks over the whole view with a grid of rays, a few milliseconds of it per tick. */
+    /**
+     * Looks over the whole view with a grid of rays, a few milliseconds of it per tick. They go all over the view from the
+     * beginning, so that what is in it is noticed soon, and also while the head turns: line by line, most of the view would
+     * have gone by before the rays came to it.
+     */
     public static final class Sweep implements Work {
         private final double range;
         private final Map<BlockPos, String> found = new HashMap<>();
         private final Seen memory;
+        private final Wanted wanted;
         private int next;
+        private static final int[] order = order();
 
-        public Sweep(double range, Seen memory) {
+        /** @param wanted what is looked for, to look at that first, or null */
+        public Sweep(double range, Wanted wanted, Seen memory) {
             this.range = range;
+            this.wanted = wanted;
             this.memory = memory;
+        }
+
+        /** Every place of the grid once, each next one in the widest gap the ones before left. */
+        private static int[] order() {
+            int[] order = new int[COLUMNS * ROWS];
+            boolean[] taken = new boolean[order.length];
+            int count = 0;
+            for (long n = 1; count < order.length; n++) {
+                int place = (int) (n * 0.7548776662466927 % 1 * COLUMNS) + (int) (n * 0.5698402909980532 % 1 * ROWS) * COLUMNS;
+                if (taken[place]) continue;
+                taken[place] = true;
+                order[count++] = place;
+            }
+            return order;
         }
 
         @Override
         public boolean tick() {
             Sight sight = now();
             long start = System.nanoTime();
+            if (wanted != null) {
+                wanted.look(sight, (pos, state) -> {
+                    memory.record(sight, pos, state);
+                    found.putIfAbsent(pos, name(BuiltInRegistries.BLOCK.getKey(state.getBlock())));
+                });
+            }
             while (next < COLUMNS * ROWS) {
                 if ((next & 63) == 0 && System.nanoTime() - start > NANOS_PER_TICK) return false;
-                double x = ((next % COLUMNS) + 0.5) / COLUMNS * 2 - 1;
-                double y = 1 - ((next / COLUMNS) + 0.5) / ROWS * 2;
+                double x = ((order[next] % COLUMNS) + 0.5) / COLUMNS * 2 - 1;
+                double y = 1 - ((order[next] / COLUMNS) + 0.5) / ROWS * 2;
                 next++;
                 sight.follow(sight.towards(x, y, range), (pos, state) -> {
                     memory.record(sight, pos, state);

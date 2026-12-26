@@ -10,6 +10,7 @@ import net.minecraft.world.phys.Vec3;
 final class Heights {
     private static final int STEPS = 12;
     static final double INSIDE = 0.1; // blocks within the edge of a creature and of the reach, for a click to count
+    private static final double EDGE = 0.15; // blocks
     private static final double PAST = 2; // blocks behind its middle that are looked at
 
     private Heights() {}
@@ -18,6 +19,17 @@ final class Heights {
     static double[] of(AABB creature, Vec3 eye, double yaw, double low, double high) {
         double front = front(creature, eye, yaw);
         return new double[] {pitch(creature.minY + creature.getYsize() * high - eye.y, front), pitch(creature.minY + creature.getYsize() * low - eye.y, front)};
+    }
+
+    /**
+     * The pitches between which a click may hit it at all: from its top at the far side, which one sees from above, to its feet at the front.
+     * Behind a fence, high up or under a ledge only a little of that is free.
+     */
+    static double[] whole(AABB creature, Vec3 eye, double yaw) {
+        double front = front(creature, eye, yaw);
+        double up = creature.maxY - EDGE - eye.y;
+        double back = front + Math.min(creature.getXsize(), creature.getZsize());
+        return new double[] {Math.min(pitch(up, front), pitch(up, back)), pitch(creature.minY + EDGE - eye.y, front)};
     }
 
     /** The direction to a point, or the other one when that is straight above or below. */

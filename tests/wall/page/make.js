@@ -25,7 +25,7 @@ export function dayOf(at) {
 
 const inner = (text) => text[0].toLowerCase() + text.slice(1).replace(/\.$/, '');
 
-/** Writes what of the owner's wishes is in the version on the screen, and what is not. */
+/** Writes what of the owner's wishes is in the version on the screen, and what is not: one line, and all of it by a click. */
 export function drawVersion(box, version) {
     const text = JSON.stringify(version);
     if (box.dataset.drawn === text) return;
@@ -34,12 +34,14 @@ export function drawVersion(box, version) {
     if (!version) return;
     const { known, missing, there, building } = version;
     const all = (sentences) => `${sentences.map(inner).join('; ')}.`;
-    const lines = [
-        !known ? make('p', '', make('b', '', 'Version not known')) : missing.length ? make('p', '', make('b', '', 'Not in this version yet: '), all(missing)) : null,
-        building.length ? make('p', 'building', 'Still being worked on: ', all(building)) : null,
-        there.length ? make('details', '', make('summary', '', `Already in this version (${there.length})`), make('p', '', all(there))) : null,
-    ];
-    box.replaceChildren(...lines.filter(line => line));
+    const parts = [['Not in this version yet', known ? missing : []], ['Still being worked on', building], ['Already in this version', there]].filter(([, sentences]) => sentences.length);
+    const short = [!known && 'Version not known', ...parts.map(([words, { length }]) => `${words}: ${length}`)].filter(text => text).join('. ');
+    if (!short) return void (box.hidden = true);
+    if (!parts.length) return box.replaceChildren(make('p', '', short));
+    const open = !!box.querySelector('details')?.open;
+    const fold = make('details', '', make('summary', '', `Your wishes. ${short}`), ...parts.map(([words, sentences]) => make('p', '', make('b', '', `${words}: `), all(sentences))));
+    fold.open = open;
+    box.replaceChildren(fold);
 }
 
 /** What the browser says when there is no server, in words that help. */

@@ -35,6 +35,10 @@ function hashOf(dir, parts = null) {
     return hash.digest('hex').slice(0, 10);
 }
 
+/** The hashes of the code in a checkout, as copyCode gives them for a candidate. */
+export const codeIn = (dir) => ({ src: hashOf(path.join(dir, 'src')), mod: hashOf(path.join(dir, 'client-mod'), ['input-only-allowed.txt', 'src/main']),
+    rest: hashOf(dir, [...PARTS.filter(part => part !== 'src' && !part.startsWith('client-mod')), LIMITS]) });
+
 /** Reads "base", "name=where" or "where", where being a folder with the code in it, or a commit or branch. */
 export function readSpec(text) {
     const named = text.match(/^([\w.-]+)=(.+)$/);

@@ -281,8 +281,10 @@ addEventListener('resize', drawMarks);
 // ---- what was asked ----
 
 /** Two pieces of film side by side, which begin again together. */
-function pairOf({ before, now: after }) {
-    const both = [['Before', before], ['Now', after]].map(([words, { film: id, from_s, to_s }]) => {
+const PLACES = { other: 'Now, at the same place. It did something else there', start: 'Now, from the start of this part' };
+
+function pairOf({ before, now: after, place }) {
+    const both = [['Before', before], [PLACES[place] ?? 'Now', after]].map(([words, { film: id, from_s, to_s }]) => {
         const player = make('video');
         Object.assign(player, { muted: true, playsInline: true, preload: 'metadata', src: `${film_of(id)}#t=${from_s}` });
         return { words, player, from_s, to_s };

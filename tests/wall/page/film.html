@@ -23,7 +23,8 @@
 <div id="told" hidden>
     <p id="summary"></p>
     <button id="best" type="button">This is the best</button>
-    <ul id="notices"></ul>
+    <a id="newer" hidden>A newer run is there</a>
+    <details id="notices_box"><summary id="notice"></summary><ul id="notices"></ul></details>
 </div>
 <div id="version" class="version" hidden></div>
 <main id="film" hidden>
@@ -43,6 +44,7 @@
             <span class="gap"></span>
             <button id="draw" type="button" aria-pressed="false" title="D">Draw</button>
             <button id="undo" type="button" title="Ctrl+Z">Take back</button>
+            <button id="large" type="button" aria-pressed="false" title="F">Whole window</button>
         </div>
         <canvas id="whole" role="slider" tabindex="0" aria-label="The whole film" aria-valuemin="0"></canvas>
         <canvas id="near" aria-label="The frames around this one. Drag to mark a stretch"></canvas>
@@ -76,6 +78,7 @@
                 <dt><kbd>Up</kbd> <kbd>Down</kbd></dt><dd>faster and slower</dd>
                 <dt><kbd>I</kbd> <kbd>O</kbd></dt><dd>the stretch begins, ends here</dd>
                 <dt><kbd>R</kbd></dt><dd>repeat the stretch</dd>
+                <dt><kbd>F</kbd></dt><dd>the picture in the whole window, and back</dd>
                 <dt><kbd>D</kbd></dt><dd>draw on the picture</dd>
                 <dt><kbd>N</kbd></dt><dd>stop, mark the last 3 seconds, write the note</dd>
                 <dt>Wheel</dt><dd>more or fewer frames in the lower strip</dd>

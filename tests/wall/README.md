@@ -26,8 +26,8 @@ in, or makes one named "Test wall (mail)". Close that one only if you no longer 
 the films. `/film` and `/live` always lead to the one and the other.
 
 `/film` opens on the newest run that was filmed, or on a film with notes that are not sent. Above it stands how far the run came, its time without
-thinking, and how that compares with the last run of the same scenario; below it are its chapters. Play jumps over thinking and being stuck, and
-says so on the picture. `N` stops the film, marks the last 3 seconds and goes to the text.
+thinking, and how that compares with the last run of the same scenario (not when both are of one commit, or one was not clean); below it are its chapters. Play jumps over thinking and being stuck, and
+says so on the picture. `N` stops the film, marks the last 3 seconds and goes to the text. `F` shows the picture in the whole window.
 
 - A run is a folder in `%LOCALAPPDATA%\mindcraft-plus-tests\recordings` (`TEST_WALL_RECORDINGS`). [client/recording](../client/recording/README.md)
   writes it and says what is in it. `shown.json` beside the runs names the latest and the best one.
@@ -36,7 +36,7 @@ says so on the picture. `N` stops the film, marks the last 3 seconds and goes to
   `understood`, `changing`, `look` (with the newer run to look at) and `kept`. Only the owner says "Good", "Not yet" and "Not what I meant", on the page.
   "Not what I meant" can be said at any time, since the agent may have moved the note on while it was written. An answer whose mail did not go out says so at the note.
 - A number is never given twice. A deleted note is `notes/dropped-<number>` until the next one is deleted, then that folder is empty.
-- "Show me what changed" plays before and now side by side, from the nearest place in the same chapter and task (`client/recording/moment.js`).
+- "Show me what changed" plays before and now side by side, from the nearest place in the same chapter, and says when it did something else there (`client/recording/moment.js`).
 
 These folders hold the owner's words and pictures. They never go to another computer or into the repository; there a note is only its number.
 
@@ -45,7 +45,7 @@ These folders hold the owner's words and pictures. They never go to another comp
 The list is `~/.orca/bots/mindcraft/memory/training/wishes.json` (`TEST_WALL_WISHES`):
 `[{"id", "say": "<a plain sentence>", "about": ["dig", "walk"], "state": "being built" | "being checked" | "in main", "commit", "since": "2026-12-25"}]`.
 
-- Above a film and a big test stands what is not in that version yet, what is still being worked on, and, folded in, what is in it. A tile says
+- Above a film and a big test stands in one line how many are not in that version yet, still being worked on, and in it. A click shows them. A tile says
   "Older version" when the test lacks something with the state `in main`.
 - "Not in this version" and "in it" come from `git merge-base --is-ancestor` with the wish's `commit`. A wish without one is "still being worked on",
   because the test may be the very branch that tries it. Give it its commit as soon as a branch has it. `commit` can be a list, when

@@ -51,9 +51,9 @@ export function packNote(note_dir, { best = null } = {}) {
         for (let i = 0; i < PICTURES; i++) {
             const row = Math.round(first + (last - first) * i / (PICTURES - 1));
             if (pictures.includes(row)) continue;
-            // the middle of its picture, so that rounding never takes the one beside it. ffmpeg finds none for the very last
-            // one of a film, and note.md is worth more than a picture
-            try { ffmpeg(['-ss', ((row + 0.5 / run.film.per_tick) / 20).toFixed(4), '-i', film, '-frames:v', '1', path.join(note_dir, `row-${row}.jpg`)]); } catch { continue; }
+            // ffmpeg gives the first picture that begins at this time or later, so a little before it: rounding never takes the one beside it.
+            // note.md is worth more than a picture
+            try { ffmpeg(['-ss', (Math.max(0, row - 0.25 / run.film.per_tick) / 20).toFixed(4), '-i', film, '-frames:v', '1', path.join(note_dir, `row-${row}.jpg`)]); } catch { continue; }
             pictures.push(row);
         }
     }
@@ -70,8 +70,8 @@ export function packNote(note_dir, { best = null } = {}) {
     if (best && path.resolve(best) !== path.resolve(dir)) {
         const other = readRecording(best);
         const [start, end] = [sameMoment(recording, first, other), sameMoment(recording, last, other)];
-        if (start?.same && end?.same && end.n > start.n) text.push(`## The same way in the best run, ${other.run.id}`, '', `Rows ${start.n} to ${end.n}.`, '', numbersFor(other, start.n, end.n), '');
-        else text.push(`The best run, ${other.run.id}, was not at this place in the same chapter and task.`, '');
+        if ([start, end].every(moment => moment?.same && !moment.other_task) && end.n > start.n) text.push(`## The same way in the best run, ${other.run.id}`, '', `Rows ${start.n} to ${end.n}.`, '', numbersFor(other, start.n, end.n), '');
+        else text.push(`The best run, ${other.run.id}, was not at this place in the same chapter with the same kind of task.`, '');
     }
     writeFileSync(path.join(note_dir, 'note.md'), text.join('\n'));
     return text.join('\n');

@@ -41,14 +41,16 @@ export const isFixed = (kept, film) => !!(kept && film.run && kept.letter && !is
 /** The pair of films for a note. Never that of another note, since the answer goes to the one that is shown. */
 export const pairOf = (pairs, number) => (number === null ? pairs[0] : pairs.find(({ note }) => note.number === number)) ?? null;
 /** What stands above the newer film of a pair. */
-export const afterWords = (after) => !after ? 'Now. The newer film is gone' : after.same ? 'Now, at the same place'
-    : after.found === false ? 'Now. The newer run did not come to this part, so this is its beginning' : 'Now. It did not come to the same place, so this is the start of the chapter';
+export const afterWords = (after) => !after ? 'Now. The newer film is gone' : after.same ? after.other_task ? 'Now, at the same place. It did something else there' : 'Now, at the same place'
+    : after.found === false ? 'Now. The newer run did not come to this part, so this is its beginning' : 'Now. It did not come to this place, so this is the start of the chapter';
 
 /** Words that were begun and have no field of their own on the page: to other films, and to notes of this one that are gone. */
 export function strayWords(all, film, dropped = null) {
     return all.filter(([, { text, film_id, id }]) => text && film_id && (film_id !== film.id || id && id !== dropped?.id && !film.notes.some(kept => kept.id === id)));
 }
 
+/** What the owner can say to a note. */
+const ANSWERS = ['not_meant', 'not_yet', 'good'];
 const SENT = { sent: 'Sent', sending: 'Being sent' };
 const BECAME = { sent: 'Sent. The answer comes here within ten minutes', understood: 'Understood', not_meant: 'You said it was meant differently', changing: 'Being changed',
     look: 'Look again', good: 'Good', not_yet: 'Not yet', kept: 'Kept for the real brain' };
@@ -60,8 +62,15 @@ export function button(text, does) {
     return made;
 }
 
-/** What was begun as an answer to a note. "Not yet, because" has a field only while the note is to be looked at. */
-const begunReply = ({ number, state }) => [`reply-${number}`, state !== 'look' && `because-${number}`].map(place => place && begun(place)?.text).filter(text => text).join('\n\n');
+/** What was begun at a place as an answer to a note. Not what the note has already: the page was closed before it heard that it went out. */
+export function begunTo({ states }, place) {
+    const text = begun(place)?.text ?? '';
+    return states?.some(said => ANSWERS.includes(said.state) && said.text === text.trim()) ? '' : text;
+}
+/** "Not yet, because" has a field only while the note is to be looked at. */
+const begunReply = (kept) => [`reply-${kept.number}`, kept.state !== 'look' && `because-${kept.number}`].map(place => place && begunTo(kept, place)).filter(text => text).join('\n\n');
+/** What was written on while an answer was on its way. Words that were changed meanwhile are all of them new. */
+export const restOf = (now, sent) => now.startsWith(sent) ? now.slice(sent.length).trim() : now.trim();
 
 export class NoteList {
     /**
@@ -123,7 +132,7 @@ export class NoteList {
     _became(kept) {
         const said = kept.states.filter(({ text, picture }) => text || picture);
         const rows = said.map((entry, i) => {
-            const mine = ['not_meant', 'not_yet', 'good'].includes(entry.state);
+            const mine = ANSWERS.includes(entry.state);
             const quote = make('blockquote', i < said.length - 1 ? 'old' : '', mine ? `You: ${entry.text}` : entry.text ?? '');
             if (entry.picture) {
                 const image = make('img');

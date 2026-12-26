@@ -611,7 +611,7 @@ test('a letter and a film go from the owner\'s page to everyone, without anythin
     await feedback.send(secret.id);
 
     // a note that has been answered with a newer film. Both are the same one here
-    wall.recordings.changed = () => [{ note: { number: 7, letter: first.id, text: 'LEAK', id: 'LEAK' }, before: { id, from: 10, to: 30, from_s: 0.5, to_s: 1.5, film: true, clip: false, LEAK: 1 }, after: { id, from: 20, from_s: 1, to_s: 2.25, same: 'LEAK', found: true } },
+    wall.recordings.changed = () => [{ note: { number: 7, letter: first.id, text: 'LEAK', id: 'LEAK' }, before: { id, from: 10, to: 30, from_s: 0.5, to_s: 1.5, film: true, clip: false, LEAK: 1 }, after: { id, from: 20, from_s: 1, to_s: 2.25, same: 'LEAK', other_task: 'LEAK', found: true } },
         { note: { number: 8, letter: first.id }, before: { id, from_s: 0, to_s: 1, film: true }, after: null },
         { note: { number: 9, letter: first.id }, before: { id, from_s: 0, to_s: 1, film: true }, after: { id, from_s: 0, to_s: 1, same: false, found: false } }];
 
@@ -647,7 +647,7 @@ test('a letter and a film go from the owner\'s page to everyone, without anythin
         assert.deepEqual(got.films[0].notes, [{ from: 10, to: 30, text: 'keep the head still here', ask: about_film.id }]);
         assert.equal(got.films[0].step, 0.05);
         const shown = got.films[0].id;
-        assert.deepEqual(about_film.pairs, [{ before: { film: shown, from_s: 0.5, to_s: 1.5 }, now: { film: shown, from_s: 1, to_s: 2.25 } }]);
+        assert.deepEqual(about_film.pairs, [{ before: { film: shown, from_s: 0.5, to_s: 1.5 }, now: { film: shown, from_s: 1, to_s: 2.25 }, place: 'other' }]);
         assert.deepEqual(about_live.pairs, []);
         assert.deepEqual(got.wishes.there, [{ say: 'Digs with the button held', since: '2026-12-25' }]);
         assert.deepEqual(got.wishes.built, []);

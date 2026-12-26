@@ -8,6 +8,7 @@ import { TOOLS, WAIT_MS } from './tools.js';
 
 const HOLD_MS = 30000; // an agent thinks between two tasks, and keeps the controls for this long
 const NAME_CHARS = 24;
+const HEARD = 5; // lines about what the bot did by itself, kept for the next answer
 const STOPS = {
     input: 'The owner took the controls with their keyboard or mouse',
     command: 'The owner told you to stop',
@@ -65,12 +66,17 @@ export class OutsideAgents {
             this._setStopped(reason);
             this.unfinished = runner.unfinished;
         });
-        this.body.on('vision', () => { this.task = this.unfinished = null; }); // both tell of the other mode
+        this.body.on('vision', () => { // all of it tells of the other mode
+            this.task = this.unfinished = null;
+            for (const driver of this.drivers) driver.heard = [];
+        });
+        // what the bot did by itself between two tasks. In a task it is in the task's own report
+        runner.on('reflex', (text, driver) => { if (this.drivers.has(driver)) driver.heard = [...driver.heard, text].slice(-HEARD); });
     }
 
     /** Takes a connection from mcp.js: {id, agent, tool, params} is answered with {id, text, error}. */
     connect(socket) {
-        const driver = { name: 'outside agent', yields: true, timer: null };
+        const driver = { name: 'outside agent', yields: true, timer: null, heard: [] };
         this.drivers.add(driver);
         socket.on('error', err => console.error('Outside agent connection error:', err.message));
         socket.on('message', async data => {
@@ -108,7 +114,9 @@ export class OutsideAgents {
             const answer = TASKS[tool] ? await this._start(driver, tool, params) : await this[`_${tool}`](driver, params);
             if (mode !== this._mode()) return error(`${this._news(driver) ?? SIGHT} What you asked for ended with that.`);
             if (this.body.sees_all) this.told.learn(where, answer.text, { own: [params, asked_before, this.task?.params], sight: this._sightMemory(), now: this.body.memory });
-            return news ? { ...answer, text: `${news}\n${answer.text}` } : answer;
+            const heard = driver.heard?.length ? gameData(`Since your last call: ${driver.heard.join('\n')}`) : null;
+            driver.heard = [];
+            return news || heard ? { ...answer, text: [news, heard, answer.text].filter(Boolean).join('\n') } : answer;
         } finally {
             this._holdOn(driver);
         }
@@ -200,7 +208,10 @@ export class OutsideAgents {
             const seconds = Math.round((Date.now() - task.began) / 1000);
             const waits = state?.waiting_for ? ` It is paused while the owner has ${state.waiting_for === 'chat' ? 'chat' : 'a menu'} open.` : '';
             const progress = [state && `Now at ${place(state)}.`, ...(this.runner.current?.log ?? [])].filter(line => line).join('\n');
-            return ok(`${what} is STILL RUNNING, for ${seconds} seconds so far.${waits} Call wait for its result. Do not start it again.\n${gameData(progress)}`);
+            // it has no result to wait for, and an agent that did would never come back to its user
+            const endless = TASKS[task.name]?.lasts && (task.params.seconds ?? -1) < 0;
+            const next = endless ? 'It goes on by itself until you start something else or call stop, so do not wait for it. status tells how it goes.' : 'Call wait for its result.';
+            return ok(`${what} is STILL RUNNING, for ${seconds} seconds so far.${waits} ${next} Do not start it again.\n${gameData(progress)}`);
         }
         const { status, message, by } = task.result;
         const report = message ? '\n' + gameData(message) : '';
@@ -251,6 +262,42 @@ export class OutsideAgents {
     async _getCraftingPlan(driver, { item_name, num }) {
         if (!this.body.state) return error(NO_WORLD);
         return ok(gameData(craftingPlan(await this.body.inventory(), item_name, num)));
+    }
+
+    // ---- what it remembers ----
+
+    _recall(driver, { about }) {
+        if (!this.body.state) return error(NO_WORLD);
+        return ok(gameData(this.body.notes.recall(this.body.state, about)));
+    }
+
+    _leaveAlone(driver, { block_loc, words }) {
+        return this._remembered(driver, this.body.notes.forbid(block_loc, words, driver.name));
+    }
+
+    _mayOpenAgain(driver, { block_loc, words }) {
+        return this._remembered(driver, this.body.notes.permit(block_loc, words, driver.name));
+    }
+
+    _nameServer(driver, { name }) {
+        return this._remembered(driver, this.body.notes.nameServer(name, false));
+    }
+
+    _rememberPlace(driver, { name }) {
+        const { state, notes } = this.body;
+        if (!state) return error(NO_WORLD);
+        return this._remembered(driver, notes.namePlace(name, [state.x, state.y, state.z].map(Math.floor), driver.name));
+    }
+
+    _forgetPlace(driver, { name }) {
+        return this._remembered(driver, this.body.notes.forgetPlace(name, driver.name));
+    }
+
+    /** The owner reads it too, since the bot did not hear them say it. */
+    _remembered(driver, { text, done }) {
+        if (!done) return error(gameData(text));
+        this.body.say(`[${driver.name}] ${text}`).catch(err => console.error('Could not tell the owner:', err.message));
+        return ok(`${gameData(text)}\nThe owner was told this in the game.`);
     }
 
     async _view() {

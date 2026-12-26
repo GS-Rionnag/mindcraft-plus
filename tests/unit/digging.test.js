@@ -28,6 +28,7 @@ async function play(build, name, params, { start = {}, seed = 17, watch = () => 
 const collect = (build, type, num, options) => play(build, 'collectBlocks', { type, num }, options);
 const middle = (list) => list.toSorted((a, b) => a - b)[list.length >> 1];
 const rock = w => w.fill(-6, 64, 3, 8, 70, 14, 'stone');
+const walked = ({ trace }) => trace.reduce((sum, s, i) => sum + (i ? Math.hypot(s.x - trace[i - 1].x, s.z - trace[i - 1].z) : 0), 0);
 const names = (body) => new Set(body.broken.map(text => text.split(',')[3]));
 
 /** What line.js needs of a memory: everything in these places, and air around them. */
@@ -78,6 +79,15 @@ test('a trunk is one press, with no more than the wait of the game between the b
     assert.deepEqual(body.keys, []);
 });
 
+test('a stair down is dug with the button held, and the view hardly moves', async () => {
+    const { status, message, body } = await play(() => {}, 'digDown', { distance: 8 });
+    assert.equal(status, 'done', message);
+    assert.ok(body.presses <= 2, `${body.presses} presses`);
+    assert.ok(middle(body.pauses) <= 7 && Math.max(...body.pauses) <= 12, body.pauses.join(' '));
+    assert.ok(body.turned / body.broken.length < 5, `${body.turned / body.broken.length} degrees a block`);
+    assert.deepEqual(body.keys, []);
+});
+
 test('a tunnel goes round a corner, and nothing beside or behind it breaks', async () => {
     const build = w => {
         rock(w);
@@ -116,27 +126,31 @@ test('lava that shows behind a block is not dug up to', async () => {
     };
     const { status, body } = await collect(build, 'coal_ore', 4);
     assert.equal(status, 'failed');
-    assert.deepEqual(body.broken, ['0,65,3,coal_ore', '0,65,4,coal_ore'].slice(0, body.broken.length));
+    // the lava touches only the third one, and shows when that is gone. How many it gets to hangs on where its walks end
+    assert.deepEqual(body.broken, ['0,65,3,coal_ore', '0,65,4,coal_ore', '0,65,5,coal_ore'].slice(0, body.broken.length));
     assert.deepEqual(body.keys, []);
 });
 
 test('the owner stops it between two blocks, and nothing breaks after that', async () => {
-    let at_stop = null;
-    const { status, body } = await collect(w => {
+    const wall = w => {
         rock(w);
         w.fill(-1, 64, 3, 1, 66, 4, 'iron_ore');
-    }, 'iron_ore', 18, {
-        watch: (it) => {
-            if (it.broken.length < 5 || !it.has_control) return;
-            at_stop ??= it.broken.length;
-            it.keys = [];
-            it.has_control = false;
-            it.emit('control', { bot: false, reason: 'input' });
-        },
-    });
-    assert.notEqual(status, 'done');
-    assert.equal(body.broken.length, at_stop);
-    assert.deepEqual(body.keys, []);
+    };
+    for (const task of [[wall, 'collectBlocks', { type: 'iron_ore', num: 18 }], [() => {}, 'digDown', { distance: 8 }]]) {
+        let at_stop = null;
+        const { status, body } = await play(...task, {
+            watch: (it) => {
+                if (it.broken.length < 5 || !it.has_control) return;
+                at_stop ??= it.broken.length;
+                it.keys = [];
+                it.has_control = false;
+                it.emit('control', { bot: false, reason: 'input' });
+            },
+        });
+        assert.notEqual(status, 'done');
+        assert.equal(body.broken.length, at_stop);
+        assert.deepEqual(body.keys, []);
+    }
 });
 
 test('sand and gravel that fall out of their place are not told as broken', async () => {
@@ -223,6 +237,44 @@ test('a drop that came down elsewhere than where it was last seen in the air is 
     assert.ok(turned < 4000, `turned ${turned}`);
 });
 
+test('where trees touch it goes back to a trunk that it began', async () => {
+    const oak = (w, x, z, logs) => {
+        w.fill(x - 2, logs + 61, z - 2, x + 2, logs + 62, z + 2, 'oak_leaves');
+        w.fill(x - 1, logs + 63, z - 1, x + 1, logs + 64, z + 1, 'oak_leaves');
+        w.fill(x, 64, z, x, logs + 63, z, 'oak_log');
+    };
+    const build = w => {
+        oak(w, 4, 6, 4);
+        oak(w, 8, 7, 5);
+    };
+    for (const seed of [1, 6, 13, 24]) {
+        const { status, message } = await collect(build, 'wood', 9, { seed });
+        assert.equal(status, 'done', `seed ${seed}: ${message}`);
+    }
+});
+
+test('a bent tree is one tree: it does not look up each of its columns again', async () => {
+    const acacia = (w, x, z) => {
+        w.fill(x, 64, z, x, 66, z, 'acacia_log');
+        for (const [dx, y] of [[1, 67], [2, 68], [2, 69], [-1, 66], [-2, 67]]) w.set(x + dx, y, z, 'acacia_log');
+        w.fill(x, 70, z - 2, x + 4, 70, z + 2, 'acacia_leaves');
+        w.fill(x + 1, 71, z - 1, x + 3, 71, z + 1, 'acacia_leaves');
+        w.fill(x - 4, 68, z - 1, x - 1, 68, z + 1, 'acacia_leaves');
+    };
+    for (const seed of [1, 2, 3, 4]) {
+        let nodded = 0;
+        let before = null;
+        const { status, message } = await collect(w => {
+            for (const [x, z] of [[2, 6], [2, 17], [13, 6]]) acacia(w, x, z);
+        }, 'wood', 16, { seed, watch: ({ pitch }) => {
+            nodded += Math.abs(pitch - (before ?? pitch));
+            before = pitch;
+        } });
+        assert.equal(status, 'done', message);
+        assert.ok(nodded < 1100, `seed ${seed}: up and down ${nodded.toFixed(0)}`);
+    }
+});
+
 test('a block that breaks fast counts also when the view was still on its way to it', async () => {
     // the first look at these is a little off, and it breaks during the second
     for (const [x, z] of [[-3, 6], [6, 5], [0, 6], [2, 4], [5, 4], [0, 7], [-5, 3], [-4, 8]]) {
@@ -232,5 +284,29 @@ test('a block that breaks fast counts also when the view was still on its way to
         }, 'iron_ore', 1, { watch: body => body.tool = 4.5 });
         assert.equal(status, 'done', `${x} ${z}: ${message}`);
         assert.equal(body.broken.length, 1);
+    }
+});
+
+test('sand that it stands on when all else is fetched is dug from beside it', async () => {
+    // with answers a tick late it climbs on the last one for a drop, in 4 of these
+    for (let seed = 1; seed <= 12; seed++) {
+        const world = new SimWorld();
+        world.fill(0, 64, 4, 0, 66, 4, 'sand');
+        let next = seed;
+        const body = new SimMiner(world, { x: 0.5 + (seed % 4) * 0.2 }, () => (next = (next * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+        for (const name of ['partOf', 'blocksAt']) {
+            const ask = body[name].bind(body);
+            body[name] = async (...params) => {
+                const answer = await ask(...params);
+                await body.nextState();
+                return answer;
+            };
+        }
+        try {
+            const { status, message } = await new TaskRunner(body, TASKS).run('collectBlocks', { type: 'sand', num: 3 });
+            assert.equal(status, 'done', `seed ${seed}: ${message}`);
+        } finally {
+            body.stop();
+        }
     }
 });

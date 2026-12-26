@@ -46,8 +46,12 @@ dd { margin: 0; }
 
 #told { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 0 16px 8px; }
 #summary { font-size: 1.05rem; font-weight: 600; }
-#notices { flex-basis: 100%; padding: 0; list-style: none; color: var(--warm); font-size: .9rem; display: grid; gap: 2px; }
-#notices a { color: inherit; }
+#newer { color: var(--warm); font-size: .9rem; }
+#notices_box { color: var(--warm); font-size: .9rem; min-width: 0; }
+#notices { padding: 2px 0 0 1.2em; list-style: none; display: grid; gap: 2px; }
+/* the picture in the whole window */
+.large header, .large #told, .large #version, .large aside, .large #older, .large #near, .large #hint, .large #chapters_box { display: none; }
+.large #film { grid-template-columns: minmax(0, 1fr); padding: 6px 10px; }
 #skipped { position: absolute; left: 12px; bottom: 12px; background: #0c100ed9; color: #e9efeb; border-radius: 6px; padding: 6px 12px; font-size: 1.05rem; }
 #full_label input { accent-color: var(--good); vertical-align: -1px; }
 #chapters { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px; margin-top: 6px; }

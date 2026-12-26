@@ -881,7 +881,7 @@ test('a run says how far it came, how fast against the last one, and what was th
     const { dir } = folders();
     const runs = path.join(dir, 'recordings');
     madeRun(runs, 'one', { began: 1000 });
-    madeRun(runs, 'two', { began: 2000, waits: [1, 2, 3], run: { stand_in: 'brain.js', clean: false } });
+    madeRun(runs, 'two', { began: 2000, waits: [1, 2, 3], run: { stand_in: 'brain.js', commit: 'bbbbbbb' } });
     madeRun(runs, 'broken', { began: 500, run: { ended: null } });
     const recordings = new Recordings(runs);
     assert.deepEqual(recordings.list().map(({ id }) => id), ['two', 'one', 'broken']);
@@ -892,13 +892,40 @@ test('a run says how far it came, how fast against the last one, and what was th
     // ten ticks are half a second, and three of them were thinking
     assert.deepEqual(two.chapters.map(({ title, from, to, seconds, against }) => [title, from, to, seconds, against]), [['At the old house', 0, 4, 0.1, 'as fast'], ['The old mine', 5, 9, 0.25, 'as fast']]);
     assert.match(two.summary, /as fast as last time\. .*Came as far as: The old mine/);
-    assert.deepEqual([two.newer, two.warnings.length], [null, 2]);
+    assert.deepEqual([two.newer, two.warnings.length], [null, 1]);
     const one = await recordings.about(recordings.get('one'));
     assert.deepEqual([one.newer, one.best, one.best_by], ['two', true, 'owner']);
     assert.match((await recordings.about(recordings.get('broken'))).summary, /^Broke off after 0:0/);
+    // between two of one version, or on a busy PC, a difference is chance and is not told
+    for (const run of [{ clean: false, commit: 'bbbbbbb' }, { commit: 'aaaaaaa' }]) {
+        madeRun(runs, 'two', { began: 2000, waits: [1, 2, 3], run: { ...run, title: JSON.stringify(run) } });
+        recordings.known.clear();
+        const { chapters, summary } = recordings.about(recordings.get('two'));
+        assert.deepEqual(chapters.map(({ against }) => against), [null, null]);
+        assert.doesNotMatch(summary, /last time|fast|slow/);
+    }
 });
 
-test('the same moment of another run is the nearest place in the same chapter and task, or none', () => {
+test('a newer run is told only of one that began before the run that is called the latest', () => {
+    const { dir } = folders();
+    ['first', 'middle', 'last'].forEach((id, i) => madeRun(dir, id, { began: 1000 * (i + 1) }));
+    writeFileSync(path.join(dir, 'shown.json'), JSON.stringify({ latest: 'middle' }));
+    const recordings = new Recordings(dir);
+    const about = ['first', 'middle', 'last'].map(id => recordings.about(recordings.get(id)));
+    assert.deepEqual(about.map(({ newer, latest }) => [newer, latest]), [['middle', false], [null, true], [null, false]]);
+});
+
+test('being stuck is jumped over, told at its end or, as the big run does, where it began', () => {
+    const { dir } = folders();
+    madeRun(dir, 'end', { began: 1, events: [{ n: 8, kind: 'stuck', text: 'x', data: { from: 3 } }] });
+    madeRun(dir, 'begin', { began: 2, events: [{ n: 6, kind: 'stuck', text: 'nothing gained for 90 s', data: { from_wall: 1798260000000 } }] });
+    madeRun(dir, 'none', { began: 3, events: [{ n: 9, kind: 'stuck', text: 'x', data: { from_wall: 1 } }] });
+    const recordings = new Recordings(dir);
+    const pauses = (id) => recordings.about(recordings.get(id)).pauses.map(({ from, to, text }) => [from, to, /^was stuck for/.test(text)]);
+    assert.deepEqual([pauses('end'), pauses('begin'), pauses('none')], [[[3, 8, true]], [[6, 9, true]], []]);
+});
+
+test('the same moment of another run is the nearest place in the same chapter, or none', () => {
     const { dir } = folders();
     madeRun(dir, 'old', { began: 1 });
     madeRun(dir, 'new', { began: 2, shift: -1 });
@@ -906,11 +933,11 @@ test('the same moment of another run is the nearest place in the same chapter an
     madeRun(dir, 'other', { began: 4, run: { chapters: [{ id: 'tree', title: 'The first tree', from: 0, to: 9 }] } });
     const recordings = new Recordings(dir);
     const same = (row, id) => recordings.sameMoment(recordings.get('old'), row, recordings.get(id));
-    assert.deepEqual(same(2, 'new'), { n: 3, same: true });
-    assert.deepEqual(same(4, 'new'), { n: 0, same: false }); // it is there only in the next chapter
-    assert.deepEqual(same(7, 'new'), { n: 8, same: true });
-    assert.deepEqual(same(5, 'new'), { n: 5, same: false }); // at that place it does something else
-    assert.deepEqual(same(2, 'far'), { n: 0, same: false });
+    assert.deepEqual(same(2, 'new'), { n: 3, same: true, other_task: false });
+    assert.deepEqual(same(4, 'new'), { n: 0, same: false, other_task: false }); // it is there only in the next chapter
+    assert.deepEqual(same(7, 'new'), { n: 8, same: true, other_task: false });
+    assert.deepEqual(same(5, 'new'), { n: 6, same: true, other_task: true }); // at that place it does something else
+    assert.deepEqual(same(2, 'far'), { n: 0, same: false, other_task: false });
     assert.equal(same(2, 'other'), null);
 });
 
@@ -1079,6 +1106,30 @@ test('a note changed while the clips are made goes out once, as it stands then, 
     assert.deepEqual([mail.sent.length, packed], [1, [[1], [1]]]);
     assert.match(mail.sent[0], /"better words"/);
     await assert.rejects(wall.noteFilm('old', 'send', {}), /no new note/);
+});
+
+test('a note that is kept while a letter is on its way gets a letter of its own, and nothing is called sent that is not', async () => {
+    const { dir } = folders();
+    const mail = { works: true, sent: [] };
+    const { wall, at } = runWall(dir, mail);
+    madeRun(at, 'old', { began: 1 });
+    wall.recordings.pack = () => Promise.resolve();
+    const post = wall._mailOut.bind(wall);
+    let goes = null;
+    wall._mailOut = async letter => {
+        if (!goes) await new Promise(resolve => { goes = resolve; });
+        return post(letter);
+    };
+    await wall.noteFilm('old', 'keep', { note: { from: 1, to: 2, text: 'the first' } });
+    const first = wall.noteFilm('old', 'send', {});
+    await until('the letter', () => goes);
+    await wall.noteFilm('old', 'keep', { note: { from: 3, to: 4, text: 'the second' } });
+    const more = [wall.noteFilm('old', 'send', {}), wall.noteFilm('old', 'send', {})]; // from two pages
+    goes();
+    assert.deepEqual((await Promise.all([first, ...more])).map(({ state }) => state), ['sent', 'sent', 'sent']);
+    assert.equal(mail.sent.length, 2);
+    assert.deepEqual(mail.sent.map(text => [/the first/.test(text), /the second/.test(text)]), [[true, false], [false, true]]);
+    assert.deepEqual((await wall.film('old')).notes.map(({ state }) => state), ['sent', 'sent']);
 });
 
 test('a run is not called an older version after an older film, and a loose film says that it has notes nobody got', async () => {

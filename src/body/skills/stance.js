@@ -21,6 +21,8 @@ export class Stance {
     async next() {
         const state = await this.ctx.nextState();
         this.states++;
+        if (this.ctx.disturbed !== this.disturbed) this.forget(); // by a reflex
+        this.disturbed = this.ctx.disturbed;
         if (this.error) throw this.error;
         return state;
     }

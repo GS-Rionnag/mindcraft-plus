@@ -17,6 +17,9 @@ const day = (value) => typeof value === 'string' && /^\d{4}-\d\d-\d\d$/.test(val
 /** The day of a time, here. Nobody is told when exactly the owner sat at the computer. */
 export const dayOf = (at) => typeof at === 'number' && Number.isFinite(at) ? new Date(at).toLocaleDateString('sv-SE') : null;
 
+/** How the newer run of a pair fits: at the same place, at the same place with something else to do, or from the start of that part. */
+const how = (value) => ['same', 'other', 'start'].includes(value) ? value : null;
+
 const STRETCH = { film: name, from_s: number, to_s: number };
 const WISH = [{ say: text, since: day }];
 
@@ -35,7 +38,7 @@ export const PAGE = {
         summary: text, notices: [text], chapters: [{ title: text, from: number, to: number, result: text, against: text }], pauses: [{ from: number, to: number, text }],
         notes: [{ from: number, to: number, text, ask: name }],
     }],
-    asks: [{ id: name, day, about: text, film: name, picture: name, quotes: [{ text, from_s: number, to_s: number }], answers: [{ text }], pairs: [{ before: STRETCH, now: STRETCH }] }],
+    asks: [{ id: name, day, about: text, film: name, picture: name, quotes: [{ text, from_s: number, to_s: number }], answers: [{ text }], pairs: [{ before: STRETCH, now: STRETCH, place: how }] }],
     wishes: { there: WISH, checked: WISH, built: WISH },
 };
 

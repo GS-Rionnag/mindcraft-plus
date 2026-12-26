@@ -36,11 +36,15 @@ focus for a few seconds. To add a test, add a file there; the top of `run.js` sa
 they share.
 
 `client/screens.js` crafts, wears armour, uses chests and furnaces and is stopped by the owner halfway, at several window sizes
-and GUI scales, without an agent: `node tests/client/screens.js [--times 5] [scene ...]`. After each scene the items the
+and GUI scales, without an agent: `node tests/client/screens.js [--times 5] [--from 6] [scene ...]`. After each scene the items the
 server has must add up. `client/hands.js` does the same kind of thing for digging, eating and placing.
 
+`client/topics/players.js` has a second player in the world, played by mineflayer (`client/lib/friend.js`). The world is opened for it
+on loopback alone. `PLAYERS_TIMES=5 PLAYERS_SCENES=walk,give npm run test:client -- players` does two of its scenes five times each.
+`client/topics/use.js` does the same for tools and trading, with `USE_TIMES` and `USE_SCENES`.
+
 `client/fights.js` fights zombies, skeletons, spiders and creepers by day and night, one and several, in survival on normal difficulty,
-and is stopped by the owner halfway: `node tests/client/fights.js [--times 5] [case ...]`, and `--list` names the cases. It says for each how
+is stopped by the owner halfway, and walks through fire, lava and enemies with the reflexes on: `node tests/client/fights.js [--times 5] [case ...]`, and `--list` names the cases. It says for each how
 often the bot won and died. `tests/unit/fight.test.js` plays the same decisions against simulated creatures in seconds, and `fight_hard.test.js` what went wrong once.
 `helpers/sim_fight.js` does what the mod and the game do with an order: keep it so when they change.
 

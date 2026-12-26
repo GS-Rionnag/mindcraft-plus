@@ -250,6 +250,14 @@ test('looks behind a shut door by going into it', () => {
     assert.equal(result.types, 'walk door');
 });
 
+test('takes the unseen under water for its ground, but looks there before it says there is no way', () => {
+    const world = new DrawnWorld([7, 9, 5]).fill(0, 0, 0, 6, 8, 4, 'stone').carve(1, 6, 1, 3, 7, 3).fill(2, 2, 2, 2, 5, 2, 'water');
+    world.hide(2, 1, 2, 6, 1, 2);
+    const result = plan({ world, from: { x: 1.5, y: 6, z: 1.5 }, goal: { x: 12.5, y: 1, z: 2.5, radius: 1 } });
+    assert.equal(result.status, 'partial', result.reason);
+    assert.deepEqual(result.look, { x: 2.5, y: 1.5, z: 2.5 });
+});
+
 test('stays with the place it was exploring when another is as good, and gives up places that teach nothing', () => {
     // two ends alike, north and south
     const fork = draw(['?#?|?#?|?#?|?#?|?#?', '? ?|? ?|?S?|? ?|? ?', '? ?|? ?|? ?|? ?|? ?']);
@@ -322,6 +330,53 @@ test('exploring ends when there is no way', () => {
 
 // ---- found in review ----
 
+test('jumps into a doorway one block up, and knows no way into one two blocks up', () => {
+    const doors = (open) => ({ D: `oak_door[half=lower,facing=east,open=${open}]`, d: `oak_door[half=upper,facing=east,open=${open}]`, F: `oak_fence_gate[facing=east,open=${open}]`,
+        I: `iron_door[half=lower,facing=east,open=${open}]`, i: `iron_door[half=upper,facing=east,open=${open}]` });
+    const house = (low, high, open) => draw(['#####', 'S ###', `  ${low} G`, `  ${high}  `, '  #  '], doors(open));
+    for (const [low, high] of ['Dd', 'F ']) {
+        found(house(low, high, false), 'walk door walk walk');
+        found(house(low, high, true), 'walk step walk walk');
+    }
+    none(house('I', 'i', false));
+    none(draw(['#####', 'S ###', '  ###', '  D G', '  d  ', '  #  '], doors(false)));
+});
+
+test('steps up one block from a dirt path or farmland, in whose block the feet are', () => {
+    const legend = { p: 'dirt_path', f: 'farmland', s: 'stone_slab', u: 'oak_stairs[facing=east,half=bottom]', c: 'white_carpet',
+        D: 'oak_door[half=lower,facing=east,open=false]', d: 'oak_door[half=upper,facing=east,open=false]', F: 'oak_fence_gate[facing=east,open=false]', I: 'iron_door[half=lower,facing=east,open=false]' };
+    // the feet of who starts on it are in its block, which is not in the drawing
+    const from = (low, layers, y = 1 + 15 / 16) => ({ ...draw(['#####', `${low}${low}###`, ...layers], legend), from: { x: 0.5, y, z: 0.5 } });
+    for (const low of 'pf') {
+        found(from(low, ['  # G']), 'walk step drop walk');
+        found(from(low, ['  ###', '    G']), 'walk step walk walk');
+        found({ ...from(low, ['  ppp']), goal: { x: 4.5, y: 2 + 15 / 16, z: 0.5, radius: 0.4 } }, 'walk step walk walk');
+        found(from(low, ['  ###', '  c G']), 'walk step walk walk');
+        for (const [lower, upper] of ['Dd', 'F ']) found(from(low, ['  ###', `  ${lower} G`, `  ${upper}  `, '  #  ']), 'walk door walk walk');
+        found(from(low, ['  s##', '    G']), 'walk walk walk walk');
+        found(from(low, ['  u##', '    G']));
+        none(from(low, ['  ###', '  I G', '  d  ', '  #  ']));
+        none(from(low, ['  ###', '  ###', '    G']));
+        none(from(low, ['  ###', '  s G']));
+        none(from(low, ['  ###', '    G', '  #  ']));
+        none(from(low, ['  ###', '    G', ' #   ']));
+    }
+    // the block behind the path, at the height of the path, does not show
+    const drawn = from('p', ['  ###', '    G']);
+    drawn.world.hide(2, 1, 0);
+    found(drawn, 'walk step walk walk');
+});
+
+test('from a doorway onto a carpet behind the door, and not up a block there', () => {
+    const legend = { c: 'white_carpet', D: 'oak_door[half=lower,facing=east,open=false]', d: 'oak_door[half=upper,facing=east,open=false]', F: 'oak_fence_gate[facing=east,open=false]' };
+    for (const [low, high] of ['Dd', 'F ']) {
+        found(draw(['#####', `S ${low}cG`, `  ${high}  `, '  #  '], legend), 'walk door walk walk');
+        found(draw(['#####', `Gc${low} S`, `  ${high}  `, '  #  '], legend), 'walk door walk walk');
+        found(draw(['#####', 'S ###', `  ${low}cG`, `  ${high}  `, '  #  '], legend), 'walk door walk walk');
+        none(draw(['#####', `S ${low}##`, `  ${high} G`, '  #  '], legend));
+    }
+});
+
 test('does not go from something low into a doorway where the head hits the lintel', () => {
     const doors = { D: 'oak_door[half=lower,facing=east,open=false]', d: 'oak_door[half=upper,facing=east,open=false]',
         O: 'oak_door[half=lower,facing=east,open=true]', o: 'oak_door[half=upper,facing=east,open=true]',
@@ -386,6 +441,23 @@ test('starts from the edge of a block, a slab, a fence, and blocks out of its ow
 test('gets out of a cobweb or fire it is in', () => {
     const { world, goal } = draw(['####', 'x  G'], { x: 'cobweb' });
     assert.equal(planAll(world, { x: 0.5, y: 1, z: 0.5 }, goal).status, 'found');
+});
+
+test('does not jump into a hole to look below the rock beside it, where no body fits in', () => {
+    // the goal is behind walls, and only what was not seen behind them could lead there, through a gap below at the hole
+    const behind = (...layers) => plan(draw(layers.map((row, y) => `???????|${y === 1 || y === 2 && row[2] === '?' ? '##?###?' : '######?'}|${row}|#######`), { w: 'water' }));
+    // all sides of the hole are known, but for the one below the block it stands on
+    for (const inside of ['w', ' ']) {
+        const hole = behind('#######', `##?${inside}###`, '### ###', '#S  ##G', '#   ###', '#######');
+        assert.equal(hole.status, 'none', inside);
+        assert.deepEqual(hole.moves, []);
+    }
+    // where there may be a way in that is high enough it does look
+    const cave = behind('#######', '##?w###', '##? ###', '#S  ##G', '#   ###', '#######');
+    assert.equal(cave.status, 'partial');
+    // the upper half of a door is in the way of a body too, and tells that there is a way through
+    const door = plan(draw(['######', '#S?  G', '# d###', '# ####', '######'].map(row => `######|${row}|######`), { d: 'oak_door[half=upper,facing=east]' }));
+    assert.deepEqual(door.look, { x: 2.5, y: 1.5, z: 1.5 });
 });
 
 // ---- large worlds ----

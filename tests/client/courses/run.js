@@ -5,6 +5,7 @@
 //   node tests/client/courses/run.js --suite pathfinder --courses parkour --repeats 5
 //   node tests/client/courses/run.js --candidates base,idea=../my-worktree --repeats 10
 //   node tests/client/courses/run.js --suite round --candidates base,a=ideas/a,b=ideas/b --games 8 --repeats 8 --exam 3 --round stairs
+//   node tests/client/courses/run.js --suite big --courses day             the big run: a whole day, see big/index.js
 //   node tests/client/courses/run.js --list
 
 import { randomInt } from 'node:crypto';
@@ -49,6 +50,10 @@ const argv = yargs(hideBin(process.argv))
     .option('name', { type: 'string', describe: 'The folder in results/. The time if not given' })
     .option('add', { type: 'boolean', describe: 'Add to the runs that are in the folder of --name already. The candidates have to be the same' })
     .option('stand-in', { type: 'boolean', describe: 'To try the runner itself: no game opens, and what comes out is made up' })
+    .option('day', { type: 'number', default: 1, describe: 'The number of the first day of the big run, as the page shows it. The next ones count on' })
+    .option('world', { type: 'string', default: 'a', describe: 'Of the big run: which one of results/land/worlds' })
+    .option('starts', { type: 'boolean', describe: 'Of the big run: save the start of every chapter, so that --courses can name chapters to be played alone' })
+    .option('film', { type: 'boolean', describe: 'Film the days of the big run, for the page of recordings' })
     .option('list', { type: 'boolean', describe: 'Name the courses and stop' })
     .strict().help().parse();
 
@@ -61,7 +66,7 @@ function sizeOf(dir) {
 
 const describe = (row) => row.error ? `ERROR ${row.error}` : `${row.success ? 'ok  ' : 'FAIL'} ${row.time.toFixed(2).padStart(6)} s  score ${String(row.score).padStart(5)}` +
     `${row.success ? '' : row.items_wanted ? `  got ${row.items}/${row.items_wanted}` : row.closest !== null ? `  closest ${row.closest} of ${row.start_distance}` : ''}` +
-    `${row.deaths ? `  deaths ${row.deaths}` : ''}${row.damage ? `  damage ${row.damage}` : ''}  turned ${row.turned}, nods ${row.nods}, jitter ${row.jitter}${row.success || !row.note ? '' : `  (${row.note.slice(0, 140)})`}`;
+    `${row.deaths ? `  deaths ${row.deaths}` : ''}${row.damage ? `  damage ${row.damage}` : ''}  turned ${row.turned}, nods ${row.nods}, jitter ${row.jitter}${row.tick_p95 ? `, ticks ${Math.round(row.tick_p95)}/${Math.round(row.tick_most)} ms` : ''}${row.success || !row.note ? '' : `  (${row.note.slice(0, 140)})`}`;
 
 /** The folder, or with a number behind it when there is one of that name: an exam that was added to an old one would mix the two. */
 function freeFolder(folder) {
@@ -161,6 +166,16 @@ async function race({ suite, courses, candidates, limits, repeats, out, seeds, a
 }
 
 async function main() {
+    // whole days, and nothing that the other courses have
+    if (argv.suite === 'big') {
+        const { CHAPTERS } = await import('./big/index.js');
+        const chapters = list(argv.courses).filter(name => name !== 'day');
+        const unknown = chapters.find(name => !CHAPTERS.some(({ id }) => id === name));
+        if (unknown) throw new Error(`The big run has no chapter ${unknown}. It has day, for all of it, ${CHAPTERS.map(({ id }) => id).join(', ')}.`);
+        const { playDays } = await import('./big/days.js');
+        await playDays({ repeats: argv.repeats, games: argv.games, world: argv.world, film: argv.film, starts: argv.starts, first: argv.day, chapters: chapters.length ? chapters : [null], name: path.basename(argv.name ?? `day-${new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19)}`) });
+        return;
+    }
     const seeds = list(argv.seeds).map(Number);
     if (!seeds.length || !seeds.every(Number.isInteger)) throw new Error('--seeds has to be whole numbers, such as 1,2,3.');
     const suite = await suiteOf({ name: argv.suite, seeds });

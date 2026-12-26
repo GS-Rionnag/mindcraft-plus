@@ -2,12 +2,8 @@ package mindcraftplus.dev;
 
 import com.google.gson.JsonObject;
 import com.mojang.blaze3d.buffers.GpuBuffer;
-import com.mojang.blaze3d.opengl.GlStateManager;
-import com.mojang.blaze3d.opengl.GlTexture;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.textures.GpuTexture;
-import com.mojang.blaze3d.textures.TextureFormat;
 import java.io.BufferedInputStream;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
@@ -34,8 +30,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL30;
 
 /**
  * Sends what the player sees as a video while somebody watches this one test, and nothing at any other time. The pictures come at an
@@ -56,7 +50,10 @@ final class Video {
     private static final long JUDGED = SECOND;
     private static final double BEGINS = 0.87; // share of the frames that came, see judge()
     private static final double GOOD = 0.93; // then all pictures are made
-    private static final double BAD = 0.8; // and then half as many. One second in which the game stands is not enough for that
+    private static final double BAD = 0.88; // and then half as many: two pictures missing several times a second are worse to look at
+    private static final double WORST = 0.5; // that one second counts, so that the game may stand still once
+    private static final int COUNTED = 4; // frames that one long frame counts as missing: a fast game may stand still twice in a row
+    private static final int STANDS = 6; // frames. What takes longer than these is no measure of what a picture costs
     private static final long TRIED_AGAIN = 10 * SECOND; // for all of them, after so long. Twice as long after each time that did not last
     private static final long TRIED_AT_MOST = 160 * SECOND;
     private static final long LASTED = 60 * SECOND;
@@ -146,7 +143,7 @@ final class Video {
     private volatile boolean over;
     // of the game's thread
     private final Deque<GpuBuffer> buffers = new ArrayDeque<>();
-    private GpuTexture small; // the picture in the size that is sent
+    private Shrink small; // the picture in the size that is sent
     private final long full; // from one picture to the next, if the game and the encoder can
     private long every;
     private long slot; // when this frame should have begun
@@ -155,6 +152,9 @@ final class Video {
     private long judged;
     private int frames;
     private int lost;
+    private long drew; // when the frame of a picture began
+    private long work; // of these frames, since it was judged
+    private int drawn;
     private double came = BEGINS;
     private long tries;
     private long waits = TRIED_AGAIN / 2;
@@ -261,10 +261,6 @@ final class Video {
             buffers.clear();
             if (small != null) small.close();
             small = null;
-            if (from >= 0) {
-                GlStateManager._glDeleteFramebuffers(from);
-                GlStateManager._glDeleteFramebuffers(to);
-            }
         });
     }
 
@@ -291,6 +287,7 @@ final class Video {
             return false; // the line is slow, not the game
         }
         shows = true;
+        drew = now;
         return true;
     }
 
@@ -309,15 +306,23 @@ final class Video {
 
     private void await(int limit) {
         long step = full * Math.max(1, Math.round((double) SECOND / full / limit));
+        long took = System.nanoTime() - drew;
+        if (drew != 0 && took < STANDS * step) {
+            work += took;
+            drawn++;
+        }
+        drew = 0;
         slot += step;
         frames++;
         long late = System.nanoTime() - slot;
-        if (late > CATCHES_UP * step) {
-            long left_out = late / step;
-            slot += left_out * step;
-            frames += left_out;
-            lost += left_out;
-        }
+        long left_out = 0;
+        // a game that cannot make 60 frames makes one less between two pictures, so that the pictures come evenly
+        if (slot < due && late > step / 2) left_out = 1;
+        // one after the other when it is only a little too slow: one picture missing is hardly seen, two are
+        if (late > CATCHES_UP * step) left_out = Math.max(left_out, late / step - 1);
+        slot += left_out * step;
+        frames += Math.min(left_out, COUNTED);
+        lost += Math.min(left_out, COUNTED);
         for (long left; (left = slot - System.nanoTime()) > 0; ) {
             if (left > SPIN) LockSupport.parkNanos(left - SPIN);
             else Thread.onSpinWait();
@@ -331,8 +336,12 @@ final class Video {
     private void judge(long now) {
         if (now - judged < JUDGED) return;
         judged = now;
-        came += ((frames == 0 ? 0 : 1 - (double) lost / frames) - came) / 6;
-        frames = lost = 0;
+        double share = Math.max(WORST, frames == 0 ? 0 : 1 - (double) lost / frames);
+        // with half the pictures the frames in between are cheap. What the others take says whether there is time for all
+        if (every != full && drawn > 0) share = Math.min(share, (double) drawn * full / work);
+        came += (share - came) / 6;
+        frames = lost = drawn = 0;
+        work = 0;
         if (full > SECOND / 31) return;
         if (every == full && came < BAD) {
             waits = now - since > LASTED ? TRIED_AGAIN : Math.min(2 * waits, TRIED_AT_MOST);
@@ -362,7 +371,7 @@ final class Video {
     private void copy(RenderTarget target) {
         shows = false;
         if (small == null) {
-            small = RenderSystem.getDevice().createTexture("Video", GpuTexture.USAGE_COPY_SRC | GpuTexture.USAGE_RENDER_ATTACHMENT, TextureFormat.RGBA8, width, height, 1, 1);
+            small = new Shrink(width, height);
             for (int i = 0; i < BUFFERS; i++) {
                 buffers.add(RenderSystem.getDevice().createBuffer(() -> "Video", GpuBuffer.USAGE_MAP_READ | GpuBuffer.USAGE_COPY_DST, size));
             }
@@ -371,12 +380,11 @@ final class Video {
             lost += every / full;
             return;
         }
-        shrink(target);
         GpuBuffer buffer = buffers.poll();
         long at = System.currentTimeMillis() - (System.nanoTime() - slot) / 1_000_000; // when it should have been, so that they are shown evenly
         ClientLevel level = Minecraft.getInstance().level;
         long tick = level == null ? -1 : level.getGameTime();
-        RenderSystem.getDevice().createCommandEncoder().copyTextureToBuffer(small, buffer, 0L, () -> {
+        RenderSystem.getDevice().createCommandEncoder().copyTextureToBuffer(small.of(target), buffer, 0L, () -> {
             if (over) {
                 buffer.close();
                 return;
@@ -385,28 +393,6 @@ final class Video {
             mapped.add(new Mapped(buffer, RenderSystem.getDevice().createCommandEncoder().mapBuffer(buffer, true, false), at, tick));
             Drawing.fetch_pace.add(System.nanoTime() - began);
         }, 0);
-    }
-
-    private int from = -1;
-    private int to = -1;
-
-    /** The graphics card makes the picture as large as it is sent. */
-    private void shrink(RenderTarget target) {
-        if (from < 0) {
-            from = GlStateManager.glGenFramebuffers();
-            to = GlStateManager.glGenFramebuffers();
-        }
-        attach(GL30.GL_READ_FRAMEBUFFER, from, target.getColorTexture());
-        attach(GL30.GL_DRAW_FRAMEBUFFER, to, small);
-        GlStateManager._disableScissorTest(); // it would cut the picture
-        GL30.glBlitFramebuffer(0, 0, target.width, target.height, 0, 0, width, height, GL11.GL_COLOR_BUFFER_BIT, GL11.GL_LINEAR);
-        GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0);
-        GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, 0);
-    }
-
-    private static void attach(int where, int fbo, GpuTexture texture) {
-        GlStateManager._glBindFramebuffer(where, fbo);
-        GlStateManager._glFramebufferTexture2D(where, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, ((GlTexture) texture).glId(), 0);
     }
 
     private void giveBack(Mapped picture) {

@@ -273,7 +273,7 @@ export class PublicPage {
         // only where the newer run came to the same part. Without it there is nothing to compare, or its film is gone
         const pairOf = ({ before, after }) => {
             const [old, now] = [before.film ? copies.get(before.id) : null, copies.get(after.id)];
-            return old && now && { before: { film: old.id, from_s: before.from_s, to_s: before.to_s }, now: { film: now.id, from_s: after.from_s, to_s: after.to_s } };
+            return old && now && { before: { film: old.id, from_s: before.from_s, to_s: before.to_s }, now: { film: now.id, from_s: after.from_s, to_s: after.to_s }, place: !after.same ? 'start' : after.other_task ? 'other' : 'same' };
         };
         const asks = [], ask_ids = new Map();
         for (const entry of this._letters()) {
