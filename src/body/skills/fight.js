@@ -339,9 +339,10 @@ export class Fight {
     }
 
     /** Whether one is on its way here by itself. One waits for that and looks at it, and does not set off over steps with the eyes on the feet.
-     * Not for a creeper: who stood there had not seen the ground beside, knew no step back when it lit, and was blown up. */
+     * Not for a creeper: who stood there had not seen the ground beside, knew no step back when it lit, and was blown up.
+     * Nor with others about: a skeleton shoots at who stands there, and two arrive together. */
     _comes(foe) {
-        if (!foe.fresh || foe.type === 'creeper' || isShooter(foe) || !isThreat(foe, foe.away, this.hurt_by)) return false;
+        if (!foe.fresh || foe.type === 'creeper' || isShooter(foe) || !isThreat(foe, foe.away, this.hurt_by) || this.threats.some(({ id }) => id !== foe.id)) return false;
         if (approachOf(this.body).comes(foe.id)) this.came = { id: foe.id, at: this.states };
         return this.came.id === foe.id && this.states - this.came.at < COMING;
     }
