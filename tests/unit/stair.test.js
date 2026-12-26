@@ -355,8 +355,19 @@ test('at the foot of a pit or a ravine goToSurface says that it does not climb o
         'a ravine the other way': w => w.fill(-30, 44, -2, 30, 63, 2, 'air'),
         'a ravine with a ledge': w => { w.fill(-4, 44, -30, 4, 63, 30, 'air'); w.fill(-4, 44, -30, -3, 45, 30, 'stone'); },
     };
-    for (const [name, dig] of Object.entries(holes)) for (const yaw of [0, 60, 180]) {
-        const { results: [result], body } = await play(w => { w.fill(-40, 30, -40, 40, 62, 40, 'stone'); dig(w); }, [UP], { start: { y: 44, yaw } });
+    // the mod tells what came into view a little after the head has turned
+    const late = (body) => {
+        const { _look } = body;
+        let view = [0, 0], still = 0;
+        body._look = function () {
+            const moved = Math.abs(this.yaw - view[0]) + Math.abs(this.pitch - view[1]);
+            still = moved < 0.5 ? still + 1 : 0;
+            view = [this.yaw, this.pitch];
+            if (still >= 7) _look.call(this);
+        };
+    };
+    for (const [name, dig] of Object.entries(holes)) for (const yaw of [0, 60, 180]) for (const prepare of [() => {}, late]) {
+        const { results: [result], body } = await play(w => { w.fill(-40, 30, -40, 40, 62, 40, 'stone'); dig(w); }, [UP], { start: { y: 44, yaw }, prepare });
         assert.equal(result.status, 'failed', `${name}, ${yaw}: ${result.message}`);
         assert.match(result.message, /^You are under the open sky already, at .* but (in a pit|between high walls).*Go to a place higher up/, name);
         assert.deepEqual(body.broken, []);

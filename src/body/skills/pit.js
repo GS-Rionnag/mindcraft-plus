@@ -10,6 +10,7 @@ const WIDEST = 16; // from wall to wall
 const LEANS = 6; // how much wider it may be at that height
 const ALONG = 8; // blocks to the front and the side, for what is right beside one is out of view
 const FAR = 10; // blocks without a wall are open
+const SHOWS = 10; // states until what came into view is told
 const OPEN = Infinity;
 
 const GET_OUT = 'and this does not climb out of that. Go to a place higher up that you know, by its name or its position.';
@@ -87,6 +88,12 @@ export async function pitText(ctx, natural) {
     const at = [x, y + 0.01, z].map(Math.floor);
     const around = new Around(ctx.body.memory, natural, at);
     const looked = new Set();
+    const until = async (shows) => { for (let i = 0; i < SHOWS && !shows(); i++) await ctx.nextState(); };
+    const lookTo = async (point, shows) => {
+        await glanceAt(ctx, point);
+        await until(shows);
+    };
+    await until(() => around.sides().some(isWall)); // it can have come there just now
     let sides, ways;
     for (;;) {
         sides = around.sides().map((away, side) => away === null && looked.has(side) ? OPEN : away);
@@ -100,7 +107,7 @@ export async function pitText(ctx, natural) {
         if (side === undefined) break;
         looked.add(side);
         const [dx, dz] = DIRECTIONS[side];
-        await glanceAt(ctx, { x: x + dx * 3, y: at[1] + 2, z: z + dz * 3 });
+        await lookTo({ x: x + dx * 3, y: at[1] + 2, z: z + dz * 3 }, () => around.sides()[side] !== null);
     }
     if (ways.length === 2) return `in a pit, ${GET_OUT}`;
     const [way] = ways;
@@ -110,7 +117,7 @@ export async function pitText(ctx, natural) {
         const [dx, dz] = DIRECTIONS[1 - way];
         const { yaw } = await ctx.nextState();
         const ahead = -Math.sin(yaw * Math.PI / 180) * dx + Math.cos(yaw * Math.PI / 180) * dz < 0 ? -1 : 1;
-        await glanceAt(ctx, { x: x + dx * ahead * ALONG, y: at[1] + DEEP_BETWEEN - 1, z: z + dz * ahead * ALONG });
+        await lookTo({ x: x + dx * ahead * ALONG, y: at[1] + DEEP_BETWEEN - 1, z: z + dz * ahead * ALONG }, () => around.isHigh(way, width));
         if (!around.isHigh(way, width)) return null;
     }
     return `between high walls, as in a ravine, ${GET_OUT}`;
