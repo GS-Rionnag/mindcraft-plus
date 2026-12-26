@@ -70,8 +70,20 @@ node tests/client/courses/big/claude_day.js
 ```
 
 That books the day in `claude_days.json` beside the recordings on this PC, refuses a fourth, plays on nzxt through the bot's own class for Claude Code, and writes
-down how many questions it took. Of all that runs there only the program `claude` gets the owner's home folder, for its sign-in. If it is not signed in, the
-day ends: ask the owner, and do not try another way. What Claude said, which model it was and how long it took are the `answer` events of the recording.
+down how many questions it took. `there.mjs` on nzxt counts too, when a day begins, in `~/mindcraft-tests/state/claude_days.json`, whoever starts it. The
+wrapper through which `claude` is started there sets its flags itself and refuses a 61st question. These are guards against mistakes. Code in a workspace that
+wants around them could get around them.
+
+Of all that runs there only the program `claude` gets the owner's home folder, for its sign-in. If it is not signed in, the day ends: ask the owner, and do not
+try another way. What Claude said, which model it was and how long it took are the `answer` events of the recording. A question without an answer after a
+minute has failed. Its event is by `nobody` and says why, and nothing is decided in Claude's place: the stand-in never takes over. After three in a row the day
+ends, with the reason as its result.
+
+**What Claude is told of the owner:** the bot's prompt has nothing of them. But Claude Code itself adds the e-mail address of its account to what it sends to
+Claude, and there is no documented way to leave it out. The bot's class asks the model not to use it. If it does all the same, `withoutOwner` in `claude.js`
+takes addresses, home folders and the names of that machine's user out of an answer before the bot, the film, the log or the page get it. What stands before the
+@ is known only after the whole address was said once, so said alone it can still show on the page while the day plays. `claude_day.js` takes it out of
+the results that came back, and says so. Read the answers of a day before its film is shown.
 
 ## The land
 

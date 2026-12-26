@@ -63,10 +63,13 @@ function ownSeconds(rows, events, [first]) {
 async function watch(events, state, describes, dir) {
     const story = new Story(describes), live = new LiveRows(dir);
     const began = Date.now();
-    let last = '', gained = Date.now(), deaths = 0, looks = 0, kept = 0, out = false;
+    let last = '', gained = Date.now(), looked = Date.now(), deaths = 0, looks = 0, kept = 0, out = false;
     const places = [];
     while (true) {
         await sleep(LOOK_S * 1000);
+        // Claude may take a minute, which is no fault of the bot. The stand-in never does
+        if (claude && events.findLast(({ kind }) => kind === 'question' || kind === 'answer')?.kind === 'question') gained += Date.now() - looked;
+        looked = Date.now();
         if (!gameRuns()) return 'the game went down';
         if (bot.exitCode !== null) return 'the bot went down';
         await happened(events);
@@ -170,7 +173,7 @@ async function main() {
     writeRun(dir, { ...readRunJson(dir), chapters });
     writeEvents(dir, [...all, ...chapters.map(({ from, id, title }) => ({ n: from, tick: rows[from].tick, wall: rows[from].wall, kind: 'chapter', text: title, data: { id } }))].sort((a, b) => a.n - b.n || a.wall - b.wall));
     writeFileSync(path.join(dir, 'bot.log'), bot.text.slice(-400000));
-    process.send?.({ day: { dir, result, carried, seconds: Math.round(rows.length / 20), chapters: chapters.map(({ id }) => id), spans: chapters.map(({ from, to }) => Math.round((to - from + 1) / 20)), own: ownSeconds(rows, all, chapters), questions: all.filter(({ kind }) => kind === 'question').length, claude: real?.used ?? null } });
+    process.send?.({ day: { dir, result, carried, seconds: Math.round(rows.length / 20), chapters: chapters.map(({ id }) => id), spans: chapters.map(({ from, to }) => Math.round((to - from + 1) / 20)), own: ownSeconds(rows, all, chapters), questions: all.filter(({ kind }) => kind === 'question').length, claude: real?.total() ?? null } });
     await brain.close();
 }
 
