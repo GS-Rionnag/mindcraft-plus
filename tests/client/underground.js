@@ -29,15 +29,19 @@ async function drop(x, z) {
             return Math.max(Math.abs(now.x - x), Math.abs(now.z - z)) < range + 2;
         }, 3).catch(() => false);
         if (came) {
-            // it comes from above, and may slide or swim for a moment
+            // so far away it hangs still in the air until the game has the ground there
+            const stands = () => relay.from_mod.findLast(({ message }) => message.event === 'state')?.message.on_ground;
             let last = await status();
+            let hung = 0;
             await until('the player to stand', async () => {
                 await sleep(200);
                 const now = await status();
                 const still = Math.hypot(now.x - last.x, now.y - last.y, now.z - last.z) < 0.001;
                 last = now;
-                return still;
-            }, 10).catch(() => false);
+                if (still && !stands()) hung++;
+                return still && stands();
+            }, 30).catch(() => console.log('      it does not come to stand there'));
+            if (hung) console.log(`      it hung in the air there for ${hung * 200} ms or more`);
             return;
         }
         console.log(`      there is no ground within ${range} blocks of ${x}, ${z}`);
