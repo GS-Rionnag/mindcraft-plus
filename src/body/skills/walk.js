@@ -19,7 +19,7 @@ const IN_WATER = {
 export async function goTo(ctx, { target, closeness = 3, range = 64 }) {
     const found = await find(ctx, target, range, true);
     if (!found) return;
-    const before = await ctx.nextState();
+    const before = ctx.body.state ?? await ctx.nextState(); // no waiting for the next: each wait before the first step is one
     const { reason, water } = await journey(ctx, found, closeness, { search: target.block_loc ? undefined : BY_TYPE });
     let state = await ctx.nextState();
     for (let i = 0; i < 10; i++) { // comes to a stand

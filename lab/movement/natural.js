@@ -20,7 +20,7 @@ import { travel } from '../../src/body/skills/travel.js';
 import { SimBody } from '../../tests/unit/helpers/sim_body.js';
 import { CalmPlanner, EASY } from '../../src/body/calm/calm_planner.js';
 import { Doubts } from '../../src/body/calm/calm_walk.js';
-import { comeToRest, forTheWalker, quietFor } from '../../src/body/calm/leave.js';
+import { HALTED, Halt, Halts, SETS_OFF, UNDER_WAY, forTheWalker, quietFor } from '../../src/body/calm/leave.js';
 import { GroundWay } from './ground_way.js';
 import { CALM, GENTLE, LIMITS } from './limits.js';
 import { HEAD, added, look, rates, row, sway } from './look.js';
@@ -122,26 +122,37 @@ const HEALTH = 20;
 class Past extends Error {}
 
 /** As the bot goes with the calm walk chosen: by the planner, by the walker past edges, and by the walker from where the planner gives up. `hands` for the walker. */
-export async function goIt(terrain, one, options, hands) {
-    let body = null, ms, worst_ms, gave_up, habits = [], left_at = 0, stuck = 0, edges = 0, alone = false;
-    for (;;) {
-        const planned = planIt(terrain, one, { ...options, gives_up: true, body, edges: !alone, seed: options.seed + left_at * 1000 });
-        ({ body, ms, worst_ms, gave_up } = planned);
-        habits = habits.concat(planned.habits ?? []);
+export async function goIt(terrain, one, { rules = {}, ...options }, hands) {
+    const { by_edges = true, by_halts = true} = rules;
+    let body = new LabBody(terrain, one.start, hands), ms, worst_ms, gave_up = SETS_OFF, habits = [], left_at = 0, stuck = 0, edges = 0, alone = false;
+    const halts = new Halts();
+    const turns = []; // when it went over to the walker and why, and back
+    for (let begun = false; ; begun = true) {
+        const planned = begun && planIt(terrain, one, { ...options, gives_up: true, body, edges: by_edges && !alone, halts: by_halts && !alone, seed: options.seed + left_at * 1000 });
+        if (planned) {
+            ({ ms, worst_ms, gave_up } = planned);
+            habits = habits.concat(planned.habits ?? []);
+        }
         if (!gave_up || left_at === 40 || gave_up === true && ++stuck === 3) break;
         left_at++;
         if (gave_up === 'at an edge') edges++;
+        const far = gave_up === true ? 8 * stuck : gave_up === HALTED ? halts.after(body.trace.length - turns.at(-1)[0]) : begun ? 0 : UNDER_WAY;
+        turns.push([body.trace.length, gave_up === true ? 'it gets no nearer' : gave_up]);
         body.planned = null;
-        Object.assign(body, hands, { running: true });
-        body._run().catch(error => { body.failed = error; });
-        const { x, z } = body.me, lost = gave_up === true, enough = quietFor(gave_up, edges), go = gave_up === 'at an edge' ? async (ctx, goal) => { await comeToRest(ctx); return travel(ctx, goal); } : travel;
+        body.keys = [];
+        if (begun) {
+            Object.assign(body, hands, { running: true });
+            body._run().catch(error => { body.failed = error; });
+        }
+        const { x, z } = body.me, enough = quietFor(gave_up, edges), go = (ctx, goal) => travel(ctx, goal, { going: begun });
         let quiet = 0, before;
         const past = (state) => {
-            quiet = forTheWalker(body.memory, state, before, one.goal) ? 0 : quiet + 1;
+            quiet = forTheWalker(body.memory, state, before, one.goal, by_edges) ? 0 : quiet + 1;
             before = state;
-            if (quiet > enough && state.on_ground && (!lost || Math.hypot(state.x - x, state.z - z) > 8 * stuck)) throw new Past();
+            if (quiet > enough && state.on_ground && Math.hypot(state.x - x, state.z - z) >= far) throw new Past();
         };
         const { reason } = await finish(body, body, one, go, LONGEST - body.trace.length, past);
+        turns.push([body.trace.length, reason]);
         if (reason !== 'past') {
             if (!reason || alone || !/no way/.test(reason)) break;
             alone = true;
@@ -153,16 +164,16 @@ export async function goIt(terrain, one, options, hands) {
         body._run().catch(error => { body.failed = error; });
         await finish(body, body, one, travel, LONGEST - body.trace.length);
     }
-    return { ...result(body, one), ms, worst_ms, gave_up: stuck > 0, left_at, habits };
+    return { ...result(body, one), ms, worst_ms, gave_up: stuck > 0, left_at, habits, turns };
 }
 
 /** @returns also the tape, the keys and mouse steps it chose, to play in the game, and all it knew at the end */
-export function planIt(terrain, one, { told = false, view = GENTLE, gives_up = false, edges = true, body: used = null, ...options } = {}) {
+export function planIt(terrain, one, { told = false, view = GENTLE, gives_up = false, edges = true, halts = true, body: used = null, ...options } = {}) {
     const body = used ?? new LabBody(terrain, one.start), { me } = body;
     body.stop();
-    const start = used ? { x: me.x, y: me.y, z: me.z, yaw: me.yaw, pitch: body.pitch } : one.start;
+    const start = used ? { x: me.x, y: me.y, z: me.z, yaw: me.yaw, pitch: body.pitch, vx: me.vx, vz: me.vz, sprinting: me.sprinting } : one.start;
     const planner = new CalmPlanner(told ? terrain.blocks : terrain.unknown(), { ...one, start }, { view, ...options });
-    const { goal } = one, slow = [], doubts = gives_up && new Doubts(HEALTH);
+    const { goal } = one, slow = [], doubts = gives_up && new Doubts(HEALTH), halt = new Halt(!!used);
     let gave_up = false, before;
     let state = { ...start };
     if (used) {
@@ -183,6 +194,7 @@ export function planIt(terrain, one, { told = false, view = GENTLE, gives_up = f
         if (body.wet || Math.hypot(state.x - goal.x, state.z - goal.z) < 1 && Math.abs(state.y - goal.y) < 1.3) break;
         gave_up = !!doubts && doubts.after(planner.way.floorUnder(planner.now) ? planner.way.left(planner.now) : null, HEALTH - body.me.damage);
         if (gives_up && !gave_up) gave_up = forTheWalker(body.memory, body.state, before, goal, edges);
+        if (gives_up && halts && !gave_up && halt.after(body.state, before)) gave_up = HALTED;
         before = body.state;
         if (gave_up) break;
     }
@@ -224,7 +236,7 @@ async function run({ course: { ground, tunnel: at, bend, slant, ridge, one, name
     const go = variant.src && (await import(pathToFileURL(path.resolve(variant.src, 'body/skills/travel.js')))).travel;
     if (how.walker) return { course: name, style, seed, ...await walkIt(terrain, one, { unsteady, mouse, go, hop: how.hop && { ...HOP, ...settings } }) };
     const effort = { ...how.settings.effort, ...settings?.effort };
-    const done = await goIt(terrain, one, { seed, later, style: how.style && { name: how.style, seed }, unsteady, mouse, view: { ...LIMITS, ...how.view, ...view }, settings: { ...how.settings, ...settings, effort } }, exact ? {} : handsOf('person', 'fast', seed + 500));
+    const done = await goIt(terrain, one, { rules: variant.rules, seed, later, style: how.style && { name: how.style, seed }, unsteady, mouse, view: { ...LIMITS, ...how.view, ...view }, settings: { ...how.settings, ...settings, effort } }, exact ? {} : handsOf('person', 'fast', seed + 500));
     return { course: name, style, seed, ...done };
 }
 
@@ -289,6 +301,11 @@ async function main() {
     report(rows, styles);
     const planned = rows.filter(one => one.ms), left = (style) => rows.filter(one => one.style === style && one.gave_up).length;
     const lost = (style) => rows.filter(one => one.style === style && !one.arrived).length, hurt = (style) => rows.filter(one => one.style === style && one.damage).length;
+    for (const style of styles) {
+        const list = rows.filter(one => one.style === style), sum = list.map(({ path: way }) => stops(way)).reduce((a, b) => ({ halts: a.halts + b.halts, stood: a.stood + b.stood, blocks: a.blocks + b.blocks }));
+        const starts = list.map(({ path: way }) => way.findIndex((one, t) => t && Math.hypot(one[0] - way[t - 1][0], one[2] - way[t - 1][2]) > 0.05) / 20);
+        console.log(`${style.padEnd(8)}first step after ${(starts.reduce((a, b) => a + b, 0) / starts.length).toFixed(2)} s; stood ${(sum.halts / list.length).toFixed(2)} times a walk, ${(sum.stood / list.length).toFixed(2)} s; turned ${(list.reduce((all, { path: way }) => all + way.reduce((by, one, t) => t ? by + Math.abs(one[3] - way[t - 1][3]) : 0, 0), 0) / sum.blocks * 100).toFixed(0)} degrees in 100 blocks`);
+    }
     console.log(`did not arrive / hurt: ${styles.map(style => `${style} ${lost(style)} / ${hurt(style)}`).join(', ')} of ${rows.length / styles.length}`);
     if (planned.length) console.log(`left to the walker: ${styles.map(style => `${style} ${left(style)}`).join(', ')}`);
     if (planned.length) console.log(`planning: ${middle(planned.map(one => one.ms)).toFixed(1)} ms a tick, worst ${Math.max(...planned.map(one => one.worst_ms)).toFixed(0)}`, JSON.stringify(variants));

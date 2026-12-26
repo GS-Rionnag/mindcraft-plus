@@ -57,7 +57,8 @@ test('out of the water the walker brings it to land, and gives back there', asyn
     const { result, body, walks } = await going(world, { x: 0.5, y: 64, z: 34.5 }, travel, { x: 0.5, y: 62, z: 0.5 });
     assert.equal(result.reason, null);
     assert.ok(Math.hypot(body.state.x - 0.5, body.state.z - 34.5) < 1);
-    assert.ok(walks.length >= 2 && !walks[0].there && walks.at(-1).there, JSON.stringify(walks));
+    // the walker sets off, so the calm walk is heard of only from the land on
+    assert.ok(walks.length && walks.at(-1).there, JSON.stringify(walks));
 });
 
 test('it ends with the task, and lets go of the keys', async () => {

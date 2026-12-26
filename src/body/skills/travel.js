@@ -1,6 +1,6 @@
 import { Planning } from '../path/plan.js';
 import { calmWalk, notByFoot } from '../calm/calm_walk.js';
-import { comeToRest, forTheWalker, quietFor } from '../calm/leave.js';
+import { HALTED, Halts, SETS_OFF, UNDER_WAY, forTheWalker, quietFor } from '../calm/leave.js';
 import { distance, flatDistance, yawTo } from './look.js';
 import { HURTS, isHidden, isOpaque, lineOver, swimOver, withInferred } from './ground.js';
 import { AirSearch, SWIM_STATES, isDeep, swimLength, wayToLand, wayUp } from './air.js';
@@ -15,6 +15,8 @@ const THINK_MS = 15; // of a state, which is 50 ms. Nearly all plans take less
 const REST_MS = 35; // and while it stands and waits for the plan, where nothing is late but the plan
 // Any pitch in here shows the ground ahead. How low the eyes rest on the way is in run_view.js
 const WALKING = [5, 35];
+const OVER = 5, SOON = 28; // degrees that it looks further down than it must before it sets off, and those that are left when it does
+const ASKEW = 40; // degrees between the view and the goal from which on it turns before it walks
 const EYES_ON = 80; // degrees between the way and whom it goes to, within which it walks with its eyes on them
 const EYES_UP = -20; // degrees up at most, meanwhile
 const DOWN_FAR = 8; // blocks ahead in which a step down is a reason to look down
@@ -365,6 +367,7 @@ class Traveller {
 
     /** Before setting off, a look at the ground in the direction of the goal, unless it is known. */
     async _glanceAhead() {
+        if (this.going) return; // it is on its way, and stood there for this
         const goal = this.goal();
         const left = flatDistance(goal, this.state);
         if (left < 1 || !this.state.on_ground || this.body.sees_all) return;
@@ -373,10 +376,27 @@ class Traveller {
         const ahead = { x: this.state.x + (goal.x - this.state.x) / left * reach, z: this.state.z + (goal.z - this.state.z) / left * reach };
         const { unseen, at } = lineOver(this.world, this.state, ahead);
         if (!unseen) return;
-        // no further down than it takes, and the walk goes on from there
-        const pitch = clamp(this.glimpse({ x: at[0] + 0.5, y: Math.min(at[1], this.state.y), z: at[2] + 0.5 }), ...WALKING);
+        // a little further down than it takes, for the last degrees of a turn are slow ones. The walk goes on from there
+        const pitch = clamp(this.glimpse({ x: at[0] + 0.5, y: Math.min(at[1], this.state.y), z: at[2] + 0.5 }) + OVER, WALKING[0], WALKING[1] + OVER);
         this.aim(yawTo(this.state, goal), pitch);
-        for (let i = 0, after = 0; i < 45 && after < 3 && lineOver(this.world, this.state, ahead).unseen; i++) if ((await this.next()).aimed) after++;
+        for (let i = 0, after = 0; i < 45 && after < 3 && lineOver(this.world, this.state, ahead).unseen; i++) {
+            // the last degrees of the turn show nothing more, and take as long as all the others
+            if (i > 3 && Math.abs(this.state.pitch - pitch) < 5 && Math.abs(wrap(this.state.yaw - yawTo(this.state, goal))) < 10) after++;
+            // it sets off when it is about to see where to. After a step at once it had to stand again
+            this.hold(pitch - this.state.pitch < SOON && this._setsOff(goal) ? ['forward'] : []);
+            if ((await this.next()).aimed) after++;
+        }
+    }
+
+    /** Whether it can walk on towards the goal while it looks: one state more, and it still comes to rest over the block it stands on, or on ground it knows. */
+    _setsOff(goal) {
+        const { state } = this, off = Math.abs(wrap(yawTo(state, goal) - state.yaw)), turn = state.yaw * Math.PI / 180;
+        if (this.guess || off > ASKEW) return false;
+        // up against a step it stood again after half a block, and that looks worse than to look first
+        const [x, z] = [-Math.sin(turn), Math.cos(turn)].map((by, i) => Math.floor([state.x, state.z][i] + by * 1.1)), feet = Math.floor(state.y + 0.01);
+        if ([feet, feet + 1].some(y => { const block = this.memory.get(x, y, z); return !block || block.top !== undefined || block.liquid; })) return false;
+        const reach = 0.2 + this.speed * 2.2;
+        return !lineOver(this.world, state, { x: state.x - Math.sin(turn) * reach, z: state.z + Math.cos(turn) * reach }).problem;
     }
 
     /** One state's worth. @returns undefined to go on, or how it ended. */
@@ -418,7 +438,7 @@ class Traveller {
         if (this.thinking && this._settled()) {
             const { planning, walk_on } = this.thinking;
             const goes_on = walk_on && this.index < this.moves.length && this.mark.states <= STUCK_STATES;
-            const plan = planning.advance({ ms: this.speed < 0.02 && !goes_on ? REST_MS : THINK_MS });
+            const plan = planning.advance({ ms: !goes_on && (this.speed < 0.02 || !this.plan) ? REST_MS : THINK_MS });
             if (plan) {
                 const end = this._follow(plan);
                 if (end !== undefined) return end;
@@ -581,7 +601,11 @@ class Traveller {
         this.feet_looks++;
         this.hold([]);
         this.aim(this.state.yaw, 80);
-        for (let after = 0, i = 0; after < 3 && i < 30; i++) if ((await this.next()).aimed) after++;
+        for (let after = 0, i = 0; after < 3 && i < 30; i++) {
+            if ((await this.next()).aimed) after++;
+            this._feel();
+            if (i > 1 && !this.unsure && !this.guess) break; // no longer than it takes
+        }
         return undefined;
     }
 
@@ -1816,39 +1840,43 @@ class Traveller {
  * @param {function(): {x, y, z, radius}} goal
  * @param {Object} [options]
  * @param {boolean} [options.stay] - when it got there it may end in water, since the caller goes on from there.
+ * @param {boolean} [options.going] - it was on its way already, so it does not look at the ground before it goes.
  * @param {number} [options.search] - how many blocks to walk without getting nearer before it gives up. Far when not given.
  * @returns {Promise<{reason: string | null, water?: 'land' | 'afloat' | 'no air'}>} reason: why it did not get there, in
  *   words, or null when it did. water: where it ended when that was in deep water at first.
  */
-export async function travel(ctx, goal, { stay = false, search, stray } = {}) {
+export async function travel(ctx, goal, { stay = false, search, stray, going = false } = {}) {
     if (ctx.body.calm && !stray) await goCalmly(ctx, goal);
-    return walk(ctx, goal, { stay, search, stray });
+    return walk(ctx, goal, { stay, search, stray, going });
 }
 
 class BackOnLand extends Error {}
 
 /** As far as the calm planner brings it, with the walker for what that cannot do. Off unless body.calm is set. */
 async function goCalmly(ctx, goal) {
-    let times_stuck = 0, edges = 0, alone = false;
+    let times_stuck = 0, edges = 0, alone = false, earlier = null;
+    const halts = new Halts();
     for (let turn = 0; turn < MAX_TURNS; turn++) {
-        const { there, stuck, why, thinking, style } = await calmWalk(ctx, goal, { going: turn > 0, edges: !alone });
-        ctx.body.emit('calm', { there, why, thinking, style });
+        // the walker sets off: the planner stood for most of a second until it had seen the ground before its feet
+        const { there, stuck, why, thinking, style, from: began, to: ended } = turn ? await calmWalk(ctx, goal, { going: true, earlier, edges: !alone, halts: !alone }) : { why: SETS_OFF };
+        if (turn) ctx.body.emit('calm', { there, why, thinking, style, from: began, to: ended });
         if (there || stuck && ++times_stuck === MOST_STUCK) return;
         // the walker has it until it has been on dry ground for a while, or past the edge, the door or the place without a way
         if (why === 'at an edge') edges++;
+        const far = stuck ? PAST_STUCK * times_stuck : why === HALTED ? halts.after(ended - began) : turn ? 0 : UNDER_WAY;
         const { memory, state: from } = ctx.body, enough = notByFoot(ctx.body.state) ? DRY_STATES : quietFor(why, edges);
-        if (why === 'at an edge') await comeToRest(ctx);
         const past = Object.create(ctx);
         let dry = 0, before;
         past.nextState = async () => {
             const state = await ctx.nextState();
             dry = notByFoot(state) || forTheWalker(memory, state, before, goal()) ? 0 : state.on_ground ? dry + 1 : dry;
+            earlier = before;
             before = state;
-            if (dry > enough && state.on_ground && (!stuck || flatDistance(from, state) > PAST_STUCK * times_stuck)) throw new BackOnLand();
+            if (dry > enough && state.on_ground && flatDistance(from, state) >= far) throw new BackOnLand();
             return state;
         };
         try {
-            const { reason } = await walk(past, goal, {});
+            const { reason } = await walk(past, goal, { going: turn > 0 });
             // from the edge in a forest the walker saw no way, where the planner steps down three blocks
             if (!reason || alone) return;
             alone = true;
@@ -1858,8 +1886,9 @@ async function goCalmly(ctx, goal) {
     }
 }
 
-async function walk(ctx, goal, { stay = false, search, stray }) {
+async function walk(ctx, goal, { stay = false, search, stray, going = false }) {
     const traveller = new Traveller(ctx, goal, search, stray);
+    traveller.going = going;
     // it finds its way to air and out of flames itself. A reflex that came in would know less of the way
     const own = ['air', 'flames'];
     own.forEach(name => ctx.sees_to?.add(name));

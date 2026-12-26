@@ -76,6 +76,7 @@ function step({ state }, newest) {
         return late = queue.some(isState);
     }) };
     times.push(performance.now() - began);
+    mind.diary?.push([state.tick, late, mind.said()]);
     plays.push(mind.work);
     if (late) return late_ticks++;
     const floor = mind.way.floorUnder(mind.now);
@@ -89,7 +90,7 @@ function work() {
         if (message.what === 'begin') begin(message);
         else if (message.what === 'end') {
             for (const list of [times, plays]) list.sort((a, b) => a - b);
-            parentPort.postMessage({ id: walk, ended: { ticks: mind.did.length, late: late_ticks, astray: mind.astray, middle: times[times.length >> 1] ?? 0, worst: times.at(-1) ?? 0, plays: plays[plays.length >> 1] ?? 0, habits: mind.style?.log } });
+            parentPort.postMessage({ id: walk, ended: { ticks: mind.did.length, late: late_ticks, astray: mind.astray, middle: times[times.length >> 1] ?? 0, worst: times.at(-1) ?? 0, plays: plays[plays.length >> 1] ?? 0, habits: mind.style?.log, diary: mind.diary } });
             mind = null;
         } else if (!mind) continue;
         else if (message.what === 'move') move(message);

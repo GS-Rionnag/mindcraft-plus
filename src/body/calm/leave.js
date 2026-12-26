@@ -9,14 +9,18 @@ const DEEP = 4; // blocks of nothing under the feet from which on a fall hurts
 const DOOR = 2.6;
 const HIGH = 5, STEEP = 0.4; // blocks that the goal is above it, and for each block to the side
 const QUIET = 12, QUIET_EDGE = 30; // states without any, after which the calm planner goes on. From an edge later, or it is back at the next one
-const AT_REST = 0.02; // blocks a state
+const BEGUN = 0.08, SLOW = 0.05, HALTS = 2; // blocks a state from which on it has set off, and below which it hardly moves, and for how many states
+const SETTLES = 5; // states in which what it does is not yet from what it sees
+export const HALTED = 'it came to a halt', SETS_OFF = 'it sets off'; // two more reasons to leave it to the walker
+const PAST_HALT = 2.5, BRIEF = 40; // blocks from where it came to a halt to where it may go on. Twice as many each time it had gone on for no more states than these
+export const UNDER_WAY = 0.6; // and from where it set off
 
 /**
  * States without a reason to leave it to the walker after which the calm planner goes on. Among cliffs twice as many each time: the two
  * handed the body to and fro until the time was up.
  * @param {number} edges - how often it was left at an edge on this walk, this time too
  */
-export const quietFor = (why, edges) => why === 'at an edge' ? QUIET_EDGE * 2 ** (edges - 1) : QUIET;
+export const quietFor = (why, edges) => why === SETS_OFF ? 2 : why === 'at an edge' ? QUIET_EDGE * 2 ** (edges - 1) : QUIET;
 
 /**
  * @param {Object} memory - the body's memory of the world
@@ -46,13 +50,31 @@ export function forTheWalker(memory, { x, y, z, yaw, on_ground }, before = { x, 
     return null;
 }
 
-/** Lets go of the keys and waits until the body stands. Given the body at a run beside an edge, the walker went over it. */
-export async function comeToRest(ctx) {
-    await ctx.body.hold([]);
-    let before = await ctx.nextState();
-    for (let i = 0; i < 12; i++) {
-        const state = await ctx.nextState();
-        if (state.on_ground && Math.hypot(state.x - before.x, state.z - before.z) < AT_REST) return;
-        before = state;
+/** How far the walker brings it after one halt and the next. In a cave they came every few steps, and the body went from one to the other. */
+export class Halts {
+    constructor() {
+        this.far = PAST_HALT;
+    }
+
+    /** @param {number} states - for which the calm planner had it. @returns {number} blocks */
+    after(states) {
+        return this.far = states > BRIEF ? PAST_HALT : Math.min(this.far * 2, PAST_HALT * 16);
+    }
+}
+
+/** Whether the calm planner came to a halt on the way. People do not stop, and from there the walker nearly always knows how to go on. */
+export class Halt {
+    /** @param {boolean} going - whether it was on its way already */
+    constructor(going) {
+        this.begun = going;
+        this.states = this.still = 0;
+    }
+
+    /** @returns {boolean} whether it stands now, a state after the other from the first step on */
+    after(state, before) {
+        const moved = before ? Math.hypot(state.x - before.x, state.z - before.z) : 0;
+        this.begun ||= moved > BEGUN;
+        this.still = this.begun && ++this.states > SETTLES && moved < SLOW ? this.still + 1 : 0; // also in the air: it hopped on the spot at a rim
+        return this.still >= HALTS && state.on_ground;
     }
 }

@@ -23,7 +23,7 @@ const LAST_S = 1.2; // a film goes on so long after it arrived
 const QUIET = ['gamerule send_command_feedback false', 'gamerule advance_time false', 'gamerule advance_weather false', 'gamerule spawn_mobs false', 'weather clear'];
 
 let open = null; // the seed of the world
-let link = null, body, runner, said;
+let link = null, body, runner, said, states;
 const built = new Set();
 
 /** A bot that has never seen anything, with its own connection: only to a new one does the mod tell all it sees again. */
@@ -34,6 +34,10 @@ async function newBot(calm) {
     body.calm = calm;
     said = [];
     body.on('calm', one => said.push(one));
+    states = [];
+    body.on('state', ({ tick, x, y, z, yaw, pitch, on_ground }) => states.push([tick, x, y, z, yaw, pitch, on_ground ? 1 : 0].map(value => Math.round(value * 1000) / 1000)));
+    const { hold } = body;
+    body.hold = (keys, ...more) => (states.push(['hold', keys.join()]), hold.call(body, keys, ...more)); // whether it was told to stand, for whoever asks why it did
     runner = new TaskRunner(body, TASKS);
     watchRunner(runner);
     await link.listen();
@@ -101,6 +105,7 @@ async function play({ route: name, way, time, n, of, film, seed }) {
         await sleep(1000);
     }
     await driver('pace');
+    states = [];
     await driver('motion');
     const told = Date.now(), stop = setTimeout(() => runner.stop('too long'), LONGEST_S * 1000);
     const result = await runner.run('goTo', { target: { block_loc: route.to }, closeness: 2 }, { name: 'walker' });
@@ -109,9 +114,9 @@ async function play({ route: name, way, time, n, of, film, seed }) {
     const ticks = readTicks(await driver('motion')), even = await pace();
     const end = film && await driver('tape', { stop: true });
     await runner.release?.();
-    const row = { route: name, kind: route.kind, exam: !!route.exam, way, time, seed: body.calm?.seed ?? null, ...measure(ticks, route.to), message: result.message, calm: said, late: Number(even.match(/95% in (\d+)/)?.[1]) };
+    const seen = states, row = { route: name, kind: route.kind, exam: !!route.exam, way, time, seed: body.calm?.seed ?? null, ...measure(ticks, route.to), message: result.message, calm: said, late: Number(even.match(/95% in (\d+)/)?.[1]) };
     if (film) writeFileSync(path.join(film, 'told.json'), JSON.stringify({ told, ...end, ...row })); // for film.js
-    return { row, ticks: ticks.map(({ at, yaw, pitch, keys, ground: on, health }) => [...at, yaw, pitch, keys, on ? 1 : 0, health]) };
+    return { row, states: seen, ticks: ticks.map(({ at, yaw, pitch, keys, ground: on, health }) => [...at, yaw, pitch, keys, on ? 1 : 0, health]) };
 }
 
 async function end() {

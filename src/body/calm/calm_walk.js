@@ -2,7 +2,7 @@ import { Worker } from 'node:worker_threads';
 import { distance, flatDistance } from '../skills/look.js';
 import { threatsTo } from '../skills/danger.js';
 import { kindOf } from './kinds.js';
-import { forTheWalker } from './leave.js';
+import { HALTED, Halt, forTheWalker } from './leave.js';
 import { LIMITS } from './limits.js';
 import { KEYS, UNKNOWN } from './physics.js';
 
@@ -15,6 +15,7 @@ const NO_NEARER = 60; // states without getting nearer, after which it gives up.
 const NO_WAY = 50; // and states in which it knows no way at all
 const WEAK = 10; // half hearts below which it has no habits
 const FOES_EACH = 5; // states from one look for foes to the next
+const RUNS = 0.24; // blocks a state that nobody walks
 const HUNGRY = 6; // food at which nobody can sprint
 const NAMES = Object.keys(KEYS);
 
@@ -49,6 +50,13 @@ export function lowOf(state, goal) {
 
 export const room = (low, at) => Math.min(at.x - low.x, low.x + SIZE.width - at.x, at.z - low.z, low.z + SIZE.length - at.z);
 
+/** What the simulator takes a body to go on with. */
+function speedOf(state, before) {
+    if (!before || state.tick !== before.tick + 1) return {};
+    const [x, z] = [state.x - before.x, state.z - before.z], drag = state.on_ground ? 0.546 : 0.91;
+    return { vx: x * drag, vz: z * drag, sprinting: Math.hypot(x, z) > RUNS };
+}
+
 /** Why it cannot walk from here, or null. */
 export function notByFoot({ in_water, climbing, food }) {
     return in_water ? 'in water' : climbing ? 'on a ladder' : food <= HUNGRY ? 'too hungry to sprint' : null;
@@ -78,18 +86,20 @@ export class Doubts {
 
 /**
  * @param {boolean} [options.going] - it was on its way already, so it does not look around before it goes.
+ * @param {{tick, x, z}} [options.earlier] - its state before this one, by which it knows how fast it goes
  * @param {boolean} [options.edges] - whether it leaves edges to the walker
+ * @param {boolean} [options.halts] - whether it leaves it to the walker when it comes to a halt
  * @param {function(): {x, y, z, radius}} goal - asked again and again, since what is walked to can move
  * body.calm.style is the name of a style (style.js), with body.calm.mood and body.calm.seed for its luck. None if there is none.
  * body.calm.how can hold other settings and another view for the planner, for the lab to compare.
  * @returns {Promise<{there: boolean, why?: string, stuck?: boolean, thinking?: Object}>} thinking: how long the ticks took it
  */
-export async function calmWalk(ctx, goal, { going = false, edges = true } = {}) {
+export async function calmWalk(ctx, goal, { going = false, earlier = null, edges = true, halts = true } = {}) {
     const { body } = ctx, { memory } = body, worker = thread(), id = ++walks;
     const { style: name, mood, seed: luck } = body.calm ?? {}, seed = Math.floor(Math.random() * 2 ** 31), style = name ? { name, mood, seed: (luck ?? seed) + id } : null;
     let foes = false, states = 0, before;
-    let state = await ctx.nextState(), to = goal(), low = lowOf(state, to), failed = null, left = Infinity, over = false, ended;
-    const doubts = new Doubts(state.health);
+    let state = body.state ?? await ctx.nextState(), to = goal(), low = lowOf(state, to), failed = null, left = Infinity, over = false, ended;
+    const doubts = new Doubts(state.health), halt = new Halt(going);
     const box = () => ({ low, size: SIZE, cells: memory.box(low, SIZE, kindOf, UNKNOWN) });
     const thinking = new Promise(resolve => { ended = resolve; });
     const answer = (message) => {
@@ -108,9 +118,9 @@ export async function calmWalk(ctx, goal, { going = false, edges = true } = {}) 
     worker.on('message', answer);
     worker.on('error', gone);
     memory.on('seen', seen);
-    const result = { there: false };
+    const result = { there: false, from: state.tick };
     try {
-        worker.postMessage({ what: 'begin', id, box: box(), start: { ...state }, goal: to, how: { ...body.calm?.how, style }, going, seed });
+        worker.postMessage({ what: 'begin', id, box: box(), start: { ...state, ...speedOf(state, earlier) }, goal: to, how: { ...body.calm?.how, style }, going, seed });
         const { world, dimension } = state;
         for (;;) {
             result.why = failed ? failed.message : state.world !== world || state.dimension !== dimension ? 'in another world' : notByFoot(state);
@@ -122,6 +132,10 @@ export async function calmWalk(ctx, goal, { going = false, edges = true } = {}) 
             }
             if (doubts.after(left, state.health)) {
                 Object.assign(result, { why: 'it gets no nearer', stuck: true });
+                break;
+            }
+            if (halts && halt.after(state, before)) {
+                result.why = HALTED;
                 break;
             }
             const now = goal(), beyond = room(low, now) < 4;
@@ -142,6 +156,7 @@ export async function calmWalk(ctx, goal, { going = false, edges = true } = {}) 
         }
     } finally {
         over = true;
+        result.to = body.state?.tick;
         memory.off('seen', seen);
         worker.postMessage({ what: 'end' });
         if (body.has_control) await body.hold([]).catch(() => {});

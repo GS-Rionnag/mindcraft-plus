@@ -17,7 +17,8 @@ export const EASY = {
     ...GROUND,
     again: 5, // ticks after which it works out the way again, if it saw something new
     most: 500, // places that it goes over in one tick to work out the way
-    stare: 20, // ticks near something it wants to see, after which it gives that up
+    steepest: 80, // degrees down that it looks for something at most
+    stare: 8, // ticks near something it wants to see, after which it gives that up. With 20 it stood there for a second
     unseen: 12, // ticks that a plan costs which ends at something it has not seen
     effort: {
         turn: 0.03, // for a degree
@@ -37,7 +38,7 @@ export const EASY = {
     eyes_to: 10,
     astray: true, // whether a try with slips starts from where slips may have brought it already
     stops: true, // whether a plan has to end where it can stop
-    first: 8, // ticks it looks before it goes, from the first thing it sees. None where the next blocks of its way were seen
+    first: 8, // ticks it looks before it goes, from the first thing it sees. None where the next blocks of its way were seen, or if it is on its way
     drop: 5, // and so many more before it lets itself down where it cannot get up again
     eyes: 0.05, // ticks for a degree by which the view, at the end of a plan, misses something near that it has to see
 };
@@ -88,6 +89,7 @@ export class CalmPlanner extends Planner {
         this.turned = { way: 0, at: -100 }; // the last movement of the view, and when
         this.out.down = 0; // mouse steps down
         this.style = style && new Style(readStyle(style.name), style.seed ?? options.seed ?? 1, style.mood);
+        this.diary = options.diary ? [] : null; // what it thought in each tick, for whoever asks why it stood
         this.wary = false; // whether something is on that leaves no room for habits, such as a fight. Whoever knows sets it
     }
 
@@ -161,6 +163,16 @@ export class CalmPlanner extends Planner {
         this.to_see = asked && Math.hypot(asked.x - now.x, asked.z - now.z) > 0.4 ? asked : null;
     }
 
+    /** Why it does what it does now, for the diary. */
+    said() {
+        const { way, now, next, any_hole, risky, waits } = this, floor = way.floorUnder(now), question = way.question(now);
+        return {
+            waits: !!waits, floor: !!floor, straight: floor ? way.straight(now, floor) >= 0 : false, question: question && Math.round(Math.hypot(question.x - now.x, question.z - now.z) * 10) / 10,
+            keys: next.keys[0], walks: next.keys.reduce((n, keys) => n + (keys & KEYS.forward ? 1 : 0), 0), hole: !!any_hole, risky: !!risky, score: Math.round(next.score ?? 0), left: floor ? Math.round(way.left(now)) : null,
+            job: !!way.job, turn: Math.round(Math.abs(wrap((this.along ?? now.yaw) - now.yaw))), thought: this.work, held: way.useless.size,
+        };
+    }
+
     _finish(t, out, was_late) {
         if (out.mouse) this.turned = { way: Math.sign(out.mouse), at: t };
         this._nod(was_late ? 0 : this._lookUpOrDown());
@@ -172,7 +184,7 @@ export class CalmPlanner extends Planner {
         let pitch = Math.max(settings.eyes_from, Math.min(settings.eyes_to, this.down ?? settings.pitch));
         if (question) {
             const far = Math.hypot(question.x - now.x, question.z - now.z);
-            const at = Math.max(-45, Math.min(55, Math.atan2(now.y + 1.62 - question.y, far) * 180 / Math.PI));
+            const at = Math.max(-45, Math.min(settings.steepest, Math.atan2(now.y + 1.62 - question.y, far) * 180 / Math.PI));
             // no further than brings it into view
             pitch = Math.max(at - IN_VIEW, Math.min(at + IN_VIEW, pitch));
             const key = `${question.x} ${question.y} ${question.z}`;
