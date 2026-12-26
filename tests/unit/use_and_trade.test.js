@@ -295,3 +295,49 @@ test('what is picked up meanwhile is no sign of a trade', async () => {
     assert.ok(!done);
     assert.equal(message, 'The server did not allow it.');
 });
+
+/** Something else that has to be done, as a fight by a standing order, once after so many states with a screen open. */
+const comesAt = (sim, after) => {
+    let states = 0;
+    sim.on('state', () => { if (sim.open && sim.has_control) states++; });
+    return { react: () => states > after ? { level: 2, name: 'kill', chosen: true, run: async (ctx) => {
+        states = -Infinity;
+        for (let i = 0; i < 5; i++) await ctx.nextState();
+        return { text: 'You killed a zombie on the way.' };
+    } } : null, note: () => null, choose() {} };
+};
+
+test('a fight in the middle of a trade closes the screen, and then the trades that are left are made, and not one more', async () => {
+    let cut = 0;
+    await Promise.all(Array.from({ length: 40 }, (_, i) => i).map(async (after) => {
+        const body = new MarketBody({ creatures: [farmer(BREAD())], items: items(['emerald', 40]), pace: 1 });
+        try {
+            const { status, message } = await new TaskRunner(body, TASKS, comesAt(body, after)).run('tradeWithVillager', TEN);
+            assert.equal(status, 'done', `${after}: ${message}`);
+            assert.deepEqual([count(body, 'emerald'), count(body, 'bread'), body.open], [30, 60, null], `${after}: ${message}`);
+            if (/You killed a zombie on the way\.[^]*You went on with tradeWithVillager/.test(message)) cut++;
+        } finally {
+            clearInterval(body.timer);
+        }
+    }));
+    assert.ok(cut > 5, `${cut}`);
+});
+
+test('a fight in the middle of crafting does not end it either, and it crafts no more than asked', async () => {
+    let cut = 0;
+    // with a hand that slips it looks again before it goes on. Planks by hand, and pickaxes at a table with all that takes made on the way
+    const jobs = [['oak_planks', 6, { oak_log: 14, oak_planks: 24 }], ['wooden_pickaxe', 2, { wooden_pickaxe: 2 }]];
+    await Promise.all(jobs.flatMap(([recipe_name, num, leaves]) => Array.from({ length: 40 }, (_, i) => i).map(async (after) => {
+        const body = new MarketBody({ items: items(['oak_log', 20]), blocks: { '0,64,2': 'crafting_table' }, pace: 1, slips: 0.15, seed: 100 + after * 7 });
+        try {
+            const { status, message } = await new TaskRunner(body, TASKS, comesAt(body, after)).run('craftRecipe', { recipe_name, num });
+            assert.equal(status, 'done', `${after}: ${message}`);
+            for (const [name, left] of Object.entries(leaves)) assert.equal(count(body, name), left, `${name}, ${after}: ${message}`);
+            assert.equal(body.open, null);
+            if (/You killed a zombie on the way\.[^]*You went on with craftRecipe/.test(message)) cut++;
+        } finally {
+            clearInterval(body.timer);
+        }
+    })));
+    assert.ok(cut > 5, `${cut}`);
+});

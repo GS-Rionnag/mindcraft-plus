@@ -676,6 +676,46 @@ const SCENES = {
             await server('gamerule natural_health_regeneration true');
         }
     },
+    /** It fetches bread from a chest it knows and does not see, and a zombie comes on the way. It gets the bread all the same. */
+    async order_chest() {
+        await reset({});
+        await server(`setblock 3 ${G} 14 chest[facing=north]{Items:[{Slot:0b,id:"minecraft:bread",count:9}]}`);
+        forgetBlocks(3, G, 14, 3, G, 14);
+        const seen = await run('viewChest', { chest: { block_loc: [3, G, 14] } });
+        if (seen.status !== 'done') throw new Error(seen.message);
+        await runner.release();
+        await server(`tp @p 0.5 ${G} -6 180 0`);
+        await sleep(500);
+        return amid('takeFromChest', { items: { bread: 5 } }, () => body.state.z > -4, () => summon('zombie', near(0, 3), 8), { bread: 5 });
+    },
+    /** It buys bread, and a zombie comes while the list of the villager is open. It pays for ten in all, and not for one more. */
+    async order_trade() {
+        await reset({});
+        await server(`summon villager 1.5 ${G} 4.5 {NoAI:1b,Invulnerable:1b,VillagerData:{profession:"farmer",level:3,type:"plains"},Xp:80,Offers:{Recipes:[{buy:{id:"emerald",count:1},sell:{id:"bread",count:6},maxUses:99,uses:0,rewardExp:0b,xp:0,priceMultiplier:0f}]}}`);
+        await server('give @p emerald 40');
+        await sleep(600);
+        const trader = await until('the villager', () => body.memory.entities.find(({ type, seen_at }) => type === 'villager' && Date.now() - seen_at < 300));
+        return amid('tradeWithVillager', { villager: { entity_id: trader.id }, index: 1, num: 10 }, () => body.state.screen, () => summon('zombie', near(-1.5, -0.5), 4.5), { emerald: 30, bread: 60 });
+    },
+    /** It makes pickaxes out of logs, and a zombie comes while it is at that. */
+    async order_craft() {
+        await reset({});
+        await server(`setblock 2 ${G} 3 crafting_table`);
+        await server('give @p oak_log 12');
+        await sleep(500);
+        return amid('craftRecipe', { recipe_name: 'wooden_pickaxe', num: 3 }, () => body.state.screen, () => summon('zombie', near(-2, -1), 4.5), { wooden_pickaxe: 3 });
+    },
+    /** Its way leads up steps and over a bridge three wide, on which a zombie comes at it. */
+    async order_steps() {
+        await reset({});
+        forgetBlocks(-8, G - 1, 3, 8, G + 7, 30);
+        for (let i = 0; i < 3; i++) await server(`fill -3 ${G + i} ${4 + 2 * i} 3 ${G + i} 11 grass_block`);
+        await server(`fill -1 ${G + 2} 12 1 ${G + 2} 20 stone`);
+        await server(`fill -3 ${G} 21 3 ${G + 2} 26 grass_block`);
+        const told_so = await amid('goTo', { target: { block_loc: [0, G + 3, 24] }, closeness: 2 }, () => true, () => server(`summon zombie 0.5 ${G + 3} 18.5 {${NBT.zombie}PersistenceRequired:1b,Tags:["foe"],equipment:{${HELMET}}}`), {});
+        if (body.state.z < 21 || body.state.y < G + 2.9) throw new Error(`it is at ${body.state.y.toFixed(1)}, ${body.state.z.toFixed(1)}: ${told_so}`);
+        return told_so;
+    },
     /** The owner takes over at any moment of all that, and has it go on again. Nothing old is pressed: with the creature gone there is not one blow more. */
     async order_owner(round) {
         await reset({});
@@ -773,6 +813,25 @@ const SCENES = {
 };
 
 /** Walks 24 blocks with a creature on the way, by an order. right: whether it went as the order says. */
+/** Does a job with the order to kill, into which a zombie comes once it is time, and gives what was told. has: what there has to be at the end. */
+async function amid(name, params, isTime, comes, has) {
+    order('enemy: kill, leave at 6\nunseen attacker: kill, leave at 6');
+    const { strikes } = body.state;
+    runner.allow();
+    let over = false;
+    const job = runner.run(name, params, BRAIN).finally(() => { over = true; });
+    await until('the moment for the zombie', () => over || isTime());
+    await comes();
+    const { status: end, message } = await job;
+    await sleep(500);
+    const { items } = await body.inventory();
+    const got = Object.fromEntries(Object.keys(has).map(item => [item, items.reduce((sum, { name: of_it, count }) => sum + (of_it === item ? count : 0), 0)]));
+    const said = `shown: ${shown.join(' | ')}. ${message.replaceAll('\n', ' ')}`;
+    const blows = body.state.strikes - strikes;
+    if (end !== 'done' || !blows || await left('zombie') || JSON.stringify(got) !== JSON.stringify(has)) throw new Error(`${end}, ${blows} blows, ${JSON.stringify(got)}: ${said}`);
+    if (body.has_control) await runner.release(BRAIN);
+    return said;
+}
 async function ordered(round, text, right, health = 20) {
     await reset({ health });
     order(text);
@@ -844,6 +903,10 @@ const ABOUT = {
     order_kill: 'The bot was told to kill monsters: it does so on its way, and then walks on',
     order_ignore: 'The bot was told to leave monsters alone: it walks past them without a blow',
     order_away: 'The bot was told to run when it is down to half its health: it does, and nobody dies',
+    order_chest: 'The bot was told to kill monsters. One comes while it fetches bread from a chest it knows, and it gets the bread all the same',
+    order_trade: 'The bot was told to kill monsters. One comes while it buys bread, and it buys the rest after the fight, and not one too many',
+    order_craft: 'The bot was told to kill monsters. One comes while it crafts, and it makes the rest after the fight',
+    order_steps: 'The bot was told to kill monsters. One comes at it on the way up steps and over a bridge, and it gets to the end',
     order_owner: 'The owner takes over at a random moment while the bot deals with a monster, and it lets go at once',
     player: 'A player hits the bot, and it must not hit back',
     owners_turn: 'While the owner plays, the bot does nothing by itself',

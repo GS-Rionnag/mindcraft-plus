@@ -261,6 +261,8 @@ OutsideAgents ─────┘                  src/body/skills/              
   in a task that is marked `fights`. Players, pets, villagers and creatures with a name need the owner's own word (`ownerNamed`).
   Each decision is a line for the owner, and each meeting a line in `bots/<name>/meetings.jsonl`: what there was to see, what was chosen by
   whom, and what it cost. The orders are in `orders.json` beside it, for a restart of the agent process.
+  A fight closes the screen the job works in. A task with `goes_on` (crafting, trading, giving) keeps its params to what is left to do with
+  `ctx.left`, and is begun again after it. Any other ends there and says how far it got.
 - A driver that has written none is asked once, beside its first job, which does not wait: the brain with `Prompter.promptBeside`, an outside
   agent in the first answer to that job. It writes them with `!setOrders`, or the tool `setOrders`.
 - **The quick question**: with a `quick_model` in the profile, `meetings.js` asks that one when creatures come up, and its answer goes before the orders,

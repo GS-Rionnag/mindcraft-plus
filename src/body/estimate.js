@@ -83,8 +83,10 @@ function kill(creatures, { weapon, uses_left, armour }) {
     const same = kind?.fights_as && armour && creatures.every(other => kindOf(other) === kind);
     const fight = same ? FIGHTS[kind.fights_as]?.[fightsLike(weapon)]?.[creatures.length] : null;
     if (!fight || what.blows === null) return { what: what.text, seconds: null, health: null };
-    // the simulated creatures have no armour, so the real ones take some blows more
-    const longer = Math.max(1, what.blows / fight.strikes[1]);
+    // The simulated creatures have no armour, so the real ones take some blows more. Not measured by the blows of those fights: some of
+    // them fall out of a jump, and count for more
+    const bare = Math.ceil(kind.health / (weaponOf(fightsLike(weapon)) ?? { damage: 1 }).damage) * creatures.length;
+    const longer = Math.max(1, what.blows / bare);
     const blow = through(kind.blow, armour), walk = Math.max(0, nearest(creatures) - 9) / SPRINTS;
     return {
         what: what.text,

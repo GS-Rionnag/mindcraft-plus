@@ -39,8 +39,8 @@ class Ended extends Error {} // by a reflex, with the reason in the log
 export class TaskRunner extends EventEmitter {
     /**
      * @param {ClientBody} body
-     * @param {Object<string, {run: function(TaskContext, Object): Promise, fights}>} tasks - by name. fights: true when it deals
-     *   with creatures itself.
+     * @param {Object<string, {run: function(TaskContext, Object): Promise, fights, goes_on}>} tasks - by name. fights: true when it deals
+     *   with creatures itself. goes_on: it keeps its params to what is left to do, so it can be begun again when a fight closed its screen.
      * @param {{react: function(Object, number, boolean), choose: function(Object), note: function(boolean)}} [reflexes] - see reflexes.js.
      */
     constructor(body, tasks, reflexes = null) {
@@ -101,7 +101,7 @@ export class TaskRunner extends EventEmitter {
             context.check();
             await this._closeLeft();
             context.check();
-            await task.run(context, run.params);
+            await this._carryOut(task, context, run);
             if (run.failed) status = 'failed';
         } catch (error) {
             status = 'failed';
@@ -120,6 +120,19 @@ export class TaskRunner extends EventEmitter {
         this.emit('ran', name, run.by);
         finished();
         return { status, message: run.log.join('\n'), by: run.by };
+    }
+
+    /** A fight closes the screen the task was working in, and that ends the work. A task that keeps account of what is left goes on with that. */
+    async _carryOut(task, context, run) {
+        for (let times = 0; ; times++) {
+            run.shut = false;
+            try {
+                return await task.run(context, run.params);
+            } catch (error) {
+                if (!run.shut || !task.goes_on || run.interrupted || error instanceof Ended || times >= GOES_ON) throw error;
+                run.log.push(`You went on with ${run.name}.`);
+            }
+        }
     }
 
     /**
@@ -335,6 +348,7 @@ export class TaskRunner extends EventEmitter {
 }
 
 const WALKS = new Set(['forward', 'back', 'left', 'right', 'sprint', 'jump']);
+const GOES_ON = 5; // times
 const REFLEX = { react: () => null, level: 0, fights: false };
 
 /** The body as a skill has it, which keeps what the skill last asked of the hands and eyes, to ask for it again after a reflex. */
@@ -426,7 +440,10 @@ class TaskContext {
         const { selected } = await body.inventory();
         this.check();
         await body.hold([]);
-        if (body.state.screen) await body.closeScreen().catch(() => {}); // what was going on in it cannot go on, and says so
+        if (body.state.screen) {
+            run.shut = true; // what was going on in it ends, and says so
+            await body.closeScreen().catch(() => {});
+        }
         const context = new TaskContext(body, run, { ...this.reflex, level: reaction.level, fights: reaction.name === 'kill' ? 'chosen' : true });
         const { text, end } = await reaction.run(context) ?? {};
         if (text && run.log.at(-1) !== text) run.log.push(text);

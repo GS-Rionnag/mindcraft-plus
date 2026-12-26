@@ -82,7 +82,7 @@ export async function showVillagerTrades(ctx, { villager }) {
 
 /** Task: make a trade some number of times. Params: villager, index, num. */
 export async function tradeWithVillager(ctx, { villager, index, num = 1 }) {
-    if (num < 1) return ctx.log('You had made all of these trades already when you were stopped.');
+    if (num < 1) return ctx.log('You had made all of these trades already when it was cut off.');
     const before = await itemCounts(ctx);
     const deal = { trades: null };
     try {
