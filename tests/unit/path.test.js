@@ -322,6 +322,18 @@ test('exploring ends when there is no way', () => {
 
 // ---- found in review ----
 
+test('jumps into a doorway one block up, and knows no way into one two blocks up', () => {
+    const doors = (open) => ({ D: `oak_door[half=lower,facing=east,open=${open}]`, d: `oak_door[half=upper,facing=east,open=${open}]`, F: `oak_fence_gate[facing=east,open=${open}]`,
+        I: `iron_door[half=lower,facing=east,open=${open}]`, i: `iron_door[half=upper,facing=east,open=${open}]` });
+    const house = (low, high, open) => draw(['#####', 'S ###', `  ${low} G`, `  ${high}  `, '  #  '], doors(open));
+    for (const [low, high] of ['Dd', 'F ']) {
+        found(house(low, high, false), 'walk door walk walk');
+        found(house(low, high, true), 'walk step walk walk');
+    }
+    none(house('I', 'i', false));
+    none(draw(['#####', 'S ###', '  ###', '  D G', '  d  ', '  #  '], doors(false)));
+});
+
 test('does not go from something low into a doorway where the head hits the lintel', () => {
     const doors = { D: 'oak_door[half=lower,facing=east,open=false]', d: 'oak_door[half=upper,facing=east,open=false]',
         O: 'oak_door[half=lower,facing=east,open=true]', o: 'oak_door[half=upper,facing=east,open=true]',

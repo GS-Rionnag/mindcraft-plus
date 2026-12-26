@@ -122,6 +122,44 @@ test('up a ladder and down again', async () => {
     near(await go(world, [0, 64, 0], { start: { y: 70, z: 8.5, yaw: 180 } }), [0, 64, 0]);
 });
 
+/** A house with its floor at a height and its door at z 5, on the side it comes from. */
+function house(world, floor, { name = 'oak_door', facing, hinge, open, double }) {
+    world.fill(-4, 63, 5, 4, floor - 1, 13, 'cobblestone');
+    world.fill(-4, floor, 5, 4, floor + 3, 13, 'oak_planks');
+    world.fill(-3, floor, 6, 3, floor + 2, 12, 'air');
+    const door = (x, side) => {
+        world.set(x, floor, 5, `${name} facing=${facing} open=${open} hinge=${side}` + (name === 'oak_door' ? ' half=lower' : ''));
+        world.set(x, floor + 1, 5, name === 'oak_door' ? `oak_door facing=${facing} open=${open} hinge=${side} half=upper` : 'air');
+    };
+    door(0, hinge);
+    if (double) door(1, hinge === 'left' ? 'right' : 'left');
+}
+
+test('into a house whose floor is a block higher than the ground at its door, and out again', async () => {
+    for (const facing of ['north', 'south']) for (const hinge of ['left', 'right']) for (const kind of [{ open: false }, { open: true }, { open: false, double: true }, { open: false, name: 'oak_fence_gate' }]) {
+        const world = new SimWorld();
+        house(world, 65, { facing, hinge, ...kind });
+        const text = JSON.stringify({ facing, hinge, ...kind });
+        const { reason, end, trace } = await go(world, [1, 65, 10], { start: { z: -4.5 }, radius: 1 });
+        assert.equal(reason, null, text);
+        assert.equal(end.y, 65);
+        assert.ok(trace.length < 200, `${trace.length} ticks: ${text}`);
+        assert.equal(trace.filter(({ keys }, i) => keys.includes('use') && !trace[i - 1]?.keys.includes('use')).length, kind.open ? 0 : 1, text);
+        near(await go(world, [1, 64, -4], { start: { x: 1.5, y: 65, z: 10.5, yaw: 180 } }), [1, 64, -4]);
+    }
+});
+
+test('past the leaf of an open door, which leaves little more room than it is wide', async () => {
+    // a hair beside the middle it pressed on against the leaf, and gave the door up
+    for (const [facing, hinge] of [['south', 'left'], ['south', 'right'], ['north', 'left'], ['north', 'right']]) for (const off of [-0.02, 0.014, 0.05]) {
+        const world = new SimWorld();
+        house(world, 64, { facing, hinge, open: true });
+        const { reason, trace } = await go(world, [1, 64, 10], { start: { x: 0.5 + off, z: -3.5 }, radius: 1, states: 400 });
+        assert.equal(reason, null, `${facing} ${hinge} ${off}`);
+        assert.ok(trace.length < 130, `${trace.length} ticks: ${facing} ${hinge} ${off}`);
+    }
+});
+
 test('through a door', async () => {
     const world = new SimWorld();
     world.fill(-30, 64, 6, 30, 67, 6, 'stone');

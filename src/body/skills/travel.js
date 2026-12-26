@@ -501,7 +501,7 @@ class Traveller {
         const own = blockOf(this._foothold());
         this.start = own; // not where the last move of the old plan ended
         if (state.on_ground && this.moves.length && !this._clearTo(this.moves[0]) && flatDistance(middle(own), state) > 0.2 && !same(this.moves[0].to, own)
-            && this._holdsUp({ ...middle(own), y: state.y }, 3.1)) // its middle may be over a drop
+            && this._holdsUp({ ...middle(own), y: state.y }, 0.6)) // its middle may be over a drop, or off the doorstep it just got onto
             this.moves = [{ type: 'walk', to: own }, ...this.moves];
         return undefined;
     }
@@ -909,7 +909,22 @@ class Traveller {
         if (sprint) keys.push('sprint');
         this.held_running = [...keys];
         if (jump || state.in_water) keys.push('jump');
+        const aside = this._besideLeaf();
+        if (aside && keys.includes('forward')) keys.push(aside);
         this.hold(keys);
+    }
+
+    /**
+     * The key to the side when it hangs on the leaf of an open door. That leaves only 0.2 blocks more than it is wide, and
+     * the mod does not tell on which side it is: first one way, and then the other.
+     */
+    _besideLeaf() {
+        const { state, mark } = this;
+        if (!state.on_ground || mark.states < 5 || Math.hypot(this.velocity.x, this.velocity.z) > 0.05) return null;
+        const yaw = state.yaw * Math.PI / 180;
+        const x = Math.floor(state.x - Math.sin(yaw) * 0.7), z = Math.floor(state.z + Math.cos(yaw) * 0.7);
+        const door = /_door$/.test(this.world.get(x, Math.floor(state.y + 0.01), z)?.name);
+        return door ? mark.states < 13 ? 'left' : 'right' : null;
     }
 
     /** It drifted off the straight line to a move further on: back to the nearest ones it had left out for that. */

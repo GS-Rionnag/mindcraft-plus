@@ -521,10 +521,11 @@ class Search {
         const height = place.stand ? place.height : Math.max(place.height, Math.min(to.height, place.y + 1));
         const rise = to.height - height;
         if (rise > (place.stand ? JUMP_UP : 0.1) || rise > STEP_UP && (place.floor.holds_back || to.narrow && to.narrow < 0.1)) return false;
-        if (to.door && (to.axis !== d % 2 || Math.abs(rise) > STEP_UP)) return false;
+        // a house often stands a block higher than the ground at its door: it is opened from below, and a jump gets in under the lintel
+        if (to.door && (to.axis !== d % 2 || rise < -STEP_UP)) return false;
         if (to.height > place.height && !this.headroom(node, to.height)) return false;
         // coming down on it from a jump takes a little more room than standing there
-        if (rise > STEP_UP && place.stand && (this.clear(to.x, to.z, to.height, to.height + HEIGHT + 0.2) === false ||
+        if (rise > STEP_UP && place.stand && (!to.door && this.clear(to.x, to.z, to.height, to.height + HEIGHT + 0.2) === false ||
             this.burnsOver(place.x, place.z, height) || this.burnsOver(to.x, to.z, height))) return false;
         // into a doorway from something low, the head may be over the door
         if (rise < 0 && !this.roomFor(node, to.x, to.z, to.door ? to.y + 2 : to.height, height + HEIGHT)) return false;
@@ -533,7 +534,7 @@ class Search {
         if (rise < -STEP_UP) return this.down(node, to);
         if (to.door && to.shut) {
             if (!place.stand) return false; // hands and feet are busy
-            this.offer(node, to, 'door', 1);
+            this.offer(node, to, 'door', rise > STEP_UP ? 2 : 1);
         } else if (to.climb) this.offer(node, to, 'climb', rise > STEP_UP ? 3 : 2);
         else if (place.climb) this.offer(node, to, to.swim ? 'swim' : 'climb', 2);
         else if (to.swim || place.swim) this.offer(node, to, 'swim', 2);
