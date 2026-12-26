@@ -62,9 +62,18 @@ test('what is seen later changes the plan, and a job at what somebody built is n
     assert.ok(!jobs.length || Math.abs(jobs[0].stand[0] - stand[0]) > 5);
 });
 
+test('it goes by what was seen a moment ago', async () => {
+    const ask = mind(ridge(-1), { id: 4 });
+    assert.equal((await ask()).open, false);
+    const cells = [];
+    for (let x = 0; x < SIZE[0]; x++) for (let y = 6; y < 10; y++) for (const z of [14, 15]) if (y < 9 + x % 2) cells.push(0, 100 + x, 50 + y, z - 200);
+    worker.postMessage({ what: 'seen', types: [{ name: 'stone', top: 1 }], cells });
+    const { open: opened, plan: { jobs } } = await ask();
+    assert.ok(opened && jobs.length === 1);
+});
+
 test('with an open way it says so and looks for nothing to dig', async () => {
-    const { open: opened, plan: none, round } = await mind(ridge(-1), { id: 3 })();
+    const { open: opened, plan: none } = await mind(ridge(-1), { id: 3 })();
     assert.equal(opened, false);
     assert.equal(none, null);
-    assert.ok(round > 0);
 });

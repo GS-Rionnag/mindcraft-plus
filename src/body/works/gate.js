@@ -11,10 +11,12 @@ export const straightTicks = (from, goal) => Math.hypot(goal.x - from.x, goal.z 
 /**
  * @param {WorksWay} way
  * @param {number} [most] - floors to go over
- * @returns {{foot: ?{ticks, jobs, look}, open: boolean}} foot: the way without digging, or null if none is known, open: whether to look for something to dig
+ * @returns {{foot: ?{ticks, jobs, look}, open: boolean}} foot: the way without digging, or null if none is known or it goes straight there, open: whether to look for something to dig
  */
 export function footFirst(way, from, goal, most) {
-    if (!way.standsOn(from)) return { foot: null, open: false };
+    way.freshen();
+    const floor = way.standsOn(from);
+    if (!floor || way.straight(from, floor) >= 0) return { foot: null, open: false };
     const foot = way.again(from, false, most) ? way.best(from) : null;
     return { foot, open: !foot || foot.ticks - straightTicks(from, goal) >= LITTLE };
 }
