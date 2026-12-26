@@ -2,6 +2,7 @@
 
 import process from 'node:process';
 import { whenStarted } from '../../lib/checks.js';
+import { about, checked, part } from '../../lib/wall.js';
 import { suiteOf } from './suites.js';
 
 // the game and the bots are processes of their own, and go on when this one is killed
@@ -12,11 +13,19 @@ let work = Promise.resolve();
 let ending = false;
 const suites = new Map();
 
-async function play({ suite, course, ...job }) {
+async function play({ suite, course, tell, ...job }) {
     const key = JSON.stringify(suite);
     if (!suites.has(key)) suites.set(key, await suiteOf(suite));
     const { courses, settings } = suites.get(key);
-    return game.play({ ...job, settings, course: courses.find(({ name }) => name === course) });
+    const played = courses.find(({ name }) => name === course);
+    if (!tell) return game.play({ ...job, settings, course: played });
+    const name = course.replaceAll('_', ' ').replace(/\.\d+$/, '');
+    about(tell.about);
+    part({ n: tell.n, of: tell.of, name, about: played.about, attempt: tell.attempt });
+    const result = await game.play({ ...job, settings, course: played });
+    const { row } = result;
+    if (!row.error) checked(`${name}${tell.attempt ? `, version ${row.candidate}` : ''}`, row.success, row.success ? `there in ${row.time.toFixed(1)} s` : row.note);
+    return result;
 }
 
 async function begin(options) {

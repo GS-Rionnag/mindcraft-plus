@@ -537,5 +537,7 @@ public final class DevDriver implements ClientModInitializer {
         answer.addProperty("z", minecraft.player.getZ());
         answer.addProperty("yaw", minecraft.player.getYRot());
         answer.addProperty("pitch", minecraft.player.getXRot());
+        answer.addProperty("health", minecraft.player.getHealth());
+        answer.addProperty("food", minecraft.player.getFoodData().getFoodLevel());
     }
 }
