@@ -51,9 +51,9 @@ export function packNote(note_dir, { best = null } = {}) {
         for (let i = 0; i < PICTURES; i++) {
             const row = Math.round(first + (last - first) * i / (PICTURES - 1));
             if (pictures.includes(row)) continue;
-            // the middle of its picture, so that rounding never takes the one beside it. ffmpeg finds none for the very last
-            // one of a film, and note.md is worth more than a picture
-            try { ffmpeg(['-ss', ((row + 0.5 / run.film.per_tick) / 20).toFixed(4), '-i', film, '-frames:v', '1', path.join(note_dir, `row-${row}.jpg`)]); } catch { continue; }
+            // ffmpeg gives the first picture that begins at this time or later, so a little before it: rounding never takes the one beside it.
+            // note.md is worth more than a picture
+            try { ffmpeg(['-ss', (Math.max(0, row - 0.25 / run.film.per_tick) / 20).toFixed(4), '-i', film, '-frames:v', '1', path.join(note_dir, `row-${row}.jpg`)]); } catch { continue; }
             pictures.push(row);
         }
     }

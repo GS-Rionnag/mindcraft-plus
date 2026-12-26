@@ -1,5 +1,6 @@
 // Recordings of runs: a folder for each, with everything that was written down of it. README.md says what is in one.
 
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -77,9 +78,10 @@ export function rowAt(rows, wall) {
     return low;
 }
 
-/** Whether nothing was wrong with the PC: hardly a picture repeated, and no 5 seconds in which the ticks came late. */
+/** Whether nothing was wrong with the PC: the film whole, if there was to be one, hardly a picture repeated, and no 5 seconds in which the ticks came late. */
 export function isClean(rows, film) {
-    if (film && film.repeated > LOST * film.pictures) return false;
+    // one that broke off has no counts
+    if (film && (film.error || !(film.repeated <= LOST * film.pictures))) return false;
     const span = SLOW_FOR * 20;
     for (let i = span; i < rows.length; i++) if (span / ((rows[i].wall - rows[i - span].wall) / 1000) < SLOW) return false;
     return true;
@@ -134,11 +136,11 @@ function lives(pid) {
     }
 }
 
-/** Packs what is left of a run whose process is gone. It keeps ended: null, by which a reader sees that it broke off. */
+/** Packs what is left of a run whose process is gone, its film too. It keeps ended: null, by which a reader sees that it broke off. */
 export function repair(dir) {
     const run = readRunJson(dir);
     if (run.ended !== null || !run.pid || lives(run.pid) || !existsSync(path.join(dir, 'ticks.jsonl'))) return false;
-    finish(dir, { result: 'broke off' });
+    finish(dir, { result: 'broke off', ...run.film ? { film: packFilm(dir, { ...run.film, error: 'the run broke off' }) } : {} });
     writeRun(dir, { ...readRunJson(dir), ended: null });
     return true;
 }
@@ -147,6 +149,40 @@ export function repair(dir) {
 export function readRecording(dir) {
     repair(dir);
     return { dir, run: readRunJson(dir), rows: readRows(dir), events: readEvents(dir) };
+}
+
+/**
+ * Makes film.mp4 of the film.mkv that the game wrote, which can be read even when the game went down in the middle.
+ * @param {Object} film - width, height, per_tick, and as the game told them at its end pictures and repeated. Or error: why it did not.
+ * @returns {Object} the same. If it is not whole, error says why, and pictures is how many there are. It never throws: the rows are worth
+ *   more than the film.
+ */
+export function packFilm(dir, film) {
+    const [raw, packed] = ['film.mkv', 'film.mp4'].map(name => path.join(dir, name));
+    if (!existsSync(raw)) return { ...film, pictures: 0, error: film.error ?? 'nothing was filmed' };
+    const done = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', raw, '-c', 'copy', '-movflags', '+faststart', packed], { encoding: 'utf8' });
+    if (done.status !== 0) {
+        rmSync(packed, { force: true });
+        return { ...film, pictures: 0, error: [film.error, `ffmpeg: ${done.stderr || done.error?.message}`].filter(why => why).join('. ').trim() };
+    }
+    rmSync(raw);
+    if (!film.error && film.pictures) return film;
+    const counted = spawnSync('ffprobe', ['-v', 'error', '-count_packets', '-show_entries', 'stream=nb_read_packets', '-of', 'csv=p=0', packed], { encoding: 'utf8' });
+    return { ...film, pictures: Number.parseInt(counted.stdout) || null, error: film.error ?? 'the game did not say that it is whole' };
+}
+
+/**
+ * Names the run that the page shows as the latest or the best. One the owner picked as best stays until they pick another.
+ * @param {{latest?: string, best?: string, by?: string}} runs - ids.
+ */
+export function show(folder, runs) {
+    const file = path.join(folder, 'shown.json');
+    const shown = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { latest: null, best: null, by: null };
+    const { best, by, ...rest } = runs;
+    Object.assign(shown, rest);
+    if (best && (by === 'owner' || shown.by !== 'owner')) Object.assign(shown, { best, by: by ?? 'rule' });
+    write(file, JSON.stringify(shown, null, 1));
+    return shown;
 }
 
 /** All recordings of a folder, the newest first. */

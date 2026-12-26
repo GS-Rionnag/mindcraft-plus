@@ -4,11 +4,12 @@
 
 import { ACTING, BREAK } from './motion.js';
 import { turnBetween } from './limits.js';
-import { KEY, TICK_S, keysText } from './ticks.js';
+import { KEY, STATE, TICK_S, keysText } from './ticks.js';
 
 const STANDING = 0.02; // blocks in a tick
 const STOP = 8; // ticks
 const LATE_START = 12;
+const BACK_WITHIN = 15; // seconds, in a whole day. To come home is not to turn back
 const LET_GO = 10; // ticks at most until the key is pressed again
 const PRESSED = 3; // ticks at least before and after
 const DEEP = 4; // blocks, from which a fall hurts
@@ -40,6 +41,9 @@ export const KINDS = {
     head: { name: 'jerk of the head', each: 2, second: 0 },
 };
 
+/** While a question to the model is open, or a screen, a player stands still for a reason that can be seen. */
+const busy = ({ waits, state }) => !!waits || !!(state & STATE.screen);
+
 /** From tick to tick for as long as test holds: [[first, last], ...]. */
 function stretches(count, test) {
     const found = [];
@@ -52,9 +56,9 @@ function stretches(count, test) {
 }
 
 function stops(ticks) {
-    const first = ticks.findIndex((tick, i) => i && moved(ticks[i - 1], tick) > STANDING || tick.flags & ACTING);
+    const first = ticks.findIndex((tick, i) => i && moved(ticks[i - 1], tick) > STANDING || tick.flags & ACTING || busy(tick));
     const found = first >= LATE_START ? [{ kind: 'slow_start', from: 0, to: first, what: `did nothing for the first ${seconds(first)} s` }] : [];
-    for (const [from, to] of stretches(ticks.length, i => i > first && first >= 0 && moved(ticks[i - 1], ticks[i]) <= STANDING && !(ticks[i].flags & ACTING))) {
+    for (const [from, to] of stretches(ticks.length, i => i > first && first >= 0 && moved(ticks[i - 1], ticks[i]) <= STANDING && !(ticks[i].flags & (ACTING | BREAK)) && !busy(ticks[i]))) {
         if (to - from + 1 >= STOP) found.push({ kind: 'stop', from, to, what: `stood still for ${seconds(to - from + 1)} s with nothing dug or used` });
     }
     return found;
@@ -67,6 +71,7 @@ function letGo(ticks) {
         for (let i = 1; i < down.length; i++) {
             const [from, to] = [down[i - 1][1] + 1, down[i][0] - 1];
             if (to - from + 1 > LET_GO || down[i - 1][1] - down[i - 1][0] + 1 < PRESSED || down[i][1] - down[i][0] + 1 < PRESSED) continue;
+            if (ticks.slice(from, to + 1).some(tick => busy(tick) || tick.flags & BREAK)) continue;
             // the feet may stand while the hands work
             if (name === 'W' && ticks.slice(from, to + 1).some(({ flags }) => flags & ACTING)) continue;
             found.push({ kind: 'let_go', from, to, detail: name, what: `let go of ${name} for ${seconds(to - from + 1)} s and pressed it again` });
@@ -86,19 +91,21 @@ function nearFalls(ticks) {
 function harm(ticks) {
     const found = [];
     for (let i = 1; i < ticks.length; i++) {
+        if (ticks[i].flags & BREAK && ticks[i - 1].flags & BREAK) continue; // still dead
         if (ticks[i].flags & BREAK) found.push({ kind: 'died', from: i - 1, to: i, what: 'died, or was put somewhere else' });
         else if (ticks[i].health < ticks[i - 1].health) found.push({ kind: 'hurt', from: i, to: i, what: `lost ${fmt(ticks[i - 1].health - ticks[i].health)} health, ${fmt(ticks[i].health)} left` });
     }
     return found;
 }
 
-function turningBack(ticks) {
+function turningBack(ticks, tasks) {
     const found = [];
     const walked = [0];
     for (let i = 1; i < ticks.length; i++) walked.push(walked[i - 1] + (ticks[i].flags & BREAK ? 0 : moved(ticks[i - 1], ticks[i])));
     let since = 0;
     for (let i = 1; i < ticks.length; i++) {
-        if (ticks[i].flags & BREAK) since = i;
+        if (ticks[i].flags & BREAK || tasks?.has(i)) since = i;
+        if (tasks) while ((i - since) * TICK_S > BACK_WITHIN) since++;
         for (let j = since; walked[i] - walked[j] >= WAY_BACK; j++) {
             if (moved(ticks[j], ticks[i]) > SAME_PLACE) continue;
             // the furthest point is where it turned round
@@ -133,10 +140,14 @@ function headJerks(ticks) {
     return found;
 }
 
-/** All moments of one run, by when they were. */
-export function findMoments(ticks) {
+/**
+ * All moments of one run, by when they were.
+ * @param {Object[]} [events] - of a recording of many tasks. Then turning back counts only within one, and only soon.
+ */
+export function findMoments(ticks, events) {
+    const tasks = events && new Set(events.filter(({ kind }) => kind === 'task').map(({ n }) => n));
     if (!ticks.length) return [];
-    return [...stops(ticks), ...letGo(ticks), ...nearFalls(ticks), ...harm(ticks), ...turningBack(ticks), ...headJerks(ticks)].sort((a, b) => a.from - b.from);
+    return [...stops(ticks), ...letGo(ticks), ...nearFalls(ticks), ...harm(ticks), ...turningBack(ticks, tasks), ...headJerks(ticks)].sort((a, b) => a.from - b.from);
 }
 
 /**

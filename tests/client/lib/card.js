@@ -1,5 +1,5 @@
 // Who may use the graphics card of the machine without a screen. Somebody else needs it for other work, so a game has it only while
-// somebody watches it as a video. At any other time the processor draws what is left to draw.
+// somebody watches it as a video, or while it is filmed. At any other time the processor draws what is left to draw.
 
 import { execFile, execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
@@ -7,18 +7,25 @@ import { createServer } from 'node:net';
 import path from 'node:path';
 import process from 'node:process';
 import { promisify } from 'node:util';
+import { sleep } from './checks.js';
+import { waitsFor } from './wall.js';
 
 const run = promisify(execFile);
 
 export const CARD = '/usr/share/glvnd/egl_vendor.d/10_nvidia.json';
 const FIRST_PORT = 27301; // far from those of the games
-const MOST_WATCHED = 5; // at once. A game has about 230 MB of the card, and all of ours together may have 1.5 GB
-const GAME_MB = 250;
+const PLACES = 4; // at once
+const GAME_MB = 250; // of the card. It has about 230
+const FILM_MB = 290; // a filmed one, which keeps what it took for its first watcher
 const ENCODER_MB = 300;
+export const MOST_FILMS = 3; // of the places: one more test can always be watched
+const OURS_MB = MOST_FILMS * FILM_MB + (PLACES - MOST_FILMS) * GAME_MB + ENCODER_MB; // the most of all together, which may be 1.5 GB
+const WAIT_S = 900;
 const FREE_MB = 2048; // stays free for whoever else needs the card
 const ENCODER_PORT = 27320; // one of ours at a time
 
 let ticket = null;
+let for_film = false;
 let asks = null;
 let went_first = false;
 let checks = null; // another game of the same run sets the weight back when it begins or is no longer watched
@@ -29,6 +36,34 @@ const take = (port) => new Promise(resolve => {
     server.on('error', () => resolve(null));
     server.listen(port, '127.0.0.1', () => resolve(server.unref()));
 });
+
+/**
+ * Waits until fewer than MOST_FILMS films are made on this computer, and others leave enough of the card free. A filmed game has the card
+ * from its start to its end, also when others need it later, and takes the places from the other end, so that the first is the last one they take.
+ */
+export async function roomForFilm({ first = FIRST_PORT, most = MOST_FILMS, wait = WAIT_S, room = free } = {}) {
+    if (ticket) return;
+    const over = waitsFor('room on the graphics card');
+    try {
+        for (const end = Date.now() + wait * 1000; ;) {
+            let got = null;
+            for (let i = 0; i < most && !got; i++) got = await take(first + PLACES - 1 - i);
+            // asked with the place in hand: a game takes its memory only later, and several may begin together
+            const left = got && await room();
+            if (got && left !== null && left >= FREE_MB + OURS_MB) {
+                ticket = got;
+                for_film = true;
+                return;
+            }
+            got?.close();
+            if (Date.now() > end) throw new Error(`No film can be made now: ${!got ? `${most} others are being made, and the graphics card is not to have more` : left === null ? 'nobody can tell how much of the graphics card is free' :
+                `only ${left} MB of the graphics card are free, and ${FREE_MB + OURS_MB} have to be`}.`);
+            await sleep(1000);
+        }
+    } finally {
+        over();
+    }
+}
 
 /** Free memory of the card in MB, null if nobody can tell. */
 async function free() {
@@ -50,10 +85,10 @@ export function takeCard({ first = FIRST_PORT, room = free } = {}) {
 
 async function ask(first, room) {
     let got = ticket; // it may not have left it yet
-    for (let i = 0; i < MOST_WATCHED && !got; i++) got = await take(first + i);
+    for (let i = 0; i < PLACES && !got; i++) got = await take(first + i);
     if (!got) return false;
     // for all places at once: a game takes its memory only after this, and several may be opened together
-    if ((await room() ?? 0) < FREE_MB + (ticket ? 1 : MOST_WATCHED) * GAME_MB + ENCODER_MB) {
+    if ((await room() ?? 0) < FREE_MB + (ticket ? GAME_MB + ENCODER_MB : OURS_MB)) {
         if (!ticket) got.close();
         return false;
     }
@@ -146,11 +181,11 @@ let leaving = null;
  */
 export function leave({ watched, opens, still, every = 1000 }) {
     leaving ??= setTimeout(async () => {
-        const on_card = await still();
+        const on_card = !for_film && await still(); // a filmed game never leaves it
         leaving = null;
         if (watched()) return; // its end comes here again
         if (on_card || opens()) return leave({ watched, opens, still, every });
-        giveCardBack();
+        if (!for_film) giveCardBack();
         await goFirst(false);
     }, every).unref();
 }
@@ -159,4 +194,5 @@ export function leave({ watched, opens, still, every = 1000 }) {
 export function giveCardBack() {
     ticket?.close();
     ticket = null;
+    for_film = false;
 }

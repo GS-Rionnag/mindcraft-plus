@@ -2,12 +2,8 @@ package mindcraftplus.dev;
 
 import com.google.gson.JsonObject;
 import com.mojang.blaze3d.buffers.GpuBuffer;
-import com.mojang.blaze3d.opengl.GlStateManager;
-import com.mojang.blaze3d.opengl.GlTexture;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.textures.GpuTexture;
-import com.mojang.blaze3d.textures.TextureFormat;
 import java.io.BufferedInputStream;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
@@ -34,8 +30,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL30;
 
 /**
  * Sends what the player sees as a video while somebody watches this one test, and nothing at any other time. The pictures come at an
@@ -149,7 +143,7 @@ final class Video {
     private volatile boolean over;
     // of the game's thread
     private final Deque<GpuBuffer> buffers = new ArrayDeque<>();
-    private GpuTexture small; // the picture in the size that is sent
+    private Shrink small; // the picture in the size that is sent
     private final long full; // from one picture to the next, if the game and the encoder can
     private long every;
     private long slot; // when this frame should have begun
@@ -267,10 +261,6 @@ final class Video {
             buffers.clear();
             if (small != null) small.close();
             small = null;
-            if (from >= 0) {
-                GlStateManager._glDeleteFramebuffers(from);
-                GlStateManager._glDeleteFramebuffers(to);
-            }
         });
     }
 
@@ -381,7 +371,7 @@ final class Video {
     private void copy(RenderTarget target) {
         shows = false;
         if (small == null) {
-            small = RenderSystem.getDevice().createTexture("Video", GpuTexture.USAGE_COPY_SRC | GpuTexture.USAGE_RENDER_ATTACHMENT, TextureFormat.RGBA8, width, height, 1, 1);
+            small = new Shrink(width, height);
             for (int i = 0; i < BUFFERS; i++) {
                 buffers.add(RenderSystem.getDevice().createBuffer(() -> "Video", GpuBuffer.USAGE_MAP_READ | GpuBuffer.USAGE_COPY_DST, size));
             }
@@ -390,12 +380,11 @@ final class Video {
             lost += every / full;
             return;
         }
-        shrink(target);
         GpuBuffer buffer = buffers.poll();
         long at = System.currentTimeMillis() - (System.nanoTime() - slot) / 1_000_000; // when it should have been, so that they are shown evenly
         ClientLevel level = Minecraft.getInstance().level;
         long tick = level == null ? -1 : level.getGameTime();
-        RenderSystem.getDevice().createCommandEncoder().copyTextureToBuffer(small, buffer, 0L, () -> {
+        RenderSystem.getDevice().createCommandEncoder().copyTextureToBuffer(small.of(target), buffer, 0L, () -> {
             if (over) {
                 buffer.close();
                 return;
@@ -404,28 +393,6 @@ final class Video {
             mapped.add(new Mapped(buffer, RenderSystem.getDevice().createCommandEncoder().mapBuffer(buffer, true, false), at, tick));
             Drawing.fetch_pace.add(System.nanoTime() - began);
         }, 0);
-    }
-
-    private int from = -1;
-    private int to = -1;
-
-    /** The graphics card makes the picture as large as it is sent. */
-    private void shrink(RenderTarget target) {
-        if (from < 0) {
-            from = GlStateManager.glGenFramebuffers();
-            to = GlStateManager.glGenFramebuffers();
-        }
-        attach(GL30.GL_READ_FRAMEBUFFER, from, target.getColorTexture());
-        attach(GL30.GL_DRAW_FRAMEBUFFER, to, small);
-        GlStateManager._disableScissorTest(); // it would cut the picture
-        GL30.glBlitFramebuffer(0, 0, target.width, target.height, 0, 0, width, height, GL11.GL_COLOR_BUFFER_BIT, GL11.GL_LINEAR);
-        GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0);
-        GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, 0);
-    }
-
-    private static void attach(int where, int fbo, GpuTexture texture) {
-        GlStateManager._glBindFramebuffer(where, fbo);
-        GlStateManager._glFramebufferTexture2D(where, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, ((GlTexture) texture).glId(), 0);
     }
 
     private void giveBack(Mapped picture) {
