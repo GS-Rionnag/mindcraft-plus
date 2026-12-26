@@ -98,7 +98,7 @@ export async function calmWalk(ctx, goal, { going = false, earlier = null, edges
     const { body } = ctx, { memory } = body, worker = thread(), id = ++walks;
     const { style: name, mood, seed: luck } = body.calm ?? {}, seed = Math.floor(Math.random() * 2 ** 31), style = name ? { name, mood, seed: (luck ?? seed) + id } : null;
     let foes = false, states = 0, before;
-    let state = body.state ?? await ctx.nextState(), to = goal(), low = lowOf(state, to), failed = null, left = Infinity, over = false, ended;
+    let state = body.state ?? await ctx.nextState(), to = goal(), low = lowOf(state, to), failed = null, left = Infinity, walks_on = false, over = false, ended;
     const doubts = new Doubts(state.health), halt = new Halt(going);
     const box = () => ({ low, size: SIZE, cells: memory.box(low, SIZE, kindOf, UNKNOWN) });
     const thinking = new Promise(resolve => { ended = resolve; });
@@ -106,7 +106,7 @@ export async function calmWalk(ctx, goal, { going = false, earlier = null, edges
         if (message.id !== id) return;
         if (message.ended) return ended(message.ended);
         if (over) return; // else the last steps came after it had let go, and it ran on for some blocks
-        ({ left } = message);
+        ({ left, walks: walks_on } = message);
         const { degrees_per_pixel: pixel = LIMITS.degrees_per_step } = state, pixels = (steps) => Math.round(steps * LIMITS.degrees_per_step / pixel);
         body.play(message.steps.map(({ keys, mouse, down }) => ({ keys: NAMES.filter(name => keys & KEYS[name]), right: pixels(mouse), down: pixels(down) })), message.from).catch(error => { failed ??= error; });
     };
@@ -134,7 +134,7 @@ export async function calmWalk(ctx, goal, { going = false, earlier = null, edges
                 Object.assign(result, { why: 'it gets no nearer', stuck: true });
                 break;
             }
-            if (halts && halt.after(state, before)) {
+            if (halts && halt.after(state, before, walks_on)) {
                 result.why = HALTED;
                 break;
             }

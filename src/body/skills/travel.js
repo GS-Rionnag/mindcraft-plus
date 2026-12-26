@@ -16,6 +16,7 @@ const REST_MS = 35; // and while it stands and waits for the plan, where nothing
 // Any pitch in here shows the ground ahead. How low the eyes rest on the way is in run_view.js
 const WALKING = [5, 35];
 const OVER = 5, SOON = 28; // degrees that it looks further down than it must before it sets off, and those that are left when it does
+const STEADY = 40; // degrees between its way and its view up to which one with a steady view does not turn
 const ASKEW = 40; // degrees between the view and the goal from which on it turns before it walks
 const EYES_ON = 80; // degrees between the way and whom it goes to, within which it walks with its eyes on them
 const EYES_UP = -20; // degrees up at most, meanwhile
@@ -1090,10 +1091,12 @@ class Traveller {
         const eyes = line && !falling && !care && left > 0.8 ? this._eyes() : null;
         // for a jump it has to face the step more or less
         const looks = eyes && Math.abs(wrap(eyes.yaw - yaw)) < (line.rises[0] < 1.2 ? 25 : EYES_ON); // to the side it goes with the feet, and not with the view
+        // a calm one keeps its view while the feet can get there without, and then turns once
+        const keeps = this.steady && !looks && line && !falling && !care && left > 0.8 && this.aimed && Math.abs(wrap(this.aimed.yaw - yaw)) < (line.rises[0] < 1.2 ? 25 : STEADY);
         // close to it, a small step turns the way to it a lot. There it looks to where the way goes on, and gets to it with the keys
         const passing = left < 1.5 && line && state.on_ground && this._open(to) && following && !care && !falling && !line?.rises.length && move.to[1] === following.to[1] ? moves.slice(this.index + 1).find(({ type, to }) => ON_FOOT.has(type) && flatDistance(middle(to), state) > 1.5) : null;
         const ahead = passing ? yawTo(state, middle(passing.to)) : yaw;
-        const look = looks ? eyes.yaw : passing && Math.abs(wrap(ahead - yaw)) < 100 ? ahead : yaw;
+        const look = looks ? eyes.yaw : keeps ? this.aimed.yaw : passing && Math.abs(wrap(ahead - yaw)) < 100 ? ahead : yaw;
         const pitch = this._pitch(looks ? yaw : look, line);
         // up to one that stands higher, as far as the ground ahead stays in the picture
         if (looks) this.aim(look, Math.max(Math.min(pitch, eyes.pitch + 6), Math.min(pitch, EYES_UP)), 5);
@@ -1841,13 +1844,14 @@ class Traveller {
  * @param {Object} [options]
  * @param {boolean} [options.stay] - when it got there it may end in water, since the caller goes on from there.
  * @param {boolean} [options.going] - it was on its way already, so it does not look at the ground before it goes.
+ * @param {boolean} [options.steady] - it keeps its view on one direction for longer, and corrects with the feet.
  * @param {number} [options.search] - how many blocks to walk without getting nearer before it gives up. Far when not given.
  * @returns {Promise<{reason: string | null, water?: 'land' | 'afloat' | 'no air'}>} reason: why it did not get there, in
  *   words, or null when it did. water: where it ended when that was in deep water at first.
  */
-export async function travel(ctx, goal, { stay = false, search, stray, going = false } = {}) {
+export async function travel(ctx, goal, { stay = false, search, stray, going = false, steady = false } = {}) {
     if (ctx.body.calm && !stray) await goCalmly(ctx, goal);
-    return walk(ctx, goal, { stay, search, stray, going });
+    return walk(ctx, goal, { stay, search, stray, going, steady });
 }
 
 class BackOnLand extends Error {}
@@ -1876,7 +1880,7 @@ async function goCalmly(ctx, goal) {
             return state;
         };
         try {
-            const { reason } = await walk(past, goal, { going: turn > 0 });
+            const { reason } = await walk(past, goal, { going: turn > 0, steady: true });
             // from the edge in a forest the walker saw no way, where the planner steps down three blocks
             if (!reason || alone) return;
             alone = true;
@@ -1886,9 +1890,9 @@ async function goCalmly(ctx, goal) {
     }
 }
 
-async function walk(ctx, goal, { stay = false, search, stray, going = false }) {
+async function walk(ctx, goal, { stay = false, search, stray, going = false, steady = false }) {
     const traveller = new Traveller(ctx, goal, search, stray);
-    traveller.going = going;
+    Object.assign(traveller, { going, steady });
     // it finds its way to air and out of flames itself. A reflex that came in would know less of the way
     const own = ['air', 'flames'];
     own.forEach(name => ctx.sees_to?.add(name));

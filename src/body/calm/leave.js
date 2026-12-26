@@ -9,7 +9,7 @@ const DEEP = 4; // blocks of nothing under the feet from which on a fall hurts
 const DOOR = 2.6;
 const HIGH = 5, STEEP = 0.4; // blocks that the goal is above it, and for each block to the side
 const QUIET = 12, QUIET_EDGE = 30; // states without any, after which the calm planner goes on. From an edge later, or it is back at the next one
-const BEGUN = 0.08, SLOW = 0.05, HALTS = 2; // blocks a state from which on it has set off, and below which it hardly moves, and for how many states
+const BEGUN = 0.08, SLOW = 0.05, HALTS = 2, ABOUT_TO = 5; // blocks a state from which on it has set off, and below which it hardly moves, and for how many states
 const SETTLES = 5; // states in which what it does is not yet from what it sees
 export const HALTED = 'it came to a halt', SETS_OFF = 'it sets off'; // two more reasons to leave it to the walker
 const PAST_HALT = 2.5, BRIEF = 40; // blocks from where it came to a halt to where it may go on. Twice as many each time it had gone on for no more states than these
@@ -70,11 +70,14 @@ export class Halt {
         this.states = this.still = 0;
     }
 
-    /** @returns {boolean} whether it stands now, a state after the other from the first step on */
-    after(state, before) {
+    /**
+     * @param {boolean} walks - whether it is about to go on, as when it turned back at a wall. Then it gets a little longer
+     * @returns {boolean} whether it stands now, a state after the other from the first step on
+     */
+    after(state, before, walks = false) {
         const moved = before ? Math.hypot(state.x - before.x, state.z - before.z) : 0;
         this.begun ||= moved > BEGUN;
         this.still = this.begun && ++this.states > SETTLES && moved < SLOW ? this.still + 1 : 0; // also in the air: it hopped on the spot at a rim
-        return this.still >= HALTS && state.on_ground;
+        return this.still >= (walks ? ABOUT_TO : HALTS) && state.on_ground;
     }
 }

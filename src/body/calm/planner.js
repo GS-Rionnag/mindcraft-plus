@@ -69,6 +69,11 @@ export class Planner {
         return out;
     }
 
+    /** Plans to try in every tick, whatever chance brings. */
+    _plain() {
+        return [];
+    }
+
     /** For who needs more than keys and turns: before it chooses, and after. */
     _prepare() {}
     _finish() {}
@@ -186,6 +191,7 @@ export class Planner {
         // to let go of everything has to be among them. At an edge all its plans had gone bad at once, that one did not come up by
         // chance, and it jumped down six blocks with the least bad of the others
         if (settings.stops && this.any_hole) this._offer({ keys: new Uint8Array(settings.ahead), yaw: new Float32Array(settings.ahead).fill(this.wrist.yaw) });
+        for (const plan of this._plain()) this._offer(plan);
         for (let i = group.length; i < (this.risky ? settings.tries_near_holes : settings.tries) && this.work < settings.work && !(this.until && performance.now() > this.until); i++) {
             const [a, b] = [group[Math.floor(chance() * group.length)], group[Math.floor(chance() * group.length)]];
             this._offer(this._change(a.score < b.score ? a : b));

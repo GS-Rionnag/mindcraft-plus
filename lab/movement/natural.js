@@ -123,7 +123,7 @@ class Past extends Error {}
 
 /** As the bot goes with the calm walk chosen: by the planner, by the walker past edges, and by the walker from where the planner gives up. `hands` for the walker. */
 export async function goIt(terrain, one, { rules = {}, ...options }, hands) {
-    const { by_edges = true, by_halts = true, quiet_edge } = rules;
+    const { by_edges = true, by_halts = true, quiet_edge, steady = true } = rules;
     let body = new LabBody(terrain, one.start, hands), ms, worst_ms, gave_up = SETS_OFF, habits = [], left_at = 0, stuck = 0, edges = 0, alone = false;
     const halts = new Halts();
     const turns = []; // when it went over to the walker and why, and back
@@ -144,7 +144,7 @@ export async function goIt(terrain, one, { rules = {}, ...options }, hands) {
             Object.assign(body, hands, { running: true });
             body._run().catch(error => { body.failed = error; });
         }
-        const { x, z } = body.me, enough = quietFor(gave_up, edges, quiet_edge), go = (ctx, goal) => travel(ctx, goal, { going: begun });
+        const { x, z } = body.me, enough = quietFor(gave_up, edges, quiet_edge), go = (ctx, goal) => travel(ctx, goal, { going: begun, steady });
         let quiet = 0, before;
         const past = (state) => {
             quiet = forTheWalker(body.memory, state, before, one.goal, by_edges) ? 0 : quiet + 1;
@@ -194,7 +194,7 @@ export function planIt(terrain, one, { told = false, view = GENTLE, gives_up = f
         if (body.wet || Math.hypot(state.x - goal.x, state.z - goal.z) < 1 && Math.abs(state.y - goal.y) < 1.3) break;
         gave_up = !!doubts && doubts.after(planner.way.floorUnder(planner.now) ? planner.way.left(planner.now) : null, HEALTH - body.me.damage);
         if (gives_up && !gave_up) gave_up = forTheWalker(body.memory, body.state, before, goal, edges);
-        if (gives_up && halts && !gave_up && halt.after(body.state, before)) gave_up = HALTED;
+        if (gives_up && halts && !gave_up && halt.after(body.state, before, planner.walks())) gave_up = HALTED;
         before = body.state;
         if (gave_up) break;
     }

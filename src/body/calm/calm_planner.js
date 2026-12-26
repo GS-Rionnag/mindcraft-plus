@@ -34,6 +34,7 @@ export const EASY = {
     keep: 0.5, // ticks by which another plan has to be better than the one it is at
     quiet: 0.15, // part of the changes to a plan which make it calmer
     along: 0.05, // part of the plans tried that look along the way and walk
+    plain: true, // whether it tries to just go along the way in every tick
     pitch: 6, // degrees down that it looks when nothing asks for more
     eyes_from: 0, // degrees down between which the eyes rest while it walks, as the owner wants to see it
     eyes_to: 10,
@@ -53,7 +54,8 @@ const LEVEL = 1.05; // blocks down that one can jump up again
 const DEEP = 3; // blocks one may drop
 const HALT = 10; // ticks in which one comes to rest
 const SNEAKLESS = 127 & ~KEYS.sneak; // ducked, it got into gaps too low to stand in, where the way knows no floor, and stayed there
-const ASIDE = KEYS.left | KEYS.right;
+const ASIDE = KEYS.left | KEYS.right, WALKS = ASIDE | KEYS.forward | KEYS.back;
+const EIGHT = [KEYS.forward, KEYS.forward | KEYS.right, KEYS.right, KEYS.back | KEYS.right, KEYS.back, KEYS.back | KEYS.left, KEYS.left, KEYS.forward | KEYS.left]; // for each 45 degrees to the right of the view
 const STEP = LIMITS.degrees_per_step;
 const NO_EFFORT = { turn: 0, start: 0, back: 0, rest: 0, press: 0, jump: 0, side: 0, backwards: 0 };
 // for the habits of a style
@@ -164,12 +166,17 @@ export class CalmPlanner extends Planner {
         this.to_see = asked && Math.hypot(asked.x - now.x, asked.z - now.z) > 0.4 ? asked : null;
     }
 
+    /** Whether what it is about to do goes on for most of the next second. */
+    walks() {
+        return this.next.keys.reduce((n, keys) => n + (keys & WALKS ? 1 : 0), 0) > this.next.keys.length / 2;
+    }
+
     /** Why it does what it does now, for the diary. */
     said() {
         const { way, now, next, any_hole, risky, waits } = this, floor = way.floorUnder(now), question = way.question(now);
         return {
             waits: !!waits, floor: !!floor, straight: floor ? way.straight(now, floor) >= 0 : false, question: question && Math.round(Math.hypot(question.x - now.x, question.z - now.z) * 10) / 10,
-            keys: next.keys[0], walks: next.keys.reduce((n, keys) => n + (keys & KEYS.forward ? 1 : 0), 0), hole: !!any_hole, risky: !!risky, score: Math.round(next.score ?? 0), left: floor ? Math.round(way.left(now)) : null,
+            keys: next.keys[0], walks: this.walks(), hole: !!any_hole, risky: !!risky, score: Math.round(next.score ?? 0), left: floor ? Math.round(way.left(now)) : null,
             job: !!way.job, turn: Math.round(Math.abs(wrap((this.along ?? now.yaw) - now.yaw))), thought: this.work, held: way.useless.size,
         };
     }
@@ -306,6 +313,18 @@ export class CalmPlanner extends Planner {
         if (!to) return 0;
         const off = Math.abs(wrap(Math.atan2(x - to.x, to.z - z) * 180 / Math.PI - yaw));
         return Math.max(0, off - LOOKS) * this.settings.eyes;
+    }
+
+    /**
+     * To go along the way, with the view on it or as it is and the feet to the side. Near a hole it tries few plans, and stood there for
+     * want of one that walks.
+     */
+    _plain() {
+        const { along, wrist, settings: { ahead, plain } } = this;
+        if (along === undefined || !plain) return [];
+        const plan = (keys, yaw) => ({ keys: new Uint8Array(ahead).fill(keys), yaw: new Float32Array(ahead).fill(yaw) });
+        const side = EIGHT[(Math.round((along - wrist.yaw) / 45) % 8 + 8) % 8], turn = along - (Math.round((along - wrist.yaw) / 45) * 45);
+        return [plan(KEYS.forward | KEYS.sprint, along), plan(KEYS.forward | KEYS.sprint | KEYS.jump, along), plan(KEYS.forward, along), plan(side, wrist.yaw), plan(side, turn)];
     }
 
     _choose() {

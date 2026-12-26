@@ -80,7 +80,7 @@ function step({ state }, newest) {
     plays.push(mind.work);
     if (late) return late_ticks++;
     const floor = mind.way.floorUnder(mind.now);
-    parentPort.postMessage({ id: walk, from: next_tick, steps: [now, ...mind.ahead(TAIL), STILL], left: floor ? mind.way.left(mind.now) : null });
+    parentPort.postMessage({ id: walk, from: next_tick, steps: [now, ...mind.ahead(TAIL), STILL], left: floor ? mind.way.left(mind.now) : null, walks: mind.walks() });
 }
 
 function work() {
