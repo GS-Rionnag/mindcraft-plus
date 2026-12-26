@@ -753,9 +753,8 @@ function startPlace(search, from) {
     }
     const off = (place) => Math.hypot(place.x + 0.5 - from.x, place.z + 0.5 - from.z);
     if (near.length) return near.sort((a, b) => off(a) - off(b))[0];
-    // in something that hurts or holds: any way out is a good one
-    const cell = search.cell(x, y, z);
-    if (!cell.hurts) return null;
+    // in something that hurts or holds, or on it: any way out is a good one
+    if (!search.cell(x, y, z).hurts && !below?.hurts) return null;
     const place = {
         x, y, z, key: search.key(x, y, z), height, stand: true, swim: false, climb: false, door: false, narrow: 0,
         floor: { ...floorOf(1), holds_back: true }, under: false, cost: 0,

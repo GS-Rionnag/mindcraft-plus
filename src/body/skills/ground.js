@@ -12,16 +12,21 @@ export const HURTS = new Set(['lava', 'fire', 'soul_fire', 'campfire', 'soul_cam
     'pointed_dripstone', 'powder_snow', 'cobweb', 'nether_portal', 'end_portal']);
 
 /**
- * A memory that knows what is under a layer of snow. That hides the block it lies on from everywhere, and lies on full blocks
- * only. Without this a snowy slope is a row of holes, and it looks for ground in each of them.
+ * A memory that also has what follows from what was seen. A layer of snow hides the block it lies on from everywhere, and lies
+ * on full blocks only: without that a snowy slope is a row of holes, and it looks for ground in each of them. And the halves of
+ * a door open and shut together, of which it often sees only the upper one from close by.
  */
-export function underSnow(memory) {
+export function withInferred(memory) {
     return Object.create(memory, { get: { value: (x, y, z) => {
         const block = memory.get(x, y, z);
-        if (block) return block;
-        const above = memory.get(x, y + 1, z);
-        // thicker snow has a height of its own, and is stood on as it is
-        return above?.name === 'snow' && above.top === undefined ? { x, y, z, name: 'ground', bottom: 0, top: 1, seen_at: above.seen_at } : undefined;
+        if (!block) {
+            const above = memory.get(x, y + 1, z);
+            // thicker snow has a height of its own, and is stood on as it is
+            return above?.name === 'snow' && above.top === undefined ? { x, y, z, name: 'ground', bottom: 0, top: 1, seen_at: above.seen_at } : undefined;
+        }
+        if (block.open === undefined || !block.name.endsWith('_door')) return block;
+        const other = [y - 1, y + 1].map(at => memory.get(x, at, z)).find(half => half?.name === block.name && half.half !== block.half);
+        return other && other.open !== block.open && other.seen_at > block.seen_at ? { ...block, open: other.open } : block;
     } } });
 }
 

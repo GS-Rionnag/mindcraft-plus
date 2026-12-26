@@ -201,3 +201,17 @@ test('down a ladder from any place on the roof', async () => {
         }
     }
 });
+
+test('stops at the end of a ladder that hangs over lava', async () => {
+    for (const rungs of [2, 3, 5]) {
+        const world = new SimWorld(), floor = 63 - rungs - 4;
+        world.fill(-2, floor, -2, 2, 62 - rungs, 2, 'air');
+        world.fill(0, floor, 0, 0, 63, 0, 'air');
+        world.fill(-2, floor - 1, -2, 2, floor - 1, 2, 'lava');
+        for (let i = 0; i < rungs; i++) world.set(0, 63 - i, 0, 'ladder facing=south');
+        let lowest = 64;
+        // that it says there is no way, or still looks for one, is both fine
+        await go(world, [1, floor, 1], { start: { x: -3.5 }, states: 500, on_tick: ({ player }) => { lowest = Math.min(lowest, player.pos.y); } }).catch(() => {});
+        assert.ok(lowest > 63 - rungs - 0.1, `came down to ${lowest}, below ${rungs} rungs`);
+    }
+});
