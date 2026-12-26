@@ -65,8 +65,8 @@ export function digProblem(state, name, at, get) {
         const above = get(x, y + 1, z);
         if (above && FALLS.test(above.name)) return `${above.name} would fall on you`;
         if (FALLS.test(name)) return 'it would fall on you';
-        // a tree holds nothing that falls
-        if (!above && !isLog(name) && !isLeaves(name)) return 'you cannot see what is above it, over your head';
+        // a tree holds nothing that falls, nor do plants
+        if (!above && !isLog(name) && (!SOFT.test(name) || name === 'snow')) return 'you cannot see what is above it, over your head';
     }
     return null;
 }
