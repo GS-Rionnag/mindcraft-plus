@@ -62,6 +62,7 @@ class Blocked extends Error {
     constructor(message, final = false) {
         super(message);
         this.final = final;
+        this.stuck = false; // something is in the way to a place that was open
     }
 }
 
@@ -177,6 +178,16 @@ class Stair {
         return null;
     }
 
+    /** Waits for what hangs over the head: what was seen up there can be on its way down, or down already. */
+    async letFall() {
+        for (let i = 0; i < FALLING && this.hangsOver(); i++) await this.ctx.nextState();
+        const hangs = this.hangsOver();
+        if (!hangs) return;
+        const at = [hangs.x, hangs.y, hangs.z];
+        await aim(this.ctx, wholeOf(at)); // it is remembered as it was, until one looks
+        await this.ctx.nextState();
+    }
+
     /** What was seen that would break with a block, or null. */
     heldBy([x, y, z]) {
         const above = this.memory.get(x, y + 1, z);
@@ -276,8 +287,10 @@ class Stair {
         const times = new Map(); // that each place was dug, when nothing fell into it
         const ask = async () => {
             for (;;) {
+                if (this.isBuried(ctx.body.state)) await this.freeHead();
                 const blocks = await this.left(cells);
-                for (const { at, name } of blocks) if ((times.get(at.join()) ?? 0) >= MOST_AGAIN) this.comesBack(at, name);
+                // for sand there is another limit. It can have hidden the block that was taken for dug
+                for (const { at, name } of blocks) if (!FALLS.test(name) && (times.get(at.join()) ?? 0) >= MOST_AGAIN) this.comesBack(at, name);
                 if (blocks.length || falls <= 0) return blocks;
                 falls--;
                 await ctx.nextState();
@@ -401,6 +414,7 @@ class Stair {
                 }
                 before = state;
                 state = await ctx.nextState();
+                if (this.fellInto([to, [to[0], to[1] + 1, to[2]]]) || this.isBuried(state)) break;
                 // what breaks on the way can have lava behind it
                 if (careful) for (const at of [...dig ?? [], to, [to[0], to[1] + 1, to[2]]]) this.checkLiquid(at);
             }
@@ -409,7 +423,12 @@ class Stair {
         }
         const back = [0, 1, 2].map(up => [to[0], to[1] + up, to[2]]).find(at => this.isBack(at));
         if (back) this.comesBack(back, this.was.get(back.join()));
-        if (!there) throw new Blocked(`you could not step to ${placeText(to)}`, true);
+        if (!there) throw Object.assign(new Blocked(`you could not step to ${placeText(to)}`, true), { stuck: true });
+    }
+
+    /** Whether sand or gravel lies in one of these places. */
+    fellInto(cells) {
+        return cells.some(at => FALLS.test(this.memory.get(...at)?.name));
     }
 
     keysTo(state, goal) {
@@ -471,10 +490,20 @@ class Stair {
         if (!this.memory.get(...over)) for (let n = FALLING; n > 0; n--) await this.ctx.nextState();
         await this.openAll(cells);
         const next = this.column(direction, rise);
-        const ahead = more ? this.aheadOf(kind, direction, next) : null;
-        for (const at of ahead ?? []) this.ahead.set(at.join(), this.memory.get(...at).name);
         try {
-            await this.walk(next, ahead);
+            for (let tries = 0; ; tries++) {
+                const ahead = more ? this.aheadOf(kind, direction, next) : null;
+                for (const at of ahead ?? []) this.ahead.set(at.join(), this.memory.get(...at).name);
+                try {
+                    await this.walk(next, ahead);
+                    break;
+                } catch (error) {
+                    // on a busy server sand can come down later than one waits for it
+                    if (!error.stuck || tries >= MOST_TRIES || !this.fellInto(cells) && !this.isBuried(this.ctx.body.state)) throw error;
+                    await this.letGo();
+                }
+                await this.openAll(cells);
+            }
         } finally {
             // it can stop on the way, and be there already
             const { x, z } = this.ctx.body.state;
@@ -518,6 +547,8 @@ class Stair {
     /** A step in the first direction that works. @returns {Promise<string | null>} why there is none, or null. */
     async advance(kind, more = true) {
         const { yaw } = await this.ctx.nextState();
+        await this.letFall();
+        if (this.isBuried(this.ctx.body.state)) await this.freeHead();
         let why = null;
         for (const way of this.ways(yaw)) {
             let known;
@@ -553,18 +584,22 @@ class Stair {
         if (this.ctx.body.has_control) await this.ctx.body.hold([]);
     }
 
+    /** Whether sand or gravel is in the own face, where nothing else can be seen and one chokes. */
+    isBuried({ x, y, z, target }) {
+        return FALLS.test(target?.name) && target.block?.join() === [Math.floor(x), Math.floor(y + 1.62), Math.floor(z)].join();
+    }
+
     /** Digs sand or gravel out of the own face, which comes down when what is beside it is dug. */
     async freeHead() {
         const { ctx } = this;
         const { body } = ctx;
         for (let i = 0; i < MOST_FALLING * 20; i++) {
-            const { x, y, z, target } = await ctx.nextState();
-            const head = [Math.floor(x), Math.floor(y + 1.62), Math.floor(z)];
-            const inside = target?.block?.join() === head.join() && FALLS.test(target.name);
+            const state = await ctx.nextState();
+            const inside = this.isBuried(state);
             if (!inside && this.freeing && i - this.freeing < FALLING) continue; // more may be on its way
             if (!inside) break;
             this.freeing = i || 1;
-            await body.hold(['attack'], head);
+            await body.hold(['attack'], state.target.block);
         }
         if (this.freeing) await this.letGo();
         this.freeing = 0;
