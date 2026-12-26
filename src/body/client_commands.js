@@ -56,7 +56,7 @@ function rememberPlace(notes, name, agent) {
 
 /**
  * Lifts a ban. The model may misread what the owner wants, or what somebody wrote on a chest, so the program asks the owner
- * itself, and only when they have written again, and no refusal, can the model lift it. One answer is for all that was asked. What they pick on the web page needs no question.
+ * itself, and only when they have then said a clear yes can the model lift it. One answer is for all that was asked. What they pick on the web page needs no question.
  */
 async function mayOpenAgain(agent, { block_loc }) {
     if (!agent.body.state) return pad('The Minecraft client is not connected, or not in a world.');
@@ -75,7 +75,6 @@ async function mayOpenAgain(agent, { block_loc }) {
     if (!done) return pad(text);
     if (!agent.lift.asked.has(block)) {
         agent.lift.asked.add(block);
-        agent.lift.requests.add(words.trim().toLowerCase());
         await agent.openChat(text);
     }
     return pad(`It stays shut for now. The owner was asked: ${text} Say nothing more about it and wait. Only when their next message says yes, use mayOpenAgain again, for each block that was asked about.`);

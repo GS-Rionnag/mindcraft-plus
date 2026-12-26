@@ -240,6 +240,58 @@ test('a barrel right under the ceiling is reached from the floor above', async t
     assert.equal(status, 'done', message);
 });
 
+const around = (i, n = 12, [x, z] = [9.5, 9.5]) => ({ x: x + 15 * Math.sin(i * 2 * Math.PI / n), z: z + 15 * Math.cos(i * 2 * Math.PI / n) });
+
+test('a chest let into the floor at the back wall, and one in the fourth row, are reached from every side', async t => {
+    const row = Object.fromEntries([64, 65, 66].map(y => [`9,${y},11`, 'oak_planks']));
+    const high = Object.fromEntries(Object.entries(house()).map(([at, name]) => [at.replace(',67,', ',69,'), name]));
+    for (let x = 5; x <= 13; x++) for (let z = 6; z <= 12; z++) for (const y of [67, 68]) if (x === 5 || x === 13 || z === 6 || z === 12) high[`${x},${y},${z}`] = 'oak_planks';
+    for (const [y, blocks] of [[63, house()], [67, { ...high, ...row }], [67, row]]) await Promise.all(Array.from({ length: 6 }, async (_, i) => {
+        const { results: [{ status, message }], body } = await day(t, folder(t), { boxes: { [`9,${y},11`]: IRON }, blocks, start: around(i, 6),
+            before: notes => notes.noteChest(chestAt(9, y, 11), { iron_ingot: 40 }, false) }, GET_IRON);
+        assert.equal(status, 'done', `at ${y}, start ${i}: ${message}`);
+        assert.ok(body.trace.length < 20 * 20, `at ${y}, start ${i}: ${body.trace.length / 20} s`);
+    }));
+});
+
+test('when the chest it knows in a house is no use, it finds the one near where it was asked', async t => {
+    const DIRT = [{ slot: 0, name: 'dirt', count: 9 }], FULL = Array.from({ length: 27 }, (_, slot) => ({ slot, name: 'dirt', count: 64 }));
+    const PUT = ['putInChest', { items: { stick: 5 } }];
+    const cases = {
+        empty: [{ '9,64,11': DIRT }, GET_IRON],
+        gone: [{}, GET_IRON],
+        'too little': [{ '9,64,11': [{ slot: 0, name: 'iron_ingot', count: 3 }] }, GET_IRON],
+        full: [{ '9,64,11': FULL }, PUT],
+        'gone, to put into': [{}, PUT],
+    };
+    await Promise.all(Object.entries(cases).flatMap(([name, [inside, task]]) => [0, 90, 180, 270].map(async yaw => {
+        const { results: [{ status, message }], opened } = await day(t, folder(t), { boxes: { ...inside, '0,64,-6': name.startsWith('full') || name.includes('put') ? [] : [...IRON] }, blocks: house(), yaw,
+            before: (notes, body) => {
+                notes.noteChest(chestAt(9, 64, 11), { iron_ingot: 40 }, false);
+                body.items = [{ slot: 0, name: 'stick', count: 5 }];
+            } }, task);
+        assert.equal(status, 'done', `${name}, looking to ${yaw}: ${message}`);
+        assert.equal(opened.at(-1), '0,64,-6');
+    })));
+});
+
+test('chests that are gone do not count as such that did not open, and are said to be gone', async t => {
+    const blocks = { ...house(), ...Object.fromEntries(Object.entries(house()).map(([at, name]) => [at.replace(/^\d+/, x => 0 - x), name])) };
+    const said = [];
+    await Promise.all(Array.from({ length: 8 }, async (_, i) => {
+        const { results: [{ status, message }] } = await day(t, folder(t), { boxes: { '0,64,-6': [...IRON] }, blocks, start: { x: 0.5 + i % 2, z: 1.5 + i }, yaw: i * 45,
+            before: notes => { for (const x of [9, -9]) notes.noteChest(chestAt(x, 64, 11), { iron_ingot: 40 }, false); } }, GET_IRON);
+        assert.equal(status, 'done', `start ${i}: ${message}`);
+        assert.doesNotMatch(message, /cannot click|did not try/);
+        said.push(message);
+    }));
+    assert.ok(said.some(message => /The chest at \(-?9, 64, 11\) is gone/.test(message)));
+
+    const { results: [{ status, message }] } = await day(t, folder(t), { boxes: {}, blocks, before: notes => notes.noteChest(chestAt(9, 64, 11), { iron_ingot: 40 }, false) }, GET_IRON);
+    assert.equal(status, 'failed');
+    assert.match(message, /is gone/);
+});
+
 /** Switches see-all on for a body that is about to begin. */
 const seeAll = (body) => {
     for (const name of ['_look', '_learn', 'learnRegion', 'view']) body[name] = SeeingBody.prototype[name];

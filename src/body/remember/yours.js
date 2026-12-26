@@ -21,6 +21,8 @@ function parse(line) {
     return day ? { day, open: kind === 'open again', name, at: [x, y, z].map(Number), world, dimension, by: by === 'Owner' ? null : by.slice('Told by '.length), words } : null;
 }
 
+/** Whether a file is gone, empty or full of zeros, as after a crash, and not as somebody left it. */
+const isLost = (text) => !text || text.includes('\0');
 const linesOf = (text) => text.replace(/^\uFEFF/, '').split(/\r?\n/).filter(line => line.trim() && !line.startsWith('#'));
 
 /** The bans that hold after all these lines, by place: a later line about a place counts, and not the one before. */
@@ -81,10 +83,23 @@ export class Yours {
 
     _append(line) {
         mkdirSync(path.dirname(this.file), { recursive: true });
-        const text = this._read();
+        let text = this._read();
+        if (isLost(text)) { // else the new line would be all there is, and the bans before it at an end
+            text = this.last_copy ?? this.copy.read() ?? '';
+            this._putBack(text);
+        }
         // the line before may have been cut off, or left without an end by an editor
         const start = !text ? HEAD : text.endsWith('\n') ? '' : '\n';
         appendFileSync(this.file, `${start}${line}\n`, { flush: true });
+    }
+
+    /** What the file said before takes the place of a file that is gone, empty or damaged. */
+    _putBack(before) {
+        mkdirSync(path.dirname(this.file), { recursive: true });
+        if (this._read()) renameSync(this.file, `${this.file}.damaged`);
+        if (!before) return;
+        writeFileSync(this.file, before, { flush: true });
+        this.tell?.('yours.txt was empty or damaged, so I put back what it said before. To lift a ban, take only its line out.');
     }
 
     _read() {
@@ -123,7 +138,7 @@ export class Yours {
     /** Compares the file with what it said last. @returns {boolean} false when it is best to wait a moment. */
     _take(text) {
         const before = this.last_copy ?? this.copy.read();
-        const damaged = !text || text.includes('\0');
+        const damaged = isLost(text);
         if (!this.own) {
             this.lines = linesOf(damaged ? before ?? '' : text);
             return true;
@@ -136,13 +151,10 @@ export class Yours {
             // to empty it one leaves the first lines, or takes the lines out one by one. A file that is gone or full of
             // zeros is an accident, and a ban must not end by one
             try {
-                mkdirSync(path.dirname(this.file), { recursive: true });
-                if (text) renameSync(this.file, `${this.file}.damaged`);
-                writeFileSync(this.file, before, { flush: true });
+                this._putBack(before);
             } catch (error) {
                 console.error(`Could not put ${path.basename(this.file)} back: ${error.code ?? error.message}`);
             }
-            this.tell('yours.txt was empty or damaged, so I put back what it said before. To lift a ban, take only its line out.');
             text = before;
         } else if (damaged) {
             if (text) {

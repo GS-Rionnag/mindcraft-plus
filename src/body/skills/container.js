@@ -57,6 +57,12 @@ async function searchAll(ctx, names, range, known, skip) {
     return found;
 }
 
+/**
+ * Where to go for a block that is to come within reach. One lower than its bottom, so that CLOSE to it are the places to stand from
+ * one below the feet, as a chest let into the floor, to three above them, as the fourth row of a wall of chests.
+ */
+const within = ({ point, block }) => ({ point: { ...point, y: block[1] - 1 } });
+
 /** The nearest that was seen before, unless it is seen to be gone, by a look or on the way there. */
 async function recall(ctx, names, range, skip) {
     const { memory, notes } = ctx.body;
@@ -105,7 +111,7 @@ async function see(ctx, at, wanted) {
             const block = body.memory.get(...at);
             return !!block && block.seen_at > since && !wanted(block.name);
         };
-        problem = await travelTo(ctx, { point, block: at }, CLOSE, undefined, other);
+        problem = await travelTo(ctx, within({ point, block: at }), CLOSE, undefined, other);
         await body.hold([]);
     }
     const [now] = await body.blocksAt([at]);
@@ -134,7 +140,7 @@ export async function given(ctx, target, names, what) {
 
 /**
  * Goes to a block and gets the crosshair on it.
- * @returns {Promise<{problem, no_way, in_the_way} | null>} why that did not work. no_way: it looked for a way there. in_the_way: it was
+ * @returns {Promise<{problem, no_way, in_the_way, gone} | null>} why that did not work. gone: something else is there by now. no_way: it looked for a way there. in_the_way: it was
  *   there and could not click on it, which says nothing of the other half of a double chest.
  */
 async function reach(ctx, place) {
@@ -145,7 +151,7 @@ async function reach(ctx, place) {
     const limit = place.named ? undefined : BY_TYPE; // a place that was named is worth a long search
     let { problem = null } = place; // it was on the way there before, and could not get nearer
     if (away() > NEAR && !problem) {
-        problem = await travelTo(ctx, place, CLOSE, limit);
+        problem = await travelTo(ctx, within(place), CLOSE, limit);
         await body.hold([]);
         state = await ctx.nextState();
     }
@@ -169,9 +175,10 @@ async function reach(ctx, place) {
     let no_way = !!problem;
     if (part.x === undefined && !problem && !beside) {
         // the nearest place to a chest at the back wall of a house is outside, behind that wall or before its window. Beside
-        // it means on its floor: for one right under a ceiling that is two blocks lower, and not on the floor above
-        const [, y] = place.block;
-        problem = await travelTo(ctx, { point: { ...place.point, y: y - 1 } }, BESIDE, limit);
+        // it means on its floor. Two blocks or more above it there is a ceiling in between, and that floor is lower. Else it is
+        // about where the feet are, also for a chest that is let into it
+        const [, y] = place.block, feet = Math.floor(state.y);
+        problem = await travelTo(ctx, { point: { ...place.point, y: feet >= y + 2 ? y - 1 : Math.min(y, Math.max(feet, y - 2)) } }, BESIDE, limit);
         await body.hold([]);
         await aim(ctx, place.point);
         part = await body.partOf(place.block);
@@ -179,6 +186,9 @@ async function reach(ctx, place) {
         no_way = part.x === undefined;
     }
     if (part.x === undefined) {
+        // by now it may have seen that it is not there any more. See-all is asked first, and one that was named is said to be another
+        const now = body.memory.get(...place.block);
+        if (!body.sees_all && !place.named && now && now.name !== place.name) return { gone: true, problem: `${where[0].toUpperCase()}${where.slice(1)} is gone.` };
         if (problem) return { no_way, problem: `You could not get to ${where}: ${problem}.` };
         return { no_way, in_the_way: true, problem: `You cannot click on ${where}: ${part.behind ? `${part.name} is in the way` : 'no side of it is in view and within reach'}.` };
     }
@@ -212,7 +222,7 @@ async function clickOpen(ctx, block) {
 /**
  * Goes to a block that has a screen, opens it, works in it and closes it.
  * @param {string[]} types - the screens it may have. Any other is closed again.
- * @returns {Promise<{problem: string, no_way: boolean, in_the_way: boolean} | {result}>}
+ * @returns {Promise<{problem: string, no_way: boolean, in_the_way: boolean, gone: boolean} | {result}>}
  */
 export async function atBlock(ctx, place, types, fn) {
     // whatever wants to open something comes by here. It may also be said on the way there

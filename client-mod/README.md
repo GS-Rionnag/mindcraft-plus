@@ -198,7 +198,7 @@ leave and come back, because it cannot tell whether that is the same world.
 | `/bot get me iron` | It looks into chests until it finds some, and remembers what was in each. The next time, also after a restart, it goes straight to the right one |
 | `/bot where did we have coal?` | It answers from memory, without moving |
 | `/bot never take from my barrel` | That barrel stays shut, whoever asks, and it is not dug either. It reads your words back to you with the place, so check that it is the right one |
-| `/bot you can use my barrel again` | It asks whether it may open that one, and does so from then on when you say yes. One yes is for all that it asked about |
+| `/bot you can use my barrel again` | It asks whether it may open that one, and does so from then on when you say yes, or `ok`, `sure`, `open it`. After anything else it stays shut. One yes is for all that it asked about |
 | `/bot this is home` | Stand there and say it. It remembers the place, and the doors, beds, chests and furnaces that it has seen within 16 blocks. When one is gone the next time it sees the spot, it tells you once |
 | `/bot go home` | It goes there, also after a restart |
 | `/bot forget home` | It forgets the place. To move it, say "this is home" somewhere else |
