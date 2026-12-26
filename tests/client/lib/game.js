@@ -49,15 +49,15 @@ function listen() {
             for (const settle of waiting.values()) settle({ error: why });
             waiting.clear();
         });
-        send = (op, params, { patient = false } = {}) => new Promise((resolve, reject) => {
+        send = (op, params, { patient = false, within = ANSWER_S } = {}) => new Promise((resolve, reject) => {
             if (socket.destroyed) return reject(new Error(`${op}: ${why}`));
             // a game that hangs keeps its connection open, and would hold the test and its place in the queue for good. Whoever
             // only looks on (patient) does not end it
             const hung = patient ? null : setTimeout(() => {
-                why = `the game hung, with no answer for ${ANSWER_S} s`;
+                why = `the game hung, with no answer for ${within} s`;
                 socket.destroy(); // which tells all who wait
                 kill(client);
-            }, ANSWER_S * 1000);
+            }, within * 1000);
             waiting.set(next, answer => {
                 clearTimeout(hung);
                 if (answer.error) reject(new Error(`${op}: ${answer.error}`));
@@ -69,9 +69,9 @@ function listen() {
     server.listen(DRIVER_PORT, '127.0.0.1');
 }
 
-/** Asks the second mod in the client for something. The ops are in client-mod/src/dev, DevDriver.java. */
-export function driver(op, params = {}) {
-    return ask(op, params);
+/** Asks the second mod in the client for something. The ops are in client-mod/src/dev, DevDriver.java. @param {{within: number}} [options] - seconds, after which a game that did not answer is ended */
+export function driver(op, params = {}, options = {}) {
+    return ask(op, params, options);
 }
 
 async function ask(op, params, options) {
@@ -161,6 +161,13 @@ export async function stopGame() {
 /** From now on it is no news that the client exits. */
 export function endGame() {
     if (client) client.ending = true;
+}
+
+/** Ends the client from outside, as a crash would. */
+export async function killGame() {
+    endGame();
+    kill(client);
+    await until('the game to be gone', () => client.gone, 15);
 }
 
 /** Deletes the world that was made, once the game is gone. */

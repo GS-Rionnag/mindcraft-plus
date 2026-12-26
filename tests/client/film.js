@@ -12,7 +12,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { openVideo } from '../wall/source.mjs';
 import { check, count, killAll, sleep } from './lib/checks.js';
-import { driver, endGame, newWorld, pace, removeWorld, server, startGame } from './lib/game.js';
+import { driver, endGame, gameRuns, killGame, newWorld, pace, removeWorld, server, startGame } from './lib/game.js';
 import { game } from './lib/places.js';
 import { startRelay } from './lib/relay.js';
 import { about, doing, door, packets } from './lib/wall.js';
@@ -25,6 +25,7 @@ const kills = process.argv.includes('--kill');
 const KEY_W = 87;
 const PICTURES = 20;
 const MOST_REPEATED = 0.05;
+const LOST_S = 5; // at the end of the film of a game that was killed: ffmpeg had not written them yet
 
 const run = (program, ...args) => execFileSync(program, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
 let x = 400;
@@ -41,7 +42,7 @@ function look(folder, told, per) {
     const rows = readFileSync(path.join(folder, 'ticks.jsonl'), 'utf8').split('\n').filter(line => line.endsWith('}')).length;
     const minutes = pictures / per / 1200;
     if (told) check(`every row has ${per} pictures`, pictures === rows * per && told.rows === rows, `${pictures} pictures, ${rows} rows`);
-    else check('the film of a game that was killed plays', pictures > 0.8 * seconds * 20 * per, `${pictures} pictures, ${rows} rows`);
+    else check('the film of a game that was killed plays', pictures > (seconds - LOST_S) * 20 * per, `${pictures} pictures, ${rows} rows`);
     if (told) check('few pictures came too late', told.film.repeated <= MOST_REPEATED * pictures, `${told.film.repeated} are the one before them once more`);
     const some = Array.from({ length: PICTURES }, () => Math.floor(Math.random() * pictures)).sort((a, b) => a - b);
     run('ffmpeg', '-loglevel', 'error', '-y', '-i', film, '-vf', `select=${some.map(n => `eq(n\\,${n})`).join('+')},crop=200:20:0:0,tile=2x${PICTURES / 2}`, '-fps_mode', 'passthrough', '-frames:v', '1', path.join(folder, 'numbers.png'));
@@ -87,8 +88,9 @@ async function main() {
         console.log(`      ${await pace()}`);
         close?.();
         if (kills && per === pers.at(-1) && watched === watches.at(-1)) {
-            endGame();
-            await sleep(3000);
+            await killGame();
+            check('the game is gone', !gameRuns());
+            await sleep(3000); // ffmpeg writes what it has
             look(folder, null, per);
             return;
         }

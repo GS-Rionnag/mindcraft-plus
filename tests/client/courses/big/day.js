@@ -27,6 +27,7 @@ const HUNGER = 6; // half drumsticks that it starts without
 const LOOK_S = 1;
 const NAME = `day${process.env.CLIENT_TEST_SLOT ?? ''}`; // of the bot, whose folder is its own in each game
 
+const FILM_END_S = 150; // the game waits two minutes for the end of ffmpeg
 const FILM = { width: 960, height: 540, per_tick: 2 }; // with 3 a sixth of them came too late on nzxt, beside other games
 const { world, claude, chapter, starts, recordings, film, day, ...about } = JSON.parse(process.env.BIG_DAY);
 
@@ -145,7 +146,7 @@ async function main() {
     await run('scoreboard objectives add died deathCount');
     await run('scoreboard players reset TestOwner died');
     await driver('motion'); // what was before does not belong to the day
-    const dir = begin({ scenario: chapter ? `The big run, only ${chapter}` : 'The big run', world, agent: 'client-courses', stand_in: !claude, machine: process.platform === 'win32' ? 'this PC' : 'nzxt', ...about }, { folder: recordings });
+    const dir = begin({ scenario: chapter ? `The big run, only ${chapter}` : 'The big run', world, agent: 'client-courses', stand_in: !claude, machine: process.platform === 'win32' ? 'this PC' : 'nzxt', film: film ? FILM : null, ...about }, { folder: recordings });
     await driver('tape', { folder: dir, ...film ? { film: FILM } : {} });
     if (!saved) {
         relay.from_mod.length = 0;
@@ -163,12 +164,14 @@ async function main() {
     const inventory = await run('data get entity TestOwner Inventory').catch(() => '');
     const carried = [...inventory.matchAll(/count: (\d+)[^{}]*?id: "minecraft:(\w+)"/g)].map(([, count, id]) => `${count} ${id}`);
     // what was filmed is told when the film is written to its end
-    const taped = await driver('tape', { stop: true }).catch(() => ({}));
+    const taped = await driver('tape', { stop: true }, { within: FILM_END_S }).catch(error => ({ film: { error: error.message } }));
     // in the recording's own folder, also when the game is gone
     const asked = readFileSync(orders, 'utf8').split('\n').filter(line => line).map(line => JSON.parse(line));
     writeEvents(dir, [...events, ...asked]);
     writeFileSync(path.join(dir, 'seen.jsonl'), relay.from_mod.filter(({ message }) => message.event === 'seen').map(({ text }) => `${text}\n`).join(''));
-    const { rows, events: all } = finish(dir, { result, ended: Date.now(), carried, ...film ? { film: packFilm(dir, { ...FILM, ...taped.film }) } : {} });
+    const filmed = film ? packFilm(dir, { ...FILM, ...taped.film }) : null;
+    if (filmed?.error) console.log(`The film is not whole, ${filmed.pictures ?? 'not known how many'} pictures: ${filmed.error}`);
+    const { rows, events: all } = finish(dir, { result, ended: Date.now(), carried, film: filmed });
     const chapters = chaptersOf(rows, all, describes, result);
     writeRun(dir, { ...readRunJson(dir), chapters });
     writeEvents(dir, [...all, ...chapters.map(({ from, id, title }) => ({ n: from, tick: rows[from].tick, wall: rows[from].wall, kind: 'chapter', text: title, data: { id } }))].sort((a, b) => a.n - b.n || a.wall - b.wall));

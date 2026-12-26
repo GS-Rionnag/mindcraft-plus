@@ -174,7 +174,8 @@ public final class Drawing {
 
     /** Whether anyone looks, so that what moves in the pictures of blocks has to move. */
     public static boolean active() {
-        return !WINDOWLESS || active && !Video.waits() && !Change.busy(); // while the game changes they would be copied again and again
+        // while the game changes to the card they would be copied again and again. One that began there does not change, and may be filmed
+        return !WINDOWLESS || active && (Change.BEGAN_THERE || !Video.waits() && !Change.busy());
     }
 
     /**

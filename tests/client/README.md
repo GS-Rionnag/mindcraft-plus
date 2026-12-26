@@ -28,15 +28,16 @@ pictures are drawn by the processor.
 
 **Films.** `startGame({ film: true })` and then the op `tape` with `film: { width, height, per_tick }` film a game beside its rows, two
 pictures a tick at 960x540 without a cost that shows in the ticks (`node tests/client/film.js` measures it). On a machine without a screen
-these games have the graphics card from their start, about 185 MB each, and `lib/card.js` lets four at once, so that all of ours stay below
-1.5 GB with those somebody watches. A fifth waits. A filmed game can be watched like any other.
+these games have the graphics card from their start, up to 290 MB each, and `lib/card.js` lets three at once, so that all of ours stay below
+1.5 GB with those somebody watches. A fourth waits, and so does any film while less than 2 GB would stay free for others. One that has begun keeps the card to its end, also
+when others need it by then: it cannot go on without. A filmed game can be watched like any other.
 
 **Video.** On the machine without a screen the processor draws, a picture now and then, since each takes a tenth of a second of the game.
 Whoever opens a test on the page of all tests sees it as a smooth video, 1280x720 at 60 pictures a second, or 30 when the game cannot keep
 up. For that the running game changes to the graphics card, which takes some seconds in small steps and lets it stand still for a moment
 only, up to 50 ms (`Change.java` in the test mod). It goes back 5 seconds after the video was closed, and 8 MB stay on the card until the game
 ends.
-Up to five games can be there at once, if enough of the card is free (`lib/card.js`), and they leave it when less than 2 GB are free for
+Up to four games can be there at once, filmed ones included, if enough of the card is free (`lib/card.js`), and they leave it when less than 2 GB are free for
 others. Then, or if the change fails, the test goes on with the processor. The card's own encoder makes the video, for one game at a time, and x264 if it is taken or does not start. While it is watched
 the run goes before all others on the machine, and its frames come on a grid of 60 a second instead of by the game's own limit, which loses
 a little with each frame that is late. It begins with 30 pictures a second and takes 60 as soon as the frames come well: beside 13 other

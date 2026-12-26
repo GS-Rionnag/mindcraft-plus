@@ -10,7 +10,7 @@ What the owner watches and marks, and what an agent gets when they wrote a note.
 | `events.jsonl` | `{n, tick, wall, kind, text, data}`: chapter, task, report, question, answer, stuck, died, aim, blow, harm, broke, order |
 | `mouse.json.gz` | n, wall, yaw and pitch of every frame |
 | `seen.jsonl.gz` | What the mod told the bot |
-| `film.mp4` | Picture p belongs to row floor(p / per_tick) |
+| `film.mp4` | Picture p belongs to row floor(p / per_tick). `film.error` in `run.json` says why one is not whole, and `film.pictures` how many it has. Such a run is not `clean` |
 | `notes/<number>/` | The owner's notes, written by the page |
 
 The world's tick can repeat or jump, so rows are counted from 0, and an event belongs to the last row before its `wall`.

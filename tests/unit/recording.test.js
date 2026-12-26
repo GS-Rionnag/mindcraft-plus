@@ -1,14 +1,15 @@
 // The recordings of runs: tests/client/recording/. No game and no film.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { findMoments } from '../client/courses/lib/moments.js';
 import { KEY, STATE } from '../client/courses/lib/ticks.js';
 import { sameMoment } from '../client/recording/moment.js';
 import { packNote } from '../client/recording/package.js';
-import { begin, finish, isClean, list, readRecording, readRunJson, rowAt, show, writeEvents, writeRun } from '../client/recording/store.js';
+import { begin, finish, isClean, list, packFilm, readRecording, readRunJson, rowAt, show, writeEvents, writeRun } from '../client/recording/store.js';
 import { tell } from '../client/recording/tell.js';
 import { callers, watch } from '../client/recording/who_asked.js';
 
@@ -70,6 +71,10 @@ test('a run is not clean when pictures are missing or the ticks came late', () =
     const rows = Array.from({ length: 300 }, (_, i) => row(i));
     assert.equal(isClean(rows, { pictures: 300, repeated: 3 }), true);
     assert.equal(isClean(rows, { pictures: 300, repeated: 4 }), false);
+    // a film that broke off
+    assert.equal(isClean(rows, { width: 960, per_tick: 2 }), false);
+    assert.equal(isClean(rows, { pictures: 300, repeated: 0, error: 'the film failed' }), false);
+    assert.equal(isClean(rows, null), true);
     assert.equal(isClean(rows.map((one, i) => ({ ...one, wall: T0 + 50 * i + (i > 150 ? 300 : 0) }))), false);
     assert.equal(rowAt(rows, T0 + 499), 9);
     assert.equal(rowAt(rows, T0 - 5), 0);
@@ -167,4 +172,58 @@ test('a faultless day with 30 pauses to think has no odd moment, and one real st
 test('being dead is one moment and no stop', () => {
     const rows = Array.from({ length: 200 }, (_, i) => ({ ...row(i), at: [i < 50 ? i * 0.2 : i < 100 ? 10 : 100 + i * 0.2, 64, 0], flags: i >= 50 && i <= 100 ? 2 : 0, keys: KEY.W, target: null }));
     assert.deepEqual(findMoments(rows, []).map(({ kind }) => kind), ['died']);
+});
+
+const films = { skip: ['ffmpeg', 'ffprobe'].some(program => spawnSync(program, ['-version']).status !== 0) && 'there is no ffmpeg' };
+const FILM = { width: 64, height: 36, per_tick: 2 };
+const GONE = 2 ** 30; // no process has this number
+
+/** A recording of 40 rows with a film of so many pictures. */
+function filmed(folder, pictures, about = {}) {
+    const dir = begin({ film: FILM, ...about }, { folder, id: String(pictures) + Object.keys(about) });
+    writeFileSync(path.join(dir, 'ticks.jsonl'), Array.from({ length: 40 }, (_, i) => `${JSON.stringify(row(i))}\n`).join(''));
+    if (pictures) assert.equal(spawnSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=64x36:rate=40', '-frames:v', String(pictures), '-c:v', 'libx264', path.join(dir, 'film.mkv')]).status, 0);
+    return dir;
+}
+
+test('a film that is not whole says so, with why and how much of it there is, and the rows are kept', films, () => {
+    const folder = mkdtempSync(path.join(tmpdir(), 'films-'));
+    try {
+        const whole = filmed(folder, 80);
+        const told = { ...FILM, pictures: 80, repeated: 0 };
+        assert.deepEqual(packFilm(whole, told), told);
+        assert.equal(finish(whole, { result: 'home', film: told }).run.clean, true);
+        // ffmpeg ended in the middle, and the game told why
+        const half = filmed(folder, 30);
+        const packed = packFilm(half, { ...FILM, error: 'the film failed' });
+        assert.deepEqual(packed, { ...FILM, pictures: 30, error: 'the film failed' });
+        assert.equal(finish(half, { result: 'home', film: packed }).run.clean, false);
+        // the game was gone, or told nothing
+        assert.equal(packFilm(filmed(folder, 20), FILM).pictures, 20);
+        assert.match(packFilm(filmed(folder, 0), FILM).error, /nothing was filmed/);
+        const broken = filmed(folder, 0, { title: 'x' });
+        writeFileSync(path.join(broken, 'film.mkv'), 'no film');
+        const { error, pictures } = packFilm(broken, FILM);
+        assert.match(error, /ffmpeg/);
+        assert.equal(pictures, 0);
+        assert.ok(!existsSync(path.join(broken, 'film.mp4')));
+    } finally {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+test('a run that was ended in the middle keeps its film, and is still told apart from one that ended', films, () => {
+    const folder = mkdtempSync(path.join(tmpdir(), 'films-'));
+    try {
+        const dir = filmed(folder, 60, { pid: GONE });
+        writeEvents(dir, [{ wall: T0 + 500, kind: 'question', text: 'what next', data: {} }]);
+        const { run, rows, events } = readRecording(dir);
+        assert.equal(run.ended, null);
+        assert.equal(run.result, 'broke off');
+        assert.deepEqual(run.film, { ...FILM, pictures: 60, error: 'the run broke off' });
+        assert.ok(existsSync(path.join(dir, 'film.mp4')) && !existsSync(path.join(dir, 'film.mkv')));
+        assert.deepEqual([rows.length, events.length], [40, 1]);
+    } finally {
+        rmSync(folder, { recursive: true, force: true });
+    }
 });

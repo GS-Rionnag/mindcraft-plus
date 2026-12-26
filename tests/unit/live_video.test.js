@@ -91,16 +91,16 @@ test('one video at a time has the encoder of the card', async () => {
     again();
 });
 
-test('five games have the card at most, and a killed one gives its place back', async () => {
+test('four games have the card at most, and a killed one gives its place back', async () => {
     const holder = () => {
         const child = spawn(process.execPath, ['--input-type=module', '-e',
             `import { takeCard } from '${card}'; console.log(await takeCard({ first: ${first}, room: async () => 20000 })); setInterval(() => {}, 1000);`],
         { stdio: ['ignore', 'pipe', 'inherit'] });
         return once(child.stdout, 'data').then(([says]) => ({ child, has: says.toString().trim() === 'true' }));
     };
-    const all = await Promise.all([1, 2, 3, 4, 5].map(holder));
+    const all = await Promise.all([1, 2, 3, 4].map(holder));
     try {
-        assert.deepEqual(all.map(({ has }) => has), [true, true, true, true, true]);
+        assert.deepEqual(all.map(({ has }) => has), [true, true, true, true]);
         assert.equal(await takeCard({ first, room: plenty }), false);
         const gone = once(all[3].child, 'exit');
         all[3].child.kill('SIGKILL');
