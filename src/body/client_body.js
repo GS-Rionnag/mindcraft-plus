@@ -13,10 +13,14 @@ const plainLabel = (stack) => stack?.label === undefined ? stack : { ...stack, l
 const plainOffer = (offer) => ({ ...offer, costs: offer.costs.map(plainLabel), result: plainLabel(offer.result) });
 const plainScreen = ({ screen }) => screen && { ...screen, title: plainName(screen.title), carried: plainLabel(screen.carried), slots: screen.slots.map(plainLabel),
     ...(screen.offers && { offers: screen.offers.map(plainOffer) }) };
+const TAG_CHARS = 60;
+/** What a name tag says, in one line. Others write it: it goes into quotes, which it cannot end. */
+export const plainTag = (text) => [...text.replace(/\u00a7.?/gu, '').replace(/[\p{C}\p{Z}]+/gu, ' ').replace(/["“-‟″]/gu, "'").trim()].slice(0, TAG_CHARS).join('');
 const COLUMN = 16; // blocks along the sides of what is asked for at once
 const LEARNED_MS = 30000; // how long that need not be asked for again. What changes near the player is sent by itself
 const named = (entity) => entity.player === undefined && entity.name_tag === undefined ? entity
-    : { ...entity, ...entity.player !== undefined && { player: plainName(entity.player) }, ...entity.name_tag !== undefined && { name_tag: plainName(entity.name_tag) } };
+    : { ...entity, ...entity.player !== undefined && { player: plainName(entity.player) }, ...entity.name_tag !== undefined && { name_tag: plainTag(entity.name_tag) } };
+const tagged = (tag) => ({ ...named(tag), text: plainTag(tag.text) });
 
 /**
  * The bot's body in the owner's Minecraft client: what it can sense and do, and nothing about who decides. Skills use
@@ -68,6 +72,7 @@ export class ClientBody extends EventEmitter {
                 this.sight_memory.enter(event.world, event.dimension); // the notes go by it, also while see-all is on
                 this.notes.enter(event.world, event.dimension);
                 for (const seen of this.early.splice(0)) if (seen.world === event.world && seen.dimension === event.dimension) notes.see(seen);
+                if (!this.state || event.dead) this.memory.back_at = this.sight_memory.back_at = Date.now(); // it was out of this world, or dead
                 this._doubt(event);
                 // its own death, seen to happen. With the program started while dead it does not know when that was
                 if (!event.dead) this.notes.stand(event);
@@ -77,7 +82,7 @@ export class ClientBody extends EventEmitter {
                 this.emit('state', this.state);
             } else if (event.event === 'seen') {
                 if (!this.sees_all && (event.world !== this.state?.world || event.dimension !== this.state.dimension)) this.early.push(event);
-                this.memory.learn({ ...event, entities: event.entities?.map(named) });
+                this.memory.learn({ ...event, entities: event.entities?.map(named), tags: event.tags?.map(tagged) });
             } else if (event.event === 'vision') {
                 this._vision(event);
             } else if (event.event === 'control') {

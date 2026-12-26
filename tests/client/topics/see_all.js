@@ -173,6 +173,13 @@ async function play() {
     await until('see-all', async () => (await label()).endsWith('| SEE-ALL'));
     check('the owner switches it on by typing, also where a link wrote before', true, await label());
     const told = await call('view');
+    await server('summon armor_stand 0.5 -60 4.5 {NoGravity:1b,CustomName:"Tag",CustomNameVisible:1b}');
+    await sleep(500);
+    const since = relay.from_mod.length;
+    await sleep(500);
+    const seen = relay.from_mod.slice(since).filter(({ message }) => message.event === 'seen');
+    check('name tags are not told of, since all of it is', seen.length > 0 && !seen.some(({ message }) => message.tags), `${seen.length} messages`);
+    await server('kill @e[type=armor_stand]');
     check('an outside agent is told', /^The owner has switched on SEE-ALL/.test(told.text), first(told.text));
     check('and knows of the ore behind the wall', /diamond_ore: 2 seen/.test(told.text), told.text.match(/.*diamond_ore.*/)?.[0]);
     const view_from = relay.view_ms.length;

@@ -12,7 +12,7 @@ const NOTICED_AT = 5; // blocks at which a spider that comes near is taken for o
 export function spared(entity) {
     if (entity.player !== undefined) return 'is a player';
     // that it has a name is known from afar, so that it is not hit. The one who asks is told of it only when the game shows it
-    if (entity.name_tag !== undefined) return `is named ${entity.name_tag}`;
+    if (entity.name_tag !== undefined) return `is named "${entity.name_tag}"`;
     if (entity.named) return 'is one to leave alone';
     if (entity.tame) return 'is a pet';
     if (entity.leashed) return 'is on a lead';

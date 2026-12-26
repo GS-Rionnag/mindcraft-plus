@@ -53,7 +53,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** Puts the parts together: who has control, what Node asks for, and what the owner sees. Runs on the game's thread. */
 public final class MindcraftClient implements ClientModInitializer {
-    private static final int PROTOCOL = 24;
+    private static final int PROTOCOL = 25;
     private static JsonObject lastState; // as Node was told it
     private static LocalPlayer died; // the one that asked for a new life, until there is a new one
     private static final int PRESS = 1; // as GLFW has it
@@ -301,7 +301,9 @@ public final class MindcraftClient implements ClientModInitializer {
 
     private static void endTick(Minecraft minecraft) {
         if (minecraft.player == null || minecraft.level == null) {
+            for (int id : looks.keySet()) reply(id, error("The game is not in a world."));
             looks.clear();
+            botLooks.clear();
             lookedFor = null;
             lastState = null;
             return;
@@ -430,7 +432,7 @@ public final class MindcraftClient implements ClientModInitializer {
             case "view" -> {
                 double range = request.get("range").getAsDouble();
                 looks.put(id, vision.seesAll() ? new Everything.Look(Math.clamp(range, 1, 512), names(request), request.has("open") && request.get("open").getAsBoolean(), seen)
-                    : new Sight.Sweep(Math.clamp(range, 1, 128), wanted(names(request), Math.clamp(range, 1, 128)), seen));
+                    : new Sight.Sweep(Math.clamp(range, 1, 128), wanted(names(request), Math.clamp(range, 1, 128)), request.has("while_bot"), seen));
                 if (botHasControl && request.has("while_bot")) botLooks.add(id);
                 return null; // answered when it is done
             }

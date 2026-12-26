@@ -15,6 +15,7 @@ const FAR = 64;
 const ROUND = 8; // places around them to throw from
 const ABOUT = 16; // blocks around them to look for a way in
 const AIMING = 30; // states out of view, after which who stood may still be taken to stand there: the arc over a fence begins far up
+const TURNS = 45; // states with only their name tag in view, in which it has turned to them and would see them
 const LIES = 3; // blocks from where they stood. What lies further off is something else
 const POCKETS = 36; // slots of the hotbar and the inventory. After them come the armour and the off hand
 const COMES_BACK = 10; // states
@@ -80,9 +81,12 @@ class Giver extends Companion {
         return state;
     }
 
+    /** The throw to where they were seen last. Their name tag alone is nothing to throw at, but it can tell that they are gone from there. */
     _plan(state) {
-        const gap = this.gap(state);
-        return gap >= OUT_OF_REACH && gap <= NEAR + 1.5 ? planToss(this.world, state, this.track.at) : null;
+        const { at, last } = this.track;
+        if (!last || flatDistance(at, last) > 1 + (at.room ?? 0)) return null;
+        const gap = flatDistance(state, last);
+        return gap >= OUT_OF_REACH && gap <= NEAR + 1.5 ? planToss(this.world, state, last) : null;
     }
 
     /** Whether what it throws now gets there. */
@@ -96,10 +100,10 @@ class Giver extends Companion {
     /** Goes after them until they are near and stand. */
     async _toStanding(until) {
         const { track } = this;
-        for (let still = 0; still < STANDS;) {
+        for (let still = 0, hidden = 0; still < STANDS;) {
             const state = await this.ctx.nextState();
             if (Date.now() > until) return false;
-            if (!track.in_view) {
+            if (!track.found) {
                 if (!await this.regain(() => Date.now() > until ? 'over' : null)) return false;
                 continue;
             }
@@ -109,13 +113,15 @@ class Giver extends Companion {
             }
             // from outside of a pen, or from below a ledge, it need not get to them
             const reaches = (now) => track.in_view && !track.moving && now.on_ground && !!this._plan(now)?.sure;
-            if (distance(state, track.ground) > NEAR + 1 && !this._isBlocked() && !reaches(state)) {
+            hidden = track.in_view ? 0 : hidden + 1;
+            if (hidden > TURNS && this._isBlocked()) return false; // only their name tag shows, and there is no way to them
+            if ((distance(state, track.ground) > NEAR + 1 || !track.in_view) && !this._isBlocked() && !reaches(state)) {
                 still = 0;
                 if (track.in_view && !track.moving && this._isCutOff(state)) {
                     this.blocked_at = track.ground;
                     continue;
                 }
-                const { reason } = await this.walk(() => ({ ...track.ground, radius: track.in_view ? NEAR : 1 }),
+                const { reason } = await this.walk(() => ({ ...track.ground, radius: track.in_view ? NEAR : Math.max(1, track.at.room ?? 0) }),
                     now => Date.now() > until || track.in_view && !!track.comesAt(now, 2.5) || distance(now, track.ground) > NEAR + 1 && reaches(now), 60);
                 this.blocked_at = reason ? track.ground : null; // it may still throw something there from here
                 continue;
@@ -127,7 +133,7 @@ class Giver extends Companion {
             }
             await this.rest(state);
             await this.keepInView(state);
-            still = track.moving ? 0 : still + 1;
+            still = track.moving || !track.in_view ? 0 : still + 1; // a name tag is not enough to throw at
         }
         return true;
     }
