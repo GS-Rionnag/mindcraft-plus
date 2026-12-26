@@ -32,6 +32,21 @@ export function wayUp(world, [x, y, z], most = 64) {
     return null;
 }
 
+const LOW_AIR = 200; // of 300 states
+
+/** Whether the head of somebody with the feet there is in water, or may be. */
+export function isUnderWater(world, { x, y, z }) {
+    const up = wayUp(world, [x, y, z].map(Math.floor));
+    return !up || up.unseen || up.cells.length > 0;
+}
+
+/** Whether somebody who only keeps afloat there drowns: under a roof, or without getting up to the air for some other reason. */
+export function isDrowning(world, state) {
+    if (!state.in_water) return false;
+    const up = wayUp(world, [state.x, state.y, state.z].map(Math.floor));
+    return !up || (up.unseen || up.cells.length > 0) && state.air < LOW_AIR;
+}
+
 const SOLID = 1, WATER = 2, AIR = 3, UNSEEN = 4;
 
 /**

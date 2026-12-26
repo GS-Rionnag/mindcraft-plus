@@ -51,9 +51,10 @@ export function packNote(note_dir, { best = null } = {}) {
         for (let i = 0; i < PICTURES; i++) {
             const row = Math.round(first + (last - first) * i / (PICTURES - 1));
             if (pictures.includes(row)) continue;
+            // ffmpeg gives the first picture that begins at this time or later, so a little before it: rounding never takes the one beside it.
+            // note.md is worth more than a picture
+            try { ffmpeg(['-ss', (Math.max(0, row - 0.25 / run.film.per_tick) / 20).toFixed(4), '-i', film, '-frames:v', '1', path.join(note_dir, `row-${row}.jpg`)]); } catch { continue; }
             pictures.push(row);
-            // the middle of its picture, so that rounding never takes the one beside it
-            ffmpeg(['-ss', ((row + 0.5 / run.film.per_tick) / 20).toFixed(4), '-i', film, '-frames:v', '1', path.join(note_dir, `row-${row}.jpg`)]);
         }
     }
 
@@ -63,7 +64,7 @@ export function packNote(note_dir, { best = null } = {}) {
         `- Commit ${run.commit ?? 'unknown'}${run.branch ? ` of ${run.branch}` : ''}, src ${run.src ?? '-'}, mod ${run.mod ?? '-'}${run.stand_in ? '. A stand-in chose what to do, not a model' : ''}`,
         ...run.command ? [`- Played with: \`${run.command}\``] : [],
         ...note.lines?.length ? [`- The owner drew on picture ${[...new Set(note.lines.map(({ frame }) => frame))].join(', ')}: frame-<picture>.jpg`] : [],
-        ...pictures.length ? [`- clip.mp4 begins at row ${from}. Pictures: ${pictures.map(row => `row-${row}.jpg`).join(', ')}`] : ['- There is no film of it'],
+        ...run.film && existsSync(film) ? [`- clip.mp4 begins at row ${from}. Pictures: ${pictures.map(row => `row-${row}.jpg`).join(', ') || 'none'}`] : ['- There is no film of it'],
         '- ticks.tsv has every tick, with the 2 seconds before and after', '',
         '## What it did', '', '```', ...tell(rows, events, from, to), '```', '', '## The numbers of this stretch', '', numbersFor(recording, first, Math.max(last, first + 1)), ''];
     if (best && path.resolve(best) !== path.resolve(dir)) {

@@ -145,7 +145,7 @@ async function race({ suite, courses, candidates, limits, repeats, out, seeds, a
     const about = candidates.length > 1 ? `${candidates.length} versions of the bot play the same ${courses.length} practice courses, to see which is better`
         : courses.length === 1 ? `Practice course: ${courses[0].about}` : `The bot plays ${courses.length} practice courses, and gets a score for each`;
     // every game is a process of its own, and tells the page itself
-    const tell = ({ candidate }) => ({ about, n: done + 1, of: jobs.length, attempt: candidates.length > 1 ? standing(run.rows, candidate, candidates) : null });
+    const tell = ({ candidate }) => ({ about, n: done + 1, of: jobs.length, attempt: candidates.length > 1 ? standing(run.rows, candidate, candidates) : null, commit: candidate.origin.commit ?? null });
     await games.play(jobs, { name: suite.name, seeds, tell }, (job, { row, trace, reports, ...recorded }, last) => {
         if (last) done++;
         run.rows.push(row);

@@ -29,10 +29,15 @@ export function orca(args) {
     });
 }
 
+const known_far = new Map(); // what each paired computer said last, for when it does not answer once
+
 /** Who works where: workspaces as {path, name, agents: [{id, does}]}. Also those of the computers this Orca is paired with. */
 export async function workspaces() {
     const { environments } = await orca(['environment', 'list']).catch(() => ({ environments: [] }));
-    const far = await Promise.all((environments ?? []).map(({ id }) => workspacesOf(['--environment', id]).catch(() => [])));
+    const far = await Promise.all((environments ?? []).map(({ id }) => workspacesOf(['--environment', id]).then(there => {
+        known_far.set(id, there);
+        return there;
+    }, () => known_far.get(id) ?? [])));
     return [...await workspacesOf([]), ...far.flat()];
 }
 

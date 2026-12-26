@@ -227,3 +227,27 @@ test('a run that was ended in the middle keeps its film, and is still told apart
         rmSync(folder, { recursive: true, force: true });
     }
 });
+
+test('a picture in a note is that of the row in its name, also the last one of the film', films, () => {
+    const folder = mkdtempSync(path.join(tmpdir(), 'films-'));
+    try {
+        for (const per_tick of [1, 2, 3]) {
+            // every row is six levels brighter than the one before
+            const dir = filmed(folder, 0, { film: { ...FILM, per_tick }, [`per${per_tick}`]: true });
+            const made = spawnSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', `color=black:size=64x36:rate=${20 * per_tick},format=gray,geq=lum='6*floor(N/${per_tick})'`, '-frames:v', String(40 * per_tick), '-c:v', 'libx264', '-qp', '10', '-pix_fmt', 'yuv420p', path.join(dir, 'film.mp4')], { encoding: 'utf8' });
+            assert.equal(made.status, 0, made.stderr);
+            finish(dir, { result: 'done', film: { ...FILM, per_tick, pictures: 40 * per_tick, repeated: 0 } });
+            const note_dir = path.join(dir, 'notes', '1');
+            mkdirSync(note_dir, { recursive: true });
+            writeFileSync(path.join(note_dir, 'note.json'), JSON.stringify({ number: 1, from: 10 * per_tick, to: 39 * per_tick, rows: [10, 39], text: 'x', lines: [] }));
+            packNote(note_dir);
+            const levels = [10, 16, 22, 27, 33, 39].map(n => spawnSync('ffmpeg', ['-loglevel', 'error', '-i', path.join(note_dir, `row-${n}.jpg`), '-vf', 'scale=1:1,format=gray', '-f', 'rawvideo', '-']).stdout[0]);
+            // the steps say it, whatever the range of the colours is
+            const step = (levels[5] - levels[0]) / 29;
+            assert.ok(step > 4, levels.join());
+            [10, 16, 22, 27, 33, 39].forEach((n, i) => assert.ok(Math.abs(levels[i] - (levels[0] + (n - 10) * step)) < step / 2, `${per_tick} a tick: ${levels.join()}`));
+        }
+    } finally {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});

@@ -487,6 +487,8 @@ public final class DevDriver implements ClientModInitializer {
                 server.execute(() -> server.getPlayerList().getPlayers().getFirst().openMenu(new SimpleMenuProvider(
                     (id, inventory, player) -> ChestMenu.threeRows(id, inventory), Component.literal("Put all your items in here"))));
             }
+            // lets a second player of the test in, from this computer only: not announced, and with no account asked for
+            case "open" -> open(minecraft.getSingleplayerServer(), number(request, "port"));
             case "pause_unfocused" -> minecraft.options.pauseOnLostFocus = request.get("on").getAsBoolean();
             case "recipe_book" -> minecraft.player.getRecipeBook().setOpen(RecipeBookType.CRAFTING, request.get("open").getAsBoolean());
             // what there is of every item, as the server has it: with the player, in screens, on the ground and in boxes near spawn
@@ -551,6 +553,21 @@ public final class DevDriver implements ClientModInitializer {
             default -> throw new IllegalArgumentException("unknown op");
         }
         return answer;
+    }
+
+    private static MinecraftServer opened;
+
+    private static void open(MinecraftServer server, int port) {
+        if (server == opened) return;
+        server.submit(() -> {
+            server.setUsesAuthentication(false);
+            try {
+                server.getConnection().startTcpServerListener(InetAddress.getLoopbackAddress(), port);
+            } catch (IOException taken) {
+                throw new IllegalStateException(taken);
+            }
+        }).join();
+        opened = server;
     }
 
     /** Windows would show a hidden window when it is told this. */

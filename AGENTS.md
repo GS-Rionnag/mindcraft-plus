@@ -42,7 +42,7 @@ Running bots needs a Minecraft server and, for real models, API keys in `keys.js
 | `npm run test:client -- real_focus` | `CLIENT_TEST_WINDOW=1` and a desktop nobody uses: it takes the computer's focus |
 | `node tests/remote/remote.mjs -- npm test` | the ssh alias `nzxt`. Runs any of these on a second machine: [tests/remote/README.md](tests/remote/README.md) |
 | `node tests/client/video.js` | nzxt. Whether a game can be watched as a smooth video, and what that costs it |
-| `npm run wall` | nothing. Opens no window: the page with every running test, live, is http://127.0.0.1:8600, and `/film` there plays films. `tests/wall/README.md` |
+| `npm run wall` | nothing. Opens no window: http://127.0.0.1:8600/live shows every running test, `/film` there plays films of the bot, and `/asked` says what the owner asked for. `tests/wall/README.md` |
 | `npm run challenge` | a Paper server with RCON |
 
 There is no CI, so run lint and unit tests yourself and put the results in the PR.
@@ -67,7 +67,7 @@ Baseline on 2026-12-24 (Node 22.24.0, Windows 11), so you can tell new failures 
 - `src/utils/`: game data, bot creation, tick loop
 - `profiles/`: bot profiles; `profiles/defaults/` holds the base prompts and modes
 - `patches/`: changes to npm packages
-- `tests/`: `unit/`, `agent/` (in-world), `client/` (the mod in a real client; a topic to a file), `remote/` (runs a command on another machine), `wall/` (the page that shows running tests and films), `challenges/` (benchmarks, with their own `AGENTS.md`, which agents must not edit)
+- `tests/`: `unit/`, `agent/` (in-world), `client/` (the mod in a real client; a topic to a file), `remote/` (runs a command on another machine), `wall/` (the pages with films, running tests and what the owner asked for), `challenges/` (benchmarks, with their own `AGENTS.md`, which agents must not edit)
 - `bots/`, `sessions/`: runtime data, ignored by git except the two templates in `bots/`
 
 ## Conventions
@@ -92,6 +92,10 @@ Baseline on 2026-12-24 (Node 22.24.0, Windows 11), so you can tell new failures 
   agent. What the mod did not see is unknown: never treat it as air.
 - A new skill for the body is an entry in `TASKS` (`src/body/skills/index.js`), which makes it a tool for outside agents as
   it stands; the built-in brain needs a command in `client_commands.js`. Report what could not be done with `ctx.fail`.
+- What a person's hands and eyes can do, such as how fast the head turns and how long a reaction takes, is said in
+  `human_limits.json` for looking around and in `src/body/human.js` for the rest, and nowhere else. The owner tunes both.
+- Whatever looks for something it does not see uses `src/body/skills/look_around.js`. No skill turns the head step by step.
+  To see what is at a place use `glanceAt`; the crosshair goes onto a thing only for `lookAt`, a click or digging.
 - Outside agents get no key or mouse tools and no way to switch the vision mode. What they are given from the game goes
   through `gameData`. `src/body/mcp.js` must write nothing to stdout.
 - The messages between `src/body/client_link.js` and the mod have a version, `PROTOCOL`, in both. Change them together.

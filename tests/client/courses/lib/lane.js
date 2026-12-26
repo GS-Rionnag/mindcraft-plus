@@ -21,7 +21,7 @@ async function play({ suite, course, tell, ...job }) {
     if (!tell) return game.play({ ...job, settings, course: played });
     const name = course.replaceAll('_', ' ').replace(/\.\d+$/, '');
     about(tell.about);
-    part({ n: tell.n, of: tell.of, name, about: played.about, attempt: tell.attempt });
+    part({ n: tell.n, of: tell.of, name, about: played.about, attempt: tell.attempt, commit: tell.commit });
     const result = await game.play({ ...job, settings, course: played });
     const { row } = result;
     if (!row.error) checked(`${name}${tell.attempt ? `, version ${row.candidate}` : ''}`, row.success, row.success ? `there in ${row.time.toFixed(1)} s` : row.note);
