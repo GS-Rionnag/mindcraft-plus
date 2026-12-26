@@ -244,6 +244,24 @@ test('it goes down where it cannot come up again only for a good reason', () => 
     assert.equal(downCost(EASY, 1, 0), 0);
 });
 
+test('it goes straight at the goal over what it has not seen yet, but not at what is in the way', () => {
+    const blocks = (change) => {
+        const all = new Blocks(20, 12, 60);
+        all.fill(0, 0, 0, 19, 3, 59, FULL);
+        for (let z = 24; z < 50; z++) for (let x = 0; x < 20; x++) for (let y = 0; y < 12; y++) all.set(x, y, z, UNKNOWN);
+        change?.(all);
+        return all;
+    };
+    const straight = (all, z) => {
+        const { way } = new CalmPlanner(all, { start: { x: 10.5, y: 4, z, yaw: 0 }, goal: { x: 6.5, y: 4, z: 55.5 } }), at = { x: 10.5, y: 4, z };
+        return way.straight(at, way.floorUnder(at)) >= 0;
+    };
+    assert.ok(straight(blocks(), 4.5));
+    assert.ok(!straight(blocks(), 20.5)); // it has to look first
+    assert.ok(!straight(blocks(all => all.fill(0, 4, 12, 19, 6, 12, FULL)), 4.5)); // a wall
+    assert.ok(!straight(blocks(all => all.fill(0, 0, 12, 19, 3, 15, 0)), 4.5)); // a hole
+});
+
 test('at a run it cannot stop on the last block before an edge, and knows it', () => {
     const blocks = new Blocks(5, 40, 40);
     blocks.cells.fill(UNKNOWN);

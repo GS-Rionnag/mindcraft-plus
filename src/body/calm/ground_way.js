@@ -17,6 +17,7 @@ export const GROUND = {
     // (src/body/path/plan.js). With this many blocks of way seen from its foot on it costs nothing on top
     blind: 15,
     onward: 12,
+    sure: 8, // blocks towards the goal that were seen, with nothing in the way beyond them, make it go straight on. 0: never
     deep: 300, // and for a drop of more than 3 blocks, which is worse than any way round
     deepest: DOWN, // blocks down that are a way at all. Where only a deeper drop leads on, the walker has to see to it
 };
@@ -61,6 +62,7 @@ export class GroundWay {
     constructor(blocks, goal, settings = GROUND) {
         Object.assign(this, { blocks, goal, settings });
         this.end = { ...goal, left: 0, to: null, last: true };
+        this.straights = new Map(); // from which places the goal is straight on
         this.useless = new Set(); // blocks that looking did not show
         this.columns = new Array(blocks.width * blocks.length);
         this.stale = new Set(this.columns.keys());
@@ -71,6 +73,7 @@ export class GroundWay {
     /** Something in this column became known or changed. */
     changed(x, z) {
         const { width, length } = this.blocks;
+        this.straights.clear();
         if (x >= 0 && z >= 0 && x < width && z < length) this.stale.add(z * width + x);
     }
 
@@ -128,6 +131,7 @@ export class GroundWay {
                 }
             }
             this.stale.clear();
+            this.straights.clear();
             this.job = this._begin();
         }
         if (this._goOn(this.job, from, most)) this.job = null;
@@ -233,6 +237,7 @@ export class GroundWay {
     /** What it would have to go and look at on its way from here, or null if the way is known or it is far off. */
     question(from, within = 12) {
         let to = this.floorUnder(from);
+        if (this.straight(from, to) >= 0) return null;
         for (let i = 0; to && i < 200; i++) {
             if (Math.hypot(to.x - from.x, to.z - from.z) > within) return null;
             if (to.unknown) return to;
@@ -280,6 +285,35 @@ export class GroundWay {
         return true;
     }
 
+    /**
+     * Whether it can go straight at the goal from here, by what was seen: nothing is in the way, and what is not seen begins some
+     * blocks off. The way over the edge of what was seen went now to one side of the line and now to the other, and the view with it.
+     * @returns {number} how many blocks of the line are not known, or -1 if it cannot
+     */
+    straight(from, floor) {
+        const { goal, settings: { sure }, straights, blocks: { width } } = this;
+        if (!sure || !floor) return -1;
+        // some hundred plans in a tick end close to each other, so it is worked out once for each quarter of a block
+        const i = Math.floor(from.x * 4), j = Math.floor(from.z * 4), key = (Math.round(floor.y * 16) * 4096 + j) * width * 4 + i;
+        let is = straights.get(key);
+        if (is === undefined) straights.set(key, is = this._straight((i + 0.5) / 4, floor.y, (j + 0.5) / 4, goal, sure));
+        return is;
+    }
+
+    _straight(x1, y, z1, goal, sure) {
+        const dx = goal.x - x1, dz = goal.z - z1, far = Math.hypot(dx, dz), sx = far && -dz / far * HALF, sz = far && dx / far * HALF;
+        for (let s = 0.4, last_x = Math.floor(x1), last_z = Math.floor(z1); s < far; s += 0.4) {
+            const x = x1 + dx * s / far, z = z1 + dz * s / far, cx = Math.floor(x), cz = Math.floor(z);
+            for (const [ax, az] of [[cx, cz], [Math.floor(x + sx), Math.floor(z + sz)], [Math.floor(x - sx), Math.floor(z - sz)]]) {
+                if (ax === last_x && az === last_z) continue;
+                const floor = this._step(ax, az, y, UP);
+                if (!floor) return s >= sure && (this._at(ax, az)?.unknown ?? true) ? far - s : -1;
+                if (ax === cx && az === cz) [y, last_x, last_z] = [floor.y, cx, cz];
+            }
+        }
+        return Math.abs(y - goal.y) < 1.1 || far < 0.8 ? 0 : -1;
+    }
+
     /** The floor a body is on or over. */
     floorUnder({ x, y, z }) {
         let best = null;
@@ -295,6 +329,12 @@ export class GroundWay {
     next(from) {
         const { goal } = this, floor = this.floorUnder(from);
         if (!floor) return { ...goal, left: 10 + 2 * Math.hypot(goal.x - from.x, goal.z - from.z), last: true };
+        const unknown = this.straight(from, floor);
+        if (unknown >= 0) {
+            // what is not known costs the same as on any other way. Otherwise it would pay to go down a ledge only to see the goal straight on
+            const left = Math.hypot(goal.x - from.x, goal.z - from.z) + (unknown && unknown * (this.settings.doubt - 1) + 2);
+            return { x: goal.x, z: goal.z, left, last: true };
+        }
         const to = floor.to ?? this.end, far = Math.hypot(to.x - from.x, to.z - from.z);
         if (to.unknown) return { x: to.x, z: to.z, left: to.left + far, last: true };
         // along the line from its middle, one may be at the side of the block where a tree is in the way
