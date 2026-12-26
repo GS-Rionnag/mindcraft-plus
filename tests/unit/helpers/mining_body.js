@@ -1,4 +1,5 @@
 import { FakeBody } from './fake_body.js';
+import { GameClock } from './game_clock.js';
 
 const FALLS = new Set(['sand', 'gravel']);
 const PASSABLE = new Set(['air', 'short_grass', 'torch']);
@@ -9,7 +10,10 @@ const same = (a, b) => a && b && a.every((n, i) => n === b[i]);
 export class MiningBody extends FakeBody {
     /** @param {Object} options - those of FakeBody, items: [{slot, name, count, ...}], and unbreakable: names. */
     constructor({ items = [], unbreakable = [], protect = false, ...options } = {}) {
+        const clock = new GameClock();
+        clock.start(); // before the timer that ticks
         super(options);
+        this.game_clock = clock;
         this.changes = { ...options.blocks };
         const flat = this.world;
         this.world = (x, y, z) => {
@@ -80,6 +84,7 @@ export class MiningBody extends FakeBody {
     }
 
     tick() {
+        this.game_clock.tick();
         const { state } = this;
         const at = this.point?.map((n, i) => Math.floor(i === 1 ? n - 0.01 : n));
         const name = at && this.at(at);
