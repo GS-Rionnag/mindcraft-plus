@@ -142,6 +142,7 @@ than the first is not better, however fast it is**:
 | `taken_back`, `taken_back_small` | For 100 blocks, turns to a side of which at least half was taken back within a second, with nothing done there, and those under 15° |
 | `turns` | Separate turns for 100 blocks |
 | `view_moves` | The part of the walking time in which the view turns at 10° a second or more. People: 0.47, most of them 0.37 to 0.55 |
+| `tick_p95`, `tick_most` | How evenly the game ran: 95% of the ticks took at most this many ms, and the longest. They should take 50. Far more means a busy machine, and its times say less |
 | `view_still`, `still_share` | The longest time in seconds that the view was held while walking, and as a part of the walking time |
 | `looks_down`, `looks_low` | How many degrees below the horizon the view is while walking with nothing done (middle value), and the part of that time in which it is more than 20. People look some 0 to 10 below it |
 

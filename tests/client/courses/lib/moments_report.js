@@ -7,14 +7,12 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import { arrival } from './judge.js';
 import { findMoments, groupMoments, keysAround, KINDS, picturesOf, stateText, timeLost } from './moments.js';
 import { nearest } from './pictures.js';
-import { TICK_S } from './ticks.js';
+import { TICK_FIELDS as FIELDS, TICK_S } from './ticks.js';
 
 const MOST = 8; // moments of a candidate on a course
 const LEAST = 0.15; // weight, below which it is not worth the reading
 const MOST_LOST = 2; // stretches of a run
 
-const FIELDS = ['tick', 'ms', 'at', 'yaw', 'pitch', 'flags', 'keys', 'health', 'drop', 'ground', 'items',
-    'state', 'free', 'friction', 'slowness', 'food', 'charge', 'foe'];
 const nameOf = ({ candidate, course, repeat }) => `${candidate}__${course}__${repeat}`;
 const folders = (out) => ({ recordings: path.join(out, 'recordings'), pictures: path.join(out, 'pictures') });
 

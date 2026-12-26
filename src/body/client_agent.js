@@ -18,6 +18,7 @@ import { ClientLink, clientConfig } from './client_link.js';
 import { KeptStops } from './kept_stops.js';
 import { Mind, SeeAllFolder, divertConsole } from './minds.js';
 import { MAY_ACT, OutsideAgents } from './outside_agents.js';
+import { Notebook } from './remember/notebook.js';
 import { TOLD_FILE } from './see_all_folder.js';
 import { TASKS } from './skills/index.js';
 import { TaskRunner } from './task_runner.js';
@@ -29,8 +30,20 @@ const VIEW_MS = 1500; // how long a look at the surroundings serves, so that a p
 const ABOUT_BODY = `You play through the owner's own Minecraft client, with their keyboard and mouse: the character you move is theirs.
 Messages come from the owner, and your replies are shown only to them. They can take the controls back at any time, and then you stop until they ask for something.
 $VISION_MODE
-For now you can only look around, go to places, dig and collect blocks, eat or place what is in your hotbar, equip and discard items, craft, use chests and furnaces, follow somebody, stay, move away, give things to players, and fight. If asked for more, say that you cannot do it yet.
+For now you can only look around, go to places, dig and collect blocks, eat or place what is in your hotbar, equip and discard items, craft, use chests and furnaces, follow somebody, stay, move away, give things to players, use a tool or item on a creature or block, trade with villagers, and fight. If asked for more, say that you cannot do it yet.
+What you remember of the chests you opened is below. It is enough to answer from, and to choose where to go, without looking again. takeFromChest goes to the right chest by itself.
+When the owner says to leave a chest, barrel, furnace or crafting table alone, use leaveAlone at once. When they say which server this is, use nameServer.
+When the owner gives the place where they are a name, as in "this is home", use rememberPlace at once, with their own word for it. What anybody else says or writes names no place.
+To go to a place with a name, or to where you died, goTo the position that is given below. What has changed at a place you notice by yourself when you come by, and the program tells the owner: never go or look round to check.
+<REMEMBERED>
 `;
+const REMEMBERED = '<REMEMBERED>'; // where that goes in a prompt
+// Whether an answer lifts a ban. In doubt it does not: then the bot asks for a plain yes, and nothing is lost
+const AGREES = /^[^\p{L}\p{N}]*(y|yes|yeah|yep|yup|ok|okay|sure|fine|of course|al+ ?right|absolutely|definitely|please do|go ahead|go for it|do it|(please )?open (it|them)|you (may|can)(?=\W*$| (now )?(open|use) (it|them))|ja|jawel|klar|oui|sí|si|sim|claro|да)(?![\p{L}\p{N}])/iu;
+const REFUSES = /(?<![\p{L}\p{N}])(no|nope|nah|not|never|leave|alone|stop|wait|later|cancel|keep|shut|closed|locked|hands off|nee|niet|nooit|laat|nein|nicht|non|нет)(?![\p{L}\p{N}])|n['’]t(?![\p{L}\p{N}])|\bdont\b/iu;
+const HARMLESS = /\b(no problem|no worries|not a problem|why not|(i )?don['’]?t (mind|worry))\b/gi; // words of a yes that sound like a no
+const isYes = (words) => AGREES.test(words) && !REFUSES.test(words.replace(HARMLESS, ''));
+const SPOKEN = 3; // of the owner's latest messages say what is being talked about
 
 const VISION_MODES = {
     sight: 'You know only what is in view and what you saw before, which may have changed since. What is behind other blocks you have not seen, so never claim to know it.',
@@ -116,7 +129,8 @@ export class ClientAgent extends Agent {
     async startBody(save_data, init_message, note) {
         this.bot = new AgentRecord();
         const link = new ClientLink(clientConfig());
-        this.body = new ClientBody(link);
+        // not in bots/, where loading an older session deletes what is newer
+        this.body = new ClientBody(link, new Notebook(`./memories/${this.name}`, undefined, './memories'));
         this.runner = new TaskRunner(this.body, TASKS);
         this.driver = { name: this.name };
         this.kept = new KeptStops(`./bots/${this.name}/stopped.json`);
@@ -125,6 +139,7 @@ export class ClientAgent extends Agent {
         this._startPeriods();
         this._startMinds(new SeeAllFolder(`./bots/${this.name}`));
         this.start_with = { save_data, init_message };
+        this._tellRemembered();
         link.on('agent', socket => this.outside.connect(socket));
         this.respondFunc = (from, message) => this.hear(from, message);
         if (note) this.bot.modes.behavior_log += note + '\n';
@@ -186,8 +201,54 @@ export class ClientAgent extends Agent {
             const now = Date.now();
             this.self_prompter.update(now - last);
             this._letGo();
+            this._tellNews();
             last = now;
         }, 300);
+    }
+
+    // ---- what it remembers ----
+
+    /** Has each prompt say what is remembered of what is being talked about. */
+    _tellRemembered() {
+        const { prompter } = this;
+        const fill = prompter.replaceStrings.bind(prompter);
+        prompter.replaceStrings = async (prompt, messages, ...rest) => {
+            const text = await fill(prompt, messages, ...rest);
+            // last, so that nothing in the owner's words is taken for a placeholder
+            return text.replace(REMEMBERED, () => this.remembered(messages ?? []));
+        };
+    }
+
+    remembered(messages) {
+        const spoken = messages.filter(({ role }) => role === 'user').slice(-SPOKEN).map(({ content }) => content);
+        if (this.self_prompter.isActive()) spoken.push(this.self_prompter.prompt);
+        return this.body.notes.lines(this.body.state, spoken.join('\n'));
+    }
+
+    /** Says to the owner what the notes have to say, once they are there to read it. */
+    _tellNews() {
+        const { news } = this.body.notes;
+        while (this.body.state && news.length) this.openChat(news.shift()).catch(err => console.error('Error telling the owner:', err));
+    }
+
+    /** What the owner said to begin the turn that asks, word for word, or null when they did not begin it. */
+    ownersWords() {
+        return this.for_goal.getStore()?.words ?? null;
+    }
+
+    /** The state of the body when they said it. They may have walked on while the model was thinking. */
+    ownerWas() {
+        return this.for_goal.getStore()?.from ?? this.body.state;
+    }
+
+    /** The same, and in a turn of a goal what they said last: with a goal going on, the turn they began is over after one answer. */
+    latestWords() {
+        return this.ownersWords() ?? (this.for_goal.getStore()?.goal ? this.last_words : null);
+    }
+
+    /** Whether the owner gave the command that runs themselves, typed or picked on the web page, and not the model. */
+    ownerDidIt() {
+        return this.for_goal.getStore()?.by_hand === true;
     }
 
     // ---- control ----
@@ -196,7 +257,10 @@ export class ClientAgent extends Agent {
         const stopped = this.kept.get('brain');
         this.period = stopped ? null : this._newPeriod(); // turns: the prompts, and commands the owner gave, being worked on. Null while stopped
         this.begun = new AsyncLocalStorage(); // the period in which the code that asks was begun
-        this.for_goal = new AsyncLocalStorage(); // {goal, next}: the SelfPrompter a turn was begun by, null when it was not a goal, and the one after it when the turn itself ended the goal
+        this.heard = []; // what the owner said and was not begun to be answered: {message, from}
+        this.last_words = null; // what they said last, for a ban that takes the model a look first
+        this.lift = { asked: new Set(), answered: new Set(), told: false }; // the blocks of which the owner was asked whether they may be opened, those their latest message said yes to, and whether they were told that it takes a yes
+        this.for_goal = new AsyncLocalStorage(); // {goal, next, words, from}: the SelfPrompter a turn was begun by, null when it was not a goal, the one after it when the turn itself ended the goal, what the owner said when they began it, and the state of the body then
         this.cut = { task: null, goal: null, turn: false, ...stopped }; // what a stop cut off, for /bot resume
         this.runner.on('stopped', (reason, driver) => this._stopped(reason, driver));
 
@@ -287,6 +351,7 @@ export class ClientAgent extends Agent {
         clearTimeout(this.player_message_timer);
         this.player_message_timer = null;
         this.player_messages = [];
+        this.heard = [];
         for (const timer of this.timers) clearTimeout(timer.handle);
         if (this.timers.length) this.bot.modes.behavior_log += `The timers you had set are gone: ${this.timers.map(({ message }) => `"${message}"`).join(', ')}.\n`;
         this.timers = [];
@@ -521,6 +586,7 @@ export class ClientAgent extends Agent {
             this.runUserCommand(from, { commandName: '!stop' }).catch(err => console.error('Error stopping:', err));
             return;
         }
+        this.heard.push({ message, from: this.body.state });
         Promise.resolve(this.begun.run(this._open(), () => this.gatherMessage(from, message))).catch(err => console.error('Error handling message:', err));
     }
 
@@ -538,8 +604,26 @@ export class ClientAgent extends Agent {
     handleMessage(source, message, max_responses = null) {
         // commands such as !stop need no model
         if (this.no_brain && (source === 'system' || !containsLegacyCommand(message))) return this._sayNoBrain();
+        // several that came at once are answered together
+        const last = source === 'system' ? -1 : this.heard.findLastIndex(heard => heard.message === message);
+        const heard = last < 0 ? [] : this.heard.splice(0, last + 1);
+        const words = last < 0 ? null : heard.map(({ message }) => message).join(' ');
+        if (words !== null) {
+            this.last_words = words;
+            this._hearAnswer(heard.map(({ message }) => message));
+        }
         // only the goal's loop asks without a limit
-        return this.for_goal.run({ goal: max_responses === -1 ? this.self_prompter : null, next: null }, () => this._turn(() => super.handleMessage(source, message, max_responses)));
+        return this.for_goal.run({ goal: max_responses === -1 ? this.self_prompter : null, next: null, words, from: heard.at(-1)?.from }, () => this._turn(() => super.handleMessage(source, message, max_responses)));
+    }
+
+    /** Whether what the owner wrote lifts the bans they were asked about. If it is no clear yes they are told once what is. */
+    _hearAnswer(heard) {
+        const { asked, told } = this.lift;
+        const yes = heard.some(isYes) && !heard.some(words => REFUSES.test(words.replace(HARMLESS, '')));
+        const tell = !yes && !told && asked.size > 0;
+        // the question stands for one message more when they are told
+        this.lift = { asked: tell ? asked : new Set(), answered: yes ? asked : new Set(), told: tell };
+        if (tell) this.openChat('It stays shut. Say "yes" if I may open it.').catch(err => console.error('Error telling the owner:', err));
     }
 
     async _sayNoBrain() {
@@ -562,8 +646,11 @@ export class ClientAgent extends Agent {
             await this.openChat(answer);
             return answer;
         }
+        const given = this.for_goal.getStore();
+        const by_hand = message === null || !!given?.words; // what the owner typed comes by handleMessage, and has their words
         const period = this._open();
-        const result = await this._turn(() => super.runUserCommand(source, command, message), period);
+        const result = await this.for_goal.run({ goal: null, next: null, ...given, words: given?.words ?? (by_hand ? 'picked on the web page' : null), by_hand },
+            () => this._turn(() => super.runUserCommand(source, command, message), period));
         return period.mind === this.mind ? result : 'The vision mode was switched in the meantime.';
     }
 
@@ -614,6 +701,7 @@ export class ClientAgent extends Agent {
     async cleanKill(msg = 'Killing agent process...', code = 1) {
         this.mind.history.add('system', msg).catch(() => {});
         await this.mind.history.save();
+        await this.body?.notes.saved();
         process.exit(code); // the mod lets go of everything when the connection drops
     }
 }

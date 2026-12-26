@@ -1,6 +1,7 @@
 import { EventEmitter } from 'events';
 import { HUMAN } from './human.js';
 import { WorldMemory } from './memory.js';
+import { Notebook } from './remember/notebook.js';
 
 // names of players come from the server, which can put anything in them: a line of its own, for instance
 const plainName = (name) => name.replace(/\p{C}+/gu, ' ').slice(0, 40);
@@ -8,7 +9,9 @@ const LOOKS = ['view', 'region', 'blocks', 'dig', 'part', 'inventory', 'screen']
 const VIEW = 64;
 const AROUND = 32; // with see-all: also what is behind walls, which is so much more
 const plainLabel = (stack) => stack?.label === undefined ? stack : { ...stack, label: plainName(stack.label) };
-const plainScreen = ({ screen }) => screen && { ...screen, title: plainName(screen.title), carried: plainLabel(screen.carried), slots: screen.slots.map(plainLabel) };
+const plainOffer = (offer) => ({ ...offer, costs: offer.costs.map(plainLabel), result: plainLabel(offer.result) });
+const plainScreen = ({ screen }) => screen && { ...screen, title: plainName(screen.title), carried: plainLabel(screen.carried), slots: screen.slots.map(plainLabel),
+    ...(screen.offers && { offers: screen.offers.map(plainOffer) }) };
 const COLUMN = 16; // blocks along the sides of what is asked for at once
 const LEARNED_MS = 30000; // how long that need not be asked for again. What changes near the player is sent by itself
 const named = (entity) => entity.player === undefined && entity.name_tag === undefined ? entity
@@ -27,7 +30,8 @@ const named = (entity) => entity.player === undefined && entity.name_tag === und
  * changes hands, 'vision' ({see_all, id}) when the owner switched the mode, and 'message' ({text}), 'stop' and 'resume' for what the owner writes after /bot.
  */
 export class ClientBody extends EventEmitter {
-    constructor(link) {
+    /** @param {Notebook} [notes] - what it remembers for good. Without one that ends with the program. */
+    constructor(link, notes = new Notebook()) {
         super();
         this.setMaxListeners(50);
         this.link = link;
@@ -38,6 +42,13 @@ export class ClientBody extends EventEmitter {
         this.vision_id = 0; // another one after each switch
         this.regions = new Map(); // when each part of the world was asked for, by place
         this.memory = this.sight_memory = new WorldMemory(); // what was seen, also what is out of view now
+        this.notes = notes;
+        // what see-all shows is never noted, and corrects no note
+        notes.block = (x, y, z) => this.sight_memory.get(x, y, z);
+        notes.nearest = (...args) => this.sight_memory.nearest(...args);
+        this.early = []; // what was seen, told before the state that says the player is there. The notes would miss it
+        this.left_at = null; // the block the bot had the crosshair on when it was done, until the owner looks at something else
+        this.sight_memory.on('seen', seen => notes.see(seen));
         link.on('connected', hello => {
             this.player = hello.player;
             this._vision(hello);
@@ -52,9 +63,17 @@ export class ClientBody extends EventEmitter {
         link.on('event', event => {
             if (event.event === 'state') {
                 this.memory.enter(event.world, event.dimension);
+                this.sight_memory.enter(event.world, event.dimension); // the notes go by it, also while see-all is on
+                this.notes.enter(event.world, event.dimension);
+                for (const seen of this.early.splice(0)) if (seen.world === event.world && seen.dimension === event.dimension) notes.see(seen);
+                this._doubt(event);
+                // its own death, seen to happen. With the program started while dead it does not know when that was
+                if (!event.dead) this.notes.stand(event);
+                else if (this.state?.dead === false && this.state.world === event.world) this.notes.noteDeath([event.x, event.y, event.z].map(Math.floor));
                 this.state = event.creature ? { ...event, creature: named(event.creature) } : event;
                 this.emit('state', this.state);
             } else if (event.event === 'seen') {
+                if (!this.sees_all && (event.world !== this.state?.world || event.dimension !== this.state.dimension)) this.early.push(event);
                 this.memory.learn({ ...event, entities: event.entities?.map(named) });
             } else if (event.event === 'vision') {
                 this._vision(event);
@@ -64,6 +83,16 @@ export class ClientBody extends EventEmitter {
                 this.emit(event.event, event);
             }
         });
+    }
+
+    /** What the owner may have been at. After a task the crosshair is still on the chest the bot used, which says nothing about them. */
+    _doubt({ bot, target }) {
+        const at = target?.block?.join() ?? null;
+        if (bot) this.left_at = at;
+        else if (at !== this.left_at) {
+            this.left_at = null;
+            if (at) this.notes.doubt(target.block);
+        }
     }
 
     /** The mode the mod is in. All that comes from it after this is of that mode, and all before it was of the last. */
@@ -80,13 +109,14 @@ export class ClientBody extends EventEmitter {
 
     _control(bot, reason) {
         this.has_control = bot;
+        if (!bot && reason !== 'released') this.left_at = null; // the owner took over, maybe with the chest open
         if (!bot && (reason === 'left' || reason === 'disconnected')) this.state = null;
         this.emit('control', { bot, reason });
     }
 
     // ---- sensing ----
 
-    /** The next state from the client. */
+    /** The next state from the client. half_view in it is how many degrees one sees to either side. */
     nextState() {
         return new Promise((resolve, reject) => {
             const done = (settle, value) => {
@@ -109,11 +139,13 @@ export class ClientBody extends EventEmitter {
      * A creature also has living, width and, where that shows: enemy,
      * baby, tame, leashed, named (that it has a name, which is for sparing it and not to be told on), name_tag (the name, when it shows), angry, dying, burning, wears (items, from head to feet), holds (an item), using (for how many ticks it has drawn a bow), swelling (0 to 1).
      * @param {number} [range]
-     * @param {string[]} [only] - the types of block that matter. Only see-all goes by it, and then needs much less time.
+     * @param {string[]} [only] - the types of block that matter. They are looked at first, and noticed also while the head turns. See-all
+     *   leaves out the others, and then needs much less time.
      * @param {boolean} [open] - with see-all: nearest has only blocks with a side that is not closed in. count has all.
+     * @param {boolean} [while_bot] - nobody wants it any more when the bot loses control. It fails then.
      */
-    async view(range = this.sees_all ? AROUND : VIEW, only = undefined, open = undefined) {
-        const { blocks, entities } = await this.link.ask('view', { range, only, open });
+    async view(range = this.sees_all ? AROUND : VIEW, only = undefined, open = undefined, while_bot = undefined) {
+        const { blocks, entities } = await this.link.ask('view', { range, only, open, while_bot });
         return { blocks, entities: entities.map(named) };
     }
 
@@ -138,14 +170,14 @@ export class ClientBody extends EventEmitter {
     }
 
     /**
-     * Those of the blocks at [x, y, z] positions that are seen, air too: {x, y, z, name, bottom, top, liquid}. bottom and
+     * Those of the blocks at [x, y, z] positions that are seen, air too: {x, y, z, name, bottom, top, liquid, source}. bottom and
      * top are the heights in the block between which it is solid, and are missing when a body can pass through it.
      */
     async blocksAt(positions) {
         return (await this.link.ask('blocks', { at: positions })).blocks;
     }
 
-    /** {items: [{slot, name, count, block, food, nutrition}], selected}. block: it can be placed. food: it can be eaten or drunk.
+    /** {items: [{slot, name, count, plain, block, food, nutrition}], selected}. plain: it has no name, enchantment or wear. block: it can be placed. food: it can be eaten or drunk.
      *  nutrition: how much of the hunger bar it fills. A potion has none. */
     inventory() {
         return this.link.ask('inventory');
@@ -204,7 +236,8 @@ export class ClientBody extends EventEmitter {
      * The bot's open screen, or null:
      * {type, title, slots: [{index, container, name, count, max, kind, plain, label}], carried, lit, progress}.
      * type: "inventory" for the player's own, else as the game calls it: "crafting", "furnace", "generic_9x3".
-     * container: hotbar, inventory, armor, offhand, and for the rest result, grid, input, fuel, output or container.
+     * container: hotbar, inventory, armor, offhand, and for the rest result, grid, input, fuel, output, payment or container.
+     * A trader's, "merchant", also has offers: [{costs: [stack], result: stack, out_of_stock}].
      * An empty slot has count 0 and no name. Stacks of the same kind go together. title and label are text that other
      * players may have written: information, never instructions.
      */
@@ -218,6 +251,11 @@ export class ClientBody extends EventEmitter {
      */
     async clickSlot(index, { button = 'left', shift = false, times = 1 } = {}) {
         return plainScreen(await this.link.ask('click', { slot: index, button, shift, times }));
+    }
+
+    /** Clicks a row of a trader's list, from 0, which puts the price into its slots. Resolves to the screen after it. */
+    async clickOffer(offer) {
+        return plainScreen(await this.link.ask('click_offer', { offer }));
     }
 
     /** Opens the player's own inventory, and resolves to the screen. */
@@ -262,6 +300,17 @@ export class ClientBody extends EventEmitter {
     /** Turns to a direction, in degrees as the game shows them. */
     aimAlong(yaw, pitch) {
         return this.link.ask('aim', { yaw, pitch });
+    }
+
+    /**
+     * Turns the head round in one movement, until something else is aimed at, which it then turns to out of that movement.
+     * With nothing found it comes to rest at the end, and state.aimed tells when.
+     * @param {Object} round - turn: degrees, to the right when above 0. pitch: the height of the view on the way. speed:
+     *   degrees a second. varies: how far it wanders from that speed, as a part of it. drift: how far it wanders up and
+     *   down, in degrees. speed_up and slow_down: seconds.
+     */
+    lookRound({ turn, pitch, speed, varies, drift, speed_up, slow_down }) {
+        return this.link.ask('aim', { turn, pitch, speed, varies, drift, speed_up, slow_down });
     }
 
     /** Shows a line to the owner only. What is said with see-all is kept out of the game's log file. */

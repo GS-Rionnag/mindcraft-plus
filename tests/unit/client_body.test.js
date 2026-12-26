@@ -42,6 +42,22 @@ test('the link takes one mod with the token, and nobody else', async () => {
     });
 });
 
+test('nothing that comes after the hello of another version is passed on', async () => {
+    await withLink(async (link, connect) => {
+        const events = [];
+        link.on('event', event => events.push(event));
+        const mod = await connect({ authorization: `Bearer ${TOKEN}` });
+        const closed = new Promise(resolve => { mod.once('close', resolve); });
+        // in one piece, as when Node was busy
+        mod._socket.cork();
+        mod.send(JSON.stringify({ event: 'hello', protocol: 6 }));
+        for (let i = 0; i < 5; i++) mod.send(JSON.stringify({ event: 'state', world: 'server:play.example.net#1' }));
+        mod._socket.uncork();
+        await closed;
+        assert.deepEqual(events, []);
+    });
+});
+
 test('questions are answered by id, refused with the mod\'s reason, and fail when it disconnects', async () => {
     await withLink(async (link, connect) => {
         const mod = await connect({ authorization: `Bearer ${TOKEN}` });
