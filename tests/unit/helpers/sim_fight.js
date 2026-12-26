@@ -44,7 +44,6 @@ export class SimFight extends SimBody {
         this.hits = []; // who was struck: {id, type, damage}
         this.arrows = [];
         this.flying = []; // the player's
-        this.ticks = 0;
         this.mobs = mobs.map(({ type, ...at }, i) => ({ id: 100 + i, type, y: 64, wait: 0, red: 0, vx: 0, vz: 0, swell: 0, draw: 0, ...KINDS[type], ...at }));
     }
 
@@ -55,7 +54,6 @@ export class SimFight extends SimBody {
     tick() {
         if (!this.mobs || this.dead) return; // the first tick comes from within the constructor of SimBody
         this.clock();
-        this.ticks++;
         const foe = this.orders && this.mobs.find(({ id }) => id === this.orders.id);
         if (foe && this._sees(foe)) this.aim = { point: { x: foe.x, y: Math.min(Math.max(this.player.pos.y + 1.62, foe.y + foe.height * 0.3), foe.y + foe.height * 0.85), z: foe.z } };
         this._mobs();
