@@ -20,8 +20,10 @@ const OPEN = 8; // states with a clear way to them, before it leaves the way tra
 const STUCK = 30; // states without getting on
 const ASIDE = 1.2; // blocks off the line of somebody who comes by. Two bodies are 0.6 wide
 const COMING = 10; // blocks. From nearer it lets somebody who comes to it come, as walking at each other leaves no time to get aside
+const LATE = 10; // states more than they need to get here
 const DOWN = 55; // degrees, to see the ground beside its own feet and as much as can be of who comes
 const GLANCE = 14; // states at most
+const KNOWS = 3; // blocks behind it
 const AHEAD = 10; // blocks it goes on in front of them before it looks back
 const SEARCH = 60; // blocks walked for a way to somebody who stands still
 const WALKS_ON = 4; // blocks beyond where somebody was last, to look round a corner
@@ -192,6 +194,8 @@ export class Companion {
             await this.body.aimAlong(yawTo(state, went), pitch);
             if (await this._seenAfterTurn()) return true;
         }
+        if (await this._letCome(over)) return true;
+        if (over(state)) return false;
         // in one go: to where they were, and on without a stop
         let on = null;
         const shows = track.tag_at;
@@ -211,6 +215,23 @@ export class Companion {
         if (!on || over(await this.ctx.nextState())) return false;
         await this.walk(() => ({ ...on, radius: 0.7 }), watch, SEARCH);
         return track.found || this.lookAround(way);
+    }
+
+    /**
+     * Waits for somebody who was on the way here when they went out of view, such as behind the end of the wall that it stepped round.
+     * To go and look for them would be to walk into them.
+     * @returns {Promise<boolean>} whether they came into view.
+     */
+    async _letCome(over) {
+        const { track } = this;
+        let state = await this.ctx.nextState();
+        const off = { x: state.x - track.at.x, z: state.z - track.at.z }, away = Math.hypot(off.x, off.z);
+        if (!track.moving || away > COMING || (off.x * track.velocity.x + off.z * track.velocity.z) / track.speed < away * 0.7) return track.in_view;
+        for (let left = away / track.speed + LATE; left > 0 && !track.in_view && !over(state); left--) {
+            await this.rest(state);
+            state = await this.ctx.nextState();
+        }
+        return track.in_view;
     }
 
     /** A place a little further the way they went, by the ground that was seen there, or null. */
@@ -289,10 +310,13 @@ export class Companion {
                 break;
             }
             const on = this._further(state, comes.along);
-            if (!on.free) {
-                if (on.unseen) await this._goAhead(comes.along);
-                break; // else it is a dead end. They have to stop too
+            // to turn takes half a second, so it begins before it is at the end of the ground it has seen
+            const { x, z } = comes.along;
+            if (on.unseen || on.free && lineOver(this.body.memory, state, { x: state.x + x * KNOWS, z: state.z + z * KNOWS }).unseen) {
+                await this._goAhead(comes.along);
+                break;
             }
+            if (!on.free) break; // a dead end. They have to stop too
             await this.hold(keysTowards(state.yaw, on.way));
             state = await this.ctx.nextState();
         }
