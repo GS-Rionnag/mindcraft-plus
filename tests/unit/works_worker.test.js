@@ -1,7 +1,7 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Worker } from 'node:worker_threads';
-import { gateOpen } from '../../src/body/works/gate.js';
+import { footFirst } from '../../src/body/works/gate.js';
 import { HAND, IRON, made, plan } from './helpers/works_world.js';
 
 const worker = new Worker(new URL('../../src/body/works/worker.js', import.meta.url));
@@ -11,16 +11,16 @@ const SIZE = [81, 20, 40], START = { x: 40.5, y: 6, z: 8.5 }, GOAL = { x: 40.5, 
 /** A ridge across the way from x 40 - half to 40 + half, uneven and two thick. */
 const ridge = (half, seen = () => true) => (x, y, z) => seen(x, y, z) ? y < 6 ? 'grass_block' : z >= 14 && z <= 15 && Math.abs(x - 40) <= half && y < 9 + Math.abs(x % 2) ? 'stone' : 'air' : null;
 
-const open = (name, start = START, goal = GOAL) => gateOpen(plan(made(SIZE, name), start, goal, HAND, { idle: true }), start, goal);
+const open = (name, start = START, goal = GOAL) => footFirst(plan(made(SIZE, name), start, goal, HAND, { idle: true }), start, goal).open;
 
-test('the gate stays shut on open ground, at a short way round, and where nobody has looked', () => {
+test('the gate stays shut on open ground, up a slope and at a short way round', () => {
     assert.equal(open(ridge(-1)), false);
     assert.equal(open(ridge(3)), false);
-    assert.equal(open(ridge(30, (x, y, z) => z < 12)), false);
+    assert.equal(open((x, y, z) => y < 6 + Math.max(0, Math.min(5, z - 14)) ? 'grass_block' : 'air', START, { ...GOAL, y: 11 }), false);
     assert.equal(open(ridge(30), START, { ...GOAL, z: 13.5 }), false);
 });
 
-test('the gate opens at a long way round, at none, and where only a deadly drop leads down', () => {
+test('the gate opens at a long way round, also one that is not on the straight line, and at none', () => {
     assert.equal(open(ridge(25)), true);
     assert.equal(open(ridge(40)), true);
     assert.equal(open(ridge(40, (x, y, z) => z < 15)), true);
@@ -34,13 +34,10 @@ function mind(name, { id, table = IRON, low = { x: 100, y: 50, z: -200 } }) {
     let question = 0;
     return (struck) => new Promise(resolve => {
         const number = ++question;
-        let first = null;
         const answer = (message) => {
             if (message.id !== id || message.question !== number) return;
-            first = { ...first, ...message };
-            if (first.plan?.jobs.length && first.round === undefined) return;
             worker.off('message', answer);
-            resolve(first);
+            resolve(message);
         };
         worker.on('message', answer);
         worker.postMessage({ what: 'ask', id, question: number, at: there(START), struck });
@@ -65,8 +62,9 @@ test('what is seen later changes the plan, and a job at what somebody built is n
     assert.ok(!jobs.length || Math.abs(jobs[0].stand[0] - stand[0]) > 5);
 });
 
-test('with an open way it says so and works out nothing', async () => {
-    const { open: opened, plan: none } = await mind(ridge(-1), { id: 3 })();
+test('with an open way it says so and looks for nothing to dig', async () => {
+    const { open: opened, plan: none, round } = await mind(ridge(-1), { id: 3 })();
     assert.equal(opened, false);
     assert.equal(none, null);
+    assert.ok(round > 0);
 });

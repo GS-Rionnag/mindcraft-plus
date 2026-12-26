@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { random } from '../../src/body/calm/luck.js';
 import { check } from '../../src/body/works/check.js';
+import { footFirst } from '../../src/body/works/gate.js';
 import { STUFF, mayBreak, nameOf, objection } from '../../src/body/works/may_dig.js';
 import { PRICES, diggingTicks } from '../../src/body/works/prices.js';
 import { HAND, IRON, bestOf, made, plan } from './helpers/works_world.js';
@@ -77,7 +78,10 @@ test('on 200 small worlds no way with up to two jobs is quicker than the one it 
             for (const two of jobs) exact = Math.min(exact, first + cost(to(two.a), one.b) + two.price + cost(last, two.b));
         }
         const way = plan(blocks, null, goal, table), found = cost(way, start);
-        if (way.best(start)?.jobs.length) dug++;
+        if (way.best(start)?.jobs.length) {
+            dug++;
+            assert.ok(footFirst(plan(blocks, start, goal, table, { idle: true }), start, goal).open, `world ${seed}: the gate would lose a job`);
+        }
         if (exact === Infinity && found === Infinity) continue;
         // the search looks for straight lines only from floor to floor, so it can be a little over or under what is put together here
         assert.ok(Math.abs(found - exact) < 1.2, `world ${seed}: ${found} against ${exact}, ${jobs.length} jobs`);

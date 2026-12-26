@@ -2,7 +2,7 @@
 // (calm/thinker.js) needs most of each tick already.
 //
 // It gets begin {id, box: {low, size, cells, stuff}, goal, table}, seen {types, cells} as the memory learns, ask {id, question, at, struck,
-// keep} and end. It answers {id, question, ms, open, plan}, and after a plan with jobs {id, question, round}: the ticks for walking round.
+// keep} and end. It answers {id, question, ms, open, round, plan}. round: the ticks for walking round, null if no way is known.
 
 import { performance } from 'node:perf_hooks';
 import { setImmediate } from 'node:timers';
@@ -10,7 +10,7 @@ import { parentPort, receiveMessageOnPort } from 'node:worker_threads';
 import { GROUND } from '../calm/ground_way.js';
 import { kindOf } from '../calm/kinds.js';
 import { check } from './check.js';
-import { gateOpen } from './gate.js';
+import { footFirst } from './gate.js';
 import { stuffOf } from './may_dig.js';
 import { WorksWay, keyOf, knownBlocks } from './search.js';
 
@@ -63,8 +63,7 @@ function ask({ question, at, struck = [], keep = null }) {
     const began = performance.now(), { way, goal, id, blocks } = now, here = inBox(at);
     const key = ({ stand, exit }) => keyOf({ stand: moved(stand, -1), exit: moved(exit, -1) });
     Object.assign(way.settings, { struck: new Set(struck.map(key)), keep: keep && key(keep) });
-    way.freshen();
-    const open = gateOpen(way, here, goal);
+    const { foot, open } = footFirst(way, here, goal, MOST);
     let plan = null;
     for (let i = 0; open && i < TRIES; i++) {
         plan = way.again(here, true, MOST) ? way.best(here) : null;
@@ -75,10 +74,7 @@ function ask({ question, at, struck = [], keep = null }) {
     }
     if (plan) lookedInVain(here, plan.jobs.length ? null : plan.look);
     const jobs = plan?.jobs.map(job => ({ ...job, stand: inWorld(job.stand), exit: inWorld(job.exit), cells: job.cells.map(inWorld) }));
-    parentPort.postMessage({ id, question, ms: performance.now() - began, open, plan: plan && { ticks: plan.ticks, jobs, looks: !!plan.look } });
-    if (!jobs?.length) return;
-    const walked = way.again(here, false, MOST) ? way.best(here) : null;
-    parentPort.postMessage({ id, question, round: walked && walked.ticks });
+    parentPort.postMessage({ id, question, ms: performance.now() - began, open, round: foot && foot.ticks, plan: plan && { ticks: plan.ticks, jobs, looks: !!plan.look } });
 }
 
 function work() {

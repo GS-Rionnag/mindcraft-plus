@@ -17,8 +17,8 @@ import { kindOf } from '../../src/body/calm/kinds.js';
 import { GENTLE, LIMITS } from '../../src/body/calm/limits.js';
 import { UNKNOWN } from '../../src/body/calm/physics.js';
 import { check } from '../../src/body/works/check.js';
-import { gateOpen } from '../../src/body/works/gate.js';
-import { priceTable } from '../../src/body/works/prices.js';
+import { footFirst, straightTicks } from '../../src/body/works/gate.js';
+import { PRICES, priceTable } from '../../src/body/works/prices.js';
 import { WorksWay, knownBlocks } from '../../src/body/works/search.js';
 import { stuffOf } from '../../src/body/works/may_dig.js';
 import { random } from './learn.js';
@@ -48,15 +48,37 @@ export function shortWalks(terrain, seed, count, [least, most]) {
     return walks;
 }
 
+/** Where it is on its way on foot after so many ticks. The table for walking has to be the last that was worked out. */
+function further(way, start, ticks) {
+    let node = way.standsOn(start), at = start, left = ticks * PRICES.pace;
+    while (node?.next.to && node.next.to !== way.end && !node.next.to.unknown && left > 0) {
+        const { to } = node.next, far = Math.hypot(to.x - at.x, to.z - at.z), part = Math.min(1, left / (far || 1)), [x, z] = [at.x + (to.x - at.x) * part, at.z + (to.z - at.z) * part];
+        const y = at.y + (to.y - at.y) * part, floors = way._at(Math.floor(x), Math.floor(z))?.floors ?? [];
+        at = { x, y: floors.length ? floors.reduce((a, b) => Math.abs(b.y - y) < Math.abs(a.y - y) ? b : a).y : y, z };
+        left -= far;
+        if (part === 1) node = to;
+    }
+    return at;
+}
+
 /** All walks on one piece of ground. */
 function walksOn({ name, each, range }) {
     const terrain = surveyed(name), blocks = known(terrain), rows = [];
     for (const { start, goal } of shortWalks(terrain, 1, each, range)) for (const [tools, hotbar] of Object.entries(HOTBARS)) {
-        const way = new WorksWay(blocks, goal, { ...GROUND, table: priceTable(hotbar), idle: true }), began = performance.now(), open = gateOpen(way, start, goal), gate_ms = performance.now() - began;
+        const began = performance.now(), way = new WorksWay(blocks, goal, { ...GROUND, table: priceTable(hotbar), idle: true }), { foot, open } = footFirst(way, start, goal), gate_ms = performance.now() - began;
         way.again(start);
-        const ms = performance.now() - began, best = way.best(start), { entries } = way;
-        way.again(start, false);
-        rows.push({ name, tools, start, goal, ms, gate_ms, open, entries, best, around: way.best(start)?.ticks ?? null, wrong: best && check(blocks.stuffAt, best.jobs) });
+        const ms = performance.now() - began, best = way.best(start), { entries } = way, around = foot?.ticks ?? null, straight = straightTicks(start, goal);
+        const row = { name, tools, start, goal, ms, gate_ms, open, entries, best, around, straight, wrong: best && check(blocks.stuffAt, best.jobs) };
+        // meanwhile it has walked on, after waiting so many ticks for the answer
+        if (best?.jobs.length) row.late = Object.fromEntries([0, 5].map(waits => {
+            const thought = Math.ceil(ms / 50), walked = around === null ? 0 : Math.max(0, thought - waits);
+            way.again(start, false);
+            const at = further(way, start, walked);
+            way.again(at);
+            const then = way.best(at), spent = (around === null ? thought : Math.min(waits, thought) + walked) + (then?.ticks ?? Infinity);
+            return [waits, { digs: !!then?.jobs.length, lost: spent - best.ticks }];
+        }));
+        rows.push(row);
     }
     return rows;
 }
@@ -90,8 +112,7 @@ function walksBySight({ name, each, range }) {
             }
             if (t % 10 === 9) for (const [tools, way] of ways) {
                 const began = performance.now();
-                way.freshen();
-                const open = gateOpen(way, state, goal), jobs = open && way.again(state) ? way.best(state)?.jobs ?? [] : [];
+                const { open } = footFirst(way, state, goal), jobs = open && way.again(state) ? way.best(state)?.jobs ?? [] : [];
                 asks.push({ tools, t, open, ms: performance.now() - began, jobs });
             }
             const { keys, mouse, down } = planner.act(t, state);
@@ -133,8 +154,13 @@ async function main() {
         console.log(`${tools}: ${mine.length} walks, digging clearly quicker ${dug.filter(({ around }) => around !== null).length} times, no way on foot ${mine.filter(({ around }) => around === null).length}, ` +
             `of these digging solves ${dug.filter(({ around }) => around === null).length}, plans that the check refuses ${mine.filter(({ wrong }) => wrong).length}`);
     }
-    const times = rows.map(({ ms }) => ms), gate = rows.map(({ gate_ms }) => gate_ms), missed = rows.filter(({ open, best, around }) => !open && best?.jobs.length && around !== null);
-    console.log(`the gate is open for ${rows.filter(({ open }) => open).length} of ${rows.length}, and shut for ${missed.length} where digging would be quicker, by at most ${Math.round(Math.max(0, ...missed.map(({ best, around }) => around - best.ticks)))} ticks`);
+    const times = rows.map(({ ms }) => ms), gate = rows.map(({ gate_ms }) => gate_ms), dug = rows.filter(({ best }) => best?.jobs.length);
+    console.log(`the gate is open for ${rows.filter(({ open }) => open).length} of ${rows.length}, and for ${dug.filter(({ open }) => open).length} of the ${dug.length} where digging would be quicker`);
+    for (const waits of [0, 5]) {
+        const lost = dug.map(({ late }) => Math.round(late[waits].lost));
+        console.log(`waiting up to ${waits} ticks for the answer: digging is still the way for ${dug.filter(({ late }) => late[waits].digs).length} of them, ticks lost by then ${lost.join(' ')}`);
+    }
+    console.log(`way on foot against the straight line, where digging is quicker: ${dug.map(({ around, straight }) => around ? (around / straight).toFixed(1) : 'none').join(' ')}`);
     console.log(`the gate: middle ${part(gate, 0.5).toFixed(1)} ms, 95 of 100 within ${part(gate, 0.95).toFixed(1)}. With the table: middle ${part(times, 0.5).toFixed(0)}, 95 of 100 within ${part(times, 0.95).toFixed(0)}, floors gone over at most ${Math.max(...rows.map(({ entries }) => entries))}`);
 }
 
