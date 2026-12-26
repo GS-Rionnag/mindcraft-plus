@@ -6,6 +6,10 @@ import { TaskRunner } from '../../src/body/task_runner.js';
 import { SimWorld } from './helpers/sim_body.js';
 import { SimFight } from './helpers/sim_fight.js';
 
+// time to think goes by with what is done and not with how busy the machine is, as in travel.test.js
+let clock = 0;
+performance.now = () => clock += 0.2;
+
 const SWORD = [{ slot: 0, name: 'iron_sword', count: 1 }];
 const at = (type, x, z, more) => ({ type, x, z, ...more });
 const ROW = [-1.4, 0, 1.4, 2.8].map(x => at('zombie', x, 9)); // too many to slip past
