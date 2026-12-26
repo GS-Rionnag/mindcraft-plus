@@ -9,6 +9,9 @@ import { START, world } from './helpers/fake_body.js';
 import { SimWorld } from './helpers/sim_body.js';
 import { SimMiner } from './helpers/sim_miner.js';
 import { MiningBody } from './helpers/mining_body.js';
+import { useVersion } from '../../src/utils/mcdata.js';
+
+useVersion('1.21.4'); // for the names of all blocks
 
 async function withBody(options, fn) {
     const body = new MiningBody(options);

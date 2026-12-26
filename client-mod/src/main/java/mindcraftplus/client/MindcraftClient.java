@@ -52,7 +52,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** Puts the parts together: who has control, what Node asks for, and what the owner sees. Runs on the game's thread. */
 public final class MindcraftClient implements ClientModInitializer {
-    private static final int PROTOCOL = 11;
+    private static final int PROTOCOL = 20;
     private static final int PRESS = 1; // as GLFW has it
     private static final double AIM_ROOM = 0.1; // blocks
     private static final int MAX_POSITIONS = 512;
@@ -448,6 +448,8 @@ public final class MindcraftClient implements ClientModInitializer {
             }
             case "hold" -> {
                 Set<Motor.Key> keys = EnumSet.noneOf(Motor.Key.class);
+                else if (request.has("ahead")) motor.aimBeside(number(request, "yaw"), number(request, "pitch"),
+                    Math.clamp(number(request, "ahead"), 0, 90), Math.clamp(number(request, "most"), 0, 90));
                 for (JsonElement key : request.getAsJsonArray("keys")) {
                     keys.add(Motor.Key.valueOf(key.getAsString().toUpperCase(Locale.ROOT)));
                 }

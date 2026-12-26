@@ -31,6 +31,8 @@ public final class LookRound {
     private static final double BACK_SPEED = 600; // what is behind gets a second more for so many degrees
     private static final double PEAK = 1.875; // the top speed of a turn with the least jerk, as a part of its mean speed
     private static final double RUN_ON = 0.42; // it goes this part of its speed times the time it takes to come to rest, without turning back
+    private static final double HARDEST = 0.52; // the part of the time to slow down that will do. A little over the half land() goes down to
+    private static final double STANDS = 1; // degrees a second
     private static final double MOVED_ON = 0.5; // degrees. A target that jumps further than this gets time of its own
 
     private final Random random;
@@ -109,6 +111,21 @@ public final class LookRound {
         // within a frame, or one that takes long would carry it past the end
         if (rest > 0) return land(yaw + turnYaw, pitch + turnPitch, yaw + way * toGo, round.pitch, rest, degreesPerPixel);
         return pixels(0, 0, degreesPerPixel);
+    }
+
+    /**
+     * Where to come to rest so that a thing lies beside the middle of the view, on the side the head turns to, without turning
+     * back: people look ahead to that side. It stops as soon as it can when it is late for that. Only when the thing would lie
+     * too far past the middle then does it turn back.
+     * @param thing its yaw
+     * @param ahead degrees from the middle to that side
+     * @param most degrees it may lie past the middle on the other side
+     */
+    public double beside(double yaw, double thing, double ahead, double most) {
+        double off = AimCurve.wrap(thing - yaw);
+        double way = Math.abs(yawSpeed) > STANDS ? Math.signum(yawSpeed) : Math.signum(off);
+        double least = round == null ? 0 : RUN_ON * Math.abs(yawSpeed) * HARDEST * round.slowDown;
+        return yaw + way * Math.min(Math.max(least, off * way - ahead), off * way + most);
     }
 
     /** The same while it comes to rest on a target, which may move. After the last of it moves() is false. */

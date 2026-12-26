@@ -121,6 +121,42 @@ class LookRoundTest {
     }
 
     @Test
+    void comesToRestBesideAThingWithoutTurningBack() {
+        for (int fps : new int[] {30, 60, 144}) {
+            for (double way : new double[] {1, -1}) {
+                for (double after = 0.05; after < 1; after += 0.05) {
+                    for (double off = -30; off <= 120; off += 5) {
+                        Head head = new Head(7, fps, way * 300);
+                        double time = 0;
+                        for (; time < after; time += head.frame) head.round();
+                        double thing = head.yaw + way * off;
+                        double speed = Math.abs(head.speed);
+                        double rest = head.yaw + AimCurve.wrap(head.look.beside(AimCurve.wrap(head.yaw), AimCurve.wrap(thing), 29, 34) - AimCurve.wrap(head.yaw));
+                        double furthest = head.yaw * way;
+                        for (time = 0; head.look.moves() && time < 3; time += head.frame) {
+                            head.move(head.look.land(AimCurve.wrap(head.yaw), head.pitch, AimCurve.wrap(rest), 10, head.frame, DEGREES_PER_PIXEL));
+                            furthest = Math.max(furthest, head.yaw * way);
+                        }
+                        String what = off + " ahead after " + after + " s, way " + way + " at " + fps + " fps";
+                        double lies = (thing - head.yaw) * way; // on the side it turned to when above 0
+                        assertTrue(lies < 31 && lies > -36, "lies " + lies + ": " + what);
+                        if (lies > -33) assertTrue(furthest - head.yaw * way < 2, "turned back " + (furthest - head.yaw * way) + ": " + what);
+                        if (off > 29 + 0.42 * speed * 0.38) assertEquals(29, lies, 1.5, what);
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void whatIsWellInViewDoesNotMoveAHeadThatStands() {
+        LookRound look = new LookRound(new Random(1));
+        for (double off = -28; off <= 28; off += 4) assertEquals(100, look.beside(100, 100 + off, 29, 34), 1e-9);
+        assertEquals(121, look.beside(100, 150, 29, 34), 1e-9);
+        assertEquals(79, look.beside(100, 50, 29, 34), 1e-9);
+    }
+
+    @Test
     void goesBackForWhatIsFarBehindNoFasterThanItLookedRound() {
         for (double behind = 30; behind < 175; behind += 10) {
             Head head = new Head(5, 60, 300);

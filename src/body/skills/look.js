@@ -99,9 +99,9 @@ export async function find(ctx, target, range = 64, to_go = false) {
     }
     if (body.sees_all) return findAnywhere(ctx, target, range, to_go);
     const missed = new Set(); // what was not where it was remembered
-    const eyes = new Lookout(ctx, target.block_type
+    const eyes = new Lookout(ctx, { last: state => recall(memory, target, state, Infinity)?.point, ...target.block_type
         ? { names: [target.block_type], block: (name, at) => name === target.block_type ? foundBlock(name, at) : null }
-        : { entity: entity => matches(entity, target) ? foundEntity(entity) : null }, range);
+        : { entity: entity => matches(entity, target) ? foundEntity(entity) : null } }, range);
     try {
         for (;;) {
             let [found] = await eyes.glance();
@@ -120,7 +120,7 @@ export async function find(ctx, target, range = 64, to_go = false) {
                     if (known.block ? hidden?.name === known.name : false) return { ...known, seen: true, known: true };
                     continue;
                 }
-                [found] = await eyes.around({ height: HEIGHT, exact: !to_go, last: known ? undefined : recall(memory, target, state, Infinity)?.point });
+                [found] = await eyes.around({ height: HEIGHT, exact: !to_go });
             }
             if (!found) break;
             if (!to_go) await settle(ctx);

@@ -22,15 +22,14 @@ export async function search(ctx, names, range = 32, known = []) {
     if (ctx.body.sees_all) return searchAll(ctx, names, range, known);
     const old = new Set(known.map(({ block }) => block.join()));
     const placeOf = (name, at) => names.includes(name) && !old.has(at.join()) ? { name, block: at, point: middleOf(at) } : null;
-    const eyes = new Lookout(ctx, { names, block: placeOf }, range);
+    const last = (state) => names.map(name => ctx.body.memory.nearest(name, state, Infinity, at => !old.has(at.join()))).find(block => block);
+    const eyes = new Lookout(ctx, { names, block: placeOf, last }, range);
     try {
         const found = await eyes.glance();
         if (found.length) return found;
         const place = await recall(ctx, names, range, old);
         if (place) return [place];
-        const state = await ctx.nextState();
-        const [last] = names.map(name => ctx.body.memory.nearest(name, state, Infinity, at => !old.has(at.join()))).filter(block => block);
-        return await eyes.around({ height: HEIGHT, last });
+        return await eyes.around({ height: HEIGHT });
     } finally {
         eyes.close();
     }

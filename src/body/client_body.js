@@ -25,6 +25,7 @@ const named = (entity) => entity.player === undefined && entity.name_tag === und
  *
  * Emits 'connected', 'disconnected', 'state' (20 times a second in a world), 'control' ({bot, reason}) when control
  * changes hands, 'vision' ({see_all, id}) when the owner switched the mode, and 'message' ({text}), 'stop' and 'resume' for what the owner writes after /bot.
+ * A search emits 'looked' here when it ends, see Lookout.close.
  */
 export class ClientBody extends EventEmitter {
     constructor(link) {
@@ -261,9 +262,13 @@ export class ClientBody extends EventEmitter {
         return this.link.ask('aim', { entity: id, strike, speed, loaded, spare });
     }
 
-    /** Turns to a direction, in degrees as the game shows them. */
-    aimAlong(yaw, pitch) {
-        return this.link.ask('aim', { yaw, pitch });
+    /**
+     * Turns to a direction, in degrees as the game shows them.
+     * @param {{ahead, most}} [beside] - what lies in that direction has to be beside the middle of the view and not in it: ahead
+     *   degrees from it on the side the head turns to, or up to most on the other when the head cannot stop as soon as that.
+     */
+    aimAlong(yaw, pitch, beside) {
+        return this.link.ask('aim', { yaw, pitch, ...beside });
     }
 
     /**

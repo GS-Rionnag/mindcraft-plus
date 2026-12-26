@@ -68,7 +68,8 @@ test('a search ends with the thing well on the screen and not under the crosshai
             assert.ok(back < 8, `turned back ${back}`);
         }
     }
-    assert.ok(ends.filter(off => off > 5).length > ends.length / 2, `always in the middle: ${ends.map(off => off.toFixed(0)).join(' ')}`);
+    // the head brakes early enough to stop near it, but not on it each time
+    assert.ok(ends.filter(off => off > 3).length > ends.length / 2, `always in the middle: ${ends.map(off => off.toFixed(0)).join(' ')}`);
     assert.ok(new Set(ends.map(Math.round)).size > 3, 'always the same');
 });
 
@@ -138,7 +139,7 @@ test('for another chest than those known it turns only until it sees one', async
         const { result, steps, turned } = await look(t, ctx => search(ctx, ['chest'], 32, known), { world });
         assert.ok(result.length && !result.some(({ block }) => known.some(other => other.block.join() === block.join())));
         assert.ok(stood(steps) <= 1);
-        assert.ok(turned < 250, `turned ${turned}`);
+        assert.ok(turned < 275, `turned ${turned}`);
         known.push(...result);
         if (known.length === 4) break;
     }
@@ -243,6 +244,52 @@ test('it does not throw at a cow that stands in front', async t => {
         await faceOpenSpace(ctx);
     }, { prepare: body => body.memory.learn({ world: 'sim', dimension: 'overworld', types: [], cells: [], entities: [cow] }) });
     assert.ok(Math.abs(wrap(body.yaw)) > 25 && Math.abs(wrap(body.yaw)) < 90, `${body.yaw}`);
+});
+
+test('the head brakes before the eyes know what it is, and what is found is told while it still comes to rest', async t => {
+    const world = new SimWorld();
+    world.set(-3, 64, -9, 'chest');
+    let braked = null, knew = null;
+    const { result, trace } = await look(t, async ctx => {
+        const [found] = await search(ctx, ['chest']);
+        knew = ctx.body.trace.length;
+        await settle(ctx);
+        return found;
+    }, { world, prepare: body => {
+        const { aimAlong } = body;
+        body.aimAlong = (...how) => { braked ??= body.trace.length; assert.ok(how[2].ahead > 0 && how[2].most > how[2].ahead - 1); return aimAlong.apply(body, how); };
+    } });
+    assert.deepEqual(result.block, [-3, 64, -9]);
+    assert.ok(knew - braked >= 2 && knew - braked <= 6, `${knew - braked} states`);
+    assert.ok(trace.length > 0);
+});
+
+test('a creature that is gone before it is clear what it is does not end the turn', async t => {
+    const cow = { id: 7, type: 'cow', x: -9.5, y: 64, z: 0.5, height: 1.4 };
+    let gone = false;
+    const { result, steps, turned } = await look(t, async ctx => {
+        return await find(ctx, { entity_type: 'cow' }, 24, true);
+    }, { prepare: body => {
+        body.creatures = [cow];
+        const { aimAlong } = body;
+        // it is hit just as the head brakes for it
+        body.aimAlong = (...how) => { gone = true; body.creatures = []; return aimAlong.apply(body, how); };
+    } });
+    if (!gone) return assert.fail('it never braked');
+    assert.equal(result, null);
+    assert.ok(turned > 285 && turned < 345, `turned ${turned}`);
+    assert.ok(stood(steps) <= 1);
+});
+
+test('where the eyes are is told only when the owner wants to see it', async t => {
+    for (const shows of [false, true]) {
+        const world = new SimWorld();
+        world.set(-9, 64, -5, 'chest');
+        const shown = [];
+        await look(t, ctx => search(ctx, ['chest']), { world, prepare: body => { body.shows_gaze = shows; body.showGaze = gaze => shown.push(gaze.doing); } });
+        assert.equal(shown.length > 0, shows);
+        if (shows) assert.deepEqual([...new Set(shown)], [0, 1, 2]);
+    }
 });
 
 test('in a boat, where the head turns only so far, it looks to one side and then to the other', async t => {

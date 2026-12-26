@@ -376,10 +376,15 @@ class Collecting {
         return sees_all && [[0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]].every(([dx, dy, dz]) => isOpaque(memory.get(x + dx, y + dy, z + dz)));
     }
 
+    /** All types of block that are wanted, met before or not. */
+    get names() {
+        return getAllBlocks().map(({ name }) => name).filter(this.wanted);
+    }
+
     /** Looks for it in all that is loaded, without turning the head. */
     async findAnywhere() {
         const { body } = this.ctx;
-        const names = getAllBlocks().map(({ name }) => name).filter(this.wanted);
+        const { names } = this;
         for (const range of [RANGE, FAR_RANGE]) {
             const { blocks } = await body.view(range, names, true);
             this.ctx.check();
@@ -595,23 +600,22 @@ class Collecting {
             return !this.skipped.has(key(at)) && (gone === undefined || memory.get(...at).seen_at > gone + SETTLED_MS);
         };
         for (const name of memory.names.filter(this.wanted)) this.remember(memory.nearest(name, state, RANGE, usable));
-        if (this.best(state)) return this.best(state);
-        const noticed = (name, at) => {
-            this.add(at, name);
-            return this.wanted(name) && !this.skipped.has(key(at)) ? { point: middleOf(at) } : null;
-        };
-        const eyes = new Lookout(ctx, { names: memory.names.filter(this.wanted), block: noticed }, RANGE);
+        // one straight under the feet is not to be had from here
+        const noticed = (name, at) => this.wanted(name) && !this.skipped.has(key(at)) && !(at[1] < state.y - 0.01 && inOwnColumn(state, at)) ? { at, name, point: middleOf(at) } : null;
+        const last = (now) => memory.names.filter(this.wanted).map(name => memory.nearest(name, now, Infinity, usable)).find(block => block);
+        const eyes = new Lookout(ctx, { names: this.names, block: noticed, last }, RANGE);
+        const know = (things) => { for (const { at, name } of things) this.add(at, name); };
         try {
-            await eyes.glance();
+            const remembered = this.best(state);
+            if (remembered) {
+                await eyes.onto(remembered.name, remembered.at);
+                return this.best(ctx.body.state);
+            }
+            know(await eyes.glance());
             state = await ctx.nextState();
             if (this.best(state)) return this.best(state);
             if (this.again()) return this.best(state); // before turning all round for others
-            const best = (_, now) => {
-                const block = this.best(now);
-                return block && { point: middleOf(block.at) };
-            };
-            const [last] = memory.names.filter(this.wanted).map(name => memory.nearest(name, state, Infinity, usable)).filter(block => block);
-            await eyes.around({ height: HEIGHT, last, best });
+            know(await eyes.around({ height: HEIGHT }));
             return this.best(await ctx.nextState());
         } finally {
             eyes.close();

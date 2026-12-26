@@ -28,6 +28,8 @@ public final class Motor {
     private sealed interface Aim {
         record At(Vec3 point, double room) implements Aim {}
         record Along(double yaw, double pitch) implements Aim {}
+        /** With a thing beside the middle of the view, see LookRound.beside. */
+        record Beside(double thing, double pitch, double ahead, double most) implements Aim {}
         record Around() implements Aim {}
         record Creature(Orders orders) implements Aim {}
     }
@@ -116,6 +118,12 @@ public final class Motor {
         aimed = false;
     }
 
+    /** Comes to rest with what lies in a direction beside the middle of the view, as LookRound.beside says. */
+    public void aimBeside(double thing, double pitch, double ahead, double most) {
+        aim = new Aim.Beside(thing, pitch, ahead, most);
+        aimed = false;
+    }
+
     /** Looks round in one movement. What is aimed at during it is turned to out of that movement. */
     public void lookRound(LookRound.Round how) {
         curve.stop();
@@ -124,9 +132,9 @@ public final class Motor {
         aimed = false;
     }
 
-    /** Whether the head goes round now. */
+    /** Whether the head goes round now, or comes to rest from that. */
     public boolean looksRound() {
-        return aim instanceof Aim.Around && round.moves();
+        return round.moves();
     }
 
     /** Stays on a creature while it is seen, and hits or shoots it as ordered. */
@@ -496,6 +504,8 @@ public final class Motor {
         double sensitivity = options.sensitivity().get() * 0.6 + 0.2;
         // the game's own formula: pixels times this, times 0.15, are degrees
         double degreesPerPixel = sensitivity * sensitivity * sensitivity * 8 * 0.15;
+        // here and not when it was asked for: only now is it known where the head is and how fast
+        if (aim instanceof Aim.Beside at) aim = new Aim.Along(round.beside(player.getYRot(), at.thing, at.ahead, at.most), at.pitch);
         double yaw;
         double pitch;
         double size;
@@ -505,6 +515,7 @@ public final class Motor {
                 aimed = !round.moves();
                 return;
             }
+            case Aim.Beside at -> throw new IllegalStateException("it is worked out above");
             case Aim.Creature at -> {
                 if (creature == null) return;
                 double[] to = at.orders.speed > 0 ? ahead(player, at.orders.speed) : onBody(player);
