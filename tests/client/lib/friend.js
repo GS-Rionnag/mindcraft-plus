@@ -28,7 +28,7 @@ export async function friendJoins(name = FRIEND) {
     friend.position = () => ({ x: bot.entity.position.x, y: bot.entity.position.y, z: bot.entity.position.z });
     friend.stop = () => bot.clearControlStates();
     /** Walks through points [x, z], which can end with 'jump' for a jump off there. With jumps it jumps all the way. */
-    friend.go = async (points, { sprint = false, jumps = false } = {}) => {
+    friend.go = async (points, { sprint = false, jumps = false, sneak = false } = {}) => {
         for (const [x, z, jump] of points) {
             const until_ms = Date.now() + LIMIT * 1000;
             for (;;) {
@@ -39,6 +39,7 @@ export async function friendJoins(name = FRIEND) {
                 await bot.look(Math.atan2(-dx, -dz), 0, true);
                 bot.setControlState('forward', true);
                 bot.setControlState('sprint', sprint);
+                bot.setControlState('sneak', sneak);
                 if (jumps) bot.setControlState('jump', true);
                 await bot.waitForTicks(1);
             }

@@ -310,6 +310,61 @@ test('it goes on behind somebody who walks in bends', async () => {
     assert.ok(a_minute < 6, `${a_minute.toFixed(1)} stops a minute`);
 });
 
+test('behind somebody who sneaks it sneaks too, and does not tap the key', async () => {
+    let presses = 0, stands = 0, states = 0, down = true;
+    await followed(new SimWorld(), { x: 0.5, z: 4.5, late: 3, smooth: true, drive: (friend, tick) => {
+        Object.assign(friend, { yaw: 0, keys: ['forward', 'sneak'], arrived: tick > 500 });
+    } }, { after: 1, each: ({ ticks, keys, player }) => {
+        if (ticks <= 100) return;
+        states++;
+        if (keys.length && !down) presses++;
+        down = keys.length > 0;
+        if (Math.hypot(player.vel.x, player.vel.z) < 0.02) stands++;
+    } });
+    assert.ok(presses / states * 1200 < 20 && stands < states / 4, `${presses} presses in ${states} states, and it stands in ${stands}`);
+});
+
+/** Counts how far it turned to one side within three seconds, and gives how often that was a full circle, or nearly. */
+function circles() {
+    const seen = { count: 0, last: null, turns: [], pause: 0 };
+    seen.each = ({ state: { yaw } }) => {
+        seen.turns.push(seen.last === null ? 0 : yaw - seen.last);
+        seen.last = yaw;
+        if (seen.turns.length > 60) seen.turns.shift();
+        if (seen.pause-- > 0 || Math.abs(seen.turns.reduce((sum, turn) => sum + turn, 0)) < 250) return;
+        seen.count++;
+        seen.pause = 60;
+    };
+    return seen;
+}
+
+test('it goes to the corner behind which they went, and does not turn all round first', async () => {
+    let turned = 0, runs = 0;
+    for (const corner of [1, 3, 5]) for (const z of [7, 9]) for (const [behind, along] of [[2, 3], [3, 5], [2.5, 6.5]]) {
+        const world = new SimWorld();
+        world.fill(-20, 64, z, corner, 67, z, 'stone');
+        const seen = circles();
+        const { message } = await followed(world, { x: 0.5, z: 4.5, late: 3, smooth: true,
+            drive: route([15, [corner + 1.2, z - 1.5], [corner + 1.2, z + behind], [corner + 1.2 - along, z + behind]]) }, { after: 120, each: seen.each });
+        assert.equal(message, '');
+        turned += seen.count;
+        runs++;
+    }
+    assert.ok(turned <= runs / 3, `${turned} full circles in ${runs} runs`);
+});
+
+test('who is gone in the open is looked for with one turn', async () => {
+    for (const stands of [0, 40]) {
+        const seen = circles();
+        const { message } = await followed(new SimWorld(), { x: 0.5, z: 4.5, late: 3, smooth: true, drive: (friend, tick) => {
+            Object.assign(friend, { yaw: 0, keys: tick < 60 ? ['forward'] : [] });
+            if (tick > 60 + stands) Object.assign(friend.player.pos, { y: 400 });
+        } }, { each: seen.each });
+        assert.match(message, /You lost Friend/);
+        assert.equal(seen.count, 1);
+    }
+});
+
 test('it holds no key while it rests, also when its own way ended round a corner', async () => {
     const wrong = [];
     for (const behind of [11, 11.5, 12]) for (const along of [4, 4.5, 5]) for (const x of [3, 3.1]) {
@@ -577,6 +632,26 @@ test('moveAway does not take to the water with a zombie at its back', async () =
             return took < 5 || seen && took < 60 ? 'stands' : null;
         }, { looks_back: seen });
         if (failed || blows > 2 || wet || took > 300) wrong.push(`${behind} behind, ${off} off, going ${distance}, ${seen ? '' : 'not '}seen: ${blows} blows, ${wet} states in it, ${took} in all. ${message}`);
+    }
+    assert.deepEqual(wrong, []);
+});
+
+test('moveAway goes over ditches and through a brook', async () => {
+    const wrong = [];
+    const channels = (every, shift) => (world) => { for (let z = -40 + shift; z < 40; z += every) if (z) world.fill(-45, 63, z, 45, 63, z, 'water'); };
+    const grounds = { 'every 4': channels(4, 1), 'every 5': channels(5, 2), 'every 9': channels(9, 3), brook: (world) => world.fill(-45, 63, -1, 45, 63, 1, 'water') };
+    for (const [name, build] of Object.entries(grounds)) for (const off of [4, 7]) for (const distance of [6, 10, 15]) for (const from of [0, 130]) {
+        const world = new SimWorld();
+        build(world);
+        let blows = 0, last = -20, took = 0;
+        const [x, z] = [Math.sin(from * Math.PI / 180), Math.cos(from * Math.PI / 180)].map(way => 0.5 + way * off);
+        const { failed, message } = await flees(world, { id: 300, type: 'zombie', enemy: true, x, y: 64, z, height: 1.9 }, distance, (now, away) => {
+            if (now.went) return;
+            took++;
+            if (away < 1.6 && now.ticks - last >= 20) [blows, last] = [blows + 1, now.ticks];
+        });
+        // this zombie is as fast in the water as on land, and one so near gets some blows in
+        if (failed || took > 200 || off > 4 && blows > 2) wrong.push(`${name}, ${off} off at ${from}, going ${distance}: ${blows} blows, ${took} states. ${message}`);
     }
     assert.deepEqual(wrong, []);
 });

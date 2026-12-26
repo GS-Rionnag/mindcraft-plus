@@ -16,6 +16,7 @@ const PAST = 1.5; // blocks further than asked for, to come to a stand beyond it
 const ROOM = 3.5; // blocks to keep from others on the way. A creeper goes off within 3
 const NOBODY = new Set();
 const NEAR = 24; // blocks from one of those, within which it rather turns its back on it: it walks here meanwhile
+const WIDE = 4.5; // blocks of water. A bank further off than that is no longer just across
 const DEEP = 4; // blocks. It goes down less than that by itself
 const SEARCH = 30; // blocks walked without getting nearer, on top of twice the distance
 
@@ -62,11 +63,11 @@ export async function moveAway(ctx, { distance }) {
         const yaw = freeDirection(world, bodiesNear(memory), state, start, distance, tried);
         if (yaw === null) break;
         tried.push(yaw);
-        const to = { x: start.x - Math.sin(yaw * Math.PI / 180) * (distance + PAST), z: start.z + Math.cos(yaw * Math.PI / 180) * (distance + PAST) };
+        const to = [0, 1, 2, 3].map(more => pointAt(start, yaw, distance + PAST + more)).find(point => !isWater(world, point, state.y)) ?? pointAt(start, yaw, distance + PAST);
         const goal = () => ({ ...to, y: groundAt(world, to.x, state.y, to.z) ?? state.y, radius: 1 });
         // What is behind it, it sees only now. To look for a way down there would be to stand at the edge with a zombie at its back, and
         // out of a lake it swam back to that zombie, since it is there only on dry ground
-        const watch = (now) => there(now) ? 'there' : tried.length < TRIES && now.on_ground && isShut(world, lineOver(world, now, to)) ? 'edge' : null;
+        const watch = (now) => there(now) ? 'there' : tried.length < TRIES && now.on_ground && !now.in_water && wayTo(world, now, to).shut ? 'edge' : null;
         const result = await travelUntil(ctx, goal, watch, { search: SEARCH + 2 * distance });
         reason = result.reason ?? reason;
         state = await ctx.nextState();
@@ -78,8 +79,38 @@ export async function moveAway(ctx, { distance }) {
     else ctx.fail(`You could not get ${distance} blocks away${reason ? `: ${reason}` : ''}. You are ${text}.`);
 }
 
-/** Whether a line ends at the edge of a drop or of water, where one does not get away to. */
-const isShut = (world, line) => /^water/.test(line.problem ?? '') || isDeep(world, line);
+const pointAt = ({ x, z }, yaw, away) => ({ x: x - Math.sin(yaw * Math.PI / 180) * away, z: z + Math.cos(yaw * Math.PI / 180) * away });
+
+/** Whether water was seen at a point, at the height of the feet or below. */
+const isWater = ({ get }, { x, z }, y) => [0, -1].some(up => get(Math.floor(x), Math.floor(y + 0.01) + up, Math.floor(z))?.liquid);
+
+/**
+ * How far a straight way leads by what was seen, also through water that is not wide: {length, unseen, shut}. shut is whether it ends
+ * at a deep drop, or at water without a bank seen on the other side. A person wades through a brook and jumps over a ditch. Taken for
+ * a shore, every channel in a field turned it round, until the zombie was there.
+ */
+function wayTo(world, from, to) {
+    let start = { x: from.x, y: from.y, z: from.z }, length = 0;
+    for (;;) {
+        const line = lineOver(world, start, to);
+        length += line.length;
+        if (!/^water/.test(line.problem ?? '')) return { length, unseen: line.unseen, shut: isDeep(world, line) };
+        const whole = flatDistance(start, to);
+        const way = { x: (to.x - start.x) / whole, z: (to.z - start.z) / whole };
+        let bank = null, unseen = false, wide = 0;
+        for (; wide < WIDE && !bank && !unseen; wide += 0.25) {
+            const far = Math.max(line.length, 0) + 0.5 + wide;
+            const point = { x: start.x + way.x * far, z: start.z + way.z * far };
+            const y = groundAt(world, point.x, start.y, point.z);
+            if (y !== null && Math.abs(y - start.y) < 1.1) bank = { ...point, y };
+            else unseen = !world.get(Math.floor(point.x), Math.floor(start.y + 0.01) - 1, Math.floor(point.z));
+        }
+        if (!bank) return { length, unseen, shut: !unseen };
+        if (flatDistance(start, bank) >= whole) return { length: length + whole - line.length, shut: false };
+        length += flatDistance(start, bank) - line.length;
+        start = bank;
+    }
+}
 
 /** Whether a line ends at a drop that was seen, and is too deep to go down, as far as is known. It does not lean out to look. */
 function isDeep({ get }, { problem, at: end }) {
@@ -118,11 +149,10 @@ function freeDirection(world, bodies, state, start, distance, tried) {
     for (let i = 0; i < DIRECTIONS; i++) {
         const yaw = wrap(state.yaw + i * 360 / DIRECTIONS);
         if (tried.some(other => Math.abs(wrap(yaw - other)) < APART)) continue;
-        const to = { x: start.x - Math.sin(yaw * Math.PI / 180) * distance, z: start.z + Math.cos(yaw * Math.PI / 180) * distance };
-        const line = lineOver(world, state, to);
+        const to = pointAt(start, yaw, distance);
+        const line = wayTo(world, state, to);
         // it goes on a little further than that, see moveAway
-        const beyond = { x: start.x - Math.sin(yaw * Math.PI / 180) * (distance + PAST), z: start.z + Math.cos(yaw * Math.PI / 180) * (distance + PAST) };
-        const shut = isShut(world, lineOver(world, state, beyond)) ? 1 : 0;
+        const shut = wayTo(world, state, pointAt(start, yaw, distance + PAST)).shut ? 1 : 0;
         // what was not seen may be open or not
         const free = line.length + (line.unseen ? (flatDistance(state, to) - line.length) / 2 : 0);
         const score = Math.min(free, distance) - (meets(bodies, state, to) + towards(bodies, state, to) + shut) * Math.max(distance, 4 * TURNING) - Math.abs(wrap(yawTo(state, to) - state.yaw)) / 180 * TURNING;
