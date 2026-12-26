@@ -92,5 +92,12 @@ The same on nzxt, where the processor draws the pictures of a game without a win
 A walk takes as long, but a frame with a picture takes about a tenth of a second there. The game gives pictures at most a fifth of its
 time, so the big view gets about two a second. What is judged by single frames, such as how evenly the view turns, is better run with the page closed.
 
+The smooth video, `measure.js 6 closed,video` twice on nzxt, very busy with other tests (load 50 to 100 on 32 threads):
+
+| page | walks that arrived | seconds a walk | frames a second | time of a frame: mean, 1 of 100, longest | pictures |
+| --- | --- | --- | --- | --- | --- |
+| closed | 24 of 24 | 11.75, 11.62 | 57.3, 57.5 | 17.4, 40, 186 ms | 0 |
+| video | 24 of 24 | 11.57, 11.63 | 53.6, 53.9 | 18.7, 56, 224 ms | 4216, 5255 |
+
 `node tests/wall/pretend.js 24` shows a page full of made-up tests on port 8601. `node tests/wall/measure.js`, through the queue, tells
 whether looking slows a test.
