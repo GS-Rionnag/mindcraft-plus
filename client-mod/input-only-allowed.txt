@@ -180,6 +180,9 @@ net/minecraft/core/registries/BuiltInRegistries.MENU
 net/minecraft/network/chat/Component.getContents
 net/minecraft/network/chat/Component.getString
 net/minecraft/network/chat/Component.literal
+net/minecraft/network/chat/Component.visit
+net/minecraft/network/chat/Style.EMPTY
+net/minecraft/network/chat/Style.isObfuscated
 net/minecraft/resources/Identifier.fromNamespaceAndPath
 net/minecraft/resources/Identifier.getNamespace
 net/minecraft/resources/Identifier.getPath
@@ -334,6 +337,8 @@ net/minecraft/client/renderer/entity/EntityRenderDispatcher.shouldRender
 net/minecraft/client/renderer/entity/state/EntityRenderState.isDiscrete
 net/minecraft/client/renderer/entity/state/EntityRenderState.nameTag
 net/minecraft/client/renderer/entity/state/EntityRenderState.nameTagAttachment
+net/minecraft/client/renderer/entity/state/DisplayEntityRenderState.hasSubState
+net/minecraft/client/renderer/entity/state/DisplayEntityRenderState.renderState
 net/minecraft/client/renderer/entity/state/TextDisplayEntityRenderState.cachedInfo
 net/minecraft/client/renderer/entity/state/TextDisplayEntityRenderState.cameraXRot
 net/minecraft/client/renderer/entity/state/TextDisplayEntityRenderState.cameraYRot

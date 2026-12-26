@@ -69,7 +69,7 @@ const SNEAKS = { sneak: true };
 
 const SECRET = { secret: true };
 
-/** Each: whether a tag shows, what is there, and more: {sneak, hidden_gui, secret: nothing at all may leave the mod about the friend}. */
+/** Each: whether a tag shows, what is there, and more: {sneak, hidden_gui, text: what it says, secret: nothing at all may leave the mod about the friend}. */
 const RULES = {
     'a creature whose name always shows': [true, [stand(0.5, -60, 8.5)]],
     'behind a wall': [true, [stand(0.5, -60, 8.5), WALL]],
@@ -96,6 +96,11 @@ const RULES = {
     'an armour stand, after F1': [true, [stand(0.5, -60, 8.5)], { hidden_gui: true }],
     'a player in a team, after F1': [true, put(8.5), { hidden_gui: true }], // the game asks the team first, and then no more. Of armour stands it asks neither
     'a name in the air, over a stand that is not seen': [true, [stand(0.5, -60, 8.5, `Invisible:1b,Marker:1b,${STAND}`)]],
+    'a name in scrambled letters': [true, [stand(0.5, -60, 8.5, STAND.replace('text:"Tag"', 'text:"Tag 1",obfuscated:true'))], { text: '??? ?' }],
+    'a sign with scrambled letters in it': [true, [sign(6.5).replace('text:{text:"Tag",', 'text:{text:"Tag",extra:[{text:"Bob",obfuscated:true}],')], { text: 'Tag???' }],
+    'an empty item display with a name': [false, [`summon item_display 0.5 -58.5 6.5 {${NAME}}`]],
+    'an empty block display with a name': [false, [`summon block_display 0.5 -58.5 6.5 {${NAME}}`]],
+    'an item display with a name': [true, [`summon item_display 0.5 -58.5 6.5 {item:{id:"minecraft:stick"},${NAME}}`]],
     'a sign in the air': [true, [sign(6.5)]],
     'a sign behind a wall': [false, [sign(8.5), WALL]],
     'a sign behind a wall that shows through': [true, [sign(8.5, ',see_through:1b'), WALL]],
@@ -153,7 +158,7 @@ async function rules() {
     // once while the game draws nothing, and once while it does: in a test game without a window these are not the same
     for (const way of Array(rounds).fill(['undrawn', 'drawn']).flat()) {
         for (const [name, rule] of Object.entries(RULES)) {
-            const [shows, , { hidden_gui = false, secret = false } = {}] = rule;
+            const [shows, , { hidden_gui = false, secret = false, text: says } = {}] = rule;
             await setRule(rule);
             if (hidden_gui) await tap(F1);
             await sleep(200);
@@ -170,7 +175,7 @@ async function rules() {
             const names_them = relay.from_mod.slice(from).some(({ text }) => text.includes(FRIEND));
             if (secret && (names_them || tags.has(own_id) || entities.has(own_id))) wrong.secret.push(`${name}, ${way}`);
             said[name] = [...tags.values()].map(tag => tag.text).join();
-            if (tags.size !== (shows ? 1 : 0)) wrong[way].push(`${name}: told of "${said[name]}" ${JSON.stringify([...tags.values()])} ${JSON.stringify([...entities.values()])}`);
+            if (tags.size !== (shows ? 1 : 0) || says && said[name] !== says) wrong[way].push(`${name}: told of "${said[name]}" ${JSON.stringify([...tags.values()])} ${JSON.stringify([...entities.values()])}`);
             if (!picture) continue;
             if (picture.count > 0 !== shows) wrong.picture.push(`${name}: ${picture.count} coloured dots`);
             if (picture.count > 0 !== tags.size > 0 && film) writeFileSync(path.join(film, `${name}.jpg`), Buffer.from(picture.jpeg, 'base64'));

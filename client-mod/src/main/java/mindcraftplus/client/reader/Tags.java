@@ -5,12 +5,16 @@ import com.google.gson.JsonObject;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
+import net.minecraft.client.renderer.entity.state.DisplayEntityRenderState;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.client.renderer.entity.state.TextDisplayEntityRenderState;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.Style;
 import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
@@ -41,7 +45,7 @@ final class Tags {
 
     private record Tag(Entity entity, String text, Vec3 at, boolean sign, boolean hidden, double away) {}
 
-    /** [{id, text, player, type, x, y, z, seen, behind}], nearest first. The place is that of the tag itself. */
+    /** [{id, text, player, type, x, y, z, seen, behind}], players first, then the nearest. The place is that of the tag itself. */
     static JsonArray read(Minecraft minecraft, Sight sight) {
         JsonArray list = new JsonArray();
         EntityRenderDispatcher drawn = minecraft.getEntityRenderDispatcher();
@@ -58,15 +62,17 @@ final class Tags {
             Tag tag = state instanceof TextDisplayEntityRenderState sign ? sign(sight, entity, sign) : tag(sight, entity, state);
             if (tag != null) tags.add(tag);
         }
-        tags.sort(Comparator.comparingDouble(Tag::away));
+        // people before signs: a hall full of those must not hide whom it follows
+        tags.sort(Comparator.comparing((Tag tag) -> !(tag.entity instanceof Player)).thenComparingDouble(Tag::away));
         for (Tag tag : tags.subList(0, Math.min(MOST, tags.size()))) list.add(describe(sight, tag));
         return list;
     }
 
     private static Tag tag(Sight sight, Entity entity, EntityRenderState state) {
         if (state.nameTag == null || state.nameTagAttachment == null) return null;
+        if (state instanceof DisplayEntityRenderState empty && (empty.renderState == null || !empty.hasSubState())) return null; // without its block or item no name is drawn
         Vec3 at = entity.position().add(state.nameTagAttachment).add(0, OVER, 0);
-        return shown(sight, entity, state.nameTag.getString(), at, false, !state.isDiscrete);
+        return shown(sight, entity, readable(state.nameTag), at, false, !state.isDiscrete);
     }
 
     private static Tag sign(Sight sight, Entity entity, TextDisplayEntityRenderState state) {
@@ -87,7 +93,17 @@ final class Tags {
         double height = (state.cachedInfo.lines().size() * LINE - 1) * PIXEL;
         Vec3 at = entity.position().add(vec(pose.transformPosition(new Vector3f(0, (float) height / 2, 0))));
         if (across.cross(up).dot(sight.eye.subtract(at)) <= 0) return null;
-        return shown(sight, entity, text.text().getString(), at, true, (text.flags() & SEE_THROUGH) != 0);
+        return shown(sight, entity, readable(text.text()), at, true, (text.flags() & SEE_THROUGH) != 0);
+    }
+
+    /** What it says, with ? for the letters that the game scrambles on the screen. */
+    private static String readable(Component text) {
+        StringBuilder read = new StringBuilder();
+        text.visit((style, part) -> {
+            read.append(style.isObfuscated() ? part.replaceAll("\\S", "?") : part);
+            return Optional.empty();
+        }, Style.EMPTY);
+        return read.toString();
     }
 
     private static Vec3 vec(Vector3f from) {
@@ -106,7 +122,7 @@ final class Tags {
         boolean seen = !tag.sign && sight.sees(tag.entity);
         json.addProperty("id", tag.entity.getId());
         json.addProperty("text", tag.text.length() > LONGEST ? tag.text.substring(0, LONGEST) : tag.text);
-        if (tag.entity instanceof Player) json.addProperty("player", tag.entity.getName().getString());
+        if (tag.entity instanceof Player && (seen || tag.text.contains(tag.entity.getName().getString()))) json.addProperty("player", tag.entity.getName().getString());
         if (tag.sign) json.addProperty("type", "text_display");
         Vec3 at = seen ? tag.at : sight.eye.add(tag.at.subtract(sight.eye).scale(judged(tag.away) / tag.away));
         json.addProperty("x", Reader.round(at.x));
