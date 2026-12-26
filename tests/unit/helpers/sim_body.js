@@ -162,7 +162,6 @@ export class SimBody extends EventEmitter {
 
     tick() {
         this.lived++;
-        this.ticks = (this.ticks ?? 0) + 1;
         if (this.steps?.length) {
             const { keys, right, down } = this.steps.shift();
             this.keys = keys;
@@ -208,7 +207,7 @@ export class SimBody extends EventEmitter {
         const { x, y, z } = this.player.pos;
         const target = this._aimedBlock();
         return {
-            tick: this.ticks, x, y, z, eye: y + 1.62, yaw: this.yaw, pitch: this.pitch, on_ground: this.player.onGround, in_water: this.player.isInWater,
+            tick: this.lived, x, y, z, eye: y + 1.62, yaw: this.yaw, pitch: this.pitch, on_ground: this.player.onGround, in_water: this.player.isInWater,
             climbing: this.climbs(...[x, y, z].map(Math.floor)), air: this.air, health: this.health, food: 20,
             world: 'sim', dimension: 'overworld', aimed: this.aimed, half_view: 51, target,
         };
@@ -486,7 +485,7 @@ export class SimBody extends EventEmitter {
         });
     }
     hold(keys) { return this._act(() => { this.keys = keys; this.steps = null; }); }
-    play(steps, from) { return this._act(() => { this.steps = steps.slice(Math.max(0, this.ticks + 1 - from)); this.aim = null; }); }
+    play(steps, from) { return this._act(() => { this.steps = steps.slice(Math.max(0, this.lived + 1 - from)); this.aim = null; }); }
     takeControl() { this.has_control = true; return Promise.resolve(); }
     releaseControl() { this.has_control = false; this.aim = this.round = null; this.speed = [0, 0]; return Promise.resolve(); }
     _act(act) {
