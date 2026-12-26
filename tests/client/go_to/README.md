@@ -17,3 +17,6 @@ node tests/client/go_to/film.js --routes meadow                          # and p
   the view is below straight ahead. stood: seconds without moving after the first step. swings: times in 100 blocks that the view
   goes back the other way.
 - `--seed` gives a style the same luck again. A walk is still not quite the same, since games and thoughts take their time.
+- For a film to show, walk twice (`--times 2`), with two games, and take the second walks (`film.js --take 1`): in a game's first walk the
+  world still loads, and the film jerks.
+- To see what a new route is like, look first whether the usual walk gets there: one began in a hole that nobody gets out of.

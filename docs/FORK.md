@@ -91,7 +91,7 @@ whoever resolves the next sync knows what to keep.
   - `src/mindcraft/mindserver.js`: `switch-to-sight`, and `bot-output` that is not to be logged. `sessions.js`: `syncDir` leaves out
     `see_all` folders, and `restoreSession` keeps `not_in_sight.json`. `public/index.html`: the vision mode on an agent's card.
   - `src/mindcraft/mindcraft.js`: no server lookup with `client`.
-  - `settings.js` and `settings_spec.json`: the `body` and `client_walk` settings. `package.json`: `ws`, `test:client`, `wall`, and the
+  - `settings.js` and `settings_spec.json`: the `body` and `client_walk` settings. `client_walk` is `walker`, `calm` or the name of a style in `src/body/calm/styles/`. `package.json`: `ws`, `test:client`, `wall`, and the
     MCP SDK (`@modelcontextprotocol/server`, and `client` for tests).
   - `src/models/claude_code.js`: keeps what is wrong, for the owner, in `problem`, knows an expired sign-in, and tells the model
     in one plain sentence what the CLI adds of its computer and account. E-mail addresses go out of every answer. Its prompt files

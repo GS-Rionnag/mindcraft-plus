@@ -1,7 +1,9 @@
 // Makes one film of the walks that run.js --film has filmed: for each route the ways next to each other, from the moment each
 // was told to go.
 //
-// node tests/client/go_to/film.js [--routes 'meadow|forest'] [--ways main,calm,weaver] [--out go-to.mp4] [--crf 27]
+// node tests/client/go_to/film.js [--routes 'meadow|forest'] [--ways main,calm,weaver] [--out go-to.mp4] [--crf 27] [--take 1]
+//
+// --take: which walk of each way, from 0, if run.js had --times. The first one in a game is no good: the world still loads, and the film jerks.
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -17,6 +19,8 @@ const FONTS = ['C:/Windows/Fonts/segoeui.ttf', '/usr/share/fonts/truetype/dejavu
 
 const option = (name, other) => { const at = process.argv.indexOf(name); return at < 0 ? other : process.argv[at + 1]; };
 const slug = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+
+const take = option('--take', null), folderOf = (name, way) => path.join(FILMS, slug(name), take === null ? way : `${way}-${take}`);
 
 function ffmpeg(args) {
     const { status, stderr } = spawnSync('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', ...args], { encoding: 'utf8' });
@@ -43,7 +47,7 @@ function words(text, { x, y, size = 26, from = 0, to = 1e6, color = 'white' }) {
 
 function part(name, ways, crf) {
     const walks = ways.map(way => {
-        const dir = path.join(FILMS, slug(name), way), about = JSON.parse(readFileSync(path.join(dir, 'told.json'), 'utf8'));
+        const dir = folderOf(name, way), about = JSON.parse(readFileSync(path.join(dir, 'told.json'), 'utf8'));
         return { way, about, film: path.join(dir, 'film.mkv'), from: toldAt(dir, about) };
     });
     const long = BEFORE + Math.max(...walks.map(({ about }) => about.seconds)) + AFTER, out = path.join(PARTS, `${slug(name)}.mp4`);
@@ -62,7 +66,7 @@ function part(name, ways, crf) {
 }
 
 const ways = option('--ways', Object.keys(WAYS).join()).split(','), fits = new RegExp(option('--routes', ''), 'i');
-const routes = ROUTES.map(({ name }) => name).filter(name => fits.test(name) && ways.every(way => existsSync(path.join(FILMS, slug(name), way, 'told.json'))));
+const routes = ROUTES.map(({ name }) => name).filter(name => fits.test(name) && ways.every(way => existsSync(path.join(folderOf(name, way), 'told.json'))));
 if (!routes.length) throw new Error('There are no films of a route with all these ways. Make them with run.js --film.');
 rmSync(PARTS, { recursive: true, force: true });
 mkdirSync(PARTS, { recursive: true });

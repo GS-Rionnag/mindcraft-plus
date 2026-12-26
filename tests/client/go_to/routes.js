@@ -84,7 +84,6 @@ export const ROUTES = [
     { name: 'Across the rolling hills', kind: 'hills', seed: 24, from: [130, 66, -16], to: [-7, 73, -39], exam: true },
     { name: 'Between the tall trees', kind: 'forest', seed: 29, from: [31, 98, -74], to: [-3, 98, -141], exam: true },
     { name: 'Over the steep ridge', kind: 'cliffs', seed: 22, from: [-37, 82, 154], to: [-71, 71, 229], exam: true },
-    { name: 'Home across the brook', kind: 'ford', seed: 15, from: [-57, 64, -168], to: [-131, 64, -133], exam: true },
     { name: 'To the neighbour in the hamlet', kind: 'village', seed: 22, from: [-181, 65, -35], to: [-216, 65, -2], exam: true,
         build: [...level(HAMLET), ...house(-184, 65, -38, 7, 7, ['west'], 'birch'), ...house(-219, 65, -5, 7, 7, ['north']), ...house(-204, 65, -30, 8, 8, ['east', 'west'], 'spruce'), ...house(-200, 65, -12, 7, 7, ['north'])] },
     { name: 'Through the long low tunnel', kind: 'tunnel', seed: 24, from: [-70, 67, 174], to: [-70, 63, 244], exam: true,
