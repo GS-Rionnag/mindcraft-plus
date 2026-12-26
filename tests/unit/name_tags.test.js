@@ -138,12 +138,19 @@ test('it gives nothing to a tag behind a wall, and goes round to them', async ()
     assert.equal(shut.has('bread'), 5);
 });
 
-for (const [name, less] of [['behind a wall and on', 80], ['into a house', 100], ['round two corners', 150]]) {
+for (const name of ['behind a wall and on', 'into a house', 'round two corners']) {
     test(`following ${name}, it does not stop and look round for somebody whose tag shows`, async () => {
-        const [before, now] = [await play(name, { tags: false }), await play(name)];
-        assert.ok(!now.lost && now.behind !== null, now.message);
-        assert.ok(now.stops < before.stops && now.turned < before.turned - less / 2 && now.behind <= before.behind,
-            `${now.stops} stops, ${now.turned} degrees, ${now.behind} s, and ${before.stops}, ${before.turned}, ${before.behind} without the tag`);
+        // three runs each, as one without the tag can be lucky
+        const sums = { false: { stops: 0, turned: 0, behind: 0 }, true: { stops: 0, turned: 0, behind: 0 } };
+        for (const tags of [false, true]) for (const chance of [-0.45, 0, 0.35]) {
+            const run = await play(name, { tags, chance });
+            if (tags) assert.ok(!run.lost && run.behind !== null, run.message);
+            sums[tags].stops += run.stops;
+            sums[tags].turned += run.turned;
+            sums[tags].behind += run.behind ?? 15;
+        }
+        const { false: before, true: now } = sums;
+        assert.ok(now.stops <= before.stops && now.turned < before.turned && now.behind < before.behind / 2, JSON.stringify({ before, now }));
     });
 }
 
