@@ -69,6 +69,32 @@ test('a long task answers in time, goes on, and wait gives its result', async ()
     }, { wait_ms: 40, hold_ms: 5000 });
 });
 
+test('an agent is not told to wait for the end of what has none', async () => {
+    await withOutside(async ({ outside, claude }) => {
+        const endless = await outside.call(claude, 'stay', {});
+        assert.match(endless.text, /STILL RUNNING[^]*do not wait for it/);
+        assert.doesNotMatch(endless.text, /Call wait/);
+        assert.match((await outside.call(claude, 'stay', { seconds: 60 })).text, /STILL RUNNING[^]*Call wait/);
+    }, { wait_ms: 40, hold_ms: 5000 });
+});
+
+test('the brain follows and stays for as long as asked, and hears what was done before a stop', async () => {
+    await withOutside(async (t) => {
+        const agent = t.agent = brainAgent(t);
+        const limits = {};
+        const run = agent.actions.runAction.bind(agent.actions);
+        agent.actions.runAction = (label, fn, options) => { limits[label] = options?.timeout; return run(label, fn, options); };
+        await agent.runTask('goTo', NEAR);
+        const stays = agent.runTask('stay', { seconds: -1 });
+        await until(t.body, () => t.runner.current?.name === 'stay');
+        t.runner.current.log.push('You threw 5 bread.');
+        t.body.owner('input');
+        await stays;
+        assert.deepEqual(limits, { 'action:goTo': undefined, 'action:stay': -1 });
+        assert.match(agent.bot.modes.behavior_log, /What stay did until then: You threw 5 bread/);
+    });
+});
+
 test('the owner stops it: the agent is told, refused until resume, and resume does the task again', async () => {
     await withOutside(async ({ body, runner, outside, claude }) => {
         const call = outside.call(claude, 'goTo', FAR);

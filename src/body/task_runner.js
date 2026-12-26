@@ -86,7 +86,7 @@ export class TaskRunner extends EventEmitter {
         }
         if (stopped()) return { status: 'refused', message: 'The owner has stopped you.' };
         if (busy()) return { status: 'busy', message: `${this.driver.name} is playing.` };
-        const run = { name, params, driver, interrupted: false, failed: false, log: [], reactions: [], fights: task.fights };
+        const run = { name, params: { ...params }, driver, interrupted: false, failed: false, log: [], reactions: [], fights: task.fights };
         let finished;
         run.done = new Promise(resolve => { finished = resolve; });
         this.current = run;
@@ -100,7 +100,7 @@ export class TaskRunner extends EventEmitter {
             context.check();
             await this._closeLeft();
             context.check();
-            await task.run(context, params);
+            await task.run(context, run.params);
             if (run.failed) status = 'failed';
         } catch (error) {
             status = 'failed';
@@ -375,6 +375,11 @@ class TaskContext {
     fail(text) {
         this.log(text);
         this.run.failed = true;
+    }
+
+    /** Tells what of its params is still to be done, so that a resume after a stop does not do the rest twice. */
+    left(params) {
+        Object.assign(this.run.params, params); // a stop has taken note of this same object
     }
 
     /** Ends the skill here if it was interrupted. Call it after anything that takes time. */

@@ -1,12 +1,13 @@
 import { isHidden } from './ground.js';
-import { distance, settle } from './look.js';
+import { distance, glanceAt } from './look.js';
+import { Lookout } from './look_around.js';
 import { BY_TYPE, travelTo } from './walk.js';
 import { aim, middleOf, placeText, sameBlock } from './hands.js';
 import { inScreen } from './screen.js';
 
 // Getting to a chest, crafting table or furnace and opening it.
 
-const LOOKS_AROUND = 5; // views that make a full circle
+const HEIGHT = [0, 30]; // of the view when it looks around. What one opens stands on the ground, mostly
 const CLICK = 3; // states in which the button goes down and is seen by the game, but fewer than the 4 ticks of a second click
 const BESIDE = 1.5; // from the middle of a block to that of the one beside it, where no wall is in between
 const FILL_STATES = 5; // what is in a chest comes from the server after its screen, mostly in the same tick
@@ -15,31 +16,24 @@ const NEAR = 4; // blocks from the eye, within reach of any part of it that is s
 /**
  * The blocks of some types that can be seen, the nearest first: [{name, block, point}]. When there
  * is none in view it goes by what was seen before, and only then looks around.
- * @param {Object[]} [known] - what an earlier search found, which was not enough: look all around for others.
+ * @param {Object[]} [known] - what earlier searches found, which was not enough. Others are wanted.
  */
 export async function search(ctx, names, range = 32, known = []) {
     if (ctx.body.sees_all) return searchAll(ctx, names, range, known);
-    const { yaw, pitch } = await ctx.nextState();
-    const height = Math.min(35, Math.max(-20, pitch)); // as it is, unless nothing could be seen that way
-    const found = new Map();
     const old = new Set(known.map(({ block }) => block.join()));
-    for (let i = known.length ? 1 : 0; i < LOOKS_AROUND; i++) {
-        if (i) {
-            await ctx.body.aimAlong(yaw + i * 360 / LOOKS_AROUND, height);
-            await settle(ctx);
-        }
-        const { blocks } = await ctx.body.view(range);
-        ctx.check();
-        for (const name of names) for (const at of blocks[name]?.nearest ?? []) if (!old.has(at.join())) found.set(at.join(), { name, block: at, point: middleOf(at) });
-        if (found.size && !known.length) break;
-        if (i === 0) {
-            const place = await recall(ctx, names, range);
-            if (place) return [place];
-        }
+    const placeOf = (name, at) => names.includes(name) && !old.has(at.join()) ? { name, block: at, point: middleOf(at) } : null;
+    const eyes = new Lookout(ctx, { names, block: placeOf }, range);
+    try {
+        const found = await eyes.glance();
+        if (found.length) return found;
+        const place = await recall(ctx, names, range, old);
+        if (place) return [place];
+        const state = await ctx.nextState();
+        const [last] = names.map(name => ctx.body.memory.nearest(name, state, Infinity, at => !old.has(at.join()))).filter(block => block);
+        return await eyes.around({ height: HEIGHT, last });
+    } finally {
+        eyes.close();
     }
-    const state = await ctx.nextState();
-    const away = ({ point }) => distance(point, { ...state, y: state.eye });
-    return [...found.values()].filter(place => away(place) <= range).sort((a, b) => away(a) - away(b));
 }
 
 /** The same with see-all, where one question has all there is and the head stays as it is. */
@@ -56,15 +50,15 @@ async function searchAll(ctx, names, range, known) {
 }
 
 /** The nearest that was seen before, unless a look there shows that it is gone. */
-async function recall(ctx, names, range) {
+async function recall(ctx, names, range, old) {
     const state = await ctx.nextState();
-    const blocks = names.map(name => ctx.body.memory.nearest(name, state, range)).filter(block => block);
+    const blocks = names.map(name => ctx.body.memory.nearest(name, state, range, at => !old.has(at.join()))).filter(block => block);
     const away = (block) => distance(middleOf([block.x, block.y, block.z]), { ...state, y: state.eye });
     const [block] = blocks.sort((a, b) => away(a) - away(b));
     if (!block) return null;
     const at = [block.x, block.y, block.z];
     const point = middleOf(at);
-    await aim(ctx, point);
+    await glanceAt(ctx, point);
     const [now] = await ctx.body.blocksAt([at]);
     ctx.check();
     return now && now.name !== block.name ? null : { name: block.name, block: at, point };
@@ -82,7 +76,7 @@ export async function given(ctx, target, names, what) {
     let [block] = await ctx.body.blocksAt([at]);
     ctx.check();
     if (!block) { // not in view
-        await aim(ctx, middleOf(at));
+        await glanceAt(ctx, middleOf(at));
         [block] = await ctx.body.blocksAt([at]);
         ctx.check();
     }

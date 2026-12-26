@@ -39,6 +39,9 @@ they share.
 and GUI scales, without an agent: `node tests/client/screens.js [--times 5] [scene ...]`. After each scene the items the
 server has must add up. `client/hands.js` does the same kind of thing for digging, eating and placing.
 
+`client/topics/players.js` has a second player in the world, played by mineflayer (`client/lib/friend.js`). The world is opened for it
+on loopback alone. `PLAYERS_TIMES=5 PLAYERS_SCENES=walk,give npm run test:client -- players` does two of its scenes five times each.
+
 `client/fights.js` fights zombies, skeletons, spiders and creepers by day and night, one and several, in survival on normal difficulty,
 is stopped by the owner halfway, and walks through fire, lava and enemies with the reflexes on: `node tests/client/fights.js [--times 5] [case ...]`, and `--list` names the cases. It says for each how
 often the bot won and died. `tests/unit/fight.test.js` plays the same decisions against simulated creatures in seconds, and `fight_hard.test.js` what went wrong once.

@@ -208,7 +208,10 @@ export class OutsideAgents {
             const seconds = Math.round((Date.now() - task.began) / 1000);
             const waits = state?.waiting_for ? ` It is paused while the owner has ${state.waiting_for === 'chat' ? 'chat' : 'a menu'} open.` : '';
             const progress = [state && `Now at ${place(state)}.`, ...(this.runner.current?.log ?? [])].filter(line => line).join('\n');
-            return ok(`${what} is STILL RUNNING, for ${seconds} seconds so far.${waits} Call wait for its result. Do not start it again.\n${gameData(progress)}`);
+            // it has no result to wait for, and an agent that did would never come back to its user
+            const endless = TASKS[task.name]?.lasts && (task.params.seconds ?? -1) < 0;
+            const next = endless ? 'It goes on by itself until you start something else or call stop, so do not wait for it. status tells how it goes.' : 'Call wait for its result.';
+            return ok(`${what} is STILL RUNNING, for ${seconds} seconds so far.${waits} ${next} Do not start it again.\n${gameData(progress)}`);
         }
         const { status, message, by } = task.result;
         const report = message ? '\n' + gameData(message) : '';

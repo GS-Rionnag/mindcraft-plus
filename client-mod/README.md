@@ -25,8 +25,8 @@ This needs any Java 17 or newer. The first time it downloads Gradle, Minecraft a
 2. Edit the instance, Mods, Download mods: **Fabric API**.
 3. Same page, Add file: the jar from step 1.
 
-After a change to the mod, build again and replace the jar. If you have version 0.3.0 or older, replace it: mindcraft no longer talks
-to it, and says so in its window.
+After a change to the mod, build again and replace the jar. An older jar has to be replaced too, also one
+named like the new one: mindcraft does not talk to it, and says so in its window.
 
 ## 3. Start mindcraft
 
@@ -160,6 +160,17 @@ open first, unless that would drop something. Screens do not work while the game
 (behind other windows is fine), in creative mode, or with the touchscreen option on. Chests, crafting tables and furnaces also
 need the option Use Item/Place Block set to Hold, as it is by default.
 
+## With other players
+
+| | |
+| --- | --- |
+| `/bot follow Alex` | Walks and runs along behind them, stops when they stop and makes room when they come. It goes on until you stop it or ask for something else. When it loses them it goes where it saw them last, looks around, and then says so |
+| `/bot stay here` | Does nothing, for some seconds or until you want something else |
+| `/bot move away 10 blocks` | Goes that far off, to where it can stand |
+| `/bot give Alex 3 bread` | Goes to them, waits until they stand still and throws it to their feet. It says whether it still lies there |
+
+It knows where somebody is only while it sees them, and it says nothing in the server's chat.
+
 ## Fighting
 
 | | |
@@ -198,6 +209,16 @@ Under water with no way up it says so and goes on trying to rise. It does not di
 
 It remembers what it saw until mindcraft is closed, for each world and dimension by itself. On a server it forgets when you
 leave and come back, because it cannot tell whether that is the same world.
+
+## How it looks around
+
+When it does not see what it looks for, it turns its head round in one movement, and as soon as the thing comes into view the
+head slows down and rests with it well on the screen. The crosshair goes onto it only when you ask to look at exactly that
+thing, or when it digs or clicks it. How quick its eyes and hands are is in `human_limits.json` in the main folder: the reaction time, how
+fast the head turns, how much that varies, how long it takes to speed up and to come to rest, and how far from the middle of
+the screen a thing may stay. Each number is explained at the
+top of that file. Change one and save: it holds from the next look on, with nothing to restart. If something in the file is
+wrong, mindcraft says what in its window and goes on with the numbers from before.
 
 ## What it cannot do yet
 
