@@ -1,5 +1,8 @@
 import { FakeBody } from './fake_body.js';
 import { GameClock } from './game_clock.js';
+import { useVersion } from '../../../src/utils/mcdata.js';
+
+useVersion('26.1'); // the names of all blocks, which ClientAgent gives the skills in play
 
 const FALLS = new Set(['sand', 'gravel']);
 const PASSABLE = new Set(['air', 'short_grass', 'torch']);

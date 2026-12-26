@@ -1,5 +1,5 @@
 /**
- * What a person's hands and eyes can do. Everything the bot does stays within these, and this is the one place to tune them: the mod gets
+ * What a person's hands and eyes can do. Everything the bot does stays within these, and this is the place to tune them, but for looking around, which is in human_limits.json: the mod gets
  * them each time the bot takes control, so it need not be built again.
  */
 export const HUMAN = Object.freeze({
