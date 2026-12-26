@@ -163,6 +163,17 @@ open first, unless that would drop something. Screens do not work while the game
 (behind other windows is fine), in creative mode, or with the touchscreen option on. Chests, crafting tables and furnaces also
 need the option Use Item/Place Block set to Hold, as it is by default.
 
+## With other players
+
+| | |
+| --- | --- |
+| `/bot follow Alex` | Walks and runs along behind them, stops when they stop and makes room when they come. It goes on until you stop it or ask for something else. When it loses them it goes where it saw them last, looks around, and then says so |
+| `/bot stay here` | Does nothing, for some seconds or until you want something else |
+| `/bot move away 10 blocks` | Goes that far off, to where it can stand |
+| `/bot give Alex 3 bread` | Goes to them, waits until they stand still and throws it to their feet. It says whether it still lies there |
+
+It knows where somebody is only while it sees them, and it says nothing in the server's chat.
+
 ## Fighting
 
 | | |

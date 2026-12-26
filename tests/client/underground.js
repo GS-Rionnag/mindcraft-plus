@@ -50,7 +50,9 @@ async function main() {
         say(`place ${i}, down to ${Math.round(low.y - top.y)}`, (down.done && Math.round(top.y - low.y) === DEPTH || / because of (a drop|lava|water|.*may have built|.*would come down on you)/.test(down.text)) && down.least === 20, down);
         const back = await task(app, 'goToSurface');
         const now = await status();
-        say(`place ${i}, back up to ${Math.round(now.y - top.y)}`, back.done && now.y > top.y - 3 && back.least === 20, back);
+        // down a slope the first steps lie in the open too: each of those has grass on it
+        const slope = Number(/(\d+) grass_block/.exec(down.text)?.[1] ?? 0);
+        say(`place ${i}, back up to ${Math.round(now.y - top.y)}`, back.done && now.y > top.y - Math.max(3, slope + 1) && back.least === 20, back);
 
         // a hole that it never saw the way into
         await focus();
