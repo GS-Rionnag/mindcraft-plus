@@ -1120,7 +1120,8 @@ class Traveller {
         // what comes after the straight line needs a slow and exact start
         const care = following && !ON_FOOT.has(following.type) && following.type !== 'swim';
         // in a jump or a fall one keeps looking where one goes
-        const eyes = line && !falling && !care && left > 0.8 ? this._eyes() : null;
+        // a landing that it has to see again goes before whom it looks at
+        const eyes = line && !falling && !care && left > 0.8 && !(this.landing?.near && this._unsure()) ? this._eyes() : null;
         // for a jump it has to face the step more or less
         const looks = eyes && Math.abs(wrap(eyes.yaw - yaw)) < (line.rises[0] < 1.2 ? 25 : EYES_ON); // to the side it goes with the feet, and not with the view
         // close to it, a small step turns the way to it a lot. There it looks to where the way goes on, and gets to it with the keys
