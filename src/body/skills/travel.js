@@ -40,6 +40,7 @@ const EARLY = 60; // states of air before it has to go, for that search
 const MAX_RESCUE = 900; // states of looking for air, which is longer than anyone lives without
 const MAX_RESCUES = 3; // before it gives up a way that runs out of air
 const NEAR_LAND = 32; // blocks it swims to land when it ends in deep water
+const PAST = 0.5; // blocks past a place beside a ladder that it heads for, to get off in that direction and to the middle of it
 const ON_FOOT = new Set(['walk', 'step', 'drop']);
 
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
@@ -1391,12 +1392,17 @@ class Traveller {
         const climbs = on?.climbable;
         if (!climbs) { // off it, to the side
             if (state.on_ground && left < 0.45 && Math.abs(state.y - move.to[1]) < 0.7) return this._done(move);
+            const along = { x: to.x - from[0] - 0.5, z: to.z - from[2] - 0.5 };
+            if (state.on_ground && (state.x - to.x) * along.x + (state.z - to.z) * along.z > 0.3) { // past it, or over it, on something else
+                this.replan = true;
+                return this.hold(this._brake(to));
+            }
             this.aim(yawTo(middle(from), to), this.keep([-30, 45]));
             // under a low roof a jump lifts the feet too far to fit in, and pressing on against that climbs the ladder again
             const roofed = this.world.get(move.to[0], move.to[1] + 2, move.to[2])?.bottom === 0;
             const high = state.y >= move.to[1] - 0.02 && !(roofed && state.y > move.to[1] + 0.15);
             // up to the height of the way off first, held against the ladder
-            const keys = high || from[1] >= move.to[1] - 1 && this._behind(from, move.to) ? keysTowards(state, { x: to.x - from[0] - 0.5, z: to.z - from[2] - 0.5 }) : []; // it may face the other way still
+            const keys = high || from[1] >= move.to[1] - 1 && this._behind(from, move.to) ? keysTowards(state, { x: to.x + along.x * PAST - state.x, z: to.z + along.z * PAST - state.z }) : []; // it may face the other way still
             if (state.climbing && state.y < move.to[1] + (roofed ? -0.02 : 0.25)) keys.push('jump');
             return this.hold(keys);
         }
