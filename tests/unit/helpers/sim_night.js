@@ -7,9 +7,9 @@ const same = (a, b) => !!a && !!b && a.every((n, i) => n === b[i]);
 const DROPS = { grass_block: 'dirt', stone: null };
 
 export class SimNight extends SimBody {
-    constructor(world, start, { items = [], time = 13000 } = {}) {
+    constructor(world, start, { items = [], time = 13000, seen_from = -Infinity } = {}) {
         super(world, start);
-        Object.assign(this, { items, selected: 0, time, sleeping: false, progress: 0, drops: [], ready: true });
+        Object.assign(this, { items, seen_from, selected: 0, time, sleeping: false, progress: 0, drops: [], ready: true });
     }
 
     tick() {
@@ -32,7 +32,7 @@ export class SimNight extends SimBody {
             return false;
         });
         super.tick();
-        this.memory.learn({ world: 'sim', dimension: 'overworld', types: [], cells: [], entities: this.drops.map((drop, i) => ({ id: 500 + i, type: 'item', height: 0.25, ...drop })) });
+        this.memory.learn({ world: 'sim', dimension: 'overworld', types: [], cells: [], entities: this.drops.filter(({ y }) => y >= this.seen_from).map(drop => ({ type: 'item', height: 0.25, ...drop })) });
     }
 
     _state() {
@@ -53,10 +53,11 @@ export class SimNight extends SimBody {
         this.progress = 0;
         const { name } = this.world.kind(x, y, z).seen;
         this.world.set(x, y, z, 'air');
+        for (const drop of this.drops) if (Math.floor(drop.x) === x && Math.floor(drop.z) === z && drop.y === y + 1) drop.y--;
         const item = name in DROPS ? DROPS[name] : name;
         let lies = y; // it falls to the ground
         while (!this.world.kind(x, lies - 1, z).boxes.length) lies--;
-        if (item) this.drops.push({ item, x: x + 0.5, y: lies, z: z + 0.5, age: 0 });
+        if (item) this.drops.push({ id: this.last_id = (this.last_id ?? 500) + 1, item, x: x + 0.5, y: lies, z: z + 0.5, age: 0 });
     }
 
     /** The side of a block that the crosshair is on. */

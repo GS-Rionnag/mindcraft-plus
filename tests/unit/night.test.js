@@ -43,6 +43,14 @@ test('no shelter by day, nor where the ground is hollow', async () => {
     assert.match(message, /no place to dig/);
 });
 
+test('what it dug out counts when the edge hides it at the bottom, but not what gives nothing', async () => {
+    const hidden = await atNight(new SimWorld(), { time: 22900, seen_from: 63 }, 'takeShelter');
+    assert.equal(hidden.status, 'done', hidden.message);
+    const world = new SimWorld();
+    world.fill(-8, 61, -8, 8, 62, 8, 'clay');
+    assert.match((await atNight(world, {}, 'takeShelter')).message, /too few blocks/);
+});
+
 test('it goes into no hole that it could not close, and leaves only that one open', async () => {
     const full = Array.from({ length: 36 }, (_, slot) => ({ slot, name: `thing_${slot}`, count: 1 }));
     const { status, message, body, world } = await atNight(new SimWorld(), { items: full }, 'takeShelter');
