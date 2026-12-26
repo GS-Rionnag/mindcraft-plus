@@ -3,6 +3,7 @@
 const NEAR = 15; // degrees from the middle of the view
 const AWAY = 25;
 const NOTICES = 12; // states until it can have turned to one that has just come into view
+const HOP = 20; // states. One that a blow throws up comes down again, and nobody nods after it
 const REASON = 15; // states after a blow in which it may look for who gave it
 
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
@@ -22,14 +23,17 @@ export function offView(state, foe) {
  *   and how often the view turned away from all of them, though none had come and nothing had hit it.
  */
 export function gaze(trace) {
-    const first = new Map();
+    const first = new Map(), heights = new Map();
     let states = 0, on = 0, away = 0, looks = false, hurt = -Infinity, hurts;
     trace.forEach((state, i) => {
         if (hurts !== undefined && state.hurt?.count !== hurts) hurt = i;
         hurts = state.hurt?.count ?? 0;
         const foes = state.foes ?? [];
-        for (const { id } of foes) if (!first.has(id)) first.set(id, i);
-        const known = foes.filter(({ id }) => i - first.get(id) >= NOTICES);
+        for (const { id, y } of foes) {
+            if (!first.has(id)) first.set(id, i);
+            heights.set(id, [...(heights.get(id) ?? []).filter(({ at }) => i - at < HOP), { at: i, y }]);
+        }
+        const known = foes.filter(({ id }) => i - first.get(id) >= NOTICES).map(foe => ({ ...foe, y: Math.min(...heights.get(foe.id).map(({ y }) => y)) }));
         if (!known.length) {
             if (!foes.length) looks = false;
             return;
