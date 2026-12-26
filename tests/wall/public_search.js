@@ -82,6 +82,12 @@ async function main() {
     for (const [, where] of html.body.toString().matchAll(/(?:src|href)="(\/[^"]+)"/g)) await look(where);
     const page = JSON.parse((await look('/page.json')).body);
     texts('/page.json', page);
+    // the wishes are meant to be there, and an agent may call its work by the same words. Anywhere else they still count
+    const without = JSON.stringify({ ...page, wishes: null }).toLowerCase(), wishes = Object.values(page.wishes).flat().map(({ say }) => say.toLowerCase());
+    for (let i = found.length - 1; i >= 0; i--) {
+        const reason = found[i].match(/^\/page\.json: reasons "(.*)"$/)?.[1];
+        if (reason && !without.includes(reason) && wishes.some(say => say.includes(reason))) found.splice(i, 1);
+    }
     const films = new Set([...page.films.map(({ id }) => id), ...page.asks.flatMap(({ pairs }) => pairs.flatMap(({ before, now }) => [before.film, now.film]))]);
     const pictures = new Set([...page.films.map(({ poster }) => poster), ...page.asks.map(({ picture }) => picture)].filter(one => one));
     for (const id of films) await look(`/film/${id}.mp4`);

@@ -93,6 +93,11 @@ test('only fields that are named go out, each of its kind', () => {
     assert.doesNotMatch(JSON.stringify(gate(NOW, { runs: [inherited] })), /LEAK/);
 });
 
+test('a part that is the whole test is not told twice', () => {
+    assert.equal(runForAll({ id: 'a', view: view({ part: { n: 1, of: 1, about: 'The bot walks' } }) }).part.about, null);
+    assert.equal(runForAll({ id: 'a', view: view() }).part.about, 'Around a wall');
+});
+
 test('why an agent runs a test, and its command, are not shown as what it is about', () => {
     const about = (more) => runForAll({ id: '', view: view(more) }).about;
     assert.equal(about({ about: 'LEAK why', about_told: false }), 'The bot plays in the real game');

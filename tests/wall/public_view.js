@@ -59,8 +59,10 @@ const aboutOf = (view) => (view.about_told ?? (view.why !== null && !/^Runs /.te
 
 export function runForAll({ id, view, now = null, picture = null, time = Date.now() }) {
     const { part } = view;
+    const about = aboutOf(view) ?? 'The bot plays in the real game';
+    const said = part?.about ?? part?.name;
     return {
-        id, about: aboutOf(view) ?? 'The bot plays in the real game', part: part && { n: part.n, of: part.of, about: part.about ?? part.name },
+        id, about, part: part && { n: part.n, of: part.of, about: said === about ? null : said }, // a test of one part says the same twice
         doing: now?.doing ?? view.doing, hands: Array.isArray(now?.keys), keys: now?.keys, health: now?.health, food: now?.food,
         seconds: view.started ? Math.max(0, Math.round((time - view.started) / 1000)) : null, picture,
     };
