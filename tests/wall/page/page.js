@@ -291,7 +291,9 @@ function drawNotes() {
             picture.alt = 'What you saw when you wrote it';
             picture.loading = 'lazy';
         }
-        return make('li', '', picture, words);
+        const row = make('li', '', picture, words);
+        if (note.state === 'sent' && !note.note) row.dataset.public = `ask ${note.id}`; // public.js puts the check box there
+        return row;
     }));
     if (!notes.length && !rows.length) $('said').append(make('li', 'empty', 'Open a test and say what the agent should know. The answers come here.'));
 }

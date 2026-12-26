@@ -80,7 +80,7 @@ whoever resolves the next sync knows what to keep.
   `tests/unit/orders.test.js`, `tests/unit/orders_asked.test.js`, `tests/unit/meetings.test.js`, `tests/unit/question.test.js`,
   `tests/make_fight_facts.js`, `src/models/claude_open.js`,
   `tests/unit/recipes.test.js`, `tests/make_recipes.js`, `tests/unit/outside_agents.test.js`, `tests/unit/see_all.test.js`,
-  `tests/wall/`, `tests/unit/wall.test.js`, `tests/unit/client_courses.test.js`, `tests/unit/company.test.js`, `tests/unit/name_tags.test.js`, `tests/unit/tag_numbers.js`, `tests/unit/use_and_trade.test.js`,
+  `tests/wall/`, `tests/unit/wall.test.js`, `tests/unit/public_page.test.js`, `tests/unit/client_courses.test.js`, `tests/unit/company.test.js`, `tests/unit/name_tags.test.js`, `tests/unit/tag_numbers.js`, `tests/unit/use_and_trade.test.js`,
   `tests/unit/remember.test.js`, `tests/unit/get_iron.test.js`, `tests/unit/home.test.js`,
   `tests/unit/recording.test.js`, `tests/unit/film_room.test.js`, `tests/unit/big_*.test.js`,
   `tests/unit/path*`, `tests/unit/helpers/`,
@@ -95,7 +95,7 @@ whoever resolves the next sync knows what to keep.
     `see_all` folders, and `restoreSession` keeps `not_in_sight.json`. `public/index.html`: the vision mode on an agent's card.
   - `src/mindcraft/mindcraft.js`: no server lookup with `client`.
   - `src/models/prompter.js`: `promptBeside`, a question beside the conversation, and `quick_model`. `src/utils/mcdata.js`: `isCreature`.
-  - `settings.js` and `settings_spec.json`: the settings `body`, `show_creature_choices` and `creature_questions_per_hour`. `package.json`: `ws`, `test:client`, `wall`, and the
+  - `settings.js` and `settings_spec.json`: the settings `body`, `show_creature_choices` and `creature_questions_per_hour`. `package.json`: `ws`, `test:client`, `wall`, `wall:public`, and the
     MCP SDK (`@modelcontextprotocol/server`, and `client` for tests).
   - `src/models/claude_code.js`: keeps what is wrong, for the owner, in `problem`, knows an expired sign-in, and tells the model
     in one plain sentence what the CLI adds of its computer and account. E-mail addresses go out of every answer. Its prompt files

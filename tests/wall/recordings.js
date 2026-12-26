@@ -173,13 +173,14 @@ export class Recordings {
      * All notes that are to be looked at again: [{note, before: {id, from, to, clip}, after: {id, from, to, same, other_task, found}}]. None is left out, since
      * the owner can answer it nowhere else: when the newer run did not come to that part, found is false and it is shown from its
      * beginning, and after is null when its film is gone.
+     * all: also those the owner has said something to.
      */
-    changed() {
+    changed({ all: also_done = false } = {}) {
         const films = this.list();
         const all = [];
         for (const id of this._names()) {
             for (const note of notesOf(id, this.dir)) {
-                const last = note.states.at(-1);
+                const last = also_done ? note.states.findLast(({ state }) => state === 'look') : note.states.at(-1);
                 if (last?.state !== 'look') continue;
                 const [film, other] = [id, last.run].map(name => films.find(entry => entry.id === name));
                 const run = film?.run ?? readJson(path.join(this.dir, id, 'run.json'));

@@ -118,8 +118,14 @@ export class NoteList {
         const facts = [kept.number && `Note ${kept.number}`, kept.lines.length && 'With a drawing', !kept.state && (SENT[stateOf(kept, film)] ?? 'Not sent yet'),
             more && (fixed ? 'You began to write more to it' : 'You began to change it')].filter(part => part).join('. ');
         const go_on = more && fixed ? button('Go on writing', () => does.open(kept)) : null;
-        return make('li', kept.id === open_id ? 'on' : '', where, kept.text ? make('p', '', kept.text) : null, ...kept.states ? this._became(kept) : [],
+        const row = make('li', kept.id === open_id ? 'on' : '', where, kept.text ? make('p', '', kept.text) : null, ...kept.states ? this._became(kept) : [],
             make('div', 'foot', facts, go_on, fixed ? null : button('Delete', () => does.drop(kept))));
+        // public.js puts the check box there. What was sent in one letter has one answer, so it is shown or hidden together
+        if (!isNew(kept, film)) {
+            row.setAttribute('data-public', `ask ${kept.letter}`);
+            row.setAttribute('data-together', film.notes.filter(({ letter }) => letter === kept.letter).length);
+        }
+        return row;
     }
 
     /** What came of a note: its state, and everything that was said about it. */

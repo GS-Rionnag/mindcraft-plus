@@ -9,11 +9,13 @@
 <link rel="stylesheet" href="/page.css">
 <link rel="stylesheet" href="/film.css">
 <script type="module" src="/film.js"></script>
+<script type="module" src="/public.js"></script>
 </head>
 <body>
 <header>
     <nav><a href="/film" aria-current="page">Films and the big run</a><a href="/live">Live tests</a><a href="/asked">What you asked for</a></nav>
     <label id="which_label">Film <select id="which"></select></label>
+    <span id="public_film"></span>
     <button id="changed" type="button" class="act" hidden></button>
     <p id="trouble" role="status"></p>
 </header>

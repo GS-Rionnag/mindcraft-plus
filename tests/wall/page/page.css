@@ -132,6 +132,28 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .75rem/1.4 "Cascadia
 #asked li { display: flex; justify-content: space-between; gap: 16px; border-top: 1px solid var(--edge); padding: 9px 0; }
 #asked time { font-size: .84rem; white-space: nowrap; }
 
+#public { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin-left: auto; font-size: .88rem; color: var(--quiet); }
+#public a { color: inherit; }
+#public button { background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; }
+#public .waits { color: var(--warm); font-weight: 600; }
+#public label, #public .look { flex-basis: 100%; }
+#public .look { color: var(--warm); overflow-wrap: anywhere; }
+#public .look:empty { display: none; }
+#public small { font-size: .82rem; }
+#public_list { border: 1px solid var(--edge); border-radius: 8px; margin: 0 16px 16px; padding: 4px 16px 16px; max-height: 75vh; overflow: auto; }
+#public_list ul { list-style: none; margin: 12px 0; padding: 0; }
+#public_list li { display: flex; gap: 16px; justify-content: space-between; border-top: 1px solid var(--edge); padding: 10px 0; }
+#public_list .what { max-width: 75ch; overflow-wrap: anywhere; white-space: pre-line; }
+#public_list .what p { margin: 4px 0; }
+#public_list .what img { display: block; max-width: 260px; border-radius: 6px; margin: 6px 0; }
+#public_list .answer { color: var(--quiet); }
+#public_list .look { color: var(--warm); }
+#public_list .does { display: flex; flex-direction: column; gap: 6px; flex: none; }
+@media (max-width: 600px) { #public_list li { flex-direction: column; } }
+.public { font-size: .82rem; color: var(--quiet); }
+.public input { accent-color: var(--good); vertical-align: -1px; }
+.public p { color: var(--warm); overflow-wrap: anywhere; }
+
 @media (max-width: 1000px) {
     #asked { grid-template-columns: minmax(0, 1fr); }
     #below, .big_body { grid-template-columns: minmax(0, 1fr); }
