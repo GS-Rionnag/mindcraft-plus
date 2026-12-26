@@ -21,7 +21,7 @@ import { travel } from '../../src/body/skills/travel.js';
 import { SimBody } from '../../tests/unit/helpers/sim_body.js';
 import { CalmPlanner, EASY } from '../../src/body/calm/calm_planner.js';
 import { Doubts } from '../../src/body/calm/calm_walk.js';
-import { HALTED, Halt, Halts, SETS_OFF, UNDER_WAY, forTheWalker, quietFor } from '../../src/body/calm/leave.js';
+import { LETS_GO, canStop, HALTED, Halt, Halts, SETS_OFF, UNDER_WAY, forTheWalker, quietFor } from '../../src/body/calm/leave.js';
 import { Scout } from '../../src/body/calm/scout.js';
 import { GroundWay } from './ground_way.js';
 import { CALM, GENTLE, LIMITS } from './limits.js';
@@ -131,12 +131,12 @@ class Past extends Error {}
 
 /** As the bot goes with the calm walk chosen: by the planner, by the walker past edges, and by the walker from where the planner gives up. `hands` for the walker. */
 export async function goIt(terrain, one, { rules = {}, ...options }, hands) {
-    const { by_edges = true, by_halts = true, quiet_edge, steady = true, by_scout = true } = rules;
+    const { by_edges = true, by_halts = true, quiet_edge, steady = true, by_scout = true, can_stop = true } = rules;
     let body = new LabBody(terrain, one.start, hands), ms, worst_ms, gave_up = SETS_OFF, habits = [], left_at = 0, stuck = 0, edges = 0, alone = false;
     const halts = new Halts();
     const turns = []; // when it went over to the walker and why, and back
     for (let begun = false; ; begun = true) {
-        const planned = begun && planIt(terrain, one, { ...options, gives_up: true, body, edges: by_edges && !alone, halts: by_halts && !alone, seed: options.seed + left_at * 1000 });
+        const planned = begun && planIt(terrain, one, { ...options, gives_up: true, body, edges: by_edges && !alone, halts: by_halts && !alone, can_stop, seed: options.seed + left_at * 1000 });
         if (planned) {
             ({ ms, worst_ms, gave_up } = planned);
             habits = habits.concat(planned.habits ?? []);
@@ -181,13 +181,13 @@ export async function goIt(terrain, one, { rules = {}, ...options }, hands) {
 }
 
 /** @returns also the tape, the keys and mouse steps it chose, to play in the game, and all it knew at the end */
-export function planIt(terrain, one, { told = false, view = GENTLE, gives_up = false, edges = true, halts = true, body: used = null, ...options } = {}) {
+export function planIt(terrain, one, { told = false, view = GENTLE, gives_up = false, edges = true, halts = true, can_stop = true, body: used = null, ...options } = {}) {
     const body = used ?? new LabBody(terrain, one.start), { me } = body;
     body.stop();
     const start = used ? { x: me.x, y: me.y, z: me.z, yaw: me.yaw, pitch: body.pitch, vx: me.vx, vz: me.vz, sprinting: me.sprinting } : one.start;
     const planner = new CalmPlanner(told ? terrain.blocks : terrain.unknown(), { ...one, start }, { view, ...options });
     const { goal } = one, slow = [], doubts = gives_up && new Doubts(HEALTH), halt = new Halt(!!used);
-    let gave_up = false, before;
+    let gave_up = false, before, wants = false, late = 0;
     let state = { ...start };
     if (used) {
         for (const [, ...news] of body.news) planner.learn(...news);
@@ -206,7 +206,10 @@ export function planIt(terrain, one, { told = false, view = GENTLE, gives_up = f
         state = { x: body.me.x, y: body.me.y, z: body.me.z, yaw: body.me.yaw, pitch: body.pitch };
         if (body.wet || Math.hypot(state.x - goal.x, state.z - goal.z) < 1 && Math.abs(state.y - goal.y) < 1.3) break;
         gave_up = !!doubts && doubts.after(planner.way.floorUnder(planner.now) ? planner.way.left(planner.now) : null, HEALTH - body.me.damage);
-        if (gives_up && !gave_up) gave_up = forTheWalker(body.memory, body.state, before, goal, edges);
+        const lets_go = !can_stop || canStop(body.memory, body.state, before) || late > LETS_GO;
+        if (gives_up && !gave_up) gave_up = wants = forTheWalker(body.memory, body.state, before, goal, edges) ?? (lets_go ? false : wants);
+        late = gave_up && !lets_go ? late + 1 : 0;
+        if (!lets_go) gave_up = false;
         if (gives_up && halts && !gave_up && halt.after(body.state, before, planner.walks())) gave_up = HALTED;
         before = body.state;
         if (gave_up) break;

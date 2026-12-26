@@ -3,7 +3,7 @@ import { Wrist } from './hands.js';
 import { judged } from './judge.js';
 import { LIMITS, PERSON } from './limits.js';
 import { normal, random } from './luck.js';
-import { AIR, FULL, KEYS, UNKNOWN, touched } from './physics.js';
+import { AIR, FULL, KEYS, LEAVES, UNKNOWN, touched } from './physics.js';
 import { PLAN, Planner, arrival, newPlayer } from './planner.js';
 import { Style, readStyle } from './style.js';
 
@@ -37,6 +37,8 @@ export const EASY = {
     pitch: 6, // degrees down that it looks when nothing asks for more
     eyes_from: 0, // degrees down between which the eyes rest while it walks, as the owner wants to see it
     eyes_to: 10,
+    roofed: 22, // and the least under a roof, as run_view_slope of the walker: round each bend is ground it has not seen, and the head went down and up at each
+    rises: 14, // degrees by which it comes up again under a roof, after it had to look further down
     astray: true, // whether a try with slips starts from where slips may have brought it already
     stops: true, // whether a plan has to end where it can stop
     first: 8, // ticks it looks before it goes, from the first thing it sees. None where the next blocks of its way were seen, or if it is on its way
@@ -46,6 +48,7 @@ export const EASY = {
 const KNOWN = 8; // blocks of its way that it has to have seen to go at once
 const LOOKS = 40, NEAR = 5; // degrees to the side that are surely in view, and blocks
 const IN_VIEW = 28; // degrees up or down from the middle of the view that it surely sees
+const ROOF_FOR = 20; // ticks after the last roof
 const FEET = 60; // degrees down that show what one stands on
 const STILL = 3; // degrees by which the head may be off before it moves
 const HURT = 200, BAD = 200; // ticks for half a heart, and for what is no place for feet. At 40 it jumped down four blocks to save the way round
@@ -86,6 +89,8 @@ export class CalmPlanner extends Planner {
         this.waits = blocks.cells.includes(UNKNOWN); // it looks before it goes. Once in the air over ground it had not seen, every plan looks deadly
         this.nod = new Wrist(start.pitch ?? 0, options.view);
         this.heights = []; // degrees down that it saw itself looking
+        this.roof_for = undefined; // until it knows what is over it
+        this.came_with = start.pitch ?? 0;
         this.nods = []; // and the steps it told the mouse to go up or down
         this.nodding = options.mouse ? random((options.seed ?? 1) + 31000) : null;
         this.turned = { way: 0, at: -100 }; // the last movement of the view, and when
@@ -182,21 +187,38 @@ export class CalmPlanner extends Planner {
     _lookUpOrDown() {
         const { now, way, settings, nod, blocks, unsure } = this, question = way.question(now), here = nod.yaw;
         let pitch = Math.max(settings.eyes_from, Math.min(settings.eyes_to, this.down ?? settings.pitch));
+        const roofed = this._roofed(now);
+        if (roofed) pitch = Math.max(settings.roofed, (this.down ?? 0) - settings.rises);
+        // it goes on looking as the walker did, which knew: up from there and down again was a nod at each handover
+        else if (this.roof_for === undefined) pitch = Math.max(settings.eyes_from, Math.min(settings.roofed, this.came_with));
+        const rest = pitch;
         if (question) {
             const far = Math.hypot(question.x - now.x, question.z - now.z);
             const at = Math.max(-45, Math.min(settings.steepest, Math.atan2(now.y + 1.62 - question.y, far) * 180 / Math.PI));
             // no further than brings it into view
             pitch = Math.max(at - IN_VIEW, Math.min(at + IN_VIEW, pitch));
+            // up from there only once, when it is out
+            if (roofed) pitch = Math.max(settings.roofed, pitch);
             const key = `${question.x} ${question.y} ${question.z}`;
             this.asked = this.asked?.key === key ? this.asked : { key, near: 0 };
             if (far < 3 && ++this.asked.near > settings.stare) way.ignore(question);
         }
         if (unsure && Math.hypot(unsure.x + 0.5 - now.x, unsure.z + 0.5 - now.z) < 1.5 && unsure.others.some(([ax, az]) => blocks.get(ax, unsure.y, az) === UNKNOWN)) pitch = FEET;
         else this.unsure = null;
-        // a little further than it must, so that the next question need not move it again
-        if (this.down === undefined || Math.abs(pitch - this.down) > STILL) this.down = pitch + Math.sign(pitch - here) * (question ? 6 : 0);
+        // A little further than it must, so that the next question need not move it again. By where the eyes rest, not by where the head is
+        // just then: that changed sides as the head passed, and it nodded without end. Under a roof no further, since each bend has one
+        if (question && !roofed) pitch += Math.sign(pitch - rest) * 6;
+        if (this.down === undefined || Math.abs(pitch - this.down) > STILL) this.down = pitch;
         // a head that is about where it should be rests, however unevenly it got there
         return nod.speed || Math.abs(this.down - here) > STILL ? nod.tick(this.down) : 0;
+    }
+
+    /** Whether there is a roof over it, or was a moment ago: what is over a bend shows late. */
+    _roofed({ x, y, z }) {
+        const [cx, cz, feet] = [Math.floor(x), Math.floor(z), Math.floor(y + 0.01)], over = [2, 3, 4].map(up => this.blocks.get(cx, feet + up, cz));
+        const roof = over.some(kind => kind !== AIR && kind !== UNKNOWN && kind !== LEAVES);
+        this.roof_for = roof ? ROOF_FOR : over.includes(UNKNOWN) ? this.roof_for : Math.max(0, (this.roof_for ?? 0) - 1);
+        return this.roof_for > 0;
     }
 
     /** The mouse up and down: as uneven as to the sides, and it begins at once. */

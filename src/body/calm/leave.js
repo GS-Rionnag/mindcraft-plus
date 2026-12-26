@@ -12,6 +12,8 @@ const QUIET = 12, QUIET_EDGE = 30; // states without any, after which the calm p
 const BEGUN = 0.08, SLOW = 0.05, HALTS = 2, ABOUT_TO = 5; // blocks a state from which on it has set off, and below which it hardly moves, and for how many states
 const SETTLES = 5; // states in which what it does is not yet from what it sees
 export const HALTED = 'it came to a halt', SETS_OFF = 'it sets off'; // two more reasons to leave it to the walker
+const SLIDES = 2.5, HURTS = 3; // states of its speed that it goes on when it lets go of the keys, and blocks that it may fall
+export const LETS_GO = 20; // states that it has to get to where it can stop
 const PAST_HALT = 2.5, BRIEF = 40; // blocks from where it came to a halt to where it may go on. Twice as many each time it had gone on for no more states than these
 export const UNDER_WAY = 0.6; // and from where it set off
 
@@ -48,6 +50,23 @@ export function forTheWalker(memory, { x, y, z, yaw, on_ground }, before = { x, 
         if (edges && down > DEEP) return 'at an edge';
     }
     return null;
+}
+
+/**
+ * Whether it can let go of the keys here without a fall that hurts. The walker begins by letting go: given the body in the middle of a
+ * jump, or at a sprint a step before a rim, it went over.
+ */
+export function canStop(memory, { x, y, z, on_ground }, before = { x, z }) {
+    if (!on_ground) return false;
+    const [sx, sz] = [x + (x - before.x) * SLIDES, z + (z - before.z) * SLIDES], feet = Math.floor(y + 0.01);
+    return [-0.2, 0.2].some(dx => [-0.2, 0.2].some(dz => {
+        for (let down = 0; down <= HURTS; down++) {
+            const block = memory.get(Math.floor(sx + dx), feet - down, Math.floor(sz + dz));
+            if (!block) return false;
+            if (kindOf(block) !== AIR) return true;
+        }
+        return false;
+    }));
 }
 
 /** How far the walker brings it after one halt and the next. In a cave they came every few steps, and the body went from one to the other. */

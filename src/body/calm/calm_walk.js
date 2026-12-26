@@ -2,7 +2,7 @@ import { Worker } from 'node:worker_threads';
 import { distance, flatDistance } from '../skills/look.js';
 import { threatsTo } from '../skills/danger.js';
 import { kindOf } from './kinds.js';
-import { HALTED, Halt, forTheWalker } from './leave.js';
+import { LETS_GO, canStop, HALTED, Halt, forTheWalker } from './leave.js';
 import { LIMITS } from './limits.js';
 import { KEYS, UNKNOWN } from './physics.js';
 
@@ -133,7 +133,7 @@ export class Lookout {
 export async function calmWalk(ctx, goal, { going = false, earlier = null, edges = true, halts = true } = {}) {
     const { body } = ctx, { memory } = body, worker = thread(), id = ++walks;
     const { style: name, mood, seed: luck } = body.calm ?? {}, seed = Math.floor(Math.random() * 2 ** 31), style = name ? { name, mood, seed: (luck ?? seed) + id } : null;
-    let foes = false, states = 0, before;
+    let foes = false, states = 0, before, wants = null, late = 0;
     let state = body.state ?? await ctx.nextState(), to = goal(), low = lowOf(state, to), failed = null, left = Infinity, walks_on = false, over = false, ended;
     const doubts = new Doubts(state.health), halt = new Halt(going);
     const box = () => ({ low, size: SIZE, cells: memory.box(low, SIZE, kindOf, UNKNOWN) });
@@ -160,13 +160,20 @@ export async function calmWalk(ctx, goal, { going = false, earlier = null, edges
         const { world, dimension } = state;
         for (;;) {
             result.why = failed ? failed.message : state.world !== world || state.dimension !== dimension ? 'in another world' : notByFoot(state);
-            if (!result.why && distance(state, to) > to.radius) result.why = forTheWalker(memory, state, before, to, edges);
             if (result.why) break;
+            // what it leaves to the walker it brings to where one can stop
+            const lets_go = canStop(memory, state, before) || late > LETS_GO;
+            if (distance(state, to) > to.radius) wants = forTheWalker(memory, state, before, to, edges) ?? (lets_go ? null : wants);
+            if (wants && lets_go) {
+                result.why = wants;
+                break;
+            }
+            late = wants ? late + 1 : 0;
             if (distance(state, to) <= to.radius && state.on_ground) {
                 result.there = true;
                 break;
             }
-            if (doubts.after(left, state.health)) {
+            if (doubts.after(left, state.health) && lets_go) {
                 Object.assign(result, { why: 'it gets no nearer', stuck: true });
                 break;
             }

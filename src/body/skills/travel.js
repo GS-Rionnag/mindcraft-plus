@@ -32,6 +32,7 @@ const ON_SLOPE = 28; // degrees, when it runs down a slope after somebody
 const STEEP = 12; // blocks: a step down so near keeps the eyes from coming up, and so far past the last one they do
 const UP_FAR = 8; // blocks for which the head may stay up after a look up, as the next steps of a staircase need another
 const DEEP_FAR = 15; // blocks for which it stays as low as a look at the ground took it
+const FIRST_DOWN = 25; // degrees down that it looks at first where a walk begins
 const FIRST_LOOK = 3; // blocks from where the walk begins
 const BELOW = 3; // blocks under the feet from which a goal is looked down to
 const FAR_BELOW = 6; // blocks under the feet from which only a hole or a long way leads to it
@@ -388,15 +389,23 @@ class Traveller {
         const ahead = { x: this.state.x + (goal.x - this.state.x) / left * reach, z: this.state.z + (goal.z - this.state.z) / left * reach };
         const { unseen, at } = lineOver(this.world, this.state, ahead);
         if (!unseen) return;
-        // no further down than it takes, and the walk goes on from there
+        // No further down than it takes, and at first no further than it can come up from without a nod: that was one at the start of
+        // nearly every walk. Lower only if the ground in front does not show then, since there may be a hole. Not in a tunnel, whose floor it saw as it looked along it
         const pitch = clamp(this.glimpse({ x: at[0] + 0.5, y: Math.min(at[1], this.state.y), z: at[2] + 0.5 }), ...WALKING);
-        this.aim(yawTo(this.state, goal), pitch);
-        for (let i = 0, after = 0; i < 45 && after < 3 && this._isUnseen(ahead); i++) {
-            // the last degrees of the turn show nothing more, and take as long as all the others
-            if (i > 3 && Math.abs(this.state.pitch - pitch) < 5 && Math.abs(wrap(this.state.yaw - yawTo(this.state, goal))) < 10) after++;
-            // it sets off when it is about to see where to. After a step at once it had to stand again
-            this.hold(pitch - this.state.pitch < SOON && this._setsOff(goal) ? ['forward'] : []);
-            if ((await this.next()).aimed) after++;
+        const steps = pitch <= FIRST_DOWN || left < NEAR_GOAL ? [pitch] : this._underRoof() || this._roofAhead() ? [this.view.run_view_slope] : [FIRST_DOWN, pitch];
+        for (const down of steps) {
+            if (!this._isUnseen(ahead)) break;
+            // what is beside its feet a lower look does not show either
+            const [x, , z] = lineOver(this.world, this.state, ahead).at;
+            if (down !== steps[0] && Math.abs(wrap(yawTo(this.state, { x: x + 0.5, z: z + 0.5 }) - this.state.yaw)) > 65) break;
+            this.aim(yawTo(this.state, goal), down);
+            for (let i = 0, after = 0; i < 45 && after < 3 && this._isUnseen(ahead); i++) {
+                // the last degrees of the turn show nothing more, and take as long as all the others
+                if (i > 3 && Math.abs(this.state.pitch - down) < 5 && Math.abs(wrap(this.state.yaw - yawTo(this.state, goal))) < 10) after++;
+                // it sets off when it is about to see where to. After a step at once it had to stand again
+                this.hold(pitch - this.state.pitch < SOON && this._setsOff(goal) ? ['forward'] : []);
+                if ((await this.next()).aimed) after++;
+            }
         }
     }
 
@@ -1011,11 +1020,17 @@ class Traveller {
     async _backOff() {
         this._failed();
         const yaw = this.state.yaw * Math.PI / 180;
-        const behind = { x: this.state.x + Math.sin(yaw), y: this.state.y, z: this.state.z - Math.cos(yaw) };
-        this.hold(this._holdsUp(behind, 3.1) ? ['back'] : ['back', 'sneak']);
-        for (let i = 0; i < 4; i++) await this.next();
-        this.hold([]);
-        for (let i = 0; i < 3; i++) await this.next();
+        const back = { x: Math.sin(yaw), z: -Math.cos(yaw) };
+        const holds = (far) => this._holdsUp({ x: this.state.x + back.x * far, y: this.state.y, z: this.state.z + back.z * far }, 3.1);
+        for (let i = 0; i < 4; i++) {
+            // the view may still be turning. With the back key held it went another way then, and off a rim
+            this.hold([...keysTowards(this.state, back), ...holds(1) && holds(0.5) ? [] : ['sneak']]);
+            await this.next();
+        }
+        for (let i = 0; i < 3; i++) {
+            this.hold(this._brake({ x: this.state.x - back.x, z: this.state.z - back.z }));
+            await this.next();
+        }
         this.mark = { x: this.state.x, y: this.state.y, z: this.state.z, states: 0 };
     }
 
@@ -1202,10 +1217,12 @@ class Traveller {
         if (jump && !state.in_water && this._slidesOff(to, rise)) return this.hold(this._brake(to));
         // a jump at a run that comes down where the fall hurts is not taken: at the step it can still jump from a stand. And
         // passing close to a higher block is no reason for one
+        const aside = left > 0.3 ? off : Math.abs(wrap(yawTo(state, to) - state.yaw)); // so near it does not turn to it any more, and forward may lead away from it, as in a corner that it slid into
+        const pressed = [...aside > (look === yaw ? 45 : 15) ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : ['forward'], ...sprint ? ['sprint'] : []];
         const lands = jump && line && !state.in_water && (this.speed > 0.05 || !lineOver(this.world, state, to, -0.1).rises.length)
-            && this._comesDown(['forward', ...sprint ? ['sprint'] : []], JUMP_SPEED, true);
+            && this._comesDown(pressed, JUMP_SPEED, true);
         const needless = lands && !this._holdsUp({ ...lands, y: state.y }, JUMP_FALL, 0.05);
-        if (jump && line && !state.in_water && this.index > this.sure && (needless || this._comesDownBeside())) {
+        if (jump && line && !state.in_water && this.index > this.sure && (needless || this._comesDownBeside(pressed))) {
             // cutting the corner, the step would stop it and not its way to the side. So up the middle of the step first
             const step = moves.findIndex(({ to: [, y] }, i) => i >= this.sure && y > state.y + 0.3);
             if (step >= 0 && step < this.index) {
@@ -1222,10 +1239,7 @@ class Traveller {
         if (slow && this.speed > 0.13) return this.hold([]);
         // turning, it slides on as it went, and may slide over an edge. So it does along the side of a step it does not jump up
         if ((off > 20 || !falling && (!jump || needless)) && this._brake(to).length) return this.hold(this._brake(to));
-        // so near it does not turn to it any more, and forward may lead away from it, as in a corner that it slid into
-        const aside = left > 0.3 ? off : Math.abs(wrap(yawTo(state, to) - state.yaw));
-        const keys = aside > (look === yaw ? 45 : 15) ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : ['forward'];
-        if (sprint) keys.push('sprint');
+        const keys = [...pressed];
         this.held_running = [...keys];
         if (jump && !needless || state.in_water) keys.push('jump');
         const leaf = this._besideLeaf();
@@ -1471,13 +1485,15 @@ class Traveller {
      */
     _comesDown(keys, vy, sure = false) {
         const { state, velocity } = this;
-        const force = !keys.includes('forward') ? 0 : keys.includes('sprint') ? 0.026 : 0.02;
-        const yaw = state.yaw * Math.PI / 180;
+        const yaw = state.yaw * Math.PI / 180, has = (key) => keys.includes(key) ? 1 : 0, sprints = has('sprint');
+        // with a key to the side it does not go where it looks
+        const [ahead, right] = [has('forward') - has('back'), has('right') - has('left')], both = Math.hypot(ahead, right), force = !both ? 0 : sprints ? 0.026 : 0.02;
+        const to = both ? { x: (-Math.sin(yaw) * ahead - Math.cos(yaw) * right) / both, z: (Math.cos(yaw) * ahead - Math.sin(yaw) * right) / both } : { x: 0, z: 0 };
         let { x, y, z } = state, { x: vx, z: vz } = velocity;
         const lowest = (this.stood ?? y) - 1.1; // not of where the way began: steps up, that is the ground far below
         if (sure) { // off the ground, where a key does more, and at a sprint a jump pushes forwards
-            const push = (force === 0 ? 0 : force === 0.02 ? 0.1 : 0.33);
-            [vx, vz] = [vx * 0.546 - Math.sin(yaw) * push, vz * 0.546 + Math.cos(yaw) * push];
+            const push = !both ? 0 : sprints ? 0.13 : 0.1, leap = both && sprints ? 0.2 : 0; // the leap goes where it looks
+            [vx, vz] = [vx * 0.546 + to.x * push - Math.sin(yaw) * leap, vz * 0.546 + to.z * push + Math.cos(yaw) * leap];
             y += vy;
             if (this._inTheWay(x + vx, state.y, z)) vx = 0;
             x += vx;
@@ -1486,8 +1502,8 @@ class Traveller {
         }
         for (let i = 0; i < 30 && y > lowest; i++) {
             vy = (vy - 0.08) * 0.98;
-            vx = vx * 0.91 - Math.sin(yaw) * force;
-            vz = vz * 0.91 + Math.cos(yaw) * force;
+            vx = vx * 0.91 + to.x * force;
+            vz = vz * 0.91 + to.z * force;
             y += vy;
             if (this._inTheWay(x + vx, y, z)) vx = 0;
             x += vx;
@@ -1505,9 +1521,9 @@ class Traveller {
         return { x, z };
     }
 
-    /** Whether a jump from here with the view as it is would end in a fall that hurts. */
-    _comesDownBeside() {
-        const at = this._comesDown(['forward'], JUMP_SPEED, true);
+    /** Whether a jump from here with these keys, but not at a sprint, would end in a fall that hurts. */
+    _comesDownBeside(keys) {
+        const at = this._comesDown(keys.filter(key => key !== 'sprint'), JUMP_SPEED, true);
         return at && !this._holdsUp({ ...at, y: this.state.y }, JUMP_FALL, 0.05);
     }
 
@@ -1618,6 +1634,12 @@ class Traveller {
             }
         }
         return this.came < this.low_to || this.states < this.low_until;
+    }
+
+    /** Whether a roof begins a few steps on, where it looks. What is right over its head it has not seen when a walk begins. */
+    _roofAhead() {
+        const { x, y, z, yaw } = this.state, turn = yaw * Math.PI / 180;
+        return [1.5, 2.5, 3.5, 4.5].some(far => [2, 3, 4].some(up => isOpaque(this.memory.get(Math.floor(x - Math.sin(turn) * far), Math.floor(y + 0.01) + up, Math.floor(z + Math.cos(turn) * far)))));
     }
 
     /** In a tunnel there is nothing to see further on, and round each bend is more ground not seen yet. */

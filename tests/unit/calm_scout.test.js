@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { GroundWay } from '../../src/body/calm/ground_way.js';
 import { AIR, Blocks, FULL, LEAVES, UNKNOWN } from '../../src/body/calm/physics.js';
+import { canStop } from '../../src/body/calm/leave.js';
+import { WorldMemory } from '../../src/body/memory.js';
 import { Scout } from '../../src/body/calm/scout.js';
 
 const SEEN = [{ name: 'stone', bottom: 0, top: 1 }, { name: 'air' }];
@@ -40,4 +42,17 @@ test('its way leads round leaves, and over them where there is no other', () => 
     };
     assert.ok(over(3) < 52, `${over(3)}`); // 45 straight on
     assert.ok(over(10) > 100 && over(10) < Infinity, `${over(10)}`);
+});
+
+test('it gives the body away where it can stop, and not in a jump or at a sprint before a rim', () => {
+    const memory = new WorldMemory(), cells = [];
+    memory.enter('w', 'overworld');
+    // ground up to z = 10, and nothing for six blocks below what is behind
+    for (let x = -2; x <= 2; x++) for (let z = 0; z <= 14; z++) for (let y = 56; y <= 66; y++) cells.push(z <= 10 && y <= 63 || y === 56 ? 0 : 1, x, y, z);
+    memory.learn({ world: 'w', dimension: 'overworld', types: SEEN, cells });
+    const at = (z, more) => ({ x: 0.5, y: 64, z, on_ground: true, ...more }), run = 0.28;
+    assert.equal(canStop(memory, at(8), at(8 - run)), true);
+    assert.equal(canStop(memory, at(10.8), at(10.8 - run)), false);
+    assert.equal(canStop(memory, at(10.8), at(10.8)), true); // standing there it may
+    assert.equal(canStop(memory, at(8, { on_ground: false, y: 65 }), at(8)), false);
 });
