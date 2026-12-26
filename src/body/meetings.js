@@ -194,6 +194,7 @@ export class Meetings {
         this.held = new Map(); // id of one that is fought: the order it is fought by, though it is no longer coming, for instance
         this.tried = new Map(); // `${id} ${choice}`: until when that is not tried again
         this.clear_of = new Map(); // id: how far away it was when it was got clear of
+        this.blamed = null; // {hurts, id}: who gave the last blow, as far as one can tell
         this.clear_at = 0; // when it got clear last
         this.there = []; // ids of those that are there
         this.first_seen = new Map(); // id: when, of those
@@ -285,10 +286,13 @@ export class Meetings {
         const lately = Math.min(UNSEEN_MS, now - this.clear_at);
         const shot = hurt && !isBlow(hurt) && hurt.from !== undefined && hurt.by === undefined && !hurt.kind?.startsWith('explosion') && (hurt.ago ?? 0) * 50 < lately;
         const blow = approach.unseenBlow(lately) ?? (shot ? { from: hurt.from } : null);
-        // one that was seen on that side a moment ago is taken for the one that hit
-        const it = blow && (all.find(({ id }) => id === blow.stood) ?? all.find(entity => !entity.fresh && (shot ? isShooter(entity) : entity.away < REACHES) && Math.abs(wrap(yawTo(state, entity) - blow.from)) < SIDE));
-        if (it) it.is.hit = true;
-        else if (blow) all.push({ id: null, unseen: true, from: blow.from, away: 1, fresh: true, is: { hit: true } });
+        // one that was seen on that side a moment ago is taken for the one that hit, and stays that: later it is on another side
+        const blamed = hurt && this.blamed?.hurts === hurt.count ? this.blamed.id : null;
+        const it = blow && (all.find(({ id }) => id === blow.stood) ?? all.find(({ id }) => id === blamed) ?? all.find(entity => !entity.fresh && (shot ? isShooter(entity) : entity.away < REACHES) && Math.abs(wrap(yawTo(state, entity) - blow.from)) < SIDE));
+        if (it) {
+            it.is.hit = true;
+            this.blamed = { hurts: hurt?.count, id: it.id };
+        } else if (blow && blamed === null) all.push({ id: null, unseen: true, from: blow.from, away: 1, fresh: true, is: { hit: true } });
         return all;
     }
 

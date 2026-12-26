@@ -14,6 +14,10 @@ import { SimFight } from './helpers/sim_fight.js';
 
 // Scenes with orders as a model would write them, played by a simulated player. What was chosen is told by the lines for the owner.
 
+// time to think goes by with what is done and not with how busy the machine is, as in travel.test.js
+let clock = 0;
+performance.now = () => clock += 0.2;
+
 useVersion('26.1');
 const SWORD = [{ slot: 0, name: 'iron_sword', count: 1 }];
 const at = (type, x, z, more) => ({ type, x, z, ...more });
