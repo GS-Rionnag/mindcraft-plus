@@ -791,6 +791,31 @@ function movesTo(node) {
 }
 
 /**
+ * How near one can stand to a goal within whose radius nobody can, as to a point in the air. Null when somebody can there, or
+ * may be able to, because not all of it was seen, and when there is nothing to stand on near it either.
+ * @param {number} [further] - how far outside the radius to look, in blocks.
+ */
+export function nearestStand(world, goal, further = 10) {
+    const search = new Search(world, goal, goal, {});
+    const out = Math.ceil(goal.radius + further);
+    const [x, y, z] = [goal.x, goal.y + EPS, goal.z].map(Math.floor);
+    if (search.place(x, y, z)) return null; // known or not, its own block counts as there
+    let nearest = Infinity;
+    for (let dx = -out; dx <= out; dx++) for (let dy = -out; dy <= out; dy++) for (let dz = -out; dz <= out; dz++) {
+        // on a slab the feet are up to a block higher than the place says
+        const least = Math.hypot(dx, Math.max(0, Math.abs(dy) - 1), dz) - 1;
+        if (least > Math.min(nearest, goal.radius + further)) continue;
+        const place = search.place(x + dx, y + dy, z + dz);
+        if (!place) continue;
+        const away = search.distance(place.unknown ? { x: x + dx, height: y + dy, z: z + dz } : place);
+        if (place.unknown ? away > goal.radius : place.door || place.climb || place.under) continue;
+        if (away <= goal.radius) return null;
+        nearest = Math.min(nearest, away);
+    }
+    return nearest <= goal.radius + further ? nearest : null;
+}
+
+/**
  * Plans a way through the blocks that were seen. It never leads through or onto a block that was not. A long way takes more
  * than one of the game's states, so give it a little time in every state until it has an answer:
  *

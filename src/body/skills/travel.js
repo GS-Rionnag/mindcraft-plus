@@ -1,4 +1,4 @@
-import { Planning } from '../path/plan.js';
+import { Planning, nearestStand } from '../path/plan.js';
 import { distance, flatDistance, yawTo } from './look.js';
 import { HURTS, isHidden, lineOver, swimOver, withInferred } from './ground.js';
 import { AirSearch, SWIM_STATES, isDeep, swimLength, wayToLand, wayUp } from './air.js';
@@ -72,7 +72,8 @@ class Traveller {
         this.ctx = ctx;
         this.body = ctx.body;
         this.memory = withInferred(ctx.body.memory);
-        this.goal = goal;
+        // as near as one can stand, where nobody can stand as near as was asked
+        this.goal = () => this.wide ? { ...goal(), radius: this.wide } : goal();
         this.ignore = []; // points where looking taught nothing
         this.blocked = new Map(); // blocks a move to failed, and how often
         this.failures = 0;
@@ -506,8 +507,13 @@ class Traveller {
     _think(goal) {
         this._feel();
         const { state } = this;
+        if (this.fixed && !this.wide) {
+            // without this it looked for a way to a point in the air under the ground, for 230 blocks
+            const near = nearestStand(this.memory, goal);
+            if (near !== null) this.wide = near + 0.5;
+        }
         const from = this._foothold();
-        const planning = new Planning(this.world, from, goal, { previous: this.plan?.look, ignore: this.ignore, breath: clamp(Math.floor(state.air / 15), 3, 20) });
+        const planning = new Planning(this.world, from, this.goal(), { previous: this.plan?.look, ignore: this.ignore, breath: clamp(Math.floor(state.air / 15), 3, 20) });
         this.thinking = { planning, goal, learned: this.memory.learned, walk_on: this.plan?.status === 'partial' && this._careless() };
         this.replan = false;
     }
@@ -1607,13 +1613,16 @@ class Traveller {
  * @param {function(): {x, y, z, radius}} goal
  * @param {Object} [options]
  * @param {boolean} [options.stay] - when it got there it may end in water, since the caller goes on from there.
+ * @param {boolean} [options.fixed] - the goal stays where it is, so when nobody can stand near enough it goes as near as one can.
  * @param {number} [options.search] - how many blocks to walk without getting nearer before it gives up. Far when not given.
  * @returns {Promise<{reason: string | null, water?: 'land' | 'afloat' | 'no air'}>} reason: why it did not get there, in
  *   words, or null when it did. water: where it ended when that was in deep water at first.
  */
-export async function travel(ctx, goal, { stay = false, search } = {}) {
+export async function travel(ctx, goal, { stay = false, search, fixed = false } = {}) {
     const traveller = new Traveller(ctx, goal, search);
-    const reason = await traveller.run(stay);
+    traveller.fixed = fixed;
+    let reason = await traveller.run(stay);
+    if (reason === null && traveller.wide) reason = `there is nothing to stand on within ${Math.round(goal().radius * 10) / 10} blocks of it, and this is as near as you can stand`;
     const { water } = traveller;
     await ctx.body.hold(water === 'afloat' || water === 'no air' ? ['jump'] : []);
     return { reason, water };

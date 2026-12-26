@@ -20,7 +20,7 @@ export async function goTo(ctx, { target, closeness = 3, range = 64 }) {
     const found = await find(ctx, target, range, true);
     if (!found) return;
     const before = await ctx.nextState();
-    const { reason, water } = await journey(ctx, found, closeness, { search: target.block_loc ? undefined : BY_TYPE });
+    const { reason, water } = await journey(ctx, found, closeness, { search: target.block_loc ? undefined : BY_TYPE, fixed: !!found.block });
     let state = await ctx.nextState();
     for (let i = 0; i < 10; i++) { // comes to a stand
         const next = await ctx.nextState();
@@ -90,21 +90,21 @@ export async function travelTo(ctx, target, near, search) {
 }
 
 /** The same, with more of what came of it: {reason, water}, as travel has it. stay: it may end in deep water. */
-async function journey(ctx, target, near, { stay = false, search }) {
+async function journey(ctx, target, near, { stay = false, search, fixed }) {
     const { sees_all } = ctx.body;
     if (search === BY_TYPE && sees_all) {
         // following a player who walks on takes longer than getting to what stays where it is
         search = (target.entity?.player ? MAX_SEARCH : SEARCH_BY_TYPE) + 2 * distance(groundOf(ctx, target), await ctx.nextState());
-        const first = await journey(ctx, target, near, { stay, search });
+        const first = await journey(ctx, target, near, { stay, search, fixed });
         if (first.reason !== NO_WAY || first.water === 'no air') return first;
         await learnAhead(ctx, groundOf(ctx, target), 0, FAR_ASIDE);
-        const second = await journey(ctx, target, near, { stay, search });
+        const second = await journey(ctx, target, near, { stay, search, fixed });
         return { ...second, water: second.water ?? (second.reason ? first.water : undefined) };
     }
     if (search === BY_TYPE) search = undefined;
     // far down is not sent without asking, and without a search all of the way has to be known
     if (sees_all) await learnAhead(ctx, groundOf(ctx, target), search === undefined ? AHEAD : 6);
-    return travel(ctx, goalAt(ctx, target, near), { stay, search });
+    return travel(ctx, goalAt(ctx, target, near), { stay, search, fixed });
 }
 
 function goalAt(ctx, target, near) {
