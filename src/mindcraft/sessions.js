@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, statSync, copyFileSync, utimesSync, rmSync, readFileSync, writeFileSync, renameSync, openSync, readSync, closeSync, appendFileSync } from 'fs';
 import path from 'path';
+import { SEE_ALL_FOLDER, TOLD_FILE, joinTold } from '../body/see_all_folder.js';
 
 // Sessions: a set of agents and all they have on disk, saved under a name and loaded again later.
 //
@@ -40,7 +41,8 @@ export const sessionBots = (name) => path.join(sessionDir(name), 'bots');
 export function syncDir(from, to) {
     mkdirSync(to, { recursive: true });
     let copied = 0;
-    const names = new Set(readdirSync(from));
+    // what see-all writes down is deleted when that ends, which a copy would outlast
+    const names = new Set(readdirSync(from).filter(name => name !== SEE_ALL_FOLDER));
     for (const name of names) {
         const source = path.join(from, name), target = path.join(to, name);
         const stat = statSync(source);
@@ -202,7 +204,12 @@ export function restoreSession(name) {
     const dir = sessionDir(name);
     for (const agent of session.agents) {
         const saved = path.join(dir, 'bots', agent.name), working = path.join(dirs.bots, agent.name);
-        if (existsSync(saved)) syncDir(saved, working);
+        if (!existsSync(saved)) continue;
+        // a session does not take back what an outside agent was told since, so that is still refused after a load
+        const told = path.join(working, TOLD_FILE);
+        const before = existsSync(told) ? readFileSync(told, 'utf8') : null;
+        syncDir(saved, working);
+        if (before !== null) writeFileSync(told, joinTold(before, existsSync(told) ? readFileSync(told, 'utf8') : null));
     }
     let conversations = {};
     try { conversations = JSON.parse(readFileSync(path.join(dir, 'conversations.json'), 'utf8')); } catch { /* none were saved */ }

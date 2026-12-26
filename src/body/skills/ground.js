@@ -132,3 +132,22 @@ export function swimOver(world, from, to, y) {
     }
     return true;
 }
+
+/** Whether nothing shows through a block, as far as is known. */
+export const isOpaque = (block) => block?.bottom === 0 && block.top >= 1 && !block.climbable && block.open === undefined && !/glass|leaves/.test(block.name);
+
+/** Whether known blocks hide the block at a position from the player's eye. */
+export function isHidden(world, state, [x, y, z]) {
+    const eye = [state.x, state.eye, state.z];
+    // the middle and the six sides, those on the far side too, which does no harm
+    return [[0.5, 0.5, 0.5], [0.05, 0.5, 0.5], [0.95, 0.5, 0.5], [0.5, 0.05, 0.5], [0.5, 0.95, 0.5], [0.5, 0.5, 0.05], [0.5, 0.5, 0.95]].every(([ax, ay, az]) => {
+        const way = [x + ax - eye[0], y + ay - eye[1], z + az - eye[2]];
+        const steps = Math.ceil(Math.hypot(...way) / 0.15);
+        for (let i = 1; i < steps; i++) {
+            const cell = way.map((v, axis) => Math.floor(eye[axis] + v * i / steps));
+            if (cell[0] === x && cell[1] === y && cell[2] === z) return false;
+            if (isOpaque(world.get(...cell))) return true;
+        }
+        return false;
+    });
+}
