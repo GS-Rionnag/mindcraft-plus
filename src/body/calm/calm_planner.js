@@ -1,0 +1,343 @@
+import { GROUND, GroundWay, downCost } from './ground_way.js';
+import { Wrist } from './hands.js';
+import { judged } from './judge.js';
+import { kindOf } from './kinds.js';
+import { LIMITS, PERSON } from './limits.js';
+import { normal, random } from './luck.js';
+import { AIR, FULL, KEYS, UNKNOWN, touched } from './physics.js';
+import { PLAN, Planner, arrival, newPlayer } from './planner.js';
+
+/**
+ * What the calm planner goes by. A movement costs ticks, so that hands and view do nothing for nothing. Tuned on the lab's
+ * practice ground against what recorded players do, and not against the time alone.
+ */
+export const EASY = {
+    ...PLAN,
+    ...GROUND,
+    again: 5, // ticks after which it works out the way again, if it saw something new
+    most: 500, // places that it goes over in one tick to work out the way
+    stare: 20, // ticks near something it wants to see, after which it gives that up
+    unseen: 12, // ticks that a plan costs which ends at something it has not seen
+    effort: {
+        turn: 0.03, // for a degree
+        start: 0.1, // for setting the view in motion
+        back: 1.5, // for turning it the other way right after
+        rest: 10, // ticks after which a turn the other way is a new turn and no shaking
+        press: 0.3, // for a key that goes down
+        jump: 1, // for a jump. It hopped on the spot, since in the air it needs no ground it has not seen
+        side: 0.1, // for a tick with a key to the side
+        backwards: 0.3, // and for one with the key back
+    },
+    keep: 0.5, // ticks by which another plan has to be better than the one it is at
+    quiet: 0.15, // part of the changes to a plan which make it calmer
+    along: 0.05, // part of the plans tried that look along the way and walk
+    pitch: 6, // degrees down that it looks when nothing asks for more
+    eyes_from: 0, // degrees down between which the eyes rest while it walks, as the owner wants to see it
+    eyes_to: 10,
+    astray: true, // whether a try with slips starts from where slips may have brought it already
+    stops: true, // whether a plan has to end where it can stop
+    first: 8, // ticks it looks before it goes, from the first thing it sees. None where the next blocks of its way were seen
+    drop: 5, // and so many more before it lets itself down where it cannot get up again
+    eyes: 0.05, // ticks for a degree by which the view, at the end of a plan, misses something near that it has to see
+};
+const KNOWN = 8; // blocks of its way that it has to have seen to go at once
+const LOOKS = 40, NEAR = 5; // degrees to the side that are surely in view, and blocks
+const IN_VIEW = 28; // degrees up or down from the middle of the view that it surely sees
+const FEET = 60; // degrees down that show what one stands on
+const STILL = 3; // degrees by which the head may be off before it moves
+const HURT = 40, BAD = 200; // ticks for half a heart, and for what is no place for feet
+const LEVEL = 1.05; // blocks down that one can jump up again
+const DEEP = 3; // blocks one may drop
+const HALT = 10; // ticks in which one comes to rest
+const SNEAKLESS = 127 & ~KEYS.sneak; // ducked, it got into gaps too low to stand in, where the way knows no floor, and stayed there
+const ASIDE = KEYS.left | KEYS.right;
+const STEP = LIMITS.degrees_per_step;
+
+const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
+
+/** The planner over natural ground, by what was seen of it. It is moved by a person's hands and looks as a person does. */
+export class CalmPlanner extends Planner {
+    /**
+     * @param {Blocks} blocks - what is known, which is kept up to date with learn()
+     * @param {{start: {x, y, z, yaw}, goal: {x, y, z}}} walk - in the box's own numbers
+     */
+    constructor(blocks, { start, goal }, { settings = EASY, allowed = SNEAKLESS, ...options } = {}) {
+        super({ blocks, start, goal: null }, new GroundWay(blocks, goal, settings), { settings, allowed, ...options });
+        this._aimFor(goal);
+        this.blocks = blocks;
+        this.before = {};
+        this.halt = newPlayer(this.course);
+        this.waits = blocks.cells.includes(UNKNOWN); // it looks before it goes. Once in the air over ground it had not seen, every plan looks deadly
+        this.nod = new Wrist(start.pitch ?? 0, options.view);
+        this.heights = []; // degrees down that it saw itself looking
+        this.nods = []; // and the steps it told the mouse to go up or down
+        this.nodding = options.mouse ? random((options.seed ?? 1) + 31000) : null;
+        this.turned = { way: 0, at: -100 }; // the last movement of the view, and when
+        this.out.down = 0; // mouse steps down
+    }
+
+    _aimFor(goal) {
+        const half = Math.max(0.5, (goal.radius ?? 0) * 0.6); // the biggest square in the circle, nearly
+        this.course.goal = { x1: goal.x - half, x2: goal.x + half, z1: goal.z - half, z2: goal.z + half };
+        this.up = goal.y;
+    }
+
+    /** Blocks that were seen, as the bot's memory gets them. `low` is where the box begins in the world. */
+    learn(types, cells, low = { x: 0, y: 0, z: 0 }) {
+        const { blocks, way } = this;
+        this.first ??= this.did.length;
+        const kinds = types.map(kindOf);
+        for (let i = 0; i < cells.length; i += 4) {
+            const [x, y, z] = [cells[i + 1] - low.x, cells[i + 2] - low.y, cells[i + 3] - low.z];
+            if (x < 0 || y < 0 || z < 0 || x >= blocks.width || y >= blocks.height || z >= blocks.length || blocks.get(x, y, z) === kinds[cells[i]]) continue;
+            blocks.set(x, y, z, kinds[cells[i]]);
+            way.changed(x, z);
+        }
+    }
+
+    /** Goes on in another box, which begins `by` further on, or to another goal. */
+    move(blocks, goal, by = { x: 0, y: 0, z: 0 }) {
+        const { x, y, z } = by, shift = (at) => { at.x -= x; at.y -= y; at.z -= z; };
+        for (const at of new Set([this.known, this.now, this.course.start, ...this.seen.slice(-this.delay - 2)])) shift(at);
+        for (const player of [this.known, this.now, this.trial, this.halt]) player.blocks = blocks;
+        if (this.level !== undefined) this.level -= y;
+        this.course.blocks = this.blocks = blocks;
+        this._aimFor(goal);
+        this.way = new GroundWay(blocks, goal, this.settings);
+        this.unsure = this.asked = null;
+    }
+
+    _sense(t, state) {
+        super._sense(t, state);
+        this.heights.push(state.pitch ?? 0);
+        if (!this.nodding || t < this.delay) return;
+        // where the head must be by now
+        this.nod.yaw = this.heights[t - this.delay];
+        for (let i = t - this.delay; i < t; i++) this.nod.yaw += this.nods[i] * STEP;
+    }
+
+    skip(t, state) {
+        super.skip(t, state);
+        this._nod(0);
+        return this.out;
+    }
+
+    ahead(count) {
+        return super.ahead(count).map(one => ({ ...one, down: 0 }));
+    }
+
+    /** Ticks that it looks before its first step. */
+    _looks(now) {
+        const { way, settings } = this, from = way.floorUnder(now);
+        for (let node = from; node?.to && Math.hypot(node.x - now.x, node.z - now.z) < NEAR; node = node.to) if (node.y - node.to.y > LEVEL) return settings.first + settings.drop;
+        return !from || way.question(now, KNOWN) ? settings.first : 0;
+    }
+
+    _prepare(t) {
+        const { way, now, settings, wrist } = this, felt = this.seen[t - this.delay] ?? this.course.start;
+        this._feel(felt);
+        this._guess(felt);
+        if (way.job || t % settings.again === 0) way.plan(now, settings.most);
+        if (t % 40 === 0 && !way.floorUnder(now)) way.askAgain();
+        if (this.waits && this.first !== undefined && t > this.first + this._looks(now)) this.waits = false;
+        const to = way.next(now), way_on = Math.atan2(now.x - to.x, to.z - now.z) * 180 / Math.PI;
+        this.along = Math.hypot(to.x - now.x, to.z - now.z) < 0.5 ? undefined : wrist.yaw + wrap(way_on - wrist.yaw);
+        const asked = way.question(now, NEAR);
+        this.to_see = asked && Math.hypot(asked.x - now.x, asked.z - now.z) > 0.4 ? asked : null;
+    }
+
+    _finish(t, out, was_late) {
+        if (out.mouse) this.turned = { way: Math.sign(out.mouse), at: t };
+        this._nod(was_late ? 0 : this._lookUpOrDown());
+    }
+
+    /** The eyes rest straight ahead, or a little down. The head moves only to see something that is out of view. @returns mouse steps */
+    _lookUpOrDown() {
+        const { now, way, settings, nod, blocks, unsure } = this, question = way.question(now), here = nod.yaw;
+        let pitch = Math.max(settings.eyes_from, Math.min(settings.eyes_to, this.down ?? settings.pitch));
+        if (question) {
+            const far = Math.hypot(question.x - now.x, question.z - now.z);
+            const at = Math.max(-45, Math.min(55, Math.atan2(now.y + 1.62 - question.y, far) * 180 / Math.PI));
+            // no further than brings it into view
+            pitch = Math.max(at - IN_VIEW, Math.min(at + IN_VIEW, pitch));
+            const key = `${question.x} ${question.y} ${question.z}`;
+            this.asked = this.asked?.key === key ? this.asked : { key, near: 0 };
+            if (far < 3 && ++this.asked.near > settings.stare) way.ignore(question);
+        }
+        if (unsure && Math.hypot(unsure.x + 0.5 - now.x, unsure.z + 0.5 - now.z) < 1.5 && unsure.others.some(([ax, az]) => blocks.get(ax, unsure.y, az) === UNKNOWN)) pitch = FEET;
+        else this.unsure = null;
+        // a little further than it must, so that the next question need not move it again
+        if (this.down === undefined || Math.abs(pitch - this.down) > STILL) this.down = pitch + Math.sign(pitch - here) * (question ? 6 : 0);
+        // a head that is about where it should be rests, however unevenly it got there
+        return nod.speed || Math.abs(this.down - here) > STILL ? nod.tick(this.down) : 0;
+    }
+
+    /** The mouse up and down: as uneven as to the sides, and it begins at once. */
+    _nod(steps) {
+        this.nods.push(steps);
+        this.out.down = steps && this.nodding ? Math.round(steps * (1 + normal(this.nodding) * PERSON.mouse_noise)) : steps;
+    }
+
+    /** One does not see one's own feet, but there is room where the body is. */
+    _feel({ x, y, z }) {
+        const { blocks, way } = this, feet = Math.floor(y + 0.01);
+        for (const dx of [-0.29, 0.29]) for (const dz of [-0.29, 0.29]) for (const at of [feet, feet + 1]) {
+            const [cx, cz] = [Math.floor(x + dx), Math.floor(z + dz)];
+            if (blocks.get(cx, at, cz) !== UNKNOWN) continue;
+            blocks.set(cx, at, cz, AIR);
+            way.changed(cx, cz);
+        }
+    }
+
+    /** Ground under the middle, if none that it knows can hold it. Guessed at the corners too, it jumped off edges from there */
+    _guess({ x, y, z }) {
+        const { blocks, way } = this, feet = Math.floor(y + 0.01), cx = Math.floor(x), cz = Math.floor(z);
+        if (!this.known.on_ground || Math.abs(y - feet) > 0.01 || blocks.get(cx, feet - 1, cz) !== UNKNOWN || this._held({ x, y: feet, z })) return;
+        // the middle can be past the side of the block that holds it, so it has to look down
+        this.unsure = { x: cx, y: feet - 1, z: cz };
+        this.unsure.others = [-0.3, 0.3].flatMap(dx => [-0.3, 0.3].map(dz => [Math.floor(x + dx), Math.floor(z + dz)])).filter(([ax, az]) => (ax !== cx || az !== cz) && blocks.get(ax, feet - 1, az) === UNKNOWN);
+        blocks.set(cx, feet - 1, cz, FULL);
+        way.changed(cx, cz);
+    }
+
+    /** It is not where it reckoned: something was in the way, or was not. Then its speed is what it was seen to do. */
+    _correct(at, before) {
+        const { known } = this;
+        const drag = known.on_ground ? 0.546 : 0.91;
+        known.vx = (at.x - before.x) * drag;
+        known.vz = (at.z - before.z) * drag;
+        known.vy = known.on_ground ? -0.0784 : (at.y - before.y - 0.08) * 0.98;
+        super._correct(at);
+    }
+
+    /** Whether a block that is known is under the feet. */
+    _held({ x, y, z }) {
+        for (const dx of [-0.3, 0.3]) for (const dz of [-0.3, 0.3]) {
+            const kind = this.blocks.get(Math.floor(x + dx), Math.ceil(y) - 1, Math.floor(z + dz));
+            if (kind !== AIR && kind !== UNKNOWN) return true;
+        }
+        return false;
+    }
+
+    /** Half hearts that it may cost to come down from here with no key pressed, if what nobody saw is empty. `landing` is where. */
+    _fall({ x, y, z, vx, vy, vz, fallen }) {
+        const { blocks } = this, top = y + fallen;
+        this.landing = null;
+        for (let t = 0; t < 60 && y > 0; t++) {
+            const lowest = y + vy;
+            x += vx;
+            z += vz;
+            let floor = 0;
+            for (const dx of [-0.3, 0.3]) for (const dz of [-0.3, 0.3]) {
+                const cx = Math.floor(x + dx), cz = Math.floor(z + dz);
+                for (let at = Math.ceil(y - 0.01) - 1; vy < 0 && at >= Math.floor(lowest); at--) {
+                    const kind = blocks.get(cx, at, cz);
+                    if (kind !== AIR && kind !== UNKNOWN) floor = Math.max(floor, at + 1);
+                }
+            }
+            if (floor) {
+                this.landing = { x, y: floor, z };
+                return Math.max(0, top - floor - 3.2);
+            }
+            y = lowest;
+            vy = (vy - 0.08) * 0.98;
+            vx *= 0.91;
+            vz *= 0.91;
+        }
+        return top;
+    }
+
+    /**
+     * The same if it lets go of the keys here, on the ground. Every plan has to end where that is safe: then there is always
+     * something safe to do in the next tick. Plans that ended a step before an edge went over it by their speed alone.
+     */
+    _stop(from) {
+        const { halt } = this;
+        Object.assign(halt, from);
+        for (let t = 0; t < HALT; t++) {
+            touched.unknown = touched.bad = false;
+            halt.tick(t < this.later ? halt.keys : 0); // the fingers are as late as ever
+            if (touched.bad) return BAD / HURT;
+            if (!halt.on_ground || touched.unknown && !this._held(halt)) return this._fall(halt);
+            if (Math.abs(halt.vx) + Math.abs(halt.vz) < 0.01) break;
+        }
+        return 0;
+    }
+
+    /** Ticks for coming down from a height onto this place: the same as the way reckons for it, so that neither talks the other into it. */
+    _down(from, fallen, at) {
+        const { way, settings } = this, down = Math.max(from - at.y, fallen > DEEP ? fallen : 0);
+        if (down <= LEVEL) return 0;
+        return downCost({ ...settings, hurt: 0 }, down, way.floorUnder(at)?.ahead ?? 0) / settings.pace;
+    }
+
+    /** Ticks that it costs to end up looking past what it has to see. */
+    _blind({ x, z, yaw }) {
+        const { to_see: to } = this;
+        if (!to) return 0;
+        const off = Math.abs(wrap(Math.atan2(x - to.x, to.z - z) * 180 / Math.PI - yaw));
+        return Math.max(0, off - LOOKS) * this.settings.eyes;
+    }
+
+    /** Ticks to the goal if it did this, and what the movements cost. */
+    _try(plan, luck = -1) {
+        const start = luck < 0 ? null : this._start(luck), unsteady = start?.unsteady, mouse = start?.mouse;
+        const { trial, way, course: { goal }, settings, did, later, before } = this, { effort } = settings, n = did.length;
+        Object.assign(trial, start?.player ?? this.now);
+        const fingers = (this.other_fingers ??= this.fingers.copy()).become(this.fingers), wrist = Object.assign(this.other_wrist ??= new Wrist(0), this.wrist), hurt = trial.damage, told = this.told_keys ??= [];
+        let steps_before = did[n - 1]?.mouse ?? 0, stood = this.level ?? trial.y, toil = 0, paid = false, pressed = this.told ?? 0, { way: turned, at: turned_at } = this.turned;
+        for (let t = 0; t < settings.ahead; t++) {
+            before.x = trial.x;
+            before.y = trial.y;
+            before.z = trial.z;
+            before.fallen = trial.fallen;
+            before.vx = trial.vx;
+            before.vz = trial.vz;
+            before.vy = trial.vy;
+            before.yaw = trial.yaw;
+            before.on_ground = trial.on_ground;
+            before.keys = trial.keys;
+            const steps = wrist.tick(plan.yaw[t]), keys = told[t] = fingers.tick(plan.keys[t]);
+            const turn = (mouse ? mouse.tick(steps) : this.mouse ? steps_before : steps) * STEP;
+            steps_before = steps;
+            if (steps) {
+                const way_now = Math.sign(steps), rested = n + t - turned_at;
+                toil += Math.abs(steps) * STEP * effort.turn;
+                if (rested > 1) toil += effort.start;
+                if (turned && way_now !== turned && rested <= effort.rest) toil += effort.back;
+                [turned, turned_at] = [way_now, n + t];
+            }
+            for (let down = keys & ~pressed; down; down &= down - 1) toil += effort.press;
+            if (keys & ASIDE) toil += effort.side;
+            if (keys & KEYS.back) toil += effort.backwards;
+            pressed = keys;
+            touched.unknown = touched.bad = false;
+            trial.tick(unsteady ? unsteady.tick(keys) : t < later ? did[n + t - later]?.keys ?? 0 : told[t - later], turn);
+            if (!this.close && this.any_hole) this.close = this._nearHole(trial.x, trial.z);
+            if (trial.jumped) {
+                toil += effort.jump;
+                paid = true;
+            }
+            // a jump against a roof is what makes one fast there, and not hopping about
+            if (trial.hit_ceiling && paid) {
+                toil -= effort.jump;
+                paid = false;
+            }
+            if (touched.bad) return toil + BAD + settings.ahead - t + way.left(trial) / settings.pace;
+            // beside it, what was not seen is a wall. But nobody knows whether it holds a foot, or stops a head: a plan that
+            // needs that ends before it
+            if (touched.unknown && (trial.hit_ceiling || trial.on_ground && !this._held(trial))) {
+                return toil + this._blind(before) + t + settings.unseen + judged(this.table, way, before, settings.pace) + HURT * (trial.damage - hurt + (settings.stops && before.on_ground ? this._stop(before) : this._fall(before)));
+            }
+            if (trial.on_ground) {
+                if (stood - trial.y > LEVEL) toil += this._down(stood, before.fallen + before.y - trial.y, trial);
+                stood = trial.y;
+            }
+            const part = trial.x > goal.x1 - 1 && trial.x < goal.x2 + 1 && trial.z > goal.z1 - 1 && trial.z < goal.z2 + 1 ? arrival(goal, before.x, before.z, trial) : -1;
+            if (part >= 0 && Math.abs(trial.y - this.up) < 1.3) return toil + t + part + HURT * (trial.damage - hurt);
+        }
+        const fall = !trial.on_ground ? this._fall(trial) : settings.stops && this.any_hole && this._nearHole(trial.x, trial.z) ? this._stop(trial) : 0;
+        if (!trial.on_ground && this.landing) toil += this._down(stood, trial.fallen + trial.y - this.landing.y, this.landing);
+        return toil + this._blind(trial) + settings.ahead + judged(this.table, way, trial, settings.pace) + HURT * (trial.damage - hurt + fall);
+    }
+}

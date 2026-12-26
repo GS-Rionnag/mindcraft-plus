@@ -1,0 +1,142 @@
+import { Worker } from 'node:worker_threads';
+import { distance, flatDistance } from '../skills/look.js';
+import { kindOf } from './kinds.js';
+import { LIMITS } from './limits.js';
+import { KEYS, UNKNOWN } from './physics.js';
+
+// Walks over dry ground by the calm planner (calm_planner.js), which thinks in a thread of its own (thinker.js). It knows
+// neither water nor ladders nor doors, and says so: then the walker of travel.js gets the body past them.
+
+export const SIZE = { width: 96, height: 64, length: 96 }; // the piece of world it plans in, in blocks
+export const EDGE = 24; // blocks from its side at which it takes the next piece, if the goal is not in this one
+const NO_NEARER = 160; // states without getting nearer, after which it gives up
+const NO_WAY = 40; // and states in which it knows no way at all
+const HUNGRY = 6; // food at which nobody can sprint
+const NAMES = Object.keys(KEYS);
+
+let thinker = null, walks = 0;
+
+/** The thread, made at the first walk and kept. It keeps no program from ending. */
+function thread() {
+    if (!thinker) {
+        thinker = new Worker(new URL('thinker.js', import.meta.url));
+        thinker.setMaxListeners(20);
+        thinker.on('error', error => {
+            console.error('The calm planner failed:', error);
+            thinker = null;
+        });
+        thinker.unref();
+    }
+    return thinker;
+}
+
+/** Gets the thread ready, which takes it a second or two. */
+export const getReady = () => { thread(); };
+
+/** Where the piece of world begins, in which both the body and what is ahead of it are. */
+export function lowOf(state, goal) {
+    const far = flatDistance(goal, state), ahead = far && Math.min(far / 2, 22) / far;
+    return {
+        x: Math.floor(state.x + (goal.x - state.x) * ahead - SIZE.width / 2),
+        y: Math.floor(state.y - SIZE.height / 2 + Math.max(-16, Math.min(16, (goal.y - state.y) / 2))),
+        z: Math.floor(state.z + (goal.z - state.z) * ahead - SIZE.length / 2),
+    };
+}
+
+export const room = (low, at) => Math.min(at.x - low.x, low.x + SIZE.width - at.x, at.z - low.z, low.z + SIZE.length - at.z);
+
+/** Why it cannot walk from here, or null. */
+export function notByFoot({ in_water, climbing, food }) {
+    return in_water ? 'in water' : climbing ? 'on a ladder' : food <= HUNGRY ? 'too hungry to sprint' : null;
+}
+
+/** Whether the calm planner should leave the rest to the walker: it gets no nearer, sees no way or was hurt badly. */
+export class Doubts {
+    constructor(health) {
+        this.health = health;
+        this.anew();
+    }
+
+    /** The goal or the piece of world is another one now. */
+    anew() {
+        this.nearest = Infinity;
+        this.since = this.lost = 0;
+    }
+
+    /** @param {number | null} left - the way that is left, null if it knows none  @returns {boolean} whether to give up */
+    after(left, health) {
+        this.lost = left === null ? this.lost + 1 : 0;
+        if (left !== null && left < this.nearest - 1) [this.nearest, this.since] = [left, 0];
+        else this.since++;
+        return this.since > NO_NEARER || this.lost > NO_WAY || this.health - health >= this.health / 2;
+    }
+}
+
+/**
+ * @param {boolean} [options.going] - it was on its way already, so it does not look around before it goes.
+ * @param {function(): {x, y, z, radius}} goal - asked again and again, since what is walked to can move
+ * body.calm.how can hold other settings and another view for the planner, for the lab to compare.
+ * @returns {Promise<{there: boolean, why?: string, stuck?: boolean, thinking?: Object}>} thinking: how long the ticks took it
+ */
+export async function calmWalk(ctx, goal, { going = false } = {}) {
+    const { body } = ctx, { memory } = body, worker = thread(), id = ++walks;
+    let state = await ctx.nextState(), to = goal(), low = lowOf(state, to), failed = null, left = Infinity, over = false, ended;
+    const doubts = new Doubts(state.health);
+    const box = () => ({ low, size: SIZE, cells: memory.box(low, SIZE, kindOf, UNKNOWN) });
+    const thinking = new Promise(resolve => { ended = resolve; });
+    const answer = (message) => {
+        if (message.id !== id) return;
+        if (message.ended) return ended(message.ended);
+        if (over) return; // else the last steps came after it had let go, and it ran on for some blocks
+        ({ left } = message);
+        const { degrees_per_pixel: pixel = LIMITS.degrees_per_step } = state, pixels = (steps) => Math.round(steps * LIMITS.degrees_per_step / pixel);
+        body.play(message.steps.map(({ keys, mouse, down }) => ({ keys: NAMES.filter(name => keys & KEYS[name]), right: pixels(mouse), down: pixels(down) })), message.from).catch(error => { failed ??= error; });
+    };
+    const gone = (error) => {
+        failed ??= error;
+        ended(null);
+    };
+    const seen = ({ types, cells }) => worker.postMessage({ what: 'seen', types, cells });
+    worker.on('message', answer);
+    worker.on('error', gone);
+    memory.on('seen', seen);
+    const result = { there: false };
+    try {
+        worker.postMessage({ what: 'begin', id, box: box(), start: { ...state }, goal: to, how: body.calm?.how, going, seed: Math.floor(Math.random() * 2 ** 31) });
+        const { world, dimension } = state;
+        for (;;) {
+            result.why = failed ? failed.message : state.world !== world || state.dimension !== dimension ? 'in another world' : notByFoot(state);
+            if (result.why) break;
+            if (distance(state, to) <= to.radius && state.on_ground) {
+                result.there = true;
+                break;
+            }
+            if (doubts.after(left, state.health)) {
+                Object.assign(result, { why: 'it gets no nearer', stuck: true });
+                break;
+            }
+            const now = goal(), beyond = room(low, now) < 4;
+            if (beyond && room(low, state) < EDGE || Math.abs(state.y - low.y - SIZE.height / 2) > 22) {
+                [to, low] = [now, lowOf(state, now)];
+                worker.postMessage({ what: 'move', box: box(), goal: to });
+                doubts.anew();
+            } else if (distance(now, to) > 1.5) {
+                to = now;
+                worker.postMessage({ what: 'move', goal: to });
+                doubts.anew();
+            }
+            const { tick, x, y, z, yaw, pitch } = state;
+            worker.postMessage({ what: 'state', state: { tick, x, y, z, yaw, pitch } });
+            state = await ctx.nextState();
+        }
+    } finally {
+        over = true;
+        memory.off('seen', seen);
+        worker.postMessage({ what: 'end' });
+        if (body.has_control) await body.hold([]).catch(() => {});
+        result.thinking = await thinking;
+        worker.off('message', answer);
+        worker.off('error', gone);
+    }
+    return result;
+}

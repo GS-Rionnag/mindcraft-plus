@@ -13,7 +13,9 @@
         "run_view_up, run_view_down: how many degrees below straight ahead it looks while it walks or runs over level ground, at least and at most. With 35 only the next few blocks show.",
         "run_view_slope: the same, at least, in tunnels, where each bend has more ground it has not seen.",
         "run_view_slope_blocks: for how many blocks after the last such place it keeps looking there, as long as there is a roof over it. With fewer the head goes up and down more often.",
-        "run_view_glimpse_ms: how long the first look at the ground takes, where a walk begins under a roof. In the open the first look has no such time."
+        "run_view_glimpse_ms: how long the first look at the ground takes, where a walk begins under a roof. In the open the first look has no such time.",
+        "presses_per_second: how often it presses one key at most. shortest_press_ms, shortest_pause_ms: how long a key is down and up at least. The game looks at the keys every 50 ms, so they are rounded up to that.",
+        "unevenness_ms: how far a key comes too early or too late, as a rule. late_keys_percent: how many come 50 ms late on top. These five are only for the calm walk, and hold from the next start of the bot."
     ],
     "person": {
         "look_reaction_ms": 200,
@@ -30,6 +32,11 @@
         "run_view_down": 10,
         "run_view_slope": 22,
         "run_view_slope_blocks": 40,
-        "run_view_glimpse_ms": 500
+        "run_view_glimpse_ms": 500,
+        "presses_per_second": 7,
+        "shortest_press_ms": 100,
+        "shortest_pause_ms": 50,
+        "unevenness_ms": 25,
+        "late_keys_percent": 5
     }
 }

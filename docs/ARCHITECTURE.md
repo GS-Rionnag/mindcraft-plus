@@ -328,6 +328,12 @@ OutsideAgents ─────┘                  src/body/skills/              
   swing at every block.
 - Onto a ladder from above it sneaks to the edge, taps forward once from a standstill, brakes, and goes on once it hangs
   there still.
+- `calm/` is another way to walk over dry ground, off unless the setting `client_walk` is `calm`. In every tick it tries some
+  hundred changes to its plan for the next 22 ticks in a simulator of its own (`physics.js`) and does the best
+  (`calm_planner.js`). Turning, pressing keys and coming down ledges cost something, and its hands are as uneven as a person's.
+  It thinks in a thread (`thinker.js`), and says seven ticks ahead what the keys do, each with the number of its tick, so that a
+  slow thought holds up no key. It knows no water, ladder or door: `travel` then goes on with the walker and gives it back
+  later. How it was made and measured is in `lab/movement/README.md`.
 - `skills/ground.js` judges a straight walk by the blocks seen. Unseen is a problem of its own, never air.
 - `path/plan.js` plans a way over the blocks that were seen, with `Planning`, which the caller holds and gives a little
   time in every state until it has an answer. It knows no body: it gets the blocks through `get(x, y, z)` and gives moves,
