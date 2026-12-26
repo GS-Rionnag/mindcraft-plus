@@ -130,9 +130,11 @@ async function drawnTag() {
     return { count: count < 4 ? 0 : count, jpeg: picture.jpeg };
 }
 
-/** At noon, since at dusk the sky is as pink as the tags, and they are too dim to be counted. */
+/**
+ * The dead stand for a second more, so they are put behind our back first. At noon, since at dusk the sky is as pink as the tags, and they are too dim to be counted.
+ */
 async function setRule([, commands, { sneak = false } = {}]) {
-    for (const line of ['time set noon', `tp ${ME} 0.5 -60 0.5 0 0`, `tp ${FRIEND} 30.5 -60 -20.5`, 'kill @e[type=!player]', 'fill -6 -60 5 6 -50 5 air', DARK.replace('black_concrete', 'air'),
+    for (const line of ['time set noon', `tp ${ME} 0.5 -60 0.5 0 0`, `tp ${FRIEND} 30.5 -60 -20.5`, 'tp @e[type=!player] 0.5 -60 -30', 'kill @e[type=!player]', 'fill -6 -60 5 6 -50 5 air', DARK.replace('black_concrete', 'air'),
         `effect clear ${FRIEND}`, `team leave ${ME}`, 'team modify tags nametagVisibility always', ...commands]) await server(line);
     friend.bot.setControlState('sneak', sneak);
     await sleep(700); // until all of it has reached the game
@@ -155,7 +157,12 @@ async function rules() {
             await setRule(rule);
             if (hidden_gui) await tap(F1);
             await sleep(200);
-            const picture = way === 'drawn' ? await drawnTag() : null;
+            let picture = way === 'drawn' ? await drawnTag() : null;
+            // a busy game draws a wall that is gone for a while longer. What is there stands still, so what is really wrong stays wrong
+            for (let i = 0; picture && picture.count > 0 !== shows && i < 3; i++) {
+                await sleep(1000);
+                picture = await drawnTag();
+            }
             const from = relay.from_mod.length;
             await sleep(400);
             const { tags, entities } = told(from);
@@ -163,7 +170,7 @@ async function rules() {
             const names_them = relay.from_mod.slice(from).some(({ text }) => text.includes(FRIEND));
             if (secret && (names_them || tags.has(own_id) || entities.has(own_id))) wrong.secret.push(`${name}, ${way}`);
             said[name] = [...tags.values()].map(tag => tag.text).join();
-            if (tags.size !== (shows ? 1 : 0)) wrong[way].push(`${name}: told of "${said[name]}"`);
+            if (tags.size !== (shows ? 1 : 0)) wrong[way].push(`${name}: told of "${said[name]}" ${JSON.stringify([...tags.values()])} ${JSON.stringify([...entities.values()])}`);
             if (!picture) continue;
             if (picture.count > 0 !== shows) wrong.picture.push(`${name}: ${picture.count} coloured dots`);
             if (picture.count > 0 !== tags.size > 0 && film) writeFileSync(path.join(film, `${name}.jpg`), Buffer.from(picture.jpeg, 'base64'));
