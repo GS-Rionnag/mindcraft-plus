@@ -494,7 +494,7 @@ test('asked for home in the Nether it says in which dimension that is', async t 
     assert.match(next.lines('go home'), told);
     assert.match(next.notes.namePlace('home', [7, 64, 7]).text, /The one in overworld stays too/);
     assert.match(next.lines('go home'), /- "home" \(7, 64, 7\), [^]*- "home" \(0, 64, 0\) is in overworld/);
-    next.be();
+    next.be({ dimension: 'overworld' });
     assert.match(next.lines('go home'), /- "home" \(0, 64, 0\), 1 blocks away/);
     assert.ok(next.notes.forgetPlace('home').done);
     next.be({ dimension: 'the_nether' });
