@@ -106,3 +106,14 @@ test('on 300 worlds with houses, lava, water and gravel nothing forbidden is on 
     }
     assert.ok(jobs > 40, `${jobs} worlds with a job`);
 });
+
+test('thinking only towards the body finds the same as all of the ground, or nearly', () => {
+    for (let seed = 1; seed <= 100; seed++) {
+        const blocks = made(SMALL, smallWorld(seed)), way = plan(blocks, null, { x: 4.5, y: 5, z: 9.5, radius: 2 }, IRON);
+        const start = way.columns.flatMap(column => column.floors).filter(({ z }) => z < 3)[seed % 7], all = start && way.best(start), { entries } = way;
+        if (!all) continue;
+        way.again(start);
+        assert.ok(Math.abs(way.best(start).ticks - all.ticks) < 6 && way.best(start).jobs.length === all.jobs.length, `world ${seed}`);
+        assert.ok(way.entries <= entries);
+    }
+});

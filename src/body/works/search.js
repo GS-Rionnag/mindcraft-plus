@@ -2,7 +2,7 @@
 // the goal, as GroundWay does it, and adds to that what the calm walk does not price: gaps, water, and the jobs, which join
 // two floors that are there already. Costs are in blocks of way, as in GroundWay.
 
-import { AROUND, GroundWay } from '../calm/ground_way.js';
+import { AROUND, GroundWay, Heap } from '../calm/ground_way.js';
 import { AIR, Blocks, UNKNOWN } from '../calm/physics.js';
 import { STUFF, carries, falls, isFree, mayBreak, nameOf, objection } from './may_dig.js';
 import { PRICES, diggingTicks } from './prices.js';
@@ -37,6 +37,26 @@ export function knownBlocks({ width, height, length }, cells, stuff) {
     return blocks;
 }
 
+/**
+ * Gives the floors first that lie on short ways to the body, which is 3 to 5 times as quick. Since GroundWay takes short cuts
+ * between floors it has gone over, a way can come out a block longer than from the whole table. A job has to win by far more.
+ */
+class HeapTowards extends Heap {
+    constructor(at) {
+        super();
+        this.rest = (node) => Math.hypot(node.x - at.x, node.z - at.z);
+    }
+
+    push(cost, node) {
+        super.push(cost + this.rest(node), node);
+    }
+
+    pop() {
+        const [cost, node] = super.pop(), { left } = node.next;
+        return [cost > left + this.rest(node) + 1e-9 ? Infinity : left, node];
+    }
+}
+
 export const keyOf = ({ stand, exit }) => `${stand} ${exit}`;
 
 export class WorksWay extends GroundWay {
@@ -44,10 +64,10 @@ export class WorksWay extends GroundWay {
      * @param {Blocks} blocks - from knownBlocks
      * @param {Object} settings - those of the calm walk, and with them
      *   table: what each block takes (priceTable), jobs: whether to dig at all, looked: where it went to look in vain, as [{x, z, times}],
-     *   struck: jobs that are not to be thought of again, by keyOf, idle: works out nothing until again() is called
+     *   struck: jobs that are not to be thought of again, by keyOf, keep: the one it is on its way to, which costs no habit again, idle: works out nothing until again() is called
      */
     constructor(blocks, goal, settings) {
-        super(blocks, goal, { looked: [], struck: new Set(), jobs: true, idle: false, ...settings });
+        super(blocks, goal, { looked: [], struck: new Set(), keep: null, jobs: true, idle: false, ...settings });
     }
 
     plan(from, most) {
@@ -93,7 +113,8 @@ export class WorksWay extends GroundWay {
 
     _begin() {
         this.entries = 0;
-        const heap = super._begin();
+        const all = super._begin(), heap = this.from ? new HeapTowards(this.from) : all;
+        if (heap !== all) for (const [cost, node] of all.items) heap.push(cost, node);
         for (const [i, { water, tops }] of this.columns.entries()) {
             for (const node of water) node.next = { left: Infinity, to: null, climbs: 0, ahead: Infinity, done: false };
             if (!this.settings.jobs) continue;
@@ -112,6 +133,10 @@ export class WorksWay extends GroundWay {
 
     _around(heap, floor_here, here, settings) {
         this.entries++;
+        if (floor_here === this.own) { // that is all it wanted to know
+            heap.items.length = 0;
+            return;
+        }
         const { water, top } = floor_here, x = Math.floor(floor_here.x), z = Math.floor(floor_here.z);
         if (!water && !top) super._around(heap, floor_here, here, settings);
         if (!top) this._swims(heap, floor_here, here, x, z);
@@ -197,7 +222,7 @@ export class WorksWay extends GroundWay {
         }
         // else it is a shorter job, from another place or to another
         if (!dug[1] || !dug[far - 1] || high && cells.length > MOST_CUT) return;
-        const ticks = diggingTicks(each) + PRICES.standing, extra = PRICES.habit + wear + unseen * PRICES.unevenness;
+        const ticks = diggingTicks(each) + PRICES.standing, extra = (this.settings.keep === keyOf({ stand, exit }) ? 0 : PRICES.habit) + wear + unseen * PRICES.unevenness;
         const left = here.left + far + (high * PRICES.climb + ticks + extra) * pace;
         if (left >= from.next.left || !carries(stuffAt, [stand[0], stand[1] - 1, stand[2]]) || !floor_here.top && !carries(stuffAt, [exit[0], exit[1] - 1, exit[2]])) return;
         if (this.settings.struck.has(keyOf({ stand, exit })) || objection(stuffAt, { cells, stand, exit })) return;
@@ -211,9 +236,9 @@ export class WorksWay extends GroundWay {
      * @returns {{ticks: number, jobs: Array<{kind, stand, exit, cells, ticks}>, look: ?{x, y, z}} | null} look: where it leads into what nobody has seen
      */
     best(from) {
-        let node = this.floorUnder(from);
-        if (!node) return null;
-        const { left } = node.next, jobs = [];
+        let node = this.standsOn(from);
+        const { left } = node?.next ?? { left: Infinity }, jobs = [];
+        if (left === Infinity) return null;
         for (let i = 0; i < 500; i++) {
             const { to } = node.next;
             if (!to || to === this.end) break;
@@ -230,10 +255,13 @@ export class WorksWay extends GroundWay {
 
     /** Works all of it out anew, by what is known now. */
     again(from, jobs = true, most = Infinity) {
+        this.freshen();
+        this.from = from;
+        this.own = from && this.standsOn(from);
         Object.assign(this.settings, { jobs, idle: false });
         this.job = null;
         this.stale.add(0);
-        this.plan(from, most);
+        this.plan(null, most);
         return !this.job;
     }
 }

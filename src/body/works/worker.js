@@ -1,8 +1,8 @@
 // The thread that thinks about digging on the way. The calm walk goes on meanwhile and does not wait for it: its own thread
 // (calm/thinker.js) needs most of each tick already.
 //
-// It gets begin {id, box: {low, size, cells, stuff}, goal, table}, seen {types, cells} as the memory learns, ask {id, question, at, struck}
-// and end. It answers {id, question, ms, open, plan}, and after a plan with jobs {id, question, round}: the ticks for walking round.
+// It gets begin {id, box: {low, size, cells, stuff}, goal, table}, seen {types, cells} as the memory learns, ask {id, question, at, struck,
+// keep} and end. It answers {id, question, ms, open, plan}, and after a plan with jobs {id, question, round}: the ticks for walking round.
 
 import { performance } from 'node:perf_hooks';
 import { setImmediate } from 'node:timers';
@@ -59,9 +59,10 @@ function lookedInVain(at, look) {
     now.look = look;
 }
 
-function ask({ question, at, struck = [] }) {
+function ask({ question, at, struck = [], keep = null }) {
     const began = performance.now(), { way, goal, id, blocks } = now, here = inBox(at);
-    way.settings.struck = new Set(struck.map(({ stand, exit }) => keyOf({ stand: moved(stand, -1), exit: moved(exit, -1) })));
+    const key = ({ stand, exit }) => keyOf({ stand: moved(stand, -1), exit: moved(exit, -1) });
+    Object.assign(way.settings, { struck: new Set(struck.map(key)), keep: keep && key(keep) });
     way.freshen();
     const open = gateOpen(way, here, goal);
     let plan = null;
