@@ -476,14 +476,19 @@ export class Fight {
         }
         const off = { x: state.x - lit.x, z: state.z - lit.z };
         if (!this.running && step(this.memory, state, off, { least: 0.6 })) return false;
-        const out = wayOut(this.memory, state, this.threats.filter(({ away }) => away < 10), this.running_to);
+        let out = wayOut(this.memory, state, this.threats.filter(({ away }) => away < 10), this.running_to);
         const end = out?.ends && { x: state.x + along(out.yaw).x * out.room, z: state.z + along(out.yaw).z * out.room };
         // a corner that is hardly far enough, or hardly further off than here, is not worth turning round
         const enough = lit.away > BLAST ? CREEPER_OUT + 0.7 : Math.min(CREEPER_OUT + 0.7, lit.away + (this.running ? 0.2 : 1.5));
         const past = out && -(off.x * along(out.yaw).x + off.z * along(out.yaw).z) > lit.away * 0.4; // nor is a way that leads past it, right through the blast
         if (past || end && flatDistance(end, lit) < enough && !(this.running && lit.away > BLAST)) {
-            this.running_to = undefined;
-            return this.running = false;
+            // a wall behind is a corner. Ground that was never in view is not: who took it for one stood there until the blast
+            const away = lit.away || 1, behind = lineTo(this.memory, state, { x: state.x + off.x / away * 3, z: state.z + off.z / away * 3 }, 0.05);
+            if (!behind.unseen || lit.away > BLAST) {
+                this.running_to = undefined;
+                return this.running = false;
+            }
+            out = null;
         }
         this.running = true;
         // where nothing is known yet, a look there tells

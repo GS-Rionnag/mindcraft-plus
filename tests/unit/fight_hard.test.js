@@ -552,6 +552,16 @@ test('poison, hunger and fire are no blows to one that keeps away or flees', asy
     }
 });
 
+test('a creeper that lights beside it, with nothing known of the ground behind, does not get it', async () => {
+    for (const degrees of [-150, -100, -60, 60, 100]) {
+        const x = 0.5 + Math.sin(degrees * Math.PI / 180) * 9, z = 0.5 + Math.cos(degrees * Math.PI / 180) * 9;
+        for (const seed of [1, 2]) {
+            const { body } = await among([at('creeper', x, z)], attack('creeper'), { seed });
+            assert.ok(body.health >= 18, `from ${degrees} degrees: health ${body.health}`); // it stood where it was, and lost 7
+        }
+    }
+});
+
 test('it runs from a creeper in a narrow place without turning to and fro', async () => {
     let swings = 0, ticks = 0;
     for (let seed = 1; seed <= 8; seed++) {
