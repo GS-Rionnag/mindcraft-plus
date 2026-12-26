@@ -24,6 +24,11 @@ const LIMITS = {
     run_view_slope: [5, 35],
     run_view_slope_blocks: [0, 100],
     run_view_glimpse_ms: [0, 10000],
+    presses_per_second: [1, 15],
+    shortest_press_ms: [50, 500],
+    shortest_pause_ms: [50, 500],
+    unevenness_ms: [0, 100],
+    late_keys_percent: [0, 50],
 };
 
 /** @returns {{person: Object}} Throws with what is wrong with the file. */

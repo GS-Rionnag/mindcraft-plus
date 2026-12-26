@@ -10,6 +10,12 @@
         "default": "mineflayer",
         "options": ["mineflayer", "client"]
     },
+    "client_walk": {
+        "type": "string",
+        "description": "Only with body client: how it walks over dry ground. walker is the usual way. calm is the calm planner, which is faster and looks around less, weaver is that one, which also goes left and right over open ground now and then. Both are still being tried out.",
+        "default": "walker",
+        "options": ["walker", "calm", "weaver"]
+    },
     "minecraft_version": {
         "type": "string",
         "description": "The version of Minecraft to use. Set to 'auto' to automatically detect the version.",

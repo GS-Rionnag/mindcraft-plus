@@ -32,6 +32,11 @@ const HOLE = 4;
 const OVER_A_GAP = 4;
 /** Looks towards the goal first, for a way that may cost this much more than the best, found much sooner. */
 const HASTE = 1.3;
+/**
+ * What each block of way over leaves costs on top. The crowns of trees on a slope are level with the ground higher up, and what is below
+ * them it does not see: it walked out onto them, stood ten blocks up, and fell or looked for a way down for half a minute.
+ */
+const CROWN = 4;
 const STAY = 6; // how much better another frontier must be than the one being explored, and how near counts as the same
 
 // What a jump can cross, by the distance from the middle of one block to the middle of the other. See
@@ -185,7 +190,7 @@ class Search {
         if (this.cell(x, Math.floor(height + HEIGHT - EPS), z)?.water) return null;
         return {
             x, y, z, height, stand: true, swim: false, climb: false, door: false, narrow: floor.narrow, floor, under: false,
-            cost: (floor.narrow ? 2 : 0) + this.surroundings(x, y, z, true),
+            cost: (floor.narrow ? 2 : 0) + (floor.crown ? CROWN : 0) + this.surroundings(x, y, z, true),
         };
     }
 

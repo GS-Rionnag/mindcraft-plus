@@ -214,6 +214,25 @@ export class WorldMemory extends EventEmitter {
         return id === 0 ? undefined : { x, y, z, ...this.kinds[id], seen_at: this.began + section.times[cell] };
     }
 
+    /**
+     * What is remembered of a box, a number for each block, with x going fastest, then z, then y.
+     * @param {{x, y, z}} low - its corner
+     * @param {function(Object): number} of - gives the number for a kind of block
+     * @param {number} unseen - the number for what was never seen
+     */
+    box(low, { width, height, length }, of, unseen) {
+        const numbers = this.kinds.map(kind => kind ? of(kind) : unseen), cells = new Uint8Array(width * height * length).fill(unseen);
+        for (const { x, y, z, types } of this.place.sections.values()) {
+            const [x1, y1, z1] = [x * SIZE - low.x, y * SIZE - low.y, z * SIZE - low.z];
+            if (x1 <= -SIZE || y1 <= -SIZE || z1 <= -SIZE || x1 >= width || y1 >= height || z1 >= length) continue;
+            for (let j = Math.max(0, -y1); j < SIZE && y1 + j < height; j++) for (let k = Math.max(0, -z1); k < SIZE && z1 + k < length; k++) {
+                const row = ((y1 + j) * length + z1 + k) * width + x1;
+                for (let i = Math.max(0, -x1); i < SIZE && x1 + i < width; i++) cells[row + i] = numbers[types[j << 8 | k << 4 | i]];
+            }
+        }
+        return cells;
+    }
+
     /** Whether a block within so many of a place was seen to change at this time or later, in the last minutes. */
     changedNear([x, y, z], range, since) {
         for (let dx = -range; dx <= range; dx++) for (let dy = -range; dy <= range; dy++) for (let dz = -range; dz <= range; dz++)

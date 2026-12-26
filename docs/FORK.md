@@ -95,7 +95,8 @@ whoever resolves the next sync knows what to keep.
     `see_all` folders, and `restoreSession` keeps `not_in_sight.json`. `public/index.html`: the vision mode on an agent's card.
   - `src/mindcraft/mindcraft.js`: no server lookup with `client`.
   - `src/models/prompter.js`: `promptBeside`, a question beside the conversation, and `quick_model`. `src/utils/mcdata.js`: `isCreature`.
-  - `settings.js` and `settings_spec.json`: the settings `body`, `show_creature_choices` and `creature_questions_per_hour`. `package.json`: `ws`, `test:client`, `wall`, `wall:public`, and the
+  - `settings.js` and `settings_spec.json`: the settings `body`, `client_walk`, `show_creature_choices` and `creature_questions_per_hour`. `client_walk` is
+    `walker`, `calm` or the name of a style in `src/body/calm/styles/`. `package.json`: `ws`, `test:client`, `wall`, `wall:public`, and the
     MCP SDK (`@modelcontextprotocol/server`, and `client` for tests).
   - `src/models/claude_code.js`: keeps what is wrong, for the owner, in `problem`, knows an expired sign-in, and tells the model
     in one plain sentence what the CLI adds of its computer and account. E-mail addresses go out of every answer. Its prompt files
