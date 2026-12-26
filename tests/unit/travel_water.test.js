@@ -235,3 +235,16 @@ test('begun under water without having seen anything, it does not swim against a
         assert.ok(end.health > 0 && end.on_ground && end.y > 63, `from ${x} ${z} yaw ${yaw}: health ${end.health}, at ${end.x} ${end.y} ${end.z}`);
     }
 });
+
+test('swims on over a wide lake on a computer that thinks slowly', async () => {
+    const world = new SimWorld();
+    world.fill(-60, 56, 4, 60, 63, 90, 'water');
+    const { now } = performance;
+    let clock = now();
+    performance.now = () => clock += 2;
+    try {
+        near(await go(world, [0, 64, 96], { start: { x: 0.5, y: 64, z: 0.5 }, states: 1500 }), [0, 64, 96]);
+    } finally {
+        performance.now = now;
+    }
+});
