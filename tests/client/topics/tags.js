@@ -3,6 +3,7 @@
 //
 //   TAGS_SCENES=all          every scene, or some of their names with commas between. "none" for only the rules
 //   TAGS_TIMES=10            each so many times
+//   TAGS_RULES=10            the rules so many times. 0 leaves them out
 //   TAGS_BEFORE=1            each also with the tags kept from the bot, as it was before it knew of them
 //   TAGS_FILM=folder         writes there where both were, <scene>-<tags>-<time>.txt, and of the first time what the bot saw, ten pictures for each
 //                            second. Drawing would slow the game, so for these both are put where they were once more afterwards
@@ -32,6 +33,7 @@ const DOES = {
 };
 
 const times = Number(process.env.TAGS_TIMES ?? 1);
+const rounds = Number(process.env.TAGS_RULES ?? 1);
 const asked = process.env.TAGS_SCENES ?? 'behind a wall and on,sneaks behind the wall';
 const scenes = asked === 'none' ? [] : asked === 'all' ? Object.keys(SCENES) : asked.split(',');
 const film = process.env.TAGS_FILM;
@@ -65,7 +67,9 @@ const put = (z, ...more) => [`tp ${FRIEND} 0.5 -60 ${z}`, ...more];
 const far = (z) => [`tp ${FRIEND} 4.5 -60 ${z}`, DARK]; // not on the crosshair, which would cover the tag
 const SNEAKS = { sneak: true };
 
-/** Each: whether a tag shows, what is there, and more: {sneak, hidden_gui}. */
+const SECRET = { secret: true };
+
+/** Each: whether a tag shows, what is there, and more: {sneak, hidden_gui, secret: nothing at all may leave the mod about the friend}. */
 const RULES = {
     'a creature whose name always shows': [true, [stand(0.5, -60, 8.5)]],
     'behind a wall': [true, [stand(0.5, -60, 8.5), WALL]],
@@ -75,18 +79,23 @@ const RULES = {
     'a player': [true, put(8.5)],
     'a player behind a wall': [true, put(8.5, WALL)],
     'a player who sneaks': [true, put(8.5), SNEAKS],
-    'a player who sneaks behind a wall': [false, put(8.5, WALL), SNEAKS],
+    'a player who sneaks behind a wall': [false, put(8.5, WALL), { ...SNEAKS, ...SECRET }],
+    'a player behind our back': [false, put(-7.5), SECRET],
+    'a creature behind our back': [false, [stand(0.5, -60, -7.5)]],
     'a player 62 blocks away': [true, far(62.5)],
     'a player 67 blocks away': [false, far(67.5)],
     'a player who sneaks 30 blocks away': [true, far(30.5), SNEAKS],
     'a player who sneaks 35 blocks away': [false, far(35.5), SNEAKS],
-    'an invisible player': [false, put(8.5, `effect give ${FRIEND} invisibility infinite 0 true`)],
+    'an invisible player': [false, put(8.5, `effect give ${FRIEND} invisibility infinite 0 true`), SECRET],
+    'an invisible player behind a wall': [false, put(8.5, `effect give ${FRIEND} invisibility infinite 0 true`, WALL), SECRET],
     'a team that shows no names': [false, put(8.5, 'team modify tags nametagVisibility never')],
+    'a team that shows no names, behind a wall': [false, put(8.5, 'team modify tags nametagVisibility never', WALL), SECRET],
     'a team that hides them from other teams, for one in none': [true, put(8.5, 'team modify tags nametagVisibility hideForOtherTeams')],
     'a team that hides them from other teams, for one in such': [false, put(8.5, 'team modify tags nametagVisibility hideForOtherTeams', `team join others ${ME}`)],
     'a creature, after F1': [false, [villager(1.5, NAME)], { hidden_gui: true }],
     'an armour stand, after F1': [true, [stand(0.5, -60, 8.5)], { hidden_gui: true }],
     'a player in a team, after F1': [true, put(8.5), { hidden_gui: true }], // the game asks the team first, and then no more. Of armour stands it asks neither
+    'a name in the air, over a stand that is not seen': [true, [stand(0.5, -60, 8.5, `Invisible:1b,Marker:1b,${STAND}`)]],
     'a sign in the air': [true, [sign(6.5)]],
     'a sign behind a wall': [false, [sign(8.5), WALL]],
     'a sign behind a wall that shows through': [true, [sign(8.5, ',see_through:1b'), WALL]],
@@ -136,19 +145,22 @@ async function rules() {
     await server('team modify tags color light_purple');
     await server(`team join tags ${FRIEND}`);
     const said = {};
-    const wrong = { undrawn: [], drawn: [], picture: [] };
+    const wrong = { undrawn: [], drawn: [], picture: [], secret: [] };
+    const own_id = friend.bot.entity.id;
     // once while the game draws nothing, and once while it does: in a test game without a window these are not the same
-    for (const way of ['undrawn', 'drawn']) {
+    for (const way of Array(rounds).fill(['undrawn', 'drawn']).flat()) {
         for (const [name, rule] of Object.entries(RULES)) {
-            const [shows, , { hidden_gui = false } = {}] = rule;
+            const [shows, , { hidden_gui = false, secret = false } = {}] = rule;
             await setRule(rule);
             if (hidden_gui) await tap(F1);
             await sleep(200);
             const picture = way === 'drawn' ? await drawnTag() : null;
             const from = relay.from_mod.length;
             await sleep(400);
-            const { tags } = told(from);
+            const { tags, entities } = told(from);
             if (hidden_gui) await tap(F1);
+            const names_them = relay.from_mod.slice(from).some(({ text }) => text.includes(FRIEND));
+            if (secret && (names_them || tags.has(own_id) || entities.has(own_id))) wrong.secret.push(`${name}, ${way}`);
             said[name] = [...tags.values()].map(tag => tag.text).join();
             if (tags.size !== (shows ? 1 : 0)) wrong[way].push(`${name}: told of "${said[name]}"`);
             if (!picture) continue;
@@ -161,6 +173,8 @@ async function rules() {
     check(`the pictures of the game show the tags that these ${count} should, and no other`, !wrong.picture.length, wrong.picture.join('; '));
     check('the mod tells of the same while they are drawn', !wrong.drawn.length, wrong.drawn.join('; '));
     check('and while nothing is drawn', !wrong.undrawn.length, wrong.undrawn.join('; '));
+    check('nothing at all leaves the mod of a friend who is not seen and shows no name', !wrong.secret.length, wrong.secret.join('; '));
+    console.log(`      each ${rounds} times`);
 }
 
 /** What leaves the mod of somebody who is only a tag, and what the bot makes of it. */
@@ -359,7 +373,7 @@ export async function run() {
     try {
         await server('gamerule send_command_feedback false'); // it would cover the picture
         await server('gamemode creative @a'); // nothing hurts, and nobody flies: only a key pressed twice does that
-        if (process.env.TAGS_RULES !== '0') {
+        if (rounds) {
             await rules();
             await words();
             await cave();

@@ -636,14 +636,16 @@ async function findOne(ctx, target, asked, range, left_alone) {
         .sort((a, b) => distance(a, state) - distance(b, state))[0];
     const seen = nearest(await ctx.nextState(), FRESH_MS);
     if (seen) return seen;
+    // a name tag tells where to go, and is never enough for a blow or a shot
+    const atTag = async (tag) => {
+        const reason = await travelTo(ctx, tag, 2);
+        const there = nearest(await ctx.nextState(), FRESH_MS);
+        if (!there) ctx.fail(`You see only the name tag of ${tag.name}, and did not get to where you see more${reason ? `: ${reason}` : ''}.`);
+        return there ?? null;
+    };
     const found = await find(ctx, target, range);
     if (!found) return null;
-    if (found.tagged) { // that tells where to go, and is never enough for a blow or a shot
-        const reason = await travelTo(ctx, found, 2);
-        const there = nearest(await ctx.nextState(), FRESH_MS);
-        if (!there) ctx.fail(`You see only the name tag of ${found.name}, and did not get to where you see more${reason ? `: ${reason}` : ''}.`);
-        return there ?? null;
-    }
+    if (found.tagged) return atTag(found);
     if (wanted(found.entity)) return found.entity;
     // find takes the nearest of its kind, also one that is spared. Another may stand beside it, told of a moment later, or elsewhere
     for (let i = 0; i < TOLD_STATES; i++) {
@@ -651,7 +653,10 @@ async function findOne(ctx, target, asked, range, left_alone) {
         if (other) return other;
     }
     const known = nearest(await ctx.nextState(), KNOWN_MS);
-    if (known) return (await find(ctx, { entity_id: known.id }, range))?.entity ?? null;
+    if (known) {
+        const again = await find(ctx, { entity_id: known.id }, range);
+        return again?.tagged ? atTag(again) : again?.entity ?? null;
+    }
     const why = left_alone.get(found.entity.id)?.why;
     if (why && why !== DEAD) {
         ctx.fail(`The only ${nameOf(found.entity)} you see is entity ${found.entity.id}, which ${why}.`);
