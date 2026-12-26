@@ -53,7 +53,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** Puts the parts together: who has control, what Node asks for, and what the owner sees. Runs on the game's thread. */
 public final class MindcraftClient implements ClientModInitializer {
-    private static final int PROTOCOL = 23;
+    private static final int PROTOCOL = 24;
     private static JsonObject lastState; // as Node was told it
     private static LocalPlayer died; // the one that asked for a new life, until there is a new one
     private static final int PRESS = 1; // as GLFW has it
@@ -523,11 +523,18 @@ public final class MindcraftClient implements ClientModInitializer {
     }
 
     private static Motor.Orders orders(JsonObject request) {
-        Set<Integer> spare = new HashSet<>();
-        if (request.has("spare")) for (JsonElement id : request.getAsJsonArray("spare")) spare.add(id.getAsInt());
+        Set<Integer> spare = ids(request, "spare");
+        Set<Integer> known = ids(request, "fair");
+        known.add(request.get("entity").getAsInt());
         return new Motor.Orders(request.get("entity").getAsInt(), request.has("strike") && request.get("strike").getAsBoolean(),
             request.has("speed") ? Math.clamp(number(request, "speed"), 0, 10) : 0,
-            request.has("loaded") && request.get("loaded").getAsBoolean(), spare);
+            request.has("loaded") && request.get("loaded").getAsBoolean(), spare, known);
+    }
+
+    private static Set<Integer> ids(JsonObject request, String name) {
+        Set<Integer> ids = new HashSet<>();
+        if (request.has(name)) for (JsonElement id : request.getAsJsonArray(name)) ids.add(id.getAsInt());
+        return ids;
     }
 
     /** The names of blocks that are asked for, or null when it is all of them. */

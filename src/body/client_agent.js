@@ -17,6 +17,7 @@ import { styleNames } from './calm/style.js';
 import { ClientBody } from './client_body.js';
 import { clientActions, clientQueries, endedByStop } from './client_commands.js';
 import { ClientLink, clientConfig } from './client_link.js';
+import { ClientModes, Reflexes } from './reflexes.js';
 import { KeptStops } from './kept_stops.js';
 import { Mind, SeeAllFolder, divertConsole } from './minds.js';
 import { MAY_ACT, OutsideAgents } from './outside_agents.js';
@@ -69,23 +70,13 @@ export function modelProblem({ model }) {
     }
 }
 
-// what the shared agent code keeps on a mineflayer bot. It holds no part of the game, and has no modes yet
+// what the shared agent code keeps on a mineflayer bot. It holds no part of the game
 class AgentRecord extends EventEmitter {
-    constructor() {
+    constructor(modes, shares) {
         super();
         this.output = '';
         this.interrupt_code = false;
-        this.modes = {
-            behavior_log: '',
-            flushBehaviorLog() {
-                const log = this.behavior_log;
-                this.behavior_log = '';
-                return log;
-            },
-            exists: () => false,
-            getList: () => [],
-            unPauseAll: () => {},
-        };
+        this.modes = new ClientModes(modes, shares);
     }
 }
 
@@ -129,13 +120,16 @@ export class ClientAgent extends Agent {
     }
 
     async startBody(save_data, init_message, note) {
-        this.bot = new AgentRecord();
+        this.bot = new AgentRecord(this.prompter.getInitModes());
         const link = new ClientLink(clientConfig());
         // not in bots/, where loading an older session deletes what is newer
         this.body = new ClientBody(link, new Notebook(`./memories/${this.name}`, undefined, './memories'));
         this.body.calm = settings.client_walk === 'calm' ? {} : styleNames().includes(settings.client_walk) ? { style: settings.client_walk } : false;
         if (this.body.calm) getReady();
-        this.runner = new TaskRunner(this.body, TASKS);
+        this.runner = new TaskRunner(this.body, TASKS, new Reflexes(this.body, this.bot.modes));
+        this.runner.on('reflex', (text, driver) => {
+            if (driver === this.driver) this.bot.modes.behavior_log += text + '\n';
+        });
         this.driver = { name: this.name };
         this.kept = new KeptStops(`./bots/${this.name}/stopped.json`);
         this.outside = new OutsideAgents(this.runner, target => convertTarget('this tool', 'target', ANY_TARGET, target).error,
@@ -435,7 +429,7 @@ export class ClientAgent extends Agent {
         const { mind, known } = this.see_all.open(id, this, this.load_mem || !this.start_with);
         if (old) old.gone = true;
         this.mind = mind;
-        mind.bot = new AgentRecord();
+        mind.bot = new AgentRecord(undefined, this.sight_mind.bot.modes); // one switch: the reflexes know of no minds
         const stopped = mind.kept.get('brain');
         mind.cut = { task: null, goal: null, turn: false, ...stopped };
         this.period = goes_on && !stopped ? this._newPeriod() : null;
@@ -697,7 +691,7 @@ export class ClientAgent extends Agent {
                 hunger: state.food,
             },
             action: { current, kind, thinking, isIdle: this.isIdle() },
-            modes: { summary: '', list: [] },
+            modes: { summary: '', list: this.bot.modes.getList() },
             vision: this.body.sees_all ? 'see-all' : 'sight',
         };
     }
