@@ -18,6 +18,7 @@ const SPARE = 0.08; // room kept from corners
 const SPRINT_FROM = 5; // blocks of straight line
 const STUCK_STATES = 25;
 const MAX_FAILURES = 12;
+const BURNT_STATES = 15; // for so long after something hurt its feet it takes no care at edges
 const MAX_FEET_LOOKS = 5;
 const MAX_HOVER = 40; // states in the air at one height
 const MAX_FALL = 600; // states in the air at all, which slow falling can make long
@@ -103,13 +104,13 @@ class Traveller {
     hold(keys, on) {
         // it cannot tell which block holds it. Sneaking it does not go over the edge of that
         // A jump would be lost with that, and in water there is nothing to fall off
-        if (this.guess && !this.state?.in_water && !keys.includes('jump') && !this._amidGround() && !this._staysOnKnown(keys) && keys.some(key => WALK_KEYS.has(key))) {
+        if (this.guess && !this.burns && !this.state?.in_water && !keys.includes('jump') && !this._amidGround() && !this._staysOnKnown(keys) && keys.some(key => WALK_KEYS.has(key))) {
             // while it turns at the start of a walk more comes into view, and a crouch of one state shows more than a short wait
             this.waits = this.speed < 0.02 ? (this.waits ?? 0) + 1 : MAX_WAITS + 1;
             keys = this.waits <= MAX_WAITS ? [] : [...keys.filter(key => WALK_KEYS.has(key)), 'sneak'];
         }
         // let go of on an edge it would slide over, also when it seems to stand still: the edge holds it, not its speed
-        if (!keys.length && this.held.includes('sneak') && this.state?.on_ground && (this.speed > 0.01 || this.guess || this._overDrop())) keys = ['sneak'];
+        if (!keys.length && this.held.includes('sneak') && this.state?.on_ground && (this.speed > 0.01 || this.guess || this.beside || this._overDrop())) keys = ['sneak'];
         const text = keys.join() + (on ?? '');
         if (text === this.held) return;
         this.held = text;
@@ -155,8 +156,17 @@ class Traveller {
         this.over_nothing = state.on_ground && this._overNothing() ? (this.over_nothing ?? 0) + 1 : 0;
         // for longer than that, it is the memory that is wrong: a block was put there out of view
         this.standing = state.on_ground && (this.over_nothing === 0 || this.over_nothing > 2);
+        // out of what hurts it goes at once, and care at edges would hold it in there: it died in lava one block deep. Not
+        // for any harm: from a blow at an edge it must not get careless
+        const feet = Math.floor(state.y + 0.01);
+        const hurts = this._under().some(([x, z]) => {
+            const block = this.memory.get(x, feet, z);
+            return block ? HURTS.has(block.name) : before && state.health < before.health;
+        });
+        this.unhurt = hurts ? 0 : (this.unhurt ?? BURNT_STATES) + 1;
+        this.burns = this.unhurt < BURNT_STATES;
         const { guess } = this;
-        this._ground(this._under(), Math.floor(state.y + 0.01));
+        this._ground(this._under(), feet);
         if (guess && !this.guess && this.beside) this.replan = true; // it began on a block that is not there
         this.airborne = !state.on_ground && !state.in_water && !state.climbing;
         this._breathe(before);
@@ -535,7 +545,7 @@ class Traveller {
         if (plan.status === 'none') {
             this.hold([]);
             this.plan = null;
-            if (this.guess && this.feet_looks < MAX_FEET_LOOKS) {
+            if (this.guess && !this.burns && this.feet_looks < MAX_FEET_LOOKS) {
                 this.look_down = true;
                 this.replan = true;
                 return undefined;
@@ -970,7 +980,7 @@ class Traveller {
         if (!state.on_ground && !state.in_water) {
             if (falling || this.airborne_to) return this._steerInAir(this.airborne_to ?? to);
             const keys = off < 90 ? this.held_running ?? ['forward'] : [];
-            const beside = this._missing(keys);
+            const beside = !this.burns && this._missing(keys);
             if (beside) return this._steerInAir(beside);
             return this.hold(keys);
         }
@@ -1194,7 +1204,7 @@ class Traveller {
         // what stops it that way holds it as well as ground does
         if (this._inTheWay(slid.x, state.y, state.z)) slid.x = state.x;
         if (this._inTheWay(slid.x, state.y, slid.z)) slid.z = state.z;
-        if (!state.on_ground || this.guess && this.speed < 0.01 || this._holdsUp(slid, 3.1)) return []; // standing on what it did not see it does not slide
+        if (this.burns || !state.on_ground || this.guess && this.speed < 0.01 || this._holdsUp(slid, 3.1)) return []; // standing on what it did not see it does not slide
         return [...keysTowards(state, { x: to.x - state.x, z: to.z - state.z }), 'sneak'];
     }
 

@@ -316,3 +316,28 @@ test('goes on from a corner that it slid into, though the middle of the block is
         assert.ok(result.trace.length < 85, `took ${result.trace.length} ticks`);
     }
 });
+
+test('out to the edge for a look down, it holds on there while it thinks', async () => {
+    for (const down of [1, 2]) for (const yaw of [0, 120]) {
+        const world = new SimWorld(() => 40);
+        world.fill(-4, 63, -4, 0, 63, 4, 'stone');
+        for (let i = 1; i < 8; i++) world.fill(-2, 63 - i, 4 + i, 0, 63 - i, 4 + i, 'stone');
+        world.fill(1, 64 - 8 * down, -4, 9, 64 - 8 * down, 4, 'stone');
+        // it let go of sneak where no speed was left, with only the rim of the block under it, and slid off
+        const { trace } = await go(world, [7, 65 - 8 * down, 0], { start: { x: 1.27, z: 0.8, yaw } });
+        assert.ok(deepestFall(trace) < 4, `fell ${deepestFall(trace)}, facing ${yaw}`);
+    }
+});
+
+test('out of lava one block deep without taking care at its edges', async () => {
+    for (const [wide, x, yaw, known] of [[1, 1.5, -90, true], [1, 1.5, -90, false], [1, 1.5, 30, false], [2, 2.5, -90, true], [2, 1.5, 180, false]]) {
+        const world = new SimWorld(() => 62);
+        world.fill(-8, 63, -8, 10, 63, 8, 'smooth_stone_slab');
+        world.fill(1, 63, 0, wide, 63, 2, 'lava');
+        let burns = 0;
+        await go(world, [6, 63.5, 5], { start: { x, y: 63, z: 1.5, yaw }, radius: 1,
+            before: ({ memory }) => known && learnAll(memory, world, [-8, 60, -8], [10, 67, 8]),
+            on_tick: (body) => { if (body.player.isInLava && burns++ % 10 === 0) body.health -= 4; } });
+        assert.ok(burns < 45, `${burns} ticks in lava`); // of 50 it dies
+    }
+});
