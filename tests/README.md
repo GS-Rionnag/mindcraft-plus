@@ -36,7 +36,7 @@ focus for a few seconds. To add a test, add a file there; the top of `run.js` sa
 they share.
 
 `client/screens.js` crafts, wears armour, uses chests and furnaces and is stopped by the owner halfway, at several window sizes
-and GUI scales, without an agent: `node tests/client/screens.js [--times 5] [scene ...]`. After each scene the items the
+and GUI scales, without an agent: `node tests/client/screens.js [--times 5] [--from 6] [scene ...]`. After each scene the items the
 server has must add up. `client/hands.js` does the same kind of thing for digging, eating and placing.
 
 `client/topics/players.js` has a second player in the world, played by mineflayer (`client/lib/friend.js`). The world is opened for it

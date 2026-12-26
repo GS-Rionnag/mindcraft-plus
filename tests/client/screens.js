@@ -422,8 +422,10 @@ const SCENES = {
             await server(`setblock 0 -60 ${far} chest[facing=north]`);
             await server(`item replace block 0 -60 ${far} container.4 with iron_ingot 20`);
             await restartBot(null);
-            await server('tp @a 0.5 -60 5.5 0 10');
+            await server(`tp @a 0.5 -60 ${far - 3.5} 0 10`);
             await until('the chest in view', () => body.memory.get(0, -60, far)?.name === 'chest', 10);
+            await server('tp @a 0.5 -60 5.5 0 10'); // and the ground on the way
+            await sleep(500);
             await server('tp @a 0.5 -60 0.5 0 0');
             await until('the wall in view', () => body.memory.get(0, -59, 4)?.name === 'stone', 10);
             await server(`tp @a 0.5 -60 0.5 ${yaw} 0`);
