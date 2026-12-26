@@ -241,7 +241,7 @@ OutsideAgents ─────┘                  src/body/skills/              
   `foes.js` tells `isThreat`, who may be hit back, from `attacks`, who is told of and got away from: also a player, a wolf or a golem.
   `skills/foes.js` says who is a threat, who is spared and what the best weapon is; `skills/footwork.js` which keys lead somewhere while the
   eyes are on something else, over ground that was seen. A player is attacked only through `attackPlayer`, and the brain gets to that only
-  with a name the owner wrote (`ClientAgent.ownerNamed`), since what other players write reaches the brain too.
+  when the owner asked for an attack on that name (`ClientAgent.ownerNamed`), since what other players write reaches the brain too.
 - Where there is room, and time for it, a blow falls out of a jump (`_jumpsToHit`), which does half as much again. The mod holds a click back in the air until late on the
   way down. The view holds still meanwhile: it looks from where the blow will fall, and waits for an enemy the last blow threw up. Bare hands hit again
   before the enemy is down, so with them it does not jump. `node tests/unit/criticals.js 40` compares simulated fights with and without. What blows do, for the choice of the weapon and for what the model is told, is in `skills/foes.js`.
@@ -265,8 +265,8 @@ OutsideAgents ─────┘                  src/body/skills/              
   which it tells of them: `ordersHelp` shuffles them and gives numbers in place of advice. The order of the lines is the model's, and is the priority.
 - `meetings.js` finds in every state the first line that fits each creature, and passes on what it says to do. A creature that no line fits
   is left alone, and the driver is told when it hits. An order counts for the driver who wrote it, in all its jobs and between them; it rests
-  in a task that is marked `fights`. Players, pets, villagers and creatures with a name need the owner's own word (`ownerNamed`): in a line
-  without a no in it and with none since, and for one job, not for good.
+  in a task that is marked `fights`. To kill or hit players, pets, villagers and creatures with a name takes the
+  owner's own word (`ownerNamed`): the name and a word for an attack in one line, with no no in it or since, and for one job, not for good.
   Each decision is a line for the owner, and each meeting a line in `bots/<name>/meetings.jsonl`: what there was to see, what was chosen by
   whom, and what it cost. The orders are in `orders.json` beside it, for a restart of the agent process.
   A fight closes the screen the job works in. A task with `goes_on` (crafting, trading, giving) keeps its params to what is left to do with

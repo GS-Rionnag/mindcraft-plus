@@ -193,6 +193,32 @@ function readChoices(text, row, offered) {
 /** A name in a line: the whole of it and as it is written. Steve is another than .Steve, and not every name has Latin letters. */
 export const nameIn = (name) => new RegExp(`(?<![\\p{L}\\p{N}_.-])${name.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')}(?![\\p{L}\\p{N}_])`, 'iu');
 
+// words that ask for an attack, with their forms. NAMED stands for the one it is about, and what is taken out or got rid of has to be that one:
+// "take the wood out" is no attack
+const NAMED = '\uE002';
+const THEM = `(?:(?:the|that|this|my|your|all|both|these|those|other|stupid|annoying|damn|player|guy|pet)\\s+)*(?:${NAMED}|him|her|them)`;
+const HARM = new RegExp(`(?<![\\p{L}\\p{N}_])(?:${[
+    'attack(?:s|ed|ing|in)?', 'kill(?:s|ed|ing|in)?', 'fight(?:s|ing|in)?', 'fought', 'hit(?:s|ting|tin)?', 'strik(?:e|es|ing)', 'struck', 'punch(?:es|ed|ing)?', 'smack(?:s|ed|ing)?',
+    'beat(?:s|ing|en)?', 'slay(?:s|ing)?', 'slain', 'slew', 'murder(?:s|ed|ing)?', 'shoot(?:s|ing)?', 'shot', 'stab(?:s|bed|bing)?', 'hunt(?:s|ed|ing)?', 'destroy(?:s|ed|ing)?',
+    `(?:get|gets|getting|got) rid of ${THEM}`, `(?:take|takes|taking|took) ${THEM} (?:down|out)(?! (?:of|from|to|into)(?![\\p{L}]))`, `(?:take|takes|taking|took) (?:down|out) ${THEM}`,
+    `finish(?:es|ed|ing)? (?:${THEM} off|off ${THEM})`, '1\\s?vs?\\s?1', 'pvp', 'duel(?:s|l?ed|l?ing)?', 'spar(?:s|red|ring)?',
+    '(?<!(?:the|an?|my|your|his|her|this|that|one|to)\\s)box(?:es|ed|ing)?', // and not the box that is brought to somebody
+    // the languages in which a no is known too
+    'aanval\\p{L}*', 'doden', 'dood(?= )', 'sla(?:an)?', 'vecht(?:en)?', 'schiet(?:en)?', // Dutch
+    'angreif\\p{L}*', 'greif\\p{L}*', 'töte\\p{L}*', 'schlag\\p{L}*', 'bekämpf\\p{L}*', 'kämpf\\p{L}*', 'schieß\\p{L}*', // German
+    'attaqu\\p{L}*', 'tue[rz]?', 'frapp\\p{L}*', 'combat(?:s|tre|tez)?', // French
+    'атак\\p{L}*', 'напад\\p{L}*', 'уби(?:ть|вай\\p{L}*)', 'убей\\p{L}*', 'удар\\p{L}*', 'бей', 'бить', // Russian
+].join('|')})(?![\\p{L}\\p{N}_])`, 'iu');
+
+/** Whether a line names this one and asks for an attack. A name such as Hunt says nothing of that by itself. */
+export function asksToHarm(line, name) {
+    const named = new RegExp(nameIn(name), 'giu');
+    return named.test(line) && HARM.test(line.replace(named, NAMED).replace(/\s+/g, ' '));
+}
+
+/** Whether an order hurts those it is about. Only that needs the owner's word. */
+export const harms = ({ do: choices }) => choices.includes('kill') || choices.includes('hit');
+
 /** For whom the owner's own word is needed, as the words the owner must have written, in one of its forms. */
 export const needsOwner = (who) => who.player !== undefined ? [who.player] : who.named !== undefined ? [who.named] : who.pet ? ['pet', 'pets'] : VILLAGERS.includes(who.type) ? [who.type.replace('_', ' '), `${who.type.replace('_', ' ')}s`] : null;
 
@@ -211,9 +237,10 @@ function readRow(line, { offered, isKind, ownerSaid }) {
     if (!row.who.length) row.who.push({ enemy: true });
     if (row.who.some(({ unseen }) => unseen) && row.who.length > 1) throw new Unreadable('an attacker you do not see needs a line of its own');
     readChoices(right, row, offered);
-    for (const who of row.who) {
+    for (const who of harms(row) ? row.who : []) {
         const words = needsOwner(who);
-        if (words && !words.some(ownerSaid)) throw new Unreadable(`the owner has not written "${words[0]}" in the game, or has said no since, or it was for a job that is over. Orders about a player, pet, villager or named creature need the owner's own word, for each job anew. Ask the owner`);
+        const whom = who.player ?? who.named ?? `the ${words?.[0]}`;
+        if (words && !words.some(ownerSaid)) throw new Unreadable(`the owner has not asked in the game to attack ${whom}, or has said no since, or that was for a job that is over. To attack a player, pet, villager or named creature needs the owner's own word, for each job anew. Ask the owner, who can write "attack ${whom}". Until then write your orders without that`);
     }
     return row;
 }
@@ -224,7 +251,7 @@ function readRow(line, { offered, isKind, ownerSaid }) {
  * @param {Object} options
  * @param {string[]} [options.offered] - the choices there are.
  * @param {function(string): boolean} options.isKind - whether the game has a creature of this name.
- * @param {function(string): boolean} [options.ownerSaid] - whether the owner wrote this word.
+ * @param {function(string): boolean} [options.ownerSaid] - whether the owner asked for an attack on the one with this name.
  * @returns {{rows: Object[], problems: string[]}} with a problem in any line none of them is to be taken.
  */
 export function parseOrders(text, { offered = ANYWHERE, isKind, ownerSaid = () => false }) {
@@ -292,7 +319,7 @@ leave at: with this health of 20 or less, and one of them within 16 blocks, you 
 Creatures count from 24 blocks, and only those you see or saw in the last 3 seconds. Each goes by the first line that fits it. When several lines want something done at once, the upper one goes first. What fits no line is ignored, also when it hits you, and you are told.
 The orders hold until you write others, in all your jobs and between them. While you do a task that is a fight or an escape itself, they rest. They never take the controls from the owner.
 By yourself, without an order, you only get out of lava, fire and water without air, and away from a creeper that hisses within 7 blocks. A line with "hissing" that fits it goes before that.
-Players, pets, villagers and creatures with a name are left out of all this, unless the owner wrote of them: "player Steve", "pet", "villager", "named Bob". Such an order is for one job and ends with it, or when the owner stops you. When in doubt, ask the owner.
+Players, pets, villagers and creatures with a name are left out of all this, unless a line names them: "player Steve", "pet", "villager", "named Bob". To kill or hit them only the owner can decide, in their own words, such as "attack Steve". Such an order is for one job and ends with it, or when the owner stops you. When in doubt, ask the owner.
 FACTS, for normal difficulty, calculated from the game unless it says otherwise:
 ${FACTS.map(fact => `- ${fact}`).join('\n')}`;
 }

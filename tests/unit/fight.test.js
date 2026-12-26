@@ -293,3 +293,22 @@ test('only what the owner wrote names a player to attack', () => {
     assert.equal(named(["don't hit Steve", 'now attack Steve'], 'Steve'), true);
     assert.equal(named(["don't worry, attack Steve, I want him gone"], 'Steve'), true);
 });
+
+test('to name somebody is not to ask for an attack on them', () => {
+    const asks = (line, who = 'Steve') => ClientAgent.prototype.ownerNamed.call({ owner_wrote: [line] }, who);
+    for (const [line, who] of [
+        ['could you go hit steve for me'], ['steve is attacking me help'], ['ok now fight steve'], ['kill steve with the sword and take his stuff'], ['steve killed me go get him'],
+        ['please get rid of that steve guy'], ['take steve down'], ['take out steve'], ['steve is annoying can you take him out'], ['finish steve off'], ['go finish off steve'],
+        ['1v1 steve'], ['go 1 v 1 with steve'], ['pvp steve'], ['have a duel with steve'], ['box with steve for a bit'], ['go spar with steve'], ['steve shot me with a bow shoot back'],
+        ['punch steve once'], ['beat steve up'], ['go hunting steve'], ['stab steve'], ['smack steve in the face'], ['murder steve lol'], ['slay steve'], ['strike steve when he comes'], ['destroy steve'],
+        ['attack the villager with the hat', 'villager'], ['hit my pets once so they sit', 'pets'], ['kill bob he is stuck in the wall', 'Bob'], ['attack Hunt', 'Hunt'],
+        ['val steve aan, sla hem'], ['greif Steve an'], ['töte Steve'], ['attaque Steve'], ['убей Steve'],
+    ]) assert.equal(asks(line, who), true, line);
+    for (const [line, who] of [
+        ['go to steve'], ['follow steve and stay close'], ['give steve ten bread'], ['bring the box to steve'], ['put it in the box next to steve'], ['steve is my friend'], ['where is steve'],
+        ['take the wood out of the chest and give it to steve'], ['take steve out to the village'], ['get rid of the dirt and go to steve'], ['finish the wall then go to steve'],
+        ['say hi to steve'], ['steve has a white shirt'], ['wait for steve at the beach'],
+        ['trade with the villager then come back', 'villager'], ['buy bread from the villagers', 'villagers'], ['look after my pets', 'pets'], ['feed the pet', 'pet'], ['go and see bob', 'Bob'],
+        ['go to Hunt', 'Hunt'], ['go to Kill_er', 'Kill_er'], ['attack him'],
+    ]) assert.equal(asks(line, who), false, line);
+});

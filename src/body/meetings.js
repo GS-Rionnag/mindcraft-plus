@@ -3,7 +3,7 @@ import path from 'path';
 import process from 'process';
 import { REACTION_TICKS } from './human.js';
 import { speedOf } from './estimate.js';
-import { fits, nameIn, needsOwner, orderText, parseOrders } from './orders.js';
+import { fits, harms, nameIn, needsOwner, orderText, parseOrders } from './orders.js';
 import { ANSWER_MS, question, readAnswer } from './question.js';
 import { SEE_ALL_FOLDER } from './see_all_folder.js';
 import { approachOf, hurters } from './skills/danger.js';
@@ -171,7 +171,7 @@ export class Meetings {
     /**
      * Takes new orders of a driver in the place of its old ones, or none of them when one cannot be read.
      * @param {string} name - the driver's.
-     * @param {function(string): boolean} [ownerSaid] - whether the owner wrote this word.
+     * @param {function(string): boolean} [ownerSaid] - whether the owner asked for an attack on the one with this name.
      * @returns {{ok: boolean, text: string}} what to tell whoever wrote them.
      */
     write(name, text, ownerSaid) {
@@ -190,7 +190,7 @@ export class Meetings {
     }
 
     /**
-     * The owner's word for a player, pet, villager or named creature is for one job, and not for good.
+     * The owner's word to attack a player, pet, villager or named creature is for one job, and not for good.
      * @param {string[]} [names] - of the drivers whose job is over. All of them if not given.
      * @returns {string} what to tell them, if there was such an order.
      */
@@ -198,10 +198,11 @@ export class Meetings {
         const over = [];
         for (const name of names) {
             const about = this.book.orders.get(name);
-            const words = about?.rows?.flatMap(({ who }) => who.flatMap(one => needsOwner(one) ?? [])) ?? [];
+            const spent = (row) => harms(row) ? row.who.filter(needsOwner) : [];
+            const words = about?.rows?.flatMap(row => spent(row).flatMap(needsOwner)) ?? [];
             if (!words.length) continue;
-            over.push(...about.rows.filter(({ who }) => who.some(needsOwner)).map(row => `"${orderText({ ...row, why: '' })}"`));
-            const rows = about.rows.map(row => ({ ...row, who: row.who.filter(one => !needsOwner(one)) })).filter(({ who }) => who.length);
+            over.push(...about.rows.filter(row => spent(row).length).map(row => `"${orderText({ ...row, why: '' })}"`));
+            const rows = about.rows.map(row => ({ ...row, who: row.who.filter(one => !spent(row).includes(one)) })).filter(({ who }) => who.length);
             this.book.set(name, { ...about, rows });
             this.spent(words);
             if (this.runner.driver?.name !== name) continue;

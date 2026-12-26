@@ -70,11 +70,12 @@ test('a whole sentence with a colon after it is refused at once, and does not ke
 
 test('players, pets, villagers and named creatures need a word of the owner', () => {
     for (const [who, word] of [['player Steve', 'Steve'], ['pets', 'pet'], ['villagers', 'villager'], ['named Bob', 'Bob'], ['wandering trader', 'wandering trader']]) {
-        for (const what of ['kill', 'away', 'ignore']) {
+        for (const what of ['kill', 'kill, else away', 'hit, else ignore']) {
             const text = `${who}: ${what}, leave at 5`;
-            assert.match(problem(text), /owner's own word/, text);
-            assert.equal(problem(text, { ownerSaid: said => said === word }), '', text);
+            assert.match(problem(text, { offered: ALL }), new RegExp(`owner's own word.*Ask the owner, who can write "attack (the )?${word}"`), text);
+            assert.equal(problem(text, { offered: ALL, ownerSaid: said => said === word }), '', text);
         }
+        for (const what of ['away', 'ignore']) assert.equal(problem(`${who}: ${what}, leave at 5`), '', 'that hurts nobody');
     }
     assert.match(problem('any player: kill, leave at 5', { ownerSaid: () => true }), /one by one/);
 });

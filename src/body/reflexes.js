@@ -172,7 +172,7 @@ export class Reflexes {
         const { hit_by, fire_note } = this;
         this.hit_by = this.fire_note = undefined;
         if (fire_note) return fire_note;
-        if (this.choice?.named && this.choice.do !== 'ignore') return null; // the owner has said what to do about it
+        if (this.choice?.named && (this.choice.do === 'kill' || this.choice.do === 'hit')) return null; // the owner has said what to do about it
         if (fights || !hit_by || Date.now() - hit_by.at > HIT_MS || Date.now() - (this.players.get(hit_by.name) ?? 0) < TELL_PLAYER_MS) return null;
         this.players.set(hit_by.name, Date.now());
         return `${hit_by.name === null ? 'A player you did not see' : `The player ${hit_by.name}`} hit you. You did nothing about it. Tell the owner who it was.`;

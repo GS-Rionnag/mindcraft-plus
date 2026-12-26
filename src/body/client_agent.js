@@ -19,7 +19,7 @@ import { ClientModes, Reflexes } from './reflexes.js';
 import { KeptStops } from './kept_stops.js';
 import { Meetings } from './meetings.js';
 import { Asker } from './question.js';
-import { nameIn, ordersHelp } from './orders.js';
+import { asksToHarm, nameIn, ordersHelp } from './orders.js';
 import { Mind, SeeAllFolder, divertConsole } from './minds.js';
 import { MAY_ACT, OutsideAgents } from './outside_agents.js';
 import { Notebook } from './remember/notebook.js';
@@ -672,13 +672,14 @@ export class ClientAgent extends Agent {
     }
 
     /**
-     * Whether the owner wrote a player's name lately, and no line with a no in it then or since: "don't hit my pets" names them too. The model alone does not decide to attack somebody: what it reads from other
-     * players could talk it into that.
+     * Whether the owner asked lately for an attack on a player, or on another they have to decide about, and wrote no line with a no in it then
+     * or since. "Go to Steve" asks for none, and "don't hit my pets" for the opposite. The model alone does not decide to attack somebody:
+     * what it reads from other players could talk it into that.
      */
     ownerNamed(player) {
         if (!/[\p{L}\p{N}]/u.test(player)) return false;
         const lines = this.owner_wrote ?? [];
-        return lines.slice(lines.findLastIndex(line => FORBIDS.test(line.replace(HARMLESS, ''))) + 1).some(line => nameIn(player).test(line));
+        return lines.slice(lines.findLastIndex(line => FORBIDS.test(line.replace(HARMLESS, ''))) + 1).some(line => asksToHarm(line, player));
     }
 
     handleMessage(source, message, max_responses = null) {

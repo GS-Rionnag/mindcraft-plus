@@ -94,10 +94,13 @@ test('a model that fails is asked again with the next job, and what it has writt
 test('the model changes its orders with a command, and only the owner\'s words let it name a player', () => withOrders((t) => {
     const agent = brainAgent(t);
     assert.ok(commandExists('!setOrders'));
-    assert.match(agent.writeOrders('player Steve: kill, leave at 5'), /owner has not written "Steve"/);
+    assert.match(agent.writeOrders('player Steve: kill, leave at 5'), /owner has not asked in the game to attack Steve.*can write "attack Steve"/);
     agent.owner_wrote = ['if Steve comes near, fight him'];
     assert.match(agent.writeOrders('player Steve: kill, leave at 5'), /1\. player Steve: kill/);
     assert.match(agent.writeOrders('villager: kill, leave at 5'), /owner's own word/);
+    agent.owner_wrote.push('trade with the villager then come back');
+    assert.match(agent.writeOrders('villager: kill, leave at 5'), /owner's own word/);
+    assert.match(agent.writeOrders('villager: ignore, leave never'), /1\. villager: ignore/);
     agent.owner_wrote.push("and don't hit my pets");
     assert.match(agent.writeOrders('pet: kill, leave at 5'), /owner's own word.*Ask the owner/);
 }));

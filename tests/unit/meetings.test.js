@@ -551,7 +551,6 @@ test('the names of other players are not written down, wherever they stand', asy
         assert.match(text, /"player_name":"a player"/);
         assert.match(text, /a player is a friend/);
         assert.doesNotMatch(text, /Steve|Alex/i);
-        assert.doesNotMatch(readFileSync(path.join(folder, 'orders.json'), 'utf8'), /Steve/i, 'the order was for that job');
     } finally {
         rmSync(folder, { recursive: true, force: true });
     }

@@ -49,7 +49,7 @@ export class OutsideAgents {
      * @param {function(Object): string | undefined} targetProblem - what is wrong with a target param, if anything.
      * @param {Object} [options]
      * @param {Meetings} [options.meetings] - which goes by the orders for creatures.
-     * @param {function(string): boolean} [options.ownerSaid] - whether the owner wrote a word in the game.
+     * @param {function(string): boolean} [options.ownerSaid] - whether the owner asked in the game for an attack on the one with this name.
      */
     constructor(runner, targetProblem = () => undefined, { wait_ms = WAIT_MS, hold_ms = HOLD_MS, kept = new KeptStops(), told = new ToldPlaces(), meetings = null, ownerSaid = () => false } = {}) {
         this.runner = runner;
