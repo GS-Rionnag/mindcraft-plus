@@ -271,10 +271,12 @@ const SCENES = {
             const visits = [null, names[round % 5], null, null, names[(round + 2) % 5], null];
             for (const [i, thing] of visits.entries()) {
                 await body.releaseControl();
-                await server('tp @a 0.5 -60 -40.5 0 0');
+                await server('tp @a 0.5 -60 -40.5 180 0'); // with its back to the house: of what it watches it says nothing
+                await sleep(300);
                 if (thing) await server(things[thing][1]);
                 await sleep(300);
                 if (thing || i % 2) await restartBot(folder); // else it is the same bot that comes back
+                await server('tp @a 0.5 -60 -40.5 0 0');
                 await goHome();
                 await sleep(500);
                 // what stands beside the door need not come into view. Then it says nothing, and does when it turns there
