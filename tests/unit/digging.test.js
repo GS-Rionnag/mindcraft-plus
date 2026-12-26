@@ -3,12 +3,9 @@ import assert from 'node:assert/strict';
 import { apart, bestView, leanTo } from '../../src/body/skills/line.js';
 import { TASKS } from '../../src/body/skills/index.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
+import { gameClock, inTurn } from './helpers/game_clock.js';
 import { SimWorld } from './helpers/sim_body.js';
 import { SimMiner } from './helpers/sim_miner.js';
-
-// times that the skills wait for are those of the game, and not of how busy the machine is
-let clock = Date.now();
-Date.now = () => clock;
 
 // The button stays down from the first block to the last, and the view hardly moves.
 
@@ -17,8 +14,8 @@ async function play(build, name, params, { start = {}, seed = 17, watch = () => 
     const world = new SimWorld();
     build(world);
     const body = new SimMiner(world, start, () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+    const setClock = gameClock(body);
     body.on('state', () => {
-        clock += 50;
         watch(body, world);
         if (body.trace.length < 2400 || !body.has_control) return;
         body.has_control = false;
@@ -27,6 +24,7 @@ async function play(build, name, params, { start = {}, seed = 17, watch = () => 
     try {
         return { ...await new TaskRunner(body, TASKS).run(name, params), body, world };
     } finally {
+        setClock();
         body.stop();
     }
 }
@@ -91,7 +89,7 @@ test('a tunnel goes round a corner, and nothing beside or behind it breaks', asy
         w.fill(0, 64, 9, 0, 65, 9, 'oak_planks'); // behind the last one before the corner
         w.fill(6, 64, 8, 6, 65, 8, 'oak_planks'); // and behind the last of all
     };
-    for (const { status, message, body } of await Promise.all([1, 17, 99].map(seed => collect(build, 'coal_ore', 22, { seed })))) {
+    for (const { status, message, body } of await inTurn([1, 17, 99], seed => collect(build, 'coal_ore', 22, { seed }))) {
         assert.equal(status, 'done', message);
         assert.deepEqual([...names(body)], ['coal_ore']);
         assert.ok(middle(body.pauses) <= 7, body.pauses.join(' '));
@@ -105,7 +103,7 @@ test('a vein gives all of its ore, also what fell into the hole behind', async (
         w.fill(-1, 64, 3, 1, 65, 3, 'iron_ore');
         w.fill(0, 65, 4, 1, 66, 4, 'iron_ore');
     };
-    for (const { status, message, body } of await Promise.all([1, 3, 5, 1234].map(seed => collect(build, 'iron_ore', 9, { seed })))) {
+    for (const { status, message, body } of await inTurn([1, 3, 5, 1234], seed => collect(build, 'iron_ore', 9, { seed }))) {
         assert.equal(status, 'done', message);
         assert.deepEqual([...names(body)], ['iron_ore']);
         assert.equal(body.presses, 1);
@@ -165,7 +163,7 @@ test('a tunnel that was filled up again since is dug to its end, though the way 
     const world = new SimWorld();
     const body = new SimMiner(world, {}, () => 0.4);
     const runner = new TaskRunner(body, TASKS);
-    body.on('state', () => clock += 50);
+    const setClock = gameClock(body);
     const results = [];
     try {
         for (let i = 0; i < 3; i++) {
@@ -178,6 +176,7 @@ test('a tunnel that was filled up again since is dug to its end, though the way 
             results.push(await runner.run('collectBlocks', { type: 'coal_ore', num: 22 }));
         }
     } finally {
+        setClock();
         body.stop();
     }
     assert.deepEqual(results.map(({ status }) => status), ['done', 'done', 'done'], results.at(-1).message);
@@ -266,7 +265,7 @@ test('sand that it stands on when all else is fetched is dug from beside it', as
         world.fill(0, 64, 4, 0, 66, 4, 'sand');
         let next = seed;
         const body = new SimMiner(world, { x: 0.5 + (seed % 4) * 0.2 }, () => (next = (next * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
-        body.on('state', () => clock += 50);
+        const setClock = gameClock(body);
         for (const name of ['partOf', 'blocksAt']) {
             const ask = body[name].bind(body);
             body[name] = async (...params) => {
@@ -279,6 +278,7 @@ test('sand that it stands on when all else is fetched is dug from beside it', as
             const { status, message } = await new TaskRunner(body, TASKS).run('collectBlocks', { type: 'sand', num: 3 });
             assert.equal(status, 'done', `seed ${seed}: ${message}`);
         } finally {
+            setClock();
             body.stop();
         }
     }

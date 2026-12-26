@@ -6,6 +6,7 @@ import { meant } from '../../src/body/skills/names.js';
 import { pickFood } from '../../src/body/skills/use.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
 import { START, world } from './helpers/fake_body.js';
+import { gameClock, inTurn } from './helpers/game_clock.js';
 import { SimWorld } from './helpers/sim_body.js';
 import { SimMiner } from './helpers/sim_miner.js';
 import { MiningBody } from './helpers/mining_body.js';
@@ -120,6 +121,7 @@ async function collectIn(build, type, num, seed = 1, start = {}, late = null, gr
     const random = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
     if (start === 'anywhere') start = { x: 0.5 + (random() - 0.5) * 0.8, z: 0.5 + (random() - 0.5) * 0.8 };
     const body = new SimMiner(sim, start, random);
+    const setClock = gameClock(body);
     body.full = full;
     let far = 0;
     let lowest = Infinity;
@@ -138,6 +140,7 @@ async function collectIn(build, type, num, seed = 1, start = {}, late = null, gr
         const { status, message } = await collect(new TaskRunner(body, TASKS), type, num);
         return { status, message, body, far, lowest, states: body.trace.length };
     } finally {
+        setClock();
         body.stop();
     }
 }
@@ -151,7 +154,7 @@ function oak(sim, x, z, logs, y = 64) {
 
 test('from in a hole it goes to a drop on the grass, and not far away in search of it', async () => {
     const build = sim => { sim.set(0, 63, 0, 'air'); sim.set(0, 64, 3, 'oak_log'); };
-    const results = await Promise.all([1, 2, 3].map(seed => collectIn(build, 'wood', 1, seed, { y: 63 })));
+    const results = await inTurn([1, 2, 3], seed => collectIn(build, 'wood', 1, seed, { y: 63 }));
     for (const { status, message, far, states } of results) {
         assert.equal(status, 'done', message);
         assert.ok(far < 6 && states < 400, `went ${far.toFixed(0)} blocks away, ${states} states`);
@@ -176,7 +179,7 @@ const HARD = {
 for (const [name, [build, type, longest, ground]] of Object.entries(HARD)) {
     test(`${name} does not send it far away for a drop it cannot get to`, async () => {
         // starts from which it went far before
-        const results = await Promise.all([3, 4].map(n => collectIn(build, type, 10, n * 7919 + 17, 'anywhere', null, ground)));
+        const results = await inTurn([3, 4], n => collectIn(build, type, 10, n * 7919 + 17, 'anywhere', null, ground));
         for (const { status, message, far, states, body } of results) {
             const what = `${states} states, ${far.toFixed(0)} blocks away, turned ${body.turned.toFixed(0)}: ${message}`;
             assert.equal(status, 'done', what);
@@ -197,7 +200,7 @@ const ONE_ORE = {
 };
 for (const [name, build] of Object.entries(ONE_ORE)) {
     test(`one ore in ${name} is dug and picked up`, async () => {
-        const results = await Promise.all([1, 2, 3, 4, 5, 6].map(n => collectIn(build, 'iron_ore', 1, n * 7919 + 17, 'anywhere')));
+        const results = await inTurn([1, 2, 3, 4, 5, 6], n => collectIn(build, 'iron_ore', 1, n * 7919 + 17, 'anywhere'));
         const wrong = results.filter(({ status, states, body }) => status !== 'done' || states > 200 || body.turned > 500);
         assert.deepEqual(wrong.map(({ message, states, body }) => `${states} states, turned ${body.turned.toFixed(0)}: ${message.slice(0, 90)}`), []);
     });
@@ -219,7 +222,7 @@ for (const [name, [floor, y]] of Object.entries(UNEVEN)) {
             sim.fill(-4, Math.min(floor, 64), 4, 4, 64, 4, floor < 64 ? 'air' : 'stone');
             sim.set(1, y, 5, 'iron_ore');
         };
-        const results = await Promise.all([1, 2, 3, 4, 5, 6].map(n => collectIn(build, 'iron_ore', 1, n * 7919 + 17, 'anywhere')));
+        const results = await inTurn([1, 2, 3, 4, 5, 6], n => collectIn(build, 'iron_ore', 1, n * 7919 + 17, 'anywhere'));
         const wrong = results.filter(({ status, body }) => body.broken.length && (status !== 'done' || body.turned > 700));
         assert.deepEqual(wrong.map(({ message, states, body }) => `${states} states, turned ${body.turned.toFixed(0)}: ${message.slice(0, 90)}`), []);
         assert.ok(results.some(({ status }) => status === 'done'));
@@ -236,7 +239,7 @@ for (const [name, below] of [['a gap in the floor', 'air'], ['lava', 'lava']]) {
         };
         // starts from which it slid off along the wall. From (1, 3.4) the walker itself can go over the edge, step or no step
         const starts = [0.55, 1, 1.15].flatMap(x => [3.1, 3.65].map(z => ({ x, z })));
-        const results = await Promise.all(starts.map((start, n) => collectIn(build, 'iron_ore', 1, n * 7919 + 17, start, null, undefined, true)));
+        const results = await inTurn(starts, (start, n) => collectIn(build, 'iron_ore', 1, n * 7919 + 17, start, null, undefined, true));
         assert.ok(results.some(({ body }) => body.broken.length));
         assert.deepEqual(results.map(({ lowest }, i) => ({ ...starts[i], lowest })).filter(({ lowest }) => lowest < 63.9), []);
     });
@@ -246,7 +249,7 @@ test('the hole of the ore beside it is not taken for the floor to stand on', asy
     const build = sim => { wall(sim); sim.set(0, 65, 4, 'iron_ore'); sim.set(1, 65, 4, 'iron_ore'); };
     // the player looks level at the wall, and so never saw the floor in front of it
     const starts = [{ x: 0.4, z: 3.2, yaw: 9, pitch: -6 }, { x: 1.35, z: 3.05, yaw: 0, pitch: 5 }, { x: 0.6, z: 3.1, yaw: -10, pitch: -5 }];
-    for (const { status, message, body, far } of await Promise.all(starts.flatMap(start => [1, 2, 3, 4].map(seed => collectIn(build, 'iron_ore', 2, seed * 7919 + 17, start))))) {
+    for (const { status, message, body, far } of await inTurn(starts.flatMap(start => [1, 2, 3, 4].map(seed => [start, seed])), ([start, seed]) => collectIn(build, 'iron_ore', 2, seed * 7919 + 17, start))) {
         assert.equal(status, 'done', message);
         assert.ok(far < 5 && body.turned < 700, `went ${far.toFixed(0)} blocks away, turned ${body.turned.toFixed(0)}`);
     }
@@ -254,7 +257,7 @@ test('the hole of the ore beside it is not taken for the floor to stand on', asy
 
 test('three ores apart from each other in a wall are all picked up', async () => {
     const build = sim => { wall(sim); sim.set(-4, 65, 4, 'iron_ore'); sim.set(1, 64, 4, 'iron_ore'); sim.set(6, 66, 4, 'iron_ore'); };
-    for (const { status, message, far } of await Promise.all([1, 2, 3, 4, 5, 6].map(n => collectIn(build, 'iron_ore', 3, n * 7919 + 17, 'anywhere')))) {
+    for (const { status, message, far } of await inTurn([1, 2, 3, 4, 5, 6], n => collectIn(build, 'iron_ore', 3, n * 7919 + 17, 'anywhere'))) {
         assert.equal(status, 'done', message);
         assert.ok(far < 12, `went ${far.toFixed(0)} blocks away`);
     }
@@ -262,7 +265,7 @@ test('three ores apart from each other in a wall are all picked up', async () =>
 
 test('a log on a ledge two blocks up is picked up from under it', async () => {
     const build = sim => { sim.fill(-1, 64, 4, 1, 65, 4, 'stone'); sim.set(0, 66, 4, 'oak_log'); };
-    for (const { status, message, states } of await Promise.all([1, 3].map(n => collectIn(build, 'wood', 1, n * 7919 + 17, 'anywhere')))) {
+    for (const { status, message, states } of await inTurn([1, 3], n => collectIn(build, 'wood', 1, n * 7919 + 17, 'anywhere'))) {
         assert.equal(status, 'done', message);
         assert.ok(states < 210, `${states} states`);
     }
