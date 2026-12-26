@@ -39,6 +39,7 @@ node lab/movement/gaps.js                   gaps: how often each plan has to be 
 node lab/movement/natural.js                natural ground and tunnels, practice. Needs client/survey.js 11 6 for the ground
 node lab/movement/natural.js --held-out     the same on another world's ground and other tunnels. Do not tune after looking at this
 node lab/movement/natural.js --second --styles walker,easy --runs 10    a third world, copied after the calm planner was done
+node lab/movement/natural.js --cliffs 6 --luck 9    walks of its own at cliffs on every piece of all three worlds. Each luck gives other walks; 1, 5, 6 and 8 have been used. With --shaky a person's hands for the walker too
 node lab/movement/natural.js --only 11- --styles easy --variants '{"new": {"of": "easy", "settings": {"keep": 1}}}'    to tune, on practice ground
 node lab/movement/page.js out.html          the page
 ```
