@@ -70,10 +70,11 @@ final class Film {
     /** Of the game's thread, like all here that does not say otherwise. */
     static void start(Path folder, JsonObject how) {
         if (film != null) throw new IllegalStateException("a film is being made already");
-        film = new Film(folder, how.get("width").getAsInt(), how.get("height").getAsInt(), Math.clamp(how.get("per_tick").getAsInt(), 1, 3));
+        film = new Film(folder, how.get("width").getAsInt(), how.get("height").getAsInt(), Math.clamp(how.get("per_tick").getAsInt(), 1, 3),
+            how.has("crf") ? how.get("crf").getAsInt() : 28, how.has("threads") ? how.get("threads").getAsInt() : THREADS);
     }
 
-    private Film(Path folder, int to_width, int to_height, int per_tick) {
+    private Film(Path folder, int to_width, int to_height, int per_tick, int crf, int threads) {
         this.per_tick = per_tick;
         this.folder = folder;
         width = to_width;
@@ -84,7 +85,7 @@ final class Film {
         List<String> command = new ArrayList<>(List.of("ffmpeg", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", width + "x" + height,
             "-framerate", fps, "-i", "-", "-vf", "vflip"));
         // a key frame a second, so that a player can jump, and no pictures that need a later one, so that a film cut off by a killed game plays
-        command.addAll(List.of("-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-pix_fmt", "yuv420p", "-bf", "0", "-g", fps, "-threads", String.valueOf(THREADS),
+        command.addAll(List.of("-c:v", "libx264", "-preset", "veryfast", "-crf", String.valueOf(crf), "-pix_fmt", "yuv420p", "-bf", "0", "-g", fps, "-threads", String.valueOf(threads),
             folder.resolve("film.mkv").toString()));
         try {
             Files.createDirectories(folder);
@@ -99,6 +100,11 @@ final class Film {
         writer = new Thread(this::write, "mindcraft-dev-film");
         writer.setDaemon(true);
         writer.start();
+    }
+
+    /** Whether ffmpeg is behind. Who has no hurry waits for it, and no picture is left out. */
+    static boolean behind() {
+        return film != null && film.broken == null && film.spare.size() <= BUFFERS;
     }
 
     /** A row has been written. */

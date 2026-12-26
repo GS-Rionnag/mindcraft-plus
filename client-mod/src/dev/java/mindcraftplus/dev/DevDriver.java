@@ -292,6 +292,8 @@ public final class DevDriver implements ClientModInitializer {
         String port = System.getenv("MINDCRAFT_DEV_PORT");
         if (port == null) return;
         FineTimer.keep();
+        ClientTickEvents.START_CLIENT_TICK.register(Playback::before);
+        ClientTickEvents.END_CLIENT_TICK.register(Playback::after); // first, so that all others see the player where the recording has them
         ClientTickEvents.END_CLIENT_TICK.register(DevDriver::watchTick);
         Happenings.watch();
         ClientTickEvents.END_CLIENT_TICK.register(minecraft -> tick_pace.beat());
@@ -506,6 +508,11 @@ public final class DevDriver implements ClientModInitializer {
                 frames = new JsonArray();
                 body = new JsonArray();
                 counted = request.has("item") ? request.get("item").getAsString() : "";
+            }
+            // plays a recording of trainer-mod once more. {file, fps}, or nothing to hear how far it is
+            case "playback" -> {
+                if (request.has("file")) Playback.start(request, answer);
+                else Playback.tell(answer);
             }
             case "digging" -> {
                 answer.add("ticks", digging);

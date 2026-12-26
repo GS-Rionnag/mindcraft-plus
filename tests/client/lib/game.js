@@ -111,8 +111,9 @@ export const took = {};
  * @param {string[]} args - for gradlew, before the task.
  * @param {Object} built - what buildClient gave, if it is built already.
  * @param {boolean} film - whether the op "tape" will be asked for a film. Without it a machine that has no screen draws too slowly for one.
+ * @param {number[]} size - of the window, and so of what is drawn.
  */
-export async function startGame({ options = [], args = [], built, film = false } = {}) {
+export async function startGame({ options = [], args = [], built, film = false, size = [960, 540] } = {}) {
     if (film && no_display && !existsSync(CARD)) throw new Error('No film can be made here: there is neither a screen nor an NVIDIA graphics card.');
     if (film && spawnSync('ffmpeg', ['-version']).status !== 0) throw new Error('No film can be made here: ffmpeg is not installed.');
     if (film && no_display) await roomForFilm();
@@ -126,13 +127,13 @@ export async function startGame({ options = [], args = [], built, film = false }
         'inactivityFpsLimit:"minimized"', ...options].join('\n') + '\n');
     built ??= await buildClient({ args });
     took.build = built.seconds;
-    await open(built, film);
+    await open(built, film, size);
     givesVideo(no_display && hasCard());
 }
 
-async function open(built, film) {
+async function open(built, film, [width, height]) {
     let began = Date.now();
-    const mine = client = start(built.java, [`@${built.file}`, ...JVM, built.main, ...built.args, '--username', 'TestOwner', '--width', '960', '--height', '540'], { cwd: game,
+    const mine = client = start(built.java, [`@${built.file}`, ...JVM, built.main, ...built.args, '--username', 'TestOwner', '--width', String(width), '--height', String(height)], { cwd: game,
         env: { ...process.env, ...surroundings(film), MINDCRAFT_CLIENT_FILE: tempFile('mod.json', { port: RELAY_PORT, token }), MINDCRAFT_DEV_PORT: DRIVER_PORT } });
     mine.on('exit', code => { // another one may have been started by then
         mine.gone = true;
