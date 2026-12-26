@@ -178,6 +178,18 @@ test('those with a name, a master or a lead are not attacked by their kind', asy
     assert.match(log, /left alone: entity 100 is one to leave alone/);
 });
 
+test('one with a name that hits it in a fight is told of and not hit back, unless it was asked for', async () => {
+    const both = () => [at('zombie', 0.5, 9), at('zombie', 1.5, 5, { name_tag: 'Bob' })];
+    for (const seed of [1, 2, 3]) {
+        const { body, log } = await among(both(), attack('zombie'), { seed });
+        assert.ok(body.health < 20, 'Bob did hit it');
+        assert.deepEqual([...new Set(body.hits.map(({ id }) => id))], [100], log);
+        assert.match(log, /entity 101\).*hit you/);
+        const asked = await among(both(), task('attack', { target: { entity_id: 101 } }), { seed });
+        assert.ok(asked.body.hits.some(({ id }) => id === 101), asked.log);
+    }
+});
+
 test('one that is spared does not hide another of its kind that shows a moment later', async () => {
     const bob = at('zombie', 1.5, 5, { name_tag: 'Bob', speed: 0, damage: 0 });
     const { body, log, failed } = await among([bob, at('zombie', 0, -30, { speed: 0 })], attack('zombie'), {

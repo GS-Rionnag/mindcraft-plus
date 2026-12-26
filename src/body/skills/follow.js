@@ -1,6 +1,6 @@
 import { distance, findSomebody, flatDistance, seenAgo, yawTo } from './look.js';
 import { lineOver } from './ground.js';
-import { Track, bodiesNear, groundAt } from './track.js';
+import { Track, bodiesNear, groundAt, onFoot } from './track.js';
 import { isDrowning, isUnderWater } from './air.js';
 import { travel } from './travel.js';
 
@@ -34,6 +34,13 @@ const SEARCH = 60; // blocks walked for a way to somebody who stands still
 const WALKS_ON = 4; // blocks beyond where somebody was last, to look round a corner
 const WAIT = 100; // states before it tries again to get to somebody it found no way to
 const GIVES_UP = 600; // states of that
+const TAG_TRIES = 3; // to get to somebody of whom only the name tag shows. Who walks about in a closed room shows it all the time
+const SEES_THEM = 1200; // states it waits then before it tries again only because it sees them, as at a window. Twice as long each time
+const LOOKS = 4; // all around for a name that it lost while it waits, before it goes to look for them
+const TURNS = 40; // states at most to turn to them
+const ASKS_EVERY = 10; // states, while it waits for such a one
+const FAR = 48; // blocks to look for ground that leads to them
+const UP = 45; // degrees at most that it looks up while it looks around for somebody
 const CIRCLE = 300; // degrees. The view is some 100 wide
 const SNEAKS = 0.09; // blocks per state. Who goes slower than this sneaks, and it does so too
 const AHEAD_OF = 10; // states. That long it takes to turn to somebody, who is seen late as well
@@ -171,7 +178,7 @@ export class Companion {
     async _seenAfterTurn() {
         for (let i = 0, after = 0; i < 45 && after < LOOK_STATES; i++) {
             const state = await this.ctx.nextState();
-            if (this.track.in_view) return true;
+            if (this.track.found) return true;
             if (state.aimed) after++;
         }
         return false;
@@ -180,15 +187,17 @@ export class Companion {
     /** One look all around, in one movement, until over() gives something. @returns {Promise<boolean>} whether they came into view. */
     async lookAround(way, over = () => null) {
         let state = await this.ctx.nextState();
-        const pitch = clamp(state.pitch, -10, 25);
-        for (let turned = 0, i = 0; turned < CIRCLE && i < 100 && !this.track.in_view && !over(state); i++) {
+        const level = clamp(state.pitch, -10, 25);
+        // who stands on a floor over it is above the screen otherwise
+        const pitch = Math.max(-UP, Math.min(level, pitchFor(state, this.track.at, level)));
+        for (let turned = 0, i = 0; turned < CIRCLE && i < 100 && !this.track.found && !over(state); i++) {
             await this.body.aimAlong(state.yaw + way * Math.min(100, CIRCLE - turned + 5), pitch);
             const { yaw } = state;
             state = await this.ctx.nextState();
             turned += Math.abs(wrap(state.yaw - yaw));
         }
-        if (over(state)) return this.track.in_view;
-        if (!this.track.in_view) return this._seenAfterTurn();
+        if (over(state)) return this.track.found;
+        if (!this.track.found) return this._seenAfterTurn();
         // the ground over there too, or travel() goes back the way it knows
         let i = 0, seen = 0;
         for (let after = 0, aimed = null; i < 45 && after < LOOK_STATES && !over(state); i++) {
@@ -202,16 +211,16 @@ export class Companion {
             }
             state = await this.ctx.nextState();
             if (state.aimed) after++;
-            if (this.track.in_view) seen++;
+            if (this.track.found) seen++;
         }
         // who runs round it close by can have left the view just now, and is not lost for that
-        return this.track.in_view || seen > i / 2;
+        return this.track.found || seen > i / 2;
     }
 
     /**
      * They are out of view: looks where they must have gone, goes to where they were last, and looks around there. If they were
      * walking it goes on a little the way they went before that, since a corner can hide them from where they were.
-     * @returns {Promise<boolean>} whether they are in view again.
+     * @returns {Promise<boolean>} whether they are in view again, or their name tag is.
      */
     async regain(over = () => null, tries = 1) {
         const { track } = this;
@@ -238,12 +247,14 @@ export class Companion {
         }
         // in one go: to where they were, and on without a stop
         let on = null;
+        const shows = track.tag_at;
         const watch = (now) => {
             if (!on && moving && flatDistance(now, ground) < 1) on = this._beyond(ground, velocity);
-            return track.in_view ? 'seen' : over(now);
+            return track.found ? 'seen' : over(now);
         };
-        const { left, reason } = await this.walk(() => on ? { ...on, radius: 0.7 } : { ...ground, radius: 0.5 }, watch, SEARCH);
-        if (left || is_open) return track.in_view; // it looked all around already, with nothing to hide them
+        const { left, reason } = await this.walk(() => ({ ...on ? { ...on, radius: 0.7 } : { ...ground, radius: 0.5 }, shows }), watch, SEARCH);
+        // It looked all around already, with nothing to hide them. But after a search for a way it is far off, with its back to them
+        if (left || is_open && !reason) return track.found;
         if (!on) this.no_way = reason;
         state = await this.ctx.nextState();
         const way = moving && Math.sign(wrap(yawTo({ x: 0, z: 0 }, velocity) - state.yaw)) || 1;
@@ -253,25 +264,25 @@ export class Companion {
         on = this._beyond(ground, velocity);
         if (!on || over(await this.ctx.nextState())) return false;
         await this.walk(() => ({ ...on, radius: 0.7 }), watch, SEARCH);
-        return track.in_view || this.lookAround(way, over);
+        return track.found || this.lookAround(way, over);
     }
 
     /**
      * Waits for somebody who was on the way here when they went out of view, such as behind the end of the wall that it stepped round.
      * To go and look for them would be to walk into them.
-     * @returns {Promise<boolean>} whether they came into view.
+     * @returns {Promise<boolean>} whether they came into view, or their name tag did.
      */
     async _letCome(over) {
         const { track } = this;
         let state = await this.ctx.nextState();
-        if (!track.nears(state, COMING)) return track.in_view;
+        if (!track.nears(state, COMING)) return track.found;
         const takes = flatDistance(state, track.at) / track.speed + LATE;
         // with nothing to hide them they would be here by now
-        for (let left = Math.min(this._isOpen(state) ? takes - track.unseen : takes, LETS_COME); left > 0 && !track.in_view && !over(state); left--) {
+        for (let left = Math.min(this._isOpen(state) ? takes - track.unseen : takes, LETS_COME); left > 0 && !track.found && !over(state); left--) {
             await this.rest(state);
             state = await this.ctx.nextState();
         }
-        return track.in_view;
+        return track.found;
     }
 
     /**
@@ -431,6 +442,9 @@ class Follower extends Companion {
         this.seconds = seconds;
         this.ends = seconds < 0 ? Infinity : Date.now() + seconds * 1000;
         this.waits = null; // {from, until, reason}: there is no way to them from here
+        this.tries = 0; // to get to a name tag, since it was with them
+        this.gave_up = 0; // for how many states it waits since then before it tries again. It is longer each time
+        this.nearest = null; // {x, y, z}: where it was since then that is nearest to them
     }
 
     over() {
@@ -444,14 +458,20 @@ class Follower extends Companion {
     async run() {
         const { track } = this;
         let without_way = 0, told = null; // for how long, and where they were when that was said
+        let stands = null; // {from, until}: where they were when it gave up their name tag, and until when it does not try again only because it sees them
         for (;;) {
             const state = await this.ctx.nextState();
             if (this.over()) break;
-            if (!track.in_view) {
-                if (await this.regain(() => this.over())) continue;
+            if (!track.found) {
+                // There is no way to where they were, and to look for one took it 60 blocks off. Who walks about overhead shows again soon
+                if (stands && (await this._standNear(stands) || ++stands.missed < LOOKS)) continue;
+                if (await this.regain(() => this.over())) {
+                    if (stands) await this._standNear(stands);
+                    continue;
+                }
                 if (this.over()) break;
                 if (this.isDrowning(await this.ctx.nextState())) await this.breathe();
-                if (track.in_view) continue;
+                if (track.found) continue;
                 return this.ctx.fail(this.lostText());
             }
             // they are near, or it waits for them, and it is under a roof in the water
@@ -459,15 +479,24 @@ class Follower extends Companion {
                 await this.breathe();
                 continue;
             }
+            this._isWithThem(state);
             const comes = track.comesAt(state);
             if (comes) {
                 await this.stepAside(state);
                 continue;
             }
+            if (stands) {
+                stands.missed = 0;
+                if (!this._opens(state, stands)) {
+                    await this.rest(state);
+                    await this.keepInView(state);
+                    continue;
+                }
+                stands = this.waits = null;
+            }
             const will_come = track.comesAt(state, COMING);
             if (will_come) await this._glanceDown(state, will_come);
-            // it may have stepped out of their way just now, and would step back into it
-            else if (this.gap(state) > this.keep + SETS_OFF && !this._isWaiting() && !track.nears(state, COMING)) {
+            else if (this._isAway(state) && !this._isWaiting()) {
                 const reason = await this._goAfter();
                 if (!reason) {
                     this.waits = null;
@@ -480,10 +509,17 @@ class Follower extends Companion {
                     told = track.ground;
                     without_way = 0;
                 }
+                if (this.gave_up || !track.in_view && ++this.tries >= TAG_TRIES) {
+                    if (!this.gave_up) await this._sayWaits();
+                    this.gave_up = this.gave_up * 2 || SEES_THEM;
+                    stands = { from: track.ground, until: track.states + this.gave_up, missed: 0 };
+                    await this._standNear(stands);
+                    continue;
+                }
                 this.waits = { from: track.ground, until: track.states + WAIT };
                 continue;
             }
-            if (this.waits && this.gap(state) > this.keep + SETS_OFF && ++without_way > GIVES_UP)
+            if (this.waits && this._isAway(state) && ++without_way > GIVES_UP)
                 return this.ctx.fail(`You stopped following ${track.name}, who is at ${at(track.at)}.`);
             await this.rest(state);
             await this.keepInView(state);
@@ -494,15 +530,76 @@ class Follower extends Companion {
         this.ctx.log(`You followed ${track.name} for ${this.seconds} seconds. They are at ${at(track.at)}, ${distance(track.at, state).toFixed(0)} blocks from you.`);
     }
 
+    /**
+     * Whether to set out after them. Behind a wall they are not near, however few blocks it is. But who comes nearer is let come: it may
+     * have stepped out of their way just now, and would step back into it.
+     */
+    _isAway(state) {
+        const { track } = this;
+        return (!track.in_view || this.gap(state) > this.keep + SETS_OFF) && !track.nears(state, COMING);
+    }
+
+    /** Forgets what it did not find when it is with them, also on the way. Right under the floor they are on it is not. */
+    _isWithThem(state) {
+        if (!this.track.in_view || this.gap(state) > this.keep + SETS_OFF || Math.abs(this.track.ground.y - state.y) > 2) return;
+        this.tries = this.gave_up = 0;
+        this.nearest = null;
+    }
+
+    /** Tells once that it waits. The owner too, since the task goes on and nobody else would tell them. */
+    async _sayWaits() {
+        const { name, at: there } = this.track;
+        this.ctx.log(`You see only the name tag of ${name}, at ${at(there)}, and found no way there. You wait as near as you got, and go on by yourself when they come out.`);
+        await this.body.say?.(`[bot] I see only the name of ${name} and find no way there. I wait here, and go on when they come out.`).catch(() => {});
+    }
+
+    /** Goes back to where it got nearest to them, and turns to them there. @returns {Promise<boolean>} whether they show from there. */
+    async _standNear(stands) {
+        const { nearest } = this;
+        if (nearest && distance(nearest, await this.ctx.nextState()) > 2)
+            await this.walk(() => ({ ...nearest, radius: 1 }), state => this.over() || this._opens(state, stands), SEARCH);
+        // on the way back they were behind it
+        for (let i = 0; i < TURNS && !this.track.found && !this.over(); i++) await this.keepInView(await this.ctx.nextState());
+        return this.track.found || this.lookAround(1, () => this.over());
+    }
+
+    /**
+     * Whether to set out again after it gave up a name tag: they are in view with nothing in between, or long after the last try, or they
+     * went on to ground that leads here. A tag that only moves about behind a wall is no reason.
+     */
+    _opens(state, { from, until }) {
+        const { track } = this;
+        if (track.in_view && (this._straight(state).to || track.states > until)) return true;
+        if (track.states % ASKS_EVERY || distance(track.ground, from) < 3) return false;
+        const world = { get: (...cell) => this.body.memory.get(...cell) };
+        const { ground, at: { room = 0 } } = track;
+        const away = flatDistance(ground, state) || 1;
+        // how far off they are is only about right, so the ground on both ends of that has to do
+        return [-room, 0, room].every(off => {
+            const there = { x: ground.x + (ground.x - state.x) / away * off, y: ground.y, z: ground.z + (ground.z - state.z) / away * off };
+            return groundAt(world, there.x, there.y, there.z, 1) !== null
+                // it may stand right under them
+                && Math.abs(onFoot(world, there, there, Math.min(away + 8, FAR)).get(`${Math.floor(state.x)},${Math.floor(state.z)}`) - state.y) < 2;
+        });
+    }
+
     /** It found no way to them, and nothing has changed since. */
     _isWaiting() {
         return this.waits && this.track.states < this.waits.until && distance(this.track.ground, this.waits.from) < 3;
     }
 
-    /** Where to go: along the way they took, and to them when they stand. */
+    /** Where to go: along the way they took, and to them when they stand. Their name tag stays on the screen on the way. */
     _goal(state) {
         const { track } = this;
-        if (!track.in_view) return { ...track.ground, radius: 1 };
+        // only while something may come in between: the head goes down for the ground at its feet, to make room for who comes, and for steps down
+        const leaves = !track.in_view || track.moving && !track.comesAt(state, Infinity, 3);
+        const shows = track.found && leaves && track.ground.y > state.y - 1 ? track.tag_at : undefined;
+        return { ...this._place(state), shows };
+    }
+
+    _place(state) {
+        const { track } = this;
+        if (!track.in_view) return { ...track.ground, radius: Math.max(1, track.at.room ?? 0) };
         const point = track.moving && track.behind(this.keep - BEHIND);
         if (point && distance(point, state) < this.gap(state)) return { ...point, radius: 0.8 };
         return { ...track.ground, radius: this.keep };
@@ -601,9 +698,16 @@ class Follower extends Companion {
             now = state;
             if (before) walked += flatDistance(before, state);
             before = state;
-            if (track.moving && distance(from, track.ground) > 3) [from, walked] = [track.ground, 0];
-            if (track.in_view && (track.comesAt(state, COMING) || distance(track.at, state) < TOO_NEAR)) return 'near';
-            return walked > SEARCH + 2 * this.keep ? 'far' : this.over();
+            this._isWithThem(state);
+            const gap = this.gap(state);
+            // from right below the name is above the screen
+            const shows = flatDistance(track.ground, state) > 2 * (track.ground.y - state.y);
+            if (shows && state.on_ground && !(this.nearest && gap >= distance(track.ground, this.nearest))) this.nearest = { x: state.x, y: state.y, z: state.z };
+            const went = distance(from, track.ground);
+            // who goes to and fro behind a wall, or on a floor above and shows at its edge, is no reason to go round it for ever
+            if (went > 3 && track.moving && this._straight(state).to) [from, walked] = [track.ground, 0];
+            if (track.in_view ? track.comesAt(state, COMING) || distance(track.at, state) < TOO_NEAR : track.found && track.nears(state, COMING)) return 'near';
+            return walked > SEARCH + 2 * this.keep + 2 * went ? 'far' : this.over();
         };
         let open = 0;
         const opens = (state) => {
