@@ -2,11 +2,13 @@
 // this page says it shows.
 
 import { $, LOST, allBegun, begun, drawVersion, make, put, setBegun } from '/make.js';
+import { Video } from '/video.js';
 
 const runs = new Map(); // key: what the server says of it
 let keys = [];
 let notes = [];
 let socket = null;
+const video = new Video($('big_video'), () => drawBig());
 let connected = false;
 
 const tiles = new Map(); // key: {box, ...its parts}
@@ -368,15 +370,18 @@ function drawBig() {
     const from_past = past ?? (run.state === 'ended' ? newest : null);
     const url = from_past ? `/moment/${big.key.split('/').map(encodeURIComponent).join('/')}/${from_past.at}` : live?.url;
     const image = $('big_picture');
-    image.hidden = !url;
+    // the video is on top while it comes and the owner has not gone back
+    const moves = video.shows && !from_past;
+    $('big_video').hidden = !moves;
+    image.hidden = !url || moves;
     if (url && image.getAttribute('src') !== url) image.src = url;
-    put($('big_no_picture'), url ? '' : noPicture(run));
+    put($('big_no_picture'), url || moves ? '' : noPicture(run));
     put($('big_doing'), (shown?.doing ?? run.doing ?? (run.state === 'ended' ? newest?.doing : '')) || '');
 
     $('past').hidden = !big.moments.length;
     $('time').max = Math.max(0, big.moments.length - 1);
     if (!past) $('time').value = $('time').max;
-    put($('time_text'), from_past ? timeText(from_past) : live?.old ? `Picture of ${clock(live.at)}` : 'Now');
+    put($('time_text'), from_past ? timeText(from_past) : live?.old && !moves ? `Picture of ${clock(live.at)}` : 'Now');
     $('live').hidden = !past || run.state === 'ended';
     drawStrip();
 
@@ -509,7 +514,23 @@ async function deliver(key, written, at, id) {
 }
 
 /** The moment the owner sees now. */
-const seenAt = () => big.at ?? pictures.get(big.key)?.at ?? big.moments.at(-1)?.at ?? Date.now();
+const seenAt = () => big.at ?? (video.shows ? Math.round(video.at) : null) ?? pictures.get(big.key)?.at ?? big.moments.at(-1)?.at ?? Date.now();
+
+/** The video stands still at this picture: it is kept as sharp as it is, since the moments kept by themselves are a second apart. */
+async function keepSeen() {
+    const { key } = big;
+    const seen = big.at === null && await video.take();
+    if (!seen) return;
+    const jpeg = await new Promise(resolve => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result.split(',')[1]);
+        reader.readAsDataURL(seen.body);
+    });
+    const answer = await fetch(`/moment/${key.split('/').map(encodeURIComponent).join('/')}/${seen.at}`, { method: 'POST', body: JSON.stringify({ jpeg }) }).catch(() => null);
+    if (!answer?.ok || big.key !== key) return;
+    const moment = await answer.json();
+    big.moments = [...big.moments.filter(({ at }) => at !== moment.at), moment].sort((a, b) => a.at - b.at);
+}
 
 function hold(at) {
     if (big.moments.length) goTo(big.moments.reduce((best, moment) => Math.abs(moment.at - at) < Math.abs(best.at - at) ? moment : best).at);
@@ -518,6 +539,7 @@ function hold(at) {
 $('wrong').addEventListener('click', async () => {
     const { key } = big;
     const at = seenAt();
+    await keepSeen();
     hold(at);
     $('wrong').disabled = true;
     try {
@@ -538,7 +560,10 @@ $('wrong').addEventListener('click', async () => {
 // who begins to write means what is on the screen then, not when they are done
 $('note_text').addEventListener('input', () => {
     if (!$('note_text').value) big.typed_at = null;
-    else big.typed_at ??= seenAt();
+    else if (!big.typed_at) {
+        big.typed_at = seenAt();
+        keepSeen().catch(() => {}); // else the note has the picture of the nearest second
+    }
     remember();
 });
 
@@ -560,6 +585,8 @@ $('note').addEventListener('submit', event => {
 
 /** Tells the server what is on the screen: only of that does it want pictures. */
 function look() {
+    // only for the one that is opened, and only while it is seen
+    video.open(!document.hidden && runs.get(big.key)?.video ? big.key : null);
     clearTimeout(look.timer);
     look.timer = setTimeout(() => {
         if (socket?.readyState !== WebSocket.OPEN) return;
@@ -609,6 +636,7 @@ function got(message) {
         put($('trouble'), message.problems.map(({ label, problem }) => `${capital(label)} ${problem}`).join('. '));
         drawBelow();
         drawWall();
+        if (big.key) look(); // it may have begun or ended
     }
     if (message.now) {
         nows.set(message.now.key, message.now);

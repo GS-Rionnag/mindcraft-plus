@@ -12,6 +12,16 @@ export class History {
         this.bytes = 0;
     }
 
+    /** Keeps a moment the owner stopped at, wherever it belongs among the others. */
+    put(key, moment) {
+        if (!this.runs.has(key)) this.runs.set(key, { bytes: 0, moments: [] });
+        const run = this.runs.get(key);
+        run.moments = [...run.moments.filter(({ at }) => at !== moment.at), moment].sort((a, b) => a.at - b.at);
+        const bytes = run.moments.reduce((sum, { body }) => sum + body.length, 0);
+        this.bytes += bytes - run.bytes;
+        run.bytes = bytes;
+    }
+
     /** Keeps a moment, unless the last is too close. */
     add(key, moment) {
         if (!this.runs.has(key)) this.runs.set(key, { bytes: 0, moments: [] });

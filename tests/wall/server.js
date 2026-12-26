@@ -16,6 +16,7 @@ import { Feedback } from './feedback.js';
 import { Films, sendFilm } from './films.js';
 import { History } from './history.js';
 import { Far, Here } from './machines.js';
+import { LiveVideo } from './video.js';
 import { workspaces } from './orca.js';
 import { Recordings } from './recordings.js';
 import { Wishes, commitAt } from './wishes.js';
@@ -30,11 +31,12 @@ const TILE = { fps: 1, now_ms: 1000 };
 const BIG = { fps: 12, now_ms: 250 };
 const SLOW_LINK = 512 * 1024; // bytes on the way to a page, above which it gets no more pictures
 const FILES = { '/live': ['index.html', 'text/html'], '/page.js': ['page.js', 'text/javascript'], '/page.css': ['page.css', 'text/css'],
-    '/': ['film.html', 'text/html'], '/film.js': ['film.js', 'text/javascript'], '/film.css': ['film.css', 'text/css'], '/make.js': ['make.js', 'text/javascript'],
+    '/': ['film.html', 'text/html'], '/film.js': ['film.js', 'text/javascript'], '/video.js': ['video.js', 'text/javascript'], '/film.css': ['film.css', 'text/css'], '/make.js': ['make.js', 'text/javascript'],
     '/asked': ['asked.html', 'text/html'], '/asked.js': ['asked.js', 'text/javascript'] };
 // workspaces that build tools: what they run is a check of those, whatever the bot does in it
 const TOOL_MAKERS = (process.env.TEST_WALL_TOOLS ?? 'test-wall,test-client').split(',');
 const MOST_BODY = 100000;
+const MOST_PICTURE = 3 * 1024 * 1024;
 const MOST_NOTE = 24 * 1024 * 1024; // with the pictures that were drawn on
 const HEADERS = { 'content-security-policy': "default-src 'self'; img-src 'self' blob: data:; frame-ancestors 'none'", 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' };
 
@@ -61,6 +63,7 @@ export class Wall {
         this.recordings = recordings;
         this.wishes = wishes;
         this.mail_at = 0;
+        this.video = new LiveVideo(this);
         this.runs = new Map(); // key: {machine, run, now, view, looking}
         this.order = [];
         this.pages = new Map(); // socket: {tiles: {key: width}, big: key, told: what it was told of each run}
@@ -180,7 +183,7 @@ export class Wall {
             doing: run.state === 'runs' ? momentWords(known, now) : null, ...whose, why: instead ? null : why,
             tool: run.test?.tool ?? (!!tool || TOOL_MAKERS.some(name => whose.whose === name.replaceAll(/[_-]+/g, ' '))),
             queued: run.queued, started: run.started, first: run.kind === 0, last: run.kind === 3, passed: told?.passed ?? 0, failed: told?.failed ?? 0,
-            game: run.game ?? !withoutGame(run.command), sees: run.live || machine.windows && !elsewhere ? 'live' : run.shot_at ? 'shot' : null, told: !!(run.test || run.log?.lines.length), version, ...ended,
+            game: run.game ?? !withoutGame(run.command), sees: run.live || machine.windows && !elsewhere ? 'live' : run.shot_at ? 'shot' : null, told: !!(run.test || run.log?.lines.length), video: !!(run.live && run.test?.video), version, ...ended,
         };
     }
 
@@ -235,7 +238,8 @@ export class Wall {
         let wanted = null;
         for (const { tiles, big } of this.pages.values()) {
             if (!tiles[key]) continue;
-            const { fps, now_ms } = big === key ? BIG : TILE;
+            // while the video comes, single pictures are only for going back in time
+            const { fps, now_ms } = big === key && !this.video.comes(key) ? BIG : TILE;
             wanted = { width: Math.max(tiles[key], wanted?.width ?? 0), fps: Math.max(fps, wanted?.fps ?? 0), now_ms: Math.min(now_ms, wanted?.now_ms ?? Infinity) };
         }
         return wanted;
@@ -269,17 +273,32 @@ export class Wall {
     _watchState(entry) {
         return this._while(entry, async ({ now_ms }) => {
             if (!entry.run.live) return 2000;
-            const now = await entry.machine.now(entry.run.id);
-            entry.now = now;
-            entry.view = this._view(entry);
-            const moment = this._moment(entry);
-            if (!same(entry.moment_told, moment)) {
-                entry.moment_told = moment;
-                for (const [socket, { tiles }] of this.pages) if (tiles[entry.key]) this._send(socket, { now: { key: entry.key, ...moment } });
-            }
-            for (const [socket, page] of this.pages) if (page.big === entry.key) this._tellBig(socket, page);
+            if (!this.video.tells(entry.key)) this._isNow(entry, await entry.machine.now(entry.run.id));
             return now_ms;
         });
+    }
+
+    /** What the test says it does now goes to all who look at it. */
+    _isNow(entry, now) {
+        entry.now = now;
+        entry.view = this._view(entry);
+        const moment = this._moment(entry);
+        if (!same(entry.moment_told, moment)) {
+            entry.moment_told = moment;
+            for (const [socket, { tiles }] of this.pages) if (tiles[entry.key]) this._send(socket, { now: { key: entry.key, ...moment } });
+        }
+        for (const [socket, page] of this.pages) if (page.big === entry.key) this._tellBig(socket, page);
+    }
+
+    /** Keeps the picture the owner stopped the video at, as sharp as they saw it. */
+    keepMoment(key, at, body) {
+        const entry = this.runs.get(key);
+        if (!entry || !(at > 0) || body.readUInt16BE(0) !== 0xffd8) throw new Error('This is no picture of a test that is known.');
+        const near = this.history.at(key, at);
+        const { doing, keys, health, food, at_place } = near && Math.abs(near.at - at) < 1500 && !entry.now ? near : this._moment(entry);
+        const moment = { at, doing, keys, health, food, at_place, part: entry.view.part, old: false };
+        this.history.put(key, { ...moment, body });
+        return moment;
     }
 
     _moment({ view, now }) {
@@ -508,6 +527,10 @@ export function serve(wall, port) {
         }
         const [, what, one, two, three, name] = pathname.split('/').map(decodeURIComponent);
         if (req.method === 'POST' && what === 'films') return json(await wall.noteFilm(one, two, await said(req, MOST_NOTE)));
+        if (req.method === 'POST' && what === 'moment') {
+            const { jpeg: picture } = await said(req, MOST_PICTURE);
+            return json(wall.keepMoment(`${one}/${two}`, Number(three), Buffer.from(String(picture), 'base64')));
+        }
         if (req.method !== 'GET') return res.writeHead(405).end();
         const jpeg = (body) => body ? res.writeHead(200, { ...HEADERS, 'content-type': 'image/jpeg' }).end(body) : res.writeHead(404, HEADERS).end();
         if (FILES[pathname]) {
@@ -536,9 +559,12 @@ export function serve(wall, port) {
         return res.writeHead(404, HEADERS).end();
     }
 
-    const sockets = new WebSocketServer({ server, path: '/live', maxPayload: 100000, verifyClient: ({ req }) => ours(req, true) });
-    sockets.on('error', () => {}); // the server below tells it
-    sockets.on('connection', socket => wall.connect(socket));
+    const sockets = new WebSocketServer({ noServer: true, maxPayload: 100000, perMessageDeflate: false });
+    server.on('upgrade', (req, socket, head) => {
+        const connect = { '/live': page => wall.connect(page), '/video': page => wall.video.connect(page) }[req.url];
+        if (!connect || !ours(req, true)) return socket.end(`HTTP/1.1 ${connect ? '401 Unauthorized' : '404 Not Found'}\r\n\r\n`);
+        sockets.handleUpgrade(req, socket, head, connect);
+    });
     return new Promise((resolve, reject) => {
         server.once('error', reject);
         server.listen(port, '127.0.0.1', () => resolve(server));

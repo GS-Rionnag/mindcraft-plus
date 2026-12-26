@@ -6,7 +6,7 @@ import { createReadStream } from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { Source } from './source.mjs';
+import { Packets, Source, openVideo } from './source.mjs';
 import { Windows } from './windows.js';
 
 const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'source.mjs');
@@ -29,6 +29,19 @@ export class Here {
     scan() { return Promise.resolve(this.source.scan()); }
     now(id) { return this.source.now(id); }
 
+    /** The video of a run: each(packet) for each picture, ended(why) once. Returns {got(n), key(), close()}. */
+    video(id, size, each, ended) {
+        const run = this.source.current.get(id);
+        if (!run?.live) {
+            ended('This test gives no video');
+            return null;
+        }
+        return openVideo(run, size, each, ended);
+    }
+
+    /** What to add to the times of this computer to have ours. */
+    get offset() { return 0; }
+
     /** From the window, if there is one, which costs the game nothing and works for every branch. Else from the test. */
     async picture(id, options) {
         const run = this.source.current.get(id);
@@ -48,6 +61,7 @@ export class Far {
         this.next = 1;
         this.wanted = false;
         this.tried = 0;
+        this.films = new FarVideo(alias);
     }
 
     open() {
@@ -58,6 +72,7 @@ export class Far {
     close() {
         this.wanted = false;
         this.child?.stdin.end(); // which ends the script there
+        this.films.close();
     }
 
     _start() {
@@ -112,7 +127,11 @@ export class Far {
             this.asked.clear();
         });
         this.running = true;
+        this.films.ready(); // so that the first video need not wait for a connection
     }
+
+    video(...what) { return this.films.open(...what); }
+    get offset() { return this.films.offset; }
 
     _ask(op, params) {
         if (!this.running) return Promise.resolve(null);
@@ -132,5 +151,83 @@ export class Far {
     async picture(id, options) {
         const got = await this._ask('picture', { run: id, ...options });
         return got && { ...got, body: Buffer.from(got.body, 'base64') };
+    }
+}
+
+const PING_MS = 4000;
+
+/** The line for videos, one at a time: a connection of its own, or a picture of some other test would hold them up. */
+class FarVideo {
+    constructor(alias) {
+        this.alias = alias;
+        this.child = null;
+        this.id = 0;
+        this.now = null; // {id, each, ended}
+        this.pings = [];
+        this.offset = 0;
+    }
+
+    ready() {
+        if (this.child) return;
+        const child = spawn('ssh', [...SSH, this.alias, `cd ${FOLDER} && MINDCRAFT_TESTS_DIR=$HOME/mindcraft-tests/state/runs CLIENT_SLOT_DIR=$HOME/mindcraft-tests/state/slots exec nice -n 10 node wall/source.mjs --video`],
+            { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+        this.child = child;
+        const packets = new Packets(packet => this._got(packet), 4);
+        child.stdout.on('data', part => packets.push(part));
+        child.stdin.on('error', () => {});
+        child.on('error', () => {});
+        child.on('close', () => {
+            if (this.child !== child) return;
+            this.child = null;
+            clearInterval(this.timer);
+            this._over('The connection broke');
+        });
+        this.pings = [];
+        const ping = () => this._say({ ping: Date.now() });
+        ping();
+        this.timer = setInterval(ping, PING_MS);
+    }
+
+    close() {
+        const { child } = this;
+        this.child = null;
+        clearInterval(this.timer);
+        child?.stdin.end();
+        this._over('The page was closed');
+    }
+
+    _say(what) { this.child?.stdin.write(JSON.stringify(what) + '\n'); }
+
+    _over(why) {
+        const { now } = this;
+        this.now = null;
+        now?.ended(why);
+    }
+
+    _got(packet) {
+        const id = packet.readUInt32BE(0);
+        const rest = packet.subarray(4);
+        if (id) {
+            if (id === this.now?.id) this.now.each(rest);
+            return;
+        }
+        // the clocks differ. The quickest answer of the last ones tells best by how much
+        const { ping, at } = JSON.parse(rest.subarray(8).toString());
+        const took = Date.now() - ping;
+        this.pings.push({ took, offset: ping + took / 2 - at });
+        if (this.pings.length > 15) this.pings.shift();
+        this.offset = Math.round(this.pings.reduce((best, one) => one.took < best.took ? one : best).offset);
+    }
+
+    open(run, size, each, ended) {
+        this.ready();
+        const id = ++this.id;
+        this.now = { id, each, ended };
+        this._say({ open: { id, run, ...size } });
+        const mine = (work) => (...args) => { if (this.now?.id === id) work(...args); };
+        return { got: mine(got => this._say({ got })), key: mine(() => this._say({ key: true })), close: mine(() => {
+            this.now = null;
+            this._say({ close: true });
+        }) };
     }
 }
