@@ -61,7 +61,8 @@ const CLEAR = 4; // blocks over the feet that nothing may be in: a jump hits a l
 const NEAR_HOLE = 4; // blocks to a drop within which it has none
 const ASKEW = 12; // degrees by which the view may be off the way when one begins
 const PATIENCE = 8; // ticks in a row that one may cost too much before it is broken off
-const JERK = 20; // and ticks that end it at once
+const JERK = 20; // and ticks that count for three such, as when a slip would end over ground nobody has seen. What counts is a second off, and it can go back until then
+const AT_ONCE = 8; // ticks of a habit that are played ahead
 const ROUGH = 2.5; // ticks by which two estimates of the same plan can differ
 
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
@@ -306,7 +307,7 @@ export class CalmPlanner extends Planner {
         }
         const way_on = this._farOn();
         if (way_on === null || !this._isOpen(way_on, going)) {
-            style.end(t);
+            style.end(t, way_on === null ? 'no way' : this.shut);
             return best;
         }
         if (!going) {
@@ -316,20 +317,21 @@ export class CalmPlanner extends Planner {
             if (!style.now) return best;
             this.heading = way_on;
         } else this.heading += Math.max(-1.5, Math.min(1.5, wrap(way_on - this.heading) * 0.1)); // the place it goes for changes, the view should not jump
-        const plan = this._styled(t);
+        const plan = this._styled(t, best);
         this.time_only = true;
         const least = this._rate(best, Infinity), loss = this._rate(plan, Infinity) - least;
         this.time_only = false;
         const cheap = loss < settings.ahead * style.style.slower / 100 + ROUGH;
-        this.dear = cheap ? 0 : (this.dear ?? 0) + 1;
+        this.dear = cheap ? 0 : (this.dear ?? 0) + (loss < JERK ? 1 : 3);
         // one under way is not broken off for a tick in which it seems to cost more: that would be a jerk
-        if (cheap || going && this.dear < PATIENCE && loss < JERK) return plan;
-        if (going) style.end(t);
+        if (cheap || going && this.dear < PATIENCE) return plan;
+        if (going) style.end(t, `costs ${loss.toFixed(1)}`);
         else style.cancel(t);
         return best;
     }
 
-    _styled(t) {
+    /** The habit for the next ticks, and then the best plan: it can go back to that in any tick. A whole second of habit led over ground nobody has seen. */
+    _styled(t, best) {
         const { style, heading, wrist, settings: { ahead } } = this, yaw = new Float32Array(ahead);
         let at = wrist.yaw, last = style.at(t), off = wrap(heading + last - at);
         for (let i = 0; i < ahead; i++) {
@@ -339,7 +341,9 @@ export class CalmPlanner extends Planner {
             last = next;
             yaw[i] = at;
         }
-        return { keys: new Uint8Array(ahead).fill(KEYS.forward | KEYS.sprint | (style.now.jump ? KEYS.jump : 0)), yaw, soft: true };
+        const keys = new Uint8Array(ahead).fill(KEYS.forward | KEYS.sprint | (style.now.jump ? KEYS.jump : 0));
+        for (let i = AT_ONCE; i < ahead; i++) [keys[i], yaw[i]] = [best.keys[i], best.yaw[i]];
+        return { keys, yaw, soft: true };
     }
 
     /** The direction of the farthest place on its way that it can go to in a line, or null if it does not know the way. */

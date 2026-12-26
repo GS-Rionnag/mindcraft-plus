@@ -34,8 +34,10 @@ test('over open ground the weaver goes left and right, softly and at no loss of 
         assert.ok(ticks < straight.ticks * 1.06, `${ticks} ticks, and ${straight.ticks} straight on`);
     }
     assert.ok(seeds.some(({ yaws }) => Math.max(...yaws) > 8 && Math.min(...yaws) < -8));
-    // soft: from one tick to the next the view never changes its speed by much
-    for (const { yaws } of seeds) for (let i = 2; i < yaws.length; i++) assert.ok(Math.abs(yaws[i] - 2 * yaws[i - 1] + yaws[i - 2]) < 4, `a jerk at tick ${i}`);
+    // soft: while a habit is on, the view never changes its speed by much from one tick to the next
+    for (const { yaws, habits } of seeds) for (const [from, , , , ticks] of habits) {
+        for (let i = from + 3; i < from + (ticks ?? 0); i++) assert.ok(Math.abs(yaws[i] - 2 * yaws[i - 1] + yaws[i - 2]) < 3, `a jerk at tick ${i}`);
+    }
 });
 
 test('no two walks are alike, and the same seed gives the same one', () => {

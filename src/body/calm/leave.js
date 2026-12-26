@@ -11,8 +11,12 @@ const HIGH = 5, STEEP = 0.4; // blocks that the goal is above it, and for each b
 const QUIET = 12, QUIET_EDGE = 30; // states without any, after which the calm planner goes on. From an edge later, or it is back at the next one
 const AT_REST = 0.02; // blocks a state
 
-/** States without a reason to leave it to the walker after which the calm planner goes on. */
-export const quietFor = (why) => why === 'at an edge' ? QUIET_EDGE : QUIET;
+/**
+ * States without a reason to leave it to the walker after which the calm planner goes on. Among cliffs twice as many each time: the two
+ * handed the body to and fro until the time was up.
+ * @param {number} edges - how often it was left at an edge on this walk, this time too
+ */
+export const quietFor = (why, edges) => why === 'at an edge' ? QUIET_EDGE * 2 ** (edges - 1) : QUIET;
 
 /**
  * @param {Object} memory - the body's memory of the world

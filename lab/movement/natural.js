@@ -123,17 +123,18 @@ class Past extends Error {}
 
 /** As the bot goes with the calm walk chosen: by the planner, by the walker past edges, and by the walker from where the planner gives up. `hands` for the walker. */
 export async function goIt(terrain, one, options, hands) {
-    let body = null, ms, worst_ms, gave_up, habits = [], left_at = 0, stuck = 0;
+    let body = null, ms, worst_ms, gave_up, habits = [], left_at = 0, stuck = 0, edges = 0;
     for (;;) {
         const planned = planIt(terrain, one, { ...options, gives_up: true, body, seed: options.seed + left_at * 1000 });
         ({ body, ms, worst_ms, gave_up } = planned);
         habits = habits.concat(planned.habits ?? []);
         if (!gave_up || left_at === 40 || gave_up === true && ++stuck === 4) break;
         left_at++;
+        if (gave_up === 'at an edge') edges++;
         body.planned = null;
         Object.assign(body, hands, { running: true });
         body._run().catch(error => { body.failed = error; });
-        const { x, z } = body.me, lost = gave_up === true, enough = quietFor(gave_up), go = gave_up === 'at an edge' ? async (ctx, goal) => { await comeToRest(ctx); return travel(ctx, goal); } : travel;
+        const { x, z } = body.me, lost = gave_up === true, enough = quietFor(gave_up, edges), go = gave_up === 'at an edge' ? async (ctx, goal) => { await comeToRest(ctx); return travel(ctx, goal); } : travel;
         let quiet = 0, before;
         const past = (state) => {
             quiet = forTheWalker(body.memory, state, before, one.goal) ? 0 : quiet + 1;

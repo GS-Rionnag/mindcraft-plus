@@ -28,7 +28,7 @@ export class Style {
         this.mood = style.moods[MOODS.includes(mood) ? mood : 'normal'];
         this.used = new Map(); // when each habit ended last, in ticks
         this.now = null; // the habit under way: {name, jump, sides: [{degrees, from, turn}], ends}
-        this.log = []; // [tick, name, sides, ticks, ticks it really went on] of each that began
+        this.log = []; // [tick, name, sides, ticks, ticks it really went on, why it ended] of each that began
         this.free = this._rest() / 2; // the tick from which on one may begin
     }
 
@@ -81,9 +81,9 @@ export class Style {
     }
 
     /** It is over when its time is, and at once when it is not allowed any more. */
-    end(t) {
+    end(t, why = 'done') {
         if (!this.now) return;
-        this.log.at(-1).push(t - this.log.at(-1)[0]);
+        this.log.at(-1).push(t - this.log.at(-1)[0], why);
         this.used.set(this.now.name, t);
         this.free = t + this._rest();
         this.now = null;
