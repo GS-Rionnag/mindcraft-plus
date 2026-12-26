@@ -511,7 +511,8 @@ class Traveller {
     /** Stays where it is, which takes a key in water and on a ladder. */
     rest() {
         const { state } = this;
-        this.hold(state.in_water ? ['jump'] : state.climbing && !state.on_ground ? ['sneak'] : []);
+        const sneaks = state.climbing && !state.on_ground || this._brake(state).length > 0; // or it slides on over an edge
+        this.hold(state.in_water ? ['jump'] : sneaks ? ['sneak'] : []);
     }
 
     /** Begins to plan. A long way takes several states, in which it goes on as it was if it can. */
