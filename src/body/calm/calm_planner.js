@@ -21,13 +21,14 @@ export const EASY = {
     stare: 8, // ticks near something it wants to see, after which it gives that up. With 20 it stood there for a second
     unseen: 12, // ticks that a plan costs which ends at something it has not seen
     effort: {
-        turn: 0.03, // for a degree
-        start: 0.1, // for setting the view in motion
+        turn: 0.12, // for a degree. The owner wants one steady direction and corrections with the feet: at 0.03, and with a price
+        // for keys to the side, the view turned by two thirds more in 100 blocks, and it was slower
+        start: 1.5, // for setting the view in motion
         back: 1.5, // for turning it the other way right after
         rest: 10, // ticks after which a turn the other way is a new turn and no shaking
         press: 0.3, // for a key that goes down
         jump: 1, // for a jump. It hopped on the spot, since in the air it needs no ground it has not seen
-        side: 0.1, // for a tick with a key to the side
+        side: 0, // for a tick with a key to the side
         backwards: 0.3, // and for one with the key back
     },
     keep: 0.5, // ticks by which another plan has to be better than the one it is at

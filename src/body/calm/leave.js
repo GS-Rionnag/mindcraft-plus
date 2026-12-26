@@ -20,7 +20,7 @@ export const UNDER_WAY = 0.6; // and from where it set off
  * handed the body to and fro until the time was up.
  * @param {number} edges - how often it was left at an edge on this walk, this time too
  */
-export const quietFor = (why, edges) => why === SETS_OFF ? 2 : why === 'at an edge' ? QUIET_EDGE * 2 ** (edges - 1) : QUIET;
+export const quietFor = (why, edges, quiet_edge = QUIET_EDGE) => why === SETS_OFF ? 2 : why === 'at an edge' ? quiet_edge * 2 ** (edges - 1) : QUIET;
 
 /**
  * @param {Object} memory - the body's memory of the world
@@ -58,7 +58,7 @@ export class Halts {
 
     /** @param {number} states - for which the calm planner had it. @returns {number} blocks */
     after(states) {
-        return this.far = states > BRIEF ? PAST_HALT : Math.min(this.far * 2, PAST_HALT * 16);
+        return this.far = states > BRIEF ? PAST_HALT : Math.min(this.far * 2, PAST_HALT * 4);
     }
 }
 
