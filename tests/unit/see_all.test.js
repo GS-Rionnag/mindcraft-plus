@@ -431,6 +431,7 @@ test('see-all has its own conversation and goal, and switching back restores tho
         console.log(`printed ${ORE}`);
         await agent.history.save();
         assert.match(conversation(agent), /find diamonds[^]*7, 60, 9/);
+        assert.deepEqual([agent.mind, agent.sight_mind].map(mind => mind.owner_wrote), [['find diamonds'], ['dig in the garden']], 'what is quoted to a model stays in its mode');
         assert.match(written('bots/ann/see_all'), /printed \(7, 60, 9\)/);
         await agent.prompter._saveLog('prompt');
         assert.equal(agent.saved_logs, undefined, 'the logs of prompts stay after see-all');
