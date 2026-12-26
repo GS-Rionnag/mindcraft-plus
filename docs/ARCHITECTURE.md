@@ -249,8 +249,8 @@ OutsideAgents ─────┘                  src/body/skills/              
 - On the way the eyes rest near the horizon, where a person looks: `runView` in `skills/run_view.js`, the one place that says how
   high, for every skill that walks. Where the way goes down, and in places not seen before such as a tunnel, they rest lower, since what
   is right behind an edge or a bend shows only to a lower view. They stay there for the whole slope or tunnel, counted in blocks walked:
-  up and down again at every step is a nod. After a look up, as on a staircase, they stay up the same way. While no way is known to a goal far below, they go down
-  to it, or it runs past the hole or the water that leads there. `tests/unit/run_view.test.js` and `travel.test.js` hold it to that.
+  up and down again at every step is a nod. After a look up, as on a staircase, they stay up the same way.
+  While no way is known to a goal far below, they go down to it, or it runs past the hole or the water that leads there. `tests/unit/run_view.test.js` and `travel.test.js` hold it to that.
 - `practice/limits.js` reads `human_limits.json`, which says what a person's hands and eyes can do. Nothing else holds such numbers.
 - A long plan is spread over several states with `Planning`, while it walks on along the old one.
 - Travel does not wait for the answers to `hold` and `aim`: that would cost ticks. A refusal ends it at the next state.
