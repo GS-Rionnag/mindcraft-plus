@@ -396,6 +396,23 @@ test('gets out of a cobweb or fire it is in', () => {
     assert.equal(planAll(world, { x: 0.5, y: 1, z: 0.5 }, goal).status, 'found');
 });
 
+test('does not jump into a hole to look below the rock beside it, where no body fits in', () => {
+    // the goal is behind walls, and only what was not seen behind them could lead there, through a gap below at the hole
+    const behind = (...layers) => plan(draw(layers.map((row, y) => `???????|${y === 1 || y === 2 && row[2] === '?' ? '##?###?' : '######?'}|${row}|#######`), { w: 'water' }));
+    // all sides of the hole are known, but for the one below the block it stands on
+    for (const inside of ['w', ' ']) {
+        const hole = behind('#######', `##?${inside}###`, '### ###', '#S  ##G', '#   ###', '#######');
+        assert.equal(hole.status, 'none', inside);
+        assert.deepEqual(hole.moves, []);
+    }
+    // where there may be a way in that is high enough it does look
+    const cave = behind('#######', '##?w###', '##? ###', '#S  ##G', '#   ###', '#######');
+    assert.equal(cave.status, 'partial');
+    // the upper half of a door is in the way of a body too, and tells that there is a way through
+    const door = plan(draw(['######', '#S?  G', '# d###', '# ####', '######'].map(row => `######|${row}|######`), { d: 'oak_door[half=upper,facing=east]' }));
+    assert.deepEqual(door.look, { x: 2.5, y: 1.5, z: 1.5 });
+});
+
 // ---- large worlds ----
 
 test('crosses a large hilly world', () => {

@@ -486,7 +486,8 @@ class Search {
         const nx = x + dx, nz = z + dz;
         const next = this.place(nx, y, nz);
         if (next?.unknown) {
-            this.unseen(node, next.unknown);
+            // no body fits in below a block, whatever is there. To look, it jumped into a hole that it could not leave
+            if (this.cell(nx, y + 1, nz)?.door || this.cell(nx, y, nz)?.door || this.clear(nx, nz, y + 1, y + HEIGHT) !== false) this.unseen(node, next.unknown);
             return null;
         }
         if (next) return this.across(node, next, d) ? next : null;

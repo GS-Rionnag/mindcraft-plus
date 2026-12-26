@@ -281,3 +281,29 @@ test('from the edge of leaves with a vine over them it goes back onto them, and 
         assert.equal(reason, null);
     }
 });
+
+test('goes on from a corner that it slid into, though the middle of the block is close', async () => {
+    for (const [x, z, yaw] of [[5.523, 0.42, 82], [2.633, 0.884, 43]]) {
+        const world = new SimWorld(() => 50);
+        world.fill(1, 51, 0, 7, 65, 4, 'stone'); // it comes from here, down two blocks, with walls before it and on its right
+        world.fill(1, 66, -1, 7, 69, -1, 'stone');
+        world.fill(-3, 51, -3, -1, 67, 8, 'stone');
+        world.fill(0, 51, -3, 0, 67, -1, 'stone');
+        world.fill(0, 51, 0, 0, 63, 0, 'stone');
+        world.fill(1, 64, 1, 1, 69, 6, 'stone');
+        world.fill(0, 63, 2, 0, 63, 6, 'stone'); // and jumps on over a gap
+        let slid = false;
+        const on_tick = ({ player }) => {
+            const { pos, vel } = player;
+            if (!slid && !player.onGround && pos.y > 64 && pos.y < 65.3 && pos.x < 1 && pos.z < 1) {
+                pos.x = pos.z = 0.3;
+                vel.x = vel.z = 0;
+            }
+            if (player.onGround && pos.y < 64.01) slid = true;
+        };
+        const result = await go(world, [0, 64, 5], { start: { x, y: 66, z, yaw, pitch: 20 }, before: ({ memory }) => learnAll(memory, world, [-9, 50, -9], [9, 68, 9]), on_tick });
+        near(result, [0, 64, 5]);
+        assert.ok(slid);
+        assert.ok(result.trace.length < 85, `took ${result.trace.length} ticks`);
+    }
+});

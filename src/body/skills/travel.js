@@ -323,11 +323,12 @@ class Traveller {
         }
         if (this.thinking && this._settled()) {
             const { planning, walk_on } = this.thinking;
-            const plan = planning.advance({ ms: this.speed < 0.02 && !walk_on ? REST_MS : THINK_MS });
+            const goes_on = walk_on && this.index < this.moves.length && this.mark.states <= STUCK_STATES;
+            const plan = planning.advance({ ms: this.speed < 0.02 && !goes_on ? REST_MS : THINK_MS });
             if (plan) {
                 const end = this._follow(plan);
                 if (end !== undefined) return end;
-            } else if (!this.thinking.walk_on || this.index >= this.moves.length) {
+            } else if (!goes_on) {
                 this.rest();
                 return undefined;
             }
@@ -345,6 +346,7 @@ class Traveller {
             return undefined;
         }
         if (this._stuck()) {
+            if (this.thinking) return void this.rest(); // on the old way: starting over each time, a slow computer never got to a new one
             if (this.failures > MAX_FAILURES) return `you could not get past ${placeText(state)}`;
             await this._backOff();
             return undefined;
@@ -508,6 +510,8 @@ class Traveller {
         this.planned_from = planning.start;
         const { state } = this;
         this.thinking = null;
+        // it stood and waited for this, so it tries the new way before it backs off. Once at a place, or it might never
+        if (this.mark.states > STUCK_STATES && !this.mark.tried) this.mark = { ...this.mark, states: 0, tried: true };
         this.states_since_plan = 0;
         this.learned = learned;
         this.planned_goal = goal;
@@ -990,7 +994,9 @@ class Traveller {
         if (slow && this.speed > 0.13) return this.hold([]);
         // turning, it slides on as it went, and may slide over an edge. So it does along the side of a step it does not jump up
         if ((off > 20 || !falling && (!jump || needless)) && this._brake(to).length) return this.hold(this._brake(to));
-        const keys = off > (look === yaw ? 45 : 15) ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : ['forward'];
+        // so near it does not turn to it any more, and forward may lead away from it, as in a corner that it slid into
+        const aside = left > 0.3 ? off : Math.abs(wrap(yawTo(state, to) - state.yaw));
+        const keys = aside > (look === yaw ? 45 : 15) ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : ['forward'];
         if (sprint) keys.push('sprint');
         this.held_running = [...keys];
         if (jump && !needless || state.in_water) keys.push('jump');
