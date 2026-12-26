@@ -240,8 +240,9 @@ const SCENES = {
      */
     async home(round) {
         const things = {
-            door: ['oak_door', 'fill 0 -60 4 0 -59 4 air'], bed: ['red_bed', 'fill 2 -60 7 2 -60 8 air'], chest: ['chest', 'fill -3 -60 8 -2 -60 8 air'],
-            furnace: ['furnace', 'setblock 3 -60 6 air'], barrel: ['barrel', 'setblock -3 -60 6 air'],
+            door: ['oak_door', 'fill 0 -60 4 0 -59 4 air', [0, -60, 4], [0, -59, 4]], bed: ['red_bed', 'fill 2 -60 7 2 -60 8 air', [2, -60, 7], [2, -60, 8]],
+            chest: ['chest', 'fill -3 -60 8 -2 -60 8 air', [-3, -60, 8], [-2, -60, 8]],
+            furnace: ['furnace', 'setblock 3 -60 6 air', [3, -60, 6]], barrel: ['barrel', 'setblock -3 -60 6 air', [-3, -60, 6]],
         };
         const build = async () => {
             for (const command of [
@@ -255,12 +256,15 @@ const SCENES = {
         await build();
         await withNotes(async folder => {
             const goHome = () => good('goTo', { target: { block_loc: [0, -60, 6] }, closeness: 1 });
+            const lookAbout = async () => {
+                await body.takeControl();
+                for (const yaw of [-60, 60]) {
+                    await body.aimAlong(yaw, 20);
+                    await sleep(1000);
+                }
+            };
             await goHome();
-            await body.takeControl();
-            for (const yaw of [-60, 60]) { // the owner's home is a place it has had a look at
-                await body.aimAlong(yaw, 20);
-                await sleep(1000);
-            }
+            await lookAbout(); // the owner's home is a place it has had a look at
             const { done, text: answer } = body.notes.namePlace('home', [0, -60, 6]);
             if (!done || !/I know 5/.test(answer)) throw new Error(answer);
             const names = Object.keys(things);
@@ -273,6 +277,12 @@ const SCENES = {
                 if (thing || i % 2) await restartBot(folder); // else it is the same bot that comes back
                 await goHome();
                 await sleep(500);
+                // what stands beside the door need not come into view. Then it says nothing, and does when it turns there
+                if (thing && !things[thing].slice(2).some(at => body.memory.get(...at))) {
+                    if (body.notes.news.length) throw new Error(`told and not seen: ${body.notes.news}`);
+                    console.log(`the ${thing} was not in view on the way`);
+                    await lookAbout();
+                }
                 const news = body.notes.news.splice(0);
                 const right = thing ? news.length === 1 && news[0].startsWith(`At "home" the ${things[thing][0]} `) && news[0].endsWith('is gone.') : !news.length;
                 if (!right) throw new Error(`visit ${i + 1}, without the ${thing}: ${JSON.stringify(news)}`);
