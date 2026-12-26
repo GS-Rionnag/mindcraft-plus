@@ -206,6 +206,7 @@ export class Meetings {
         this.held = new Map(); // id of one that is fought: the order it is fought by, though it is no longer coming, for instance
         this.tried = new Map(); // `${id} ${choice}`: until when that is not tried again
         this.clear_of = new Map(); // id: how far away it was when it was got clear of
+        this.clear_at = 0; // when it got clear last
         this.there = []; // ids of those that are there
         this.first_seen = new Map(); // id: when, of those
         this.asking = null; // the question that is out, see _ask
@@ -299,8 +300,10 @@ export class Meetings {
             all.push({ ...entity, away, fresh: now - entity.seen_at < FRESH_MS, is });
         }
         const { hurt } = state;
-        const shot = hurt && !isBlow(hurt) && hurt.from !== undefined && hurt.by === undefined && !hurt.kind?.startsWith('explosion') && (hurt.ago ?? 0) * 50 < UNSEEN_MS;
-        const blow = approach.unseenBlow(UNSEEN_MS) ?? (shot ? { from: hurt.from } : null);
+        // a blow from before it got clear is over with, also when it was not seen who gave it
+        const lately = Math.min(UNSEEN_MS, now - this.clear_at);
+        const shot = hurt && !isBlow(hurt) && hurt.from !== undefined && hurt.by === undefined && !hurt.kind?.startsWith('explosion') && (hurt.ago ?? 0) * 50 < lately;
+        const blow = approach.unseenBlow(lately) ?? (shot ? { from: hurt.from } : null);
         // one that was seen on that side a moment ago is taken for the one that hit
         const it = blow && (all.find(({ id }) => id === blow.stood) ?? all.find(entity => !entity.fresh && (shot ? isShooter(entity) : entity.away < REACHES) && Math.abs(wrap(yawTo(state, entity) - blow.from)) < SIDE));
         if (it) it.is.hit = true;
@@ -566,6 +569,7 @@ export class Meetings {
         if (choice.record) choice.record.ended = why;
         if (!ok && this.answer && choice.record?.who === 'asked') this.answer.asked.failed = true;
         const got_away = why === 'away';
+        if (got_away) this.clear_at = now;
         const name = choice.do === 'kill' && !['killed', 'gone', 'changed', 'no way', 'no blow', 'too long'].includes(why) ? 'away' : choice.do; // a fight that was left
         // it ran from all that were there, and not only from those it is about
         for (const id of got_away && this.body.state ? new Set([...choice.ids, ...this.there, ...this.meeting?.ids ?? []]) : []) {

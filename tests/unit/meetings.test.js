@@ -122,6 +122,27 @@ test('an arrow by one that is not in view: the order for enemies counts for it t
     assert.doesNotMatch(log, /no order that fits/);
 }));
 
+test('an arrow that hit on the way out is no reason to get away once more when it is clear', () => among([at('skeleton', 0.5, 9)], 'enemy: away, leave at 10', async (t) => {
+    const { body, runner, meetings, lines } = t;
+    let last = 0;
+    const shoot = () => {
+        last = body.hurt_at = body.ticks;
+        body.hurt = { count: body.hurt.count + 1, from: 0, kind: 'arrow' };
+    };
+    // one far off, and the last while it looks back to see whether it is clear
+    body.on('state', () => {
+        const { x, z } = body.player.pos;
+        if (meetings.busy_since && !last && Math.hypot(x - 0.5, z - 9) > 14) shoot();
+        else if (last && body.ticks === last + 50 && body.hurt.count === 1) shoot();
+    });
+    const done = meetings._done.bind(meetings);
+    meetings._done = (choice, result) => { meetings.ended ??= result; body.mobs[0].gone = true; done(choice, result); };
+    await walks(t);
+    await runner.run('stay', { states: 60 }, me);
+    assert.deepEqual([meetings.ended.why, body.hurt.count], ['away', 2]);
+    assert.equal(lines.length, 1, lines.join());
+}, { health: 9 }));
+
 // ---- nobody has said anything ----
 
 test('no orders at all: the job goes on, nothing is chosen, and the report says what hit it', () => among(FENCE, null, async (t) => {
