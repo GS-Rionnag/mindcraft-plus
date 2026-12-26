@@ -93,6 +93,6 @@ whoever resolves the next sync knows what to keep.
   - `src/models/claude_code.js`: keeps what is wrong, for the owner, in `problem`, and knows an expired sign-in. Its prompt files
     are deleted also when the process ends during an answer, and those of killed processes at the next start
     (`tests/unit/claude_code.test.js`).
-  - `eslint.config.js`: leaves out `client-mod/`, and the copies of the code in `tests/client/courses/candidates/`.
+  - `eslint.config.js`: leaves out `client-mod/`, and the code in `tests/client/courses/candidates/` and `ideas/`.
   - `tests/challenges/` is as upstream has it, but `tests/client/courses/` uses `lib/cell.js`, `lib/job.js`, `lib/suite.js`
     and `lib/parts.js` of it. After a sync that changes these, run `node tests/client/courses/run.js`.
