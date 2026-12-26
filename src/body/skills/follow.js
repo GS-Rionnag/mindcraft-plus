@@ -48,6 +48,10 @@ function pitchFor(state, there, pitch, within = IN_SIGHT) {
     return clamp(pitch, Math.max(to - within, -80), Math.min(to + within, 80));
 }
 
+// What is held after travel(), which presses keys by itself. Taken for nothing, the next hold([]) was not sent: it walked on with
+// the last key while it believed that it stood, into them or over an edge
+const NOT_KNOWN = 'not known';
+
 /** Thrown out of a walk that is no longer wanted. */
 class Leave extends Error {}
 
@@ -127,7 +131,7 @@ export class Companion {
         }
         const { x, y, z, ...state } = await this.ctx.nextState();
         if (this.isDrowning({ x, y, z, ...state })) await travel(this.ctx, () => ({ x, y, z, radius: 1 }));
-        this.held = '';
+        this.held = NOT_KNOWN;
     }
 
     isDrowning(state) {
@@ -137,7 +141,7 @@ export class Companion {
     /** Walks until watch gives something, see travelUntil. */
     async walk(goal, watch, search) {
         const result = await travelUntil(this.ctx, goal, watch, { search, stay: true, goes_on: 'open' }); // rest() keeps it afloat
-        this.held = '';
+        this.held = NOT_KNOWN;
         return result;
     }
 
@@ -500,6 +504,13 @@ class Follower extends Companion {
             if (!state.on_ground && !state.in_water && !state.climbing) continue;
             const left = watch(state);
             const gap = this.gap(state);
+            // they turned and it cut the corner. To leave here would be to stand until they are some way off, and to run after them
+            if (!left && gap <= this.keep - SLIDES && track.moving && track.in_view && !state.in_water && !track.nears(state, COMING)) {
+                await this.hold([]);
+                await this.keepInView(state);
+                aimed = from = null;
+                continue;
+            }
             if (left || gap <= this.keep + (track.moving ? -SLIDES : SLIDES)) {
                 await this.hold([]);
                 return left ? { left } : { reason: null };

@@ -269,6 +269,41 @@ test('behind somebody who walks it goes at their pace, without standing still in
     }
 });
 
+test('it goes on behind somebody who walks in bends', async () => {
+    let stops = 0, states = 0;
+    for (const radius of [4, 6, 9, 12]) {
+        let still = 0;
+        await followed(new SimWorld(), { x: 0.5, z: 4.5, late: 3, smooth: true, drive: (friend, tick) => {
+            Object.assign(friend, { yaw: -tick * 0.216 / radius * 180 / Math.PI, keys: ['forward'], arrived: tick > 500 });
+        } }, { after: 1, each: ({ ticks, player }) => {
+            if (ticks <= 60) return;
+            states++;
+            still = Math.hypot(player.vel.x, player.vel.z) > 0.02 ? 0 : still + 1;
+            if (still === 5) stops++;
+        } });
+    }
+    const a_minute = stops / states * 1200;
+    assert.ok(a_minute < 6, `${a_minute.toFixed(1)} stops a minute`);
+});
+
+test('it holds no key while it rests, also when its own way ended round a corner', async () => {
+    const wrong = [];
+    for (const behind of [11, 11.5, 12]) for (const along of [4, 4.5, 5]) for (const x of [3, 3.1]) {
+        const world = new SimWorld();
+        world.fill(-20, 64, 9, 2, 67, 9, 'stone');
+        let since = 0, held = 0, most = 0;
+        const { body } = await followed(world, { x: 0.5, z: 4.5, late: 3, smooth: true,
+            drive: route([20, [x, 7], [x, behind], [x - along, behind]]) }, { after: 120, each: ({ friend, keys, player }) => {
+            const { x: fx, y, z } = friend.player.pos;
+            since = Math.hypot(player.pos.x - fx, player.pos.y - y, player.pos.z - z) < 3.4 ? since + 1 : 0;
+            held = since && keys.length ? held + 1 : 0;
+            most = Math.max(most, held);
+        } });
+        if (body.pushed || most > 20) wrong.push(`${behind} behind, ${along} along, ${x}: keys held for ${most} states, touched ${body.pushed}`);
+    }
+    assert.deepEqual(wrong, []);
+});
+
 /** A creature that the body sees where it is: call it in every tick. */
 const shows = (body, creature) => {
     if (body.ticks % 4 === 0 && (body.ticks < 8 || body._seen(creature.x, creature.y, creature.z, creature.height)))
