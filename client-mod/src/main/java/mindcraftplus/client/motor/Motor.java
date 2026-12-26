@@ -346,8 +346,6 @@ public final class Motor {
         Vec3 eye = player.getEyePosition();
         Vec3 on = Heights.hit(creature, eye, view(player), player.entityInteractionRange()).filter(point -> sight.first(orders.id, point)).orElse(null);
         if (on == null) return false;
-        AABB space = creature.inflate(SWEEP, 0.5, SWEEP);
-        boolean beside = Hands.sweeps(player) && (spared.boxes(orders.spare).stream().anyMatch(space::intersects) || sight.bystander(space, orders.known));
         boolean air = !player.onGround() && !player.isInWater() && !player.onClimbable();
         // Out of a jump the blow comes late on the way down: that does half as much again, and the view need not go up and down with the jump. With one to spare beside it
         // any tick of the way down will do, and the one in which the head meets a ceiling, since a sword has no sweep in the air
@@ -359,11 +357,11 @@ public final class Motor {
         return MiddlePart.isOn(creature, on) || Math.abs(player.getXRot() - toPitch) <= ALONG || ++waited > PATIENCE;
     }
 
-    /** Whether a sweep would reach one to spare. */
+    /** Whether a sweep would reach one to spare, or somebody of whom Node said nothing. */
     private boolean beside(Orders orders) {
         if (!Hands.sweeps(Minecraft.getInstance().player)) return false;
         AABB space = creature.inflate(SWEEP, 0.5, SWEEP);
-        return spared.boxes(orders.spare).stream().anyMatch(space::intersects);
+        return spared.boxes(orders.spare).stream().anyMatch(space::intersects) || Sight.now().bystander(space, orders.known);
     }
 
     /** Whether an arrow let go of now flies free and hits the creature where it will be then, with nothing to spare near its way. */
