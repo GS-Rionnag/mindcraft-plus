@@ -71,6 +71,7 @@ export async function play({ course, candidate, repeat, template, tick_rate = NO
         await cell.prepare();
         const job = await runJob({ course: courseFor(course, candidate, speed), repeat, solution: candidate, agent: PLAYER, cell, template });
         const motion = await candidate.motion;
+        const pace = await candidate.pace;
         await candidate.rest();
         const mspt = await tickTime();
         // the focus coming and going does not disturb the bot. It does so by itself when another game closes
@@ -97,7 +98,7 @@ export async function play({ course, candidate, repeat, template, tick_rate = NO
         return {
             row: { ...base, ...result, turned: motion?.turned ?? null, nods: motion?.nods ?? null, jitter: motion?.jitter ?? null,
                 ...ticks.length ? { ...countOdd(moments), ...mostDone(ticks), ...steadiness(ticks) } : {}, error, seconds: Math.round((Date.now() - began) / 1000), fps: Math.round(mean(frames)), mspt,
-                client_ticks: client_ticks && Math.round(client_ticks * 10) / 10 },
+                client_ticks: client_ticks && Math.round(client_ticks * 10) / 10, tick_p95: pace?.ticks.p95 ?? null, tick_most: pace?.ticks.most ?? null },
             trace: trace.map(([t, x, y, z]) => [t, x - cell.origin[0], y - cell.origin[1], z - cell.origin[2]].map(n => Math.round(n * 10) / 10)),
             reports,
             ticks,
