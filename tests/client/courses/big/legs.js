@@ -16,6 +16,7 @@ import { driver, endGame, focus, gameRuns, removeWorld, startGame, status, stopG
 import { connectApp } from '../../lib/outside.js';
 import { game, removeTemp } from '../../lib/places.js';
 import { relay, startRelay } from '../../lib/relay.js';
+import { about as aboutTest, checked, doing, part } from '../../lib/wall.js';
 import { slotsFor } from '../lib/games.js';
 import { GAME_OPTIONS } from '../lib/one_game.js';
 import { goThere } from '../../topics/travel.js';
@@ -27,6 +28,8 @@ const MAKES = -1; // the lane that makes the world and walks nothing
 const NEAR = 3; // blocks from the place that count as there
 const WAY = ['start', 'over', 'wood', 'front', 'room', 'front', 'over', 'start']; // the places of land.js one after the other, and the rock by itself
 const LEGS = [...WAY.slice(1).map((to, i) => [WAY[i], to]), ['over', 'rock']];
+
+const CALLED = { start: 'the house', over: 'the far side of the stream', wood: 'the trees', front: 'the mine', room: 'the room down in the mine', rock: 'the rock with coal' };
 
 const argv = yargs(hideBin(process.argv))
     .option('site', { type: 'number', default: 0, describe: 'Which one of results/land/sites.json' })
@@ -64,6 +67,7 @@ async function pictures({ places, site }) {
 }
 
 async function makeWorld() {
+    aboutTest('A piece of land is made for the big run, twice, to see that it comes out the same', { tool: true });
     const site = JSON.parse(readFileSync(path.join(folder, 'sites.json'), 'utf8'))[argv.site];
     const digests = [];
     for (let i = 0; i < 2; i++) {
@@ -110,6 +114,8 @@ async function leg(app, places, from, to) {
 }
 
 async function lane(number) {
+    aboutTest('The bot walks between all places of the big run, to see whether the land can be walked');
+    doing('The world is being opened, and pictures of its places are taken');
     startRelay();
     startAgent([]);
     await startGame({ options: GAME_OPTIONS });
@@ -129,7 +135,9 @@ async function lane(number) {
         await run(`tp @a ${x + 0.5} ${y} ${z + 0.5}`);
         for (const [from, to] of LEGS) {
             if (!about.places[to] || (argv.only && argv.only !== `${from}-${to}`)) continue;
+            part({ n: i + 1, of: argv.times, name: `To ${CALLED[to]}`, about: `From ${CALLED[from]} to ${CALLED[to]}, which the bot has not seen before` });
             const row = { time: i, ...await leg(app, about.places, from, to) };
+            checked(`From ${CALLED[from]} to ${CALLED[to]}`, row.there, `${row.seconds} s`);
             process.send({ row });
             // what it knew when it was lost
             if (!row.there) writeFileSync(path.join(folder, 'worlds', `${argv.name}-lost-${from}-${to}-${i}.jsonl`), relay.from_mod.filter(({ message }) => ['seen', 'state'].includes(message.event)).map(({ text }) => `${text}\n`).join(''));

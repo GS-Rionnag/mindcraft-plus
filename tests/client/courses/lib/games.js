@@ -85,13 +85,14 @@ export class Games {
                 resolve(result);
             };
             const { name, dir, origin, limits, start } = job.candidate;
-            lane.child.send({ job: { suite, course: job.course.name, repeat: job.repeat, code: { name, dir, origin, limits, start } } });
+            const { tell, ...from_suite } = suite;
+            lane.child.send({ job: { suite: from_suite, tell: tell?.(job), course: job.course.name, repeat: job.repeat, code: { name, dir, origin, limits, start } } });
         });
     }
 
     /**
      * @param {Object[]} jobs - from schedule.js.
-     * @param {{name, seeds}} suite - that their courses are of.
+     * @param {{name, seeds, tell}} suite - that their courses are of. tell gives what the page of all tests is to say of a run, see lane.js.
      * @param {function(Object, Object, boolean)} onResult - called with each run, what came of it, and whether that is the last word on it.
      */
     async play(jobs, suite, onResult) {

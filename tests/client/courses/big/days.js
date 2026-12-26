@@ -34,7 +34,7 @@ export async function playDays({ repeats, games, name, world, film = false }) {
             const number = next++;
             await new Promise(resolve => {
                 let day = null;
-                const child = fork(path.join(here, 'day.js'), [], { env: { ...process.env, CLIENT_TEST_SLOT: String(slot), BIG_DAY: JSON.stringify(about) } });
+                const child = fork(path.join(here, 'day.js'), [], { env: { ...process.env, CLIENT_TEST_SLOT: String(slot), BIG_DAY: JSON.stringify({ ...about, day: number + 1, days: repeats }) } });
                 child.on('message', message => { day = message.day; });
                 child.on('exit', () => {
                     days.push(day ?? { result: 'was not played' });
