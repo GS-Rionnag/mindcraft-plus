@@ -258,3 +258,28 @@ test('a block that breaks fast counts also when the view was still on its way to
         assert.equal(body.broken.length, 1);
     }
 });
+
+test('sand that it stands on when all else is fetched is dug from beside it', async () => {
+    // with answers a tick late it climbs on the last one for a drop, in 4 of these
+    for (let seed = 1; seed <= 12; seed++) {
+        const world = new SimWorld();
+        world.fill(0, 64, 4, 0, 66, 4, 'sand');
+        let next = seed;
+        const body = new SimMiner(world, { x: 0.5 + (seed % 4) * 0.2 }, () => (next = (next * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+        body.on('state', () => clock += 50);
+        for (const name of ['partOf', 'blocksAt']) {
+            const ask = body[name].bind(body);
+            body[name] = async (...params) => {
+                const answer = await ask(...params);
+                await body.nextState();
+                return answer;
+            };
+        }
+        try {
+            const { status, message } = await new TaskRunner(body, TASKS).run('collectBlocks', { type: 'sand', num: 3 });
+            assert.equal(status, 'done', `seed ${seed}: ${message}`);
+        } finally {
+            body.stop();
+        }
+    }
+});

@@ -593,6 +593,21 @@ class Collecting {
         this.recallNear(await ctx.nextState());
     }
 
+    /** Steps off one that it stands on, such as sand it climbed for a drop. That one is not dug while the feet are on it. @returns whether there is one to dig now. */
+    async stepOff() {
+        const { ctx } = this;
+        const { state } = ctx.body;
+        const under = this.choices(state).find(({ at }) => at[1] < state.y - 0.01 && at[1] >= state.y - 2 && inOwnColumn(state, at));
+        if (!under || this.peeked.has(`off ${key(under.at)}`)) return false;
+        this.peeked.add(`off ${key(under.at)}`);
+        const beside = this.besides(under.at, state);
+        if (!beside) return false;
+        await this.goFor(beside, 0.5, Infinity);
+        await ctx.body.hold([]);
+        this.recallNear(await ctx.nextState());
+        return !!this.best(ctx.body.state);
+    }
+
     /** One that is within reach but behind something from here, such as round the corner of a tunnel: goes to where it is open. */
     async stepBeside() {
         const { ctx } = this;
@@ -644,6 +659,7 @@ class Collecting {
         this.recallNear(state);
         if (this.best(state)) return this.best(state);
         if (ctx.body.sees_all) return this.findAnywhere();
+        if (await this.stepOff()) return this.best(ctx.body.state);
         await this.lookUpTrunks();
         await this.lookRound();
         await this.stepBeside();
