@@ -72,6 +72,20 @@ node trainer-mod/tasks/world.js trainer-mod/tasks/letter.json --walk   # and the
 
 This starts the test game without a window. On NZXT run it through `node tests/remote/agent.mjs --games 1 --`.
 
+## Studying a recording
+
+A recording belongs to whoever played, and so does all that comes out of it: neither goes into this repository. These programs take files from
+anywhere and write where they are told. What each needs and gives is at its top.
+
+- `study/study.js` tells walking from searching, reading and using something, and says for each part of the land how the view turns, what line the
+  feet take, and the rhythm of the keys. Each value is a spread with how many cases it rests on. Where it says `go_to`, it is measured by the code
+  that compares the bot's ways of walking (`tests/client/go_to/measure.js`).
+- `study/bot.js` sends the bot to the same places in the same world with the same recorder, so that both are measured alike.
+- `study/pictures.js` draws the way from above, and view and keys over time.
+- `study/playback.js` plays a recording back as a film, and `study/strip.js` puts the keys and the mouse below it. The game does each tick anew with
+  the keys that were held, and the player is put where the recording has them. How far apart the two were, and whether the crosshair was on the
+  same block, is in `playback.json`: it shows that place, view and land are right. `study/check.js` shows the same in pictures.
+
 ## Checks
 
 - The build fails when the mod uses any part of the game, of Java or of Fabric that is not in `read-only-allowed.txt`. Each line there

@@ -1,5 +1,5 @@
 // Puts the hands below the film that playback.js made: the keys that were held, and where the mouse went in the last quarter of a second.
-//   node trainer-mod/study/strip.js <recording.mctr> <folder of playback.js> <out.mp4> [--crf 26]
+//   node trainer-mod/study/strip.js <recording.mctr> <folder of playback.js> <out.mp4> [--crf 26] [--height 1080] [--part 1/4]      one of four parts, to be put together with ffmpeg's concat
 
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -65,21 +65,22 @@ export function wordsOf(way) {
 }
 
 async function main() {
-    const [file, folder, out] = process.argv.slice(2), crf = process.argv.includes('--crf') ? process.argv[process.argv.indexOf('--crf') + 1] : '26';
+    const [file, folder, out] = process.argv.slice(2), crf = process.argv.includes('--crf') ? process.argv[process.argv.indexOf('--crf') + 1] : '26', high = process.argv.includes('--height') ? process.argv[process.argv.indexOf('--height') + 1] : '1080';
     const all = [...parts(readFileSync(file))], { ticks, due } = forTheGame(all), pictures = all.filter(part => part.what === 'picture' && !Number.isNaN(part.yaw));
     const { row, from, ticks: count } = JSON.parse(readFileSync(path.join(folder, 'playback.json'), 'utf8'));
-    const times = Array.from({ length: count * FRAMES }, (_, i) => due[from + Math.floor(i / FRAMES)] + i % FRAMES * 50_000 / FRAMES);
+    const [part, of] = (process.argv.includes('--part') ? process.argv[process.argv.indexOf('--part') + 1] : '1/1').split('/').map(Number), first = Math.floor(count * (part - 1) / of), last = Math.floor(count * part / of);
+    const times = Array.from({ length: (last - first) * FRAMES }, (_, i) => due[from + first + Math.floor(i / FRAMES)] + i % FRAMES * 50_000 / FRAMES);
     // every 25 ms of the way that is drawn
     const ways = Array.from({ length: 11 }, (_, i) => viewAt(pictures, times.map(t => t - LATELY + i * LATELY / 10)));
-    const ffmpeg = spawn('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-ss', (row / 20).toFixed(3), '-i', path.join(folder, 'film.mkv'), '-f', 'rawvideo', '-pix_fmt', 'bgra', '-s', `${WIDTH}x${HEIGHT}`, '-framerate', String(FPS), '-i', '-',
-        '-filter_complex', '[0:v]setpts=PTS-STARTPTS,format=yuv420p[a];[1:v]format=yuv420p[b];[a][b]vstack=shortest=1', '-r', String(FPS), '-c:v', 'libx264', '-preset', 'medium', '-crf', crf, '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out], { stdio: ['pipe', 'inherit', 'inherit'] });
+    const ffmpeg = spawn('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-ss', ((row + first) / 20).toFixed(3), '-i', path.join(folder, 'film.mkv'), '-f', 'rawvideo', '-pix_fmt', 'bgra', '-s', `${WIDTH}x${HEIGHT}`, '-framerate', String(FPS), '-i', '-',
+        '-filter_complex', `[0:v]setpts=PTS-STARTPTS,format=yuv420p[a];[1:v]format=yuv420p[b];[a][b]vstack=shortest=1,scale=-2:${high}:flags=lanczos`, '-frames:v', String(times.length), '-r', String(FPS), '-c:v', 'libx264', '-preset', 'medium', '-crf', crf, '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out], { stdio: ['pipe', 'inherit', 'inherit'] });
     const done = once(ffmpeg, 'exit'), canvas = createCanvas(WIDTH, HEIGHT), pen = canvas.getContext('2d');
     let words = '';
     ffmpeg.stdin.on('error', () => {}); // it may have all it needs
     for (let i = 0; i < times.length && ffmpeg.exitCode === null; i++) {
         const way = ways.map(list => list[i]);
         if (i % TEXT === 0) words = wordsOf(way);
-        drawHands(pen, { held: bits(HELD, ticks[from + Math.floor(i / FRAMES)].held), way, words });
+        drawHands(pen, { held: bits(HELD, ticks[from + first + Math.floor(i / FRAMES)].held), way, words });
         if (!ffmpeg.stdin.write(canvas.toBuffer('raw'))) await Promise.race([once(ffmpeg.stdin, 'drain'), done]);
     }
     ffmpeg.stdin.end();

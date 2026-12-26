@@ -39,7 +39,7 @@ export function dueTimes(times) {
 export function viewAt(pictures, times) {
     let i = 0;
     return times.map(t => {
-        while (i < pictures.length - 2 && pictures[i + 1].t <= t) i++;
+        while (i < pictures.length - 1 && pictures[i + 1].t <= t) i++;
         const a = pictures[i], b = pictures[i + 1] ?? a, part = b.t - a.t > BREAK || b === a ? 0 : Math.min(1, Math.max(0, (t - a.t) / (b.t - a.t)));
         return [a.yaw + (b.yaw - a.yaw) * part, a.pitch + (b.pitch - a.pitch) * part];
     });
@@ -69,8 +69,8 @@ const FAR = 16; // chunks that are drawn
 const TILE = 16; // chunks. The game keeps no more than 256 loaded at one word
 
 /** Makes the land on both sides of the way, so that none is missing in the film. */
-async function makeLand(lib, ticks, until) {
-    const tiles = new Set(), reach = (FAR + 2) * 16, size = TILE * 16;
+export async function makeLand(lib, ticks, until, far = FAR) {
+    const tiles = new Set(), reach = (far + 2) * 16, size = TILE * 16;
     for (const { x, z } of ticks) for (const dx of [-reach, 0, reach]) for (const dz of [-reach, 0, reach]) tiles.add(`${Math.floor((x + dx) / size)} ${Math.floor((z + dz) / size)}`);
     for (const tile of tiles) {
         const [x, z] = tile.split(' ').map(one => one * size);
