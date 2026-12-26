@@ -8,6 +8,7 @@ import { Buffer } from 'node:buffer';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { createServer as listenFor } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
@@ -34,7 +35,7 @@ function ownCommit() {
 const test = {
     pid: process.pid, run: process.env.CLIENT_TEST_RUN ?? null, sent_by: process.env.TEST_RUN_ID || null, slot: process.env.CLIENT_TEST_SLOT ?? null, root, commit: ownCommit(), args: process.argv.slice(1),
     by: process.env.TEST_RUN_BY || process.env.ORCA_AGENT_SESSION_ID || null, for: process.env.TEST_RUN_FOR || null, why: process.env.TEST_RUN_WHY || null,
-    began: Date.now(), ended: null, code: null, port: null, token,
+    began: Date.now(), ended: null, code: null, port: null, token, video: false,
     about: null, part: null, section: null, doing: null, passed: 0, failed: 0, checks: [],
 };
 const now = { task: null, waits_for: null, messages: [] };
@@ -149,6 +150,19 @@ export function watchRunner(runner) {
     };
 }
 
+/** Where the page reaches this very test, for tests of the page. */
+export const door = () => ({ port: test.port, token, video: test.video });
+
+/** Whether this test shows how the bot plays, as far as it has said so. */
+export const showsBot = () => !test.tool;
+
+/** The library's own: whether the game that runs can give a video, for the page. */
+export const givesVideo = quietly(can => {
+    if (test.video === can) return;
+    test.video = can;
+    changed();
+});
+
 // ---- what the page asks for while somebody looks ----
 
 async function state() {
@@ -193,12 +207,99 @@ async function picture(width, fps) {
     return body && { type: 'image/png', body };
 }
 
+// ---- the video of the one test somebody has opened ----
+
+const STATE_MS = 100;
+const CONNECT_MS = 5000;
+let video = null; // {stop(why, again), got(n)}
+
+/** A packet of the video: a length of all that follows, the length of the JSON, the JSON, and the picture. */
+function packed(about, picture = Buffer.alloc(0)) {
+    const text = Buffer.from(JSON.stringify(about));
+    const sizes = Buffer.alloc(8);
+    sizes.writeUInt32BE(4 + text.length + picture.length);
+    sizes.writeUInt32BE(text.length, 4);
+    return Buffer.concat([sizes, text, picture]);
+}
+
+/** Calls each with the JSON and the picture of every packet that comes in, in whatever parts. */
+export function packets(each) {
+    let parts = [], bytes = 0, wanted = 4;
+    return (part) => {
+        parts.push(part);
+        bytes += part.length;
+        while (bytes >= wanted) {
+            const all = parts.length === 1 ? parts[0] : Buffer.concat(parts);
+            parts = [all];
+            wanted = 4 + all.readUInt32BE(0);
+            if (bytes < wanted) return;
+            const text = all.readUInt32BE(4);
+            each(JSON.parse(all.subarray(8, 8 + text).toString()), all.subarray(8 + text, wanted));
+            parts = [all.subarray(wanted)];
+            bytes -= wanted;
+            wanted = 4;
+        }
+    };
+}
+
+/** The game sends its video to a port of its own, and it goes on from here with the state of the game. */
+function startVideo(res, params) {
+    if (!test.video) return res.writeHead(503).end();
+    video?.stop('Somebody else opened it', false);
+    let socket = null, fresh = null, told = 0;
+    const incoming = listenFor(from => {
+        incoming.close();
+        clearTimeout(late);
+        socket = from;
+        socket.on('error', () => {});
+        socket.on('close', () => mine.stop('The game gives no more pictures', true));
+        socket.on('data', packets((about, picture) => {
+            if (video !== mine) return;
+            const body = fresh;
+            fresh = null;
+            res.write(packed({ ...about, age: Date.now() - about.at, ...body && { state: body } }, picture));
+            if (Date.now() - told < STATE_MS) return;
+            told = Date.now();
+            state().then(now => { fresh = now; }, () => {}); // the game is between two worlds
+        }));
+    });
+    const mine = {
+        got: n => socket?.write(`${n}\n`),
+        stop(why, again) {
+            if (video !== mine) return;
+            video = null;
+            clearTimeout(late);
+            incoming.close();
+            socket?.destroy(); // which tells the game
+            res.end(packed({ end: why, again }));
+        },
+    };
+    const late = setTimeout(() => mine.stop('The game gives no pictures now', true), CONNECT_MS);
+    video = mine;
+    res.on('close', () => mine.stop('It was closed', true));
+    res.on('error', () => {});
+    incoming.on('error', () => mine.stop('The game gives no pictures now', true));
+    incoming.listen(0, '127.0.0.1', () => {
+        const size = Object.fromEntries(['width', 'height', 'fps'].map((name, i) => [name, Number(params.get(name)) || [1280, 720, 60][i]]));
+        res.writeHead(200, { 'content-type': 'application/octet-stream' });
+        res.flushHeaders();
+        game.look('video', { port: incoming.address().port, ...size }).catch(error => mine.stop(error.message, true));
+    });
+}
+
 async function answer(req, res) {
     // a web page can reach this port too, but not with the token, and browsers say which page it is
     if (req.headers.origin !== undefined || req.headers.authorization !== token) return res.writeHead(403).end();
     const url = new URL(req.url, 'http://127.0.0.1');
     try {
-        if (url.pathname === '/now') {
+        if (url.pathname === '/video') {
+            startVideo(res, url.searchParams);
+        } else if (url.pathname === '/video/got') {
+            video?.got(Number(url.searchParams.get('n')) || 0);
+            res.writeHead(204).end();
+        } else if (url.pathname === '/video/key') {
+            res.writeHead(204).end(); // one comes each second anyway
+        } else if (url.pathname === '/now') {
             res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(await state()));
         } else {
             const got = await picture(Number(url.searchParams.get('width')) || 320, Number(url.searchParams.get('fps')) || 1);

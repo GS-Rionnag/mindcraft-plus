@@ -37,7 +37,7 @@ export class Games {
 
     /** What the scheduler has to know of a game that was just started. */
     open(lane) {
-        const child = fork(fileURLToPath(new URL('lane.js', import.meta.url)), [], { env: { ...process.env, CLIENT_TEST_SLOT: String(lane.slot) } });
+        const child = fork(fileURLToPath(new URL('lane.js', import.meta.url)), [], { env: { ...process.env, CLIENT_TEST_SLOT: String(lane.slot), ...this.lanes.length > 1 && { CLIENT_TEST_SERIES: '1' } } });
         Object.assign(lane, { child, job: null, mod: null, bots: [], repeat: null, played: new Map() });
         child.on('message', ({ result, logs }) => {
             for (const [name, text] of Object.entries(logs ?? {})) this.logs[name] = (this.logs[name] ?? '') + text;

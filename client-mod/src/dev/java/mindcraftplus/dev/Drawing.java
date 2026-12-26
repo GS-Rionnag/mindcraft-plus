@@ -30,8 +30,10 @@ import org.lwjgl.opengl.GL11;
  */
 public final class Drawing {
     public static final boolean WINDOWLESS = "1".equals(System.getenv("MINDCRAFT_DEV_WINDOWLESS"));
-    /** No screen and no window system either, as on a server: everything is drawn by the processor. */
+    /** No screen and no window system either, as on a server: everything is drawn by the processor, unless CARD is on. */
     public static final boolean NO_DISPLAY = WINDOWLESS && "1".equals(System.getenv("MINDCRAFT_DEV_NO_DISPLAY"));
+    /** The graphics card draws all the same, so that somebody can watch a video. */
+    private static final boolean CARD = NO_DISPLAY && "1".equals(System.getenv("MINDCRAFT_DEV_CARD"));
 
     private static final long SECOND = 1_000_000_000L;
     private static final long ASKED = 2 * SECOND; // after the last request it goes on for so long
@@ -85,6 +87,10 @@ public final class Drawing {
 
     // ---- each frame ----
 
+    /** What drawing takes of the game's own thread, and fetching the pictures of a video. */
+    static final Pace draw_pace = new Pace();
+    static final Pace fetch_pace = new Pace();
+
     private static boolean drawing = true;
     private static boolean shaping = true;
     private static boolean active;
@@ -100,10 +106,11 @@ public final class Drawing {
     /** A frame begins: decides whether it is drawn. */
     public static void frame() {
         long now = System.nanoTime();
+        boolean video = Video.due();
         if (!WINDOWLESS) return;
         drawing = shaping = false;
         boolean viewed = now - asked < ASKED;
-        if (viewed || !waiting.isEmpty()) lastNeeded = now;
+        if (viewed || !waiting.isEmpty() || Video.on()) lastNeeded = now;
         if (now - lastNeeded > ASKED) {
             active = warm = false;
             return;
@@ -114,6 +121,12 @@ public final class Drawing {
             settled = 0;
         }
         if (!warm && (Minecraft.getInstance().level == null || settled >= SETTLED || now - activeSince > WARM_UP)) warm = true;
+        if (Video.on()) {
+            shaping = true;
+            drawing = video || !waiting.isEmpty();
+            began = 0;
+            return;
+        }
         long every = !warm ? WARM_UP_STEP : !waiting.isEmpty() ? 0 : viewed ? (long) (SECOND / fps) : Long.MAX_VALUE;
         // half a frame early is as near to its time as it can get
         if (waiting.isEmpty()) every = Math.max(every - SECOND / 120, (long) (cost / SHARE));
@@ -149,7 +162,8 @@ public final class Drawing {
      */
     public static void size(WindowRenderState window) {
         if (!WINDOWLESS || !drawing) return;
-        int times = NO_DISPLAY || !warm || !waiting.isEmpty() ? 1 : Math.ceilDiv(width, window.width);
+        // the video keeps one size, or each picture for something else would change it twice
+        int times = NO_DISPLAY && !CARD || !waiting.isEmpty() ? 1 : Video.on() ? Math.ceilDiv(Video.width(), window.width) : warm ? Math.ceilDiv(width, window.width) : 1;
         window.width *= times;
         window.height *= times;
         window.guiScale *= times;
@@ -166,8 +180,12 @@ public final class Drawing {
     public static void drawn() {
         Minecraft minecraft = Minecraft.getInstance();
         long now = System.nanoTime();
+        Video.drawn(minecraft.getMainRenderTarget());
         if (WINDOWLESS) {
-            if (began != 0) cost += (now - began - cost) / 4;
+            if (began != 0) {
+                cost += (now - began - cost) / 4;
+                draw_pace.add(now - began);
+            }
             settled = minecraft.level != null && minecraft.levelRenderer.hasRenderedAllSections() ? settled + 1 : 0;
             if (!warm) return;
             if (!waiting.isEmpty()) {
@@ -179,6 +197,10 @@ public final class Drawing {
                 } finally {
                     telling = false;
                 }
+            }
+            if (Video.on()) {
+                if (now - asked >= ASKED || now - lastDrawn < (long) (SECOND / fps) - SECOND / 120) return;
+                lastDrawn = now;
             }
             if (now - asked < ASKED) copy(minecraft.getMainRenderTarget());
         } else if (now - asked < ASKED && now - lastDrawn >= (long) (SECOND / fps) - SECOND / 120) {
