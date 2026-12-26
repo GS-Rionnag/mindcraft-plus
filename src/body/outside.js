@@ -8,6 +8,8 @@ const UNDER_LEAVES = 9;
 const FREE_AROUND = 3; // of the 8 blocks around the head, known to be free. At the foot of a shaft there are none
 const ROOF = 24; // blocks up to look for one that lets the light through
 const SOLID_AROUND = 3; // more of them is a pit, or a stair that is open at the top
+const JUMP = 8; // blocks from one state to the next. Nobody walks or falls that far
+const LIT = 40; // states until the light of a place one was put in is there
 
 /** Whether trees are over the player, which take some of the light. */
 function underTrees({ x, y, z }, memory) {
@@ -36,8 +38,13 @@ export function isOutside(state, memory) {
 
 /** Remembers where the player was last out in the open, which is the way out of wherever it goes from there. */
 export class WayOut {
+    /** Who joins or is teleported into a cave has full daylight there at first, for half a second or so, and that cave was then the way out. */
     note(state, memory) {
-        if (state.on_ground && isOutside(state, memory)) this.place = { world: state.world, dimension: state.dimension, x: state.x, y: state.y, z: state.z };
+        const { last } = this;
+        const came = !last || last.world !== state.world || last.dimension !== state.dimension || Math.hypot(state.x - last.x, state.y - last.y, state.z - last.z) > JUMP;
+        this.last = state;
+        this.states = came ? 0 : this.states + 1;
+        if (this.states >= LIT && state.on_ground && isOutside(state, memory)) this.place = { world: state.world, dimension: state.dimension, x: state.x, y: state.y, z: state.z };
     }
 
     /** @returns {{x, y, z} | null} null when it was not seen in the open in this world. */
