@@ -6,6 +6,10 @@ import { TaskRunner } from '../../src/body/task_runner.js';
 import { SimWorld } from './helpers/sim_body.js';
 import { SimMiner } from './helpers/sim_miner.js';
 
+// times that the skills wait for are those of the game, and not of how busy the machine is
+let clock = Date.now();
+Date.now = () => clock;
+
 // The button stays down from the first block to the last, and the view hardly moves.
 
 /** Runs a task in a small world, and stops it after two minutes of the game. */
@@ -14,6 +18,7 @@ async function play(build, name, params, { start = {}, seed = 17, watch = () => 
     build(world);
     const body = new SimMiner(world, start, () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
     body.on('state', () => {
+        clock += 50;
         watch(body, world);
         if (body.trace.length < 2400 || !body.has_control) return;
         body.has_control = false;
@@ -160,6 +165,7 @@ test('a tunnel that was filled up again since is dug to its end, though the way 
     const world = new SimWorld();
     const body = new SimMiner(world, {}, () => 0.4);
     const runner = new TaskRunner(body, TASKS);
+    body.on('state', () => clock += 50);
     const results = [];
     try {
         for (let i = 0; i < 3; i++) {
@@ -221,4 +227,22 @@ test('a drop that came down elsewhere than where it was last seen in the air is 
         turned += body.turned;
     }
     assert.ok(turned < 4000, `turned ${turned}`);
+});
+
+test('where trees touch it goes back to a trunk that it began, and looks for one behind leaves', async () => {
+    const oak = (w, x, z, logs) => {
+        w.fill(x - 2, logs + 61, z - 2, x + 2, logs + 62, z + 2, 'oak_leaves');
+        w.fill(x - 1, logs + 63, z - 1, x + 1, logs + 64, z + 1, 'oak_leaves');
+        w.fill(x, 64, z, x, logs + 63, z, 'oak_log');
+    };
+    const build = w => {
+        oak(w, 4, 6, 4);
+        oak(w, 8, 7, 5);
+        oak(w, 5, 10, 4);
+    };
+    // the first two left a trunk they had begun, and the others never saw the third one
+    for (const seed of [1, 2, 19, 24]) {
+        const { status, message } = await collect(build, 'wood', 10, { seed });
+        assert.equal(status, 'done', `seed ${seed}: ${message}`);
+    }
 });
