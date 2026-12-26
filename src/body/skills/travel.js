@@ -45,6 +45,7 @@ const NEAR_LAND = 32; // blocks it swims to land when it ends in deep water
 const PATIENCE = 30; // states it runs on as it looks, when that seems to be a detour. The plan may change again by then
 const ROUND = 60; // degrees between the way to a place and the first steps of it, from which that goes round something
 const WIDE = 5; // blocks of the way ahead that tell where to look while the feet find the way to a place near by
+const UP_BESIDE = 45; // and to a step up, which the keys to the side alone do not get it onto
 const BESIDE = 65; // degrees to the side the feet go to without a turn
 const ELSEWHERE = 60; // degrees to where the way goes on from which it is time to turn
 const STEPS = 2.2; // blocks to a place that the feet get to in any direction
@@ -974,8 +975,8 @@ class Traveller {
         const open = left < 3 && (!!running || this._open(to));
         const passing = left < 1.5 && line && state.on_ground && open && following && !care && !falling && !line?.rises.length && move.to[1] === following.to[1] ? moves.slice(this.index + 1).find(({ type, to }) => ON_FOOT.has(type) && flatDistance(middle(to), state) > 1.5) : null;
         const ahead = passing ? yawTo(state, middle(passing.to)) : yaw;
-        const calm = !running && line && !falling && !(care && left < 3) && (left >= 3 || open) ? this._calmly(to) : null;
-        const side = calm || running?.aside ? this._sideKeys(to) : null;
+        const calm = !running && line && !falling && !(care && left < 3) && (left >= 3 || open) ? this._calmly(to, line.rises.length > 0) : null;
+        const side = (calm || running?.aside) && !(line.rises.length && off > UP_BESIDE) ? this._sideKeys(to) : null;
         if (side) off = Math.abs(wrap(yaw - state.yaw - side.turn));
         const beside = !running && !falling && open && left < NEAR && state.on_ground && this.aimed && Math.abs(wrap(yaw - this.aimed.yaw)) < 100;
         const look = running ? running.yaw : calm ? calm.yaw : beside ? this.aimed.yaw : passing && Math.abs(wrap(ahead - yaw)) < 100 ? ahead : yaw;
@@ -1064,7 +1065,7 @@ class Traveller {
      * To a place near by the feet find the way, and the view stays on where the way leads further on: {yaw}, or null
      * where a step to the side could be a fall, or that is behind it.
      */
-    _calmly(to) {
+    _calmly(to, up = false) {
         const { state } = this;
         const { places, beyond } = this._onward();
         const left = flatDistance(to, state);
@@ -1083,8 +1084,10 @@ class Traveller {
         const wide = flatDistance(far, state) > 1 ? yawTo(state, far) : there;
         const side = (yaw) => Math.abs(wrap(there - yaw));
         // a step or two to any side, or back
-        if (left < STEPS || side(now) < BESIDE && Math.abs(wrap(wide - now)) < ELSEWHERE) return { yaw: now };
-        return { yaw: side(wide) < BESIDE ? wide : there };
+        // but up a step it jumps forwards
+        const beside = up ? UP_BESIDE : BESIDE;
+        if (left < STEPS && !up || side(now) < beside && Math.abs(wrap(wide - now)) < ELSEWHERE) return { yaw: now };
+        return { yaw: side(wide) < beside ? wide : there };
     }
 
     /** Forwards, with a key to the side while it would pass beside a point: {keys, turn}, turn being where to that moves it. */
