@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { WayOut } from '../../src/body/outside.js';
 import { TASKS } from '../../src/body/skills/index.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
 import { SimWorld } from './helpers/sim_body.js';
@@ -77,6 +78,21 @@ test('digDown goes round what somebody may have built, and does not touch it', a
     assert.equal(inside.status, 'failed');
     assert.match(inside.message, /oak_planks at .*, which somebody may have built.*You dug nothing/);
     for (const { broken } of [body, other]) assert.ok(!broken.some(text => text.includes('planks')));
+});
+
+test('a cave that one is put into is not the way out, though it has daylight until its own light has come', () => {
+    const way_out = new WayOut();
+    const memory = { get: (x, y) => ({ name: y < 60 ? 'stone' : 'air', top: y < 60 ? 1 : undefined }) }; // the roof was not seen
+    const stand = (states, x, sky) => { for (let i = 0; i < states; i++) way_out.note({ world: 'w', dimension: 'overworld', x, y: 60, z: 0, sky, on_ground: true }, memory); };
+    const known = () => way_out.from({ world: 'w', dimension: 'overworld' })?.x ?? null;
+    stand(15, 0, 15); // joined in a cave
+    stand(100, 0, 0);
+    assert.equal(known(), null);
+    stand(60, 100, 15); // put into the open
+    assert.equal(known(), 100);
+    stand(15, 200, 15); // and into another cave
+    stand(100, 200, 0);
+    assert.equal(known(), 100);
 });
 
 test('goToSurface goes the way it came, when it knows that', async () => {
