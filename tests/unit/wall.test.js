@@ -565,6 +565,18 @@ test('a run that plays on another computer promises no picture from a window her
     assert.equal(sees({ where: 'nzxt', live: true }), 'live');
 });
 
+test('a test of an older branch is told from one that gives no video at the moment', () => {
+    const wall = new Wall({ machines: [], feedback: new Feedback(path.join(folders().dir, 'none'), {}), who: () => Promise.resolve([]) });
+    const video = (test, name = 'nzxt', live = true) => wall._view({ key: 'x/1', machine: { name, label: name }, now: null,
+        run: { id: '1', state: 'runs', started: 1, command: ['node', 'tests/client/run.js'], root: null, log: null, live, test } }).video;
+    assert.equal(video({ video: true }), true);
+    assert.equal(video({ video: false }), false);
+    assert.equal(video({}), null);
+    assert.equal(video({}, 'here'), false, 'no test on this PC has it');
+    assert.equal(video(null), false);
+    assert.equal(video({ video: true }, 'nzxt', false), false);
+});
+
 test('words to a test that is gone from the page are kept, a second note is a new one, and none goes without words', async () => {
     const { dir } = folders();
     const wall = new Wall({ machines: [], feedback: new Feedback(path.join(dir, 'feedback'), { handle: 'a', send: () => Promise.resolve('msg_1') }), who: () => Promise.resolve([]) });

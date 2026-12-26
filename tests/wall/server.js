@@ -43,6 +43,8 @@ const VERSION = readdirSync(path.join(here, 'page')).sort().reduce((hash, name) 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const folder = (text) => String(text ?? '').replaceAll('\\', '/').toLowerCase().replace(/\/$/, '');
 const whoseName = (text) => String(text).replaceAll(/[^A-Za-z0-9]/g, '_');
+/** Whether the test can be opened as a smooth video. null if its branch is older than that: only the machine without a screen has it at all. */
+const givesVideo = ({ name }, { live, test }) => live && test && test.video === undefined && name !== 'here' ? null : !!(live && test?.video);
 
 /** Any picture as a small JPEG. */
 async function small(body, width) {
@@ -173,7 +175,7 @@ export class Wall {
             doing: run.state === 'runs' ? momentWords(known, now) : null, ...whose, why: instead ? null : why,
             tool: run.test?.tool ?? (!!tool || TOOL_MAKERS.some(name => whose.whose === name.replaceAll(/[_-]+/g, ' '))),
             queued: run.queued, started: run.started, first: run.kind === 0, last: run.kind === 3, passed: told?.passed ?? 0, failed: told?.failed ?? 0,
-            game: run.game ?? !withoutGame(run.command), sees: run.live || machine.windows && !elsewhere ? 'live' : run.shot_at ? 'shot' : null, told: !!(run.test || run.log?.lines.length), video: !!(run.live && run.test?.video), ...ended,
+            game: run.game ?? !withoutGame(run.command), sees: run.live || machine.windows && !elsewhere ? 'live' : run.shot_at ? 'shot' : null, told: !!(run.test || run.log?.lines.length), video: givesVideo(machine, run), ...ended,
         };
     }
 
