@@ -328,6 +328,13 @@ const SCENES = {
         if (end !== 'done' && !/You cannot (hit|get to)/.test(message) || took > 80) throw new Error(`${end} after ${took} s: ${message}`);
         return end === 'done' ? `${took} s` : `not won after ${took} s: ${message}`;
     },
+    /** The zombie comes down a slope of steps two blocks deep. The view must not go up and down with each blow. */
+    async slope() {
+        await reset({});
+        for (let i = 0; i < 4; i++) await server(`fill -8 ${G + i} ${3 + 2 * i} 8 ${G + i} 14 grass_block`);
+        await server(`summon zombie ${near(-3, 3).toFixed(2)} ${G + 4} 11.5 {${NBT.zombie}PersistenceRequired:1b,Tags:["foe"],equipment:{${HELMET}}}`);
+        return fight('zombie', 1);
+    },
     /** One cow of eight in a pen. */
     async pen() {
         await reset({ when: 'day' });
@@ -486,6 +493,7 @@ const ABOUT = {
     river_flee: 'The bot flees across a river',
     room: 'In a closed room with a zombie the bot has to say that it cannot keep away',
     fenced: 'Cows stand inside a block of fence, and the bot has to see that it cannot get to them',
+    slope: 'A zombie comes down a slope, and the head has to hold still',
     pen: 'The bot is to kill one cow of eight in a pen',
     behind_shield: 'The bot stands behind its shield while a skeleton shoots',
     spare: 'The bot kills a zombie and must not hit the villager, the wolf and the golem beside it',
