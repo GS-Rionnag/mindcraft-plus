@@ -263,3 +263,20 @@ test('under a rock that hangs low over the water', async () => {
         near(await go(world, goal, { start: { x, y, z, yaw }, states: 400, before }), goal);
     }
 });
+
+test('thrown past the bank as it comes out of the water, it walks to its place and does not hop round it', async () => {
+    for (const [x, z] of [[0, 0.7], [0.6, 0.6], [-0.7, 0.3], [0.5, -0.2]]) {
+        const world = new SimWorld();
+        world.fill(-20, 60, 2, 20, 63, 6, 'water');
+        let thrown = false, hops = 0;
+        const result = await go(world, [0, 64, 7], { states: 300, on_tick({ player, keys }) {
+            if (thrown && player.onGround && keys.includes('jump')) hops++;
+            if (thrown || player.pos.z < 6.9 || player.isInWater) return;
+            thrown = true;
+            Object.assign(player.vel, { x, y: 0.35, z });
+        } });
+        assert.ok(thrown);
+        assert.equal(hops, 0);
+        near(result, [0, 64, 7]);
+    }
+});

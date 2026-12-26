@@ -1,11 +1,17 @@
 # The page with every running test
 
 ```
-npm run wall          then open http://127.0.0.1:8600, or http://127.0.0.1:8600/film for the films
+npm run wall          then open http://127.0.0.1:8600
+
+/          the running tests, and the films from the first big run on
+/film      films of the bot, the big run first
+/live      every running test
+/asked     what the owner asked for, and how far it is
 ```
 
-For whoever watches the client tests rather than reads their output. It shows each test that runs, who waits, what ended and why,
-and one test big and live, with the keys the bot holds, its messages and the checks so far. It follows the system's dark or light theme. It is for testing only: nothing of it is in the mod or the bot, and it cannot act in a game.
+For whoever watches the client tests rather than reads their output. `/live` shows each test that runs, who waits, what ended and why,
+and one test big and live, with the keys the bot holds, its messages and the checks so far. It follows the system's dark or light theme.
+It is for testing only: nothing of it is in the mod or the bot, and it cannot act in a game.
 
 **What the agent should know.** "Send" mails what was written to an open test to the Home chat of the bot mindcraft+, which passes it on.
 With it goes the one picture that was on the screen when the writing began, with its time and the part of the test. The answer shows under
@@ -14,15 +20,49 @@ They stay until someone deletes them. Words that are begun and not sent stay in 
 or deleted by hand. Orca takes mail only from one of its own terminals, so the page uses the terminal it was started
 in, or makes one named "Test wall (mail)". Close that one only if you no longer wait for an answer.
 
+## The big run
+
+`/` shows the running tests until the big run was played: until there is a filmed run whose `run.json` does not say `"trial": true`. From then on it shows
+the films. `/film` and `/live` always lead to the one and the other.
+
+`/film` opens on the newest run that was filmed, or on a film with notes that are not sent. Above it stands how far the run came, its time without
+thinking, and how that compares with the last run of the same scenario (not when both are of one commit, or one was not clean); below it are its chapters. Play jumps over thinking and being stuck, and
+says so on the picture. `N` stops the film, marks the last 3 seconds and goes to the text. `F` shows the picture in the whole window.
+
+- A run is a folder in `%LOCALAPPDATA%\mindcraft-plus-tests\recordings` (`TEST_WALL_RECORDINGS`). [client/recording](../client/recording/README.md)
+  writes it and says what is in it. `shown.json` beside the runs names the latest and the best one.
+- A note is a folder `notes/<number>` in its run. "Send" also puts there what the bot did in the marked stretch, tick by tick, and a clip.
+- What became of a note is said with `node tests/wall/note.mjs <number> <state> "<text>" [--picture <file>] [--run <id>]`. The states are
+  `understood`, `changing`, `look` (with the newer run to look at) and `kept`. Only the owner says "Good", "Not yet" and "Not what I meant", on the page.
+  "Not what I meant" can be said at any time, since the agent may have moved the note on while it was written. An answer whose mail did not go out says so at the note.
+- A number is never given twice. A deleted note is `notes/dropped-<number>` until the next one is deleted, then that folder is empty.
+- "Show me what changed" plays before and now side by side, from the nearest place in the same chapter, and says when it did something else there (`client/recording/moment.js`).
+
+These folders hold the owner's words and pictures. They never go to another computer or into the repository; there a note is only its number.
+
+## What the owner asked for
+
+The list is `~/.orca/bots/mindcraft/memory/training/wishes.json` (`TEST_WALL_WISHES`):
+`[{"id", "say": "<a plain sentence>", "about": ["dig", "walk"], "state": "being built" | "being checked" | "in main", "commit", "since": "2026-12-25"}]`.
+
+- Above a film and a big test stands in one line how many are not in that version yet, still being worked on, and in it. A click shows them. A tile says
+  "Older version" when the test lacks something with the state `in main`.
+- "Not in this version" and "in it" come from `git merge-base --is-ancestor` with the wish's `commit`. A wish without one is "still being worked on",
+  because the test may be the very branch that tries it. Give it its commit as soon as a branch has it. `commit` can be a list, when
+  branches have the same thing as different commits: any one of them counts.
+- The version of a test is the commit its folder was at when it started, from the log git keeps of each folder. Changes that were not committed are
+  not seen. A run on another computer has a folder of its own for its commit. When versions are compared, `part({ commit })` says which one plays.
+- A wish concerns a test when a word of its `about` is in the test's sentences or topics, whatever its ending ("dig" and "digging"). `all` concerns every test.
+
 ## Films
 
-`/film` plays films of the bot frame by frame. Drag over the frames to mark a stretch, draw on the picture, write what a person would
+Films that are no such run are in the same list and play in the same way. Drag over the frames to mark a stretch, draw on the picture, write what a person would
 do, and keep as many notes as you like; "Send" mails the new ones together to the same Home chat. The keys are listed on the page.
 
 - `TEST_WALL_FILMS` names films and folders of them, separated by `;` (`:` on Linux). If it is not set, that is
   `%TEMP%\mindcraft-plus-tests\films`. Only MP4: its index tells when each frame shows, which a browser does not.
-- A film that shows an older version has a small file beside it, `film.json` for `film.mp4`: `{"older": true, "newer": "calm.mp4"}`. It then
-  stands at the end of the list, and says so above the picture with a link to the newer one.
+- A small file beside a film, `film.json` for `film.mp4`, says what the page cannot know: `{"commit": "7caa8e10", "about": "walk", "older": true, "newer": "calm.mp4"}`,
+  all of it optional. Without `commit` the page says "Version not known". `about` is needed when the film's name does not say what it shows. An `older` one at the end of the list, and says so above the picture with a link to the newer one.
 - Notes are in `%LOCALAPPDATA%\mindcraft-plus-tests\film-notes` (`TEST_WALL_NOTES`), by what is in the film, so that a copy or a new
   name keeps them. The first note also puts a copy of the film there (up to 300 MB), since films are often made again under the same name:
   the old one then stays in the list among the older versions, and the letter names the copy. A note has frames counted from 0 and seconds, lines from 0 to 1 across the picture, and the pictures drawn on.
@@ -38,6 +78,7 @@ Nothing: the library in `tests/client/lib` tells sections, checks, tasks and rep
 | `about('...', { tool: true })` | It checks a tool, or the owner taking over, and not how the bot plays. In a topic: `export const tool = true`. The page leaves these out until "also show checks of the tools" is on, and with them unit tests and the runs of the workspaces in `TEST_WALL_TOOLS` |
 | `part({ n: 3, of: 8, name, about })` | The part that begins. Its `about` is what a tile says while it runs. `run.js`, courses, terrain and screens do it |
 | `part({ ..., attempt: { name, by, score, best } })` | One of several ways to do the same thing, and how it stands against the best |
+| `part({ ..., commit })` | The version of the bot that plays, when it is not the one the test runs in |
 | `doing('The owner presses a key')` | What happens at this moment, when a section says too little |
 | `watchRunner(runner)` | For a test with a `TaskRunner` of its own: tells its tasks and reports |
 
@@ -58,6 +99,13 @@ agent works on.
 - **Pictures** come from the window of the game, if it has one: `window.ps1` has Windows draw it into a picture (`PrintWindow`), read only,
   without focus and also when it is covered. It takes a window only if its game was started by the build of the mod, is connected to a process
   of the run, and that run's process is not a younger one with the same number. So every branch shows, and the owner's own game never does. A game without a window gives them by the op `view` of the test mod, or, where that is missing, as screenshots.
+- **The opened test is a video**, if its game can give one (`"video": true` in the test's file, which every running game on nzxt has; a test
+  without that word is from an older branch, and the page says so): H.264 at up to 60 pictures a second, over an
+  ssh connection of its own. `page/video.js` decodes it with WebCodecs and holds each picture back for 1.3 to 3 seconds, so that they
+  come evenly also when the line does not: the owner prefers that to a short delay. The page says ten times a second what has arrived, and the
+  game leaves pictures out before it encodes them when more than 1.5 seconds are on their way. There is one video at a time, `video.js` shares it between pages. It stops when the test is closed or the tab
+  is out of sight. Other tiles, and games without a video, have single pictures. A note takes the picture of the video that was on the screen, as sharp as it was seen.
+  How well it goes is in `data-video` of the canvas. `pretend_video.mjs` is a made-up test with a video of numbered pictures.
 - **Whose a run is** comes from Orca, also from that of paired computers: by the name of the workspace, else by the agent that started it. A
   copy of the code that Orca does not know is called by its folder.
 - **Branches without `lib/wall.js`** have a picture on this PC, and none on the other. Part, checks and reason are read from their
@@ -85,6 +133,13 @@ The same on nzxt, where the processor draws the pictures of a game without a win
 
 A walk takes as long, but a frame with a picture takes about a tenth of a second there. The game gives pictures at most a fifth of its
 time, so the big view gets about two a second. What is judged by single frames, such as how evenly the view turns, is better run with the page closed.
+
+The smooth video, `measure.js 6 closed,video` twice on nzxt, very busy with other tests (load 50 to 100 on 32 threads):
+
+| page | walks that arrived | seconds a walk | frames a second | time of a frame: mean, 1 of 100, longest | pictures |
+| --- | --- | --- | --- | --- | --- |
+| closed | 24 of 24 | 11.75, 11.62 | 57.3, 57.5 | 17.4, 40, 186 ms | 0 |
+| video | 24 of 24 | 11.57, 11.63 | 53.6, 53.9 | 18.7, 56, 224 ms | 4216, 5255 |
 
 `node tests/wall/pretend.js 24` shows a page full of made-up tests on port 8601. `node tests/wall/measure.js`, through the queue, tells
 whether looking slows a test.

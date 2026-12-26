@@ -23,6 +23,14 @@ const SHOT_MAX_AGE = 15 * 60 * 1000;
 const names = (dir) => { try { return readdirSync(dir); } catch { return []; } };
 const modified = (file) => { try { return statSync(file).mtimeMs; } catch { return 0; } };
 
+/** The commit of a folder that was made for one commit, as each run on another computer has one. null for one that is on a branch. */
+export function ownCommit(folder) {
+    try {
+        const git = readFileSync(path.join(folder, '.git'), 'utf8').match(/^gitdir: (.+)/)[1].trim();
+        return readFileSync(path.join(path.resolve(folder, git), 'HEAD'), 'utf8').match(/^[0-9a-f]{40}/)?.[0] ?? null;
+    } catch { return null; }
+}
+
 /** When a process began, where that can be read at once. null on Windows, where source.mjs asks once for many. */
 function beganAt(pid) {
     try {
@@ -116,6 +124,7 @@ export class Source {
         this.old = new Map(); // pid: what is known of a run the queue in use wrote no record of
         this.told = new Map(); // id: what scan() gave last, as text
         this.shots = new Map(); // folder: {file, at}
+        this.commits = new Map(); // folder: the commit it was made for, which is still known when the folder is gone
         this.gone = new Set(); // names of runs whose process has ended. Its number may belong to another one by now
         this.asked = new Set(); // names of runs whose process was looked at
         this.current = new Map(); // id: run
@@ -301,7 +310,7 @@ export class Source {
         const places = this._folder(this.places_dir).filter(({ pid }) => alive(pid)).sort((a, b) => a.since - b.since);
         let waits = 0;
         return places.map(({ id, pid, since, started, who, by, why, what, slot, game, run }) => ({
-            id: `place-${id}`, pid, command: String(what ?? '').split(' '), root: null, whose: null, by: by || null, for: who ?? null, why: why || null, alone: false, kind: 2, game: !!game, slot, sent_by: run ?? null,
+            id: `place-${id}`, pid, command: String(what ?? '').split(' '), root: null, made_in: path.join(this.places_dir, '../../runs', String(id), 'code'), whose: null, by: by || null, for: who ?? null, why: why || null, alone: false, kind: 2, game: !!game, slot, sent_by: run ?? null,
             queued: since, started: started ?? null, ended: null, code: null, state: started ? 'runs' : 'waits', place: started ? null : ++waits }));
     }
 
@@ -354,12 +363,19 @@ export class Source {
         return { ids: [...this.current.keys()], changed };
     }
 
-    _run(run, test) {
+    /** The commit of the folder a run has for itself. It is asked once, since the folder goes when the run ends. */
+    _commit(folder) {
+        if (!folder) return null;
+        if (!this.commits.get(folder)) this.commits.set(folder, ownCommit(folder));
+        return this.commits.get(folder);
+    }
+
+    _run({ made_in = null, ...run }, test) {
         const log = run.state === 'waits' || /^(old|test|place)-/.test(run.id) ? null : this._log(run.id);
         const { port, token, pid: _, args: __, run: ___, by, for: for_whom, why, ...tells } = test ?? {};
         const live = run.state === 'runs' && !!port;
         const shot = run.state === 'runs' && !live && run.root ? this._shot(run.root, run.started) : null;
-        return { ...run, by: run.by ?? by ?? null, for: run.for ?? for_whom ?? null, why: run.why ?? why ?? null, log, test: test ? tells : null, live, shot_at: shot && Math.round(shot.at), port, token };
+        return { ...run, by: run.by ?? by ?? null, for: run.for ?? for_whom ?? null, why: run.why ?? why ?? null, log, test: test ? tells : null, commit: this._commit(made_in ?? run.root ?? test?.root), live, shot_at: shot && Math.round(shot.at), port, token };
     }
 
     /** Everything is told again at the next scan, to whoever begins to listen. */
@@ -406,6 +422,122 @@ export class Source {
 }
 
 /** On the other computer: a line {id, op, ...} comes in, a line {id, ...} goes out. */
+// ---- the video of the one test that is opened ----
+
+/** Cuts a stream into packets, each with its length before it in 4 bytes. head bytes before that length stay with the packet. */
+export class Packets {
+    constructor(each, head = 0) {
+        Object.assign(this, { each, head, parts: [], bytes: 0 });
+    }
+
+    push(part) {
+        this.parts.push(part);
+        this.bytes += part.length;
+        for (;;) {
+            if (this.bytes < this.head + 4) return;
+            if (this.parts[0].length < this.head + 4) this.parts = [Buffer.concat(this.parts)];
+            const size = this.head + 4 + this.parts[0].readUInt32BE(this.head);
+            if (this.bytes < size) return;
+            const all = this.parts.length === 1 ? this.parts[0] : Buffer.concat(this.parts);
+            this.parts = [all.subarray(size)];
+            this.bytes -= size;
+            this.each(all.subarray(0, size));
+        }
+    }
+}
+
+/** A packet that only says something. */
+export function saying(what) {
+    const text = Buffer.from(JSON.stringify(what));
+    const sizes = Buffer.alloc(8);
+    sizes.writeUInt32BE(4 + text.length);
+    sizes.writeUInt32BE(text.length, 4);
+    return Buffer.concat([sizes, text]);
+}
+
+/**
+ * Asks a running test for its video.
+ * @param {{port, token}} run
+ * @param {function} each - gets each packet whole, as the test sent it
+ * @param {function} ended - called once, with why
+ * @returns {{got(n), key(), close()}}
+ */
+export function openVideo({ port, token }, { width, height, fps }, each, ended) {
+    const agent = new http.Agent({ keepAlive: true });
+    let open = true;
+    const over = (why) => {
+        if (!open) return;
+        open = false;
+        agent.destroy();
+        ended(why);
+    };
+    const options = { host: '127.0.0.1', port, headers: { authorization: token } };
+    const req = http.get({ ...options, path: `/video?width=${width}&height=${height}&fps=${fps}` }, res => {
+        // a game of before the videos answers everything with a single picture
+        if (res.statusCode !== 200 || res.headers['content-type'] !== 'application/octet-stream') {
+            res.resume();
+            return over('This test gives no video');
+        }
+        const packets = new Packets(packet => { if (open) each(packet); });
+        res.on('data', part => packets.push(part));
+        res.on('close', () => over('The video ended'));
+    });
+    req.on('error', () => over('The test gives no more pictures'));
+    const post = (where) => {
+        if (!open) return;
+        const asks = http.request({ ...options, agent, method: 'POST', path: where, timeout: 3000 }, res => res.resume());
+        asks.on('error', () => {}); // the video itself says when the test is gone
+        asks.end();
+    };
+    return {
+        got: n => post(`/video/got?n=${n}`),
+        key: () => post('/video/key'),
+        close: () => {
+            open = false;
+            req.destroy();
+            agent.destroy();
+        },
+    };
+}
+
+/**
+ * The end of the line for videos: one at a time, as {open: {id, run, width, height, fps}}, {got: n}, {key: true}, {close: true} and
+ * {ping} on the input. On the output packets, each with the id of what was opened before it. It is a program beside the one
+ * for the pictures, so that neither waits for the other.
+ */
+function serveVideo() {
+    const source = new Source();
+    let video = null;
+    const put = (id, packet) => {
+        const head = Buffer.alloc(4);
+        head.writeUInt32BE(id);
+        process.stdout.write(head);
+        process.stdout.write(packet);
+    };
+    const ops = {
+        open({ id, run, ...size }) {
+            video?.close();
+            source.scan();
+            const found = source.current.get(run);
+            const over = (end) => put(id, saying({ end, again: true }));
+            video = found?.live ? openVideo(found, size, packet => put(id, packet), over) : null;
+            if (!video) over('This test gives no video');
+        },
+        got: n => video?.got(n),
+        key: () => video?.key(),
+        close() {
+            video?.close();
+            video = null;
+        },
+        ping: ping => put(0, saying({ ping, at: Date.now() })),
+    };
+    put(0, saying({ ready: true }));
+    const lines = createInterface({ input: process.stdin });
+    lines.on('line', line => { for (const [op, params] of Object.entries(JSON.parse(line))) ops[op]?.(params); });
+    lines.on('close', () => process.exit(0));
+    process.stdout.on('error', () => process.exit(0));
+}
+
 function serve() {
     const source = new Source();
     const lines = createInterface({ input: process.stdin });
@@ -433,3 +565,4 @@ function serve() {
 }
 
 if (process.argv[2] === '--serve' && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) serve();
+if (process.argv[2] === '--video' && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) serveVideo();

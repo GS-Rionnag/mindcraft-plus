@@ -77,7 +77,7 @@ function topicWords(name, root) {
 
 /** What a command tests: {about, parts, each}, parts being the names of what it goes through, if that can be
  * told, and each what puts such a name in words when there is one check for each. vague is set when the command says nothing,
- * and tool when it checks the tools and not the bot. */
+ * tool when it checks the tools and not the bot, and every when it goes through all there is. */
 export function commandWords(command = [], root = null) {
     const words = command.join(' ').split(/\s+/).filter(word => word);
     const at = words.findIndex(word => /\.m?js$/.test(word) && !/node_modules/.test(word));
@@ -87,7 +87,7 @@ export function commandWords(command = [], root = null) {
     // the values of options are no names
     const names = rest.filter((word, i) => !word.startsWith('-') && !(rest[i - 1]?.startsWith('--') && rest[i - 1] !== '--'));
     if (is_client) {
-        if (!names.length) return { about: 'The bot plays in the real game, on every subject one after the other', parts: [] };
+        if (!names.length) return { about: 'The bot plays in the real game, on every subject one after the other', parts: [], every: true };
         const all = names.map(name => ({ name, ...topicWords(name, root) }));
         const tool = all.every(topic => topic.tool);
         // of several, the first that is about the bot
@@ -193,6 +193,7 @@ export function momentWords(run, now = null) {
     if (does) return `The bot ${does}${moves ? `, ${moves}` : ''}`;
     if (moves && status?.bot) return `The bot is ${moves}${told ? `: ${told}` : ''}`;
     if (told) return capital(told);
+    if (status) return null; // the player stands in the world, whatever the test says or not
     if (run.state === 'runs' && !test?.part) {
         const begun = log?.topics || log?.passed || log?.failed || log?.part || test?.section || Date.now() - run.started > 90000;
         return begun || !test && !log?.lines.length ? null : 'The game is starting';

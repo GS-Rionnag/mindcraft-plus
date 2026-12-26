@@ -484,6 +484,12 @@ class Search {
         const { x, y, z, height } = place;
         const [dx, dz] = DIRECTIONS[d];
         const nx = x + dx, nz = z + dz;
+        if (place.stand && height + JUMP_UP >= y + 2 && this.cell(nx, y + 1, nz)?.solid) {
+            // on a dirt path or farmland the feet are in the block of that, and a step up of one block is two higher
+            const over = this.place(nx, y + 2, nz);
+            if (over?.unknown) this.unseen(node, over.unknown, 2);
+            else if (over && this.across(node, over, d)) return over;
+        }
         const next = this.place(nx, y, nz);
         if (next?.unknown) {
             // no body fits in below a block, whatever is there. To look, it jumped into a hole that it could not leave
@@ -533,10 +539,11 @@ class Search {
         const height = place.stand ? place.height : Math.max(place.height, Math.min(to.height, place.y + 1));
         const rise = to.height - height;
         if (rise > (place.stand ? JUMP_UP : 0.1) || rise > STEP_UP && (place.floor.holds_back || to.narrow && to.narrow < 0.1)) return false;
-        if (to.door && (to.axis !== d % 2 || Math.abs(rise) > STEP_UP)) return false;
+        // a house often stands a block higher than the ground at its door: it is opened from below, and a jump gets in under the lintel
+        if (to.door && (to.axis !== d % 2 || rise < -STEP_UP)) return false;
         if (to.height > place.height && !this.headroom(node, to.height)) return false;
         // coming down on it from a jump takes a little more room than standing there
-        if (rise > STEP_UP && place.stand && (this.clear(to.x, to.z, to.height, to.height + HEIGHT + 0.2) === false ||
+        if (rise > STEP_UP && place.stand && (!to.door && this.clear(to.x, to.z, to.height, to.height + HEIGHT + 0.2) === false ||
             this.burnsOver(place.x, place.z, height) || this.burnsOver(to.x, to.z, height))) return false;
         // into a doorway from something low, the head may be over the door
         if (rise < 0 && !this.roomFor(node, to.x, to.z, to.door ? to.y + 2 : to.height, height + HEIGHT)) return false;
@@ -545,11 +552,11 @@ class Search {
         if (rise < -STEP_UP) return this.down(node, to);
         if (to.door && to.shut) {
             if (!place.stand) return false; // hands and feet are busy
-            this.offer(node, to, 'door', 1);
+            this.offer(node, to, 'door', rise > STEP_UP ? 2 : 1);
         } else if (to.climb) this.offer(node, to, 'climb', rise > STEP_UP ? 3 : 2);
         else if (place.climb) this.offer(node, to, to.swim ? 'swim' : 'climb', 2);
         else if (to.swim || place.swim) this.offer(node, to, 'swim', 2);
-        else if (rise > STEP_UP && !(to.floor.stairs && to.floor.facing === d && !place.narrow)) this.offer(node, to, 'step', 2);
+        else if (rise > STEP_UP && !(to.floor.stairs && to.floor.facing === d && !place.narrow && rise <= 0.5 + STEP_UP)) this.offer(node, to, 'step', 2);
         else this.offer(node, to, 'walk', 1 + Math.max(0, rise) * 0.5);
         return true;
     }
@@ -564,7 +571,9 @@ class Search {
     /** Whether there is room over the head to rise to a height. A jump can bump into what is over that, which is harmless. */
     headroom(node, height) {
         const { place } = node;
-        return this.roomFor(node, place.x, place.z, place.height + HEIGHT, height + HEIGHT, 2);
+        // the upper half of the door it stands in is beside it and not over it
+        const low = place.door ? Math.max(place.y + 2, place.height + HEIGHT) : place.height + HEIGHT;
+        return this.roomFor(node, place.x, place.z, low, height + HEIGHT, 2);
     }
 
     /** Whether the head touches something harmful at the top of a jump from this height. */
