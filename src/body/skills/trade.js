@@ -33,6 +33,7 @@ const isWorse = (now, was) => now.result.name !== was.result.name || now.result.
 
 /** Has nothing in hand that a click could use up. @returns {Promise<string | null>} why not. */
 async function safeHand(ctx) {
+    await ctx.nextState(); // right after it took control the cursor of the game may be free still, and no slot can be chosen
     const { items, selected } = await ctx.body.inventory();
     ctx.check();
     const held = (slot) => items.find(item => item.slot === slot)?.name;

@@ -680,7 +680,9 @@ const SCENES = {
     async order_chest() {
         await reset({});
         await server(`setblock 3 ${G} 14 chest[facing=north]{Items:[{Slot:0b,id:"minecraft:bread",count:9}]}`);
-        forgetBlocks(3, G, 14, 3, G, 14);
+        await sleep(600);
+        forgetBlocks(3, G, 14, 3, G, 14); // it saw that place without one
+        await sleep(600);
         const seen = await run('viewChest', { chest: { block_loc: [3, G, 14] } });
         if (seen.status !== 'done') throw new Error(seen.message);
         await runner.release();

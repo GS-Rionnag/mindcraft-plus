@@ -385,6 +385,17 @@ class TaskContext {
         this.reflex = reflex;
         this.disturbed = 0;
         this.sees_to = new Set();
+        this.attend = () => this._attend(); // a skill may have a context made of this one, and the count is kept here
+    }
+
+    /**
+     * Lets a reflex come in now, with the state there is. Clicks in a screen follow one another without a wait for a state, and a zombie
+     * hit the player three times before the work in it was over.
+     */
+    async _attend() {
+        const { state } = this.plain_body;
+        const reaction = state && !state.waiting_for && this.reflex?.react(state, this.reflex.level, this.reflex.fights, this.sees_to);
+        if (reaction) await this._react(reaction);
     }
 
     /** What the driver chose about creatures that this task is to carry out beside itself, as {do: 'hit' | 'round', ids, done}, or null. */

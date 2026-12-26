@@ -323,12 +323,30 @@ test('a fight in the middle of a trade closes the screen, and then the trades th
     assert.ok(cut > 5, `${cut}`);
 });
 
+test('a fight comes in before the next click, and not only when the work in the screen is over', async () => {
+    const body = new MarketBody({ items: items(['oak_log', 20]), pace: 2 });
+    let clicks = 0;
+    const fights = comesAt(body, 6), { react } = fights;
+    fights.react = () => {
+        const reaction = react();
+        if (reaction) clicks ||= body.clicks;
+        return reaction;
+    };
+    try {
+        const { status, message } = await new TaskRunner(body, TASKS, fights).run('craftRecipe', { recipe_name: 'wooden_pickaxe' });
+        assert.equal(status, 'done', message);
+        assert.ok(clicks > 0 && clicks < 8, `after ${clicks} clicks`);
+    } finally {
+        clearInterval(body.timer);
+    }
+});
+
 test('a fight in the middle of crafting does not end it either, and it crafts no more than asked', async () => {
     let cut = 0;
-    // with a hand that slips it looks again before it goes on. Planks by hand, and pickaxes at a table with all that takes made on the way
+    // with a hand that slips now and then, or not. Planks by hand, and pickaxes at a table with all that takes made on the way
     const jobs = [['oak_planks', 6, { oak_log: 14, oak_planks: 24 }], ['wooden_pickaxe', 2, { wooden_pickaxe: 2 }]];
     await Promise.all(jobs.flatMap(([recipe_name, num, leaves]) => Array.from({ length: 40 }, (_, i) => i).map(async (after) => {
-        const body = new MarketBody({ items: items(['oak_log', 20]), blocks: { '0,64,2': 'crafting_table' }, pace: 1, slips: 0.15, seed: 100 + after * 7 });
+        const body = new MarketBody({ items: items(['oak_log', 20]), blocks: { '0,64,2': 'crafting_table' }, pace: 1, slips: after % 2 && 0.15, seed: 100 + after * 7 });
         try {
             const { status, message } = await new TaskRunner(body, TASKS, comesAt(body, after)).run('craftRecipe', { recipe_name, num });
             assert.equal(status, 'done', `${after}: ${message}`);
