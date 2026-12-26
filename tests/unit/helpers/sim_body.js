@@ -457,12 +457,12 @@ export class SimBody extends EventEmitter {
     }
     /** Those of them that are in view now, as in Sight.java, which the memory learns too. */
     blocksAt(positions) {
-        const seen = positions.filter(at => this._sees(at));
+        const seen = positions.filter(at => this._seesBlock(at));
         if (seen.length) this.memory.learn({ world: 'sim', dimension: 'overworld', types: seen.map(at => this.world.kind(...at).seen), cells: seen.flatMap((at, i) => [i, ...at]) });
         return Promise.resolve(seen.map(([x, y, z]) => ({ x, y, z, ...this.world.kind(x, y, z).seen })));
     }
     /** By the middle of each side and points towards its corners, or for what a body passes through by points up its middle. */
-    _sees(cell) {
+    _seesBlock(cell) {
         const { pos } = this.player;
         const eye = [pos.x, pos.y + 1.62, pos.z];
         const forward = this._forward();

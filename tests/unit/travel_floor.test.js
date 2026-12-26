@@ -90,7 +90,7 @@ for (const drop of [2, 3]) {
         assert.ok(halt(trace) <= 2, `halted for ${halt(trace)} states`);
         const lowest = Math.max(...trace.map(({ pitch }) => pitch));
         assert.ok(lowest < 48, `looked ${lowest.toFixed(0)} degrees down`);
-        assert.ok(trace.at(-1).pitch <= 36, 'the view is up again, as far as it goes after a slope');
+        assert.equal(nods(trace), 0);
     });
 }
 
@@ -110,8 +110,8 @@ function nods(trace) {
 /** Stairs of drops, known since a day ago, with the last tread long enough to look up again. */
 function flight(drop, tread) {
     const world = new SimWorld(() => 20);
-    for (let step = 0; step <= 6; step++) world.fill(-1, 30, step * tread + (step && 6), 1, 63 - step * drop, step === 6 ? 6 * tread + 20 : (step + 1) * tread + 5, 'stone');
-    return { world, floor: 63 - 6 * drop, first: 6 * tread + 6, last: 6 * tread + 20, goal: [0, 64 - 6 * drop, 6 * tread + 17] };
+    for (let step = 0; step <= 6; step++) world.fill(-1, 30, step * tread + (step && 6), 1, 63 - step * drop, step === 6 ? 6 * tread + 34 : (step + 1) * tread + 5, 'stone');
+    return { world, floor: 63 - 6 * drop, first: 6 * tread + 6, last: 6 * tread + 34, goal: [0, 64 - 6 * drop, 6 * tread + 31] };
 }
 
 for (const drop of [2, 3]) for (const tread of [2, 3, 5]) {
@@ -120,7 +120,7 @@ for (const drop of [2, 3]) for (const tread of [2, 3, 5]) {
         const { reason, trace } = await walk(t, flight(drop, tread));
         assert.equal(reason, null);
         assert.equal(nods(trace), 0);
-        assert.ok(trace.at(-1).pitch <= 36, 'the view is up again, as far as it goes after a slope');
+        assert.ok(trace.at(-1).pitch < 12, 'the view is back up some blocks after the last');
     });
 }
 

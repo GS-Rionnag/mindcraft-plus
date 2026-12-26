@@ -65,6 +65,7 @@ const MOMENT_MS = 3000; // for which a landing that was in view is taken to be t
 const LOOK_BEFORE = 2; // blocks before the edge at which the eyes go down for it, so that they are there in time
 const LANDING_IN_VIEW = 32; // degrees from the middle of the view, which ends at 35. With more the eyes go down further than they have to
 const STAY_DOWN = 8; // blocks to the next landing within which the eyes stay down after a look
+const EYES = 1.62; // blocks over the feet
 const AT_EDGE = 0.8; // blocks from the middle of the landing under a drop, where it comes into view
 
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
@@ -998,7 +999,7 @@ class Traveller {
         for (let i = this.index; i < moves.length && !this.landing && flatDistance(middle(moves[i].to), state) < LOOK_FAR; i++) {
             const { type, to } = moves[i], from = moves[i - 1]?.to ?? this.start ?? blockOf(state);
             if (type !== 'jump' && !(type === 'drop' && height(from) - height(to) > SMALL_DROP)) continue;
-            this.landing = { to, type, near: flatDistance(middle(to), state) < flatDistance(middle(from), middle(to)) + LOOK_BEFORE };
+            this.landing = { to, type, eye: type === 'drop' ? height(from) + EYES : state.eye, near: flatDistance(middle(to), state) < flatDistance(middle(from), middle(to)) + LOOK_BEFORE };
         }
         if (!this.landing) return;
         const { to } = this.landing;
@@ -1021,7 +1022,8 @@ class Traveller {
 
     /**
      * The usual pitch, but no less than shows the landing ahead from the edge. Where a view already does, it stays as it is. After a
-     * look the eyes stay down until the landing, and on to the next one if that is near: up between two is a nod.
+     * look the eyes stay down until the landing, on to the next one if that is near, and for as long as they may be low on a slope:
+     * up a little earlier is a nod.
      */
     _overEdge(usual) {
         const { landing, state } = this;
@@ -1029,14 +1031,14 @@ class Traveller {
         const pitch = usual(); // in any case, since it counts how far it has come
         if (landing?.near && this._unsure()) {
             this.looked = true;
-            const { to: [, y], type } = landing;
+            const { to: [, y], type, eye } = landing; // of a drop, from its edge, which can be lower than where it is now
             // under a drop it shows only from the edge, so the eyes go at once to where it will be then
             const flat = Math.min(flatDistance(middle(landing.to), state), type === 'drop' ? AT_EDGE : Infinity);
             // the top of the block to stand in, and the far part of the floor under it
-            const down = [[y + 0.85, flat], [y, flat + 0.4]].map(([height, on]) => this._down({ x: state.x + on, y: height, z: state.z }));
+            const down = [[y + 0.85, flat], [y, flat + 0.4]].map(([height, on]) => Math.atan2(eye - height, on) * 180 / Math.PI);
             return clamp(before, Math.max(...down) - LANDING_IN_VIEW, Math.min(...down) + LANDING_IN_VIEW);
         }
-        this.looked &&= !!landing && flatDistance(middle(landing.to), state) < STAY_DOWN;
+        this.looked &&= this.came < this.steep_to || !!landing && flatDistance(middle(landing.to), state) < STAY_DOWN;
         return this.looked ? Math.max(before, pitch) : pitch;
     }
 

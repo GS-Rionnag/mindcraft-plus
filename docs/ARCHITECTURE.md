@@ -322,8 +322,8 @@ OutsideAgents ─────┘                  src/body/skills/              
 - What it remembers may lead the way, but before a jump, or a drop of more than a block, the landing has to have been in view in
   the last 3 seconds. `_checkLanding` asks the mod for it (`blocksAt`) in every state on the way there. Only when it is still
   not seen shortly before the edge, and the present view will not show it from there, do the eyes go down to it, no lower than
-  needed and in the same movement as the walk. They stay down until it has landed, and on to the next such landing within 8 blocks:
-  up between two is a nod. Not seen, it sneaks up to the edge and does not leave the ground. Steps of one block get no look.
+  needed and in the same movement as the walk. They stay down until it has landed, on to the next such landing within 8 blocks,
+  and 12 blocks past the last step down: up earlier is a nod. Not seen, it sneaks up to the edge and does not leave the ground. Steps of one block get no look.
 - On an edge with a drop that hurts, `travel` turns while it sneaks, and does not jump while it still slides to the side. In
   the air it works out where it comes down with the keys it holds, and steers back to the way when that is beside it.
 - A plan begins at the middle of a block, and the player may hang half over its edge, or have moved on while it thought. With
