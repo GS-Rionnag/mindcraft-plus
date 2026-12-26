@@ -4,7 +4,6 @@
 //   node tests/remote/remote.mjs --games 4 -- node tests/client/go_to/run.js --games 4 --times 3      the same on the other machine
 //     --ways main,calm      only these, see ways.js              --routes 'meadow|tunnel'   routes whose name or kind fits this
 //     --exam                only the routes kept for the exam    --out name                 results/go-to/<name>.json and .md
-//     --all                 those too that were kept for an exam that is over
 //     --film                films each walk too, into results/go-to/films/<route>/<way>, for film.js. Three games at most
 //     --seed 5              the luck of the styles, else another one for each walk
 
@@ -25,7 +24,7 @@ import { WAYS } from './ways.js';
 
 const argv = yargs(hideBin(process.argv)).option('games', { type: 'number', default: 1 }).option('times', { type: 'number', default: 1 })
     .option('ways', { type: 'string', default: Object.keys(WAYS).join() }).option('routes', { type: 'string', default: '' }).option('exam', { type: 'boolean', default: false })
-    .option('all', { type: 'boolean', default: false }).option('film', { type: 'boolean', default: false }).option('out', { type: 'string', default: 'last' }).option('seed', { type: 'number' }).strict().parse();
+    .option('film', { type: 'boolean', default: false }).option('out', { type: 'string', default: 'last' }).option('seed', { type: 'number' }).strict().parse();
 const RESULTS = path.join(root, 'results/go-to');
 const TRIES = 2;
 
@@ -33,7 +32,7 @@ const slug = (name) => name.toLowerCase().replaceAll(' ', '-');
 
 function jobsOf() {
     const ways = argv.ways.split(','), fits = new RegExp(argv.routes, 'i');
-    const routes = ROUTES.filter(({ exam, name, kind }) => (argv.all || !!exam === argv.exam) && (fits.test(name) || fits.test(kind)));
+    const routes = ROUTES.filter(({ exam, name, kind }) => !!exam === argv.exam && (fits.test(name) || fits.test(kind)));
     // the ways take turns, so that a busy minute of the machine harms none more than the others
     const jobs = Array.from({ length: argv.times }, (_, time) => routes.flatMap(({ name, seed }) => ways.map((_, i) => {
         const way = ways[(i + time) % ways.length];

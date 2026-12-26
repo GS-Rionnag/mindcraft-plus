@@ -3,7 +3,7 @@
 // tunnel, is built there first.
 //
 // A route: name, for the owner. kind. seed. from and to: where the feet stand. night. build: commands of the server. exam: it is never
-// looked at while a way is being tuned.
+// looked at while a way is being tuned. Once they are seen they become practice, and others take their place.
 
 const fill = (x1, y1, z1, x2, y2, z2, what) => `fill ${x1} ${y1} ${z1} ${x2} ${y2} ${z2} ${what}`;
 
@@ -80,14 +80,24 @@ export const ROUTES = [
     { name: 'Over the meadow at night', kind: 'night', seed: 12, from: [-112, 65, -174], to: [-89, 67, -102], night: true },
     { name: 'Up and down the hills at night', kind: 'night', seed: 25, from: [72, 75, -98], to: [132, 76, -168], night: true },
 
-    { name: 'Over the red plateau', kind: 'open', seed: 28, from: [-128, 97, 118], to: [-174, 97, 55], exam: true },
-    { name: 'Up into the mountains', kind: 'hills', seed: 15, from: [-153, 86, 124], to: [-83, 103, 174], exam: true },
-    { name: 'Across the rolling hills', kind: 'hills', seed: 24, from: [130, 66, -16], to: [-7, 73, -39], exam: true },
-    { name: 'Between the tall trees', kind: 'forest', seed: 29, from: [31, 98, -74], to: [-3, 98, -141], exam: true },
-    { name: 'Over the steep ridge', kind: 'cliffs', seed: 22, from: [-37, 82, 154], to: [-71, 71, 229], exam: true },
-    { name: 'To the neighbour in the hamlet', kind: 'village', seed: 22, from: [-181, 65, -35], to: [-216, 65, -2], exam: true,
+    { name: 'Over the red plateau', kind: 'open', seed: 28, from: [-128, 97, 118], to: [-174, 97, 55] },
+    { name: 'Up into the mountains', kind: 'hills', seed: 15, from: [-153, 86, 124], to: [-83, 103, 174] },
+    { name: 'Across the rolling hills', kind: 'hills', seed: 24, from: [130, 66, -16], to: [-7, 73, -39] },
+    { name: 'Between the tall trees', kind: 'forest', seed: 29, from: [31, 98, -74], to: [-3, 98, -141] },
+    { name: 'Over the steep ridge', kind: 'cliffs', seed: 22, from: [-37, 82, 154], to: [-71, 71, 229] },
+    { name: 'To the neighbour in the hamlet', kind: 'village', seed: 22, from: [-181, 65, -35], to: [-216, 65, -2],
         build: [...level(HAMLET), ...house(-184, 65, -38, 7, 7, ['west'], 'birch'), ...house(-219, 65, -5, 7, 7, ['north']), ...house(-204, 65, -30, 8, 8, ['east', 'west'], 'spruce'), ...house(-200, 65, -12, 7, 7, ['north'])] },
-    { name: 'Through the long low tunnel', kind: 'tunnel', seed: 24, from: [-70, 67, 174], to: [-70, 63, 244], exam: true,
+    { name: 'Through the long low tunnel', kind: 'tunnel', seed: 24, from: [-70, 67, 174], to: [-70, 63, 244],
         build: boxes([[-70, 63, 189, -69, 64, 206], [-75, 63, 205, -69, 64, 206], [-75, 63, 205, -74, 64, 232]]) },
-    { name: 'Through the birch wood at night', kind: 'night', seed: 31, from: [208, 73, 147], to: [183, 77, 55], night: true, exam: true },
+    { name: 'Through the birch wood at night', kind: 'night', seed: 31, from: [208, 73, 147], to: [183, 77, 55], night: true },
+
+    { name: 'Over the high meadow', kind: 'open', seed: 23, from: [-60, 91, -198], to: [-139, 92, -174], exam: true },
+    { name: 'Up through the green hills', kind: 'hills', seed: 23, from: [-49, 81, -143], to: [31, 95, -101], exam: true },
+    { name: 'Over the long slope', kind: 'hills', seed: 12, from: [85, 76, 86], to: [55, 88, 210], exam: true },
+    { name: 'Through the pale wood', kind: 'forest', seed: 13, from: [-21, 89, -201], to: [-133, 92, -206], exam: true },
+    { name: 'Down the mountain', kind: 'cliffs', seed: 15, from: [-41, 114, 42], to: [-72, 65, -75], exam: true },
+    { name: 'Through the tunnel under the hill', kind: 'tunnel', seed: 23, from: [-130, 89, -103], to: [-58, 88, -103], exam: true,
+        build: boxes([[-111, 88, -103, -96, 89, -102], [-97, 88, -103, -96, 89, -99], [-97, 88, -100, -86, 89, -99], [-87, 88, -103, -86, 89, -99], [-87, 88, -103, -72, 89, -102]]) },
+    { name: 'Along the hills at night', kind: 'night', seed: 25, from: [80, 73, -191], to: [179, 80, -108], night: true, exam: true },
+    { name: 'Through the thick wood at night', kind: 'night', seed: 12, from: [92, 81, -231], to: [36, 81, -197], night: true, exam: true },
 ];
