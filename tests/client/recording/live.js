@@ -10,8 +10,11 @@ export class LiveRows {
         Object.assign(this, { file: path.join(dir, 'ticks.jsonl'), read: 0, rest: Buffer.alloc(0), last: null });
     }
 
-    /** @param {Object[]} events - so far, with the time of each. @returns {{row, task}[]} what is new */
-    take(events) {
+    /**
+     * @param {Object[]} events - so far, with the time of each. @param {() => void} [more] - adds those that came since, once the rows are read.
+     * @returns {{row, task}[]} what is new
+     */
+    take(events, more = () => {}) {
         if (!existsSync(this.file)) return [];
         const file = openSync(this.file, 'r');
         const part = Buffer.alloc(1 << 20);
@@ -22,6 +25,7 @@ export class LiveRows {
         this.rest = this.rest.subarray(end);
         const rows = [...this.last ? [this.last] : [], ...lines.map(line => JSON.parse(line))];
         this.last = rows.pop() ?? null;
+        more();
         return rows.map((row, i) => ({ row, task: events.findLast(({ kind, wall }) => kind === 'task' && wall >= row.wall && wall < (rows[i + 1] ?? this.last).wall)?.text }));
     }
 }

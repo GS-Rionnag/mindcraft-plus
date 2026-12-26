@@ -16,7 +16,7 @@ import { GAME_OPTIONS } from '../lib/one_game.js';
 import { serve } from './brain.js';
 import { realBrain } from './claude.js';
 import { CHAPTERS, GOAL, Story, chaptersOf, howItEnded, isHome, wentWell } from './index.js';
-import { knowCommands, listen } from './listen.js';
+import { knowCommands, listen, stepsFrom } from './listen.js';
 import { giveBack, saveStart, startOf } from './starts.js';
 import { open, run } from './world.js';
 
@@ -38,7 +38,7 @@ function startBot(url, orders, saved) {
         mkdirSync(path.join(root, 'bots', NAME), { recursive: true });
         writeFileSync(path.join(root, 'bots', NAME, 'memory.json'), saved.memory);
     }
-    const profile = tempFile('day.json', { name: NAME, cooldown: 0, model: { api: 'lmstudio', model: 'stand-in', url }, embedding: 'mock' });
+    const profile = tempFile('day.json', { name: NAME, cooldown: 0, max_messages: 80, model: { api: 'lmstudio', model: 'stand-in', url }, embedding: 'mock' });
     const who_asked = pathToFileURL(path.join(root, 'tests/client/recording/who_asked.js')).href;
     bot = start(process.execPath, ['main.js'], { cwd: root, env: { ...process.env, NODE_OPTIONS: `--import ${who_asked}`, MINDCRAFT_ORDERS: orders,
         MINDCRAFT_CLIENT_FILE: tempFile('day.client.json', { port: AGENT_PORT, token }), MINDSERVER_PORT, PROFILES: JSON.stringify([profile]),
@@ -60,7 +60,7 @@ function ownSeconds(rows, events, [first]) {
 }
 
 /** Watches the day until it is over. @returns why it ended */
-async function watch(events, state, describes, dir) {
+async function watch(events, state, describes, dir, steps) {
     const story = new Story(describes), live = new LiveRows(dir);
     const began = Date.now();
     let last = '', gained = Date.now(), looked = Date.now(), deaths = 0, looks = 0, kept = 0, out = false;
@@ -90,7 +90,7 @@ async function watch(events, state, describes, dir) {
             await sleep(1500); // a person sees first where they are
             await type('/bot resume');
         }
-        const begun = live.take(events).flatMap(({ row, task }) => story.next(row, task)).filter(id => id !== chapter);
+        const begun = live.take(events, steps).flatMap(({ row, task }) => story.next(row, task)).filter(id => id !== chapter);
         // without a number, as another order is no fault and some never come
         if (begun.length) part({ name: titleOf(begun.at(-1)) });
         if (begun.length && chapter) return `went on to ${begun[0]}`;
@@ -152,8 +152,9 @@ async function main() {
         await type(`/bot !goal("${GOAL}")`); // the others remember it
     }
     let result = 'the runner failed';
+    const steps = stepsFrom(orders, events, state);
     try {
-        result = await watch(events, state, describes, dir);
+        result = await watch(events, state, describes, dir, steps);
     } catch (error) {
         console.error(error);
     }
@@ -165,7 +166,8 @@ async function main() {
     // what was filmed is told when the film is written to its end
     const taped = await driver('tape', { stop: true }).catch(() => ({}));
     // in the recording's own folder, also when the game is gone
-    const asked = readFileSync(orders, 'utf8').split('\n').filter(line => line).map(line => JSON.parse(line));
+    const asked = readFileSync(orders, 'utf8').split('\n').filter(line => line).map(line => JSON.parse(line)).filter(({ kind }) => kind !== 'step');
+    steps(); // those of the last second. The events have them all
     writeEvents(dir, [...events, ...asked]);
     writeFileSync(path.join(dir, 'seen.jsonl'), relay.from_mod.filter(({ message }) => message.event === 'seen').map(({ text }) => `${text}\n`).join(''));
     const { rows, events: all } = finish(dir, { result, ended: Date.now(), carried, ...film ? { film: packFilm(dir, { ...FILM, ...taped.film }) } : {} });

@@ -283,6 +283,22 @@ export function buildCommand(name, params = {}) {
 const FENCE = /```([^\n`]*)\n?([\s\S]*?)```/g;
 const COMMAND_LABEL = 'command';
 
+/** The command that the JSON of a block means, checked. @returns {{commandName, args, params} | {error: string}} */
+function commandOf(json) {
+    if (json === null || typeof json !== 'object' || Array.isArray(json))
+        return { error: 'The command block must hold one JSON object, with a "name" and "params".' };
+    const name = nameIn(json);
+    // only models write these blocks, and some commands are for the people running the bot
+    if (typeof name === 'string' && getCommand(name.trim())?.operatorOnly)
+        return { error: `${withoutBang(name.trim())} can only be used by a player, not by you.` };
+    return buildCommand(name, json.params ?? json.parameters ?? json.args ?? json.arguments);
+}
+
+// other key names are common enough to accept
+const nameIn = (json) => json?.name ?? json?.command;
+const namesCommand = (json) => typeof nameIn(json) === 'string' && commandExists(nameIn(json).trim());
+const notJson = (err) => ({ error: `The command block is not valid JSON (${err.message}). Write it like this:\n` + exampleBlock() });
+
 /**
  * Finds the command a model's response ends with: the last code block labeled "command". A block labeled
  * "json", or not labeled at all, also counts when its JSON names a command, since models fall back to those.
@@ -306,27 +322,106 @@ export function parseCommandBlock(message) {
             json = JSON.parse(body);
         } catch (err) {
             if (labeled)
-                found = { ...position, error: `The command block is not valid JSON (${err.message}). Write it like this:\n` + exampleBlock() };
+                found = { ...position, ...notJson(err) };
             continue;
         }
-        if (json === null || typeof json !== 'object' || Array.isArray(json)) {
-            if (labeled)
-                found = { ...position, error: 'The command block must hold one JSON object, with a "name" and "params".' };
-            continue;
-        }
-        // other key names are common enough to accept
-        const name = json.name ?? json.command;
-        const params = json.params ?? json.parameters ?? json.args ?? json.arguments;
-        if (!labeled && (typeof name !== 'string' || !commandExists(name.trim())))
-            continue;
-        // only models write these blocks, and some commands are for the people running the bot
-        if (typeof name === 'string' && getCommand(name.trim())?.operatorOnly)
-            found = { ...position, error: `${withoutBang(name.trim())} can only be used by a player, not by you.` };
-        else
-            found = { ...position, ...buildCommand(name, params) };
+        if (labeled || namesCommand(json))
+            found = { ...position, ...commandOf(json) };
     }
     return found;
 }
+
+export const MAX_STEPS = 8;
+// as FENCE, but the block may lack its end, because the answer or the next block came first, and may begin on the line of its label
+const STEPS_FENCE = /```([^\n`{[]*)([\s\S]*?)(?:```(?!command)|(?=```command)|$)/gi;
+const NEXT_STEP = /\n[^\n{"]*\{\s*"(?:name|command)"/;
+
+/** Where the JSON object that begins at a place ends, or -1 when it does not. */
+function endOfObject(text, from) {
+    let depth = 0, quoted = false;
+    for (let i = from; i < text.length; i++) {
+        const c = text[i];
+        if (quoted) {
+            if (c === '\\') i++;
+            else if (c === '"') quoted = false;
+        } else if (c === '"') quoted = true;
+        else if (c === '{') depth++;
+        else if (c === '}' && !--depth) return i + 1;
+    }
+    return -1;
+}
+
+/**
+ * The commands in a block, one object after another. What stands before one on its line, such as a number, or behind it, is not read.
+ * A line without an object is no less a step than the others, so it counts as one that cannot be read and is not passed over.
+ * @param {boolean} closed - whether the block had an end. If not, there may be words of the answer behind the last object.
+ * @returns {{json?: any, error?: string}[]}
+ */
+function objectsIn(body, closed) {
+    let whole;
+    try {
+        const json = JSON.parse(body);
+        return Array.isArray(json) && json.some(one => one && typeof one === 'object') ? json.map(json => ({ json })) : [{ json }];
+    } catch (err) {
+        whole = notJson(err);
+    }
+    const found = [];
+    for (let at = 0; at < body.length;) {
+        const begin = body.indexOf('{', at);
+        const lines = body.slice(at, begin < 0 ? undefined : begin).split('\n');
+        if (at) lines.shift();
+        if (begin >= 0) lines.pop();
+        if (begin >= 0 || closed) {
+            for (const line of lines.map(line => line.trim()).filter(line => /\p{L}/u.test(line) && !/^(\/\/|#)/.test(line)))
+                found.push({ error: `This line is not a command in JSON: ${line.slice(0, 100)}` });
+        }
+        if (begin < 0) break;
+        const end = endOfObject(body, begin);
+        try {
+            found.push({ json: JSON.parse(body.slice(begin, end < 0 ? undefined : end)) });
+            at = end;
+        } catch (err) {
+            // one brace too few would take in all that follows, so the next step is looked for by how it begins
+            const next = body.slice(begin).search(NEXT_STEP);
+            at = next < 0 ? body.length : begin + next;
+            found.push({ error: `This line is not valid JSON (${err.message}): ${body.slice(begin, at).trim().slice(0, 100)}` });
+        }
+    }
+    return found.length > 1 || found[0]?.json ? found : [whole];
+}
+
+/**
+ * As parseCommandBlock, for a body that can do several steps in a row: the block may hold more commands, best one on each line. One alone
+ * gives what parseCommandBlock gives. Of more, the first is given in the same way and the others are in more. Those that cannot
+ * be read are among them as {error}, so that what stands before them can still be done.
+ * @returns {null | {start: number, end: number, more?: Object[], note?: string}} and the first command. note: what else the model
+ *   should hear about its answer.
+ */
+export function parseSteps(message) {
+    if (typeof message !== 'string')
+        return null;
+    let found = null, blocks = 0;
+    for (const match of message.matchAll(STEPS_FENCE)) {
+        const label = match[1].trim().toLowerCase();
+        const labeled = label === COMMAND_LABEL || label === COMMAND_LABEL + 's';
+        if (!labeled && label !== 'json' && label !== '')
+            continue;
+        const objects = objectsIn(match[2].trim(), match[0].length > 3 && match[0].endsWith('```'));
+        if (!labeled && !namesCommand(objects[0].json))
+            continue;
+        blocks++;
+        const [first, ...more] = objects.slice(0, MAX_STEPS).map(({ json, error }) => error ? { error } : commandOf(json));
+        found = { start: match.index, end: match.index + match[0].length, ...first, ...more.length > 0 && { more } };
+        if (objects.length > MAX_STEPS)
+            found.note = `You gave ${objects.length} steps, and only the first ${MAX_STEPS} of an answer count.`;
+    }
+    if (blocks > 1)
+        found.note = [`You wrote ${blocks} command blocks, and only the last one of an answer counts.`, found.note].filter(note => note).join(' ');
+    return found;
+}
+
+/** All commands of what parseSteps or parseCommandBlock gave, in order. */
+export const stepsOf = (parsed) => [parsed, ...parsed.more ?? []];
 
 // JSON on one line, with the spaces people put in: {"name": "stats"}
 function oneLineJson(value) {
@@ -344,6 +439,11 @@ export function commandBlock(name, params = {}) {
 /** How a command is written, shown with one the model has. */
 function exampleBlock() {
     return commandExists('collectBlocks') ? commandBlock('collectBlocks', { type: 'oak_log', num: 10 }) : commandBlock('goTo', { target: { block_type: 'oak_log' } });
+}
+
+function exampleSteps() {
+    const steps = [['collectBlocks', { type: 'oak_log', num: 10 }], ['craftRecipe', { recipe_name: 'oak_planks', num: 4 }], ['craftRecipe', { recipe_name: 'crafting_table' }]];
+    return '```' + COMMAND_LABEL + '\n' + steps.map(([name, params]) => oneLineJson({ name, params })).join('\n') + '\n```';
 }
 
 const MAX_SHOWN_PARAM_LENGTH = 250;
@@ -471,11 +571,17 @@ export function getCommandSpec() {
     }));
 }
 
+/** @param {Agent} agent - takes_steps: whether an answer may hold several commands. */
 export function getCommandDocs(agent) {
-    let docs = `\n*COMMAND DOCS\nYou can use the following commands to perform actions and get information about the world.\n` +
+    const how = agent.takes_steps ?
+        `To use commands, end your response with one code block labeled "command" that holds a JSON object with the name and params of each command, one on each line, like this:\n` +
+        exampleSteps() + '\n' +
+        `Give all the steps you can foresee, one on each line, at most ${MAX_STEPS}. They are done in order. When one fails, the rest is not done and you are asked again. So end where you first have to see something. ` +
+        `Leave out "params" for a command without any, and leave out an optional param to get its default. Write one short sentence and then the block, at the very end: anything after it is ignored. ` :
         `To use a command, end your response with a code block labeled "command" that holds a JSON object with the command's name and params, like this:\n` +
         exampleBlock() + '\n' +
-        `Leave out "params" for a command without any, and leave out an optional param to get its default. Use one command per response, at the very end of it: anything after it is ignored. ` +
+        `Leave out "params" for a command without any, and leave out an optional param to get its default. Use one command per response, at the very end of it: anything after it is ignored. `;
+    let docs = `\n*COMMAND DOCS\nYou can use the following commands to perform actions and get information about the world.\n` + how +
         `Only these blocks run commands. Writing a command's name in your message does nothing, so you can mention commands freely, ` +
         `but don't say you are doing something without the block. Never write the old form with an exclamation mark.\n` +
         TARGET_DOCS;

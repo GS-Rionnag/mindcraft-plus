@@ -2,10 +2,10 @@ import { AsyncLocalStorage } from 'async_hooks';
 import { EventEmitter } from 'events';
 import process from 'process';
 import { Agent } from '../agent/agent.js';
-import { commandExists, containsLegacyCommand, replaceCommands } from '../agent/commands/index.js';
+import { commandExists, containsLegacyCommand, executeCommand, isAction, parseSteps, replaceCommands, stepsOf } from '../agent/commands/index.js';
 import { TARGET_FIELDS, convertTarget, targetParam } from '../agent/commands/target.js';
 import { serverProxy, sendOutputToServer } from '../agent/mindserver_proxy.js';
-import { SelfPrompter } from '../agent/self_prompter.js';
+import { MAX_NO_COMMAND, SelfPrompter } from '../agent/self_prompter.js';
 import settings from '../agent/settings.js';
 import { speak } from '../agent/speak.js';
 import { createModel, selectAPI } from '../models/_model_map.js';
@@ -20,6 +20,7 @@ import { Mind, SeeAllFolder, divertConsole } from './minds.js';
 import { MAY_ACT, OutsideAgents } from './outside_agents.js';
 import { TOLD_FILE } from './see_all_folder.js';
 import { TASKS } from './skills/index.js';
+import { StepList } from './steps.js';
 import { TaskRunner } from './task_runner.js';
 import { ToldPlaces } from './told_places.js';
 
@@ -37,6 +38,9 @@ const VISION_MODES = {
     see_all: 'The owner has switched on see-all: you know every block and creature that is loaded around you, also behind walls and under the ground. Where something is said to be "in view" it means all of that. ' +
         'You still cannot see what is in a chest, and you still go everywhere on foot.',
 };
+
+const LOOK_MS = 25; // between two looks whether the owner has their answer
+const NO_COMMAND = 'Your answer had no command block, so nothing was done. End your next one with a command block.';
 
 const OWNER_LINES = 10; // of what the owner wrote last, in which a player to attack has to be named
 
@@ -196,7 +200,7 @@ export class ClientAgent extends Agent {
         const stopped = this.kept.get('brain');
         this.period = stopped ? null : this._newPeriod(); // turns: the prompts, and commands the owner gave, being worked on. Null while stopped
         this.begun = new AsyncLocalStorage(); // the period in which the code that asks was begun
-        this.for_goal = new AsyncLocalStorage(); // {goal, next}: the SelfPrompter a turn was begun by, null when it was not a goal, and the one after it when the turn itself ended the goal
+        this.for_goal = new AsyncLocalStorage(); // what is known of a turn. goal: the SelfPrompter it was begun by, null when it was not a goal. next: the one after it, when the turn itself ended the goal. owner: whether it answers the owner
         this.cut = { task: null, goal: null, turn: false, ...stopped }; // what a stop cut off, for /bot resume
         this.runner.on('stopped', (reason, driver) => this._stopped(reason, driver));
 
@@ -204,7 +208,11 @@ export class ClientAgent extends Agent {
         const { prompter } = this;
         const ask = prompter.promptConvo.bind(prompter);
         prompter.promptConvo = async (messages) => {
+            const [turn, period] = [this.for_goal.getStore(), this.begun.getStore()];
+            const heard = period?.heard;
             const answer = this.mayAct() ? await ask(messages) : '';
+            // the prompter throws an answer away when another question has come since
+            if (turn) turn.overtaken = !turn.owner && period?.heard !== heard;
             return this.mayAct() ? answer : '';
         };
     }
@@ -227,7 +235,8 @@ export class ClientAgent extends Agent {
     }
 
     _newPeriod() {
-        return { turns: 0, mind: this._mindNow() };
+        // answering: turns in which the owner waits for an answer. heard: what they said so far. orders: how often they asked for something to be done
+        return { turns: 0, answering: 0, heard: 0, orders: 0, mind: this._mindNow() };
     }
 
     /** What the brain could go on with after a stop, for a restart. What see-all knows of that stays in its folder. */
@@ -495,16 +504,87 @@ export class ClientAgent extends Agent {
 
     /**
      * Runs a task for a command.
-     * @returns {Promise<string | undefined>} what came of it. Nothing when it was cut off, which ends the turn.
+     * @returns {Promise<string | undefined>} what came of it. Nothing when it was cut off, which ends the turn. Whether it
+     *   was done or failed is kept with the turn, for a list of steps.
      */
     async runTask(name, params) {
+        const [turn, period] = [this.for_goal.getStore(), this.begun.getStore()];
         let result;
-        await this.actions.runAction(`action:${name}`, async () => {
-            if (!this.mayAct()) return;
-            this.cut.task = null; // it does something else now
-            result = await this.runner.run(name, params, this.driver);
-        });
+        if (turn?.owner) period.answering--; // they have their answer, and what is done for them can take long
+        try {
+            await this.actions.runAction(`action:${name}`, async () => {
+                if (!this.mayAct()) return;
+                this.cut.task = null; // it does something else now
+                result = await this.runner.run(name, params, this.driver);
+            });
+        } finally {
+            if (turn?.owner) period.answering++;
+        }
+        if (turn) turn.task = result?.status ?? 'interrupted';
         if (result?.status === 'done' || result?.status === 'failed') return `Action output:\n${result.message}`;
+    }
+
+    // ---- several steps in one answer ----
+
+    /** For the text about the commands. */
+    get takes_steps() {
+        return true;
+    }
+
+    readCommand(response) {
+        return parseSteps(response);
+    }
+
+    /** What an answer of the model asks for. @returns {Promise<string | undefined>} what came of it. Nothing ends the turn. */
+    async carryOut(command, interrupted) {
+        const [turn, period] = [this.for_goal.getStore(), this.begun.getStore()];
+        const steps = stepsOf(command);
+        if (turn.owner && steps.some(({ commandName }) => commandName && isAction(commandName))) period.orders++;
+        const result = steps.length > 1 ? await this._playSteps(steps, interrupted) : await executeCommand(this, command);
+        return result && command.note ? `${result}\n${command.note}` : result;
+    }
+
+    async _playSteps(steps, interrupted) {
+        const period = this.begun.getStore();
+        const { orders } = period;
+        const { report, over } = await new StepList(steps, {
+            run: step => this._doStep(step),
+            ended: () => !this.mayAct() ? 'you were stopped' : interrupted() || period.orders !== orders ? 'you were asked for something else' : null,
+            health: () => this.body.state?.health,
+        }).play();
+        if (!over) return report;
+        await this.history.add('system', report);
+    }
+
+    async _doStep(step) {
+        const turn = this.for_goal.getStore();
+        turn.task = null;
+        this.actions.expectNext();
+        const result = await executeCommand(this, step);
+        if (step.error) return { status: 'failed', message: result };
+        const plays = step.commandName.slice(1) in TASKS;
+        if (result === undefined) return { status: plays || !this.mayAct() ? 'cut' : 'last', message: '' };
+        // one for the body that never got there was refused
+        return { status: plays && turn.task !== 'done' ? 'failed' : 'done', message: result.replace(/^Action output:\n/, '').trim() };
+    }
+
+    /** The owner gets their answer first: a question asked meanwhile, for the goal or a timer, would throw it away. */
+    async beforeAsking(_, interrupted) {
+        const [turn, period] = [this.for_goal.getStore(), this.begun.getStore()];
+        while (!turn.owner && period.answering > 0 && this.mayAct() && !interrupted()) await new Promise(resolve => { setTimeout(resolve, LOOK_MS); });
+    }
+
+    wasOvertaken() {
+        return this.for_goal.getStore().overtaken && this.mayAct();
+    }
+
+    noteOnSilence(answer, times) {
+        const { goal } = this.for_goal.getStore();
+        // a model that failed is asked again after a pause, by the loop
+        if (goal !== this.self_prompter || !goal.isActive() || answer === BRAIN_FAILED || !this.mayAct()) return null;
+        if (times < MAX_NO_COMMAND) return NO_COMMAND;
+        goal.giveUp();
+        return null;
     }
 
     // ---- talking ----
@@ -537,7 +617,18 @@ export class ClientAgent extends Agent {
         // commands such as !stop need no model
         if (this.no_brain && (source === 'system' || !containsLegacyCommand(message))) return this._sayNoBrain();
         // only the goal's loop asks without a limit
-        return this.for_goal.run({ goal: max_responses === -1 ? this.self_prompter : null, next: null }, () => this._turn(() => super.handleMessage(source, message, max_responses)));
+        const turn = { goal: max_responses === -1 ? this.self_prompter : null, next: null, owner: source !== 'system' && !containsLegacyCommand(message ?? ''), task: null, overtaken: false };
+        return this.for_goal.run(turn, () => this._turn(async () => {
+            const period = this.begun.getStore();
+            if (!turn.owner) return super.handleMessage(source, message, max_responses);
+            period.heard++;
+            period.answering++;
+            try {
+                return await super.handleMessage(source, message, max_responses);
+            } finally {
+                period.answering--;
+            }
+        }));
     }
 
     async _sayNoBrain() {
@@ -561,6 +652,7 @@ export class ClientAgent extends Agent {
             return answer;
         }
         const period = this._open();
+        if (!command.error && isAction(command.commandName)) period.orders++;
         const result = await this._turn(() => super.runUserCommand(source, command, message), period);
         return period.mind === this.mind ? result : 'The vision mode was switched in the meantime.';
     }

@@ -1,5 +1,5 @@
-// Writes down which code of the bot gave each order to its hands, so that a recording can tell who let go of a key. Loaded before the
-// bot, whose code stays as it is: NODE_OPTIONS="--import file:///.../who_asked.js" and MINDCRAFT_ORDERS=<file> for the lines.
+// Writes down which code of the bot gave each order to its hands, so that a recording can tell who let go of a key, and each step of an
+// answer with several when it begins. Loaded before the bot, whose code stays as it is: NODE_OPTIONS="--import file:///.../who_asked.js" and MINDCRAFT_ORDERS=<file> for the lines.
 
 import { appendFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
@@ -46,9 +46,22 @@ export function watch(ClientLink, write) {
     };
 }
 
+/** @param {Object} StepList - the class that does the steps of an answer. @param {(line: string) => void} write */
+export function watchSteps(StepList, write) {
+    const { begin } = StepList.prototype;
+    StepList.prototype.begin = function(step) {
+        // what is wrong with one that cannot be read the bot tells the model
+        if (!step.error) write(`${JSON.stringify({ kind: 'step', wall: Date.now(), data: { name: step.commandName.replace(/^!/, ''), params: step.params } })}\n`);
+        return begin.call(this, step);
+    };
+}
+
 const { MINDCRAFT_ORDERS: file } = process.env;
-const link = path.resolve('src/body/client_link.js');
+const [link, steps] = ['client_link', 'steps'].map(name => path.resolve(`src/body/${name}.js`));
 // other node processes get the same surroundings, and have no hands
 if (file && /init_agent/.test(process.argv[1] ?? '') && existsSync(link)) {
-    import(pathToFileURL(link)).then(({ ClientLink }) => watch(ClientLink, line => appendFileSync(file, line)), error => console.error('who_asked:', error.message));
+    const write = (line) => appendFileSync(file, line);
+    const failed = (error) => console.error('who_asked:', error.message);
+    import(pathToFileURL(link)).then(({ ClientLink }) => watch(ClientLink, write)).catch(failed);
+    if (existsSync(steps)) import(pathToFileURL(steps)).then(({ StepList }) => watchSteps(StepList, write)).catch(failed);
 }

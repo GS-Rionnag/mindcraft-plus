@@ -80,6 +80,11 @@ export class ActionManager {
         }
     } 
 
+    /** The next action is a step of a list the model thought of as a whole. However soon it comes, that is no loop. */
+    expectNext() {
+        this.last_action_time = 0;
+    }
+
     cancelResume() {
         this.resume_func = null;
         this.resume_name = null;

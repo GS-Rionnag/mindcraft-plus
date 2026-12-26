@@ -53,9 +53,9 @@ export const use = (name, params) => '```command\n' + JSON.stringify({ name, par
 
 /**
  * The built-in agent on the runner of the test, with the shared code for turns, actions and goals. The model answers when
- * the test does: asked has every prompt, as {answer: function(string), answered}.
+ * the test does: asked has every prompt, as {answer: function(string), answered}. prompter(agent) gives another one that asks it.
  */
-export function brainAgent({ body, runner, outside, kept, brains }) {
+export function brainAgent({ body, runner, outside, kept, brains }, { prompter = null } = {}) {
     const agent = Object.assign(Object.create(ClientAgent.prototype), {
         name: 'andy', driver: BRAIN, body, runner, outside, kept, last_stopped: null, no_brain: null,
         said: [], asked: [], told: [], timers: [], player_messages: [], player_message_timer: null,
@@ -66,7 +66,7 @@ export function brainAgent({ body, runner, outside, kept, brains }) {
     });
     agent.history = { add: (name, text) => Promise.resolve(agent.told.push(text)), getHistory: () => [], save: () => Promise.resolve() };
     let ended = false;
-    agent.prompter = {
+    agent.prompter = prompter?.(agent) ?? {
         promptConvo: () => ended ? Promise.resolve('') : new Promise(resolve => {
             const prompt = { answered: false, answer: text => { prompt.answered = true; resolve(text); } };
             agent.asked.push(prompt);

@@ -6,7 +6,7 @@ import { initModes } from './modes.js';
 import { initBot } from '../utils/mcdata.js';
 import { watchAggro, isHostile } from './library/mobs.js';
 import { installReflexes } from './reflexes.js';
-import { containsLegacyCommand, parseLegacyCommand, parseCommandBlock, formatCommand, commandExists, executeCommand, isAction, blacklistCommands } from './commands/index.js';
+import { containsLegacyCommand, parseLegacyCommand, parseCommandBlock, formatCommand, commandExists, executeCommand, isAction, stepsOf, blacklistCommands } from './commands/index.js';
 import { ActionManager } from './action_manager.js';
 import { SelfPrompter } from './self_prompter.js';
 import { handleTranslation, handleEnglishTranslation } from '../utils/translator.js';
@@ -278,6 +278,7 @@ export class Agent {
         message = await handleEnglishTranslation(message);
         console.log('received message from', source, ':', message);
 
+        let silent = 0; // answers without a command, one after the other
         const checkInterrupt = () => this.self_prompter.shouldInterrupt(self_prompt) || this.shut_up;
         
         let behavior_log = this.bot.modes.flushBehaviorLog().trim();
@@ -297,6 +298,7 @@ export class Agent {
         if (!self_prompt && this.self_prompter.isActive()) // message is from user during self-prompting
             max_responses = 1; // force only respond to this message, then let self-prompting take over
         for (let i=0; i<max_responses; i++) {
+            await this.beforeAsking(self_prompt, checkInterrupt);
             if (checkInterrupt()) break;
             this.flushBotMessages();
             let history = this.history.getHistory();
@@ -313,33 +315,35 @@ export class Agent {
             console.log(`${this.name} full response to ${source}: ""${res}""`);
 
             if (res.trim().length === 0) {
+                if (this.wasOvertaken()) continue;
                 console.warn('no response')
                 break; // empty response ends loop
             }
 
-            const command = parseCommandBlock(res);
+            const command = this.readCommand(res);
 
             if (command) { // ends with a command block
+                silent = 0;
                 res = res.substring(0, command.end); // everything after the command is ignored
                 await this.history.add(this.name, res);
                 const pre_message = res.substring(0, command.start).trim();
 
-                if (command.error) {
+                if (command.error && !command.more) {
                     // a hallucinated command, bad JSON or wrong params: the model gets the error and tries again
                     console.warn('Agent wrote a bad command:', command.error);
                     if (pre_message.length > 0)
                         this.routeResponse(source, pre_message);
-                    await this.history.add('system', command.error);
+                    await this.history.add('system', [command.error, command.note].filter(text => text).join('\n'));
                     continue;
                 }
 
                 if (checkInterrupt()) break;
-                this.self_prompter.handleUserPromptedCmd(self_prompt, isAction(command.commandName));
+                this.self_prompter.handleUserPromptedCmd(self_prompt, stepsOf(command).some(({ commandName }) => commandName && isAction(commandName)));
 
                 this.routeResponse(source, pre_message, command);
 
-                let execute_res = await executeCommand(this, command);
-                const command_name = command.commandName;
+                let execute_res = await this.carryOut(command, checkInterrupt);
+                const command_name = stepsOf(command).map(({ commandName }) => commandName ?? 'one that could not be read').join(', ');
 
                 console.log('Agent executed:', command_name, 'and got:', execute_res);
                 used_command = true;
@@ -352,7 +356,9 @@ export class Agent {
             else { // conversation response
                 this.routeResponse(source, res);
                 await this.history.add(this.name, res);
-                break;
+                const note = this.noteOnSilence(res, ++silent);
+                if (!note) break;
+                await this.history.add('system', note);
             }
             
             this.history.save();
@@ -360,6 +366,31 @@ export class Agent {
         this.history.save();
 
         return used_command;
+    }
+
+    // ---- what a body that can do several steps in a row does in another way: see ClientAgent ----
+
+    /** The command a response of the model ends with, or null. */
+    readCommand(response) {
+        return parseCommandBlock(response);
+    }
+
+    /** @returns {Promise<string | undefined>} what the command reported. Nothing ends the turn. */
+    carryOut(command) {
+        return executeCommand(this, command);
+    }
+
+    /** Waits until the model may be asked. */
+    beforeAsking() {}
+
+    /** Whether the last question came to nothing because somebody else asked the model since. */
+    wasOvertaken() {
+        return false;
+    }
+
+    /** What the model hears at once when an answer for its goal had no command. Null leaves that to the goal's loop. */
+    noteOnSilence() {
+        return null;
     }
 
     /**
@@ -397,10 +428,11 @@ export class Agent {
     async routeResponse(to_player, message, command=null) {
         if (this.shut_up) return;
         let command_text = '';
-        if (command && settings.show_command_syntax === 'full')
-            command_text = `*${formatCommand(command)}*`;
-        else if (command && settings.show_command_syntax === 'shortened')
-            command_text = `*used ${command.commandName.substring(1)}*`;
+        const steps = command ? stepsOf(command).filter(({ error }) => !error) : [];
+        if (steps.length && settings.show_command_syntax === 'full')
+            command_text = `*${steps.map(formatCommand).join('; ')}*`;
+        else if (steps.length && settings.show_command_syntax === 'shortened')
+            command_text = `*used ${steps.map(({ commandName }) => commandName.substring(1)).join(', ')}*`;
 
         if (message || command_text)
             this.openChat(message, command_text);

@@ -1,5 +1,6 @@
 const STOPPED = 0
 const ACTIVE = 1
+export const MAX_NO_COMMAND = 3; // answers in a row, after which the goal ends
 export class SelfPrompter {
     constructor(agent) {
         this.agent = agent;
@@ -52,18 +53,15 @@ export class SelfPrompter {
         console.log('starting self-prompt loop')
         this.loop_active = true;
         let no_command_count = 0;
-        const MAX_NO_COMMAND = 3;
         while (!this.interrupt) {
             const msg = `You are self-prompting with the goal: '${this.prompt}'. Your next response MUST end with a command block. Respond:`;
             
             let used_command = await this.agent.handleMessage('system', msg, -1);
+            if (this.state === STOPPED) break; // it gave up in that turn
             if (!used_command) {
                 no_command_count++;
                 if (no_command_count >= MAX_NO_COMMAND) {
-                    let out = `Agent did not use command in the last ${MAX_NO_COMMAND} auto-prompts. Stopping auto-prompting.`;
-                    this.agent.openChat(out);
-                    console.warn(out);
-                    this.state = STOPPED;
+                    this.giveUp();
                     break;
                 }
             }
@@ -75,6 +73,14 @@ export class SelfPrompter {
         console.log('self prompt loop stopped')
         this.loop_active = false;
         this.interrupt = false;
+    }
+
+    /** The model does not use commands, so it is no use to go on asking. */
+    giveUp() {
+        const out = `Agent did not use command in the last ${MAX_NO_COMMAND} auto-prompts. Stopping auto-prompting.`;
+        this.agent.openChat(out);
+        console.warn(out);
+        this.state = STOPPED;
     }
 
     update(delta) {

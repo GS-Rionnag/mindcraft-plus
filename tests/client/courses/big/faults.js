@@ -15,7 +15,9 @@ const WEIGHTS = { died: 400, stuck: 300, ended: 200, failed: 20 }; // of what an
 
 /** What a report says went wrong, without the numbers and names, so that two of the same fault are the same text. Null when it went well. */
 export function failureOf(report) {
-    const said = report.replace(/^SYSTEM: /, '').replace(/^Action output:\s*/, '').trim();
+    const all = report.replace(/^SYSTEM: /, '').replace(/^Action output:\s*/, '').trim();
+    // of several steps only the last can have failed
+    const said = all.startsWith('What came of your ') ? all.match(/^\d+\. .*?FAILED\. (.*)/m)?.[1] ?? '' : all;
     if (!FAILED.test(said)) return null;
     // a recipe is told first, and then what was wrong
     const [first, second] = said.split(/(?<=[.:]) /);

@@ -20,6 +20,6 @@ The world's tick can repeat or jump, so rows are counted from 0, and an event be
 - `moment.js` finds the same moment in another run.
 - `tell.js` tells a stretch in lines. It says what was, and never guesses why.
 - `package.js` puts `note.md`, `ticks.tsv`, `clip.mp4` and pictures into the folder of a note.
-- `who_asked.js` writes down which code of the bot gave each order to its hands. The bot's code stays as it is.
+- `who_asked.js` writes down which code of the bot gave each order to its hands, and each step of an answer with several when it begins. The bot's code stays as it is.
 - `shown.json` beside the folders names the `latest` and the `best` run, and `by` whom the best was picked: `rule` or `owner`. `show` in `store.js` writes it.
 - `trial.js` made the first recording, from the film of the low tunnel.
