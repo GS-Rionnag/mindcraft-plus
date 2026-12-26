@@ -49,3 +49,15 @@ test('the prompt of a process that was killed is deleted by the next start, and 
         await ended;
     }
 });
+
+test('the prompt says in one sentence what the lines of the program are, and that the game goes on', () => {
+    const { stdout, stderr } = spawnSync(process.execPath, args(`
+        import { readFileSync, readdirSync } from 'node:fs';
+        model.sendRequest([{ role: 'user', content: 'hi' }], 'You are a player.');
+        console.log('PROMPT' + readFileSync(${JSON.stringify(folder)} + '/' + readdirSync(${JSON.stringify(folder)}).find(name => name.includes('-' + process.pid + '-')), 'utf8'));
+        process.exit(1);`), { env, encoding: 'utf8' });
+    const prompt = stdout.split('PROMPT')[1];
+    assert.match(prompt, /^You are a player\.\n\n[^.]*its own computer and account[^.]*nothing to do with the game[^.]*go on playing\.\s*$/, stderr);
+    // told to keep quiet about them, it stepped out of the game to say so
+    assert.doesNotMatch(prompt, /never|do not|reveal/i);
+});

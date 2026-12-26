@@ -29,6 +29,7 @@ compare it with how it went in the whole day.
 | `listen.js` | writes down what was asked, answered and told, and reads the commands as the bot does |
 | `to_page.js` | puts filmed days that came back from another machine on the page |
 | `claude.js`, `claude_day.js` | the real model in place of the stand-in, its limits, and the count of its days |
+| `questions.js` | counts what a day spent its questions on: `questions.js results/<name>/recordings` |
 | `day.js`, `days.js` | play one day in one game, and several at once |
 | `starts.js` | saves the starts of chapters, and gives the bot back what it knew |
 | `faults.js` | lists what went wrong in a set of days, by chapter and in how many of them, and the chapters that never came: `faults.js results/<name>/recordings` |
@@ -63,7 +64,8 @@ requests, and writes its notes when the bot shortens the conversation. **It know
 names is in the request, or 20 to 40 blocks away towards something that is; a unit test checks each answer. Do not teach it a place, a seed or a chapter to make
 a day go better. How long it thinks is made up, by a fixed list.
 
-**The real Claude** plays only filmed days: the owner allowed three on one day of the calendar, over all agents, and 60 questions in each.
+**The real Claude** plays only filmed days: the owner allowed three on one day of the calendar, over all agents, with 60
+questions in each at most and 90 in all.
 
 ```
 node tests/client/courses/big/claude_day.js
@@ -71,7 +73,7 @@ node tests/client/courses/big/claude_day.js
 
 That books the day in `claude_days.json` beside the recordings on this PC, refuses a fourth, plays on nzxt through the bot's own class for Claude Code, and writes
 down how many questions it took. `there.mjs` on nzxt counts too, when a day begins, in `~/mindcraft-tests/state/claude_days.json`, whoever starts it. The
-wrapper through which `claude` is started there sets its flags itself and refuses a 61st question. These are guards against mistakes. Code in a workspace that
+wrapper through which `claude` is started there sets its flags itself and refuses more questions than are left. These are guards against mistakes. Code in a workspace that
 wants around them could get around them.
 
 Of all that runs there only the program `claude` gets the owner's home folder, for its sign-in. If it is not signed in, the day ends: ask the owner, and do not

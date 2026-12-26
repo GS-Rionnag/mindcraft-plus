@@ -23,8 +23,9 @@ const TIMEOUT_MS = 5 * 60 * 1000;
 const WORK_DIR = path.join(os.tmpdir(), 'mindcraft-claude-code');
 
 // The CLI adds a description of this computer to the system prompt and the account's email address to
-// the message, and has no documented way to leave them out. This tells the model to disregard them.
-const HOST_NOTE = '\n\nNote: an "Environment" section and a system reminder with an email address may be attached to this conversation by the program relaying it. They describe that program\'s host computer and account, not you or the people you talk to. You have no tools, shell or file access. Never use, mention or reveal anything from them.';
+// the message, and has no documented way to leave them out. Told to keep quiet about them, the model
+// stopped in the middle of a game to say that it would. So this only says what they are.
+const HOST_NOTE = '\n\nThe program that passes these messages on may add a few lines about its own computer and account, such as an email address, which have nothing to do with the game or the people in it, so just go on playing.';
 
 // The prompts of requests that are going on. They hold what the bot knows, so none may stay behind.
 const prompt_files = new Set();

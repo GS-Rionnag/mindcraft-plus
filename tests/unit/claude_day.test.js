@@ -9,6 +9,7 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { serve } from '../client/courses/big/brain.js';
 import { Claude, MOST_DAYS, book, cleanResults, realBrain, settle, withoutOwner } from '../client/courses/big/claude.js';
+import { countQuestions } from '../client/courses/big/questions.js';
 import { listen } from '../client/courses/big/listen.js';
 import { claudeDayEnded, countClaudeDay } from '../remote/there.mjs';
 
@@ -32,7 +33,7 @@ test('a day ends at its most questions, and nothing is asked after that', async 
     for (let i = 0; i < 5; i++) await think(messages);
     assert.equal(claude.asked.length, 3);
     assert.equal(total().questions, 3);
-    assert.deepEqual(stops, ['asked 3 questions']);
+    assert.deepEqual(stops, ['Claude had asked its 3 questions']);
     assert.deepEqual(claude.asked[0], [messages.slice(1), 'You are a player.']);
 });
 
@@ -62,7 +63,10 @@ test('the film tells which model answered, how long it took and what it said', a
 test('the fourth day of one date is refused, for all agents, and one in which nothing was asked does not count', () => temporary(dir => {
     const file = path.join(dir, 'recordings/claude_days.json');
     const now = new Date(2026, 11, 25, 23, 50);
-    for (let i = 0; i < MOST_DAYS; i++) book(file, { run: `claude-${i}`, now });
+    for (let i = 0; i < MOST_DAYS; i++) {
+        book(file, { run: `claude-${i}`, now });
+        settle(file, `claude-${i}`, { questions: 20, seconds: 50, result: 'home' });
+    }
     assert.throws(() => book(file, { run: 'claude-more', now }), /3 days today/);
     settle(file, 'claude-0', { questions: 0, seconds: 0, result: 'the game went down' });
     book(file, { run: 'claude-more', now });
@@ -128,7 +132,10 @@ test('a question that hangs has failed after a while, and one that still waits i
 test('the machine where the days play counts them by the date on which they begin, whoever starts them', () => temporary(dir => {
     const file = path.join(dir, 'claude_days.json');
     const late = new Date(2026, 11, 25, 23, 50);
-    for (let i = 0; i < MOST_DAYS; i++) countClaudeDay(file, { id: `r${i}`, name: `claude-${i}`, now: late });
+    for (let i = 0; i < MOST_DAYS; i++) {
+        countClaudeDay(file, { id: `r${i}`, name: `claude-${i}`, now: late });
+        claudeDayEnded(file, `r${i}`, 20);
+    }
     assert.throws(() => countClaudeDay(file, { id: 'r3', name: 'claude-3', now: late }), /3 days today/);
     claudeDayEnded(file, 'r1', 0); // nothing was asked
     countClaudeDay(file, { id: 'r3', name: 'claude-3', now: late });
@@ -138,6 +145,29 @@ test('the machine where the days play counts them by the date on which they begi
     writeFileSync(file, '[{');
     assert.throws(() => countClaudeDay(file, { id: 'r5', name: 'claude-5', now: new Date(2026, 11, 27) }));
 }));
+
+test('all days of one date have 90 questions together, and a day gets what is left of them', () => temporary(dir => {
+    const file = path.join(dir, 'claude_days.json'), now = new Date(2026, 11, 25, 20);
+    const begin = (id) => countClaudeDay(file, { id, name: id, now });
+    assert.equal(begin('a'), 60);
+    assert.equal(begin('b'), 30); // the first still plays, and may ask all of its own
+    assert.throws(() => begin('c'), /90 questions today/);
+    claudeDayEnded(file, 'a', 25);
+    claudeDayEnded(file, 'b', 30);
+    assert.equal(begin('c'), 35);
+    const here = path.join(dir, 'here.json');
+    for (const run of ['a', 'b']) {
+        book(here, { run, now });
+        settle(here, run, { questions: 45, seconds: 1, result: 'home' });
+    }
+    assert.throws(() => book(here, { run: 'c', now }), /90 questions today/);
+}));
+
+test('it can be counted what the first day with Claude spent its questions on', () => {
+    const { commands, ...count } = countQuestions(JSON.parse(readFileSync(path.join(root, 'tests/unit/samples/claude_day_1.json'), 'utf8')));
+    assert.deepEqual(count, { all: 60, until: 13, looked: 16, shortened: 4, silent: 2, failed: 0 });
+    assert.equal(commands.placeHere, 22);
+});
 
 test('when the program is not there, neither the reason nor the log tells where it was looked for', async (t) => {
     const before = process.env.MINDCRAFT_CLAUDE, logged = [];
@@ -169,7 +199,7 @@ test('the remote tool gives Claude to nothing but such a day', () => {
 
 // The wrapper of there.mjs around a made-up Claude
 const wrapped = (work) => temporary(dir => {
-    const script = readFileSync(path.join(root, 'tests/remote/there.mjs'), 'utf8').replaceAll('\r', '').match(/const SIGNED_IN = `([\s\S]*?)`;/)[1].replaceAll('\\\\', '\\');
+    const script = readFileSync(path.join(root, 'tests/remote/there.mjs'), 'utf8').replaceAll('\r', '').match(/const SIGNED_IN = `([\s\S]*?)`;/)[1].replaceAll('\\\\', '\\').replaceAll('MOST', '60');
     const [bin, folder] = ['bin', 'empty'].map(name => path.join(dir, name));
     [bin, folder].forEach(name => mkdirSync(name));
     const put = (name, text) => {

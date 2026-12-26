@@ -1,5 +1,5 @@
-// The real model in place of the stand-in, for the few filmed days that the owner allowed: three on one day of the calendar, over all agents, and
-// 60 questions in each. It asks through the class of the bot's own brain, so through the installed Claude Code and the owner's plan.
+// The real model in place of the stand-in, for the few filmed days that the owner allowed: three on one day of the calendar, over all agents, with
+// 60 questions in each at most and 90 in all. It asks through the class of the bot's own brain, so through the installed Claude Code and the owner's plan.
 
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -9,6 +9,7 @@ import { ClaudeCode } from '../../../../src/models/claude_code.js';
 export const MODEL = 'claude-haiku-5-5';
 export const MOST_QUESTIONS = 60;
 export const MOST_DAYS = 3;
+export const MOST_IN_ALL = 90; // questions on one day of the calendar
 const FAILURES = 3; // in a row, after which it is no use to go on
 const FAILED = 'My brain disconnected, try again.'; // what the class says then
 const ANSWER_S = 65; // the wrapper of there.mjs ends the program after 60. A day counts as stuck after 90
@@ -102,7 +103,7 @@ export function cleanResults(dir, known) {
  * @returns {{think: function(Object[]): Promise<{text, by, failed}>, total: function(): {questions, seconds, failed, reason}}} failed: why
  *   there is no answer. total: up to now, and a question that still waits counts as failed.
  */
-export function realBrain(stop, { model = new Claude(), most = MOST_QUESTIONS, seconds = ANSWER_S } = {}) {
+export function realBrain(stop, { model = new Claude(), most = Number(process.env.MINDCRAFT_CLAUDE_MOST) || MOST_QUESTIONS, seconds = ANSWER_S } = {}) {
     const used = { questions: 0, seconds: 0, failed: 0, reason: null };
     let in_a_row = 0, waits = null;
     const think = async ([system, ...turns]) => {
@@ -120,7 +121,7 @@ export function realBrain(stop, { model = new Claude(), most = MOST_QUESTIONS, s
         // not signed in, or not there: nobody tries another way
         if (failed && model.problem) in_a_row = FAILURES;
         if (in_a_row >= FAILURES) stop(model.problem ? failed : `Claude did not answer ${FAILURES} times: ${failed}`);
-        else if (used.questions >= most) stop(`asked ${most} questions`);
+        else if (used.questions >= most) stop(`Claude had asked its ${most} questions`);
         return failed ? { text: FAILED, by: 'nobody', failed } : { text: withoutOwner(text), by: model.model_name };
     };
     const total = () => waits === null ? { ...used } : { ...used, seconds: used.seconds + (Date.now() - waits) / 1000, failed: used.failed + 1, reason: 'the day ended before the answer came' };
@@ -163,6 +164,9 @@ export function book(file, { run, now = new Date() }) {
         const date = dateOf(now);
         const today = days.filter(day => day.date === date && day.questions !== 0);
         if (today.length >= MOST_DAYS) throw new Error(`Claude has played ${today.length} days today: ${today.map(day => day.run).join(', ')}. The owner allowed ${MOST_DAYS}.`);
+        // one of which it is not known may have asked them all
+        const asked = today.reduce((sum, day) => sum + (day.questions ?? MOST_QUESTIONS), 0);
+        if (asked >= MOST_IN_ALL) throw new Error(`Claude has asked ${asked} questions today. The owner allowed ${MOST_IN_ALL}.`);
         if (days.some(day => day.run === run)) throw new Error(`There is a day ${run} already.`);
         // null until it is known: one that broke off counts
         days.push({ date, run, model: MODEL, questions: null, seconds: null, result: null });

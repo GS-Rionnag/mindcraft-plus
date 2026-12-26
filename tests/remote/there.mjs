@@ -370,9 +370,11 @@ const CLAUDE_DAY = /^node tests\/client\/courses\/run\.js --suite big --courses 
 //
 // All of this is a guard against mistakes. It does not hold off code that wants around it: a run is the same user as we are.
 const MOST_CLAUDE_DAYS = 3; // on one day of the calendar, over all agents
+const MOST_CLAUDE_QUESTIONS = 60; // in one of them
+const MOST_IN_ALL = 90; // of these three
 const CLAUDE_DAYS = at('state', 'claude_days.json');
 // The flags are those of src/models/claude_code.js. It takes only the prompt and the model from what it is called with, and ends 124 when no
-// answer came in time, 127 when there is no claude, 64 when it is called in another way and 65 after 60 questions
+// answer came in time, 127 when there is no claude, 64 when it is called in another way and 65 after its last question. MOST is their number
 const SIGNED_IN = `#!/bin/sh
 prompt= model=
 while [ $# -gt 0 ]; do
@@ -393,7 +395,7 @@ case "$prompt" in
 esac
 [ -n "$prompt" ] && [ -n "$model" ] || { echo "a prompt of the bot and a model are needed" >&2; exit 64; }
 printf x >> "$0.asked" || exit 1
-[ "$(wc -c < "$0.asked")" -le 60 ] || { echo "60 questions were asked" >&2; exit 65; }
+[ "$(wc -c < "$0.asked")" -le MOST ] || { echo "MOST questions were asked" >&2; exit 65; }
 HOME=$(getent passwd "$(id -u)" | cut -d: -f6)
 export HOME
 unset NODE_OPTIONS
@@ -415,13 +417,22 @@ function claudeDays(file, how) {
     renameSync(`${file}.new`, file);
 }
 
-/** Counts a day as it begins, or refuses it. Only for who holds the lock. One in which nothing was asked does not count, and one that broke off does. */
+/**
+ * Counts a day as it begins, or refuses it. Only for who holds the lock. One in which nothing was asked does not count, and one that broke off, or
+ * still plays, counts as if it had asked all it may.
+ * @returns {number} how many questions it may ask
+ */
 export function countClaudeDay(file, { id, name, by = null, now = new Date() }) {
+    let most = 0;
     claudeDays(file, days => {
         const played = days.filter(day => day.date === today(now) && day.questions !== 0);
         if (played.length >= MOST_CLAUDE_DAYS) throw new Error(`Claude has played ${played.length} days today: ${played.map(day => day.name).join(', ')}. The owner allowed ${MOST_CLAUDE_DAYS}`);
-        days.push({ date: today(now), id, name, by, questions: null });
+        const asked = played.reduce((sum, day) => sum + (day.questions ?? day.most ?? MOST_CLAUDE_QUESTIONS), 0);
+        if (asked >= MOST_IN_ALL) throw new Error(`Claude has asked ${asked} questions today, and the owner allowed ${MOST_IN_ALL}`);
+        most = Math.min(MOST_CLAUDE_QUESTIONS, MOST_IN_ALL - asked);
+        days.push({ date: today(now), id, name, by, most, questions: null });
     });
+    return most;
 }
 
 export const claudeDayEnded = (file, id, questions) => claudeDays(file, days => { days.find(day => day.id === id).questions = questions; });
@@ -429,17 +440,17 @@ export const claudeDayEnded = (file, id, questions) => claudeDays(file, days => 
 /** What a run needs to ask Claude, for its surroundings. end removes it. */
 async function claudeFor(spec, temp) {
     if (!spec.claude) return { env: {}, end() {} };
-    await locked(() => countClaudeDay(CLAUDE_DAYS, { id: spec.id, name: spec.command.at(-1), by: spec.env.TEST_RUN_BY }));
+    const most = await locked(() => countClaudeDay(CLAUDE_DAYS, { id: spec.id, name: spec.command.at(-1), by: spec.env.TEST_RUN_BY }));
     const folder = mkdtempSync('/tmp/day-');
     const program = path.join(temp, 'claude');
-    writeFileSync(program, SIGNED_IN, { mode: 0o700 });
+    writeFileSync(program, SIGNED_IN.replaceAll('MOST', String(most)), { mode: 0o700 });
     // the names of the user here, which a film must not show. They are in the system's list of users, and not in the home folder
     const [login, , , , full = ''] = execFileSync('getent', ['passwd', String(process.getuid())], { encoding: 'utf8' }).trim().split(':');
     const names = [login, full.split(',')[0], ...full.split(',')[0].split(' ')].filter(name => name).join('\n');
     return {
-        env: { MINDCRAFT_CLAUDE: program, MINDCRAFT_CLAUDE_FOLDER: folder, MINDCRAFT_CLAUDE_NAMES: names },
+        env: { MINDCRAFT_CLAUDE: program, MINDCRAFT_CLAUDE_FOLDER: folder, MINDCRAFT_CLAUDE_NAMES: names, MINDCRAFT_CLAUDE_MOST: String(most) },
         async end() {
-            const asked = existsSync(`${program}.asked`) ? Math.min(60, statSync(`${program}.asked`).size) : 0;
+            const asked = existsSync(`${program}.asked`) ? Math.min(most, statSync(`${program}.asked`).size) : 0;
             await locked(() => claudeDayEnded(CLAUDE_DAYS, spec.id, asked));
             rmSync(folder, { recursive: true, force: true });
         },
