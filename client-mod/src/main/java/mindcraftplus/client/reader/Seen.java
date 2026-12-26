@@ -9,6 +9,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Arrays;
 import java.util.IdentityHashMap;
 import java.util.Map;
+import mindcraftplus.client.control.Vision;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
@@ -20,7 +21,7 @@ import net.minecraft.world.phys.Vec3;
  * Looks along with the player and tells Node what comes into view, so that it can remember. Each tick it goes on over the
  * blocks around, nearest first, and over rays further out, for a set time and no longer. A block is sent when it is
  * seen and was not sent before, is another than was sent, or was sent long ago. What is not seen is never sent, also not
- * that a block sent before has changed: that shows when it is seen again.
+ * that a block sent before has changed: that shows when it is seen again. With see-all the blocks around are sent without looking.
  */
 public final class Seen {
     private static final long NANOS_PER_TICK = 2_000_000;
@@ -33,6 +34,8 @@ public final class Seen {
     private static final int MOST_PER_TICK = 2500;
     private static final int FRESH = 160; // ticks until a block that is still in view is sent again
     private static final int ENTITIES_EVERY = 4;
+    private static final int FRESH_ALL = 1200; // with see-all, where what did not change is still the same
+    private static final int ENTITIES_ALL = 64;
 
     // what was sent, by a hash of the position. Two that fall on one place only make it send more
     private static final int SIZE = 1 << 18;
@@ -44,6 +47,8 @@ public final class Seen {
     private static final int near = nearCount();
 
     private final Map<BlockState, Integer> ids = new IdentityHashMap<>();
+    private final Vision vision;
+    private boolean all; // whether see-all is on in this tick
     private ClientLevel level;
     private String world;
     private String dimension;
@@ -59,11 +64,12 @@ public final class Seen {
     private JsonArray cells = new JsonArray();
     private int count;
 
-    public Seen() {
+    public Seen(Vision vision) {
+        this.vision = vision;
         forget();
     }
 
-    /** Sends everything anew, for a Node that has just connected. */
+    /** Sends everything anew, for a Node that has just connected or another vision mode, and drops what was not sent yet. */
     public void forget() {
         Arrays.fill(sentType, -1);
         clearMessage();
@@ -134,14 +140,15 @@ public final class Seen {
     public JsonObject tick(Minecraft minecraft, boolean turning) {
         world(minecraft);
         tick++;
+        all = vision.seesAll();
         long start = System.nanoTime();
         Sight sight = Sight.now();
         BlockPos eye = BlockPos.containing(sight.eye);
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         nextNear = look(sight, eye, pos, 0, near, nextNear, start + NANOS_PER_TICK / 2);
-        rays(sight, start + NANOS_PER_TICK * 3 / 4);
+        if (!all) rays(sight, start + NANOS_PER_TICK * 3 / 4);
         nextFar = look(sight, eye, pos, near, offsets.length, nextFar, start + NANOS_PER_TICK);
-        JsonArray entities = turning || tick % ENTITIES_EVERY == 0 ? sight.entities() : null;
+        JsonArray entities = !turning && tick % ENTITIES_EVERY != 0 ? null : all ? Everything.entities(ENTITIES_ALL) : sight.entities();
         return message(entities);
     }
 
@@ -152,15 +159,16 @@ public final class Seen {
             if (count >= MOST_PER_TICK || (n & 15) == 0 && System.nanoTime() > until) return i;
             pos.set(eye.getX() + offsets[i], eye.getY() + offsets[i + 1], eye.getZ() + offsets[i + 2]);
             i = i + 3 >= to ? from : i + 3;
-            if (!sight.near(pos) || !sight.loaded(pos)) continue;
+            if (!all && !sight.near(pos) || !sight.loaded(pos)) continue;
             BlockState state = level.getBlockState(pos);
-            if (isSent(pos, id(state)) || !state.isAir() && buried(pos)) continue;
-            if (sight.sees(pos, state)) record(sight, pos, state);
+            if (isSent(pos, id(state)) || !all && !state.isAir() && buried(level, pos)) continue;
+            if (all || sight.sees(pos, state)) record(sight, pos, state);
         }
         return i;
     }
 
-    private boolean buried(BlockPos pos) {
+    /** Whether full blocks close it in on all sides. */
+    static boolean buried(ClientLevel level, BlockPos pos) {
         return level.getBlockState(pos.above()).isSolidRender() && level.getBlockState(pos.below()).isSolidRender()
             && level.getBlockState(pos.north()).isSolidRender() && level.getBlockState(pos.south()).isSolidRender()
             && level.getBlockState(pos.west()).isSolidRender() && level.getBlockState(pos.east()).isSolidRender();
@@ -189,10 +197,10 @@ public final class Seen {
     private boolean isSent(BlockPos pos, int id) {
         long at = pos.asLong();
         int slot = slot(at);
-        return sentType[slot] == id && sentAt[slot] == at && tick - sentTick[slot] < FRESH;
+        return sentType[slot] == id && sentAt[slot] == at && tick - sentTick[slot] < (all ? FRESH_ALL : FRESH);
     }
 
-    /** Notes a block that is seen. Only call it for one that is. */
+    /** Notes a block that is seen. Only call it for one that is, or with see-all. */
     void record(Sight sight, BlockPos pos, BlockState state) {
         int id = id(state);
         if (sight.level != level || isSent(pos, id)) return;

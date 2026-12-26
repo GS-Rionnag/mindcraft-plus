@@ -5,6 +5,8 @@ import { driver, home, server, status } from '../lib/game.js';
 import { connectApp } from '../lib/outside.js';
 import { relay } from '../lib/relay.js';
 
+export const about = 'When the bot looks at something, its view rests there and does not tremble';
+
 export const scene = ['setblock 2 -59 5 emerald_block'];
 
 const TICK = 50;

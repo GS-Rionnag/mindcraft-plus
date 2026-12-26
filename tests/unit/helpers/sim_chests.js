@@ -44,19 +44,22 @@ export class SimChests extends SimBody {
     partOf(at) {
         const { x, y, z } = this.player.pos;
         const eye = [x, y + 1.62, z];
+        let behind = {};
         for (const axis of [1, 0, 2]) {
             const point = at.map(n => n + 0.5);
             point[axis] = eye[axis] > point[axis] ? at[axis] + 0.98 : at[axis] + 0.02;
             const way = point.map((v, i) => v - eye[i]), away = Math.hypot(...way);
             if (away > REACH - 0.1) continue;
-            let seen = false;
+            let seen = false, before = null; // what one sees through but cannot click through
             this._ray(way.map(v => v / away), REACH, (cell, kind, hit) => {
                 seen = hit && cell.every((n, i) => n === at[i]);
-                return hit;
+                if (hit && kind.seen.name === 'glass') before ??= { behind: [...cell], name: 'glass' };
+                return hit && kind.seen.name !== 'glass';
             });
-            if (seen) return Promise.resolve({ x: point[0], y: point[1], z: point[2] });
+            if (seen && before) behind = before;
+            else if (seen) return Promise.resolve({ x: point[0], y: point[1], z: point[2] });
         }
-        return Promise.resolve({});
+        return Promise.resolve(behind);
     }
 
     /** The owner takes the controls. */

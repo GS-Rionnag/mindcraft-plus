@@ -212,11 +212,29 @@ OutsideAgents ─────┘                  src/body/skills/              
 - `ClientLink` listens; the mod connects. Port and token are in `~/.mindcraft-plus/client.json`
   (`MINDCRAFT_CLIENT_FILE` overrides the path). It refuses a wrong token, any browser (an Origin header, or a Host that is not this PC), and a second mod.
 - `skills/mine.js` finds, digs and picks up; `use.js` eats and places; `names.js` knows what "wood" and "grass" mean. They
-  hold the buttons with `hold(keys, on)`, which ties them to one block. `digProblem` in `mine.js` decides what is not safe to dig.
+  hold the buttons with `hold(keys, on)`, which ties them to one or several blocks. `digProblem` in `mine.js` decides what is
+  not safe to dig.
+- `digAll` in `mine.js` is how everything is dug: one press for all blocks within reach. It asks its caller before each block
+  what is still to go, for lava can show behind the last one. `skills/line.js` finds the view that goes through the most of
+  them one behind the other, and how far the view may lean to the next while this one still cracks. The game waits 5 ticks
+  after each block, and the view moves in those. `node tests/client/digging.js` measures the ticks from a break to the next crack.
 - `skills/screen.js` is the hands in an inventory screen. `Work` compares every click with what the game's rules make of it
   (`afterClick`), and after a misclick puts down what is on the cursor and looks again. `inScreen` closes the screen
   whatever happens. `container.js` gets to a chest, table or furnace and opens it, `items.js` equips, discards and uses
   chests, `craft.js` crafts and smelts. Counts in reports come from the player's inventory, not from what was clicked.
+- **The model makes the tactical choices**: whether to fight, hit once, shoot, block, keep away or flee, and down to what health. Each is a task,
+  and each ends with the facts in one line (`situation` in `skills/danger.js`). Only what is too fast for a model is decided in code.
+- `human.js` has what a person's hands can do: reaction time, turning speed, clicks and key changes a second. The mod gets it with `take`.
+- `skills/fight.js` is `attack`, `hitOnce`, `shoot` and `attackPlayer`. `Fight` decides in every state whom to face and where to step: in when
+  the weapon is ready, out while it is not, away from a creeper that is lit. The mod does what a tick late would miss: it follows the
+  creature with the view, clicks when that hits, and lets an arrow go. `skills/evade.js` has `flee`, `keepAway` and `raiseShield`.
+  Who hit from out of view is only guessed, from who stands there after a look. The guess is told as one and used to get away, never to hit.
+  `blowAt` in `foes.js` gives the orders for one blow, and can be used beside a walk. The mod keeps an order to hit until it gets another, so
+  whoever gives one ends with `Stance.rest`. Letting go of `use` with a drawn bow shoots, so take another slot first (`Fight.putBowAway`).
+  `foes.js` tells `isThreat`, who may be hit back, from `attacks`, who is told of and got away from: also a player, a wolf or a golem.
+  `skills/foes.js` says who is a threat, who is spared and what the best weapon is; `skills/footwork.js` which keys lead somewhere while the
+  eyes are on something else, over ground that was seen. A player is attacked only through `attackPlayer`, and the brain gets to that only
+  with a name the owner wrote (`ClientAgent.ownerNamed`), since what other players write reaches the brain too.
 - `recipes.js` knows how to craft and smelt, from `recipes-26.1.2.json`. That is made from the game's own files by
   `tests/make_recipes.js`, because minecraft-data has only one of the possible ingredients for many recipes and nothing on
   smelting. For another version of the game, make the file again.
@@ -238,7 +256,8 @@ OutsideAgents ─────┘                  src/body/skills/              
 - `remember/yours.js` has what the owner told it to leave alone, in their words, in `yours.txt`. The program only adds lines, and the
   owner may edit it. The model says which block is meant, but the ban holds in code: `atBlock` opens nothing that is under one, and `mine.js` does
   not dig it. The brain's commands take the words from the owner's own message, and work only in a turn that it began. Only `leaveAlone` also takes their latest words later,
-  since a goal can go on after one look at the block. `mayOpenAgain` first has the program ask the owner, and lifts the ban only in the turn that their next message begins. What
+  since a goal can go on after one look at the block. `mayOpenAgain` first has the program ask the owner, and lifts the ban only in the turn that their next message begins, unless that is a refusal or the same request again. `Notebook` reads the bans of
+  all bots, from every folder in `memories/`, and lifts one in the file it is in. The other notes are the bot's own. What
   an outside agent says is marked as told by it, and it cannot lift what the owner said.
 - `remember/store.js` writes a file beside the old one, forces it to disk, and keeps the one before for when it is damaged.
 - A server is a new world at every visit, because another world may be behind the same address. The mod names it
@@ -258,8 +277,9 @@ OutsideAgents ─────┘                  src/body/skills/              
   tells while it is in view, and keeps asking for views, so that small things are noticed too while the head turns. It
   begins with the side where such a thing was seen last, else with the side less seen. Within 24 blocks nothing went by
   unnoticed in the game (`node tests/client/look_around.js notice` counts it); further off it looks a second time, slower,
-  before it says that there is none. What was seen before is gone to
-  without looking around. `practice/limits.js` reads the numbers of the person from `human_limits.json`, at every look.
+  before it says that there is none, unless it is a creature or nothing that far can be seen here. `glance` is what one sees
+  at first sight: what was told just now, and what is remembered and still on the screen, since the mod tells a block that
+  stays in view only every 8 seconds. What was seen before is gone to without looking around. `practice/limits.js` reads the numbers of the person from `human_limits.json`, at every look.
 - `skills/walk.js` has `goTo` and `travelTo(ctx, target, near)`, which other skills use to get somewhere. `skills/travel.js`
   does the work: it asks the planner in `path/` for moves over the memory, heads for the furthest block of them that a
   straight line leads to (`skills/ground.js`), and does jumps over gaps, swimming, ladders and doors one at a time. It plans
@@ -285,6 +305,35 @@ OutsideAgents ─────┘                  src/body/skills/              
   time in every state until it has an answer. It knows no body: it gets the blocks through `get(x, y, z)` and gives moves,
   or the point to look at when the way is not known. What each move means is in the comment on `Planning`.
   `path/blocks.js` says what a block is for a body, by name where its heights do not say enough: a new odd block goes there.
+
+### Vision modes
+
+The mode is in the mod (`control/Vision`), which goes by it in everything it sends. Node only hears of it, in `hello` and as
+the event `vision`, and can ask for one thing: `sight`, for the web page. See-all needs the owner's own Enter key in the chat
+screen, because the game runs commands from clicked chat and from dialogs too, and a line that a click wrote there does not count
+(`ChatScreenMixin`). Never add a message that switches it on.
+
+- Messages keep their order: all before a `vision` event is of the old mode. `ClientBody` gives up the questions that are
+  still open, so that no late answer crosses over, and changes `memory`. `sees_all` says which mode it is.
+- `TaskRunner` ends the task and forgets it. That is no stop.
+- `minds.js`: the conversation, goal, timers and what a stop cut off are in a `Mind`, one for sight and a new one for each see-all.
+  `ClientAgent` has them as its fields (see the end of the file), and finds the mind through the period the asking code was
+  begun in. So code that finishes after a switch still writes to its own mind, and that of a see-all that is over takes
+  nothing. New state that the brain learns from goes there too, never on the agent.
+- See-all writes only to `bots/<name>/see_all/`, which is deleted when it ends, by the next start if the process was not there.
+  While it is on, `console` goes to `output.log` in there, prompts are not logged, and what the bot says goes neither to the firehose nor
+  to the game's log. Sessions leave the folder out. A restart in see-all takes it up again.
+- `OutsideAgents` tells each driver of a switch before anything else, and replaces an answer that was begun in the other mode.
+  `told_places.js` keeps hashes of the places and ids they were given in see-all, and in sight a task that names one, or a
+  place within 3 blocks, is refused until it was seen. Places that sight knew or that the agent itself named are left out, and what sight
+  knew around a place is kept too, since the memory of sight does not outlast Node. An old look counts only while the same
+  block is there. Visits to a server count as one world there.
+  Loading a session never takes these refusals back. An agent can still put its knowledge in words, which nothing can stop.
+- Skills are the same in both. They ask for less than everything: `view(range, types, open)` for the nearest 24 of some types, `blocksAt`,
+  and `learnRegion`, a box in the direction of a goal, for the planner. In see-all they do not turn the head to search.
+  For the nearest of a type, `travelTo` takes `BY_TYPE`: when no way is known 10 blocks to the sides it asks for 24, and then
+  gives up without walking about. A place that somebody named gets the long search.
+  The mod spreads each question over ticks, at most 4 ms in each.
 
 ### Outside agents
 
@@ -323,8 +372,10 @@ that is all that holds it back.
 | `MindcraftClient` | Who has control, requests from Node, `/bot`, the label |
 | `input/InputOut` | The only code that acts: hands key, button and mouse-move events to the game's own handlers |
 | `control/Guard` | For each physical event: let it pass, swallow it, or stop the bot. An event is physical unless `InputOut` is sending |
-| `motor/` | Per tick makes the held keys match what was asked; per frame moves the mouse along `AimCurve`, or along `LookRound` while it looks around and comes to rest from that |
-| `reader/` | `Reader`: the player's own state. `Sight`: what a ray from the eye reaches inside the field of view. `Seen`: looks along each tick, for 2 ms, and sends the blocks that are new, changed or not sent for 8 s. `Hands`: what the crosshair is on, where to aim at a block, how fast each tool breaks it |
+| `motor/` | Per tick makes the held keys match what was asked; per frame moves the mouse along `AimCurve`, or along `LookRound` while it looks around and comes to rest from that. Follows a creature by the middle part of its body (`MiddlePart`, over what is in the way by `Heights`), clicks when it is under the crosshair and the weapon is charged, and lets go of a bow when the arrow would hit (`Flight`). Neither goes off when something to spare is in the way, or was a moment ago (`Spared`). `BowInHand`: when to change the slot, so that a drawn bow does not go off because a button came up |
+| `reader/` | `Reader`: the player's own state. `Sight`: what a ray from the eye reaches inside the field of view. `Seen`: looks along each tick, for 2 ms, and sends the blocks that are new, changed or not sent for 8 s. `Looks`: what one sees of a creature, such as whether it is tame, angry or draws a bow. A name goes along only when the game shows it. Of others comes just `named`, for sparing them: do not tell the model. `Hurt`: from where the player was hurt, and by whom if that is in view. `Hands`: what the crosshair is on, where to aim at a block, how fast each tool breaks it |
+| `control/Vision` | The vision mode, and whether the owner typed the command for it |
+| `reader/Everything` | For see-all: the nearest blocks of each type, a box of blocks, and all entities, read from the loaded chunks |
 | `screen/` | `Screens`: which open screen is the bot's own, clicks in it, and closing it without a loss. `ScreenReader`: what it shows. `CursorPath`: the way of the cursor |
 | `link/Link` | Connects, retries every 2 s, and drops a connection that is silent for 5 s |
 | `buildSrc/` | `checkInputOnly`: reads the compiled mod and allows only members listed in `input-only-allowed.txt`. `checkInputOnlyCatches` runs it on `src/violations/`, which must all be caught |
@@ -334,14 +385,18 @@ that is all that holds it back.
   in the background. `Guard` reads the real focus.
 - Node gets the player's state every tick, and the world only on request: `view` (a grid of rays over the view),
   `blocks` (which of these positions are seen), and `dig` and `part` about one seen block. All answer from `Sight`, as does
-  `target` in the state, so nothing else leaves the client.
+  `target` in the state, so nothing else leaves the client in sight mode. In see-all `Everything` answers, and `region` is there too.
 - A screen is the bot's own only when it opened just after the bot asked for one. Any other makes the bot wait. When the
   owner takes over, `Screens.leave` closes the bot's screen in the same tick. The server gives back what is on the cursor
   and in the crafting grid, and drops what has no room, so that is clicked into a slot that takes it first; if there is
   none, the screen stays open and the owner is told.
 - Where a slot is on the screen is found by asking the screen which slot is under a point, so GUI scale, window size and an
   open recipe book need no arithmetic of ours. Every click is made only while the cursor is over its slot.
-- `Motor` lets go of the mouse buttons in the tick the crosshair leaves the block they were asked for. Node would be late.
+- `Motor` decides each tick whether a mouse button may stay down, for Node would be late. Use is let go when the crosshair
+  leaves the blocks it was asked for. Attack stays down over others, as a person holds it while turning to the next block.
+  `AttackHold` lets go when one that is to stay has cracked for half its breaking time, or would break at once, and never
+  begins a press on such a block or on a creature. In a fight it is up:
+  a blow is a click of its own.
 - `Leftovers` keeps letting go after the bot lost control, until the game shows every key up: it drops a release while it loads
   resource packs, and turns toggled keys on again when chat closes. What the owner presses is left alone.
 - `AimCurve` rests once the view is on the target, and starts again only when it is nearly off it. How far that is comes from

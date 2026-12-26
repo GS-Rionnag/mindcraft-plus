@@ -7,7 +7,7 @@ import path from 'path';
 import process from 'process';
 import { WebSocketServer } from 'ws';
 
-const PROTOCOL = 9; // the mod's number for the messages below. Both change together
+const PROTOCOL = 16; // the mod's number for the messages below. Both change together
 const DEFAULT_PORT = 8790;
 const PING_MS = 1000; // the mod lets go of everything when it hears nothing for 5 seconds
 const SILENCE_MS = 5000;
@@ -47,7 +47,7 @@ export class ClientLink extends EventEmitter {
         this.token = Buffer.from(`Bearer ${token}`);
         this.socket = null;
         this.next_id = 1;
-        this.asked = new Map(); // id: {resolve, reject, timer}
+        this.asked = new Map(); // id: {op, resolve, reject, timer}
     }
 
     /** Starts listening. Rejects when the port is taken, as by another bot that plays through a client. */
@@ -134,6 +134,16 @@ export class ClientLink extends EventEmitter {
         }
     }
 
+    /** Gives up on the questions of these kinds that are not answered yet. An answer that still comes reaches nobody. */
+    giveUp(ops, why) {
+        for (const [id, { op, reject, timer }] of [...this.asked]) {
+            if (!ops.includes(op)) continue;
+            this.asked.delete(id);
+            clearTimeout(timer);
+            reject(new Error(why));
+        }
+    }
+
     /** Asks the mod for something, and gives its answer. */
     ask(op, params = {}) {
         return new Promise((resolve, reject) => {
@@ -143,7 +153,7 @@ export class ClientLink extends EventEmitter {
                 this.asked.delete(id);
                 reject(new Error(`The Minecraft client did not answer (${op}).`));
             }, ANSWER_MS);
-            this.asked.set(id, { resolve, reject, timer });
+            this.asked.set(id, { op, resolve, reject, timer });
             this.socket.send(JSON.stringify({ id, op, ...params }));
         });
     }

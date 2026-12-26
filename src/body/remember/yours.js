@@ -37,10 +37,12 @@ function bansIn(lines) {
 export class Yours {
     /**
      * @param {string | null} file - without one the bans last until the program ends.
-     * @param {function(string)} tell - says something to the owner.
+     * @param {function(string) | null} tell - says something to the owner. Without it this is the file of another bot, which may
+     *   be running: nothing is put right in it, and lines are only added.
      */
     constructor(file, tell) {
         this.file = file;
+        this.own = tell !== null;
         this.tell = tell;
         this.copy = new KeptFile(file && `${file}.copy`); // to see what the owner changed, and for when the file is damaged
         this.lines = null; // as read last
@@ -122,6 +124,10 @@ export class Yours {
     _take(text) {
         const before = this.last_copy ?? this.copy.read();
         const damaged = !text || text.includes('\0');
+        if (!this.own) {
+            this.lines = linesOf(damaged ? before ?? '' : text);
+            return true;
+        }
         if (damaged && before) {
             if (this.lines) {
                 this.damaged_since ??= Date.now();

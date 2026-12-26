@@ -7,6 +7,7 @@ import test from 'node:test';
 import { Notebook } from '../../src/body/remember/notebook.js';
 import { TASKS } from '../../src/body/skills/index.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
+import { SeeingBody } from './helpers/seeing_body.js';
 import { SimChests } from './helpers/sim_chests.js';
 import { SimWorld } from './helpers/sim_body.js';
 
@@ -193,4 +194,72 @@ test('a ban on a small chest that became half of a double one keeps it shut from
         before: notes => assert.ok(notes.forbid([0, 64, 5], 'never take from my chest').done) }, GET_IRON);
     assert.deepEqual(opened, []);
     assert.match(results[0].message, /never take from my chest/);
+});
+
+const glass = (x1, x2, y, z) => Object.fromEntries(Array.from({ length: x2 - x1 + 1 }, (_, i) => [`${x1 + i},${y},${z}`, 'glass']));
+const IRON = [{ slot: 0, name: 'iron_ingot', count: 40 }];
+
+test('a chest under a window at the back wall is reached from every side', async t => {
+    const blocks = { ...house(), ...glass(8, 10, 65, 12) };
+    for (let i = 0; i < 12; i++) {
+        const angle = i * Math.PI / 6;
+        const start = { x: 9.5 + 15 * Math.sin(angle), z: 9.5 + 15 * Math.cos(angle) };
+        const { results, opened } = await day(t, folder(t), { boxes: { '9,64,11': IRON }, blocks, start, before: notes => notes.noteChest(chestAt(9, 64, 11), { iron_ingot: 40 }, false) }, GET_IRON);
+        assert.equal(results[0].status, 'done', `start ${i}: ${results[0].message}`);
+        assert.deepEqual(opened, ['9,64,11']);
+    }
+});
+
+test('a double chest it cannot get to counts once, and its own chest further on is tried', async t => {
+    const inside = [], boxes = { '9,64,10': inside, '10,64,10': inside, '-4,64,7': IRON };
+    const blocks = { ...house(), ...glass(7, 12, 64, 6), ...glass(7, 12, 65, 6), '9,64,10': 'chest facing=north joined=east', '10,64,10': 'chest facing=north joined=west' };
+    const { results: [{ status, message }], opened } = await day(t, folder(t), { boxes, blocks, start: { x: 9.5, z: -0.5 } }, GET_IRON);
+    assert.equal(status, 'done', message);
+    assert.deepEqual(opened, ['-4,64,7']);
+});
+
+test('it says that it remembers iron in a chest that did not open, when another one had none', async t => {
+    const { results: [{ status, message }] } = await day(t, folder(t), { boxes: { '0,64,5': IRON, '5,64,5': [{ slot: 0, name: 'dirt', count: 1 }] }, before: (notes, body) => {
+        notes.noteChest(chestAt(0, 64, 5), { iron_ingot: 9 }, false);
+        const open = body.containerOpens.bind(body);
+        body.containerOpens = () => {
+            const at = body.state.target?.block?.join();
+            body.stuck_lid = at === '0,64,5';
+            return open();
+        };
+    } }, GET_IRON);
+    assert.equal(status, 'failed');
+    assert.match(message, /You remember iron_ingot in one that you did not get open\. The chest at \(0, 64, 5\) did not open/);
+});
+
+test('a barrel right under the ceiling is reached from the floor above', async t => {
+    const blocks = house(); // its roof is the floor above, with stairs outside
+    for (let i = 0; i < 4; i++) for (let y = 64; y <= 64 + i; y++) blocks[`${13 - i},${y},5`] = 'oak_planks';
+    const { results: [{ status, message }] } = await day(t, folder(t), { boxes: { '9,66,11': IRON }, name: 'barrel', blocks, start: { x: 9.5, y: 68, z: 9.5 },
+        before: notes => notes.noteChest({ name: 'barrel', block: [9, 66, 11] }, { iron_ingot: 40 }, false) }, GET_IRON);
+    assert.equal(status, 'done', message);
+});
+
+/** Switches see-all on for a body that is about to begin. */
+const seeAll = (body) => {
+    for (const name of ['_look', '_learn', 'learnRegion', 'view']) body[name] = SeeingBody.prototype[name];
+    Object.assign(body, { sees_all: true, entities: [], parts: 0, has: new Set() });
+};
+
+test('with see-all a chest behind other blocks ends nothing, and banned barrels do not use up the tries', async t => {
+    const shut = { ...house(), '9,64,6': 'oak_planks', '9,65,6': 'oak_planks' };
+    const walled = await day(t, folder(t), { boxes: { '9,64,9': [], '-8,64,2': IRON }, blocks: shut, start: { x: 9.5, z: 3.5 }, before: (notes, body) => seeAll(body) }, GET_IRON);
+    assert.equal(walled.results[0].status, 'done', walled.results[0].message);
+    assert.deepEqual(walled.opened, ['-8,64,2']);
+    assert.equal(walled.notes.near(HERE).length, 0, 'nothing of see-all is noted');
+
+    const own = '0,64,9', banned = [[-3, 64, 3], [-1, 64, 3], [1, 64, 3], [3, 64, 3]];
+    const boxes = { ...Object.fromEntries(banned.map(at => [at.join(), IRON])), [own]: IRON };
+    const { results, opened } = await day(t, folder(t), { boxes, name: 'barrel', before: async (notes, body) => {
+        while (banned.some(at => !body.memory.get(...at))) await body.nextState();
+        for (const at of banned) assert.ok(notes.forbid(at, 'not mine').done);
+        seeAll(body);
+    } }, GET_IRON);
+    assert.equal(results[0].status, 'done', results[0].message);
+    assert.deepEqual(opened, [own]);
 });

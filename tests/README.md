@@ -4,7 +4,7 @@ Five kinds, from quick to thorough. None needs a language model or an API key.
 
 | what | where | needs | run with |
 | --- | --- | --- | --- |
-| Unit tests | `unit/` | nothing | `npm test` |
+| Unit tests | `unit/` | nothing | `npm test`. A file that takes over 45 minutes is ended as hung, but on Windows only a hanging test is named and nothing ends: the longest takes up to 14 on a busy machine |
 | In-world tests | `agent/` | a Minecraft world with cheats | `npm run test:agent` |
 | Client test | `client/` | nothing, see below | `npm run test:client` |
 | Practice courses | `client/courses/` | nothing | `node tests/client/courses/run.js` |
@@ -39,7 +39,17 @@ they share.
 and GUI scales, without an agent: `node tests/client/screens.js [--times 5] [scene ...]`. After each scene the items the
 server has must add up. `client/hands.js` does the same kind of thing for digging, eating and placing.
 
+`client/fights.js` fights zombies, skeletons, spiders and creepers by day and night, one and several, in survival on normal difficulty,
+and is stopped by the owner halfway: `node tests/client/fights.js [--times 5] [case ...]`, and `--list` names the cases. It says for each how
+often the bot won and died. `tests/unit/fight.test.js` plays the same decisions against simulated creatures in seconds, and `fight_hard.test.js` what went wrong once.
+`helpers/sim_fight.js` does what the mod and the game do with an order: keep it so when they change.
+
 To run test clients from two worktrees at once, give each another `CLIENT_TEST_SLOT` (0, 1, ...), which moves its ports.
+
+## Watching the tests
+
+`npm run wall` serves a page on http://127.0.0.1:8600 with every client test that runs on this PC and on the second test machine:
+a live picture, what it is about, what the bot does, and a way to say what looks wrong. It also plays films of the bot frame by frame, for notes to stretches of them. See [wall/README.md](wall/README.md).
 
 ## Practice courses
 

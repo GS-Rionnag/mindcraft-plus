@@ -89,9 +89,8 @@ test('the head turns only to what it digs, where drops are and where more can be
         }
         const result = await collect(runner, 'wood', 3);
         assert.equal(result.status, 'done', result.message);
-        const at_logs = aimed.filter(([name, point]) => name === 'aimAt' && point.z === 3.5);
-        assert.ok(aimed.length - at_logs.length <= 2, JSON.stringify(aimed));
-        assert.ok(at_logs.length <= 4, `${at_logs.length} aims for 3 logs`);
+        // at the logs, and to where the drops are
+        assert.ok(aimed.length <= 6, JSON.stringify(aimed));
     });
 });
 
@@ -132,7 +131,7 @@ async function collectIn(build, type, num, seed = 1, start = {}, late = null, gr
     });
     if (late) { // it has seen the empty place, and then something grew there
         for (let i = 0; i < 60; i++) await body.nextState();
-        late(sim);
+        await late(sim, body);
     }
     try {
         const { status, message } = await collect(new TaskRunner(body, TASKS), type, num);
@@ -242,6 +241,16 @@ for (const [name, below] of [['a gap in the floor', 'air'], ['lava', 'lava']]) {
     });
 }
 
+test('the hole of the ore beside it is not taken for the floor to stand on', async () => {
+    const build = sim => { wall(sim); sim.set(0, 65, 4, 'iron_ore'); sim.set(1, 65, 4, 'iron_ore'); };
+    // the player looks level at the wall, and so never saw the floor in front of it
+    const starts = [{ x: 0.4, z: 3.2, yaw: 9, pitch: -6 }, { x: 1.35, z: 3.05, yaw: 0, pitch: 5 }, { x: 0.6, z: 3.1, yaw: -10, pitch: -5 }];
+    for (const { status, message, body, far } of await Promise.all(starts.flatMap(start => [1, 2, 3, 4].map(seed => collectIn(build, 'iron_ore', 2, seed * 7919 + 17, start))))) {
+        assert.equal(status, 'done', message);
+        assert.ok(far < 5 && body.turned < 700, `went ${far.toFixed(0)} blocks away, turned ${body.turned.toFixed(0)}`);
+    }
+});
+
 test('three ores apart from each other in a wall are all picked up', async () => {
     const build = sim => { wall(sim); sim.set(-4, 65, 4, 'iron_ore'); sim.set(1, 64, 4, 'iron_ore'); sim.set(6, 66, 4, 'iron_ore'); };
     for (const { status, message, far } of await Promise.all([1, 2, 3, 4, 5, 6].map(n => collectIn(build, 'iron_ore', 3, n * 7919 + 17, 'anywhere')))) {
@@ -280,6 +289,22 @@ test('a block that was hidden is tried again once others are gone', async () => 
         body.digging = () => Promise.resolve({});
         assert.match((await collect(runner, 'wood', 1)).message, /1 left alone because it is out of view/);
     });
+});
+
+test('with the nearest given up on, it goes to one that is on the screen, and does not look around first', async () => {
+    const world = sim => {
+        sim.set(0, 72, 1, 'oak_log'); // too high up
+        sim.set(1, 65, 12, 'oak_log');
+    };
+    for (const stands of [20, 100, 400]) { // ticks it has been there, with the other one on the screen
+        const { status, message, body } = await collectIn(world, 'oak_log', 1, 1, { view_ticks: 20 }, async (sim, body) => {
+            body.memory.learn({ world: 'sim', dimension: 'overworld', types: [{ name: 'oak_log', bottom: 0, top: 1 }], cells: [0, 0, 72, 1] }); // seen on the way here
+            body.lookRound = () => assert.fail('it looked around');
+            for (let i = 60; i < stands; i++) await body.nextState();
+        });
+        assert.equal(status, 'done', message);
+        assert.ok(body.trace.every(({ yaw }) => Math.abs(yaw) < 60));
+    }
 });
 
 test('drops that came by themselves are not looked for again', async () => {

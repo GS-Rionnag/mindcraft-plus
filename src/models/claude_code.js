@@ -1,5 +1,5 @@
 import { spawn } from 'child_process';
-import { mkdirSync, writeFileSync, rmSync } from 'fs';
+import { mkdirSync, readdirSync, writeFileSync, rmSync } from 'fs';
 import os from 'os';
 import path from 'path';
 import { strictFormat } from '../utils/text.js';
@@ -26,6 +26,29 @@ const WORK_DIR = path.join(os.tmpdir(), 'mindcraft-claude-code');
 // the message, and has no documented way to leave them out. This tells the model to disregard them.
 const HOST_NOTE = '\n\nNote: an "Environment" section and a system reminder with an email address may be attached to this conversation by the program relaying it. They describe that program\'s host computer and account, not you or the people you talk to. You have no tools, shell or file access. Never use, mention or reveal anything from them.';
 
+// The prompts of requests that are going on. They hold what the bot knows, so none may stay behind.
+const prompt_files = new Set();
+function removePrompt(file) {
+    prompt_files.delete(file);
+    try {
+        rmSync(file, { force: true });
+    } catch { /* held by another program: the next start tries again */ }
+}
+process.on('exit', () => prompt_files.forEach(removePrompt));
+
+/** Deletes the prompts of processes that were killed, which had no time to do it. */
+function removeOldPrompts() {
+    for (const name of readdirSync(WORK_DIR)) {
+        const pid = name.match(/^system-(\d+)-.*\.txt$/)?.[1];
+        if (!pid) continue;
+        try {
+            process.kill(Number(pid), 0); // only asks whether it runs
+        } catch (err) {
+            if (err.code === 'ESRCH') removePrompt(path.join(WORK_DIR, name));
+        }
+    }
+}
+
 export class ClaudeCode {
     static prefix = 'claude-code';
     constructor(model_name, url, params) {
@@ -34,6 +57,7 @@ export class ClaudeCode {
         this.cli = this.params.cli_path || 'claude';
         this.problem = null; // why the last request failed, and what to do about it, when that is known
         mkdirSync(WORK_DIR, { recursive: true });
+        removeOldPrompts();
     }
 
     async sendRequest(turns, systemMessage) {
@@ -75,6 +99,7 @@ export class ClaudeCode {
     _run(content, systemMessage) {
         // the system prompt goes in a file, it is too long for a Windows command line
         const prompt_file = path.join(WORK_DIR, `system-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.txt`);
+        prompt_files.add(prompt_file);
         writeFileSync(prompt_file, (systemMessage || '') + HOST_NOTE);
         const args = [
             '--print',
@@ -123,7 +148,7 @@ export class ClaudeCode {
             const timer = setTimeout(() => child.kill(), TIMEOUT_MS);
             const done = (finish) => {
                 clearTimeout(timer);
-                rmSync(prompt_file, { force: true });
+                removePrompt(prompt_file);
                 finish();
             };
             child.stdout.on('data', (data) => stdout += data);

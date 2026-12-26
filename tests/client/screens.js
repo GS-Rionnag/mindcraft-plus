@@ -16,6 +16,7 @@ import { TaskRunner } from '../../src/body/task_runner.js';
 import { killAll, seconds, sleep, until } from './lib/checks.js';
 import { KEY, driver, endGame, newWorld, pace, press, release, removeWorld, server, startGame, status } from './lib/game.js';
 import { RELAY_PORT, game, removeTemp, token } from './lib/places.js';
+import { about, checked, part, watchRunner } from './lib/wall.js';
 
 const args = process.argv.slice(2);
 const tracing = args.includes('--trace') && args.splice(args.indexOf('--trace'), 1).length > 0;
@@ -40,6 +41,7 @@ function startBot(notes) {
     link.removeAllListeners();
     body = new ClientBody(link, notes);
     runner = new TaskRunner(body, TASKS);
+    watchRunner(runner);
     real_click = body.clickSlot.bind(body);
     body.clickSlot = async (index, options) => {
         clicks++;
@@ -254,7 +256,11 @@ const SCENES = {
         await withNotes(async folder => {
             const goHome = () => good('goTo', { target: { block_loc: [0, -60, 6] }, closeness: 1 });
             await goHome();
-            await sleep(500);
+            await body.takeControl();
+            for (const yaw of [-60, 60]) { // the owner's home is a place it has had a look at
+                await body.aimAlong(yaw, 20);
+                await sleep(1000);
+            }
             const { done, text: answer } = body.notes.namePlace('home', [0, -60, 6]);
             if (!done || !/I know 5/.test(answer)) throw new Error(answer);
             const names = Object.keys(things);
@@ -525,8 +531,34 @@ async function reset({ width, height, scale, book }) {
     await sleep(100);
 }
 
+/** What each scene is about, for the page that shows running tests. */
+const ABOUT = {
+    craft: 'Crafts in the inventory and at a table',
+    slips: 'Crafts although its hand slips now and then',
+    armour: 'Puts on armour and a shield',
+    chest: 'Takes things out of a chest and puts others in',
+    iron: 'Looks for iron in chests, and after a restart goes straight to the right one',
+    house: 'Finds its way in to a chest it knows inside a house',
+    row: 'Tells three double chests in a row apart',
+    barrel: 'Leaves the barrel of the owner shut',
+    home: 'Comes home, and tells of the one thing that is gone, or says nothing',
+    full: 'Works in a chest with full pockets',
+    smelt: 'Smelts in a furnace',
+    clear: 'Empties a furnace',
+    discard: 'Throws things away',
+    owner: 'The owner stops it in the middle of crafting, and nothing is lost',
+    lag: 'Crafts on a slow server',
+    refused: 'The server takes a click back',
+    broken: 'The chest is broken while the bot uses it',
+    owner_boxes: 'The owner stops it at a chest or furnace, and nothing is lost',
+    owner_full: 'The owner stops it with an item on the cursor and full pockets',
+    no_room: 'Stopped with no room for the item on the cursor',
+    not_own: 'The server opens a menu that is not for the bot',
+};
+
 async function main() {
     const chosen = args.length ? args : Object.keys(SCENES);
+    about('The bot works in inventory screens, chests and furnaces, and no item may be lost');
     await link.listen();
     await startGame();
     await driver('pause_unfocused', { on: false }); // the server stands still in a paused game
@@ -536,7 +568,8 @@ async function main() {
     for (const command of ['difficulty easy', 'gamerule spawn_mobs false', 'gamerule random_tick_speed 0', 'time set noon']) await server(command);
     console.log(`the world is ready after ${seconds()} s`);
     let failures = 0;
-    for (const name of chosen) {
+    for (const [i, name] of chosen.entries()) {
+        part({ n: i + 1, of: chosen.length, name: name.replaceAll('_', ' '), about: ABOUT[name] });
         let went_well = 0;
         const took = [];
         let disturbed = 0;
@@ -568,6 +601,7 @@ async function main() {
             await driver('screenshot', { name: `screens-${name}-${round + 1}.png` });
         }
         failures += times - went_well;
+        checked(ABOUT[name] ?? name, went_well === times, `${went_well} of ${times} times`);
         console.log(`${went_well === times ? 'PASS' : 'FAIL'}  ${name}: ${went_well} of ${times}  [${took.join(', ')} s]${disturbed ? `, ${disturbed} disturbed and done again` : ''}`);
     }
     console.log(`      ${await pace()}`);

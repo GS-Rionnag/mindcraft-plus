@@ -151,8 +151,8 @@ test('a name moves with the owner\'s word, is known the next day, and can be for
     be({ x: 100.5 });
     assert.doesNotMatch(lines('hello'), /- "home"/);
     assert.match(lines('hello'), /Places with a name here: "home"/);
-    assert.match(lines('owner: go home!'), /- "home" \(0, 64, 0\), 101 blocks away\. Last here just now/);
-    assert.match(recall('home'), /101 blocks away/);
+    assert.match(lines('owner: go home!'), /- "home" \(0, 64, 0\), 100 blocks away\. Last here just now/);
+    assert.match(recall('home'), /100 blocks away/);
     assert.match(notes.namePlace('My Home', [100, 64, 0]).text, /Before, that was \(0, 64, 0\)/);
     see(gone(DOOR));
     assert.deepEqual(notes.news, [], 'nobody lives there now');
@@ -256,7 +256,7 @@ test('the owner\'s own word names a place, where they were when they said it, an
         assert.match(agent.told.join('\n'), /did not say "Tom's house"/);
         await turn(() => {
             agent.hear('owner', 'This is HOME!');
-            t.body.state.x += 30; // they walk on while the model thinks
+            t.body.state = { ...t.body.state, x: t.body.state.x + 30 }; // they walk on while the model thinks
         }, name('home'));
         assert.deepEqual(notes._spots().map(({ at, by }) => ({ at, by })), [{ at: [0, 64, 0], by: null }]);
         assert.ok(agent.said.some(text => /"home" is here from now on, at \(0, 64, 0\)/.test(text)), 'read back by the program');
