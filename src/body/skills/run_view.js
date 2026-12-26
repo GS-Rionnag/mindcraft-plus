@@ -7,7 +7,7 @@ const DEEP = 10; // degrees more, which still show the way ahead
  * not nod. Every skill that walks takes it from here.
  * @param {Object} hands - the person of human_limits.json.
  * @param {boolean} uphill - whether a step up comes soon.
- * @param {boolean} low - whether the way goes down, or through places not seen before: what is right behind an edge or round a bend
+ * @param {boolean} low - whether it is in a tunnel with places not seen before: what is right behind an edge or round a bend
  *   shows only to a lower view.
  * @param {boolean} deep - whether a look at the ground just took it lower than that. It stays there for a while, and then comes up in one move.
  */
