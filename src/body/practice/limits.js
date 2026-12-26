@@ -11,7 +11,8 @@ const FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../h
 const LIMITS = {
     run_view_up: [-10, 10],
     run_view_down: [5, 35],
-    run_view_rest_ms: [0, 10000],
+    run_view_slope: [5, 35],
+    run_view_slope_blocks: [0, 100],
     run_view_glimpse_ms: [0, 10000],
 };
 

@@ -1,14 +1,17 @@
 {
     "about": [
         "What the bot can do of what a person's hands and eyes do. It goes as fast as it can within these.",
-        "Change a number and save. It holds from the next time on, with nothing to restart.",
+        "Change a number and save. It holds from the next walk on, with nothing to restart.",
         "run_view_up, run_view_down: how many degrees below straight ahead it looks while it walks or runs over level ground, at least and at most. With 35 only the next few blocks show.",
-        "run_view_rest_ms: how long it keeps looking down after a step down, before it looks ahead again. run_view_glimpse_ms: the same after a look at ground it had not seen."
+        "run_view_slope: the same, at least, where the way goes down or leads through places it has not seen, such as a tunnel. Lower than 20, it no longer sees what is right behind an edge and falls behind on slopes.",
+        "run_view_slope_blocks: for how many blocks after the last such place it keeps looking there. With fewer the head goes up and down more often.",
+        "run_view_glimpse_ms: how long the first look at the ground takes, where a walk begins."
     ],
     "person": {
         "run_view_up": 0,
         "run_view_down": 10,
-        "run_view_rest_ms": 1250,
+        "run_view_slope": 22,
+        "run_view_slope_blocks": 40,
         "run_view_glimpse_ms": 500
     }
 }

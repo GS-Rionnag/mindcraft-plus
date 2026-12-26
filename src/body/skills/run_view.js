@@ -7,9 +7,10 @@ const STEEP = 35; // degrees down that still show the way ahead
  * not nod. Every skill that walks takes it from here.
  * @param {Object} hands - the person of human_limits.json.
  * @param {boolean} uphill - whether a step up comes soon.
- * @param {boolean} down - whether there is a reason to look down at the steps.
+ * @param {boolean} low - whether the way goes down, or through places not seen before: what is right behind an edge or round a bend
+ *   shows only to a lower view.
  */
-export function runView(hands, uphill, down) {
-    if (uphill) return [UPHILL, hands.run_view_down];
-    return [hands.run_view_up, down ? STEEP : hands.run_view_down];
+export function runView(hands, uphill, low) {
+    if (uphill) return [UPHILL, low ? hands.run_view_slope + 10 : hands.run_view_down];
+    return low ? [hands.run_view_slope, hands.run_view_slope + 10] : [hands.run_view_up, hands.run_view_down];
 }

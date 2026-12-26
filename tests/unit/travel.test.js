@@ -212,21 +212,41 @@ test('with see-all the eyes rest at the same height', async () => {
     assert.ok(Math.max(...pitches) < person().run_view_down + 2, `${Math.max(...pitches)}`);
 });
 
-test('in a tunnel with bends, where there is always more to see, it does not keep looking at the floor', async () => {
-    const rest = person().run_view_down;
-    for (const side of [-1, 1]) {
-        const world = new SimWorld();
-        world.fill(-20, 64, -4, 20, 70, 40, 'stone');
-        world.fill(-1, 64, -2, 1, 66, 1, 'air');
-        world.fill(0, 64, 2, 0, 65, 14, 'air');
-        world.fill(Math.min(0, side * 7), 64, 14, Math.max(0, side * 7), 65, 14, 'air');
-        world.fill(side * 7, 64, 14, side * 7, 65, 26, 'air');
-        const result = await go(world, [side * 7, 64, 26], { start: { pitch: 0 } });
-        near(result, [side * 7, 64, 26]);
-        const pitches = result.trace.slice(20).map(state => state.pitch);
-        const low = pitches.filter(pitch => pitch > rest + 5).length / pitches.length;
-        assert.ok(low < 0.4, `it looks down for ${Math.round(low * 100)} of 100 parts of the way`);
+/** How often the head goes 8 degrees or more one way and back again within three seconds. */
+function count(pitches) {
+    let nods = 0, from = 0;
+    for (let i = 60; i < pitches.length; i++) {
+        const part = pitches.slice(Math.max(from, i - 60), i + 1);
+        if (nod(part) < 8) continue;
+        nods++;
+        from = i;
     }
+    return nods;
+}
+
+test('the view rests at one height for a whole slope, tunnel or staircase, and does not nod at every step', async () => {
+    const slope = (every) => new SimWorld((x, z) => 90 - Math.max(0, Math.floor(z / every)));
+    const tunnel = new SimWorld();
+    tunnel.fill(-20, 64, -4, 20, 70, 50, 'stone');
+    tunnel.fill(-1, 64, -2, 1, 66, 1, 'air');
+    for (const [x1, z1, x2, z2] of [[0, 2, 0, 14], [0, 14, 7, 14], [7, 14, 7, 26], [3, 26, 7, 26], [3, 26, 3, 40]]) tunnel.fill(x1, 64, z1, x2, 65, z2, 'air');
+    const stairs = new SimWorld((x, z) => x === 0 && z >= 0 ? 63 + Math.min(20, Math.max(0, z - 2)) : z < 0 && z > -3 && Math.abs(x) < 2 ? 63 : 95);
+    for (const [what, world, y, to, most] of [
+        ['a step down every 5 blocks', slope(5), 91, [0, 81, 53], 0], ['every 8 blocks', slope(8), 91, [0, 85, 53], 0], ['every 14 blocks', slope(14), 91, [0, 88, 53], 0],
+        ['a tunnel', tunnel, 64, [3, 64, 40], 0], ['up a staircase', stairs, 64, [0, 84, 30], 1],
+    ]) {
+        const result = await go(world, to, { start: { y } });
+        near(result, to);
+        const nods = count(result.trace.slice(45).map(state => state.pitch));
+        assert.ok(nods <= most, `${what}: ${nods} nods`);
+    }
+});
+
+test('the eyes go down before a step down, so that it runs down a slope without a stop', async () => {
+    const result = await go(new SimWorld((x, z) => 90 - Math.max(0, Math.floor((z - 20) / 3))), [0, 78, 55], { start: { y: 91 } });
+    near(result, [0, 78, 55]);
+    const at_edge = result.trace.find(state => state.z > 21);
+    assert.ok(at_edge.pitch > 20, `it looks ${at_edge.pitch} degrees down at the first edge`);
 });
 
 test('past the corner of a flight of steps is no straight line up it', () => {
