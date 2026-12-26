@@ -151,6 +151,13 @@ test('goes down a ladder of which it saw only the top, and not to look elsewhere
     assert.deepEqual([look.x, look.y, look.z], [9.5, 5.5, 1.5]);
 });
 
+test('finds a way from the very edge of a block with a vine over it', () => {
+    // in a treetop: two hundredths of a block of its foot are on the leaves, and its middle is over a drop
+    const { world } = draw(['#####', '##   ', '#v   ', '#v   '], { v: 'vine' });
+    const { status } = plan({ world, from: { x: 2.28, y: 2, z: 0.5 }, goal: { x: 4.5, y: 1, z: 0.5, radius: 0.4 } });
+    assert.equal(status, 'found');
+});
+
 test('climbs out through an open trapdoor over a ladder, not a shut one', () => {
     const hatch = (state) => draw(['####', 'Sl##', ' l##', ' t##', '   G'], { l: 'ladder[facing=west]', t: `oak_trapdoor[facing=west,half=bottom,open=${state}]` });
     found(hatch(true));
