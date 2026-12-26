@@ -220,18 +220,24 @@ export class Companion {
     /**
      * Waits for somebody who was on the way here when they went out of view, such as behind the end of the wall that it stepped round.
      * To go and look for them would be to walk into them.
-     * @returns {Promise<boolean>} whether they came into view.
+     * @returns {Promise<boolean>} whether they came into view, or their name tag did.
      */
     async _letCome(over) {
         const { track } = this;
         let state = await this.ctx.nextState();
-        const off = { x: state.x - track.at.x, z: state.z - track.at.z }, away = Math.hypot(off.x, off.z);
-        if (!track.moving || away > COMING || (off.x * track.velocity.x + off.z * track.velocity.z) / track.speed < away * 0.7) return track.in_view;
-        for (let left = away / track.speed + LATE; left > 0 && !track.in_view && !over(state); left--) {
+        if (!this._isOnTheWay(state)) return track.found;
+        for (let left = flatDistance(state, track.at) / track.speed + LATE; left > 0 && !track.found && !over(state); left--) {
             await this.rest(state);
             state = await this.ctx.nextState();
         }
-        return track.in_view;
+        return track.found;
+    }
+
+    /** Whether they were going about in its direction when last seen, from near. */
+    _isOnTheWay(state) {
+        const { track } = this;
+        const off = { x: state.x - track.at.x, z: state.z - track.at.z }, away = Math.hypot(off.x, off.z);
+        return track.moving && away <= COMING && (off.x * track.velocity.x + off.z * track.velocity.z) / track.speed >= away * 0.7;
     }
 
     /** A place a little further the way they went, by the ground that was seen there, or null. */
@@ -428,9 +434,9 @@ class Follower extends Companion {
         this.ctx.log(`You followed ${track.name} for ${this.seconds} seconds. They are at ${at(track.at)}, ${distance(track.at, state).toFixed(0)} blocks from you.`);
     }
 
-    /** Behind a wall they are not near, however few blocks it is. */
+    /** Behind a wall they are not near, however few blocks it is. But whose name tag comes nearer is let come, as in _letCome. */
     _isAway(state) {
-        return !this.track.in_view || this.gap(state) > this.keep + SETS_OFF;
+        return this.track.in_view ? this.gap(state) > this.keep + SETS_OFF : !this._isOnTheWay(state);
     }
 
     /** It found no way to them, and nothing has changed since. */
@@ -509,7 +515,7 @@ class Follower extends Companion {
             if (before) walked += flatDistance(before, state);
             before = state;
             if (track.moving && distance(from, track.ground) > 3) [from, walked] = [track.ground, 0];
-            if (track.in_view && (track.comesAt(state, COMING) || distance(track.at, state) < TOO_NEAR)) return 'near';
+            if (track.in_view ? track.comesAt(state, COMING) || distance(track.at, state) < TOO_NEAR : track.found && this._isOnTheWay(state)) return 'near';
             return walked > SEARCH + 2 * this.keep ? 'far' : this.over();
         };
         let open = 0;

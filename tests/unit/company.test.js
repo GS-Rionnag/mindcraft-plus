@@ -213,7 +213,7 @@ for (const tag of [null, () => 'Friend']) test(`in a passage one wide it backs o
     assert.ok(body.pushed <= 2, `${body.pushed} ticks in each other`);
 });
 
-test('it does not get into the way of somebody who comes through a passage', async () => {
+for (const tag of [null, () => 'Friend']) test(`it does not get into the way of somebody who comes through a passage${tag ? ', with a name tag' : ''}`, async () => {
     // It may not have seen the ground behind it. Or it has, steps round the end of the wall, and does not see them from there.
     const wrong = [];
     for (const looked of [false, true]) for (const begins of [1, 6, 12, 20]) for (const end of [0, 1]) for (const smooth of [false, true]) {
@@ -221,7 +221,7 @@ test('it does not get into the way of somebody who comes through a passage', asy
         for (const x of [-1, 1]) world.fill(x, 64, end, x, 66, 12, 'stone');
         let from = Infinity;
         const walks = route([begins, [0, -6]]);
-        const body = new SimCompany(world, { friend: { x: 0.5, z: 9.5, late: 4, smooth, drive: (friend, tick) => { if (tick > from) walks(friend); } } });
+        const body = new SimCompany(world, { friend: { x: 0.5, z: 9.5, late: 4, smooth, tag, drive: (friend, tick) => { if (tick > from) walks(friend); } } });
         body.on_tick = () => { if (body.friend.arrived) body.ctx.interrupted = true; };
         await runOn(body, async (ctx, params) => {
             if (looked) for (const yaw of [120, 240, 0]) {
