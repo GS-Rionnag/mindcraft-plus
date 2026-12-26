@@ -75,11 +75,20 @@ test('a run is not clean when pictures are missing or the ticks came late', () =
     assert.equal(rowAt(rows, T0 - 5), 0);
 });
 
-test('a moment is found in another run at the nearest place in the same chapter and task', () => {
+test('a moment is found in another run at the nearest place in the same chapter, and of several where it did the same', () => {
     const run = (shift, task = 'goTo the mine', edition = 'a') => ({ run: { chapters: [{ id: 'mine', edition, from: 0, to: 79 }] }, events: [{ kind: 'task', n: 0, text: task }],
         rows: Array.from({ length: 80 }, (_, i) => row(Math.max(0, i - shift))) });
-    assert.deepEqual(sameMoment(run(0), 20, run(15)), { n: 35, same: true });
-    assert.deepEqual(sameMoment(run(0), 20, run(15, 'collect coal')), { n: 0, same: false });
+    assert.deepEqual(sameMoment(run(0), 20, run(15)), { n: 35, same: true, other_task: false });
+    assert.deepEqual(sameMoment(run(0), 20, run(15, 'collect coal')), { n: 35, same: true, other_task: true }, 'it was there, and that is what the owner is told');
+    assert.deepEqual(sameMoment(run(0, 'goTo [158,63,40]'), 20, run(15, 'goTo [158,63,42]')), { n: 35, same: true, other_task: false });
+    const far = run(0);
+    for (const at of far.rows) at.at = [at.at[0], at.at[1], at.at[2] + 50];
+    assert.deepEqual(sameMoment(run(0), 20, far), { n: 0, same: false, other_task: false });
+    // it comes by twice, and the second time it does what it did in the first run
+    const twice = run(0, 'collect coal');
+    twice.rows = twice.rows.map((_, i) => run(0).rows[i % 40]);
+    twice.events.push({ kind: 'task', n: 40, text: 'goTo the mine' });
+    assert.equal(sameMoment(run(0), 20, twice).n, 60);
     assert.equal(sameMoment(run(0), 20, run(15, 'goTo the mine', 'b')), null);
 });
 
