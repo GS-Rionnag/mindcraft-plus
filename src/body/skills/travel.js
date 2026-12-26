@@ -22,7 +22,6 @@ const MAX_FEET_LOOKS = 5;
 const MAX_HOVER = 40; // states in the air at one height
 const MAX_FALL = 600; // states in the air at all, which slow falling can make long
 export const MAX_SEARCH = 150; // blocks walked, on top of twice the way there, without getting nearer than before, unless told otherwise
-const LONG_THOUGHT = 8; // states, after which the way chosen so far is good enough
 const JUMP_SPEED = 0.42; // up, in the first state of a jump
 const JUMP_SLIDE = 6.5; // how much further a speed carries in a jump up a block than in one state
 const GROUND_SLIDE = 2.2; // how much further a speed carries on the ground, with a state to spare
@@ -322,10 +321,7 @@ class Traveller {
         }
         if (this.thinking && this._settled()) {
             const { planning, walk_on } = this.thinking;
-            let plan = planning.advance({ ms: this.speed < 0.02 && !walk_on ? REST_MS : THINK_MS });
-            // a person does not stand for seconds to be sure of the best way, but goes and looks
-            this.thinking.states++;
-            if (!plan && !this.body.sees_all && this.thinking.states > LONG_THOUGHT) plan = planning.soFar(this.thinking.states > 2 * LONG_THOUGHT);
+            const plan = planning.advance({ ms: this.speed < 0.02 && !walk_on ? REST_MS : THINK_MS });
             if (plan) {
                 const end = this._follow(plan);
                 if (end !== undefined) return end;
@@ -495,7 +491,7 @@ class Traveller {
         const { state } = this;
         const from = this._foothold();
         const planning = new Planning(this.world, from, goal, { previous: this.plan?.look, ignore: this.ignore, breath: clamp(Math.floor(state.air / 15), 3, 20) });
-        this.thinking = { planning, goal, learned: this.memory.learned, walk_on: this.plan?.status === 'partial' && this._careless(), states: 0 };
+        this.thinking = { planning, goal, learned: this.memory.learned, walk_on: this.plan?.status === 'partial' && this._careless() };
         this.replan = false;
     }
 

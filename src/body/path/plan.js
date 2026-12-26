@@ -378,7 +378,6 @@ class Search {
         const over = (edge, cost) => {
             this.guess = null;
             this.frontier = edge;
-            this.chosen = edge;
             const worth = cost * this.detour + this.detour_more;
             if (!this.heap.length || this.bound >= worth) return true;
             this.bound = worth;
@@ -835,16 +834,6 @@ export class Planning {
         if (found) return { status: 'found', moves: this.moves(found) };
         if (frontier) return this.explore(frontier);
         return { status: 'none', moves: [], reason: `there is no way there that you can walk, jump, swim or climb: ${this.close()}` };
-    }
-
-    /**
-     * Where to explore as far as it can tell now, while advance still looks for a way over what is known.
-     * @param {boolean} rough - take what is nearest to the goal by the look of it, when it did not get to choosing yet.
-     * @returns {Object | null} a partial plan, or null when there is none so far.
-     */
-    soFar(rough) {
-        const chosen = this.search.chosen ?? (rough ? this.search.frontier : null);
-        return chosen ? this.explore(chosen) : null;
     }
 
     explore({ at: [x, y, z], node }) {
