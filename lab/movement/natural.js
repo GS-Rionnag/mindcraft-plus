@@ -22,11 +22,11 @@ import { CalmPlanner, EASY } from '../../src/body/calm/calm_planner.js';
 import { Doubts } from '../../src/body/calm/calm_walk.js';
 import { GroundWay } from './ground_way.js';
 import { CALM, GENTLE, LIMITS } from './limits.js';
-import { HEAD, added, look, rates, row } from './look.js';
+import { HEAD, added, look, rates, row, sway } from './look.js';
 import { HOP, hopping } from './hop.js';
 import { KEYS, Player, touched } from './physics.js';
 import { handsOf, spread } from './person.js';
-import { HELD_OUT, PRACTICE, RIDGES, SECOND, surveyed, tunnel, walksOver } from './terrain.js';
+import { HELD_OUT, PRACTICE, RIDGES, SECOND, SLANTS, slanted, surveyed, tunnel, walksOver } from './terrain.js';
 import { RESULTS } from './train.js';
 
 const LONGEST = 1200; // ticks
@@ -86,7 +86,7 @@ function result(body, { goal, start, inside }) {
     return {
         arrived: at >= 0 && !body.wet, wet: !!body.wet, ticks: run.length, damage: run.at(-1).damage, hits: run.filter(one => one.hit).length,
         straight: Math.hypot(goal.x - start.x, goal.z - start.z), halted: run.filter(one => one.moved < 0.03).length,
-        look: look(run), look_inside: inside ? look(run.filter(one => one.z > inside[0] && one.z < inside[1])) : null,
+        look: look(run), sway: sway(run), look_inside: inside ? look(run.filter(one => one.z > inside[0] && one.z < inside[1])) : null,
         path: run.map(one => [one.x, one.y, one.z, one.yaw, one.keys].map(v => Math.round(v * 100) / 100)),
     };
 }
@@ -162,6 +162,7 @@ export function groundCourses(seed) {
     for (const at of RIDGES[seed]) {
         for (const [name, bend] of [['tunnel', 5], ['tunnel straight', 0]]) for (const one of tunnel({ seed: at, bend }).walks) list.push({ name: `${name} ${at}`, tunnel: at, bend, one });
     }
+    for (const slant of SLANTS) list.push({ name: `slanted ${slant}`, slant, one: slanted(slant).walks[0] });
     return list;
 }
 
@@ -174,8 +175,8 @@ export const STYLES = {
     before: { settings: { ...EASY, eyes_from: 5, eyes_to: 35, pitch: 12, blind: 0, deep: 0, deepest: 12, stops: false, slips_near_holes: 6, tries_near_holes: 300, work: 1e9 }, view: CALM }, // as the owner saw it in calm.mp4
 };
 
-async function run({ course: { ground, tunnel: at, bend, one, name }, style, variant = {}, exact, seed }) {
-    const terrain = ground ? surveyed(ground) : tunnel({ seed: at, bend }).terrain, how = STYLES[variant.of ?? style], { settings, view } = variant;
+async function run({ course: { ground, tunnel: at, bend, slant, one, name }, style, variant = {}, exact, seed }) {
+    const terrain = ground ? surveyed(ground) : slant !== undefined ? slanted(slant).terrain : tunnel({ seed: at, bend }).terrain, how = STYLES[variant.of ?? style], { settings, view } = variant;
     const { later, unsteady, mouse } = exact ? {} : handsOf('person', 'fast', seed);
     // the walker looks for its way for a time and not for a number of steps, so it goes otherwise each time
     const go = variant.src && (await import(pathToFileURL(path.resolve(variant.src, 'body/skills/travel.js')))).travel;
@@ -190,7 +191,7 @@ export const secondsOf = (list) => list.some(one => one.arrived) ? middle(list.f
 
 /** What came out, for natural ground and for the made ridges: the time of each walk, the gain, and how it looked. */
 export function report(rows, styles, say = console.log) {
-    for (const [title, of] of [['natural ground', row => !row.course.startsWith('tunnel')], ['ridges', row => /^tunnel \d/.test(row.course)], ['straight', row => row.course.startsWith('tunnel straight')]]) {
+    for (const [title, of] of [['natural ground', row => /^\d/.test(row.course)], ['ridges', row => /^tunnel \d/.test(row.course)], ['straight', row => row.course.startsWith('tunnel straight')], ['slanted lines', row => row.course.startsWith('slanted')]]) {
         const mine = rows.filter(of), names = [...new Set(mine.map(one => one.course))];
         if (!names.length) continue;
         const times = {};
@@ -206,6 +207,10 @@ export function report(rows, styles, say = console.log) {
         if (styles.length > 1 && all.length) say(`middle gain   ${styles.map(style => `${gain(style).toFixed(1)}%`.padStart(11).padEnd(18)).join('')}`);
         say(`for 100 blocks   ${HEAD}`);
         for (const style of styles) say(style.padEnd(8) + row(added(mine.filter(one => one.style === style).map(one => one.look))));
+        if (title === 'slanted lines') for (const style of styles) say(`${style.padEnd(8)}turns back by more than 4 degrees in a run, and degrees between left and right, the middle and the most: ${names.map(name => {
+            const list = mine.filter(one => one.course === name && one.style === style).map(one => one.sway), of = (what) => `${middle(list.map(one => one[what])).toFixed(0)}/${Math.max(...list.map(one => one[what])).toFixed(0)}`;
+            return `${name.split(' ')[1]}: ${of('back')}, ${of('wide')}`;
+        }).join('; ')}`);
         for (const style of styles) if (mine[0].look_inside) {
             const inside = added(mine.filter(one => one.style === style && one.look_inside.blocks > 5).map(one => one.look_inside)), hits = mine.filter(one => one.style === style).reduce((sum, one) => sum + one.hits, 0);
             say(`${style.padEnd(8)}in the tunnel: ${rates(inside).taken_back.toFixed(1)} turns taken back in 100 blocks, the view moves ${(inside.degrees / inside.blocks).toFixed(1)} degrees a block, ${(inside.blocks / inside.ticks * 20).toFixed(1)} blocks a second, the head hits the roof ${(hits / inside.blocks * 100).toFixed(0)} times in 100 blocks`);

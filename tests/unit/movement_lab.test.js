@@ -5,7 +5,7 @@ import { FLOOR, build } from '../../lab/movement/courses.js';
 import { learn, random } from '../../lab/movement/learn.js';
 import { GENTLE, LIMITS, PERSON } from '../../lab/movement/limits.js';
 import { clearAhead } from '../../lab/movement/hop.js';
-import { look, rates } from '../../lab/movement/look.js';
+import { look, rates, sway } from '../../lab/movement/look.js';
 import { planIt } from '../../lab/movement/natural.js';
 import { CalmPlanner, EASY } from '../../src/body/calm/calm_planner.js';
 import { downCost } from '../../src/body/calm/ground_way.js';
@@ -179,6 +179,13 @@ test('the look of a run counts shaking, bursts, presses and falls', () => {
     assert.equal(sum.diagonal, 2);
     assert.equal(sum.falls, 1);
     assert.equal(sum.nods, 0);
+});
+
+test('a view that sways on a straight line is seen, and one that turns once is not', () => {
+    const of = (...yaws) => sway(yaws.map(yaw => ({ yaw })));
+    assert.deepEqual(of(0, 3, 0, -3, 1), { back: 0, wide: 6 });
+    assert.deepEqual(of(0, 10, 20, 20), { back: 0, wide: 20 });
+    assert.deepEqual(of(0, 10, 0, 1, 12), { back: 2, wide: 12 });
 });
 
 test('the calm planner gets there too, and shakes far less', () => {
