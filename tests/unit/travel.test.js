@@ -136,6 +136,25 @@ test('through a door', async () => {
     assert.ok(longestHalt(result.trace) <= 10, `halted for ${longestHalt(result.trace)}`);
 });
 
+test('a door is opened with one click and without a nod, also from a step below or above it', async () => {
+    // it once took a door that it had opened for shut, since only the upper half was in the picture, and shut it again
+    const results = await Promise.all([63, 62, 64].map(ground => {
+        // down to it with some ground in front, since what lies right between a step and a wall has to be looked at
+        const world = new SimWorld((x, z) => z < (ground > 63 ? 3 : 5) ? ground : 63);
+        world.fill(-20, 64, 6, 20, 67, 6, 'stone');
+        world.set(0, 64, 6, 'oak_door facing=south open=false half=lower');
+        world.set(0, 65, 6, 'oak_door facing=south open=false half=upper');
+        return go(world, [0, 64, 14], { start: { y: ground + 1, pitch: 10 } });
+    }));
+    for (const result of results) {
+        near(result, [0, 64, 14]);
+        const { trace } = result;
+        const clicks = trace.filter(({ keys }, i) => /use/.test(keys) && !/use/.test(trace[i - 1]?.keys ?? '')).length;
+        assert.equal(clicks, 1);
+        assert.ok(nod(trace.slice(20).map(({ pitch }) => pitch)) < 8, `nodded ${nod(trace.slice(20).map(({ pitch }) => pitch)).toFixed(0)}`);
+    }
+});
+
 test('a way that is shut while walking is given up for another', async () => {
     const world = new SimWorld();
     world.fill(-8, 64, 10, 8, 67, 10, 'stone');
