@@ -1,6 +1,6 @@
 import { Planning } from '../path/plan.js';
 import { calmWalk, notByFoot } from '../calm/calm_walk.js';
-import { HALTED, Halts, SETS_OFF, UNDER_WAY, forTheWalker, quietFor } from '../calm/leave.js';
+import { HALTED, Halts, NoNearer, SETS_OFF, UNDER_WAY, forTheWalker, quietFor } from '../calm/leave.js';
 import { distance, flatDistance, yawTo } from './look.js';
 import { HURTS, isHidden, isOpaque, lineOver, swimOver, withInferred } from './ground.js';
 import { AirSearch, SWIM_STATES, isDeep, swimLength, wayToLand, wayUp } from './air.js';
@@ -1945,12 +1945,12 @@ class BackOnLand extends Error {}
 /** As far as the calm planner brings it, with the walker for what that cannot do. Off unless body.calm is set. */
 async function goCalmly(ctx, goal) {
     let times_stuck = 0, edges = 0, alone = false, earlier = null;
-    const halts = new Halts();
+    const halts = new Halts(), no_nearer = new NoNearer();
     for (let turn = 0; turn < MAX_TURNS; turn++) {
         // the walker sets off: the planner stood for most of a second until it had seen the ground before its feet
         const { there, stuck, why, thinking, style, from: began, to: ended } = turn ? await calmWalk(ctx, goal, { going: true, earlier, edges: !alone, halts: !alone }) : { why: SETS_OFF };
         if (turn) ctx.body.emit('calm', { there, why, thinking, style, from: began, to: ended });
-        if (there || stuck && ++times_stuck === MOST_STUCK) return;
+        if (there || stuck && ++times_stuck === MOST_STUCK || no_nearer.after(distance(goal(), ctx.body.state), ctx.body.state.tick)) return;
         // the walker has it until it has been on dry ground for a while, or past the edge, the door or the place without a way
         if (why === 'at an edge') edges++;
         const far = stuck ? PAST_STUCK * times_stuck : why === HALTED ? halts.after(ended - began) : turn ? 0 : UNDER_WAY;

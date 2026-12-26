@@ -13,6 +13,7 @@ const BEGUN = 0.08, SLOW = 0.05, HALTS = 2, ABOUT_TO = 5; // blocks a state from
 const SETTLES = 5; // states in which what it does is not yet from what it sees
 export const HALTED = 'it came to a halt', SETS_OFF = 'it sets off'; // two more reasons to leave it to the walker
 const PAST_HALT = 2.5, BRIEF = 40; // blocks from where it came to a halt to where it may go on. Twice as many each time it had gone on for no more states than these
+const NO_NEARER = 200; // states
 export const UNDER_WAY = 0.6; // and from where it set off
 
 /**
@@ -59,6 +60,20 @@ export class Halts {
     /** @param {number} states - for which the calm planner had it. @returns {number} blocks */
     after(states) {
         return this.far = states > BRIEF ? PAST_HALT : Math.min(this.far * 2, PAST_HALT * 4);
+    }
+}
+
+/** Whether the two only hand the body to and fro. Among cliffs they did for a minute, where the walker alone was there after 21 seconds. */
+export class NoNearer {
+    /**
+     * Asked each time the body goes over to the walker.
+     * @param {number} away - blocks to the goal
+     * @param {number} tick
+     * @returns {boolean} whether the walker does the rest
+     */
+    after(away, tick) {
+        if (!(away > this.nearest - 1)) [this.nearest, this.since] = [away, tick];
+        return tick - this.since > NO_NEARER;
     }
 }
 

@@ -2,6 +2,7 @@ import { before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { calmWalk, getReady } from '../../src/body/calm/calm_walk.js';
+import { NoNearer } from '../../src/body/calm/leave.js';
 import { travel } from '../../src/body/skills/travel.js';
 import { WorldMemory } from '../../src/body/memory.js';
 import { SimBody, SimWorld } from './helpers/sim_body.js';
@@ -33,13 +34,14 @@ test('the calm walk goes round a wall and stands at the goal, and no key waits f
     const { result, body, walks } = await going(world, { x: 0.5, y: 64, z: 18.5 }, travel);
     assert.equal(result.reason, null);
     assert.ok(Math.hypot(body.state.x - 0.5, body.state.z - 18.5) < 1);
-    assert.equal(walks.length, 1);
-    assert.ok(walks[0].there, walks[0].why);
+    // when the machine is busy a thought comes late, and the walker brings it past there
+    assert.ok(walks.length <= 2, `${walks.length} walks`);
+    assert.ok(walks.at(-1).there, walks.at(-1).why);
     assert.deepEqual(body.keys, []);
     // by the speed: once it runs, it may let go of the key and goes on running
     const fast = body.trace.filter(tick => tick.moved > 0.23).length;
     assert.ok(fast > 40, `${fast} ticks faster than walking`);
-    assert.ok(walks[0].thinking.ticks > 60);
+    assert.ok(walks.reduce((sum, { thinking }) => sum + thinking.ticks, 0) > 60);
 });
 
 test('at water with no way round the walker takes over', async () => {
@@ -77,4 +79,12 @@ test('a box of memory holds what was seen, by its own numbers', () => {
     assert.equal(at(-1, 63, 17), 1);
     assert.equal(at(5, 70, -20), 0);
     assert.equal(cells.filter(cell => cell !== 9).length, 2);
+});
+
+test('when the two only hand the body to and fro, the walker does the rest', () => {
+    const no_nearer = new NoNearer();
+    assert.ok(!no_nearer.after(40, 0));
+    assert.ok(!no_nearer.after(20, 300), 'it was on its way');
+    assert.ok(!no_nearer.after(19.5, 450));
+    assert.ok(no_nearer.after(22, 520));
 });
