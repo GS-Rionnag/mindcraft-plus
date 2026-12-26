@@ -3,8 +3,11 @@ import { setImmediate } from 'node:timers';
 import minecraftData from 'minecraft-data';
 import prismarine_physics from 'prismarine-physics';
 import { Vec3 } from 'vec3';
+import { useVersion } from '../../../src/utils/mcdata.js';
 import { WorldMemory } from '../../../src/body/memory.js';
 import { GameClock } from './game_clock.js';
+
+useVersion('26.1'); // the names of all blocks, which ClientAgent gives the skills in play
 
 // A player that moves as in the game, sees only what is in view, and turns as the mod turns it. No game needed, and a
 // hundred times quicker than one.
