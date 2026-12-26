@@ -1,10 +1,15 @@
 import { clearFurnace, craftRecipe, smeltItem } from './craft.js';
+import { follow } from './follow.js';
+import { givePlayer } from './give.js';
 import { discard, equip, putInChest, takeFromChest, viewChest } from './items.js';
 import { flee, keepAway, raiseShield } from './evade.js';
 import { attack, attackPlayer, hitOnce, shoot } from './fight.js';
 import { lookAt } from './look.js';
 import { collectBlocks } from './mine.js';
+import { moveAway, stay } from './place.js';
+import { showVillagerTrades, tradeWithVillager } from './trade.js';
 import { consume, placeHere } from './use.js';
+import { useOn } from './use_on.js';
 import { goTo } from './walk.js';
 
 const TARGET = {
@@ -21,6 +26,11 @@ const TARGET = {
     maxProperties: 1,
     additionalProperties: false,
 };
+
+const { player, entity_type, entity_id } = TARGET.properties;
+const FOLLOWED = { ...TARGET, description: 'Whom to follow. Give exactly one of the fields.', properties: { player, entity_type, entity_id } };
+
+const VILLAGER = { ...TARGET, description: 'The villager or wandering trader, by its id.', properties: { entity_id } };
 
 const block = (description) => ({
     type: 'object',
@@ -55,7 +65,8 @@ const SPARED = 'Pets, and those with a name tag or on a lead, are only attacked 
 /**
  * The tasks a driver can give a TaskRunner. Each one is also a tool for outside agents (tools.js) as it stands here:
  * description is written for a model, params is a JSON schema per param, and those not in optional must be given. A
- * param named target is checked for names the game does not have. fights: it deals with creatures itself, so the orders for them rest.
+ * param named target is checked for names the game does not have. fights: it deals with creatures itself, so the orders for them rest. One that lasts goes on for the seconds it is given, or
+ * without an end. fights: it deals with creatures itself, so the orders for them rest.
  * passes: the choices about creatures it can carry out beside itself, 'hit' and 'round'. It finds them in ctx.choice.
  */
 export const TASKS = {
@@ -95,7 +106,7 @@ export const TASKS = {
     },
     placeHere: {
         run: placeHere,
-        description: 'Place one block from your hotbar on the ground in front of you.',
+        description: 'Place one block from your hotbar on level ground beside you, at the height of your feet and within 3 blocks. It cannot place on top of a block, against a wall or higher up.',
         params: { type: { type: 'string', description: 'The block or item, such as "dirt" or "torch".' } },
         optional: [],
     },
@@ -113,8 +124,8 @@ export const TASKS = {
     },
     craftRecipe: {
         run: craftRecipe,
-        description: 'Craft an item from what is in your inventory. What does not fit in the 2x2 grid of your inventory needs a crafting table in view, ' +
-            'which you walk to. It does not craft the ingredients for you: craft those first.',
+        description: 'Craft an item from what is in your inventory. The planks, sticks and crafting table it takes are made on the way, out of logs or planks, so one ' +
+            'call goes from logs to a pickaxe. It walks to a table it knows of, or else places one. It gathers and smelts nothing: when anything else is missing it makes nothing and says what.',
         params: {
             recipe_name: { type: 'string', description: 'The item to craft, such as "stick".' },
             num: { ...TIMES, description: 'How many times to craft the recipe, which can give several items each time. 1 if not given.' },
@@ -123,13 +134,13 @@ export const TASKS = {
     },
     viewChest: {
         run: viewChest,
-        description: 'Open a chest or barrel in view and get a list of what is in it.',
+        description: 'Open a chest or barrel in view and get a list of what is in it. What was in one you opened before you remember: this is to look again.',
         params: { chest: CHEST },
         optional: ['chest'],
     },
     takeFromChest: {
         run: takeFromChest,
-        description: 'Take items out of a chest or barrel. With none given, those in view are looked into, the nearest first, until the items are found.',
+        description: 'Take items out of a chest or barrel. With none given, it goes to the ones where you remember the items, within 32 blocks, and then looks into others there until they are found. Give one that is further away.',
         params: { items: itemCounts('The items to take and how many of each, like {"iron_ingot": 3, "bread": 5}.'), chest: CHEST },
         optional: ['chest'],
     },
@@ -154,6 +165,71 @@ export const TASKS = {
         description: 'Take everything out of a furnace: what is smelted, what is not, and the fuel.',
         params: { furnace: FURNACE },
         optional: ['furnace'],
+    },
+    follow: {
+        run: follow,
+        description: 'Follow a player, or the nearest creature of a type, or one by its id, and stay near them: you walk and run along behind them, stop when they stop, and step out of ' +
+            'their way. It goes on until the time is over, you do something else, or you lose them. Then you are told where you saw them last. You know where they are only while you see them.',
+        lasts: true,
+        params: {
+            target: FOLLOWED,
+            seconds: { type: 'integer', minimum: -1, description: 'For how long. -1, for until something else is to be done, if not given.' },
+            follow_dist: { type: 'number', minimum: 0, maximum: 32, description: 'How far to stay from them, in blocks. 4 if not given, and never less than 2, so as not to push them.' },
+        },
+        optional: ['seconds', 'follow_dist'],
+    },
+    stay: {
+        run: stay,
+        description: 'Stay where you are and do nothing else, for some seconds or until something else is to be done. You do not defend yourself meanwhile.',
+        lasts: true,
+        params: {
+            seconds: { type: 'integer', minimum: -1, description: 'For how long. -1, for until something else is to be done, if not given.' },
+            strict: { type: 'boolean', description: 'Makes no difference for now: nothing else moves you while you stay.' },
+        },
+        optional: ['seconds', 'strict'],
+    },
+    moveAway: {
+        run: moveAway,
+        description: 'Move away from where you are, in whatever direction is open, to a place where you can stand.',
+        params: { distance: { type: 'number', minimum: 1, maximum: 256, description: 'How far, in blocks.' } },
+        optional: [],
+    },
+    givePlayer: {
+        run: givePlayer,
+        description: 'Give items from your inventory to a player: you go to them, wait until they stand still, and throw the items so that they land at their feet. ' +
+            'You are told whether they still lie there.',
+        params: {
+            player_name: { type: 'string', description: 'The name of the player.' },
+            items: itemCounts('The items to give and how many of each, like {"bread": 5, "stick": 2}.'),
+        },
+        optional: [],
+    },
+    useOn: {
+        run: useOn,
+        description: 'Click once with the right mouse button on something, with a tool or item in hand: shears on a sheep, a bucket on water or a cow, bone meal on a crop, a hoe on dirt, ' +
+            'the bare hand on a lever or door. You go there, take the tool in hand and are told what you saw come of it. Without a target you use it on nothing. ' +
+            'To eat, use consume. It opens no screens.',
+        params: {
+            tool_name: { type: 'string', description: 'The item to use, or "hand" for none.' },
+            target: { ...TARGET, description: 'What to use it on. Leave out to use it on nothing. Give at most one of the fields.' },
+        },
+        optional: ['target'],
+    },
+    showVillagerTrades: {
+        run: showVillagerTrades,
+        description: 'Go to a villager and see what it offers, with the price of each trade and its number.',
+        params: { villager: VILLAGER },
+        optional: [],
+    },
+    tradeWithVillager: {
+        run: tradeWithVillager,
+        description: 'Trade with a villager, as often as asked if you have enough. See the trades first with showVillagerTrades.',
+        params: {
+            villager: VILLAGER,
+            index: { type: 'integer', minimum: 1, description: 'The number of the trade, from 1, as showVillagerTrades gives it.' },
+            num: { type: 'integer', minimum: 1, maximum: 64, description: 'How many times. Once if not given.' },
+        },
+        optional: ['num'],
     },
     attack: {
         run: attack,

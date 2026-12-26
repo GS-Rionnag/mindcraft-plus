@@ -7,7 +7,7 @@ import path from 'path';
 import process from 'process';
 import { WebSocketServer } from 'ws';
 
-const PROTOCOL = 13; // the mod's number for the messages below. Both change together
+const PROTOCOL = 26; // the mod's number for the messages below. Both change together
 const DEFAULT_PORT = 8790;
 const PING_MS = 1000; // the mod lets go of everything when it hears nothing for 5 seconds
 const SILENCE_MS = 5000;
@@ -96,6 +96,8 @@ export class ClientLink extends EventEmitter {
         socket.on('pong', () => { heard = Date.now(); });
         socket.on('error', err => console.error('Client link error:', err.message));
         socket.on('message', data => {
+            // what was read with the hello of an outdated mod still comes after terminate(), and has the address of the server in it
+            if (socket.readyState !== socket.OPEN) return;
             heard = Date.now();
             let message;
             try { message = JSON.parse(data.toString()); } catch { return socket.terminate(); }

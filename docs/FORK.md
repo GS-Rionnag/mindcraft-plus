@@ -76,12 +76,15 @@ whoever resolves the next sync knows what to keep.
   camera starts, so without it only the camera is missing. `vision_interpreter.js` tells the model so. The Node version
   in `README.md` follows from this.
 - Custom client, setting `body: "client"` (default `mineflayer`, unchanged). New and only ours: `client-mod/`, `src/body/`,
-  `tests/client/`, `tests/remote/`, `tests/unit/client_body.test.js`, `tests/unit/travel.test.js`, `tests/unit/mining.test.js`, `tests/unit/digging.test.js`, `tests/unit/screen.test.js`, `tests/unit/fight.test.js`, `tests/unit/fight_hard.test.js`, `tests/unit/reflexes.test.js`,
+  `tests/client/`, `tests/remote/`, `tests/unit/client_body.test.js`, `tests/unit/travel_*.test.js`, `tests/unit/run_view.test.js`, `tests/unit/mining.test.js`, `tests/unit/digging.test.js`, `tests/unit/game_clock.test.js`, `tests/unit/screen.test.js`, `tests/unit/look_around.test.js`, `tests/unit/fight.test.js`, `tests/unit/fight_hard.test.js`, `tests/unit/fight_critical.test.js`, `tests/unit/gaze.test.js`, `tests/unit/reflexes.test.js`,
   `tests/unit/orders.test.js`, `tests/unit/orders_asked.test.js`, `tests/unit/meetings.test.js`, `tests/unit/question.test.js`,
   `tests/make_fight_facts.js`, `src/models/claude_open.js`,
   `tests/unit/recipes.test.js`, `tests/make_recipes.js`, `tests/unit/outside_agents.test.js`, `tests/unit/see_all.test.js`,
-  `tests/wall/`, `tests/unit/wall.test.js`, `tests/unit/client_courses.test.js`, `tests/unit/path*`, `tests/unit/helpers/`,
-  `profiles/outside_agents.json`. Hooks to keep in shared files:
+  `tests/wall/`, `tests/unit/wall.test.js`, `tests/unit/client_courses.test.js`, `tests/unit/company.test.js`, `tests/unit/use_and_trade.test.js`,
+  `tests/unit/remember.test.js`, `tests/unit/get_iron.test.js`, `tests/unit/home.test.js`,
+  `tests/unit/recording.test.js`, `tests/unit/film_room.test.js`, `tests/unit/big_*.test.js`,
+  `tests/unit/path*`, `tests/unit/helpers/`,
+  `human_limits.json`, `profiles/outside_agents.json`, and `memories/` in `.gitignore`. Hooks to keep in shared files:
   - `src/agent/agent.js`: `start` ends by calling `startBody`, which holds everything that needs mineflayer.
   - `src/process/init_agent.js`: picks `ClientAgent` or `Agent`.
   - `src/agent/commands/index.js`: `replaceCommands`, and `exampleBlock` so that the docs never show a missing command.
@@ -93,9 +96,10 @@ whoever resolves the next sync knows what to keep.
   - `src/models/prompter.js`: `promptBeside`, a question beside the conversation, and `quick_model`. `src/utils/mcdata.js`: `isCreature`.
   - `settings.js` and `settings_spec.json`: the settings `body`, `show_creature_choices` and `creature_questions_per_hour`. `package.json`: `ws`, `test:client`, `wall`, and the
     MCP SDK (`@modelcontextprotocol/server`, and `client` for tests).
-  - `src/models/claude_code.js`: keeps what is wrong, for the owner, in `problem`, and knows an expired sign-in. Its prompt files
+  - `src/models/claude_code.js`: keeps what is wrong, for the owner, in `problem`, knows an expired sign-in, and tells the model
+    in one plain sentence what the CLI adds of its computer and account. E-mail addresses go out of every answer. Its prompt files
     are deleted also when the process ends during an answer, and those of killed processes at the next start
     (`tests/unit/claude_code.test.js`).
-  - `eslint.config.js`: leaves out `client-mod/`, and the copies of the code in `tests/client/courses/candidates/`.
+  - `eslint.config.js`: leaves out `client-mod/`, and the code in `tests/client/courses/candidates/` and `ideas/`.
   - `tests/challenges/` is as upstream has it, but `tests/client/courses/` uses `lib/cell.js`, `lib/job.js`, `lib/suite.js`
     and `lib/parts.js` of it. After a sync that changes these, run `node tests/client/courses/run.js`.

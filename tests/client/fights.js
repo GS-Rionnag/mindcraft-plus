@@ -1,6 +1,6 @@
 // Fights in a real client in survival on normal difficulty, with the skills but no agent, and tells for each case how often it won and died.
 //
-// Usage: node tests/client/fights.js [--times 5] [--trace] [case ...]
+// Usage: node tests/client/fights.js [--times 5] [--trace] [--plain] [case ...]   --plain: without jumps for critical hits
 //        node tests/client/fights.js --list
 //
 // A case is a scene, or a creature with when and with what, such as zombie:night:sword. Whether the player died and the creature fell is
@@ -13,26 +13,32 @@ import { ClientBody } from '../../src/body/client_body.js';
 import { ClientLink } from '../../src/body/client_link.js';
 import { Meetings } from '../../src/body/meetings.js';
 import { ClientModes, Reflexes } from '../../src/body/reflexes.js';
+import { HABITS } from '../../src/body/skills/fight.js';
 import { TASKS } from '../../src/body/skills/index.js';
+import { useVersion } from '../../src/utils/mcdata.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
 import { killAll, seconds, sleep, until } from './lib/checks.js';
 import { KEY, driver, endGame, newWorld, press, release, removeWorld, server, startGame, status, type } from './lib/game.js';
+import { gaze } from './lib/gaze.js';
 import { nod } from './lib/nod.js';
-import { about, part, watchRunner } from './lib/wall.js';
 import { RELAY_PORT, game, removeTemp, token } from './lib/places.js';
+import { about, checked, part, watchRunner } from './lib/wall.js';
 
 const args = process.argv.slice(2);
 const tracing = args.includes('--trace') && args.splice(args.indexOf('--trace'), 1).length > 0;
+if (args.includes('--plain')) HABITS.criticals = args.splice(args.indexOf('--plain'), 1).length === 0;
 const times = args.includes('--times') ? Number(args.splice(args.indexOf('--times'), 2)[1]) : 1;
 
 const link = new ClientLink({ port: RELAY_PORT, token });
+useVersion('26.1'); // the names of all blocks, which ClientAgent gives the skills in play
 const body = new ClientBody(link);
 /** A task that does nothing, for so many seconds. */
 async function stay(ctx, { seconds: time }) {
     for (let i = 0; i < time * 20; i++) await ctx.nextState();
 }
 const modes = new ClientModes();
-const runner = new TaskRunner(body, { ...TASKS, stay: { run: stay } }, new Reflexes(body, modes));
+const reflexes = new Reflexes(body, modes);
+const runner = new TaskRunner(body, { ...TASKS, stay: { run: stay } }, reflexes);
 const told = []; // what reflexes did between tasks
 runner.on('reflex', text => told.push(text));
 watchRunner(runner);
@@ -51,7 +57,13 @@ const walkByOrder = () => {
     return runner.run('goTo', { target: { block_loc: [0, G, 24] }, closeness: 2 }, BRAIN);
 };
 let trace = [];
-body.on('state', state => { if (body.has_control) trace.push(state); });
+body.on('state', state => { if (body.has_control) trace.push({ ...state, foes: enemiesOf(state) }); });
+/** The enemies in view, the nearest first. */
+function enemiesOf(state) {
+    const now = Date.now();
+    return body.memory.entities.filter(({ living, dying, enemy, seen_at }) => living && !dying && enemy && now - seen_at < 300)
+        .map(({ id, type, x, y, z, height, swelling }) => ({ id, type, x, y, z, height, swelling, away: Math.hypot(x - state.x, z - state.z) })).sort((a, b) => a.away - b.away);
+}
 
 const G = -60;
 const ask = async (command) => (await driver('console', { command })).text;
@@ -77,6 +89,7 @@ const deaths = async () => Number(/has (\d+)/.exec(await ask('scoreboard players
 
 const KIT = {
     sword: ['item replace entity @p hotbar.0 with iron_sword'],
+    axe: ['item replace entity @p hotbar.0 with iron_axe'],
     shield: ['item replace entity @p hotbar.0 with iron_sword', 'item replace entity @p weapon.offhand with shield'],
     bow: ['item replace entity @p hotbar.0 with iron_sword', 'item replace entity @p hotbar.1 with bow', 'item replace entity @p inventory.0 with arrow 64'],
     crossbow: ['item replace entity @p hotbar.0 with iron_sword', 'item replace entity @p hotbar.1 with crossbow', 'item replace entity @p inventory.0 with arrow 64'],
@@ -95,16 +108,35 @@ async function calm() {
     }
 }
 
+/**
+ * It remembers nothing of these blocks any more. What a scene builds out of its view it would remember as it was before, and grass does not
+ * turn into lava behind one's back in a world. Before they are built: the mod tells of a block that is in view when that changes.
+ */
+function forgetBlocks(x1, y1, z1, x2, y2, z2) {
+    for (const { x: sx, y: sy, z: sz, types } of body.memory.place.sections.values()) {
+        for (let x = x1; x <= x2; x++) for (let y = y1; y <= y2; y++) for (let z = z1; z <= z2; z++) {
+            if (x >> 4 === sx && y >> 4 === sy && z >> 4 === sz) types[(y & 15) << 8 | (z & 15) << 4 | x & 15] = 0;
+        }
+    }
+}
+
 async function reset({ when = 'night', kit = 'sword', health = 20 }) {
     await calm();
     for (const { name } of modes.getList()) modes.setOn(name, true);
     told.length = 0;
+    reflexes.players.clear(); // who hit it is told once in 10 seconds
+    reflexes.choose(null); // or the bot goes on with what the scene before chose
     for (const command of ['kill @e[type=!player]', 'clear @p', 'effect clear @p', `tp @p 0.5 ${G} 0.5 0 0`, `fill -30 ${G} -30 30 ${G + 7} 30 air`, `fill -30 ${G - 1} -30 30 ${G - 1} 30 grass_block`,
         `time set ${when === 'day' ? 'noon' : 'midnight'}`, 'effect give @p instant_health 1 20', 'effect give @p saturation 1 20', ...KIT[kit]]) {
         // a fill that is too large does nothing, and says so only here
         const said = await ask(command);
         if (/too many|unknown|incorrect|invalid/i.test(said)) throw new Error(`${command}: ${said}`);
     }
+    // it may burn or be short of air from the round before
+    await server(`execute at @p run setblock ~ ~ ~ water`);
+    await until('the fire to be out', () => !body.state.on_fire, 5);
+    await server(`fill -1 ${G} -1 2 ${G + 1} 2 air`);
+    await until('its breath', () => body.state.air === 300 && !body.state.in_water, 10);
     await sleep(500);
     await server('kill @e[type=!player]'); // what fell to the ground
     await server('effect clear @p');
@@ -156,6 +188,14 @@ const SCENES = {
         await summon('skeleton', near(-6, 6), 12);
         const one = await fight('zombie', 1, { may_flee: true });
         return one || await left('skeleton') && fight('skeleton', 1, { may_flee: true }); // it may have been dealt with already
+    },
+    /** From the side, over ground that was never in view, where who does not turn round knows no way out when it lights. */
+    async creeper_beside() {
+        await reset({});
+        const side = Math.random() < 0.5 ? -1 : 1;
+        await summon('creeper', side * near(6, 8), near(-3, 3));
+        const said = await fight('creeper', 1, { may_flee: true });
+        return said && body.state.health >= 18 && !await left('creeper') ? `it kept away, and the creeper blew up. Health ${Math.round(body.state.health)}` : said;
     },
     async zombie_creeper() {
         await reset({});
@@ -305,12 +345,14 @@ const SCENES = {
         if (health < 20) throw new Error(`the villager has ${health} of 20 health`);
         return result;
     },
-    /** In a river one block deep, with a creeper. */
+    /** In a river one block deep, with a creeper. A good end is that the creeper is gone, killed or blown up, and the bot far enough off to keep most of its health. */
     async river_creeper() {
         await reset({});
         await river();
         await summon('creeper', near(-3, 3), 8);
-        return fight('creeper', 1, { may_flee: true });
+        const said = await fight('creeper', 1, { may_flee: true });
+        if (!/blew up/.test(said)) return said;
+        return body.state.health >= 15 ? `it kept away, and the creeper blew up. Health ${Math.round(body.state.health)}` : `not won, it was too near when the creeper blew up: ${said}`;
     },
     /** Out of a river, away from two. */
     async river_flee() {
@@ -341,15 +383,27 @@ const SCENES = {
         return message;
     },
     /** Cows that stand in the middle of a block of fence. One can be hit over the fence, or it says before long that none can. */
-    async fenced() {
+    async fenced(round) {
         await reset({ when: 'day' });
-        await server(`fill -2 ${G} 4 4 ${G} 10 oak_fence`);
-        for (let i = 0; i < 8; i++) await summon('cow', -0.5 + i % 4, 6 + 2 * Math.floor(i / 4));
+        // on ground it has not seen, or only the first round would show what it does at first sight
+        const east = 150 * (round + 1);
+        await server(`tp @p ${east + 0.5} ${G} 0.5 0 0`);
+        await sleep(3000);
+        await server(`fill ${east - 2} ${G} 4 ${east + 4} ${G} 10 oak_fence`);
+        for (let i = 0; i < 8; i++) await summon('cow', east - 0.5 + i % 4, 6 + 2 * Math.floor(i / 4));
         const began = Date.now();
         const { status: end, message } = await run('attack', { target: { entity_type: 'cow' } });
         const took = Math.round((Date.now() - began) / 1000);
         if (end !== 'done' && !/You cannot (hit|get to)/.test(message) || took > 80) throw new Error(`${end} after ${took} s: ${message}`);
         return end === 'done' ? `${took} s` : `not won after ${took} s: ${message}`;
+    },
+    /** The zombie comes down a slope of steps two blocks deep. The view must not go up and down with each blow. */
+    async slope() {
+        await reset({});
+        forgetBlocks(-8, G - 1, 3, 8, G + 7, 14); // or it plans on what it did not see go of the slope of the round before
+        for (let i = 0; i < 4; i++) await server(`fill -8 ${G + i} ${3 + 2 * i} 8 ${G + i} 14 grass_block`);
+        await server(`summon zombie ${near(-3, 3).toFixed(2)} ${G + 4} 11.5 {${NBT.zombie}PersistenceRequired:1b,Tags:["foe"],equipment:{${HELMET}}}`);
+        return fight('zombie', 1);
     },
     /** One cow of eight in a pen. */
     async pen() {
@@ -414,6 +468,29 @@ const SCENES = {
     },
     spare_three_high: (round) => SCENES.spare(round, 3),
     spare_two_high: (round) => SCENES.spare(round, 2),
+    /** Its back to a drop of five blocks, and a villager stands where the zombie comes. It is not thrown down. */
+    async ledge() {
+        await reset({});
+        const top = G + 5;
+        await server(`fill 0 ${G} -8 14 ${top - 1} 8 stone`);
+        await server(`summon villager 2.2 ${top} 0.6 {NoAI:1b,PersistenceRequired:1b,Tags:["other"]}`);
+        await server(`summon zombie 7 ${top} ${near(-3, 3).toFixed(2)} {${NBT.zombie}PersistenceRequired:1b,Tags:["foe"],equipment:{${HELMET}}}`);
+        await server(`tp @p 0.6 ${top} 0.5 -90 0`);
+        await until('it to stand up there', () => body.state.y > top - 0.1, 5);
+        const start = trace.length;
+        const result = await fight('zombie', 1);
+        const low = Math.min(...trace.slice(start).map(({ y }) => y));
+        if (low < top - 0.5) throw new Error(`it fell down to ${low.toFixed(1)}`);
+        if (!Number(/\d+/.exec(await ask('execute if entity @e[type=villager]'))?.[0] ?? 0)) throw new Error('the villager is gone');
+        return result;
+    },
+    /** One that sits in a boat: the rim is in the way of a blow at its lower half. */
+    async boat() {
+        await reset({});
+        await server(`summon oak_boat 0.5 ${G} 5 {Passengers:[{id:"minecraft:zombie",IsBaby:0b,PersistenceRequired:1b,Tags:["foe"],equipment:{${HELMET}}}]}`);
+        await sleep(400);
+        return fight('zombie', 1);
+    },
     /** An enderman that stands by stays calm. */
     async enderman() {
         await reset({});
@@ -450,8 +527,8 @@ const SCENES = {
         if (held.includes(1, up) || broke.includes(1, up + 1)) throw new Error(`in the fight the button was held for ${held.slice(up).filter(Boolean).length} ticks, and ${broke.slice(up + 1).filter(Boolean).length} blocks broke`);
         if (!trace.some(({ strikes }) => strikes > trace[0].strikes)) throw new Error('it did not hit');
         const before = await stones();
-        const { message } = await run('collectBlocks', { type: 'stone', num: 5 }); // whether it finds all that drops is not for this scene
-        if (before - await stones() < 5) throw new Error(`it did not dig on: ${message}`);
+        const { message } = await run('collectBlocks', { type: 'stone', num: 5 }); // it breaks fewer when some from before the fight still lie there
+        if (before - await stones() < 2) throw new Error(`it did not dig on: ${message}`);
         return result;
     },
     /** The owner's hand in the middle of a fight, each in turn. Every key and button must be let go at once. */
@@ -504,26 +581,63 @@ const SCENES = {
         await reset({ kit: 'fists' });
         await server(`fill -3 ${G - 2} 6 3 ${G - 1} 9 lava`);
         await server(`fill 7 ${G - 1} 4 9 ${G - 1} 8 water`);
+        // as anybody does who walks up to a pool
+        await server('tp @p 0.5 ~ 2.5 0 20');
+        await until('it to see the lava', () => [-3, 0, 3].every(x => [6, 7, 8, 9].every(z => body.memory.get(x, G - 1, z)?.name === 'lava')), 8);
         const task = run('goTo', { target: { block_loc: [12, G, 20] }, closeness: 2 });
-        await until('it to walk', () => runner.current && body.state.z > 1.5, 10);
+        await until('it to walk', () => runner.current && body.state.x > 1, 10);
         await server(`tp @p ${near(-1, 1).toFixed(1)} ${G - 1} 8`);
         const { status: end, message } = await task;
         if (body.state.in_lava || !/lava/.test(message)) throw new Error(`${end}: ${message}`);
         return `${end}, health ${Math.round(body.state.health)}: ${message}`;
     },
     /** At the bottom of a pool, once open and once with a lid that has one hole: up for air before it runs out. */
+    /** It stands and waits, and the ground around begins to burn. Two blocks off, on a side by turns, is lava or a pit. */
+    async fire_edge(round) {
+        await reset({ kit: 'fists' });
+        const [dx, dz] = [[1, 0], [-1, 0], [0, 1], [0, -1]][round % 4], pit = round % 2 === Math.floor(round / 4) % 2;
+        forgetBlocks(-4, G - 3, -4, 4, G - 1, 4);
+        await server(`fill -4 ${G - 1} -4 4 ${G - 1} 4 netherrack`);
+        await server(`fill ${3 * dx - 1} ${G - (pit ? 3 : 2)} ${3 * dz - 1} ${3 * dx + 1} ${G - 1} ${3 * dz + 1} ${pit ? 'air' : 'lava'}`);
+        await server(`tp @p 0.5 ${G} 0.5 ${Math.floor(Math.random() * 360) - 180} ${[0, 25, 50][round % 3]}`);
+        await sleep(500);
+        const task = run('stay', { seconds: 12 });
+        await sleep(700);
+        await server(`fill -1 ${G} -1 1 ${G} 1 fire`);
+        const { message } = await task;
+        const low = Math.min(...trace.map(({ y }) => y)), hot = trace.some(({ in_lava }) => in_lava);
+        await server(`fill -4 ${G} -4 4 ${G} 4 air replace fire`);
+        await server(`fill -5 ${G - 3} -5 5 ${G - 2} 5 dirt`);
+        if (hot || low < G - 0.5 || !/stepped out of it/.test(message)) throw new Error(`${hot ? 'it was in the lava' : `lowest at ${low.toFixed(1)}`}: ${message}`);
+        return `${pit ? 'pit' : 'lava'}: health ${Math.round(body.state.health)}. ${message.replaceAll('\n', ' ')}`;
+    },
     async air(round) {
         await reset({ kit: 'fists' });
+        const lid = round % 3 > 0, since = round % 3 === 2;
+        forgetBlocks(-4, G - 1, 4, 4, G + 8, 12);
         await server(`fill -4 ${G - 1} 4 4 ${G + 7} 12 glass`);
         await server(`fill -3 ${G} 5 3 ${G + 6} 11 water`);
-        await server(`fill -4 ${G + 7} 4 4 ${G + 7} 12 ${round % 2 ? 'glass' : 'air'}`);
-        if (round % 2) await server(`setblock 3 ${G + 7} 11 air`);
+        await server(`fill -4 ${G + 7} 4 4 ${G + 7} 12 ${lid && !since ? 'glass' : 'air'}`);
+        if (lid && !since) await server(`setblock 3 ${G + 7} 11 air`);
         await server(`tp @p 0.5 ${G} 8 0 20`);
         await sleep(300);
+        if (since) {
+            await server('effect give @p water_breathing 60');
+            // it has seen that the water is open, and then the lid comes while it looks down, as ice does
+            await server(`tp @p 0.5 ${G} 8 0 -90`);
+            await until('it to see that it is open', () => body.memory.get(0, G + 7, 8)?.name === 'air', 12);
+            await server(`tp @p 0.5 ${G} 8 0 60`);
+            await sleep(300);
+            await server(`fill -4 ${G + 7} 4 4 ${G + 7} 12 glass`);
+            await server(`setblock 3 ${G + 7} 11 air`);
+            await server('effect clear @p');
+        }
         const least = () => Math.min(...trace.map(({ air }) => air));
         const { status: end, message } = await run('stay', { seconds: 25 });
-        if (!/came up to breathe/.test(message) || least() <= 0 || body.state.health < 20) throw new Error(`${end}, air ${least()} at least: ${message}`);
-        return `${round % 2 ? 'lid' : 'open'}: ${least()} of 300 air at least`;
+        const health = Math.min(...trace.map(state => state.health));
+        // that it finds out with its last air, and a few hearts are what it costs
+        if (!/came up to breathe/.test(message) || !since && (least() <= 0 || health < 20) || health < 12) throw new Error(`${end}, air ${least()} and health ${health.toFixed(0)} at least: ${message}`);
+        return `${since ? 'a lid since' : lid ? 'lid' : 'open'}: air ${least()} of 300, health ${health.toFixed(0)} at least`;
     },
     /** A zombie, a spider or a skeleton on the way, and it was said beforehand what to do: the choice is carried out, no other. */
     async chosen(round) {
@@ -603,7 +717,7 @@ const SCENES = {
         return `after ${after} ms in ${doing}, ${took} ms${result ? ', and went on' : ''}`;
     },
     /** Two zombies come while it digs: it goes on after the fight, and gets as many as it was asked for and no more. */
-    async dig_guarded() {
+    async two_come() {
         await reset({});
         await server(`fill -3 ${G} 5 3 ${G} 5 oak_log`);
         const task = run('collectBlocks', { type: 'oak_log', num: 5 });
@@ -624,6 +738,15 @@ const SCENES = {
         const message = await walk(24, true);
         if (body.state.strikes > strikes) throw new Error(`it hit it: ${message}`);
         return `health ${Math.round(body.state.health)}. ${message}`;
+    },
+    /** It stands there with something else to do, and the creeper comes up to it and hisses. */
+    async creeper_comes() {
+        await reset({});
+        await summon('creeper', near(-2, 2), 7);
+        const { strikes } = body.state;
+        const { status: end, message } = await run('stay', { seconds: 12 });
+        if (!/creeper was about to blow up/.test(message) || body.state.strikes > strikes || body.state.dead) throw new Error(`${end}: ${message}`);
+        return `health ${Math.round(body.state.health)}, creeper ${await left('creeper') ? 'alive' : 'blown up'}. ${message.replaceAll('\n', ' ')}`;
     },
     /** A blow by a player, as the game tells it. No second player is there to be seen. */
     async player() {
@@ -684,26 +807,59 @@ for (const kind of ['zombie', 'skeleton', 'spider', 'creeper']) for (const when 
         return fight(kind, 1, { may_flee: true, .../bow$/.test(kit) && { task: 'shoot', when_near: 'fight' } });
     };
 
-const MAIN = Object.keys(SCENES).filter(name => !/:(shield|bow|crossbow|bucket|miner)$/.test(name));
+const MAIN = Object.keys(SCENES).filter(name => !/:(axe|shield|bow|crossbow|miner|bucket)$/.test(name));
 
-// what the page that shows running tests says of a case (tests/wall/README.md). The others are fights
+// what a case is about, for the page with the running tests
 const ABOUT = {
-    owner: 'The owner takes over at a random moment of a fight, and the bot lets go at once',
+    three_zombies: 'Three zombies come at the bot at once',
+    zombie_skeleton: 'A zombie comes, and a skeleton shoots at the bot meanwhile',
+    creeper_beside: 'A creeper comes from the side, where the bot has not looked yet',
+    zombie_creeper: 'A zombie and a creeper come at once',
+    flee: 'With little health and bare hands the bot has to run from four, and live',
+    hit_once: 'The bot gives one blow, and no more',
+    from_behind: 'Something hits the bot from behind',
+    beside: 'The bot fights with somebody beside it',
+    river_creeper: 'A creeper comes while the bot stands in a river, and in the end the creeper is gone and the bot is well',
+    river_flee: 'The bot flees across a river',
+    room: 'In a closed room with a zombie the bot has to say that it cannot keep away',
+    fenced: 'Cows stand inside a block of fence, and the bot has to see that it cannot get to them',
+    ledge: 'The bot fights with its back to a drop, a villager beside the zombie, and must not be thrown down',
+    boat: 'The bot hits a zombie that sits in a boat',
+    slope: 'A zombie comes down a slope, and the head has to hold still',
+    pen: 'The bot is to kill one cow of eight in a pen',
+    behind_shield: 'The bot stands behind its shield while a skeleton shoots',
+    spare: 'The bot kills a zombie and must not hit the villager, the wolf and the golem beside it',
+    spare_three_high: 'The same in a room three blocks high, where a jump is cut short',
+    spare_two_high: 'The same in a room two blocks high, where there is hardly a jump',
+    enderman: 'The bot fights beside an enderman and must not make it angry',
+    dig: 'The bot digs, a zombie comes, the bot fights it and digs on',
+    fire_edge: 'The ground burns around the bot, with lava or a pit two blocks off, and it has to step out on a safe side',
+    fire: 'The ground burns under the bot, and it has to put itself out',
+    lava: 'The bot is pushed into lava and has to get out',
+    air: 'The bot stands at the bottom of a pool and has to come up for air',
+    chosen: 'An enemy is on the way, and the bot does what was chosen beforehand: kill it, get away or go on',
+    two_come: 'Two zombies come while the bot digs, and it digs on after the fight',
+    creeper: 'A creeper is on the way, and the bot has to get clear when it hisses',
+    creeper_comes: 'A creeper comes up to the bot, which stands there, and it has to get clear when that hisses',
     order_kill: 'The bot was told to kill monsters: it does so on its way, and then walks on',
     order_ignore: 'The bot was told to leave monsters alone: it walks past them without a blow',
     order_away: 'The bot was told to run when it is down to half its health: it does, and nobody dies',
     order_owner: 'The owner takes over at a random moment while the bot deals with a monster, and it lets go at once',
-    fire: 'The ground burns under the bot, and it puts itself out',
-    lava: 'The bot is pushed into lava, and gets out',
-    air: 'The bot is under water, and comes up before its air runs out',
+    player: 'A player hits the bot, and it must not hit back',
+    owners_turn: 'While the owner plays, the bot does nothing by itself',
+    owner: 'The owner takes over in the middle of a fight, and every key has to be let go',
 };
+const HANDS = { sword: 'a sword', axe: 'an axe', shield: 'a sword and a shield', bow: 'a bow', crossbow: 'a crossbow', fists: 'bare hands', miner: 'a sword', bucket: 'bare hands' };
+function aboutCase(name) {
+    const [kind, when, kit] = name.split(':');
+    return ABOUT[name] ?? (kit ? `The bot fights a ${kind} by ${when} with ${HANDS[kit]}` : `A fight: ${name.replaceAll('_', ' ')}`);
+}
 
 async function main() {
     const chosen = args.length ? args : MAIN;
     const unknown = chosen.filter(name => !SCENES[name]);
     if (unknown.length) throw new Error(`No such case: ${unknown}`);
-    const plain = (name) => ABOUT[name] ?? `The bot meets ${name.split(':')[0].replaceAll('_', ' ')} and fights`;
-    about(chosen.length === 1 ? plain(chosen[0]) : 'The bot meets monsters, and does about them what it was told to');
+    about('The bot fights creatures, or gets away from them, and has to stay alive');
     await link.listen();
     await startGame();
     await driver('pause_unfocused', { on: false }); // the server stands still in a paused game
@@ -719,7 +875,7 @@ async function main() {
         const lines = [];
         let disturbed = 0;
         for (let round = 0; round < times; round++) {
-            part({ n: chosen.indexOf(name) * times + round + 1, of: chosen.length * times, name: `${name.replace(/[_:]/g, ' ')}, try ${round + 1}`, about: plain(name) });
+            part({ n: chosen.indexOf(name) * times + round + 1, of: chosen.length * times, name, about: `${aboutCase(name)}${times > 1 ? `, time ${round + 1} of ${times}` : ''}` });
             const focus_changes = (await status()).outside_focus.length;
             const before = await deaths();
             trace = [];
@@ -736,17 +892,18 @@ async function main() {
                 round--;
                 continue;
             }
-            const { nod: nodded, turns } = head(trace);
+            const { nod: nodded, turns } = head(trace), { share, away } = gaze(trace);
             const health = body.state.health;
             if (died) count.died++;
             else if (wrong !== null) count.failed++;
             else if (!note.startsWith('not won')) count.won++;
-            lines.push(`${died ? 'DIED' : wrong ? 'FAIL' : note.startsWith('not won') ? 'lost' : 'ok'} ${(trace.length / 20).toFixed(0)}s hp${Math.round(health)} nod${nodded.toFixed(0)} turns${turns.toFixed(1)}`);
+            lines.push(`${died ? 'DIED' : wrong ? 'FAIL' : note.startsWith('not won') ? 'lost' : 'ok'} ${(trace.length / 20).toFixed(1)}s ${(trace.at(-1)?.strikes ?? 0) - (trace[0]?.strikes ?? 0)} blows hp${Math.round(health)} nod${nodded.toFixed(0)} turns${turns.toFixed(1)} on it${(share * 100).toFixed(0)}% away${away}`);
             if (wrong !== null || note) console.log(`      ${name} ${round + 1}: ${wrong ?? note}`);
             if (tracing) writeFileSync(path.join(game, `fight-${name.replaceAll(':', '-')}-${round + 1}.json`), JSON.stringify(trace));
             if (wrong !== null) await driver('screenshot', { name: `fight-${name.replaceAll(':', '-')}-${round + 1}.png` });
         }
         if (count.died || count.failed) bad++;
+        checked(aboutCase(name), !count.died && !count.failed, `won ${count.won} of ${times}, died ${count.died}`);
         console.log(`${count.died || count.failed ? 'FAIL' : 'PASS'}  ${name}: won ${count.won} of ${times}, died ${count.died}  [${lines.join('; ')}]${disturbed ? `, ${disturbed} disturbed and done again` : ''} (${seconds()} s)`);
     }
     return bad;

@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -11,19 +12,36 @@ import { WebSocket } from 'ws';
 import { modelProblem } from '../../src/body/client_agent.js';
 import { ClientBody } from '../../src/body/client_body.js';
 import { ClientLink } from '../../src/body/client_link.js';
-import { gameData } from '../../src/body/outside_agents.js';
+import { OutsideAgents, gameData } from '../../src/body/outside_agents.js';
 import { TASKS } from '../../src/body/skills/index.js';
 import { TOOLS } from '../../src/body/tools.js';
 import { ClaudeCode } from '../../src/models/claude_code.js';
-import { EventEmitter } from 'node:events';
 import { BRAIN, FAR, NEAR, brainAgent, sleep, until, withOutside } from './helpers/drivers.js';
 
 // ---- the tools ----
 
+test('what the bot did by itself between two tasks is told with the next answer, once', async () => {
+    const runner = Object.assign(new EventEmitter(), { body: Object.assign(new EventEmitter(), { state: null, sees_all: false }), driver: null, current: null });
+    const outside = new OutsideAgents(runner);
+    outside.connect(new EventEmitter());
+    const [driver] = outside.drivers;
+    outside._status = () => ({ text: 'All is well.', error: false });
+    const status = async () => (await outside.call(driver, 'status', {})).text;
+    runner.emit('reflex', 'You fell into lava and got out.', driver);
+    runner.emit('reflex', 'Of another.', { name: 'other' });
+    const text = await status();
+    assert.match(text, /<game_data[^]*You fell into lava and got out\.\n<\/game_data>\nAll is well\./);
+    assert.doesNotMatch(text, /Of another/);
+    assert.equal(await status(), 'All is well.');
+    runner.emit('reflex', 'Seen in see-all.', driver);
+    runner.body.emit('vision', {});
+    assert.equal(await status(), 'All is well.');
+});
+
 test('every task is a tool, and there is none for keys, the mouse or the vision mode', () => {
     const names = TOOLS.map(tool => tool.name);
     for (const name of Object.keys(TASKS)) assert.ok(names.includes(name), name);
-    assert.deepEqual(names.toSorted(), [...Object.keys(TASKS), 'getCraftingPlan', 'inventory', 'resume', 'setOrders', 'status', 'stop', 'view', 'wait'].toSorted());
+    assert.deepEqual(names.toSorted(), [...Object.keys(TASKS), 'getCraftingPlan', 'inventory', 'leaveAlone', 'mayOpenAgain', 'forgetPlace', 'nameServer', 'recall', 'rememberPlace', 'resume', 'setOrders', 'status', 'stop', 'view', 'wait'].toSorted());
     assert.deepEqual(TOOLS.find(tool => tool.name === 'goTo').inputSchema.required, ['target']);
 });
 
@@ -49,6 +67,32 @@ test('a long task answers in time, goes on, and wait gives its result', async ()
         for (let i = 0; i < 200 && answer.text.includes('STILL RUNNING'); i++) answer = await outside.call(claude, 'wait', {});
         assert.match(answer.text, /Task 1 .*DONE/);
     }, { wait_ms: 40, hold_ms: 5000 });
+});
+
+test('an agent is not told to wait for the end of what has none', async () => {
+    await withOutside(async ({ outside, claude }) => {
+        const endless = await outside.call(claude, 'stay', {});
+        assert.match(endless.text, /STILL RUNNING[^]*do not wait for it/);
+        assert.doesNotMatch(endless.text, /Call wait/);
+        assert.match((await outside.call(claude, 'stay', { seconds: 60 })).text, /STILL RUNNING[^]*Call wait/);
+    }, { wait_ms: 40, hold_ms: 5000 });
+});
+
+test('the brain follows and stays for as long as asked, and hears what was done before a stop', async () => {
+    await withOutside(async (t) => {
+        const agent = t.agent = brainAgent(t);
+        const limits = {};
+        const run = agent.actions.runAction.bind(agent.actions);
+        agent.actions.runAction = (label, fn, options) => { limits[label] = options?.timeout; return run(label, fn, options); };
+        await agent.runTask('goTo', NEAR);
+        const stays = agent.runTask('stay', { seconds: -1 });
+        await until(t.body, () => t.runner.current?.name === 'stay');
+        t.runner.current.log.push('You threw 5 bread.');
+        t.body.owner('input');
+        await stays;
+        assert.deepEqual(limits, { 'action:goTo': undefined, 'action:stay': -1 });
+        assert.match(agent.bot.modes.behavior_log, /What stay did until then: You threw 5 bread/);
+    });
 });
 
 test('the owner stops it: the agent is told, refused until resume, and resume does the task again', async () => {

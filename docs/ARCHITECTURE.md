@@ -235,10 +235,18 @@ OutsideAgents ─────┘                  src/body/skills/              
   `skills/foes.js` says who is a threat, who is spared and what the best weapon is; `skills/footwork.js` which keys lead somewhere while the
   eyes are on something else, over ground that was seen. A player is attacked only through `attackPlayer`, and the brain gets to that only
   with a name the owner wrote (`ClientAgent.ownerNamed`), since what other players write reaches the brain too.
+- Where there is room, and time for it, a blow falls out of a jump (`_jumpsToHit`), which does half as much again. The mod holds a click back in the air until late on the
+  way down. The view holds still meanwhile: it looks from where the blow will fall, and waits for an enemy the last blow threw up. Bare hands hit again
+  before the enemy is down, so with them it does not jump. `node tests/unit/criticals.js 40` compares simulated fights with and without. What blows do, for the choice of the weapon and for what the model is told, is in `skills/foes.js`.
+- An enemy that comes over ground without a straight line, such as down a slope, is waited for with the eyes on it (`Fight._comes`). On the way to one
+  that does not come, `eyes_on` keeps the view on it wherever the path allows. `tests/client/lib/gaze.js` measures that in every fight of `fights.js`:
+  the share of the time with the enemy within 15 degrees of the middle, and the turns away without a reason.
 - `reflexes.js` is what the bot does without being asked, and `ClientModes` the modes that switch it, with the interface of the ones in
   `modes.js`. `react(state, above, fights)` says what to do about a state, and `TaskRunner` asks it whenever a skill waits for the next
-  one (`TaskContext.nextState`), and between two tasks of a driver. It is done while the skill waits; then the keys, view and slot are as
-  the skill had them and it goes on, knowing nothing of it. A skill must therefore judge by the state it gets, not by the one before it.
+  one (`TaskContext.nextState`), and between two tasks of a driver. It is done while the skill waits; then the view and slot are as
+  the skill had them, and it goes on. It does not walk on by itself, since it stands elsewhere now: a skill that remembers which keys it holds
+  looks at `ctx.disturbed`, as `Stance` and `Traveller` do. A skill must judge by the state it gets, not by the one before it. What a skill sees to
+  itself is in `ctx.sees_to`: a walk finds its own way to air and out of flames, and no reflex comes in for those. In mid-jump only lava does.
   Only something that matters more interrupts a reflex. It never takes control: without it nobody is asked. A task that fights itself
   is marked `fights` in `TASKS`.
 - By itself the bot only gets out of lava, fire and water without air, and away from a creeper that hisses. What to do about any other
@@ -270,14 +278,76 @@ OutsideAgents ─────┘                  src/body/skills/              
   smelting. For another version of the game, make the file again.
 - `memory.js` (`body.memory`) keeps what was seen: `get(x, y, z)` is the newest look at a block with `seen_at`, or
   undefined for never seen, which is never treated as air. It is filled by the mod's `seen` messages alone. Each world and
-  dimension has its own; the sections looked at longest ago are dropped when it is full. It emits `changed`.
+  dimension has its own; the sections looked at longest ago are dropped when it is full. It emits `changed`, and `seen` for
+  all that is told as it is told.
+- `remember/` (`body.notes`) is what it remembers for good, in `memories/<bot>/`, which git leaves out. `notebook.js` has
+  what was in each chest it opened, by world and dimension. `takeFromChest` goes to a chest within 32 blocks that had the
+  item, then to those it never opened, then to those it looked into longer than 10 minutes ago, all within 32 blocks of where it was asked. After four that do not open, or two it finds no way to, it stops.
+  The mod says which way a chest is `joined` to its other half, so that a double one has one note. A note is corrected when the
+  chest is opened, and dropped when something else is seen in its place. What is seen counts, never the note. `lines` gives a
+  prompt ten lines at most, picked by the bans and by the words of the goal and the owner's latest messages.
+- Places with a name (`namePlace`) are in the same notes, with the doors, beds, chests and furnaces within 16 blocks of them (`things`, what counts
+  is in `places.js`). `see` compares these with what comes into view and nothing ever looks for them. One that is gone goes into `news`, which
+  `ClientAgent` says to the owner without the model, and into the lines of the prompt, unless it was still seen there in the last 12 seconds: then the change was watched.
+  What changed stays in the notes for a week (`change`), for `recall`.
+  A name comes only from the owner: `rememberPlace` of the brain works in a turn that they began, with a word that is in what they said, and
+  takes the position they had then. Where the player died comes from `dead` in the mod's state turning true. `LocalPlayerMixin`
+  has that told also when the game rule immediate_respawn gives a new life before the tick ends.
+- `remember/yours.js` has what the owner told it to leave alone, in their words, in `yours.txt`. The program only adds lines, and the
+  owner may edit it. The model says which block is meant, but the ban holds in code: `atBlock` opens nothing that is under one, and `mine.js` does
+  not dig it. The brain's commands take the words from the owner's own message, and work only in a turn that it began. Only `leaveAlone` also takes their latest words later,
+  since a goal can go on after one look at the block. `mayOpenAgain` first has the program ask the owner, and lifts the ban only in the turn that their next message begins, unless that is a refusal or the same request again. `Notebook` reads the bans of
+  all bots, from every folder in `memories/`, and lifts one in the file it is in. The other notes are the bot's own. What
+  an outside agent says is marked as told by it, and it cannot lift what the owner said.
+- `remember/store.js` writes a file beside the old one, forces it to disk, and keeps the one before for when it is damaged. What the
+  owner says of a place goes into both at once (`sure`), so that the copy brings no old home back. When a copy had to be used, the owner is told.
+  A line in `places.txt` of a `kind` it does not know is written back as it is.
+- A server is a new world at every visit, because another world may be behind the same address. The mod names it
+  `server:<mark>#<visit>`. The mark is an HMAC of the address (`ServerMark`), with a random key that stays in the game's folder, so
+  the address is in no message, prompt, log or file. The owner names a server once (`nameServer`), and at the next visit with that
+  mark the name is taken by itself. It is a guess then, and so is a name the owner has just given: the notes under it are only
+  read, and new ones are kept in a folder of the visit. The first noted chest, or thing at a place with a name, that is seen where it was makes it certain. The visit's notes
+  then go into those of the name, which are corrected from there on. Two chests that are not there, and nothing that is, set the name aside
+  for the visit, until something is seen where it was. What is gone from a place with a name does not count for that: it was more likely taken.
+  A place that the owner names or forgets on the visit does so under the name too, whether or not that became certain.
+  When neither happens, the visit's notes go under the name when the next visit begins, and replace nothing. Without a name they are
+  dropped then. Until the owner has said the name themselves on this visit, or a chest has confirmed one that they gave once, bans from all servers
+  hold. A name that an agent gave, or the model without the owner having said it, does not count for that (`told`). Bans of visits without a name, and of every name that was right at the same mark (`had`), hold until they are lifted.
+- `skills/look_around.js` is the one way to look around for something. `lookAround` has the mod turn the head round in one
+  movement (`LookRound` there), asks a function in every state whether there is something, and a reaction time later has
+  the head come to rest, which the mod does out of the speed it has, where the thing is well on the screen (`restingPlace`).
+  Only `lookAt` puts the crosshair on it (`exact`); what digs or clicks aims for itself when it gets there. `glanceAt` in
+  `look.js` looks in the same way to a place that is known. `Lookout` is that function for things: it collects what the mod
+  tells while it is in view, and keeps asking for views, so that small things are noticed too while the head turns. It
+  begins with the side where such a thing was seen last, else with the side less seen. Within 24 blocks nothing went by
+  unnoticed in the game (`node tests/client/look_around.js notice` counts it); further off it looks a second time, slower,
+  before it says that there is none, unless it is a creature or nothing that far can be seen here. `glance` is what one sees
+  at first sight: what was told just now, and what is remembered and still on the screen, since the mod tells a block that
+  stays in view only every 8 seconds. What was seen before is gone to without looking around. `practice/limits.js` reads the numbers of the person from `human_limits.json`, at every look.
 - `skills/walk.js` has `goTo` and `travelTo(ctx, target, near)`, which other skills use to get somewhere. `skills/travel.js`
   does the work: it asks the planner in `path/` for moves over the memory, heads for the furthest block of them that a
   straight line leads to (`skills/ground.js`), and does jumps over gaps, swimming, ladders and doors one at a time. It plans
-  again when a block on the way is not what it was, when it is off the way or stuck, and when a way that ended at the edge of
+  again when a block on the way is not what it was, when it is off the way or stuck, on a way round or through water when it has seen more, and when a way that ended at the edge of
   what was seen can go on.
+- On the way the eyes rest near the horizon, where a person looks: `runView` in `skills/run_view.js`, the one place that says how
+  high, for every skill that walks. On a slope down one step hides the next. There they come down once, where the ground behind a
+  step has to show, and stay there until the slope ends. What a single edge hides it does not look down for: it comes into view by
+  walking on. Going about in search of a way it looks at the ground near it. In a tunnel they rest lower, for all of it, since each bend has more ground
+  not seen yet: up and down again at every bend is a nod. After a look up, as on a staircase, they stay up for a few blocks.
+  While no way is known to a goal far below, they go down to it, or it runs past the hole or the water that leads there, less far when it is only a few steps down in the open. `tests/unit/run_view.test.js` and `travel_view.test.js` hold it to that.
+  Eyes that are low after digging come up only as far as the near thing it goes to next. At a door they stay where they are if that
+  is on the door. Its lower half is under the picture then, so a door is open or shut as whichever half was seen last.
+- `practice/limits.js` reads `human_limits.json`, which says what a person's hands and eyes can do. Nothing else holds such numbers.
 - A long plan is spread over several states with `Planning`, while it walks on along the old one.
 - Travel does not wait for the answers to `hold` and `aim`: that would cost ticks. A refusal ends it at the next state.
+- `skills/follow.js` stays near somebody. `skills/track.js` keeps what was seen of them: the way they took, how fast they go and
+  whether they come at the bot. `Companion` walks with `travel`, ends a walk when they do something that calls for another,
+  steps aside, and looks for them where they went out of view. Where nothing is in the way it walks towards them by itself, since
+  `travel` looks at the next block of its way, which so near sways. `skills/give.js` is built on it, and throws only when `skills/toss.js`,
+  which flies the item by the game's rules, says that it lands at their feet. `skills/place.js` has `stay` and `moveAway`.
+- `skills/creature.js` gets the crosshair on a creature that walks about. `skills/use_on.js` clicks once and tells what was seen
+  to come of it: in the inventory, in the blocks around, and on the ground. `skills/trade.js` clicks a row of a trader's list
+  (`clickOffer`) and takes one result at a time, so that it makes no trade more than asked.
 - `travel` watches the air in every state under water. It keeps the way it swam in by, and when the air left is only just
   enough for the way to air, it drops everything and swims there. Only when the way it came by gets long does it search for a
   shorter one (`AirSearch` in `skills/air.js`), a few milliseconds in a state and no further than the air reaches. A search
@@ -289,12 +359,18 @@ OutsideAgents ─────┘                  src/body/skills/              
 - After a task `TaskRunner` lets go of all keys, except in deep water, where it holds jump. After a stop it never does.
 - On an edge with a drop that hurts, `travel` turns while it sneaks, and does not jump while it still slides to the side. In
   the air it works out where it comes down with the keys it holds, and steers back to the way when that is beside it.
+- A plan begins at the middle of a block, and the player may hang half over its edge, or have moved on while it thought. With
+  a drop or lava under its middle it first sneaks to the block that holds it (`_homeFirst`). When it did not see what holds
+  it (`guess`), it only sneaks until it did. What a block over a drop hides is looked at from the edge, on the way there.
+- Close to the next block of a way, `travel` looks to where the way goes on and gets there with the keys, or its view would
+  swing at every block.
 - Onto a ladder from above it sneaks to the edge, taps forward once from a standstill, brakes, and goes on once it hangs
   there still.
 - `skills/ground.js` judges a straight walk by the blocks seen. Unseen is a problem of its own, never air.
 - `path/plan.js` plans a way over the blocks that were seen, with `Planning`, which the caller holds and gives a little
   time in every state until it has an answer. It knows no body: it gets the blocks through `get(x, y, z)` and gives moves,
   or the point to look at when the way is not known. What each move means is in the comment on `Planning`.
+  Where nothing was seen it takes ground to be there, and under a ladder more ladder.
   `path/blocks.js` says what a block is for a body, by name where its heights do not say enough: a new odd block goes there.
 
 ### Vision modes
@@ -365,8 +441,8 @@ that is all that holds it back.
 | `MindcraftClient` | Who has control, requests from Node, `/bot`, the label |
 | `input/InputOut` | The only code that acts: hands key, button and mouse-move events to the game's own handlers |
 | `control/Guard` | For each physical event: let it pass, swallow it, or stop the bot. An event is physical unless `InputOut` is sending |
-| `motor/` | Per tick makes the held keys match what was asked; per frame moves the mouse along `AimCurve`. Follows a creature by the middle part of its body (`MiddlePart`, over what is in the way by `Heights`), clicks when it is under the crosshair and the weapon is charged, and lets go of a bow when the arrow would hit (`Flight`). Neither goes off when something to spare is in the way, or was a moment ago (`Spared`). `BowInHand`: when to change the slot, so that a drawn bow does not go off because a button came up |
-| `reader/` | `Reader`: the player's own state. `Sight`: what a ray from the eye reaches inside the field of view. `Seen`: looks along each tick, for 2 ms, and sends the blocks that are new, changed or not sent for 8 s. `Looks`: what one sees of a creature, such as whether it is tame, angry or draws a bow. A name goes along only when the game shows it. Of others comes just `named`, for sparing them: do not tell the model. `Hurt`: from where the player was hurt, and by whom if that is in view. `Hands`: what the crosshair is on, where to aim at a block, how fast each tool breaks it |
+| `motor/` | Per tick makes the held keys match what was asked; per frame moves the mouse along `AimCurve`, or along `LookRound` while it looks around and comes to rest from that. Follows a creature by the middle part of its body (`MiddlePart`, over what is in the way by `Heights`), clicks when it is under the crosshair and the weapon is charged, and lets go of a bow when the arrow would hit (`Flight`). Neither goes off when something to spare is in the way, or was a moment ago (`Spared`). `BowInHand`: when to change the slot, so that a drawn bow does not go off because a button came up |
+| `reader/` | `Reader`: the player's own state. `Sight`: what a ray from the eye reaches inside the field of view. `Seen`: looks along each tick, for 2 ms, and sends the blocks that are new, changed or not sent for 8 s. `Wanted`: where the blocks that are looked for could be, to aim rays there first; only what those rays reach is told. `Looks`: what one sees of a creature, such as whether it is tame, angry or draws a bow. A name goes along only when the game shows it. Of others comes just `named`, for sparing them: do not tell the model. `Hurt`: from where the player was hurt, and by whom if that is in view. `Hands`: what the crosshair is on, where to aim at a block, how fast each tool breaks it |
 | `control/Vision` | The vision mode, and whether the owner typed the command for it |
 | `reader/Everything` | For see-all: the nearest blocks of each type, a box of blocks, and all entities, read from the loaded chunks |
 | `screen/` | `Screens`: which open screen is the bot's own, clicks in it, and closing it without a loss. `ScreenReader`: what it shows. `CursorPath`: the way of the cursor |

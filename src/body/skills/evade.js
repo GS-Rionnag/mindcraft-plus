@@ -33,9 +33,11 @@ const isAttack = (hurt) => !!hurt && (isBlow(hurt) || hurt.from !== undefined);
 /** A look at who hit it, so that one can tell. When it was not seen, whoever stands there is taken for it. */
 async function lookAtBlow(stance, state, from = state.hurt.from) {
     if (from === undefined) return state;
-    stance.hold([]);
     stance.along(from, 15);
     for (let i = 0, there = 0; i < LOOK && there < TELLS; i++) {
+        // away from it meanwhile: the turn takes about as long as it needs for the next blow
+        const off = step(stance.body.memory, state, along(from + 180), { last: stance.keys });
+        stance.hold(off ? off.keys : []);
         state = await stance.next();
         if (Math.abs(wrap(state.yaw - from)) < 10) there++;
     }
@@ -179,6 +181,9 @@ export async function keepAway(ctx, { target, distance: far = 6, seconds = 10 })
     let state = await stance.next(), quiet = 0, nearest = Infinity;
     hurters(body, state);
     let hurts = state.hurt?.count;
+    // hit from behind just now, it looks who is there, or it would stand until the next blow
+    const blow = approachOf(body).unseenBlow(LATELY_MS);
+    if (blow && !knownOf(body, state, from).length) state = await lookAtBlow(stance, state, blow.from);
     const wasHit = () => {
         if (state.hurt?.count === hurts) return false;
         hurts = state.hurt?.count;
@@ -251,7 +256,8 @@ export async function raiseShield(ctx, { seconds = 5, min_health }) {
         const foe = threats.find(entity => isShooter(entity) && entity.using) ?? threats[0];
         quiet = foe ? 0 : quiet + 1;
         if (foe) stance.face(foe.id);
-        stance.hold(!state.using && wouldUse(state, foe, kit.shield ? kit.melee.name : 'shield') ? [] : ['use']);
+        const up = inWater(body.memory, state).deep ? ['jump'] : [];
+        stance.hold(!state.using && wouldUse(state, foe, kit.shield ? kit.melee.name : 'shield') ? up : [...up, 'use']);
         state = await stance.next();
     }
     await body.hold([]);

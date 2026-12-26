@@ -1,5 +1,6 @@
 import { EventEmitter } from 'events';
 import { isDeep, wayUp } from './skills/air.js';
+import { REAL } from './skills/danger.js';
 
 const MENU_MS = 10000;
 const MOST_REACTIONS = 8; // in REACTIONS_MS. A task with more leads into trouble, and is given up
@@ -40,7 +41,7 @@ export class TaskRunner extends EventEmitter {
      * @param {ClientBody} body
      * @param {Object<string, {run: function(TaskContext, Object): Promise, fights}>} tasks - by name. fights: true when it deals
      *   with creatures itself.
-     * @param {{react: function(Object, number, boolean), choose: function(Object), note: function()}} [reflexes] - see reflexes.js.
+     * @param {{react: function(Object, number, boolean), choose: function(Object), note: function(boolean)}} [reflexes] - see reflexes.js.
      */
     constructor(body, tasks, reflexes = null) {
         super();
@@ -86,7 +87,7 @@ export class TaskRunner extends EventEmitter {
         }
         if (stopped()) return { status: 'refused', message: 'The owner has stopped you.' };
         if (busy()) return { status: 'busy', message: `${this.driver.name} is playing.` };
-        const run = { name, params, driver, interrupted: false, failed: false, log: [], reactions: [] };
+        const run = { name, params: { ...params }, driver, interrupted: false, failed: false, log: [], reactions: [], fights: task.fights };
         let finished;
         run.done = new Promise(resolve => { finished = resolve; });
         this.current = run;
@@ -100,7 +101,7 @@ export class TaskRunner extends EventEmitter {
             context.check();
             await this._closeLeft();
             context.check();
-            await task.run(context, params);
+            await task.run(context, run.params);
             if (run.failed) status = 'failed';
         } catch (error) {
             status = 'failed';
@@ -140,8 +141,8 @@ export class TaskRunner extends EventEmitter {
 
     /** Between two tasks the driver thinks, and the bot stands there with nobody to see to it. */
     _watch(state) {
-        if (this.stopped || !this.driver || !this.body.has_control || state.waiting_for) return;
-        const note = this.reflexes.note();
+        if (this.stopped || !this.driver && !this.current || !this.body.has_control || state.waiting_for) return;
+        const note = this.reflexes.note(this.current?.fights);
         if (note && this.current) this.current.log.push(note);
         else if (note) this.emit('reflex', note, this.driver);
         if (this.current) return;
@@ -153,7 +154,7 @@ export class TaskRunner extends EventEmitter {
         run.done = this._reactAlone(run, reaction).catch(error => {
             if (!run.interrupted) console.error(`Reflex ${reaction.name} failed:`, error);
         }).then(async () => {
-            if (this.body.has_control) await this.body.hold([]).catch(() => {});
+            if (this.body.has_control) await this.body.hold(!this.stopped && this._sinks() ? ['jump'] : []).catch(() => {});
             if (this.stopped) await this._giveBack();
             this.current = null;
             if (run.log.length) this.emit('reflex', run.log.join('\n'), driver);
@@ -333,6 +334,7 @@ export class TaskRunner extends EventEmitter {
     }
 }
 
+const WALKS = new Set(['forward', 'back', 'left', 'right', 'sprint', 'jump']);
 const REFLEX = { react: () => null, level: 0, fights: false };
 
 /** The body as a skill has it, which keeps what the skill last asked of the hands and eyes, to ask for it again after a reflex. */
@@ -344,6 +346,7 @@ function remembering(body, asked) {
     for (const name of ['aimAt', 'aimAlong', 'aimAtCreature']) own[name] = (...args) => { asked.aim = [name, args]; return body[name](...args); };
     return new Proxy(body, {
         get(target, name) {
+            if (name === REAL) return target[REAL] ?? target;
             if (own[name]) return own[name];
             const value = target[name];
             return typeof value === 'function' ? value.bind(target) : value;
@@ -355,8 +358,9 @@ function remembering(body, asked) {
  * What a skill gets: the body, a way to report, and waits that end the skill when it is interrupted.
  *
  * Every skill waits with nextState, and there a reflex comes in: it is done while the skill waits, and then the skill gets a state again
- * with the keys, the view and the slot as it had them. So it needs to know nothing of it, only to look at where it is now, as it has to
- * in any case. disturbed counts how often that happened.
+ * with the view and the slot as it had them, and the hands on what they held. It does not walk on by itself: the view takes a while to come
+ * round, and the way it was going may not lead on from where it is now. disturbed counts how often that happened, for a skill that remembers
+ * which keys it holds. sees_to is what the skill deals with itself meanwhile, see Reflexes.react.
  */
 class TaskContext {
     constructor(body, run, reflex = null) {
@@ -366,6 +370,7 @@ class TaskContext {
         this.run = run;
         this.reflex = reflex;
         this.disturbed = 0;
+        this.sees_to = new Set();
     }
 
     /** What the driver chose about creatures that this task is to carry out beside itself, as {do: 'hit' | 'round', ids, done}, or null. */
@@ -385,6 +390,11 @@ class TaskContext {
         this.run.failed = true;
     }
 
+    /** Tells what of its params is still to be done, so that a resume after a stop does not do the rest twice. */
+    left(params) {
+        Object.assign(this.run.params, params); // a stop has taken note of this same object
+    }
+
     /** Ends the skill here if it was interrupted. Call it after anything that takes time. */
     check() {
         if (this.run.interrupted) throw new Interrupted('interrupted');
@@ -397,7 +407,7 @@ class TaskContext {
             const state = await this.body.nextState();
             this.check();
             if (!state.waiting_for) {
-                const reaction = this.reflex?.react(state, this.reflex.level, this.reflex.fights);
+                const reaction = this.reflex?.react(state, this.reflex.level, this.reflex.fights, this.sees_to);
                 if (!reaction) return state;
                 await this._react(reaction);
                 continue;
@@ -411,6 +421,8 @@ class TaskContext {
     async _react(reaction) {
         const { run, asked, plain_body: body } = this;
         this.disturbed++;
+        // on its way to an edge it would slide over that, unless it sneaks
+        await body.hold(body.state.on_ground && !body.state.in_lava ? ['sneak'] : []);
         const { selected } = await body.inventory();
         this.check();
         await body.hold([]);
@@ -427,7 +439,8 @@ class TaskContext {
         }
         await body.select(asked.slot ?? selected);
         if (asked.aim) await body[asked.aim[0]](...asked.aim[1]);
-        await body.hold(...asked.hold ?? [[]]);
+        const [keys = [], ...on] = asked.hold ?? [];
+        await body.hold(keys.filter(key => !WALKS.has(key) || key === 'jump' && body.state.in_water), ...on);
         this.check();
     }
 }
