@@ -246,8 +246,23 @@ OutsideAgents ─────┘                  src/body/skills/              
   straight line leads to (`skills/ground.js`), and does jumps over gaps, swimming, ladders and doors one at a time. It plans
   again when a block on the way is not what it was, when it is off the way or stuck, and when a way that ended at the edge of
   what was seen can go on.
+- On the way the eyes rest near the horizon, where a person looks: `runView` in `skills/run_view.js`, the one place that says how
+  high, for every skill that walks. That holds on hills too. The one block of ground that a step down hides would only show to somebody
+  who looks at their feet, so `behindStep` in `skills/ground.js` takes it for ground when both sides of it were seen. That is the only
+  thing the walker takes for something without having seen it, and its limits are in the comment there. What an edge hides otherwise it
+  does not look down for: it comes into view by walking on. In a tunnel they rest lower, for all of it, since each bend has more ground
+  not seen yet: up and down again at every bend is a nod. After a look up, as on a staircase, they stay up for a few blocks.
+  While no way is known to a goal far below, they go down to it, or it runs past the hole or the water that leads there. `tests/unit/run_view.test.js` and `travel.test.js` hold it to that.
+  Eyes that are low after digging come up only as far as the near thing it goes to next. At a door they stay where they are if that
+  is on the door. Its lower half is under the picture then, so a door is open or shut as whichever half was seen last.
+- `practice/limits.js` reads `human_limits.json`, which says what a person's hands and eyes can do. Nothing else holds such numbers.
 - A long plan is spread over several states with `Planning`, while it walks on along the old one.
 - Travel does not wait for the answers to `hold` and `aim`: that would cost ticks. A refusal ends it at the next state.
+- `skills/follow.js` stays near somebody. `skills/track.js` keeps what was seen of them: the way they took, how fast they go and
+  whether they come at the bot. `Companion` walks with `travel`, ends a walk when they do something that calls for another,
+  steps aside, and looks for them where they went out of view. Where nothing is in the way it walks towards them by itself, since
+  `travel` looks at the next block of its way, which so near sways. `skills/give.js` is built on it, and throws only when `skills/toss.js`,
+  which flies the item by the game's rules, says that it lands at their feet. `skills/place.js` has `stay` and `moveAway`.
 - `travel` watches the air in every state under water. It keeps the way it swam in by, and when the air left is only just
   enough for the way to air, it drops everything and swims there. Only when the way it came by gets long does it search for a
   shorter one (`AirSearch` in `skills/air.js`), a few milliseconds in a state and no further than the air reaches. A search

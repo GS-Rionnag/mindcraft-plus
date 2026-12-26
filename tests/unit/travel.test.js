@@ -1,8 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { travel } from '../../src/body/skills/travel.js';
+import { person } from '../../src/body/practice/limits.js';
 import { Planning } from '../../src/body/path/plan.js';
-import { lineOver } from '../../src/body/skills/ground.js';
+import { behindStep, lineOver } from '../../src/body/skills/ground.js';
+import { WorldMemory } from '../../src/body/memory.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
 import { nod } from '../client/lib/nod.js';
 import { goTo } from '../../src/body/skills/walk.js';
@@ -112,6 +114,23 @@ test('through water and out of it', async () => {
     near(await go(world, [0, 64, 18]), [0, 64, 18]);
 });
 
+test('thrown past the bank as it comes out of the water, it walks to its place and does not hop round it', async () => {
+    for (const [x, z] of [[0, 0.7], [0.6, 0.6], [-0.7, 0.3], [0.5, -0.2]]) {
+        const world = new SimWorld();
+        world.fill(-20, 60, 2, 20, 63, 6, 'water');
+        let thrown = false, hops = 0;
+        const result = await go(world, [0, 64, 7], { states: 300, on_tick({ player, keys }) {
+            if (thrown && player.onGround && keys.includes('jump')) hops++;
+            if (thrown || player.pos.z < 6.9 || player.isInWater) return;
+            thrown = true;
+            Object.assign(player.vel, { x, y: 0.35, z });
+        } });
+        assert.ok(thrown);
+        assert.equal(hops, 0);
+        near(result, [0, 64, 7]);
+    }
+});
+
 test('up a ladder and down again', async () => {
     const world = new SimWorld();
     world.fill(-1, 64, 6, 1, 69, 9, 'stone');
@@ -132,6 +151,45 @@ test('through a door', async () => {
     assert.equal(world.kind(0, 64, 6).seen.open, true);
     assert.ok(result.trace.every(({ x }) => Math.abs(x - 0.5) < 3), 'straight through');
     assert.ok(longestHalt(result.trace) <= 10, `halted for ${longestHalt(result.trace)}`);
+});
+
+test('a door is opened with one click and without a nod, also from a step below or above it', async () => {
+    // it once took a door that it had opened for shut, since only the upper half was in the picture, and shut it again
+    const results = await Promise.all([63, 62, 64].map(ground => {
+        // down to it with some ground in front, since what lies right between a step and a wall has to be looked at
+        const world = new SimWorld((x, z) => z < (ground > 63 ? 3 : 5) ? ground : 63);
+        world.fill(-20, 64, 6, 20, 67, 6, 'stone');
+        world.set(0, 64, 6, 'oak_door facing=south open=false half=lower');
+        world.set(0, 65, 6, 'oak_door facing=south open=false half=upper');
+        return go(world, [0, 64, 14], { start: { y: ground + 1, pitch: 10 } });
+    }));
+    for (const result of results) {
+        near(result, [0, 64, 14]);
+        const { trace } = result;
+        const clicks = trace.filter(({ keys }, i) => /use/.test(keys) && !/use/.test(trace[i - 1]?.keys ?? '')).length;
+        assert.equal(clicks, 1);
+        assert.ok(nod(trace.slice(20).map(({ pitch }) => pitch)) < 8, `nodded ${nod(trace.slice(20).map(({ pitch }) => pitch)).toFixed(0)}`);
+    }
+});
+
+test('out of a house and back in, with a door that stands otherwise than it was left, and in a narrow window', async () => {
+    for (const [wide, facing] of [[0.4, 'south'], [0.4, 'north'], [1.24, 'south']]) {
+        const world = new SimWorld();
+        world.fill(-4, 64, 0, 4, 67, 9, 'oak_planks');
+        world.fill(-3, 64, 1, 3, 66, 8, 'air');
+        const door = (open) => ['lower', 'upper'].forEach((half, up) => world.set(0, 64 + up, 0, `oak_door facing=${facing} open=${open} half=${half}`));
+        door(false);
+        const out = await go(world, [6, 64, -12], { start: { z: 5.5, pitch: 10 }, before: (body) => { body.wide = wide; } });
+        near(out, [6, 64, -12]);
+        for (const open of [false, true]) { // it left it open
+            door(open);
+            const { x, y, z, yaw, pitch } = out.end;
+            const back = await go(world, [1, 64, 6], { start: { x, y, z, yaw, pitch }, before: (body) => { body.wide = wide; body.memory = out.body.memory; } });
+            near(back, [1, 64, 6]);
+            const blocks = back.trace.reduce((sum, { moved }) => sum + moved, 0);
+            assert.ok(blocks < 26, `${blocks.toFixed(0)} blocks back in, with the door ${open ? 'open' : 'shut'}`);
+        }
+    }
 });
 
 test('a way that is shut while walking is given up for another', async () => {
@@ -171,6 +229,8 @@ test('the head does not go down and up again around a walk, whatever it looked a
             for (const [x, z] of [[8, 8], [8, 20], [-3, 12], [0, 0]]) {
                 assert.equal((await travel(ctx, () => ({ x: x + 0.5, y: 64, z: z + 0.5, radius: 0.6 }))).reason, null);
                 for (let i = 0; i < 20; i++) await ctx.nextState();
+                // the first time it may look down at ground it has not seen, and then up ahead
+                if (z === 8) body.trace.length = 0;
             }
         } finally {
             body.stop();
@@ -178,6 +238,155 @@ test('the head does not go down and up again around a walk, whatever it looked a
         const went = nod(body.trace.map(state => state.pitch));
         assert.ok(went < 3, `from ${pitch} it went ${went.toFixed(1)} degrees back and forth`);
     }
+});
+
+test('it looks well ahead on level ground, whatever it looked at before, and down only at a step down', async () => {
+    const rest = person().run_view_down;
+    for (const pitch of [0, 40, 85]) {
+        const { trace } = await go(new SimWorld(), [6, 64, 50], { start: { pitch } });
+        const later = trace.slice(40).map(state => state.pitch);
+        assert.ok(Math.max(...later) < rest + 2 && Math.min(...later) > -2, `from ${pitch}: ${Math.min(...later).toFixed(0)} to ${Math.max(...later).toFixed(0)}`);
+    }
+    // three steps down on the way, then level again
+    const world = new SimWorld((x, z) => 66 - Math.min(3, Math.max(0, Math.floor((z - 16) / 3))));
+    const result = await go(world, [0, 64, 60], { start: { y: 67 } });
+    near(result, [0, 64, 60]);
+    assert.ok(result.trace.at(-1).pitch < rest + 2, `it still looks down ${result.trace.at(-1).pitch.toFixed(0)} long after the steps`);
+    assert.ok(nod(result.trace.map(state => state.pitch)) < 45);
+});
+
+test('eyes that are low after digging come up only as far as the near thing it goes to, and all the way for a longer walk', async () => {
+    const [near_by, far] = await Promise.all([5, 30].map(z => go(new SimWorld(), [0, 64, z], { start: { pitch: 60 } })));
+    const pitches = ({ trace }) => trace.map(({ pitch }) => pitch);
+    assert.ok(Math.min(...pitches(near_by)) > 14, `up to ${Math.min(...pitches(near_by)).toFixed(0)}`);
+    assert.ok(pitches(near_by).every((pitch, i, all) => i === 0 || pitch <= all[i - 1] + 0.5), 'and not down again');
+    assert.ok(Math.abs(pitches(far).at(-20) - 10) < 2.6, `${pitches(far).at(-20).toFixed(0)} on the longer walk`);
+});
+
+test('with see-all the eyes rest at the same height', async () => {
+    const world = new SimWorld(), body = new SimBody(world, { pitch: 60 });
+    body.sees_all = true;
+    await body.takeControl();
+    try {
+        const ctx = { body, check() {}, nextState: () => body.nextState() };
+        assert.equal((await travel(ctx, () => ({ x: 0.5, y: 64, z: 30.5, radius: 1 }))).reason, null);
+    } finally {
+        body.stop();
+    }
+    const pitches = body.trace.slice(30).map(state => state.pitch);
+    assert.ok(Math.max(...pitches) < person().run_view_down + 2, `${Math.max(...pitches)}`);
+});
+
+/** How often the head goes 8 degrees or more one way and back again within three seconds. */
+function count(pitches) {
+    let nods = 0, from = 0;
+    for (let i = 60; i < pitches.length; i++) {
+        const part = pitches.slice(Math.max(from, i - 60), i + 1);
+        if (nod(part) < 8) continue;
+        nods++;
+        from = i;
+    }
+    return nods;
+}
+
+test('the view rests at one height for a whole slope, tunnel or staircase, and does not nod at every step', async () => {
+    const slope = (every) => new SimWorld((x, z) => 90 - Math.max(0, Math.floor(z / every)));
+    const tunnel = new SimWorld();
+    tunnel.fill(-20, 64, -4, 20, 70, 50, 'stone');
+    tunnel.fill(-1, 64, -2, 1, 66, 1, 'air');
+    for (const [x1, z1, x2, z2] of [[0, 2, 0, 14], [0, 14, 7, 14], [7, 14, 7, 26], [3, 26, 7, 26], [3, 26, 3, 40]]) tunnel.fill(x1, 64, z1, x2, 65, z2, 'air');
+    const stairs = new SimWorld((x, z) => x === 0 && z >= 0 ? 63 + Math.min(20, Math.max(0, z - 2)) : z < 0 && z > -3 && Math.abs(x) < 2 ? 63 : 95);
+    for (const [what, world, y, to, most] of [
+        ['a step down every 5 blocks', slope(5), 91, [0, 81, 53], 0], ['every 8 blocks', slope(8), 91, [0, 85, 53], 0], ['every 14 blocks', slope(14), 91, [0, 88, 53], 0],
+        ['a tunnel', tunnel, 64, [3, 64, 40], 0], ['up a staircase', stairs, 64, [0, 84, 30], 1],
+    ]) {
+        const result = await go(world, to, { start: { y } });
+        near(result, to);
+        const nods = count(result.trace.slice(45).map(state => state.pitch));
+        assert.ok(nods <= most, `${what}: ${nods} nods`);
+    }
+});
+
+test('on a hill the eyes stay near the horizon, and it runs down without a stop', async () => {
+    for (const every of [3, 5, 9]) {
+        const world = new SimWorld((x, z) => 90 - Math.max(0, Math.floor(z / every))), y = 91 - Math.floor(50 / every);
+        const result = await go(world, [0, y, 50], { start: { y: 91 } });
+        near(result, [0, y, 50]);
+        const walk = result.trace.slice(45).map(state => state.pitch);
+        const mean = walk.reduce((sum, pitch) => sum + pitch, 0) / walk.length;
+        assert.ok(mean < (every === 3 ? 18 : 15), `a step every ${every} blocks: it looks ${mean.toFixed(0)} degrees down`);
+        assert.ok(result.trace.length < 280, `a step every ${every} blocks: ${result.trace.length} states`);
+    }
+});
+
+test('down a steep slope it does not look down anew for every few steps', async () => {
+    // seven or fourteen blocks down on so many. The way down needs one look
+    const nods = await Promise.all([[7, 9], [7, 11], [7, 13], [14, 20], [14, 22], [14, 27]].map(async ([drop, length]) => {
+        const level = (z) => 90 - Math.trunc(Math.min(Math.max(z - 10, 0), length) * drop / length);
+        const end = length + 30;
+        const result = await go(new SimWorld((_, z) => level(z)), [0, 91 - drop, end], { start: { y: 91, pitch: 10 } });
+        near(result, [0, 91 - drop, end]);
+        return count(result.trace.map(({ pitch }) => pitch));
+    }));
+    assert.ok(nods.every(n => n <= 1), `nods: ${nods}`);
+});
+
+test('only the strip behind a step down of one block is taken for ground without having been seen', () => {
+    const AIR = { name: 'air' }, STONE = { name: 'stone', bottom: 0, top: 1 }, WATER = { name: 'water', liquid: true }, LAVA = { name: 'lava', liquid: true }, CACTUS = { name: 'cactus', bottom: 0, top: 1 };
+    // the edge is at x -1, the strip at x 0, and the ground beyond at x 1, one block lower
+    const strip = (changes = {}, then = null) => {
+        const memory = new WorldMemory();
+        memory.enter('w', 'overworld');
+        const learn = (blocks) => { const all = Object.entries(blocks).filter(([, kind]) => kind); memory.learn({ world: 'w', dimension: 'overworld', types: all.map(([, kind]) => kind), cells: all.flatMap(([at], i) => [i, ...at.split(',').map(Number)]) }); };
+        learn({ '-1,64,0': STONE, '-1,65,0': AIR, '-1,66,0': AIR, '0,64,0': AIR, '0,65,0': AIR, '1,63,0': STONE, '1,64,0': AIR, '1,65,0': AIR, ...changes });
+        if (then) learn(then);
+        const before = memory.learned, found = behindStep(memory, 0, 63, 0);
+        assert.equal(memory.learned, before);
+        return found;
+    };
+    assert.deepEqual(strip(), { x: 0, y: 63, z: 0, name: 'stone', bottom: 0, top: 1, guessed: true, beyond: [1, 0] });
+    for (const [what, changes, then] of [
+        ['air was seen there', { '0,63,0': AIR }], ['the ground beyond was not seen', { '1,63,0': null }], ['the edge was not seen', { '-1,64,0': null }],
+        ['the air over it was not seen', { '0,64,0': null }], ['a step of two', { '-1,65,0': STONE }], ['a strip two wide', { '1,63,0': null, '2,63,0': STONE }], ['lower beyond', { '1,63,0': AIR, '1,62,0': STONE }],
+        ['water beside it', { '0,63,1': WATER }], ['lava round the corner', { '1,63,1': LAVA }], ['lava beyond', { '2,63,0': LAVA }], ['a cactus beside it', { '0,64,-1': CACTUS }], ['what is under it was seen', { '0,62,0': STONE }],
+        ['somebody dug beside it', { '0,63,1': STONE }, { '0,63,1': AIR }], ['it is a hole one block to the side', { '0,63,1': AIR, '0,62,1': AIR }], ['the step itself was dug', { '0,64,0': STONE }, { '0,64,0': AIR }],
+    ]) assert.equal(strip(changes, then), undefined, what);
+});
+
+test('it does not fall into a hole that a step down hides', async () => {
+    // a trench one block wide and 12 deep right behind each step, which shows only from the edge
+    for (const drop of [1, 2]) for (const x of [0, 9]) {
+        const level = (z) => 110 - drop * Math.max(0, Math.floor((z - 3) / 6));
+        const world = new SimWorld((_, z) => z > 1 && level(z) !== level(z - 1) ? level(z) - 12 : level(z));
+        const body = new SimBody(world, { y: 111 });
+        let left = 300;
+        const ctx = { body, check() {}, nextState: () => left-- > 0 ? body.nextState() : Promise.reject(new Error('enough')) };
+        await body.takeControl();
+        await travel(ctx, () => ({ x: x + 0.5, y: level(29) + 1, z: 29.5, radius: 1 })).catch(error => { if (error.message !== 'enough') throw error; });
+        body.stop();
+        for (const state of body.trace) assert.ok(state.y > level(Math.floor(state.z)) - 1, `it fell in at ${state.z.toFixed(1)}, steps of ${drop}`);
+    }
+});
+
+test('over a hidden hole that shows only as it runs off the edge it goes on, and does not brake', async () => {
+    // steps every three blocks, each with a trench behind it. It once let go of the keys on the last state on the edge and fell in from these starts
+    await Promise.all([[2, 0.623, 0.7148], [2, 0.4547, 0.3149], [0, 0.6022, 0.1152]].map(async ([off, x, z]) => {
+        const level = (at) => 110 - Math.max(0, Math.floor((at + off - 3) / 3));
+        const world = new SimWorld((_, at) => at > 1 && level(at) !== level(at - 1) ? level(at) - 12 : level(at));
+        const end = [38, 39, 37].find(at => level(at) === level(at - 1));
+        const { trace, reason } = await go(world, [0, level(end) + 1, end], { radius: 1, start: { x, y: level(0) + 1, z } });
+        assert.equal(reason, null);
+        for (const state of trace) assert.ok(state.y > level(Math.floor(state.z)) - 1, `it fell in at ${state.z.toFixed(1)}`);
+    }));
+});
+
+test('where the way turns on the strip behind a step it does not come down in a hole there', async () => {
+    // steps every six blocks, each with a trench behind it. From here it ran along one, saw the hole beside it, and went down on the next block of it
+    const level = (at) => 110 - Math.max(0, Math.floor((at + 1) / 6));
+    const world = new SimWorld((_, at) => at > 1 && level(at) !== level(at - 1) ? level(at) - 12 : level(at));
+    const { trace, reason } = await go(world, [-20, 105, 37], { radius: 1, start: { x: 0.4269, y: 111, z: 0.5822 } });
+    assert.equal(reason, null);
+    for (const state of trace) assert.ok(state.y > level(Math.floor(state.z)) - 1, `it fell in at ${state.z.toFixed(1)}`);
 });
 
 test('past the corner of a flight of steps is no straight line up it', () => {
@@ -782,6 +991,50 @@ test('out of a pool by the ladder at its side, without sneaking down beside it',
         const { trace, reason } = await go(world, [0, top, 12], { start: { x, y, z, yaw }, radius: 1, before: ({ memory }) => learnAll(memory, world, [-6, 56, -2], [6, 71, 15]) });
         assert.equal(reason, null);
         assert.ok(trace.length < 400 && trace.at(-1).health === 20, `${trace.length} states, begun at ${x} ${y} ${z}`);
+    }
+});
+
+test('from the edge of leaves with a vine over them it goes back onto them, and not into the drop or the lava below', async () => {
+    for (const lava of [false, true]) for (const [yaw, z] of [[-90, 0.5], [-90, 0.2], [0, 0.2], [90, 0.5]]) for (const x of [1.04, 1.16, 1.28]) {
+        const world = new SimWorld(() => lava ? 60 : 40);
+        if (lava) world.fill(-8, 61, -8, 8, 61, 8, 'lava');
+        world.fill(-6, 63, -1, 0, 63, 1, 'oak_leaves');
+        world.set(0, 64, 0, 'vine');
+        world.set(0, 63, 1, 'air');
+        world.set(0, 63, -1, 'air');
+        const before = ({ memory }) => learnAll(memory, world, [-10, 38, -10], [10, 70, 10]);
+        let lowest = 64;
+        // it moved to the middle of its column first, where nothing is under it
+        const { reason } = await go(world, [-5, 64, 0], { start: { x, z, yaw, pitch: 40 }, states: 300, before, on_tick: ({ player }) => { lowest = Math.min(lowest, player.pos.y); } });
+        assert.ok(lowest > 63.9, `came down to ${lowest}, begun at ${x} ${z}, lava: ${lava}`);
+        assert.equal(reason, null);
+    }
+});
+
+test('off the last rung of a ladder over lava into a tunnel at its side', async () => {
+    for (const yaw of [0, -120]) {
+        const world = new SimWorld();
+        world.fill(4, 54, 4, 4, 63, 4, 'ladder facing=north');
+        world.set(4, 53, 4, 'lava');
+        world.fill(5, 54, 4, 9, 55, 4, 'air');
+        // that it finds no way is fine, sliding off the ladder while it thinks or turns is not
+        let lowest = 64;
+        await go(world, [9, 54, 4], { start: { yaw, pitch: 20 }, states: 1200, on_tick: ({ player }) => { lowest = Math.min(lowest, player.pos.y); } }).catch(() => {});
+        assert.ok(lowest > 53.95, `came down to ${lowest}`);
+    }
+});
+
+test('stops at the end of a ladder that hangs over lava', async () => {
+    for (const rungs of [2, 3, 5]) {
+        const world = new SimWorld(), floor = 63 - rungs - 4;
+        world.fill(-2, floor, -2, 2, 62 - rungs, 2, 'air');
+        world.fill(0, floor, 0, 0, 63, 0, 'air');
+        world.fill(-2, floor - 1, -2, 2, floor - 1, 2, 'lava');
+        for (let i = 0; i < rungs; i++) world.set(0, 63 - i, 0, 'ladder facing=south');
+        let lowest = 64;
+        // that it says there is no way, or still looks for one, is both fine
+        await go(world, [1, floor, 1], { start: { x: -3.5 }, states: 500, on_tick: ({ player }) => { lowest = Math.min(lowest, player.pos.y); } }).catch(() => {});
+        assert.ok(lowest > 63 - rungs - 0.1, `came down to ${lowest}, below ${rungs} rungs`);
     }
 });
 

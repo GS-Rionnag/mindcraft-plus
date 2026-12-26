@@ -41,6 +41,7 @@ Running bots needs a Minecraft server and, for real models, API keys in `keys.js
 | `node tests/client/courses/run.js` | the same. Scores the bot on practice courses: `tests/client/courses/README.md` |
 | `npm run test:client -- real_focus` | `CLIENT_TEST_WINDOW=1` and a desktop nobody uses: it takes the computer's focus |
 | `node tests/remote/remote.mjs -- npm test` | the ssh alias `nzxt`. Runs any of these on a second machine: [tests/remote/README.md](tests/remote/README.md) |
+| `node tests/client/video.js` | nzxt. Whether a game can be watched as a smooth video, and what that costs it |
 | `npm run wall` | nothing. Opens no window: the page with every running test, live, is http://127.0.0.1:8600, and `/film` there plays films. `tests/wall/README.md` |
 | `npm run challenge` | a Paper server with RCON |
 
@@ -89,8 +90,11 @@ Baseline on 2026-12-24 (Node 22.24.0, Windows 11), so you can tell new failures 
   `client-mod/input-only-allowed.txt`; read the top of that file before adding to it. Never weaken the check.
 - Code in `src/body/` uses the body, never a mineflayer `bot`. Skills run through `TaskRunner`, which must not know the
   agent. What the mod did not see is unknown: never treat it as air.
+  The one exception, for ground and not for air, is `behindStep` in `src/body/skills/ground.js`: the strip one block wide right behind a
+  step down of one block, when both sides of it were seen, nothing that hurts is near and nothing was dug there. Do not widen it.
 - A new skill for the body is an entry in `TASKS` (`src/body/skills/index.js`), which makes it a tool for outside agents as
   it stands; the built-in brain needs a command in `client_commands.js`. Report what could not be done with `ctx.fail`.
+- What a person's hands and eyes can do is said in `human_limits.json` and nowhere else. The owner tunes it.
 - Outside agents get no key or mouse tools and no way to switch the vision mode. What they are given from the game goes
   through `gameData`. `src/body/mcp.js` must write nothing to stdout.
 - The messages between `src/body/client_link.js` and the mod have a version, `PROTOCOL`, in both. Change them together.

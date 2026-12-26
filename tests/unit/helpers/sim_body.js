@@ -4,6 +4,7 @@ import minecraftData from 'minecraft-data';
 import prismarine_physics from 'prismarine-physics';
 import { Vec3 } from 'vec3';
 import { WorldMemory } from '../../../src/body/memory.js';
+import { GameClock } from './game_clock.js';
 
 // A player that moves as in the game, sees only what is in view, and turns as the mod turns it. No game needed, and a
 // hundred times quicker than one.
@@ -15,6 +16,8 @@ const THIN = 3 / 16;
 /** The boxes of a block, as [x1, y1, z1, x2, y2, z2]. */
 function shapes({ name, facing, open, half }) {
     if (/^(air|water|lava|short_grass|vine|(wall_)?torch)$/.test(name)) return [];
+    if (/^(farmland|dirt_path)$/.test(name)) return [[0, 0, 0, 1, 15 / 16, 1]];
+    if (/^(mud|soul_sand)$/.test(name)) return [[0, 0, 0, 1, 14 / 16, 1]];
     if (name.endsWith('_slab')) return [half === 'top' ? [0, 0.5, 0, 1, 1, 1] : [0, 0, 0, 1, 0.5, 1]];
     if (name.endsWith('_fence')) return [[0.375, 0, 0.375, 0.625, 1.5, 0.625]];
     if (name.endsWith('_stairs')) {
@@ -92,6 +95,7 @@ export class SimBody extends EventEmitter {
     constructor(world, { x = 0.5, y = 64, z = 0.5, yaw = 0, pitch = 0 } = {}) {
         super();
         this.setMaxListeners(50);
+        this.game_clock = new GameClock(); // for all that plays it
         this.world = world;
         this.physics = prismarine_physics.Physics(data, world);
         this.player = {
@@ -99,6 +103,7 @@ export class SimBody extends EventEmitter {
             isCollidedHorizontally: false, isCollidedVertically: true, jumpTicks: 0, jumpQueued: false, attributes: undefined, yaw: 0, pitch: 0,
             jumpBoost: 0, speed: 0, slowness: 0, dolphinsGrace: 0, slowFalling: 0, levitation: 0, depthStrider: 0, elytraFlying: false, elytraEquipped: false,
         };
+        this.wide = 1.24; // how far to the side it sees, for each block ahead. In a narrow window it is 0.4
         this.memory = new WorldMemory();
         this.memory.enter('sim', 'overworld');
         this.has_control = false;
@@ -120,7 +125,9 @@ export class SimBody extends EventEmitter {
     }
 
     async _run() {
+        this.game_clock.start(); // not for one that only moves with another, which has its own _run
         while (this.running) {
+            this.game_clock.tick();
             this.tick();
             // whoever waits for the state acts on it before the next tick, as the socket is far quicker than a tick
             await new Promise(resolve => { setImmediate(resolve); });
@@ -129,6 +136,7 @@ export class SimBody extends EventEmitter {
 
     stop() {
         this.running = false;
+        this.game_clock.stop();
     }
 
     tick() {
@@ -289,7 +297,7 @@ export class SimBody extends EventEmitter {
             const cell = [base[0] + offset[0], base[1] + offset[1], base[2] + offset[2]];
             const off = [cell[0] + 0.5 - eye.x, cell[1] + 0.5 - eye.y, cell[2] + 0.5 - eye.z];
             const ahead = dot(off, forward) + 0.87;
-            if (ahead <= 0 || Math.abs(dot(off, right)) > ahead * 1.24 + 2 || Math.abs(dot(off, up)) > ahead * 0.7 + 1.5) return;
+            if (ahead <= 0 || Math.abs(dot(off, right)) > ahead * this.wide + 2 || Math.abs(dot(off, up)) > ahead * 0.7 + 1.5) return;
             const kind = this.world.kind(...cell);
             const known = this.memory.get(...cell);
             if (known && known.name === kind.seen.name && known.open === kind.seen.open) return;
@@ -302,7 +310,7 @@ export class SimBody extends EventEmitter {
             for (const point of points) {
                 const to = [point[0] - eye.x, point[1] - eye.y, point[2] - eye.z];
                 const depth = dot(to, forward);
-                if (depth <= 0 || Math.abs(dot(to, right)) > depth * 1.24 || Math.abs(dot(to, up)) > depth * 0.7) continue;
+                if (depth <= 0 || Math.abs(dot(to, right)) > depth * this.wide || Math.abs(dot(to, up)) > depth * 0.7) continue;
                 const length = Math.hypot(...to);
                 let seen = false;
                 this._ray(to.map(v => v / length), length + 0.05, (at, other, hit) => {
@@ -323,7 +331,7 @@ export class SimBody extends EventEmitter {
         // rays over the view, which touch what has its middle out of view
         for (let i = 0; i < 40; i++) {
             this.next_ray = (this.next_ray ?? 0) + 1;
-            const across = (this.next_ray * 0.7548776662466927 % 1 * 2 - 1) * 1.24, upwards = (this.next_ray * 0.5698402909980532 % 1 * 2 - 1) * 0.7;
+            const across = (this.next_ray * 0.7548776662466927 % 1 * 2 - 1) * this.wide, upwards = (this.next_ray * 0.5698402909980532 % 1 * 2 - 1) * 0.7;
             const way = forward.map((v, axis) => v + right[axis] * across + up[axis] * upwards);
             const length = Math.hypot(...way);
             this._ray(way.map(v => v / length), 30, (cell, kind, hit) => {
