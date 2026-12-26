@@ -107,8 +107,6 @@ public final class DevDriver implements ClientModInitializer {
 
     /** Where the player was after each tick, while asked to write it down. For lab/movement. */
     private static JsonArray record;
-    private static String film; // the beginning of the names of the pictures, or null
-    private static int pictures;
 
     private static void writeDown(Minecraft minecraft) {
         if (minecraft.player == null || minecraft.isPaused()) return;
@@ -130,7 +128,6 @@ public final class DevDriver implements ClientModInitializer {
             row.add(minecraft.player.getXRot());
             record.add(row);
         }
-        if (film != null) Screenshot.grab(minecraft.gameDirectory, film + String.format("%05d.png", pictures++), minecraft.getMainRenderTarget(), 1, done -> { });
     }
 
     public static void sent(Packet<?> packet) {
@@ -501,10 +498,6 @@ public final class DevDriver implements ClientModInitializer {
                 record = request.get("on").getAsBoolean() ? new JsonArray() : null;
             }
             case "blocks" -> blocks(minecraft.getSingleplayerServer(), request, answer);
-            case "film" -> {
-                film = request.has("name") ? request.get("name").getAsString() : null;
-                pictures = 0;
-            }
             case "screenshot" -> Screenshot.grab(minecraft.gameDirectory, request.get("name").getAsString(), minecraft.getMainRenderTarget(), 1, done -> { });
             default -> throw new IllegalArgumentException("unknown op");
         }
