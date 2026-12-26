@@ -1,11 +1,11 @@
 // Stands in for a game and the bots, to try the runner itself: many games at once without one window. What a candidate does is
 // in its stand_in.json: time (seconds, on average), spread, hurt and fails (shares of the runs), stop (seconds it stands still
-// half way), and crash, gone or no_start (true).
+// half way), crash, gone or no_start (true), and leaves: a file for the number of a process that is left behind when it is gone.
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
-import { sleep } from '../../lib/checks.js';
+import { sleep, start } from '../../lib/checks.js';
 import { countOdd, findMoments, picturesOf } from './moments.js';
 import { mostDone } from './limits.js';
 import { arrival } from './judge.js';
@@ -39,6 +39,10 @@ export class StandIn {
         const is = { time: 5, spread: 0.3, hurt: 0, fails: 0, stop: 0, ...existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {} };
         this.logs[name] = `${this.logs[name] ?? ''}${course.name}\n`;
         const base = { candidate: name, course: course.name, repeat };
+        if (is.leaves) {
+            writeFileSync(is.leaves, String(start(process.execPath, ['-e', 'setInterval(() => {}, 1000)']).pid));
+            await sleep(300);
+        }
         if (is.gone) process.exit(1);
         if (is.no_start) return { row: { ...base, error: 'the bot is not there: it did not start', seconds: 0 }, bot_failed: true };
         const time = Math.round(20 * (is.time + (Math.random() - 0.5) * 2 * is.spread + is.stop)) / 20;

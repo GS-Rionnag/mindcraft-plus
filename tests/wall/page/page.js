@@ -2,17 +2,22 @@
 // this page says it shows.
 
 import { $, LOST, allBegun, begun, drawVersion, make, put, setBegun } from '/make.js';
+import { Seen } from '/seen.js';
+import { Video } from '/video.js';
 
 const runs = new Map(); // key: what the server says of it
 let keys = [];
 let notes = [];
 let socket = null;
+const video = new Video($('big_video'), () => drawBig());
 let connected = false;
 
 const tiles = new Map(); // key: {box, ...its parts}
 const pictures = new Map(); // key: {url, blob, at, old}, the newest
 const nows = new Map(); // key: {doing, keys, health, food, ...}
 const in_view = new Set();
+const seen = new Seen();
+const STILL_MS = 5000; // a live picture that stands so long is said to be old
 
 const two = (n) => String(n).padStart(2, '0');
 function length(ms) {
@@ -34,6 +39,12 @@ const capital = (text) => text ? text[0].toUpperCase() + text.slice(1) : '';
 /** Why it runs, and whose it is. The reason first: a workspace keeps the name of its first job through many others. */
 const whoText = ({ whose, why }) => capital(why ? `${why}${inWhose({ whose, why })}` : whose ?? '');
 const inWhose = ({ whose, why }) => why && whose && whose !== why ? ` (${whose})` : '';
+
+/** What is wrong with the page or a computer. The open test covers the head of the page, so it stands there too. */
+function tellTrouble(text) {
+    put($('trouble'), text);
+    put($('big_trouble'), text);
+}
 
 const several = () => new Set([...runs.values()].map(({ machine }) => machine)).size > 1;
 
@@ -66,12 +77,12 @@ function newTile(key) {
     const box = make('button', 'tile');
     box.type = 'button';
     box.dataset.key = key;
-    const tile = { box, image: make('img'), none: make('p', 'none'), time: make('span', 'mark time'), machine: make('span', 'mark'), age: make('span', 'mark'), older: make('span', 'mark', 'Older version'), doing: make('p', 'doing'),
+    const tile = { box, image: make('img'), none: make('p', 'none'), time: make('span', 'mark time'), machine: make('span', 'mark'), age: make('span', 'mark'), smooth: make('span', 'mark', 'Smooth video'), older: make('span', 'mark', 'Older version'), doing: make('p', 'doing'),
         about: make('p', 'about'), part: make('p', 'part'), bar: make('i'), who: make('p', 'who') };
     tile.image.alt = '';
     tile.image.hidden = true;
     tile.track = make('div', 'bar', tile.bar);
-    box.append(make('div', 'view', tile.image, tile.none, tile.time, make('div', 'marks', tile.machine, tile.age, tile.older), tile.doing), make('div', 'words', tile.about, tile.part, tile.track, tile.who));
+    box.append(make('div', 'view', tile.image, tile.none, tile.time, make('div', 'marks', tile.smooth, tile.machine, tile.age, tile.older), tile.doing), make('div', 'words', tile.about, tile.part, tile.track, tile.who));
     box.addEventListener('click', () => { location.hash = encodeURIComponent(key); });
     watcher.observe(box);
     tiles.set(key, tile);
@@ -103,6 +114,8 @@ function drawTile(key) {
     put(tile.machine, run.machine);
     tile.machine.hidden = !several();
     tile.older.hidden = !run.version?.older;
+    tile.smooth.hidden = !run.video;
+    tile.smooth.title = 'Open it to see it move smoothly';
     const attempt = attemptText(run.part);
     const text = attempt || partText(run.part && { ...run.part, about: run.part.about ? '' : null });
     const wrong = run.failed ? `${run.failed} wrong` : '';
@@ -130,6 +143,16 @@ const SORTS = {
     whose: (a, b) => (a.whose ?? '').localeCompare(b.whose ?? '') || b.started - a.started,
 };
 const sifted = (run) => ($('tools').checked || !run.tool) && (!$('whose').value || run.whose === $('whose').value) && (!$('where').value || run.machine === $('where').value);
+
+/** How the open test is shown, in plain words. */
+function howShown(run) {
+    if (video.shows) return 'Smooth video, a few seconds behind';
+    if (run.state !== 'runs' || !hasPicture(run)) return '';
+    if (run.video === null) return 'This test was started by an older version and shows only single pictures';
+    if (!run.video) return 'This test gives no smooth video now, only single pictures';
+    if (!video.can) return 'This browser cannot play the smooth video, so there are only single pictures';
+    return video.reason ? `The smooth video stopped: ${video.reason}` : 'The smooth video starts in a moment';
+}
 
 /** Whether there is, or will be, something to see. */
 const hasPicture = ({ game, sees }) => game && !!sees;
@@ -249,7 +272,7 @@ function begunRows() {
         const row = make('div', '', make('b', '', text), make('p', '', `${about ? `${about}. ` : ''}You began this and did not send it`), not_sent.has(test) ? make('p', 'bad', `It could not be sent: ${not_sent.get(test)}`) : null,
             runs.has(test) ? plain('Go on writing', () => { location.hash = encodeURIComponent(test); }) : null, ' ',
             plain('Send', () => { deliver(test, text).catch(() => { /* it stands in the list */ }); }), ' ',
-            plain('Delete', () => { setBegun(key, null); forgetSeen(test); not_sent.delete(test); drawNotes(); }));
+            plain('Delete', () => { setBegun(key, null); seen.forget(test); not_sent.delete(test); drawNotes(); }));
         return make('li', '', row);
     });
 }
@@ -261,7 +284,7 @@ function drawNotes() {
         if (note.answers.length) for (const { text } of note.answers) words.append(make('blockquote', '', text));
         else words.append(make('p', note.state === 'failed' ? 'bad' : '', `${STATES[note.state]}${note.problem ? `: ${note.problem}` : ''}`));
         // those to a film are sent from there, where they can still be changed
-        if (['kept', 'failed'].includes(note.state) && !note.film) words.append(plain('Send', () => { say({ id: note.id }).catch(error => put($('trouble'), wrongWords(error))); }));
+        if (['kept', 'failed'].includes(note.state) && !note.film) words.append(plain('Send', () => { say({ id: note.id }).catch(error => tellTrouble(wrongWords(error))); }));
         const picture = note.picture ? make('img') : null;
         if (picture) {
             picture.src = `/kept/${encodeURIComponent(note.id)}`;
@@ -297,7 +320,7 @@ function showIn(tile, { url }) {
 
 // ---- one test, big ----
 
-const big = { key: null, more: null, test: null };
+const big = { key: null, more: null, test: null, part: null };
 
 function openBig(key) {
     if (big.key === key) return;
@@ -308,7 +331,7 @@ function openBig(key) {
         return look();
     }
     const words = begun(`live-${key}`);
-    Object.assign(big, { key, more: null, test: null });
+    Object.assign(big, { key, more: null, test: null, part: null });
     $('note_text').value = words?.text ?? '';
     put($('note_state'), on_way.has(key) ? 'Being sent' : words?.text ? 'You began this and did not send it.' : '');
     // a test that is gone from the list has nothing else to show, and what stood here was about another one
@@ -344,26 +367,40 @@ function gauge(name, value) {
 
 const SPEAKERS = { bot: 'Bot', owner: 'Owner in the test', report: 'What came of it' };
 
+/** The video is on top while it comes. */
+function drawPicture(run) {
+    const picture = pictures.get(big.key);
+    const image = $('big_picture');
+    $('big_video').hidden = !video.shows;
+    image.hidden = !picture || video.shows;
+    if (picture && image.src !== picture.url) image.src = picture.url;
+    put($('big_no_picture'), picture || video.shows || !run ? '' : noPicture(run));
+}
+
 function drawBig() {
     const run = runs.get(big.key);
     if (!big.key) return;
     if (!run) {
         $('send').disabled = on_way.has(big.key);
-        if (connected && keys.length) put($('big_doing'), 'This test is gone from the list.');
+        if (!connected || !keys.length) return;
+        drawPicture(null);
+        if (video.shows) return;
+        put($('big_who'), facts(big.test?.whose, big.test?.machine && `on ${big.test.machine}`));
+        put($('big_doing'), 'This test is gone from the list.');
         return;
     }
     big.test = testOf(big.key);
+    big.part = run.part;
     $('send').disabled = on_way.has(big.key);
     const now = nows.get(big.key);
     const picture = pictures.get(big.key);
+    const stands = !picture || run.state === 'ended' ? 0 : picture.old ? Date.now() - picture.at : Date.now() - picture.came > STILL_MS && Date.now() - picture.came;
     put($('big_about'), run.about);
-    const time = run.state === 'ended' ? `${WORDS[run.how]}. ${run.reason}` : run.started ? `runs for ${length(Date.now() - run.started)}` : 'waits for its turn';
-    put($('big_who'), facts(whoText(run), `on ${run.machine}`, time, picture?.old && `picture of ${ago(Date.now() - picture.at)} ago`));
+    // the video shows its end first, and only then how it came out
+    const time = run.state === 'ended' && !video.shows ? `${WORDS[run.how]}. ${run.reason}` : run.started ? `runs for ${length(Date.now() - run.started)}` : 'waits for its turn';
+    put($('big_who'), facts(whoText(run), `on ${run.machine}`, time, stands && !video.shows && `picture of ${ago(stands)} ago`, howShown(run)));
     drawVersion($('big_version'), run.version);
-    const image = $('big_picture');
-    image.hidden = !picture;
-    if (picture && image.src !== picture.url) image.src = picture.url;
-    put($('big_no_picture'), picture ? '' : noPicture(run));
+    drawPicture(run);
     put($('big_doing'), now?.doing ?? run.doing ?? '');
 
     const { part } = run;
@@ -438,11 +475,11 @@ async function deliver(key, written) {
     not_sent.delete(key);
     drawNotes();
     try {
-        const kept = await say({ key, text: written.trim(), seen: await (taking.get(key) ?? begun(`seen-${key}`)), ...test });
+        const kept = await say({ key, text: written.trim(), seen: await seen.of(key), ...test });
         // what was written since then is still about the same picture
         if ((begun(`live-${key}`)?.text ?? written) === written) {
             setBegun(`live-${key}`, null);
-            forgetSeen(key);
+            seen.forget(key);
         }
         if (big.key === key) {
             const more = $('note_text').value !== written && $('note_text').value.trim() ? ' What you wrote since then is not sent yet.' : '';
@@ -460,38 +497,17 @@ async function deliver(key, written) {
     }
 }
 
-// what was on the screen when words were begun, while the browser still makes text of the picture
-const taking = new Map();
-
-function forgetSeen(key) {
-    taking.delete(key);
-    setBegun(`seen-${key}`, null);
-}
-
-/** Puts the picture that is on the screen now beside the words, with what goes on in it. Only this one is kept, and only until they are sent or deleted. */
+/** Puts what is on the screen now beside the words that are begun. */
 function keepSeen(key) {
-    const { blob, at, old } = pictures.get(key) ?? {};
+    const moves = key === big.key && video.shows;
+    const { blob, at, old } = moves ? { blob: video.take(), at: Math.round(video.at) } : pictures.get(key) ?? {};
     const run = runs.get(key), now = nows.get(key);
-    const seen = { at: at ?? Date.now(), old: !!old, doing: now?.doing ?? run?.doing, keys: now?.keys, part: run?.part };
-    setBegun(`seen-${key}`, seen);
-    if (!blob) return;
-    const taken = new Promise(resolve => {
-        const reader = new FileReader();
-        reader.onload = () => resolve({ ...seen, jpeg: reader.result.split(',')[1] });
-        reader.onerror = () => resolve(seen);
-        reader.readAsDataURL(blob);
-    });
-    taking.set(key, taken);
-    taken.then(whole => {
-        if (taking.get(key) !== taken) return;
-        taking.delete(key);
-        setBegun(`seen-${key}`, whole);
-    }).catch(() => {});
+    seen.keep(key, { at: at ?? Date.now(), old: !!old, doing: now?.doing ?? run?.doing, keys: now?.keys, part: run?.part ?? big.part }, blob);
 }
 
 // who begins to write means what is on the screen then, not when they are done
 $('note_text').addEventListener('input', () => {
-    if (!$('note_text').value.trim()) forgetSeen(big.key);
+    if (!$('note_text').value.trim()) seen.forget(big.key);
     else if (!begun(`live-${big.key}`)) keepSeen(big.key);
     remember();
 });
@@ -514,6 +530,9 @@ $('note').addEventListener('submit', event => {
 
 /** Tells the server what is on the screen: only of that does it want pictures. */
 function look() {
+    // only for the one that is opened, and only while it is seen
+    if (!document.hidden && big.key && big.key === video.key && !runs.get(big.key)?.video) video.finish();
+    else video.open(!document.hidden && runs.get(big.key)?.video ? big.key : null);
     clearTimeout(look.timer);
     look.timer = setTimeout(() => {
         if (socket?.readyState !== WebSocket.OPEN) return;
@@ -535,14 +554,20 @@ function gotPicture(data) {
     const { key, at, old } = JSON.parse(new TextDecoder().decode(new Uint8Array(data, 4, size)));
     const before = pictures.get(key);
     const blob = new Blob([new Uint8Array(data, 4 + size)], { type: 'image/jpeg' });
-    const picture = { url: URL.createObjectURL(blob), blob, at, old };
+    const picture = { url: URL.createObjectURL(blob), blob, at, old, came: Date.now() };
     pictures.set(key, picture);
     if (before) setTimeout(() => URL.revokeObjectURL(before.url), 2000);
     if (key === big.key) drawBig();
     if (tiles.has(key)) showIn(tiles.get(key), picture);
 }
 
+let version = null; // of the files of this page
+
 function got(message) {
+    if (message.version) {
+        if (version && version !== message.version) location.reload(); // what was begun is in the browser's storage
+        version = message.version;
+    }
     if (message.keys) {
         for (const run of message.runs) runs.set(run.key, run);
         keys = message.keys;
@@ -553,14 +578,21 @@ function got(message) {
             waits_since.delete(key);
         }
         for (const [key, { url }] of pictures) {
-            if (there.has(key) && (runs.get(key).state === 'runs' || key === big.key)) continue;
+            if (key === big.key || there.has(key) && runs.get(key).state === 'runs') continue;
             URL.revokeObjectURL(url);
             pictures.delete(key);
             nows.delete(key);
         }
-        put($('trouble'), message.problems.map(({ label, problem }) => `${capital(label)} ${problem}`).join('. '));
+        tellTrouble(message.problems.map(({ label, problem }) => `${capital(label)} ${problem}`).join('. '));
         drawBelow();
         drawWall();
+        if (big.key) look(); // it may have begun or ended
+    }
+    // the hands and the checks go with the picture, which shows later than it comes
+    const { now, big: more } = message;
+    if ((now ?? more)?.key === big.key && big.key && !message.late && video.shows) {
+        setTimeout(() => got({ now, big: more, late: true }), Math.max(0, Math.round(video.delay)));
+        return;
     }
     if (message.now) {
         nows.set(message.now.key, message.now);
@@ -583,13 +615,13 @@ function connect() {
     socket.addEventListener('open', () => {
         connected = true;
         look.said = null;
-        put($('trouble'), '');
+        tellTrouble('');
         look();
     });
     socket.addEventListener('message', ({ data }) => { if (typeof data === 'string') got(JSON.parse(data)); else gotPicture(data); });
     socket.addEventListener('close', () => {
         connected = false;
-        put($('trouble'), 'The page has lost its server. Start it again with: npm run wall');
+        tellTrouble('The page has lost its server. Start it again with: npm run wall');
         setTimeout(connect, 2000);
     });
 }

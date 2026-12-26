@@ -1,27 +1,30 @@
 // The process of one game. run.js starts one for each (games.js) and tells it what to play. It ends with run.js.
 
 import process from 'node:process';
+import { whenStarted } from '../../lib/checks.js';
 import { about, checked, part } from '../../lib/wall.js';
 import { suiteOf } from './suites.js';
+
+// the game and the bots are processes of their own, and go on when this one is killed
+whenStarted((pid, runs) => { if (process.connected) process.send({ [runs ? 'started' : 'gone']: pid }); });
 
 let game = null;
 let work = Promise.resolve();
 let ending = false;
 const suites = new Map();
 
-/** @param {{n, of, versions, attempt, commit}} page - which run of how many it is, and how the version stands, for the page that shows running tests. */
-async function play({ suite, course: name, page = null, ...job }) {
+async function play({ suite, course, tell, ...job }) {
     const key = JSON.stringify(suite);
     if (!suites.has(key)) suites.set(key, await suiteOf(suite));
     const { courses, settings } = suites.get(key);
-    const course = courses.find(entry => entry.name === name);
-    if (page) {
-        about(page.versions > 1 ? `${page.versions} versions of the bot play the same practice courses, to see which is better` : 'The bot plays practice courses, and gets a score for each');
-        part({ n: page.n, of: page.of, name: name.replaceAll('_', ' '), about: course.about, attempt: page.attempt, commit: page.commit });
-    }
-    const result = await game.play({ ...job, settings, course });
+    const played = courses.find(({ name }) => name === course);
+    if (!tell) return game.play({ ...job, settings, course: played });
+    const name = course.replaceAll('_', ' ').replace(/\.\d+$/, '');
+    about(tell.about);
+    part({ n: tell.n, of: tell.of, name, about: played.about, attempt: tell.attempt, commit: tell.commit });
+    const result = await game.play({ ...job, settings, course: played });
     const { row } = result;
-    if (page) checked(`${name.replaceAll('_', ' ')}${page.versions > 1 ? `, version ${row.candidate}` : ''}`, !row.error && !!row.success, row.error ?? `${row.seconds} s, score ${row.score}`);
+    if (!row.error) checked(`${name}${tell.attempt ? `, version ${row.candidate}` : ''}`, row.success, row.success ? `there in ${row.time.toFixed(1)} s` : row.note);
     return result;
 }
 

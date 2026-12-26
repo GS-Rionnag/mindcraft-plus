@@ -6,6 +6,10 @@ import { checked, sectionBegan, waitsFor } from './wall.js';
 
 const began = Date.now();
 const children = [];
+let on_start = null;
+
+/** From now on fn is told the number of each process that is started, and again with false when it is gone, for one who has to end them if this one cannot. */
+export const whenStarted = (fn) => { on_start = fn; };
 
 /** How many checks failed so far, and how many there were. */
 export const count = { failures: 0, checks: 0 };
@@ -47,6 +51,10 @@ export function start(command, args, options) {
     for (const stream of [child.stdout, child.stderr]) stream.on('data', data => { child.text += data; });
     child.on('error', error => { child.text += error.message; });
     children.push(child);
+    if (child.pid) {
+        on_start?.(child.pid, true);
+        child.on('exit', () => on_start?.(child.pid, false));
+    }
     return child;
 }
 
@@ -58,10 +66,15 @@ function familyOf(pid) {
     return family;
 }
 
+/** Ends a process by its number, with all that it started. */
+export function killFamily(number) {
+    if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(number), '/T', '/F']);
+    else for (const pid of familyOf(number)) try { process.kill(pid, 'SIGKILL'); } catch { /* it ended with the others */ }
+}
+
 export function kill(child) {
     if (child.exitCode !== null || child.signalCode !== null) return; // its number may be another program's by now
-    if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F']);
-    else for (const pid of familyOf(child.pid)) try { process.kill(pid, 'SIGKILL'); } catch { /* it ended with the others */ }
+    killFamily(child.pid);
 }
 
 export function killAll() {
