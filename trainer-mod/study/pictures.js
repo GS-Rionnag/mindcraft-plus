@@ -1,9 +1,10 @@
 // Pictures of a recording, for a person to look at:
 //   node trainer-mod/study/pictures.js above <out.png> <recording.mctr> [<more, as thin lines>]        the way from above
 //   node trainer-mod/study/pictures.js time <out.png> <recording.mctr> --from 138 --to 147 [--title ...]     view and keys over time, in seconds of the film (20 ticks each)
-//   node trainer-mod/study/pictures.js aside <out.png> you=<recording>[,...] [name=...]      how far the view is off the way, for how much of the time
+//   node trainer-mod/study/pictures.js updown <out.png> 'You=<recording>@<from>' ['The bot=...@...'] [--seconds 10]      how the eyes go up and down
+//   node trainer-mod/study/pictures.js dots <out.png> <out.json of study.js> You=you 'The bot=bot-1,bot-2'      what tells them apart, a dot for each walk
 
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import process from 'node:process';
 import { createCanvas } from 'canvas';
 import { KEY, readWalk, runs } from './study.js';
@@ -96,31 +97,54 @@ export function time(file, from, to, title) {
     return canvas;
 }
 
-/** For how much of the walking the view is how far off the way. Each has a row of its own, so none hides another. */
-export function aside(groups, title) {
-    const STEPS = [[0, 5, 'less than 5° off'], [5, 15, '5 to 15°'], [15, 25, '15 to 25°'], [25, 60, '25 to 60°'], [60, 181, '60° and more']], WIDTH = 900, LEFT = 150, HIGH = 26 * groups.length + 26;
-    const { canvas, pen } = paper(WIDTH, 80 + STEPS.length * HIGH);
-    text(pen, title, 20, 24, { size: 19, bold: true });
-    groups.forEach(([name], i) => {
+/** How far up and down the eyes go in some seconds of each walk, one below the other at the same scale. @param {[string, string, number][]} rows - name, recording, from */
+export function updown(rows, seconds, title) {
+    const WIDTH = 900, LEFT = 90, HIGH = 170, TOP = 60, LOW = 40, UP = -20, { canvas, pen } = paper(WIDTH, TOP + rows.length * HIGH + 36);
+    text(pen, title, 20, 26, { size: 19, bold: true });
+    rows.forEach(([name, file, from], row) => {
+        const { ticks } = readWalk(file), top = TOP + row * HIGH, y = (pitch) => top + 30 + (Math.max(UP, Math.min(LOW, pitch)) - UP) / (LOW - UP) * (HIGH - 48), x = (i) => LEFT + i / (seconds * 20) * (WIDTH - LEFT - 30);
+        text(pen, name, LEFT, top + 12, { size: 15, bold: true });
+        for (const [pitch, words] of [[UP, `${-UP}° up`], [0, 'level'], [LOW / 2, `${LOW / 2}° down`], [LOW, `${LOW}° down`]]) {
+            stroke(pen, [[LEFT, y(pitch)], [WIDTH - 30, y(pitch)]], pitch ? GRID : BASE, 1);
+            text(pen, words, LEFT - 8, y(pitch), { size: 12, color: SOFT, align: 'right' });
+        }
+        stroke(pen, ticks.slice(from * 20, (from + seconds) * 20 + 1).map(({ pitch }, i) => [x(i), y(pitch)]), COLORS[row], 2.5);
+    });
+    for (let second = 0; second <= seconds; second += 2) text(pen, `${second} s`, LEFT + second / seconds * (WIDTH - LEFT - 30), TOP + rows.length * HIGH + 10, { size: 12, color: SOFT, align: 'center' });
+    return canvas;
+}
+
+/** What tells walks apart, a row for each number and a dot for each walk. @param {Object} told - of study.js  @param {[string, string[]][]} groups - name, and which of told */
+export function dots(told, groups, title) {
+    const ROWS = [
+        ['Up and down with the eyes', '° in 100 blocks', ['eyes', 'turning_in_100'], 1], ['In the air', '% of the time', ['jumps', 'air_part'], 100], ['Jumps', 'in 100 blocks', ['jumps', 'in_100'], 1],
+        ['Runs aside, view fixed', '% of the time', ['side', 'still_and_away_part'], 100], ['Turns of 45° and more', 'in 100 blocks', ['view', 'big_in_100'], 1], ['How fast such a turn is', '° a second', ['view', 'by_size', '45 to 400', 'peak', 'half'], 1],
+    ];
+    const WIDTH = 900, LEFT = 260, HIGH = 58, TOP = 96, { canvas, pen } = paper(WIDTH, TOP + ROWS.length * HIGH + 8);
+    text(pen, title, 20, 26, { size: 19, bold: true });
+    const dot = (x, y, i) => {
+        pen.fillStyle = '#ffffff';
+        pen.beginPath();
+        pen.arc(x, y, 9, 0, 7);
+        pen.fill();
         pen.fillStyle = COLORS[i];
-        pen.fillRect(20 + i * 170, 46, 14, 14);
-        text(pen, name, 40 + i * 170, 54, { size: 14, color: SOFT });
+        pen.beginPath();
+        pen.arc(x, y, 7, 0, 7);
+        pen.fill();
+    };
+    groups.forEach(([name], i) => {
+        dot(30 + i * 210, 60, i);
+        text(pen, name, 44 + i * 210, 60, { size: 14, color: SOFT });
     });
-    const parts = groups.map(([, files]) => { const all = files.flatMap(file => readWalk(file).ticks.filter(({ does, off, land }) => does === 'walks' && land !== 'river' && off !== null)); return STEPS.map(([low, high]) => all.filter(({ off }) => Math.abs(off) >= low && Math.abs(off) < high).length / all.length); });
-    const most = Math.max(...parts.flat());
-    STEPS.forEach(([, , name], step) => {
-        const top = 80 + step * HIGH;
-        text(pen, name, LEFT - 12, top + 13 * groups.length, { size: 14, align: 'right' });
-        groups.forEach((_, i) => {
-            const long = Math.max(2, parts[i][step] / most * (WIDTH - LEFT - 80));
-            pen.fillStyle = COLORS[i];
-            pen.beginPath();
-            pen.roundRect(LEFT, top + i * 26, long, 22, [0, 4, 4, 0]);
-            pen.fill();
-            text(pen, `${Math.round(parts[i][step] * 100)} %`, LEFT + long + 8, top + i * 26 + 11, { size: 13, color: SOFT });
-        });
+    ROWS.forEach(([name, unit, way, times], row) => {
+        const middle = TOP + row * HIGH + HIGH / 2, values = groups.map(([, walks]) => walks.map(walk => way.reduce((value, key) => value?.[key], told[walk].stretches.walking) * times)), most = Math.max(...values.flat()) * 1.05;
+        text(pen, name, LEFT - 20, middle - 9, { align: 'right' });
+        text(pen, unit, LEFT - 20, middle + 10, { size: 12, color: SOFT, align: 'right' });
+        stroke(pen, [[LEFT, middle], [WIDTH - 90, middle]], GRID, 2);
+        // the groups one above the other a little, so that none hides another
+        values.forEach((list, i) => list.forEach(value => dot(LEFT + value / most * (WIDTH - 90 - LEFT), middle + (i - (groups.length - 1) / 2) * 9, i)));
+        text(pen, String(Math.round(values[0][0])), WIDTH - 24, middle, { align: 'right', color: COLORS[0], bold: true });
     });
-    stroke(pen, [[LEFT, 74], [LEFT, 70 + STEPS.length * HIGH]], BASE, 1);
     return canvas;
 }
 
@@ -128,6 +152,7 @@ const args = process.argv.slice(2), option = (name, other) => args.includes(name
 if (/pictures\.js$/.test(process.argv[1] ?? '')) {
     const [what, out, ...files] = args.filter((word, i) => !word.startsWith('--') && !args[i - 1]?.startsWith('--')), title = option('--title', '');
     const canvas = what === 'above' ? above(files, title, JSON.parse(option('--places', '[]'))) : what === 'time' ? time(files[0], Number(option('--from', 0)), Number(option('--to', 10)), title)
-        : aside(files.map(word => [word.slice(0, word.indexOf('=')), word.slice(word.indexOf('=') + 1).split(',')]), title);
+        : what === 'updown' ? updown(files.map(word => word.split(/[=@]/)).map(([name, file, from]) => [name, file, Number(from)]), Number(option('--seconds', 10)), title)
+            : dots(JSON.parse(readFileSync(files[0], 'utf8')), files.slice(1).map(word => word.split('=')).map(([name, walks]) => [name, walks.split(',')]), title);
     writeFileSync(out, canvas.toBuffer('image/png'));
 }

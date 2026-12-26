@@ -145,7 +145,7 @@ const share = (list, is) => list.length ? Math.round(sum(list, one => is(one) ? 
 
 /** All there is to say of some of the ticks of some walks. @param {function(Object, Object): boolean} is - whether a tick belongs to it */
 export function describe(walks, is) {
-    const all = [], turns = [], glances = [], jumps = [], gaps = [], quiet = [], still = [], sprint_starts = [], left_right = [], w = [], space = [], line = [], bends = [], curves = [], measured = [], steering = { degrees: 0, blocks: 0 }, looking = { degrees: 0, blocks: 0 };
+    const all = [], turns = [], glances = [], jumps = [], gaps = [], quiet = [], still = [], sprint_starts = [], left_right = [], w = [], space = [], line = [], bends = [], curves = [], measured = [], nods = { degrees: 0, blocks: 0 }, level = [], aslant = [], steering = { degrees: 0, blocks: 0 }, looking = { degrees: 0, blocks: 0 };
     for (const walk of walks) {
         const { ticks, pictures } = walk, pieces = runs(ticks, tick => is(tick, walk)), inside = (i) => is(ticks[i], walk);
         const at = (s) => { let low = 0, high = ticks.length - 1; while (low < high) { const middle = (low + high) >> 1; if (ticks[middle].s < s) low = middle + 1; else high = middle; } return low; };
@@ -179,13 +179,19 @@ export function describe(walks, is) {
                 const into = piece[i].looks ? looking : steering;
                 into.degrees += Math.abs(piece[i].yaw - piece[i - 1].yaw);
                 into.blocks += piece[i].moved;
+                nods.degrees += Math.abs(piece[i].pitch - piece[i - 1].pitch);
+                nods.blocks += piece[i].moved;
+                if (i >= TICKS) level.push(Math.abs(piece[i].pitch - piece[i - TICKS].pitch) < STILL);
             }
             for (const [a, b] of runs(piece, ({ off }) => off !== null && Math.abs(off) > AWAY)) {
                 const most = piece.slice(a, b).reduce((x, y) => Math.abs(y.off) > Math.abs(x.off) ? y : x);
-                glances.push({ s: piece[a].s, long: (b - a) / TICKS, most: Math.abs(most.off), right: most.off > 0, air: share(piece.slice(a, b), ({ ground }) => !ground), forward: share(piece.slice(a, b), ({ held }) => held & KEY.forward), other_side: piece.slice(a, b).some(({ held }) => held & (most.off > 0 ? KEY.left : KEY.right)) });
+                // the head may have gone there, or the way went aside under a view that lay still
+                const near = ticks.slice(Math.max(0, from + a - ROUND), from + b + ROUND).map(({ yaw }) => yaw);
+                glances.push({ s: piece[a].s, by_view: Math.max(...near) - Math.min(...near) > AWAY, long: (b - a) / TICKS, most: Math.abs(most.off), right: most.off > 0, air: share(piece.slice(a, b), ({ ground }) => !ground), forward: share(piece.slice(a, b), ({ held }) => held & KEY.forward), other_side: piece.slice(a, b).some(({ held }) => held & (most.off > 0 ? KEY.left : KEY.right)) });
             }
             still.push(...runs(piece, tick => tick.still).map(([a, b]) => (b - a) / TICKS));
             quiet.push(...runs(piece, (tick, i) => i > 0 && tick.still && tick.held === piece[i - 1].held).map(([a, b]) => (b - a) / TICKS));
+            aslant.push(...runs(piece, tick => tick.still && tick.off !== null && Math.abs(tick.off) > AWAY).map(([a, b]) => (b - a) / TICKS));
             // the line against the straight one from where it is two seconds before to where it is two seconds after
             for (let i = 40; i < piece.length - 40; i++) {
                 const a = piece[i - 40], b = piece[i + 40], long = Math.hypot(b.x - a.x, b.z - a.z);
@@ -226,8 +232,9 @@ export function describe(walks, is) {
             })),
             still_part: share(all, ({ still: rests }) => rests), still: spread(still),
         },
-        side: { off: spread(all.filter(({ off }) => off !== null).map(({ off }) => Math.abs(off))), away_part: share(all, ({ off }) => off !== null && Math.abs(off) > AWAY), away_in_100: per(glances.length), away_most: spread(glances.map(({ most }) => most)), away_long: spread(glances.map(({ long }) => long)), away_in_the_air: spread(glances.map(({ air }) => air)), away_right: share(glances, ({ right }) => right), away_with_key_of_the_other_side: share(glances, one => one.other_side), glances },
-        eyes: { all: spread(all.map(({ pitch }) => pitch)), ...Object.fromEntries(['flat', 'up', 'down'].map(steep => [steep, spread(all.filter(one => one.steep === steep).map(({ pitch }) => pitch))])) },
+        side: { still_and_away_part: Math.round(sum(aslant, one => one) / seconds * 1000) / 1000, still_and_away: spread(aslant.filter(long => long >= 0.4)), off: spread(all.filter(({ off }) => off !== null).map(({ off }) => Math.abs(off))), away_part: share(all, ({ off }) => off !== null && Math.abs(off) > AWAY), away_in_100: per(glances.length), away_by_view_in_100: per(glances.filter(one => one.by_view).length), away_most: spread(glances.map(({ most }) => most)), away_long: spread(glances.map(({ long }) => long)), away_in_the_air: spread(glances.map(({ air }) => air)), away_right: share(glances, ({ right }) => right), away_with_key_of_the_other_side: share(glances, one => one.other_side), glances },
+        // up and down in 100 blocks, and how often it is where it was a second before
+        eyes: { turning_in_100: Math.round(nods.degrees / Math.max(1, nods.blocks) * 100), level_part: share(level, one => one), all: spread(all.map(({ pitch }) => pitch)), ...Object.fromEntries(['flat', 'up', 'down'].map(steep => [steep, spread(all.filter(one => one.steep === steep).map(({ pitch }) => pitch))])) },
         line: { beside: spread(line), sides_in_100: Math.round(sum(curves, ({ sides }) => sides) / Math.max(0.01, sum(curves, one => one.blocks) / 100) * 10) / 10, bends: { n: bends.length, by_view: share(bends, one => one.view && !one.feet), by_feet: share(bends, one => one.feet && !one.view), by_both: share(bends, one => one.feet && one.view), by_neither: share(bends, one => !one.feet && !one.view) } },
         keys: {
             w_part: held(KEY.forward), w: spread(w), sprint_part: share(all, ({ state }) => state & SPRINTING), sprint_key_part: held(KEY.sprint), sprint_after_w: spread(sprint_starts), side_part: held(SIDES), back_part: held(KEY.back), sides_in_100: per(left_right.length), side: spread(left_right.map(({ long }) => long)),
