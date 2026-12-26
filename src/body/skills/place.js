@@ -2,6 +2,8 @@ import { flatDistance, yawTo } from './look.js';
 import { lineOver } from './ground.js';
 import { travelUntil } from './follow.js';
 import { groundAt } from './track.js';
+import { isDrowning } from './air.js';
+import { travel } from './travel.js';
 
 // Staying at a place, and getting away from one.
 
@@ -10,6 +12,9 @@ const TRIES = 5; // directions
 const APART = 40; // degrees between two that are tried
 const TURNING = 2; // blocks that turning right round is worth
 const PAST = 1.5; // blocks further than asked for, to come to a stand beyond it
+const ROOM = 3.5; // blocks to keep from others on the way. A creeper goes off within 3
+const LATELY = 10000; // ms since somebody was seen, after which they no longer count
+const NO_BODY = /^(item|experience_orb|arrow|spectral_arrow|item_frame|glow_item_frame|painting|leash_knot|marker|.*_display)$/;
 const SEARCH = 30; // blocks walked without getting nearer, on top of twice the distance
 
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
@@ -21,6 +26,12 @@ export async function stay(ctx, { seconds = -1 }) {
     const ends = seconds < 0 ? Infinity : Date.now() + seconds * 1000;
     let state = start;
     for (let held = null; Date.now() < ends; state = await ctx.nextState()) {
+        if (isDrowning(ctx.body.memory, state)) { // to stay under a roof there would be to die
+            const { x, y, z } = state;
+            await travel(ctx, () => ({ x, y, z, radius: 1 }));
+            held = null;
+            continue;
+        }
         // on the bottom of deep water one has to come up for air
         const keys = state.in_water && (!state.on_ground || state.air < 300) ? ['jump'] : [];
         if (keys.join() === held) continue;
@@ -46,7 +57,7 @@ export async function moveAway(ctx, { distance }) {
     const tried = [];
     let reason = null;
     while (tried.length < TRIES && !there(state)) {
-        const yaw = freeDirection(world, state, start, distance, tried);
+        const yaw = freeDirection(world, bodiesNear(memory), state, start, distance, tried);
         if (yaw === null) break;
         tried.push(yaw);
         const to = { x: start.x - Math.sin(yaw * Math.PI / 180) * (distance + PAST), z: start.z + Math.cos(yaw * Math.PI / 180) * (distance + PAST) };
@@ -62,8 +73,27 @@ export async function moveAway(ctx, { distance }) {
     else ctx.fail(`You could not get ${distance} blocks away${reason ? `: ${reason}` : ''}. You are ${text}.`);
 }
 
-/** The direction from the start in which it gets furthest by what was seen, and does not have to turn much. */
-function freeDirection(world, state, start, distance, tried) {
+/** The creatures and people that were seen lately, where they were last. */
+const bodiesNear = (memory) => memory.entities.filter(({ type, seen_at }) => !NO_BODY.test(type) && Date.now() - seen_at < LATELY);
+
+/** How much nearer than ROOM a straight way comes to somebody, from 0 to 1. Who is near already only counts if it goes nearer. */
+function meets(bodies, from, to) {
+    const way = { x: to.x - from.x, z: to.z - from.z };
+    const length = Math.hypot(way.x, way.z) || 1;
+    return Math.max(0, ...bodies.map(({ x, y, z }) => {
+        if (Math.abs(y - from.y) > ROOM) return 0;
+        const off = { x: x - from.x, z: z - from.z };
+        const along = Math.min(Math.max((off.x * way.x + off.z * way.z) / length, 0), length);
+        const room = Math.min(ROOM, Math.hypot(off.x, off.z));
+        return room && 1 - Math.min(1, Math.hypot(off.x - way.x / length * along, off.z - way.z / length * along) / room);
+    }));
+}
+
+/**
+ * The direction from the start in which it gets furthest by what was seen, does not run into anybody, and does not have to turn
+ * much.
+ */
+function freeDirection(world, bodies, state, start, distance, tried) {
     let best = null;
     for (let i = 0; i < DIRECTIONS; i++) {
         const yaw = wrap(state.yaw + i * 360 / DIRECTIONS);
@@ -72,7 +102,7 @@ function freeDirection(world, state, start, distance, tried) {
         const line = lineOver(world, state, to);
         // what was not seen may be open or not
         const free = line.length + (line.unseen ? (flatDistance(state, to) - line.length) / 2 : 0);
-        const score = Math.min(free, distance) - Math.abs(wrap(yawTo(state, to) - state.yaw)) / 180 * TURNING;
+        const score = Math.min(free, distance) - meets(bodies, state, to) * Math.max(distance, 2 * TURNING) - Math.abs(wrap(yawTo(state, to) - state.yaw)) / 180 * TURNING;
         if (!best || score > best.score) best = { yaw, score };
     }
     return best?.yaw ?? null;

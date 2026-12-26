@@ -72,6 +72,79 @@ test('it runs with somebody who runs', async () => {
     assert.ok(gap < 5.5 && Math.max(...gaps) < 13, `${gap.toFixed(1)} off in the end, ${Math.max(...gaps).toFixed(1)} at most`);
 });
 
+test('it keeps up with somebody who runs and jumps all the time, and walks towards somebody who flies', async () => {
+    // they are hardly ever seen on the ground, and it stood where they had begun to jump
+    for (const begins of [5, 20, 33]) {
+        const { gap, body } = await followed(new SimWorld(), { x: 0.5, z: 4.5, late: 4, drive: (friend, tick) => {
+            friend.yaw = 0;
+            friend.keys = tick < begins || tick > 220 ? [] : ['forward', 'sprint', 'jump'];
+            friend.arrived = tick > 220;
+        } }, { after: 100 });
+        assert.ok(body.friend.pos.z > 60);
+        assert.ok(gap < 6, `from ${begins}: ${gap.toFixed(1)} off in the end`);
+    }
+});
+
+test('the view keeps still behind somebody who walks a slanting line', async () => {
+    for (const to of [[-10, 40], [15, 40], [25, 30]]) {
+        const yaw = Math.atan2(-to[0], to[1]) * 180 / Math.PI;
+        const { body } = await followed(new SimWorld(), { x: 0.5, z: 4.5, late: 4, drive: (friend, tick) => {
+            Object.assign(friend, { yaw, keys: ['forward'], arrived: tick > 180 });
+        } }, { after: 1 });
+        const off = body.trace.slice(80).map(state => state.yaw - yaw);
+        const sway = Math.max(...off) - Math.min(...off);
+        assert.ok(sway < 14, `it swayed over ${sway.toFixed(0)} degrees on the way to ${to}`);
+    }
+});
+
+test('it looks up at somebody who flies up over it, and does not take them for lost', async () => {
+    for (const up of [6, 12]) {
+        const { failed, message } = await followed(new SimWorld(), { x: 0.5, z: 4.5, late: 4, drive: (friend, tick) => {
+            if (tick > 20) friend.player.pos.y = Math.min(64 + up, 64 + (tick - 20) * 0.2);
+            friend.player.vel.y = 0;
+            friend.arrived = tick > 150;
+        } });
+        assert.ok(!failed, message);
+    }
+});
+
+/** Water, then a passage under a roof, then a room with air. */
+function flooded(length) {
+    const world = new SimWorld();
+    world.fill(-3, 62, -4, 3, 63, 8, 'water');
+    world.fill(-6, 62, 9, 6, 69, 20 + length, 'stone');
+    world.fill(0, 62, 9, 0, 63, 8 + length, 'water');
+    world.fill(-3, 62, 9 + length, 3, 66, 17 + length, 'air');
+    return world;
+}
+
+test('it does not wait under a roof in the water until it drowns', async () => {
+    for (const length of [3, 5, 8]) {
+        let least = 300;
+        const { body } = await followed(flooded(length), { x: 0.5, y: 62, z: 10.5 + length, drive: (friend, tick) => { friend.arrived = tick > 500; } },
+            { start: { y: 62, z: 6.5 }, each: ({ air }) => { least = Math.min(least, air); } });
+        assert.ok(least > 100, `${least} of its air were left in a passage of ${length}`);
+        assert.ok(body.player.pos.z > 9 + length, 'it did not go on to them');
+    }
+});
+
+test('stay under a roof in the water gets to the air first', async () => {
+    let least = 300;
+    const body = new SimCompany(flooded(3), { y: 62, z: 7.5 });
+    body.on_tick = () => { least = Math.min(least, body.air); };
+    await runOn(body, async (ctx) => {
+        await ctx.body.hold(['forward']);
+        while ((await ctx.nextState()).z < 10);
+        const stops = body.ticks + 500;
+        body.on_tick = () => {
+            least = Math.min(least, body.air);
+            if (body.ticks > stops) ctx.interrupted = true;
+        };
+        await stay(ctx, {});
+    });
+    assert.ok(least > 100, `${least} of its air were left`);
+});
+
 test('the head rests while they stand, and turns once when they go round it', async () => {
     const still = await followed(new SimWorld(), { x: 0.5, z: 4.5, drive: route([10]) }, { after: 200 });
     const yaws = still.body.trace.map(({ yaw }) => yaw);
@@ -225,6 +298,28 @@ test('moveAway finds the way out, does not go over an edge, and tells when there
     const stuck = await runOn(new SimCompany(island), moveAway, { distance: 20 });
     assert.ok(stuck.failed && /could not get 20 blocks away/.test(stuck.message), stuck.message);
     assert.ok(stuck.body.player.pos.y > 63.9, 'it fell off');
+});
+
+test('moveAway does not walk into who stands there, and finds the gap between them', async () => {
+    const seen = async (ctx, params) => {
+        for (let i = 0; i < 6; i++) await ctx.nextState();
+        await moveAway(ctx, params);
+    };
+    for (const z of [2.5, 3.5, 5.5, 7.5]) for (const distance of [5, 8, 20]) {
+        const body = new SimCompany(new SimWorld(), { friend: { x: 0.5, z } });
+        let least = Infinity;
+        body.on_tick = () => { least = Math.min(least, flat(body.player.pos, body.friend.pos)); };
+        const { failed, message } = await runOn(body, seen, { distance });
+        assert.ok(!failed, message);
+        assert.ok(least > Math.min(z - 0.5, 3) - 0.6, `${least.toFixed(1)} from somebody at ${z}, going ${distance}`);
+    }
+    const ring = Array.from({ length: 6 }, (_, i) => ({ id: 200 + i, type: 'zombie', x: 0.5 + 5 * Math.sin(i / 3 * Math.PI), y: 64, z: 0.5 + 5 * Math.cos(i / 3 * Math.PI), height: 1.95 }));
+    const body = new SimCompany(new SimWorld());
+    body.memory.learn({ world: 'sim', dimension: 'overworld', types: [], cells: [], entities: ring });
+    let least = Infinity;
+    body.on_tick = () => { least = Math.min(least, ...ring.map(one => flat(body.player.pos, one))); };
+    await runOn(body, seen, { distance: 12 });
+    assert.ok(least > 1.8, `${least.toFixed(1)} from one of the ring`);
 });
 
 test('a throw is worked out as the game does it', () => {
