@@ -7,7 +7,6 @@
     --quiet: light-dark(#566159, #9aa69e);
     --good: light-dark(#23744a, #62bd8b);
     --bad: light-dark(#b3352b, #f0857a);
-    --bad_ground: light-dark(#f8e4e1, #3b2220);
     --act: light-dark(#23563b, #a9dcbf);
     --act_ink: light-dark(#ffffff, #10231a);
     --warm: light-dark(#9a5b0c, #e2ac5e);
@@ -88,6 +87,7 @@ body:has(dialog[open]) { overflow: hidden; }
 dialog { width: 100vw; height: 100vh; max-width: none; max-height: none; border: 0; padding: 12px 18px; background: var(--ground); color: var(--ink); overflow: auto; }
 .big_head { display: flex; justify-content: space-between; align-items: start; gap: 16px; margin-bottom: 10px; }
 .big_head h2 { font-size: 1.2rem; }
+#big_trouble { color: var(--warm); font-size: .9rem; }
 #big_who { color: var(--quiet); font-size: .9rem; }
 .big_body { display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 27vw, 460px); gap: 18px; align-items: start; }
 .big_left { display: grid; gap: 10px; justify-items: center; }

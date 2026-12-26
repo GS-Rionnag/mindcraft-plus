@@ -15,6 +15,8 @@ import { Feedback } from '../wall/feedback.js';
 import { Films } from '../wall/films.js';
 import { Here } from '../wall/machines.js';
 import { frames } from '../wall/mp4.js';
+import { begun, setBegun } from '../wall/page/make.js';
+import { Seen } from '../wall/page/seen.js';
 import { Wall, serve } from '../wall/server.js';
 import { Log, Source } from '../wall/source.mjs';
 import { commandWords, keyWords, momentWords, outcome, partWords } from '../wall/words.js';
@@ -318,6 +320,109 @@ test('what is not sent stays in the list however many come after it, and answers
     for (const some of [feedback, new Feedback(at, mailbox)]) assert.deepEqual([some.entries.length, some.isUnsent(unsent.id)], [40, true]);
     await feedback.look();
     assert.deepEqual([...new Set(asked)], ['term_A']);
+});
+
+/** A made-up computer with one test, and a page that looks at it. */
+function lookedAt() {
+    const calls = { picture: 0, now: 0 };
+    const wait = (ms, value) => new Promise(resolve => { setTimeout(resolve, ms, value); });
+    const machine = { name: 'far', label: 'far', open() {}, close() {}, scan: () => Promise.resolve(null),
+        now: () => { calls.now++; return wait(5, null); }, picture: () => { calls.picture++; return wait(5, { type: 'image/jpeg', n: calls.picture, at: Date.now(), body: Buffer.from([0xff, 0xd8]) }); } };
+    const wall = new Wall({ machines: [machine], feedback: new Feedback(path.join(folders().dir, 'none'), {}), who: () => Promise.resolve([]) });
+    const arrives = async () => {
+        machine.scan = () => Promise.resolve({ ids: ['1'], changed: [{ id: '1', state: 'runs', live: true, started: 1, queued: 1, command: ['node', 'x.js'], root: null, log: null, test: null }] });
+        await wall._scan(machine);
+        machine.scan = () => Promise.resolve({ ids: ['1'], changed: [] });
+    };
+    const page = { tiles: {}, big: null, told: new Map() };
+    const socket = { readyState: 1, bufferedAmount: 0, send() {} };
+    wall.pages.set(socket, page);
+    const look = (big) => wall._pageLooks(socket, page, { tiles: big ? { [big]: 640 } : {}, big });
+    return { wall, calls, arrives, look, machine, wait };
+}
+
+test('a page that says what it shows before that test is known gets its pictures when it comes', async () => {
+    const { calls, arrives, look, wait } = lookedAt();
+    look('far/1');
+    await wait(50);
+    assert.equal(calls.picture, 0);
+    await arrives();
+    await until('pictures', () => calls.picture > 1);
+    look(null);
+});
+
+test('the pictures go on after a page was loaded again, whichever of the two loops noticed', async () => {
+    const { wall, calls, arrives, look, machine, wait } = lookedAt();
+    await arrives();
+    look('far/1');
+    await until('pictures', () => calls.picture > 1);
+    let answer = null;
+    machine.now = () => new Promise(resolve => { answer = resolve; }); // the slow loop waits, and does not see that nobody looks
+    await until('the slow loop to wait', () => answer);
+    look(null);
+    await until('the quick loop to end', () => !wall.runs.get('far/1').watched.has('_watchPicture'));
+    look('far/1');
+    const before = calls.picture;
+    await until('pictures again', () => calls.picture > before + 1);
+    look(null);
+    answer(null);
+    await wait(20);
+});
+
+test('words that an older page sends with the id of a marked moment are not lost', async () => {
+    const { dir } = folders();
+    const wall = new Wall({ machines: [], feedback: new Feedback(path.join(dir, 'feedback'), { handle: 'a', send: () => Promise.resolve('msg_1') }), who: () => Promise.resolve([]) });
+    const mailed = ({ id }) => readFileSync(path.join(dir, 'feedback', id, 'message.md'), 'utf8');
+    const marked = () => wall.feedback.keep({ at: 5, text: '', test: { about: 'The bot digs' }, moment: { at: 5, body: Buffer.from([0xff, 0xd8]) } });
+    const first = await wall.say({ key: 'here/1', id: marked().id, text: 'it falls into the lava' });
+    assert.match(mailed(first), /"it falls into the lava"[^]*picture\.jpg/);
+    const second = await wall.say({ key: 'here/1', id: first.id, text: 'and then burns', about: 'The bot digs' });
+    assert.notEqual(second.id, first.id);
+    assert.match(mailed(second), /"and then burns"/);
+    const wordless = mailed(await wall.say({ id: marked().id }));
+    assert.match(wordless, /without a word/);
+    assert.doesNotMatch(wordless, /""/);
+});
+
+test('the picture of the first letter stays beside the words, and words go before pictures when there is no room', async () => {
+    let room = 1000;
+    const stored = {};
+    const storage = Object.create({
+        getItem: key => stored[key] ?? null,
+        removeItem(key) { delete stored[key]; delete storage[key]; },
+        setItem(key, value) {
+            const used = Object.entries(stored).reduce((sum, [name, text]) => sum + (name === key ? 0 : text.length), 0);
+            if (used + value.length > room) throw new Error('full');
+            stored[key] = storage[key] = value;
+        },
+    });
+    globalThis.localStorage = storage;
+    try {
+        const reads = [];
+        const seen = new Seen(blob => new Promise(resolve => { reads.push(() => resolve(`text of ${blob}`)); }));
+        seen.keep('a', { at: 1 }, 'one');
+        await until('the picture to be read', () => reads.length);
+        const sent = seen.of('a'); // sent at once, before it is text
+        reads.shift()();
+        assert.deepEqual(await sent, { at: 1, jpeg: 'text of one' });
+        assert.deepEqual(begun('seen-a'), { at: 1, jpeg: 'text of one' });
+
+        seen.keep('a', { at: 2 }, 'two');
+        await until('the picture to be read', () => reads.length);
+        seen.forget('a');
+        reads.shift()();
+        await new Promise(resolve => { setTimeout(resolve, 5); });
+        assert.equal(await seen.of('a'), null, 'what was sent meanwhile does not come back');
+
+        const lost = new Seen(() => Promise.reject(new Error('no')));
+        lost.keep('a', { at: 3 }, 'three');
+        assert.deepEqual(await lost.of('a'), { at: 3 });
+
+        room = 120;
+        setBegun('seen-b', { jpeg: 'x'.repeat(80) });
+        setBegun('live-b', { text: 'y'.repeat(60) });
+        assert.ok(stored['live-b'].includes('yyy') && !stored['seen-b']);
+    } finally { delete globalThis.localStorage; }
 });
 
 test('whose a run is: by its workspace, by its agent, and else the folder it was started from', () => {
