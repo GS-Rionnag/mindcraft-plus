@@ -553,7 +553,7 @@ export class Fight {
         const { hurt, health } = before;
         // from where the first journey began, or each would lead further off than the last
         this.set_out.at ??= { x: before.x, z: before.z };
-        const stray = STRAY + Math.min(0, flatDistance(foe, this.set_out.at) - foe.away);
+        const stray = Math.max(0, STRAY + Math.min(0, flatDistance(foe, this.set_out.at) - foe.away)); // never less than from here
         // the nearest any journey got to it, or one that went astray would count its way back
         const began = Math.min(foe.away, this.nearest.get(foe.id) ?? Infinity);
         let nearest = began, since = 0, lost_way = false, cut = false;

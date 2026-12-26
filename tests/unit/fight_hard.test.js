@@ -320,6 +320,26 @@ test('one up on a cliff that it cannot get to does not end the hunt for the othe
     }
 });
 
+test('after a long chase without a blow it still goes to one near the place where it set out', async () => {
+    const world = new SimWorld();
+    world.fill(-2, 64, 3, 3, 66, 3, 'stone'); // it has to go round this, and so sets out here
+    let chased = false;
+    const { log } = await among([at('cow', 0.5, 6), at('cow', 0.5, 1, { hidden: true })], attack('cow'), {
+        world, on_tick: ({ mobs: [first, second], player: { pos }, memory }) => {
+            if (chased) return;
+            if (pos.z > 4 && first.z < pos.z + 6) first.z = pos.z + 6; // always a little quicker
+            if (pos.z < 40) return;
+            chased = first.hidden = true;
+            second.hidden = false;
+            world.fill(-14, 64, 20, 14, 67, 20, 'stone');
+            memory.place.sections.clear(); // and what lies between is ground it does not know
+            for (const { id } of [...memory.entities]) memory.forgetEntity(id);
+        },
+    });
+    assert.ok(chased);
+    assert.match(log, /You killed 1 cow/);
+});
+
 test('with a bow it does not give up on one on a roof close by', async () => {
     const skeleton = { target: { entity_type: 'skeleton' }, when_near: 'fight' };
     const told = [];
