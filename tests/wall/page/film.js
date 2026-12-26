@@ -2,16 +2,17 @@
 // A frame is known by its number. The server read from the file when each one shows.
 
 import { $, LOST, allBegun, begun, dayOf, drawVersion, make, put, setBegun } from '/make.js';
+import { MOST_TEXT, NoteList, afterWords, button, fullWords, isFixed, isNew, oneAtATime, pairOf, placeOf as placeIn, strayWords } from '/notes.js';
 
 const video = $('video');
 const film = { id: null, times: [], notes: [], letters: [], run: null };
-const MOST_TEXT = 20000;
 const BEFORE_S = 3; // what N marks: one sees a fault first and stops then
 let frame = 0; // the one on the screen, or on its way there
 let note = null; // the one being written: {id, from, to, text, lines, pictures}
 let repeats = false;
 let draws = false;
-let dropped = null; // the note that was deleted last, to put it back
+let dropped = null; // the note that was deleted last, to put it back, with words: what was begun to change in it
+let go_on = null; // the note to open with the next film, since the owner wants to write on
 let near_count = 120; // frames in the lower strip
 let near_from = 0;
 let answers_timer = null;
@@ -23,7 +24,7 @@ const within = (value, low, high) => Math.min(high, Math.max(low, value));
 // begun: the frame that was on the screen at the first word, which a note without a stretch belongs to
 const empty = () => ({ id: null, from: null, to: null, begun: null, text: '', lines: [], pictures: {} });
 const capital = (text) => text ? text[0].toUpperCase() + text.slice(1) : '';
-const failed = (error) => put($('state'), error instanceof TypeError ? LOST : error.message);
+const failed = (error) => put($('state'), wrongWords(error));
 
 async function ask(where, what) {
     const answer = await fetch(where, what && { method: 'POST', body: JSON.stringify(what) });
@@ -131,8 +132,9 @@ function faster(by) {
 
 const marked = () => note !== null && note.from !== null;
 
-// the new note of a film has a place in the browser's storage, and each older one that is being changed
-const placeOf = (id) => `note-${film.id}${id ? `-${id}` : ''}`;
+const placeOf = (id) => placeIn(film.id, id);
+/** Whether the note in the form was sent since it was opened. Then it stays as it is, and what is in the form becomes a new one. */
+const isMore = ({ id }) => !!id && isFixed(film.notes.find(kept => kept.id === id), film);
 const same = (a, b) => a.text === b.text && a.from === b.from && a.to === b.to && JSON.stringify(a.lines) === JSON.stringify(b.lines);
 
 /** Every word is stored as it is written, so that no click, key or closed page costs one. */
@@ -199,11 +201,16 @@ function setRepeats(on) {
     $('again').setAttribute('aria-pressed', on);
 }
 
-async function keep() {
+const keep = oneAtATime(async () => {
     note.text = $('text').value;
     if (!note.text.trim() && !note.lines.length) {
         put($('state'), 'Write something first, or draw on the picture.');
         return $('text').focus();
+    }
+    const more = isMore(note);
+    if (more && same(film.notes.find(({ id }) => id === note.id), note)) {
+        openNote(null);
+        return put($('state'), 'This note is sent already.');
     }
     // words without a stretch are about what was on the screen when they were begun
     if (!marked()) mark(note.begun ?? onScreen(), note.begun ?? onScreen());
@@ -213,7 +220,7 @@ async function keep() {
     try {
         await makePictures();
         const { id, from, to, text, lines, pictures } = mine;
-        const kept = await ask(`/films/${film_id}/keep`, { note: { id, from, to, text, lines }, pictures });
+        const kept = await ask(`/films/${film_id}/keep`, { note: { id: more ? null : id, from, to, text, lines }, pictures });
         setBegun(place_of_mine, null);
         if (film.id !== film_id) return drawBegun();
         film.notes = [...film.notes.filter(other => other.id !== kept.note.id), kept.note].sort((a, b) => a.from - b.from || a.to - b.to);
@@ -223,15 +230,16 @@ async function keep() {
         put($('state'), 'Kept.');
     } catch (error) {
         failed(error);
+        again().catch(() => {}); // it may be sent or gone by now, and then the form says what can be done
     } finally {
         $('keep').disabled = $('text').readOnly = false;
     }
-}
+});
 
 /** Makes the pictures of drawings that have none: after the page was loaded again, or a line was taken back from another frame. */
 async function makePictures() {
     const mine = note, before = frame;
-    const kept = film.notes.find(({ id }) => id === mine.id);
+    const kept = isMore(mine) ? null : film.notes.find(({ id }) => id === mine.id);
     const on = (lines, at) => JSON.stringify(lines?.filter(entry => entry.frame === at));
     for (const at of new Set(mine.lines.map(entry => entry.frame))) {
         if (mine.pictures[at] || film.gone || on(kept?.lines, at) === on(mine.lines, at)) continue;
@@ -247,7 +255,8 @@ async function makePictures() {
 async function drop(kept) {
     try {
         await ask(`/films/${film.id}/drop`, { note: { id: kept.id } });
-        dropped = kept;
+        dropped = { ...kept, words: begun(placeOf(kept.id)) };
+        setBegun(placeOf(kept.id), null);
         film.notes = film.notes.filter(other => other !== kept);
         if (note.id === kept.id) openNote(null);
         drawNotes();
@@ -258,7 +267,9 @@ async function drop(kept) {
 async function putBack() {
     try {
         await ask(`/films/${film.id}/put-back`, {});
-        film.notes = [...film.notes, dropped].sort((a, b) => a.from - b.from);
+        const { words, ...kept } = dropped;
+        if (words) setBegun(placeOf(kept.id), words);
+        film.notes = [...film.notes, kept].sort((a, b) => a.from - b.from);
         dropped = null;
         drawNotes();
         draw();
@@ -290,6 +301,7 @@ async function again() {
         drawVersion($('version'), version);
         put($('trouble'), '');
         drawRun();
+        drawNote();
         drawNotes();
         await lookForChanged();
         draw();
@@ -494,109 +506,36 @@ function drawPlace() {
 }
 
 function drawNote() {
-    put($('note_title'), note.id ? 'Change this note' : 'New note');
+    if (!note) return;
+    const more = isMore(note);
+    put($('note_title'), more ? 'More to a note that is sent' : note.id ? 'Change this note' : 'New note');
     drawPlace();
     $('stretch_tools').hidden = !marked() && !note.id;
-    put($('clear'), note.id ? 'Leave it as it was' : 'Unmark');
-    put($('keep'), note.id ? 'Keep the change' : 'Keep note');
-}
-
-/** One whose letter is gone from the list was sent long ago. One whose letter did not go out counts as new. */
-const stateOf = ({ letter }) => letter ? film.letters.find(({ id }) => id === letter)?.state ?? 'sent' : 'kept';
-const isNew = (kept) => ['kept', 'failed'].includes(stateOf(kept));
-const SENT = { sent: 'Sent', sending: 'Being sent' };
-
-const button = (text, does) => {
-    const made = make('button', '', text);
-    made.type = 'button';
-    made.addEventListener('click', does);
-    return made;
-};
-
-const BECAME = { sent: 'Sent. The answer comes here within ten minutes', understood: 'Understood', not_meant: 'You said it was meant differently', changing: 'Being changed',
-    look: 'Look again', good: 'Good', not_yet: 'Not yet', kept: 'Kept for the real brain' };
-
-/** What came of a note: its state, and everything that was said about it. */
-function becameOf(kept) {
-    const said = kept.states.filter(({ text, picture }) => text || picture);
-    const rows = said.map((entry, i) => {
-        const mine = ['not_meant', 'not_yet', 'good'].includes(entry.state);
-        const quote = make('blockquote', i < said.length - 1 ? 'old' : '', mine ? `You: ${entry.text}` : entry.text ?? '');
-        if (entry.picture) {
-            const image = make('img');
-            image.src = `/films/${kept.run}/note/${kept.number}/${entry.picture}`;
-            image.alt = 'What the bot will look at or do';
-            quote.append(image);
-            if (entry.state === 'understood') quote.append(make('p', '', 'Like this?'));
-        }
-        return quote;
-    });
-    const parts = kept.state ? [make('p', `state ${kept.state}`, BECAME[kept.state] ?? kept.state), ...rows] : [];
-    if (kept.state === 'look') parts.push(button('Show before and now', () => showChanged(kept.number)));
-    if (['understood', 'changing', 'kept'].includes(kept.state)) {
-        const place_of_reply = `reply-${kept.number}`;
-        const open = button(begun(place_of_reply) ? 'Not what I meant (you began to write)' : 'Not what I meant', () => {
-            const text = make('textarea');
-            text.rows = 3;
-            text.maxLength = 4000;
-            text.value = begun(place_of_reply)?.text ?? '';
-            text.addEventListener('input', () => setBegun(place_of_reply, text.value.trim() ? { text: text.value } : null));
-            text.setAttribute('aria-label', 'What you meant');
-            text.placeholder = 'What did you mean?';
-            const state = make('p');
-            open.replaceWith(make('div', 'reply', text, button('Send', () => {
-                if (!text.value.trim()) return text.focus();
-                text.readOnly = true;
-                answer(kept.number, 'not_meant', text.value).then(({ problem }) => {
-                    put(state, problem ? `Kept, but not sent: ${problem}` : '');
-                    setBegun(place_of_reply, null);
-                    again.anyway = true;
-                    return again();
-                }).catch(error => {
-                    put(state, error instanceof TypeError ? LOST : error.message);
-                    text.readOnly = false;
-                });
-            }), state));
-            if (!begun(place_of_reply)) text.focus();
-        });
-        parts.push(open);
-    }
-    return parts;
+    put($('clear'), more ? 'Delete these words' : note.id ? 'Leave it as it was' : 'Unmark');
+    put($('keep'), more ? 'Keep as a new note' : note.id ? 'Keep the change' : 'Keep note');
 }
 
 const answer = (number, state, text = '') => ask(`/films/${film.id}/answer`, { number, state, text });
+const wrongWords = (error) => error instanceof TypeError ? LOST : error.message;
 
-let notes_drawn = '';
+const list = new NoteList($('notes'), {
+    where: whereText, open: (kept) => openNote(kept), drop: (kept) => drop(kept), putBack: () => putBack(), look: (number) => showChanged(number).catch(failed),
+    show(kept) {
+        stop();
+        goTo(kept.from);
+        showNear(kept.from, kept.to);
+    },
+    answer, sendAgain: (id) => ask('/feedback', { id }), again: () => again(), wrong: wrongWords,
+});
+
 function drawNotes() {
-    // not while the owner writes an answer in it, and not when all is as it was
-    const now = JSON.stringify([film.id, film.notes, film.letters, note?.id, film.notes.map(({ id }) => !!begun(placeOf(id))), dropped]);
-    if (now === notes_drawn || !again.anyway && $('notes').querySelector('.reply textarea')) return;
-    again.anyway = false;
-    notes_drawn = now;
-    const fresh = film.notes.filter(isNew).length;
+    const fresh = film.notes.filter(kept => isNew(kept, film)).length;
     $('send').hidden = !fresh;
     put($('send'), `Send ${plural(fresh, 'new note')}`);
-    $('notes').replaceChildren(...film.notes.map(kept => {
-        const where = make('button', 'where', whereText(kept));
-        where.type = 'button';
-        const fixed = film.run && kept.letter && !isNew(kept); // it has a number and people work on it
-        where.addEventListener('click', () => {
-            if (!fixed) return openNote(kept);
-            stop();
-            goTo(kept.from);
-            showNear(kept.from, kept.to);
-        });
-        const away = fixed ? null : button('Delete', () => drop(kept));
-        return make('li', kept.id === note?.id ? 'on' : '', where, kept.text ? make('p', '', kept.text) : null, ...kept.states ? becameOf(kept) : [],
-            make('div', 'foot', [kept.number && `Note ${kept.number}`, kept.lines.length && 'With a drawing', !kept.state && (SENT[stateOf(kept)] ?? 'Not sent yet'), kept.id !== note?.id && begun(placeOf(kept.id)) && 'You began to change it'].filter(part => part).join('. '), away));
-    }));
-    if (dropped) {
-        const back = make('button', '', 'Put it back');
-        back.type = 'button';
-        back.addEventListener('click', putBack);
-        $('notes').append(make('li', '', make('div', 'foot', 'The note is deleted.', back)));
-    }
-    if (!film.notes.length && !dropped) $('notes').append(make('li', 'empty', 'No note to this film yet.'));
+    list.draw(film, note?.id, dropped);
+    const letters = JSON.stringify(film.letters);
+    if (letters === drawNotes.letters) return;
+    drawNotes.letters = letters;
     $('letters_box').hidden = !film.letters.length;
     $('letters').replaceChildren(...[...film.letters].reverse().map(({ state, problem, answers, at }) => {
         const when = new Date(at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
@@ -651,21 +590,23 @@ async function lookForChanged() {
     put($('changed'), `Show me what changed (${pairs.length})`);
 }
 
-function showChanged(number = null) {
-    const chosen = pairs.find(entry => entry.note.number === number) ?? pairs[0];
-    if (!chosen) return put($('state'), 'The newer film is not there.');
+async function showChanged(number = null) {
+    if (!pairOf(pairs, number)) await lookForChanged();
+    const chosen = pairOf(pairs, number);
+    if (!chosen) return put($('state'), 'There is nothing to look at again now.');
     stop();
     pair = chosen;
     const { note: { number: n, text, states }, before, after } = pair;
     put($('again_title'), `Note ${n}${pairs.length > 1 ? `, ${pairs.indexOf(pair) + 1} of ${pairs.length}` : ''}`);
     put($('again_said'), text ? `You said: ${text}` : 'You drew on the picture.');
     put($('again_told'), states.at(-1).text ?? '');
-    put($('after_words'), after.same ? 'Now, at the same place' : 'Now. It did not come to the same place, so this is the start of the chapter');
+    put($('after_words'), afterWords(after));
     put($('again_state'), '');
     $('because').value = begun(`because-${n}`)?.text ?? '';
     $('again_next').hidden = pairs.length < 2;
     $('before').src = before.clip ? `/films/${before.id}/note/${n}/clip.mp4` : before.film ? `/films/${before.id}/video` : '';
-    $('after').src = `/films/${after.id}/video`;
+    if (after) $('after').src = `/films/${after.id}/video`;
+    else $('after').removeAttribute('src');
     if (!$('again_box').open) $('again_box').showModal();
     put($('pair_play'), 'Stop');
     fromStart();
@@ -674,7 +615,7 @@ function showChanged(number = null) {
 /** Both from the beginning, together. */
 function fromStart() {
     const { before, after } = pair;
-    for (const [id, from] of [['before', before.clip ? 0 : before.from_s], ['after', after.from_s]]) {
+    for (const [id, from] of [['before', before.clip ? 0 : before.from_s], ['after', after?.from_s ?? 0]]) {
         const film_of = $(id);
         film_of.currentTime = from + 0.001;
         film_of.playbackRate = Number($('pair_speed').value);
@@ -692,32 +633,45 @@ function watchPair() {
         if (done && !$(id).paused) $(id).pause();
         return done;
     };
-    const done = [over('before', before.clip ? Infinity : before.to_s), over('after', after.to_s)].every(value => value);
+    const done = [over('before', before.clip ? Infinity : before.to_s), over('after', after?.to_s ?? 0)].every(value => value);
     if (done && $('pair_play').textContent === 'Stop' && !watchPair.waits) watchPair.waits = setTimeout(() => { watchPair.waits = null; if (pair) fromStart(); }, 600);
 }
 setInterval(watchPair, 30);
 
-$('because').addEventListener('input', () => { if (pair) setBegun(`because-${pair.note.number}`, $('because').value.trim() ? { text: $('because').value } : null); });
+$('because').maxLength = MOST_TEXT;
+$('because').addEventListener('input', () => {
+    if (pair) setBegun(`because-${pair.note.number}`, $('because').value.trim() ? { text: $('because').value } : null);
+    put($('again_state'), fullWords($('because').value, 'Press "Not yet", and say the rest in another answer.'));
+});
 
-async function judge(state) {
+const judge = oneAtATime(async (state) => {
+    if (!pair) return;
     const text = $('because').value;
     if (state === 'not_yet' && !text.trim()) {
         put($('again_state'), 'Say in a few words what is still different.');
         return $('because').focus();
     }
     const { number } = pair.note;
+    put($('again_state'), 'Being sent');
     try {
         const { problem } = await answer(number, state, text);
         setBegun(`because-${number}`, null);
         await again();
-        if (pairs.length) showChanged();
+        if (!$('again_box').open) { /* closed by the owner meanwhile */ } else if (pairs.length) await showChanged();
         else $('again_box').close();
-        if (problem) put($('again_state'), `Note ${number} is kept, but was not sent: ${problem}`);
-    } catch (error) { put($('again_state'), error instanceof TypeError ? LOST : error.message); }
-}
+        const words = problem ? `Your answer to note ${number} is kept, but was not sent: ${problem}` : '';
+        if (problem) for (const id of ['again_state', 'state']) put($(id), words);
+    } catch (error) {
+        put($('again_state'), wrongWords(error));
+        await again();
+    }
+}, { rest: 800, tell: (busy) => { for (const id of ['good', 'not_yet', 'again_next']) $(id).disabled = busy; } }); // the next note comes up under the mouse
 $('good').addEventListener('click', () => judge('good'));
 $('not_yet').addEventListener('click', () => judge('not_yet'));
-$('again_next').addEventListener('click', () => showChanged(pairs[(pairs.indexOf(pair) + 1) % pairs.length].note.number));
+$('again_next').addEventListener('click', () => {
+    const at = pairs.findIndex(({ note: { number } }) => number === pair?.note.number);
+    if (pairs.length) showChanged(pairs[(at + 1) % pairs.length].note.number).catch(failed);
+});
 $('again_close').addEventListener('click', () => $('again_box').close());
 $('again_box').addEventListener('close', () => {
     pair = null;
@@ -733,7 +687,7 @@ $('pair_play').addEventListener('click', () => {
     else fromStart();
 });
 $('pair_speed').addEventListener('change', fromStart);
-$('changed').addEventListener('click', () => showChanged());
+$('changed').addEventListener('click', () => { showChanged().catch(failed); });
 
 /** The picture as large as fits, in its own shape, so that a place on it is a place in the film. */
 function layOut() {
@@ -836,7 +790,7 @@ $('text').addEventListener('input', () => {
     if (!note.text) note.begun = null;
     else if (!marked()) note.begun ??= onScreen();
     drawNote();
-    put($('state'), note.text.length >= MOST_TEXT ? 'The note is full: 20,000 characters. Keep it, and write on in a new one.' : '');
+    put($('state'), fullWords(note.text, 'Keep it, and write on in a new one.'));
     remember();
 });
 $('note').addEventListener('submit', event => {
@@ -893,6 +847,7 @@ async function open(id) {
     clearTimeout(answers_timer);
     Object.assign(film, got);
     dropped = note = null;
+    list.forget();
     put($('state'), '');
     // so that a reload shows this film again, also when a newer one has come
     history.replaceState(null, '', `#${id}`);
@@ -919,7 +874,8 @@ async function open(id) {
         setBegun(placeOf(null), film.notes.some(kept => kept.id === old.id) ? null : { ...old, id: null });
         if (film.notes.some(kept => kept.id === old.id)) setBegun(placeOf(old.id), old);
     }
-    openNote(null);
+    openNote(film.notes.find(kept => kept.id === go_on) ?? null);
+    go_on = null;
     drawBegun();
     if (marked()) goTo(note.from);
     $('which').value = id;
@@ -933,12 +889,13 @@ async function open(id) {
 video.addEventListener('error', () => { if (!film.gone) put($('trouble'), 'The browser cannot play this film.'); });
 video.addEventListener('loadeddata', () => goTo(frame));
 
-/** Words that were begun to other films than the open one, also to those that are gone. Without this the owner takes them for lost. */
+/** Words that were begun and have no field here: to other films, also those that are gone, and to notes that are gone. Without this the owner takes them for lost. */
 let films_there = [];
 function drawBegun() {
-    const rows = allBegun('note-').filter(([, { text, film_id }]) => text && film_id && film_id !== film.id);
+    const rows = strayWords(allBegun('note-'), film, dropped);
     $('begun_box').hidden = !rows.length;
-    $('begun').replaceChildren(...rows.map(([key, { text, film: name, film_id }]) => {
+    $('begun').replaceChildren(...rows.map(([key, words]) => {
+        const { text, film: name, film_id, id: to_note } = words;
         const away = make('button', '', 'Delete');
         away.type = 'button';
         away.addEventListener('click', () => {
@@ -946,9 +903,19 @@ function drawBegun() {
             drawBegun();
         });
         const there = films_there.find(({ id }) => id === film_id);
-        const back = there && make('a', '', 'Go on writing');
-        if (back) back.href = `#${film_id}`;
-        return make('li', '', make('p', '', text), make('div', 'foot', `To "${there?.name ?? name}"${there ? '' : ', a film that is gone'}. Not kept yet.`, back, away));
+        const mine = film_id === film.id;
+        const back = mine ? button('Go on writing', () => {
+            if (note.id || note.text) return put($('state'), 'Keep what stands in the field first, or delete it.');
+            setBegun(placeOf(null), { ...words, id: null });
+            setBegun(key, null);
+            openNote(null);
+            drawBegun();
+        }) : there && make('a', '', 'Go on writing');
+        if (back && !mine) {
+            back.href = `#${film_id}`;
+            back.addEventListener('click', () => { go_on = to_note ?? null; });
+        }
+        return make('li', '', make('p', '', text), make('div', 'foot', `${mine ? 'To a note that is gone' : `To "${there?.name ?? name}"${there ? '' : ', a film that is gone'}`}. Not kept yet.`, back, away));
     }));
 }
 

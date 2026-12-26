@@ -3,7 +3,8 @@
 ```
 npm run wall          then open http://127.0.0.1:8600
 
-/          films of the bot, the big run first
+/          the running tests, and the films from the first big run on
+/film      films of the bot, the big run first
 /live      every running test
 /asked     what the owner asked for, and how far it is
 ```
@@ -21,7 +22,10 @@ in, or makes one named "Test wall (mail)". Close that one only if you no longer 
 
 ## The big run
 
-The page opens on the newest run that was filmed, or on a film with notes that are not sent. Above it stands how far the run came, its time without
+`/` shows the running tests until the big run was played: until there is a filmed run whose `run.json` does not say `"trial": true`. From then on it shows
+the films. `/film` and `/live` always lead to the one and the other.
+
+`/film` opens on the newest run that was filmed, or on a film with notes that are not sent. Above it stands how far the run came, its time without
 thinking, and how that compares with the last run of the same scenario; below it are its chapters. Play jumps over thinking and being stuck, and
 says so on the picture. `N` stops the film, marks the last 3 seconds and goes to the text.
 
@@ -30,6 +34,8 @@ says so on the picture. `N` stops the film, marks the last 3 seconds and goes to
 - A note is a folder `notes/<number>` in its run. "Send" also puts there what the bot did in the marked stretch, tick by tick, and a clip.
 - What became of a note is said with `node tests/wall/note.mjs <number> <state> "<text>" [--picture <file>] [--run <id>]`. The states are
   `understood`, `changing`, `look` (with the newer run to look at) and `kept`. Only the owner says "Good", "Not yet" and "Not what I meant", on the page.
+  "Not what I meant" can be said at any time, since the agent may have moved the note on while it was written. An answer whose mail did not go out says so at the note.
+- A number is never given twice. A deleted note is `notes/dropped-<number>` until the next one is deleted, then that folder is empty.
 - "Show me what changed" plays before and now side by side, from the nearest place in the same chapter and task (`client/recording/moment.js`).
 
 These folders hold the owner's words and pictures. They never go to another computer or into the repository; there a note is only its number.

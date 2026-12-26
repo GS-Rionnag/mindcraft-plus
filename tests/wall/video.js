@@ -24,7 +24,7 @@ export class LiveVideo {
     connect(socket) {
         socket.on('message', data => {
             let message;
-            try { message = JSON.parse(data.toString()); } catch { return; }
+            try { message = JSON.parse(data.toString()) ?? {}; } catch { return; }
             if (message.open) this._open(socket, message.open);
             const page = this.now?.pages.get(socket);
             if (!page) return;

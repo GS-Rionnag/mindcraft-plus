@@ -17,6 +17,7 @@ import { Feedback } from '../wall/feedback.js';
 import { Films } from '../wall/films.js';
 import { Here } from '../wall/machines.js';
 import { frames } from '../wall/mp4.js';
+import { findNote, setState, writeJson } from '../wall/note_file.mjs';
 import { codecOf, delayFor } from '../wall/page/video.js';
 import { Recordings } from '../wall/recordings.js';
 import { Wall, serve } from '../wall/server.js';
@@ -372,6 +373,7 @@ test('one video at a time: pages share it, the slowest says what has arrived, an
     assert.deepEqual([one.got.filter(what => what === 'picture').length, two.got.filter(what => what === 'picture').length], [2, 0], 'a page begins with a key picture');
     assert.ok(live.comes('a') && live.tells('a') && !live.comes('b'));
     assert.deepEqual(calls.splice(0), ['open a 1280', 'now x', 'key', 'got 0']);
+    for (const nonsense of [null, 5, { open: null }]) says(three, nonsense); // which must not end the server
     says(three, { open: { key: 'c' } });
     assert.equal(three.got.at(-1).again, true, 'a test without a video leaves the others alone');
     says(three, { open: { key: 'b' } });
@@ -791,6 +793,177 @@ test('a note to a run goes through its states, from the page and from the comman
     }
 });
 
+/** A page with runs in it, whose mail goes out when `mail.works`. */
+function runWall(dir, mail) {
+    const at = path.join(dir, 'recordings');
+    const mailbox = { send: (to, subject, body) => { mail.tried = (mail.tried ?? 0) + 1; if (!mail.works) return Promise.reject(new Error('Orca is closed')); mail.sent.push(readFileSync(body, 'utf8')); return Promise.resolve(`msg_${mail.sent.length}`); }, mail: () => Promise.resolve([]) };
+    const wall = new Wall({ machines: [], feedback: new Feedback(path.join(dir, 'feedback'), mailbox), who: () => Promise.resolve([]), films: new Films({ from: [path.join(dir, 'films')], dir: path.join(dir, 'notes') }), recordings: new Recordings(at) });
+    wall.recordings.pack = () => Promise.resolve(); // its films cannot be cut
+    return { wall, at, notes: async (id = 'old') => (await wall.film(id)).notes };
+}
+
+test('an answer that could not be written changes nothing, and one that could not be mailed says so and can be sent again', async () => {
+    const { dir } = folders();
+    const mail = { works: true, sent: [] };
+    const { wall, at, notes } = runWall(dir, mail);
+    madeRun(at, 'old', { began: 1 });
+    madeRun(at, 'new', { began: 2 });
+    await wall.noteFilm('old', 'keep', { note: { from: 1, to: 2, text: 'Too stiff' } });
+    await wall.noteFilm('old', 'send', {});
+    setState(1, 'understood', { text: 'It stops' }, at);
+    const { keep } = wall.feedback;
+    wall.feedback.keep = () => { throw new Error('the disk is full'); };
+    await assert.rejects(wall.noteFilm('old', 'answer', { number: 1, state: 'not_meant', text: 'the other tree' }), /disk is full/);
+    assert.equal((await notes())[0].state, 'understood');
+    wall.feedback.keep = keep;
+
+    mail.works = false;
+    assert.deepEqual(await wall.noteFilm('old', 'answer', { number: 1, state: 'not_meant', text: 'the other tree' }), { state: 'failed', problem: 'Orca is closed' });
+    const [{ state, not_sent: [letter, ...more] }] = await notes();
+    assert.deepEqual([state, letter.problem, more.length], ['not_meant', 'Orca is closed', 0]);
+    mail.works = true;
+    await wall.say({ id: letter.id });
+    assert.deepEqual((await notes())[0].not_sent, []);
+    assert.equal(mail.sent.length, 2);
+    assert.match(mail.sent[1], /to note 1: Not what I meant:\n"the other tree"/);
+
+    // the agent moved the note on while the owner wrote
+    setState(1, 'look', { text: 'now', run: 'new' }, at);
+    assert.equal((await wall.noteFilm('old', 'answer', { number: 1, state: 'not_meant', text: 'and not like that' })).state, 'sent');
+    await assert.rejects(wall.noteFilm('old', 'answer', { number: 1, state: 'not_meant', text: 'and not like that' }), /said this already/);
+    // the same button twice
+    setState(1, 'look', { text: 'now', run: 'new' }, at);
+    const twice = await Promise.allSettled([1, 2].map(() => wall.noteFilm('old', 'answer', { number: 1, state: 'good' })));
+    assert.deepEqual(twice.map(({ status }) => status), ['fulfilled', 'rejected']);
+    assert.equal(mail.sent.filter(text => /Good/.test(text)).length, 1);
+    // what a browser says is no path
+    writeJson(path.join(dir, 'note.json'), { number: 1, text: 'secret', states: [{ state: 'look' }] });
+    await assert.rejects(wall.noteFilm('old', 'answer', { number: '../../..', state: 'good' }), /not there/);
+    assert.equal(findNote('../../..', at), null);
+    assert.ok(!mail.sent.some(text => text.includes('secret')));
+});
+
+test('a note is to be looked at again also when the newer run never came to that part, or its film is gone', async () => {
+    const { dir } = folders();
+    const { wall, at } = runWall(dir, { works: true, sent: [] });
+    madeRun(at, 'old', { began: 1 });
+    madeRun(at, 'new', { began: 2, run: { chapters: [{ id: 'house', title: 'At the old house', edition: 'e1', from: 0, to: 9 }] } });
+    for (const from of [1, 6]) await wall.noteFilm('old', 'keep', { note: { from, to: from + 1, text: 'x' } });
+    await wall.noteFilm('old', 'send', {});
+    for (const number of [1, 2]) setState(number, 'look', { text: 'now', run: 'new' }, at);
+    const seen = () => wall.recordings.changed().map(({ note, after }) => [note.number, after?.from, after?.same, after?.found]);
+    assert.deepEqual(seen(), [[1, 1, true, true], [2, 0, false, false]]);
+    rmSync(path.join(at, 'new', 'film.mp4'));
+    assert.deepEqual(wall.recordings.changed().map(({ note, after }) => [note.number, after]), [[1, null], [2, null]]);
+});
+
+test('a deleted note comes back with its number and its picture, and its number goes to no other', async () => {
+    const { dir } = folders();
+    const { wall, at, notes } = runWall(dir, { works: true, sent: [] });
+    madeRun(at, 'old', { began: 1 });
+    const keep = async (text) => (await wall.noteFilm('old', 'keep', { note: { from: 1, to: 3, text, lines: [{ frame: 2, points: [[0, 0.5]] }] }, pictures: { 2: `data:image/jpeg;base64,${Buffer.from('jpg').toString('base64')}` } })).note.number;
+    assert.deepEqual([await keep('one'), await keep('two')], [1, 2]);
+    await wall.noteFilm('old', 'drop', { note: { id: '1' } });
+    assert.deepEqual((await notes()).map(({ number }) => number), [2]);
+    await wall.noteFilm('old', 'put-back', {});
+    assert.deepEqual((await notes()).map(({ number, text }) => [number, text]), [[1, 'one'], [2, 'two']]);
+    assert.equal(wall.recordings.pictures('old', wall.recordings.notes('old')).length, 2);
+    await wall.noteFilm('old', 'keep', { note: { id: '1', from: 1, to: 3, text: 'one changed' } });
+    // the newest is deleted, and another one is written
+    await wall.noteFilm('old', 'drop', { note: { id: '2' } });
+    assert.equal(await keep('three'), 3);
+    await wall.noteFilm('old', 'drop', { note: { id: '3' } });
+    assert.deepEqual(readdirSync(path.join(at, 'old', 'notes', 'dropped-2')), [], 'what was deleted before is gone');
+    assert.equal(await keep('four'), 4);
+    assert.throws(() => new Recordings(at).putBack('old'), /any more/);
+});
+
+test('a note changed while the clips are made goes out once, as it stands then, and two pages that send get one letter', async () => {
+    const { dir } = folders();
+    const mail = { works: true, sent: [] };
+    const { wall, at } = runWall(dir, mail);
+    madeRun(at, 'old', { began: 1 });
+    await wall.noteFilm('old', 'keep', { note: { from: 1, to: 2, text: 'first words' } });
+    const packed = [];
+    let ends;
+    wall.recordings.pack = (id, numbers) => { packed.push(numbers); return packed.length === 1 ? new Promise(resolve => { ends = resolve; }) : Promise.resolve(); };
+    const both = [wall.noteFilm('old', 'send', {}), wall.noteFilm('old', 'send', {})];
+    await until('the packing', () => ends);
+    await new Promise(resolve => { setTimeout(resolve, 5); });
+    await wall.noteFilm('old', 'keep', { note: { id: '1', from: 1, to: 2, text: 'better words' } });
+    ends();
+    assert.deepEqual((await Promise.all(both)).map(({ state }) => state), ['sent', 'sent']);
+    assert.deepEqual([mail.sent.length, packed], [1, [[1], [1]]]);
+    assert.match(mail.sent[0], /"better words"/);
+    await assert.rejects(wall.noteFilm('old', 'send', {}), /no new note/);
+});
+
+test('a run is not called an older version after an older film, and a loose film says that it has notes nobody got', async () => {
+    const { dir } = folders();
+    const { wall, at } = runWall(dir, { works: false, sent: [] });
+    madeRun(at, 'old', { began: 1 });
+    mkdirSync(path.join(dir, 'films'));
+    writeFileSync(path.join(dir, 'films', 'loose.mp4'), madeFilm('loose'));
+    writeFileSync(path.join(dir, 'films', 'loose.json'), '{"older": true}');
+    const loose = wall.filmList().find(({ run }) => !run);
+    // the page puts what it gets over the film before
+    const shown = Object.assign({}, await wall.film(loose.id), await wall.film('old'));
+    assert.deepEqual([(await wall.film(loose.id)).older, shown.older, shown.gone], [{ newer: null }, null, false]);
+    assert.equal(loose.unsent, 0);
+    await wall.noteFilm(loose.id, 'keep', { note: { from: 1, to: 2, text: 'x' } });
+    await wall.noteFilm(loose.id, 'send', {});
+    assert.equal(wall.filmList().find(({ run }) => !run).unsent, 1);
+});
+
+test('the first page is that of the live tests until the big run was played, and trials do not count', async () => {
+    const { dir } = folders();
+    const { wall, at } = runWall(dir, { works: true, sent: [] });
+    const server = await serve(wall, 0);
+    const title = async (where) => (await (await fetch(`http://127.0.0.1:${server.address().port}${where}`)).text()).match(/<title>(.*)<\/title>/)[1];
+    try {
+        assert.equal(await title('/'), 'Tests');
+        madeRun(at, 'trial', { began: 1, run: { trial: true } });
+        assert.deepEqual([await title('/'), await title('/film'), await title('/live')], ['Tests', 'Films', 'Tests']);
+        madeRun(at, 'real', { began: 2 });
+        assert.deepEqual([await title('/'), await title('/live')], ['Films', 'Tests']);
+    } finally {
+        server.close();
+        server.closeAllConnections();
+    }
+});
+
+test('a page is told what runs before the versions are looked up, and never that nothing runs before it is known', async () => {
+    const { dir } = folders();
+    const { wall } = runWall(dir, { works: true, sent: [] });
+    const runs = ['a', 'b'].map(id => ({ id, state: 'runs', started: 1, command: ['node', 'tests/client/run.js', 'walk'], root: null, log: null, test: null, live: false }));
+    const machine = { name: 'nzxt', label: 'nzxt', open() {}, close() {}, scan: () => Promise.resolve({ ids: ['a', 'b'], changed: runs }) };
+    const looked = [];
+    let ends;
+    wall.wishes = { of: () => { looked.push(1); return looked.length === 1 ? Promise.reject(new Error('a slip in the list')) : new Promise(resolve => { ends = () => resolve({ known: true, missing: [], there: [], building: [], older: true }); }); } };
+    const said = [];
+    const socket = { readyState: 1, bufferedAmount: 0, send: text => said.push(JSON.parse(text)), on() {} };
+    wall._wake = () => {};
+    wall.connect(socket);
+    assert.ok(!said.some(({ runs: told }) => told));
+    await wall._scan(machine);
+    assert.deepEqual(said.at(-1).runs.map(({ key }) => key), ['nzxt/a', 'nzxt/b']);
+    await until('the second version', () => ends);
+    said.length = 0;
+    ends();
+    await until('the version', () => said.length);
+    assert.deepEqual(said[0].runs.map(({ key, version }) => [key, version.older]), [['nzxt/b', true]]);
+});
+
+test('nothing that comes over the socket ends the server', () => {
+    const { dir } = folders();
+    const { wall } = runWall(dir, { works: true, sent: [] });
+    wall._wake = () => {};
+    let hears;
+    wall.connect({ readyState: 1, send() {}, on: (what, does) => { if (what === 'message') hears = does; } });
+    for (const text of ['null', '{', '5', '{"look":null}', '{"look":{"tiles":null}}', '{"look":{"tiles":5,"big":{}}}', '{"look":7}']) hears(Buffer.from(text));
+    assert.equal(wall.pages.size, 1);
+});
+
 test('a version says which wishes of the owner it has, of those that concern the test', async () => {
     const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
     const [head, before] = [git('rev-parse', 'HEAD'), git('rev-parse', 'HEAD~1')];
@@ -807,6 +980,10 @@ test('a version says which wishes of the owner it has, of those that concern the
     assert.deepEqual(await wishes.of(head, 'The bot digs while it walks'), { known: true, missing: [], there: ['Holds the button', 'Holds still'], building: ['Eyes up'], older: false });
     assert.deepEqual(await wishes.of(head, 'Minecraft'), { known: true, missing: [], there: ['Holds still'], building: [], older: false });
     assert.deepEqual(await wishes.of(null, null), { known: false, missing: [], there: [], building: ['Eyes up'], older: false });
+    // written by hand, with a word instead of a list
+    const slip = path.join(dir, 'slip.json');
+    writeFileSync(slip, JSON.stringify([null, { id: 'a', say: 'x', about: 'walk', state: 'being built' }]));
+    assert.deepEqual([(await new Wishes(slip).of(head, 'It walks')).building, new Wishes(slip).names('It walks'), new Wishes(slip).names('It digs')], [['x'], true, false]);
     // the same thing on two branches: any one of the commits counts, and one that is not known here leaves it open
     const list = path.join(dir, 'list.json');
     const say = async (commit) => {
