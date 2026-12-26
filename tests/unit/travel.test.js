@@ -245,7 +245,7 @@ test('the view rests at one height for a whole slope, tunnel or staircase, and d
 test('the eyes go down before a step down, so that it runs down a slope without a stop', async () => {
     const result = await go(new SimWorld((x, z) => 90 - Math.max(0, Math.floor((z - 20) / 3))), [0, 80, 55], { start: { y: 91 } });
     near(result, [0, 80, 55]);
-    const at_edge = result.trace.find(state => state.z > 21);
+    const at_edge = result.trace.find(state => state.z > 22.7); // the first step down is at 23
     assert.ok(at_edge.pitch > 20, `it looks ${at_edge.pitch} degrees down at the first edge`);
 });
 
