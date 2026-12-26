@@ -29,7 +29,7 @@ record MiddlePart(double upper, double lower, double side) {
     /**
      * The pitch to look at it with.
      * @param yaw the direction to look at it in, now
-     * @param ground the height the player stands at
+     * @param ground the height the creature stood at last
      * @param now the pitch there is
      * @param waits whether no blow is due, or it is out of reach. A blow throws a creature back and into the air, and it comes again: a view that went along would
      *     go up and down with each blow. So then it may stay where the creature will be too

@@ -77,6 +77,7 @@ public final class Motor {
     private AABB creatureWas;
     private final Random random = new Random();
     private MiddlePart part = new MiddlePart(0, 0, 0); // of the creature to aim at, until the next blow
+    private final Stood stood = new Stood(); // that creature
     private Vec3 eyeWas;
     private List<Vec3> stares = List.of();
     private int unseen;
@@ -119,6 +120,7 @@ public final class Motor {
             creatureMoves = creatureWalks = Vec3.ZERO;
             unseen = seen = 0;
             part = MiddlePart.any(random);
+            stood.forget();
             waited = 0;
             over = false;
         }
@@ -298,6 +300,7 @@ public final class Motor {
         AABB now = sight.creature(orders.id);
         if (now == null) {
             creatureWas = null;
+            stood.forget();
             creatureMoves = creatureWalks = Vec3.ZERO;
             seen = 0;
             if (++unseen > LOST) aim = null;
@@ -311,6 +314,7 @@ public final class Motor {
             creatureWalks = creatureWalks.scale(0.7).add(walked.scale(0.3));
         }
         creatureWas = creature = now;
+        stood.tick(now.minY);
         eyeWas = eye;
         unseen = 0;
         seen++;
@@ -535,7 +539,7 @@ public final class Motor {
         boolean waits = !near || !due;
         // up and down by where it is now: one that is knocked back and charges again would have the head nod
         double[] body = Heights.of(creature, eye, aside, 0.3, 0.85);
-        double pitch = part.pitch(creature, eye, aside, jumps ? jump.ground() : player.getY(), player.getXRot(), waits);
+        double pitch = part.pitch(creature, eye, aside, stood.height(creature.minY), player.getXRot(), waits);
         Predicate<Vec3> away = way -> stares.stream().noneMatch(stare -> stare.subtract(eye).normalize().dot(way) > Math.cos(Math.toRadians(STARE)));
         if (!away.test(Heights.way(aside, pitch))) pitch = body[1];
         // over the fence it stands behind, and not into it
