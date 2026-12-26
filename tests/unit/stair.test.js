@@ -214,8 +214,18 @@ test('a block that comes back is not dug for ever', async () => {
         const { results: [result], body } = await play(w => { if (task === UP) cave(w); }, [task], { gives_back: ticks, start });
         assert.equal(result.status, 'failed');
         assert.match(result.message, /comes back when you dig it/);
-        assert.ok(body.broken.length <= 4, `${body.broken.length}`);
+        assert.ok(body.broken.length <= 6, `${body.broken.length}`);
         assert.match(result.message, /You dug nothing/, `after ${ticks} ticks`);
+    }
+});
+
+test('a block that comes back once, as on a server that lags, is dug again', async () => {
+    for (let nth = 0; nth < 12; nth++) for (const ticks of [2, 6]) {
+        const watch = (body) => { body.gives_back = body.broken.length === nth ? ticks : null; };
+        const { results: [result] } = await play(() => {}, [down(4)], { watch });
+        // one that comes back under its feet it does not dig
+        if (ticks > 2 && / could not step to /.test(result.message)) continue;
+        assert.equal(result.status, 'done', `block ${nth}, after ${ticks} ticks: ${result.message}`);
     }
 });
 

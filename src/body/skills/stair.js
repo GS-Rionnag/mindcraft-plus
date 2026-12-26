@@ -74,6 +74,7 @@ class Stair {
         this.any_tool = any_tool;
         this.dug = {}; // how many, by name
         this.dug_at = new Map(); // when, by place
+        this.returned = new Map(); // how often a place was filled again while it walked there, by key
         this.was = new Map(); // what was dug there
         this.looked = new Map(); // what the mod told of a place when asked, which can be newer than the memory
         this.ahead = new Map(); // what may break on the way to the next step, by place
@@ -431,7 +432,12 @@ class Stair {
             if (held && body.has_control) await body.hold(there && dig ? ['attack'] : [], dig ?? undefined);
         }
         const back = [0, 1, 2].map(up => [to[0], to[1] + up, to[2]]).find(at => this.isBack(at));
-        if (back) this.comesBack(back, this.was.get(back.join()));
+        if (back) {
+            const times = (this.returned.get(back.join()) ?? 0) + 1;
+            this.returned.set(back.join(), times);
+            if (times >= MOST_AGAIN) this.comesBack(back, this.was.get(back.join()));
+            throw Object.assign(new Blocked(`${this.was.get(back.join())} at ${placeText(back)} is in the way`, true), { stuck: true, back: true });
+        }
         if (!there) throw Object.assign(new Blocked(`you could not step to ${placeText(to)}`, true), { stuck: true });
     }
 
@@ -507,8 +513,8 @@ class Stair {
                     await this.walk(next, ahead);
                     break;
                 } catch (error) {
-                    // on a busy server sand can come down later than one waits for it
-                    if (!error.stuck || tries >= MOST_TRIES || !this.fellInto(cells) && !this.isBuried(this.ctx.body.state)) throw error;
+                    // on a busy server sand can come down later than one waits for it, and what one dug can show up again once
+                    if (!error.stuck || tries >= MOST_TRIES || !error.back && !this.fellInto(cells) && !this.isBuried(this.ctx.body.state)) throw error;
                     await this.letGo();
                 }
                 await this.openAll(cells);

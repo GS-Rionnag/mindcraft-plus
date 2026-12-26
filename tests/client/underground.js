@@ -20,16 +20,16 @@ const DEPTH = 14;
 
 /** On the ground near x, z. The game refuses a place that is all water or trees, and then the player stays where it was. */
 async function drop(x, z) {
-    for (const [dx, dz] of [[0, 0], [16, 0], [0, 16], [-16, 0], [0, -16], [32, 32]]) {
-        await server(`forceload add ${x + dx} ${z + dz}`);
-        await sleep(1500);
-        await server(`spreadplayers ${x + dx} ${z + dz} 0 8 false @a`);
+    await server(`forceload add ${x} ${z}`);
+    await sleep(1500);
+    for (const range of [8, 40, 100]) {
+        await server(`spreadplayers ${x} ${z} 0 ${range} false @a`);
         const came = await until('the player to come there', async () => {
             const now = await status();
-            return Math.hypot(now.x - x - dx, now.z - z - dz) < 14;
+            return Math.max(Math.abs(now.x - x), Math.abs(now.z - z)) < range + 2;
         }, 3).catch(() => false);
         if (came) return;
-        console.log(`      the game put nobody at ${x + dx}, ${z + dz}`);
+        console.log(`      there is no ground within ${range} blocks of ${x}, ${z}`);
     }
     throw new Error(`There is no ground near ${x}, ${z}`);
 }
