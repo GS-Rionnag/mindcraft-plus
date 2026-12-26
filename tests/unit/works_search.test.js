@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { check } from '../../src/body/works/check.js';
 import { STUFF } from '../../src/body/works/may_dig.js';
 import { priceTable } from '../../src/body/works/prices.js';
-import { HAND, bestOf, made, plan } from './helpers/works_world.js';
+import { HAND, IRON, bestOf, made, plan } from './helpers/works_world.js';
 
 /** A bank across the way, so high, in the middle of a wide field. */
 const bank = (half, high = 2) => (x, y, z) => {
@@ -61,4 +61,19 @@ test('the check finds what the search must never send', () => {
     assert.match(check(later, [good]).why, /nothing to stand on/);
     const guarded = (x, y, z) => x === 9 && y === 9 && z === 9 ? STUFF.BUILT : stuffAt(x, y, z);
     assert.match(check(guarded, [good]).why, /built/);
+});
+
+test('what is unseen at the back of a ridge is no way through when its front was seen, and its foot can be stood on', () => {
+    // it came by behind: of the ridge it saw the bumps and not the niches between them, and not the ground at its foot
+    const start = { x: 40.5, y: 8, z: 32.5 }, goal = { x: 40.5, y: 8, z: 6.5 }, thick = (x) => 2 + x % 2;
+    const real = (x, y, z) => y < 8 ? 'grass_block' : z >= 18 && z < 18 + thick(x) && y < 12 + x % 3 ? 'stone' : 'air';
+    const seen = (from_behind) => made([81, 20, 40], (x, y, z) => {
+        const inside = z > 18 && z < 18 + thick(x) - 1 && y < 12, niche = x % 2 === 0 && z === 19 && y < 12, foot = z >= 19 && z <= 21 && y === 7;
+        return from_behind && (inside || niche || foot) ? null : real(x, y, z);
+    });
+    const [known, came_by] = [false, true].map(from_behind => bestOf(seen(from_behind), start, goal, IRON));
+    assert.deepEqual(known.jobs.map(({ kind }) => kind), ['open']);
+    assert.deepEqual(came_by.jobs.map(({ kind }) => kind), ['open'], JSON.stringify(came_by));
+    assert.equal(check(seen(true).stuffAt, came_by.jobs, { planned: true }), null);
+    assert.match(check(seen(true).stuffAt, came_by.jobs).why, /nothing to stand on/); // it has to see that ground before it digs
 });

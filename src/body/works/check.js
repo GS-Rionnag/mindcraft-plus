@@ -8,12 +8,12 @@ const MOST = { open: 6, cut: 4 }; // blocks on the list
 const text = ([x, y, z]) => `(${x}, ${y}, ${z})`;
 
 /** What is wrong with one job, in words, or null. @param {Function} at - the world, changed by the jobs before */
-function wrongWith(at, set, { kind, stand, exit, cells }) {
+function wrongWith(at, set, planned, { kind, stand, exit, cells }) {
     const way = [Math.sign(exit[0] - stand[0]), Math.sign(exit[2] - stand[2])], far = Math.abs(exit[0] - stand[0]) + Math.abs(exit[2] - stand[2]), up = exit[1] - stand[1];
     if (Math.abs(way[0]) + Math.abs(way[1]) !== 1 || !(kind === 'open' ? up === 0 && far <= 4 : kind === 'cut' && up >= 2 && up <= 4 && far === up)) return 'it is no job';
     if (!cells.length || cells.length > MOST[kind]) return 'too many blocks';
     const [sx, sy, sz] = stand, holds = (x, y, z) => isFirm(at(x, y, z)) && at(x, y, z) !== STUFF.WILD;
-    if (!holds(sx, sy - 1, sz)) return `nothing to stand on at ${text(stand)}`;
+    if (!holds(sx, sy - 1, sz) && !(planned && at(sx, sy - 1, sz) === STUFF.UNSEEN)) return `nothing to stand on at ${text(stand)}`;
     for (let y = 0; y < (up ? 3 : 2); y++) if (!isFree(at(sx, sy + y, sz))) return `no room at ${text(stand)}`;
     const no = objection(at, { cells, stand, exit });
     if (no) return no;
@@ -44,12 +44,13 @@ function wrongWith(at, set, { kind, stand, exit, cells }) {
 /**
  * @param {function(number, number, number): number} world - what is at a place, as stuffOf says it
  * @param {Array<{kind, stand, exit, cells}>} jobs - in the order they are done
+ * @param {boolean} [options.planned] - it is not there yet, so the ground it is to stand on may still be unseen
  * @returns {{job: number, why: string} | null} what is wrong with the first that cannot be done, or null
  */
-export function check(world, jobs) {
+export function check(world, jobs, { planned = false } = {}) {
     const changed = new Map(), at = (x, y, z) => changed.get(`${x},${y},${z}`) ?? world(x, y, z), set = (x, y, z, stuff) => changed.set(`${x},${y},${z}`, stuff);
     for (const [i, job] of jobs.entries()) {
-        const why = wrongWith(at, set, job);
+        const why = wrongWith(at, set, planned, job);
         if (why) return { job: i, why };
     }
     return null;

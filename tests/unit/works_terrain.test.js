@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { check } from '../../src/body/works/check.js';
-import { footFirst } from '../../src/body/works/gate.js';
 import { PRICES, priceTable } from '../../src/body/works/prices.js';
 import { made, plan } from './helpers/works_world.js';
 
@@ -45,19 +44,15 @@ for (const [what, { name, up = 0 }, ...kinds] of GROUNDS) test(what, () => {
     const goal = { x: 40.5, y: G + up, z: 34.5 }, blocks = made(SIZE, name);
     let before = Infinity;
     for (const [i, [tools, items]] of Object.entries(TOOLS).entries()) {
-        const at = (hotbar) => {
-            const way = plan(blocks, START, goal, priceTable(hotbar), { idle: true }), { foot, open } = footFirst(way, START, goal);
-            way.again(START);
-            return { best: way.best(START), foot, open };
-        };
-        const { best, foot, open } = at(items), { jobs, ticks } = best;
+        const at = (hotbar, jobs = true) => plan(blocks, START, goal, priceTable(hotbar), { jobs }).best(START);
+        const best = at(items), foot = at(items, false), { jobs, ticks } = best;
         assert.equal(jobs[0]?.kind ?? null, kinds[i], `${tools}: ${JSON.stringify(best)}, ${foot.ticks} on foot`);
         assert.ok(jobs.length <= 1);
         assert.equal(check(blocks.stuffAt, jobs), null);
-        assert.ok(jobs.length ? open && ticks + PRICES.habit < foot.ticks : Math.abs(ticks - foot.ticks) < 6, `${tools}: ${ticks} ticks, ${foot.ticks} on foot`);
+        assert.ok(jobs.length ? ticks + PRICES.habit < foot.ticks : Math.abs(ticks - foot.ticks) < 6, `${tools}: ${ticks} ticks, ${foot.ticks} on foot`);
         assert.ok(ticks <= before + 1e-9, `better tools make it slower: ${ticks} after ${before}`);
         before = ticks;
         // it places nothing yet, and is only told the names of what is in the hotbar. How many blocks there are has to matter once it does
-        assert.deepEqual(at([...items, 'dirt']).best, best, `${tools}, with blocks to place`);
+        assert.deepEqual(at([...items, 'dirt']), best, `${tools}, with blocks to place`);
     }
 });

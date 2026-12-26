@@ -4,7 +4,7 @@
 
 import { AROUND, GroundWay, Heap } from '../calm/ground_way.js';
 import { AIR, Blocks, UNKNOWN } from '../calm/physics.js';
-import { STUFF, carries, falls, isFree, mayBreak, nameOf, objection } from './may_dig.js';
+import { STUFF, carries, falls, isFirm, isFree, mayBreak, nameOf, objection } from './may_dig.js';
 import { PRICES, diggingTicks } from './prices.js';
 
 const { pace } = PRICES;
@@ -18,7 +18,11 @@ export const MOST_CUT = 4; // blocks dug for it
 export const REACH = 4.2; // from the eye to a block
 const EYE = 1.62;
 const LOOKED = 24; // blocks around a place that was looked at in vain in which looking further on gets dearer
+const LIKELY = 2; // blocks from ground that was seen, within which unseen ground with free air over it goes on as high
+const BEHIND = 12; // blocks behind an unseen place in which a wall is looked for
+const SHUT = 100; // blocks of way that such a place costs more, so that it is tried last
 const SIDES = AROUND.slice(0, 4);
+const NEAR = Array.from({ length: (2 * LIKELY + 1) ** 2 }, (_, i) => [i % (2 * LIKELY + 1) - LIKELY, Math.floor(i / (2 * LIKELY + 1)) - LIKELY]);
 
 /** How high a floor is in whole blocks, or null if a job cannot begin or end on it: only a little snow may lie there. */
 const levelOf = ({ y }) => y - Math.floor(y) < 0.3 ? Math.floor(y) : null;
@@ -93,14 +97,27 @@ export class WorksWay extends GroundWay {
 
     _column(x, z) {
         const { blocks } = this, column = super._column(x, z);
+        column.seen = column.floors;
         column.water = [];
         column.tops = []; // of what nobody has seen but the air over it, as a bank is seen from its foot
         for (let y = 0; y < blocks.height - 2; y++) {
             if (blocks.get(x, y + 1, z) !== AIR || blocks.get(x, y + 2, z) !== AIR) continue;
             if (blocks.stuffAt(x, y, z) === STUFF.WATER) column.water.push({ x: x + 0.5, y: y + 0.9, z: z + 0.5, water: true });
-            else if (blocks.get(x, y, z) === UNKNOWN) column.tops.push({ x: x + 0.5, y: y + 1, z: z + 0.5, top: true });
+            else if (blocks.get(x, y, z) === UNKNOWN) column.tops.push({ x: x + 0.5, y: y + 1, z: z + 0.5, top: true, room: blocks.get(x, y + 3, z) === AIR });
         }
         return column;
+    }
+
+    /** Whether a wall that was seen is right behind an unseen place, towards the goal: from its other side, or over what hides its foot. */
+    _shut(at) {
+        const { goal, blocks: { stuffAt } } = this, far = Math.hypot(goal.x - at.x, goal.z - at.z);
+        let y = Math.floor(at.y);
+        for (let s = 0.4; s < Math.min(far, BEHIND); s += 0.4) {
+            const x = Math.floor(at.x + (goal.x - at.x) * s / far), z = Math.floor(at.z + (goal.z - at.z) * s / far), floor = this._step(x, z, y);
+            if (floor) y = Math.floor(floor.y + 0.01);
+            else if (isFirm(stuffAt(x, y + 1, z)) && (isFirm(stuffAt(x, y, z)) || isFirm(stuffAt(x, y + 2, z)))) return true;
+        }
+        return false;
     }
 
     _unseen(at) {
@@ -108,11 +125,25 @@ export class WorksWay extends GroundWay {
         let doubt = settings.doubt;
         // it went to see the end of something, and that goes on
         for (const { x, z, times } of settings.looked) if (Math.hypot(at.x - x, at.z - z) < LOOKED) doubt *= 1.5 ** times;
-        return (Math.hypot(goal.x - at.x, goal.z - at.z) + LEVEL_UNSEEN * Math.max(0, goal.y - at.y)) * doubt + 1;
+        return (Math.hypot(goal.x - at.x, goal.z - at.z) + LEVEL_UNSEEN * Math.max(0, goal.y - at.y)) * doubt + 1 + (this._shut(at) ? SHUT : 0);
+    }
+
+    /**
+     * The foot of a wall that it only came by is often unseen, and to look there seemed a way through it, for behind
+     * what was not seen all is taken as open.
+     */
+    _likely() {
+        for (const [i, column] of this.columns.entries()) {
+            if (!column.tops.length) continue;
+            const x = i % this.blocks.width, z = Math.floor(i / this.blocks.width);
+            const likely = column.tops.filter(({ y }) => NEAR.some(([dx, dz]) => this._at(x + dx, z + dz)?.seen.some(floor => floor.y === y)));
+            column.floors = [...column.seen, ...likely.map(({ top: _, ...floor }) => ({ ...floor, left: Infinity, likely: true }))];
+        }
     }
 
     _begin() {
         this.entries = 0;
+        if (!this.from) this._likely();
         const all = super._begin(), heap = this.from ? new HeapTowards(this.from) : all;
         if (heap !== all) for (const [cost, node] of all.items) heap.push(cost, node);
         for (const [i, { water, tops }] of this.columns.entries()) {
@@ -120,6 +151,7 @@ export class WorksWay extends GroundWay {
             if (!this.settings.jobs) continue;
             const x = i % this.blocks.width, z = Math.floor(i / this.blocks.width);
             for (const node of tops) {
+                if (this.columns[i].floors.some(({ y, likely }) => likely && y === node.y)) continue;
                 node.next = { left: Infinity, to: null, climbs: 0, ahead: 0, done: false };
                 if (!SIDES.some(([dx, dz]) => mayBreak(this.blocks.stuffAt(x + dx, node.y - 1, z + dz)))) continue;
                 const to = { x: node.x, y: node.y, z: node.z, to: null, unknown: true };
@@ -224,7 +256,7 @@ export class WorksWay extends GroundWay {
         if (!dug[1] || !dug[far - 1] || high && cells.length > MOST_CUT) return;
         const ticks = diggingTicks(each) + PRICES.standing, extra = (this.settings.keep === keyOf({ stand, exit }) ? 0 : PRICES.habit) + wear + unseen * PRICES.unevenness;
         const left = here.left + far + (high * PRICES.climb + ticks + extra) * pace;
-        if (left >= from.next.left || !carries(stuffAt, [stand[0], stand[1] - 1, stand[2]]) || !floor_here.top && !carries(stuffAt, [exit[0], exit[1] - 1, exit[2]])) return;
+        if (left >= from.next.left || !from.likely && !carries(stuffAt, [stand[0], stand[1] - 1, stand[2]]) || !floor_here.top && !floor_here.likely && !carries(stuffAt, [exit[0], exit[1] - 1, exit[2]])) return;
         if (this.settings.struck.has(keyOf({ stand, exit })) || objection(stuffAt, { cells, stand, exit })) return;
         const job = { kind, stand, exit, cells, ticks, extra };
         // unknown keeps the search from looking for a straight way through it
@@ -256,6 +288,7 @@ export class WorksWay extends GroundWay {
     /** Works all of it out anew, by what is known now. */
     again(from, jobs = true, most = Infinity) {
         this.freshen();
+        this._likely();
         this.from = from;
         this.own = from && this.standsOn(from);
         Object.assign(this.settings, { jobs, idle: false });

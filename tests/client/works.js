@@ -55,7 +55,10 @@ async function walk(app, name, change, picture) {
     await app.call('resume', { restart_task: false });
     await sleep(picture ? 11000 : 800); // what stands in the chat fades
     const there = [x + goal[0], F + goal[1], goal[2]];
-    if (back) await task(app, 'goTo', { target: { block_loc: there }, closeness: 1, change: 'nothing' }); // on the way there it gets to know the other side
+    if (back) { // on the way there it gets to know the other side
+        const { text } = await task(app, 'goTo', { target: { block_loc: there }, closeness: 1, change: 'nothing' }), { x: at_x, z: at_z } = await status();
+        if (Math.hypot(at_x - there[0] - 0.5, at_z - there[2] - 0.5) > 3) throw new Error(`${name}: it did not get to the other side: ${text.slice(0, 400)}`);
+    }
     const to = back ? [x, F, 0] : there, before = await blocks(x), jobs = logged().length, from = relay.from_mod.length;
     await focus();
     if (picture) await driver('film', { name: picture });
@@ -71,6 +74,7 @@ async function walk(app, name, change, picture) {
         name, change, x, arrived: result.done && came >= 0 && Math.hypot(now.x - to[0] - 0.5, now.z - to[2] - 0.5) < 2, ticks: came < 0 ? null : states[came].tick - states[Math.max(0, began)].tick,
         jobs: done, gone: before.filter((block, i) => block !== after[i]).length, least: result.least,
         presses: Array.from({ length: Math.floor(keys.length / 5) }, (_, i) => keys[i * 5]).filter((down, i, all) => down && !all[i - 1]).length, text: result.text.slice(0, 300),
+        way: states.filter((_, i) => i % 5 === 0).map(({ tick, x: at_x, y, z }) => [tick - states[0].tick, Math.round((at_x - x) * 10) / 10, Math.round((y - F) * 10) / 10, Math.round(z * 10) / 10]),
     };
 }
 
@@ -117,7 +121,7 @@ async function main() {
     await newWorld();
     await connected();
     await focus();
-    for (const line of ['time set noon', 'gamerule advance_time false', 'gamerule spawn_mobs false', 'difficulty peaceful']) await server(line);
+    for (const line of ['time set noon', 'gamerule advance_time false', 'gamerule spawn_mobs false', 'gamerule random_tick_speed 0', 'difficulty peaceful']) await server(line);
     const app = await connectApp();
     for (const [n, name] of wanted.entries()) {
         const takes = [];

@@ -159,6 +159,10 @@ export class Works {
     }
 
     _hear({ question, plan, open, ms, round }) {
+        if (round !== undefined) {
+            if (this.job?.question === question) this.job.round = round;
+            return;
+        }
         if (question !== this.question) return;
         this.body.emit('works_thought', { open, ms, jobs: plan?.jobs ?? [] });
         if (this.over || this.working) return;
@@ -168,10 +172,11 @@ export class Works {
             this.job = null;
         }
         if (!next) return;
-        // it has walked on meanwhile: that much less is left on foot, and at worst it has to come back as far
-        const walked = flatDistance(this.body.state, this.asked.at) / PRICES.pace;
-        if (round === null || plan.ticks + 2 * walked + PRICES.habit < round) this.job = { ...next, question, plan_ticks: plan.ticks, round };
-        else this.asked.learned = null; // so it asks again from where it is
+        // It has walked on meanwhile: that much less is left on foot, and to the job it may be further now. The job was better by
+        // its habit at least, so up to there it still pays. Else it asks again from where it is
+        const { state } = this.body, { at } = this.asked, stand = middleOf(next.stand);
+        if (flatDistance(state, at) + flatDistance(state, stand) - flatDistance(at, stand) > PRICES.habit * PRICES.pace) this.asked.learned = null;
+        else this.job = { ...next, question, plan_ticks: plan.ticks };
     }
 
     /** Whether a server put blocks back near here before. */
