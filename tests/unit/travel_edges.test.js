@@ -253,3 +253,14 @@ test('walks off a block that burns, begun in the middle of it', async () => {
     const before = ({ memory }) => learnAll(memory, world, [-1, 62, -1], [1, 65, 1]);
     for (const x of [0.5, 0.9]) near(await go(world, [8, 64, 5], { start: { x }, before }), [8, 64, 5]);
 });
+
+test('comes at steps in the air at an angle, without running along their side or on over them', async () => {
+    for (const [side, x, z, yaw] of [[-1, 3.245, -1.636, 303.4], [-1, 3.366, -1.068, 172.6], [1, -1.272, -0.477, 331.9], [1, -1.168, -0.64, 43.3]]) {
+        const world = new SimWorld(() => 40);
+        world.fill(-3, 63, -3, 3, 63, 3, 'stone');
+        for (let i = 0; i < 6; i++) world.set(2 * side, 64 + i, 4 + i, 'stone');
+        world.fill(2 * side - 1, 69, 10, 2 * side + 1, 69, 14, 'stone');
+        const before = ({ memory }) => learnAll(memory, world, [-9, 60, -4], [9, 76, 16]);
+        near(await go(world, [2 * side, 70, 13], { start: { x, z, yaw }, before }), [2 * side, 70, 13]);
+    }
+});
