@@ -40,10 +40,18 @@ export function start(command, args, options) {
     return child;
 }
 
+/** A process and all that it started, and those started, as Windows ends them. */
+function familyOf(pid) {
+    const all = spawnSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' }).stdout.trim().split('\n').map(line => line.trim().split(/\s+/).map(Number));
+    const family = [pid];
+    for (const parent of family) family.push(...all.filter(([, of]) => of === parent).map(([child]) => child));
+    return family;
+}
+
 export function kill(child) {
     if (child.exitCode !== null || child.signalCode !== null) return; // its number may be another program's by now
     if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F']);
-    else child.kill();
+    else for (const pid of familyOf(child.pid)) try { process.kill(pid, 'SIGKILL'); } catch { /* it ended with the others */ }
 }
 
 export function killAll() {

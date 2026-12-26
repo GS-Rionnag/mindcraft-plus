@@ -8,7 +8,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { agent, connected, startAgent } from './lib/agent.js';
 import { check, count, killAll, seconds, sleep, until } from './lib/checks.js';
-import { endGame, driver, focus, newWorld, removeWorld, server, startGame, status, type } from './lib/game.js';
+import { endGame, driver, focus, newWorld, pace, removeWorld, server, startGame, status, type } from './lib/game.js';
 import { nod } from './lib/nod.js';
 import { connectApp } from './lib/outside.js';
 import { game, removeTemp } from './lib/places.js';
@@ -120,6 +120,7 @@ async function main() {
         console.log(`      ${text.replaceAll('\n', ' ').slice(0, 700)}\n      the head nodded ${nod(pitch).toFixed(0)} degrees at most`);
     }
     console.log(`\n      got there ${went}/${walks}`);
+    console.log(`      ${await pace()}`);
     await app.close();
 }
 
