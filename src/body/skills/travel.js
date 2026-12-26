@@ -1,6 +1,6 @@
 import { Planning } from '../path/plan.js';
 import { distance, flatDistance, yawTo } from './look.js';
-import { HURTS, isHidden, lineOver, swimOver } from './ground.js';
+import { HURTS, isHidden, lineOver, swimOver, underSnow } from './ground.js';
 import { AirSearch, SWIM_STATES, isDeep, swimLength, wayToLand, wayUp } from './air.js';
 
 // Gets the body along a planned way. The planner gives moves from block to block. A person does not walk from middle to
@@ -70,7 +70,7 @@ class Traveller {
         this.max_search = max_search;
         this.ctx = ctx;
         this.body = ctx.body;
-        this.memory = ctx.body.memory;
+        this.memory = underSnow(ctx.body.memory);
         this.goal = goal;
         this.ignore = []; // points where looking taught nothing
         this.blocked = new Map(); // blocks a move to failed, and how often

@@ -117,3 +117,14 @@ test('gives up with a reason when the player hangs in the air, as in creative fl
     assert.match(reason, /in the air/);
     assert.ok(trace.length < 100, `${trace.length} ticks`);
 });
+
+test('walks down a slope under snow, which hides the ground it lies on', async () => {
+    const top = (x) => 69 - Math.min(Math.max(x, 0), 8);
+    const world = new SimWorld(top);
+    for (let x = -12; x <= 40; x++) for (let z = -12; z <= 40; z++) world.set(x, top(x) + 1, z, 'snow');
+    const to = [24, 62, 20];
+    const walk = await go(world, to, { start: { x: -1.5, y: 70, z: 0.5, yaw: -50 } });
+    near(walk, to);
+    const halt = longestHalt(walk.trace);
+    assert.ok(halt < 10, `stood still for ${halt} ticks`);
+});

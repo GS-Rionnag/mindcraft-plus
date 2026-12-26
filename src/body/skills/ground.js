@@ -11,6 +11,20 @@ const STAND = 0.5; // blocks from one jump up to the next, at least
 export const HURTS = new Set(['lava', 'fire', 'soul_fire', 'campfire', 'soul_campfire', 'magma_block', 'cactus', 'sweet_berry_bush', 'wither_rose',
     'pointed_dripstone', 'powder_snow', 'cobweb', 'nether_portal', 'end_portal']);
 
+/**
+ * A memory that knows what is under a layer of snow. That hides the block it lies on from everywhere, and lies on full blocks
+ * only. Without this a snowy slope is a row of holes, and it looks for ground in each of them.
+ */
+export function underSnow(memory) {
+    return Object.create(memory, { get: { value: (x, y, z) => {
+        const block = memory.get(x, y, z);
+        if (block) return block;
+        const above = memory.get(x, y + 1, z);
+        // thicker snow has a height of its own, and is stood on as it is
+        return above?.name === 'snow' && above.top === undefined ? { x, y, z, name: 'ground', bottom: 0, top: 1, seen_at: above.seen_at } : undefined;
+    } } });
+}
+
 const key = (x, y, z) => `${x},${y},${z}`;
 const at = ([x, y, z]) => `(${x}, ${y}, ${z})`;
 
