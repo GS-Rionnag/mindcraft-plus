@@ -408,7 +408,7 @@ class Traveller {
     /** Whether it can walk on towards the goal while it looks: one state more, and it still comes to rest over the block it stands on, or on ground it knows. */
     _setsOff(goal) {
         const { state } = this, off = Math.abs(wrap(yawTo(state, goal) - state.yaw)), turn = state.yaw * Math.PI / 180;
-        if (this.guess || off > ASKEW) return false;
+        if (this.guess || off > ASKEW || this.ctx.eyes_on) return false; // to a foe it does not go blind: a creeper got it
         // up against a step it stood again after half a block, and that looks worse than to look first
         const [x, z] = [-Math.sin(turn), Math.cos(turn)].map((by, i) => Math.floor([state.x, state.z][i] + by * 1.1)), feet = Math.floor(state.y + 0.01);
         if ([feet, feet + 1].some(y => { const block = this.memory.get(x, y, z); return !block || block.top !== undefined || block.liquid; })) return false;
@@ -1936,7 +1936,7 @@ class Traveller {
  *   words, or null when it did. water: where it ended when that was in deep water at first.
  */
 export async function travel(ctx, goal, { stay = false, search, stray, going = false, steady = false } = {}) {
-    if (ctx.body.calm && !stray) await goCalmly(ctx, goal);
+    if (ctx.body.calm && stray === undefined && !ctx.eyes_on) await goCalmly(ctx, goal);
     return walk(ctx, goal, { stay, search, stray, going, steady });
 }
 
