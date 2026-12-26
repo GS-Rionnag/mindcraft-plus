@@ -122,6 +122,25 @@ export async function likeOthers() {
     } catch { /* it has no weight */ }
 }
 
+let leaving = null;
+
+/**
+ * Gives the card and the weight back once nobody watches and the game is off the card. It looks until then: somebody may ask for the video
+ * meanwhile and not get it, and no other would give them back.
+ * @param {function} watched, opens - whether there is a video, and whether somebody is just asking for one
+ * @param {function} still - whether the game is on the card
+ */
+export function leave({ watched, opens, still, every = 1000 }) {
+    leaving ??= setTimeout(async () => {
+        const on_card = await still();
+        leaving = null;
+        if (watched()) return; // its end comes here again
+        if (on_card || opens()) return leave({ watched, opens, still, every });
+        giveCardBack();
+        await goFirst(false);
+    }, every).unref();
+}
+
 /** For when the game has left it, or is gone. */
 export function giveCardBack() {
     ticket?.close();

@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { test } from 'node:test';
-import { giveCardBack, likeOthers, ownGroup, takeCard, takeEncoder, whenNeeded } from '../client/lib/card.js';
+import { giveCardBack, goFirst, leave, likeOthers, ownGroup, takeCard, takeEncoder, whenNeeded } from '../client/lib/card.js';
 import { packets } from '../client/lib/wall.js';
 import { openVideo, saying } from '../wall/source.mjs';
 
@@ -60,6 +60,25 @@ test('a watched test counts more only until it ends, however it ends', { skip: !
     assert.equal(weight(), 10000);
     await likeOthers();
     assert.equal(weight(), 100, 'it was killed, and the next one began');
+});
+
+test('the card and the weight go back also when somebody asks again meanwhile and gets no video', async () => {
+    const has_ticket = () => takeCard({ first, room: () => Promise.resolve(2700) }); // too little for one who has none
+    await takeCard({ first, room: plenty });
+    await goFirst(true);
+    let asks = true, looked = 0;
+    const game = { watched: () => false, opens: () => asks, still: () => Promise.resolve(++looked < 2), every: 5 };
+    leave(game);
+    leave(game); // two ends at once
+    while (looked < 5) await new Promise(resolve => { setTimeout(resolve, 5); });
+    assert.equal(await has_ticket(), true, 'somebody is asking');
+    asks = false;
+    for (const end = Date.now() + 5000; Date.now() < end && await has_ticket();) await new Promise(resolve => { setTimeout(resolve, 20); });
+    assert.equal(await has_ticket(), false);
+    const now = looked;
+    await new Promise(resolve => { setTimeout(resolve, 300); });
+    assert.equal(looked, now, 'it looks no more');
+    if (group) assert.equal(Number(readFileSync(`/sys/fs/cgroup${group}/cpu.weight`, 'utf8')), 100);
 });
 
 test('one video at a time has the encoder of the card', async () => {
