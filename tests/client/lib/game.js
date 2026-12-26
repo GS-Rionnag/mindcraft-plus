@@ -120,9 +120,10 @@ export async function startGame({ options = [], args = [], built, film = false }
     const look = (op, params) => ask(op, params, { patient: true });
     showGame({ status: () => look('status', {}), last, look, screenshots: path.join(game, 'screenshots') });
     mkdirSync(game, { recursive: true });
-    // quiet, no welcome screens, and pausing when unfocused as in a normal game
+    // quiet, no welcome screens, and pausing when unfocused as in a normal game. A game nobody touches for a minute would make only 30 frames a second
     writeFileSync(path.join(game, 'options.txt'), ['onboardAccessibility:false', 'pauseOnLostFocus:true', 'soundCategory_master:0.0',
-        'tutorialStep:none', 'renderDistance:6', 'narrator:0', 'skipMultiplayerWarning:true', 'maxFps:60', ...options].join('\n') + '\n');
+        'tutorialStep:none', 'renderDistance:6', 'narrator:0', 'skipMultiplayerWarning:true', 'maxFps:60',
+        'inactivityFpsLimit:"minimized"', ...options].join('\n') + '\n');
     built ??= await buildClient({ args });
     took.build = built.seconds;
     await open(built, film);

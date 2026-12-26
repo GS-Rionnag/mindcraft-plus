@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { test } from 'node:test';
-import { giveCardBack, takeCard, takeEncoder } from '../client/lib/card.js';
+import { giveCardBack, likeOthers, ownGroup, takeCard, takeEncoder, whenNeeded } from '../client/lib/card.js';
 import { packets } from '../client/lib/wall.js';
 import { openVideo, saying } from '../wall/source.mjs';
 
@@ -18,10 +18,48 @@ const plenty = () => Promise.resolve(20000);
 test('a game gets the card only when enough of it stays free', async () => {
     assert.equal(await takeCard({ first, room: () => Promise.resolve(2200) }), false);
     assert.equal(await takeCard({ first, room: plenty }), true);
-    assert.equal(await takeCard({ first, room: () => Promise.resolve(2200) }), true, 'it has it already');
+    assert.equal(await takeCard({ first, room: () => Promise.resolve(2700) }), true, 'it has it already');
+    assert.equal(await takeCard({ first, room: () => Promise.resolve(2200) }), false, 'but others need it now');
+    assert.equal(await takeCard({ first, room: () => Promise.resolve(null) }), false, 'nobody can tell');
     giveCardBack();
+    let tell;
+    const slow = () => new Promise(resolve => { tell = resolve; });
+    const both = [takeCard({ first, room: slow }), takeCard({ first, room: plenty })];
+    while (!tell) await new Promise(resolve => { setTimeout(resolve, 1); });
+    tell(2200);
+    assert.deepEqual(await Promise.all(both), [false, false], 'the second gets no yes before the memory is known');
     assert.deepEqual(await Promise.all([takeCard({ first, room: plenty }), takeCard({ first, room: plenty })]), [true, true]);
     giveCardBack();
+});
+
+test('a video gives way when others need the card', async () => {
+    const rooms = [5000, null, 2000, 2000];
+    let calls = 0;
+    await new Promise(resolve => { whenNeeded(() => { calls++; resolve(); }, { every: 5, room: () => Promise.resolve(rooms.shift()) }); setTimeout(resolve, 2000); });
+    assert.equal(calls, 1);
+    assert.equal(rooms.length, 1, 'not knowing is no reason, and it calls once');
+    whenNeeded(() => { calls++; }, { every: 5, room: () => Promise.resolve(0) })();
+    await new Promise(resolve => { setTimeout(resolve, 50); });
+    assert.equal(calls, 1, 'not after its end');
+});
+
+const group = ownGroup();
+test('a watched test counts more only until it ends, however it ends', { skip: !group && 'only a run of tests/remote has a group' }, async () => {
+    const weight = () => Number(readFileSync(`/sys/fs/cgroup${group}/cpu.weight`, 'utf8'));
+    const watched = async (end) => {
+        const child = spawn(process.execPath, ['--input-type=module', '-e', `import { goFirst } from '${card}'; await goFirst(true); console.log('first'); process.stdin.once('data', () => process.exit(1));`], { stdio: ['pipe', 'pipe', 'inherit'] });
+        await once(child.stdout, 'data');
+        assert.equal(weight(), 10000);
+        const gone = once(child, 'exit');
+        end(child);
+        await gone;
+    };
+    await watched(child => child.stdin.write('end'));
+    assert.equal(weight(), 100, 'it left by process.exit');
+    await watched(child => child.kill('SIGKILL'));
+    assert.equal(weight(), 10000);
+    await likeOthers();
+    assert.equal(weight(), 100, 'it was killed, and the next one began');
 });
 
 test('one video at a time has the encoder of the card', async () => {

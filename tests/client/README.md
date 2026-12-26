@@ -34,11 +34,14 @@ these games have the graphics card from their start, about 185 MB each, and `lib
 **Video.** On the machine without a screen the processor draws, a picture now and then, since each takes a tenth of a second of the game.
 Whoever opens a test on the page of all tests sees it as a smooth video, 1280x720 at 60 pictures a second, or 30 when the game cannot keep
 up. For that the running game changes to the graphics card, which takes some seconds in small steps and lets it stand still for a moment
-only (`Change.java` in the test mod). It goes back 5 seconds after the video was closed, and nothing of it stays on the card.
-Up to five games can be there at once, if enough of the card is free (`lib/card.js`). If not, or if the change fails, the test goes on with
-the processor. The card's own encoder makes the video, for one game at a time, and x264 if it is taken or does not start. While it is watched
-the run goes before all others on the machine: beside 13 other games that is 59 pictures a second instead of 32. Nothing of a video is made while nobody watches. `node tests/client/video.js` checks all this and measures what it costs the
-game.
+only, up to 50 ms (`Change.java` in the test mod). It goes back 5 seconds after the video was closed, and 8 MB stay on the card until the game
+ends.
+Up to five games can be there at once, if enough of the card is free (`lib/card.js`), and they leave it when less than 2 GB are free for
+others. Then, or if the change fails, the test goes on with the processor. The card's own encoder makes the video, for one game at a time, and x264 if it is taken or does not start. While it is watched
+the run goes before all others on the machine, and its frames come on a grid of 60 a second instead of by the game's own limit, which loses
+a little with each frame that is late. It begins with 30 pictures a second and takes 60 as soon as the frames come well: beside 13 other
+games that is 59. Nothing of a video is made while nobody watches. `node tests/client/video.js` checks all this and measures what it costs
+the game.
 
 A picture is drawn only when somebody asks for it, through `driver` in `lib/game.js`:
 

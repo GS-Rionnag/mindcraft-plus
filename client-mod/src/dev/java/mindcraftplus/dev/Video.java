@@ -25,7 +25,9 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.LockSupport;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 
@@ -44,11 +46,15 @@ final class Video {
     private static final long ON_THE_WAY_MS = 1500; // the page shows them this much later, so that they come evenly
     private static final long NOBODY_MS = 3000;
     private static final long STILL_MS = 500; // after so long without a picture the last one is sent again: a still game is no broken line
-    private static final long JUDGED = 3 * SECOND;
-    private static final double ENOUGH = 0.9; // of the pictures the time has room for, or half as many are made
+    private static final int CATCHES_UP = 2; // frames that come late are made up for at once, but no more than these: many at once would be a jump
+    private static final long JUDGED = SECOND;
+    private static final double BEGINS = 0.87; // share of the frames that came, see judge()
+    private static final double GOOD = 0.93; // then all pictures are made
+    private static final double BAD = 0.8; // and then half as many. One second in which the game stands is not enough for that
     private static final long TRIED_AGAIN = 10 * SECOND; // for all of them, after so long. Twice as long after each time that did not last
     private static final long TRIED_AT_MOST = 160 * SECOND;
     private static final long LASTED = 60 * SECOND;
+    private static final long SPIN = 500_000;
     private static final long ENCODER_MS = 8000; // to begin
     private static final List<String> BY_CARD = List.of("h264_nvenc", "-preset", "p4", "-tune", "ll", "-rc", "vbr", "-cq", "23", "-b:v", "0", "-zerolatency", "1", "-delay", "0", "-no-scenecut", "1");
     private static final List<String> BY_PROCESSOR = List.of("libx264", "-preset", "veryfast", "-tune", "zerolatency", "-crf", "21", "-threads", "3");
@@ -106,7 +112,7 @@ final class Video {
     private void begin() {
         if (video != null) video.stop();
         heard = System.currentTimeMillis();
-        due = judged = System.nanoTime();
+        slot = due = judged = System.nanoTime();
         video = this;
     }
 
@@ -137,27 +143,30 @@ final class Video {
     private Shrink small; // the picture in the size that is sent
     private final long full; // from one picture to the next, if the game and the encoder can
     private long every;
-    private long due = System.nanoTime();
+    private long slot; // when this frame should have begun
+    private long due;
     private boolean shows;
-    private long judged = System.nanoTime();
-    private int made;
-    private boolean begins = true;
-    private long tries = Long.MAX_VALUE;
-    private long waits = TRIED_AGAIN;
-    private long since; // it makes as many as it does
+    private long judged;
+    private int frames;
+    private int lost;
+    private double came = BEGINS;
+    private long tries;
+    private long waits = TRIED_AGAIN / 2;
+    private long since = System.nanoTime(); // all pictures are made
 
     private Video(int port, int width, int height, int fps, boolean by_card) {
         this.width = width;
         this.height = height;
         size = 4 * width * height;
-        every = full = SECOND / fps;
+        full = SECOND / fps;
+        every = full > SECOND / 31 ? full : 2 * full;
+        for (int i = 0; i < SPARE; i++) spare.add(new byte[size]); // the most that can go wrong, so it comes first
         try {
             socket = new Socket(InetAddress.getLoopbackAddress(), port);
             socket.setTcpNoDelay(true);
         } catch (IOException e) {
             throw new UncheckedIOException("no video: " + e.getMessage(), e);
         }
-        for (int i = 0; i < SPARE; i++) spare.add(new byte[size]);
         fetching.incrementAndGet();
         thread("fetch", this::fetch);
         thread("got", this::listen);
@@ -186,13 +195,16 @@ final class Video {
                 ffmpeg = process;
                 Process begun = process;
                 thread("says", () -> watch(begun));
-                CompletableFuture.delayedExecutor(ENCODER_MS, TimeUnit.MILLISECONDS).execute(() -> { if (!ready) begun.destroyForcibly(); });
+                // it must not hold on to this video: many opened and closed at once would fill the memory of the game
+                AtomicBoolean gave = new AtomicBoolean();
+                CompletableFuture.delayedExecutor(ENCODER_MS, TimeUnit.MILLISECONDS).execute(() -> { if (!gave.get()) begun.destroyForcibly(); });
                 process.getOutputStream().write(new byte[size]);
                 process.getOutputStream().flush();
                 encoded = new DataInputStream(new BufferedInputStream(process.getInputStream(), 1 << 16));
                 encoded.skipNBytes(13); // the head of the file
                 tag();
                 if (over) break;
+                gave.set(true);
                 encoder = options.getFirst();
                 ready = true;
                 thread("in", this::write);
@@ -232,6 +244,10 @@ final class Video {
         try {
             socket.close();
         } catch (IOException ignored) { } // it is closed
+        // 80 MB, and its threads take a while to end
+        spare.clear();
+        shots.clear();
+        inside.clear();
         Minecraft.getInstance().execute(() -> {
             if (video == this) video = null;
             // those still on their way are closed when they arrive
@@ -258,39 +274,74 @@ final class Video {
             return false;
         }
         judge(now);
-        // half a frame early is as near to its time as it can get
-        if (now < due - SECOND / 120) return false;
-        // what cannot be made up for is left out, or many would come at once
-        due = Math.max(due + every, now - every);
+        if (slot < due) return false;
+        due = slot + every;
         Way oldest = on_the_way.peek();
         if (oldest != null && System.currentTimeMillis() - oldest.sent > ON_THE_WAY_MS) {
-            made++; // the line is slow, not the game
-            return false;
+            return false; // the line is slow, not the game
         }
         shows = true;
         return true;
     }
 
-    /** Half as many pictures at an even pace look better than some left out here and there. */
-    private void judge(long now) {
-        long lasted = now - judged;
-        if (lasted < JUDGED) return;
-        boolean enough = made * (double) every >= ENOUGH * lasted;
-        judged = now;
-        made = 0;
-        if (begins) { // for all the first seconds are the hardest
-            begins = false;
-            return;
+    /**
+     * The game's own limit counts each frame from when the last one came, so all that is lost by waking up late adds up, and the frames
+     * drift. While somebody watches they come on a grid instead, and one that is late is followed by the next in time.
+     * @param limit - frames a second, as the game wants it
+     * @return whether it waited for the next frame
+     */
+    public static boolean pace(int limit) {
+        Video now = video;
+        if (now == null) return false;
+        now.await(limit);
+        return true;
+    }
+
+    private void await(int limit) {
+        long step = full * Math.max(1, Math.round((double) SECOND / full / limit));
+        slot += step;
+        frames++;
+        long late = System.nanoTime() - slot;
+        if (late > CATCHES_UP * step) {
+            long left_out = late / step;
+            slot += left_out * step;
+            frames += left_out;
+            lost += left_out;
         }
-        if (every == full && !enough && full < SECOND / 31) {
-            waits = tries == Long.MAX_VALUE || now - since > LASTED ? TRIED_AGAIN : Math.min(2 * waits, TRIED_AT_MOST);
+        for (long left; (left = slot - System.nanoTime()) > 0; ) {
+            if (left > SPIN) LockSupport.parkNanos(left - SPIN);
+            else Thread.onSpinWait();
+        }
+    }
+
+    /**
+     * Half as many pictures at an even pace look better than some left out here and there, and going up and down is worst. So it begins with
+     * half, takes all once the frames come well, and goes back only when they have come badly for some seconds.
+     */
+    private void judge(long now) {
+        if (now - judged < JUDGED) return;
+        judged = now;
+        came += ((frames == 0 ? 0 : 1 - (double) lost / frames) - came) / 6;
+        frames = lost = 0;
+        if (full > SECOND / 31) return;
+        if (every == full && came < BAD) {
+            waits = now - since > LASTED ? TRIED_AGAIN : Math.min(2 * waits, TRIED_AT_MOST);
             tries = now + waits;
             every = 2 * full;
-            since = now;
-        } else if (every != full && enough && now >= tries) {
+        } else if (every != full && came >= GOOD && now >= tries) {
             every = full;
             since = now;
         }
+    }
+
+    /** For the checks: pictures a second it wants to make now, and the share of the frames that came. */
+    static JsonObject rate() {
+        JsonObject rate = new JsonObject();
+        Video now = video;
+        if (now == null) return rate;
+        rate.addProperty("wants", Math.round((double) SECOND / now.every));
+        rate.addProperty("came", Math.round(now.came * 1000) / 1000.0);
+        return rate;
     }
 
     /** The frame has been drawn. */
@@ -306,10 +357,12 @@ final class Video {
                 buffers.add(RenderSystem.getDevice().createBuffer(() -> "Video", GpuBuffer.USAGE_MAP_READ | GpuBuffer.USAGE_COPY_DST, size));
             }
         }
-        if (buffers.isEmpty() || spare.isEmpty()) return; // ffmpeg is behind
-        made++;
+        if (buffers.isEmpty() || spare.isEmpty()) { // ffmpeg is behind
+            lost += every / full;
+            return;
+        }
         GpuBuffer buffer = buffers.poll();
-        long at = System.currentTimeMillis();
+        long at = System.currentTimeMillis() - (System.nanoTime() - slot) / 1_000_000; // when it should have been, so that they are shown evenly
         ClientLevel level = Minecraft.getInstance().level;
         long tick = level == null ? -1 : level.getGameTime();
         RenderSystem.getDevice().createCommandEncoder().copyTextureToBuffer(small.of(target), buffer, 0L, () -> {
