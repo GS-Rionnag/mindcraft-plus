@@ -13,6 +13,10 @@ import { isCreature, useVersion } from '../../src/utils/mcdata.js';
 import { SimWorld } from './helpers/sim_body.js';
 import { SimFight } from './helpers/sim_fight.js';
 
+// time to think goes by with what is done and not with how busy the machine is, as in travel.test.js
+let clock = 0;
+performance.now = () => clock += 0.2;
+
 // The quick question, with scripted answers. No model is asked in here.
 
 useVersion('26.1');
