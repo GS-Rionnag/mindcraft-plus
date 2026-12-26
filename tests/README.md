@@ -36,11 +36,12 @@ focus for a few seconds. To add a test, add a file there; the top of `run.js` sa
 they share.
 
 `client/screens.js` crafts, wears armour, uses chests and furnaces and is stopped by the owner halfway, at several window sizes
-and GUI scales, without an agent: `node tests/client/screens.js [--times 5] [scene ...]`. After each scene the items the
+and GUI scales, without an agent: `node tests/client/screens.js [--times 5] [--from 6] [scene ...]`. After each scene the items the
 server has must add up. `client/hands.js` does the same kind of thing for digging, eating and placing.
 
 `client/topics/players.js` has a second player in the world, played by mineflayer (`client/lib/friend.js`). The world is opened for it
 on loopback alone. `PLAYERS_TIMES=5 PLAYERS_SCENES=walk,give npm run test:client -- players` does two of its scenes five times each.
+`client/topics/use.js` does the same for tools and trading, with `USE_TIMES` and `USE_SCENES`.
 
 `client/topics/tags.js` compares the name tags that the mod tells of with a picture of the game, and follows a friend whose tag shows through walls.
 `TAGS_SCENES=all TAGS_TIMES=10 TAGS_BEFORE=1 npm run test:client -- tags` does every scene ten times without the tags and with them. The same scenes in
@@ -55,8 +56,8 @@ To run test clients from two worktrees at once, give each another `CLIENT_TEST_S
 
 ## Watching the tests
 
-`npm run wall` serves a page on http://127.0.0.1:8600 with every client test that runs on this PC and on the second test machine:
-a live picture, what it is about, what the bot does, and a way to say what looks wrong. It also plays films of the bot frame by frame, for notes to stretches of them. See [wall/README.md](wall/README.md).
+`npm run wall` serves http://127.0.0.1:8600/live with every client test that runs on this PC and on the second test machine:
+a live picture, what it is about, what the bot does, and a way to say what looks wrong. http://127.0.0.1:8600 plays films of the bot frame by frame, for notes to stretches of them, and `/asked` lists what the owner asked for. See [wall/README.md](wall/README.md).
 
 ## Practice courses
 

@@ -6,6 +6,7 @@ code_records/
 scratch.js
 bots/**/action-code/**
 bots/**/
+memories/
 keys.json
 claude.md
 human_goals.md

@@ -1,6 +1,9 @@
 import { actionsList } from '../agent/commands/actions.js';
-import { queryList } from '../agent/commands/queries.js';
 import { targetParam } from '../agent/commands/target.js';
+import { queryList } from '../agent/commands/queries.js';
+import { REMEMBERING } from './tools.js';
+import { saysName } from './remember/notebook.js';
+import { saysPlace } from './remember/places.js';
 import { TASKS } from './skills/index.js';
 import { craftingPlan } from './skills/craft.js';
 import { entitiesText, inventoryText, tagsText, viewText, whereSeen } from './skills/look.js';
@@ -24,6 +27,58 @@ const needsWorld = (fn) => async (agent, ...args) => {
         return pad(error.message);
     }
 };
+
+const BLOCK = targetParam({ accepts: ['block_loc'], description: 'The block.' });
+
+/** Tells the owner what is remembered from now on, in the words of the notes, and the model too. */
+const toldBoth = (change) => async (agent, ...args) => {
+    if (!agent.body.state) return pad('The Minecraft client is not connected, or not in a world.');
+    const { text, done } = change(agent.body.notes, agent.ownersWords(), ...args);
+    if (!done) return pad(text);
+    await agent.openChat(text);
+    return pad(`${text} The owner was told this.`);
+};
+
+/** Does something with a place by its name, which has to be in what the owner just said. Only their words name a place. */
+const aboutPlace = (change) => (agent, name) => toldBoth((notes, words) => {
+    if (!words) return { done: false, text: 'Only the owner gives places a name. Do it when they have just done so.' };
+    if (!agent.ownerDidIt() && !saysPlace(words, name)) return { done: false, text: `The owner did not say "${name}". Use their own word for the place, or ask them what to call it.` };
+    return change(notes, name, agent);
+})(agent);
+
+/** The place is where the owner was when they said it. */
+function rememberPlace(notes, name, agent) {
+    const { world, dimension, x, y, z } = agent.ownerWas();
+    const now = agent.body.state;
+    if (world !== now.world || dimension !== now.dimension) return { done: false, text: 'You are somewhere else by now. Ask the owner to say it again when they are there.' };
+    return notes.namePlace(name, [x, y, z].map(Math.floor));
+}
+
+/**
+ * Lifts a ban. The model may misread what the owner wants, or what somebody wrote on a chest, so the program asks the owner
+ * itself, and only when they have then said a clear yes can the model lift it. One answer is for all that was asked. What they pick on the web page needs no question.
+ */
+async function mayOpenAgain(agent, { block_loc }) {
+    if (!agent.body.state) return pad('The Minecraft client is not connected, or not in a world.');
+    const { notes } = agent.body;
+    const words = agent.latestWords();
+    const block = String(block_loc);
+    if (!words) return pad('Only the owner decides that. Do it when they have just said so.');
+    if (agent.ownerDidIt() || agent.lift.answered.has(block)) {
+        const { text, done } = notes.permit(block_loc, words);
+        if (!done) return pad(text);
+        agent.lift.answered.delete(block);
+        await agent.openChat(text);
+        return pad(`${text} The owner was told this.`);
+    }
+    const { text, done } = notes.askToLift(block_loc);
+    if (!done) return pad(text);
+    if (!agent.lift.asked.has(block)) {
+        agent.lift.asked.add(block);
+        await agent.openChat(text);
+    }
+    return pad(`It stays shut for now. The owner was asked: ${text} Say nothing more about it and wait. Only when their next message says yes, use mayOpenAgain again, for each block that was asked about.`);
+}
 
 const NO_PLAYERS = ' It does not attack players.';
 const BY_NAME = 'A player is attacked only when the owner asked for it by the player\'s name.';
@@ -74,6 +129,12 @@ export function clientQueries() {
             description: 'Get the players and entities in view, with the id of each, and the name tags on the screen, which also show through walls.',
             perform: needsWorld(async (agent, range) => `${heading(agent, 'ENTITIES')}${entitiesText(await agent.recentView(), agent.body.state, range)}${tagsText(agent.body.memory, agent.body.state, range)}`),
         }),
+        {
+            name: '!recall',
+            description: REMEMBERING.recall,
+            params: { about: { type: 'string', description: 'An item, such as "iron", or the name of a place. Everything if not given.', optional: true } },
+            perform: needsWorld((agent, about) => Promise.resolve(agent.body.notes.recall(agent.body.state, about ?? ''))),
+        },
         rebuilt(queryList, '!getCraftingPlan', {
             perform: needsWorld(async (agent, item_name, num) => craftingPlan(await agent.body.inventory(), item_name, num)),
         }),
@@ -100,6 +161,37 @@ export function clientActions() {
             operatorOnly: true,
             description: 'Let the bot carry on after you stopped it or played yourself.',
             perform: (agent) => agent.resume(),
+        },
+        {
+            name: '!leaveAlone',
+            description: REMEMBERING.leaveAlone,
+            params: { block: BLOCK },
+            // with a goal the turn that the owner began can be over after one look at the block
+            perform: (agent, ...args) => toldBoth((notes, words, { block_loc }) => notes.forbid(block_loc, words ?? agent.last_words))(agent, ...args),
+        },
+        {
+            name: '!mayOpenAgain',
+            description: REMEMBERING.mayOpenAgain,
+            params: { block: BLOCK },
+            perform: mayOpenAgain,
+        },
+        {
+            name: '!nameServer',
+            description: REMEMBERING.nameServer,
+            params: { name: { type: 'string', description: 'What the owner calls it.' } },
+            perform: (agent, ...args) => toldBoth((notes, words, name) => words ? notes.nameServer(name, agent.ownerDidIt() || saysName(words, name)) : { done: false, text: 'Only the owner knows that. Do it when they have just said it.' })(agent, ...args),
+        },
+        {
+            name: '!rememberPlace',
+            description: REMEMBERING.rememberPlace,
+            params: { name: { type: 'string', description: 'The name, in the owner\'s own words, such as "home".' } },
+            perform: aboutPlace(rememberPlace),
+        },
+        {
+            name: '!forgetPlace',
+            description: REMEMBERING.forgetPlace,
+            params: { name: { type: 'string', description: 'The name of the place.' } },
+            perform: aboutPlace((notes, name) => notes.forgetPlace(name)),
         },
         rebuilt(actionsList, '!goTo', {
             description: TASKS.goTo.description,
@@ -173,6 +265,18 @@ export function clientActions() {
         rebuilt(actionsList, '!givePlayer', {
             description: TASKS.givePlayer.description,
             perform: (agent, player_name, items) => agent.runTask('givePlayer', { player_name, items }),
+        }),
+        rebuilt(actionsList, '!useOn', {
+            description: TASKS.useOn.description,
+            perform: (agent, tool_name, target) => agent.runTask('useOn', { tool_name, target }),
+        }),
+        rebuilt(actionsList, '!showVillagerTrades', {
+            description: TASKS.showVillagerTrades.description,
+            perform: (agent, villager) => agent.runTask('showVillagerTrades', { villager }),
+        }),
+        rebuilt(actionsList, '!tradeWithVillager', {
+            description: TASKS.tradeWithVillager.description,
+            perform: (agent, villager, index, num) => agent.runTask('tradeWithVillager', { villager, index, num }),
         }),
         rebuilt(actionsList, '!attack', {
             description: `${TASKS.attack.description.replace(NO_PLAYERS, '')} ${BY_NAME}`,

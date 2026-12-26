@@ -127,6 +127,11 @@ export class Work {
         this._take(await this.ctx.body.clickSlot(index, options));
     }
 
+    /** Clicks a row of a trader's list. */
+    async pressOffer(offer) {
+        this._take(await this.ctx.body.clickOffer(offer));
+    }
+
     /** Clicks a slot that takes anything, and sees that it holds what it then should. Throws Misclick. */
     async click(index, button = 'left', times = 1) {
         const expected = afterClick(this.slot(index), this.carried, button, times);

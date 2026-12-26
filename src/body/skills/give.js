@@ -1,6 +1,6 @@
 import { distance, findSomebody, flatDistance, settle, yawTo } from './look.js';
 import { Companion } from './follow.js';
-import { PICKED_UP_AFTER, entries, listed, throwOut } from './items.js';
+import { PICKED_UP_AFTER, Thrown, entries, listed, throwOut } from './items.js';
 import { groundAt, onFoot } from './track.js';
 import { OUT_OF_REACH, planToss } from './toss.js';
 
@@ -213,15 +213,21 @@ function sorted({ items }) {
     return { has, worn };
 }
 
-/** Counts what goes out, throw by throw: what it picks up on the way to them would else hide some of it. */
+/** What is to go, what went, and what came in meanwhile. */
 class Gift {
     constructor(ctx, player_name, some) {
         this.ctx = ctx;
         this.player_name = player_name;
         this.some = some; // [{name, count}]
-        this.thrown = {};
-        this.start = null; // what it had before the throw that is going on
+        this.tally = new Thrown();
+        this.came = {}; // what it got while it threw: picked up, or not let go by the server
+        this.start = null; // what it had before the throw that is going on, and what had gone by then
         this.has = null; // what it had when that was last looked at
+    }
+
+    /** What went out, as {name: count}. */
+    get thrown() {
+        return this.tally.counts;
     }
 
     /** What is still to go, as [[name, count], ...]. */
@@ -230,17 +236,21 @@ class Gift {
     }
 
     async begin() {
-        this.start = sorted(await this.ctx.body.inventory()).has;
+        this.start = { has: sorted(await this.ctx.body.inventory()).has, thrown: { ...this.thrown } };
         this.ctx.check();
     }
 
-    /** Takes in what is gone since begin(). It has to be told even when the task was stopped, so nothing here ends it. */
+    /** Takes in how the throw since begin() ended. It has to be told even when the task was stopped, so nothing here ends it. */
     async add() {
         const { start } = this;
         if (!start) return;
         this.has = sorted(await this.ctx.body.inventory()).has;
         this.start = null;
-        for (const { name } of this.some) this.thrown[name] = (this.thrown[name] ?? 0) + Math.max(0, (start[name] ?? 0) - (this.has[name] ?? 0));
+        this.tally.settle(this.has);
+        for (const { name } of this.some) {
+            const out = this.tally.of(name) - (start.thrown[name] ?? 0);
+            this.came[name] = (this.came[name] ?? 0) + Math.max(0, (this.has[name] ?? 0) + out - (start.has[name] ?? 0));
+        }
         this.ctx.left({ player_name: this.player_name, items: Object.fromEntries(this.left) }); // or /bot resume gives it all again
     }
 }
@@ -272,7 +282,7 @@ export async function givePlayer(ctx, { player_name, items }) {
             const stood = await giver.ctx.nextState();
             giver.thrown_to = giver.track.at;
             await gift.begin();
-            await throwOut(giver.ctx, gift.left, () => giver._ready(stood));
+            await throwOut(giver.ctx, gift.left, () => giver._ready(stood), gift.tally);
             await gift.add();
             ctx.check();
         }
@@ -322,5 +332,5 @@ async function report(ctx, giver, { gift, others }) {
         // the fence or the ledge that keeps it from them can hide what lies behind it
         : seen && giver._isBlocked() ? 'You do not see them lie there any more: they were picked up, or lie where you cannot see them'
         : seen ? 'They are gone from the ground, so they were most likely picked up' : 'You did not see where they landed';
-    ctx.log(`You threw ${listed(Object.fromEntries(names.map(name => [name, (thrown[name] ?? 0) - back[name]])))} to ${track.name}. ${what}. You have ${rest} left.`);
+    ctx.log(`You threw ${listed(Object.fromEntries(names.map(name => [name, (thrown[name] ?? 0) - back[name]])))} to ${track.name}. ${what}.${listed(gift.came) ? ` While you threw, ${listed(gift.came)} came into your inventory.` : ''} You have ${rest} left.`);
 }

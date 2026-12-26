@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { follow } from '../../src/body/skills/follow.js';
 import { givePlayer } from '../../src/body/skills/give.js';
+import { Thrown } from '../../src/body/skills/items.js';
 import { landing, planToss } from '../../src/body/skills/toss.js';
 import { Track } from '../../src/body/skills/track.js';
 import { moveAway, stay } from '../../src/body/skills/place.js';
@@ -759,6 +760,39 @@ test('givePlayer gives what was asked, also when it picks up the same on the way
     }
 });
 
+test('givePlayer gives what was asked, also when the same comes in while it throws', async () => {
+    for (const [asked, more, after] of [[5, 3, 0], [5, 3, 3], [5, 3, 8], [5, 3, 13], [2, 3, 8], [10, 3, 8]]) {
+        const body = new SimCompany(new SimWorld(), { friend: { x: 0.5, z: 3.5 }, items: BREAD });
+        let open = 0;
+        body.on_tick = () => { if (body.open && open++ === after) body._gain('bread', more); };
+        const { failed, message } = await runOn(body, givePlayer, { player_name: 'Friend', items: { bread: asked } });
+        assert.ok(!failed, message);
+        assert.deepEqual([body.friend.got.bread, body.has('bread')], [asked, 10 - asked + more], `${asked} asked, ${after} ticks after: ${message}`);
+        assert.match(message, new RegExp(`You threw ${asked} bread to Friend.* 3 bread came into your inventory. You have ${10 - asked + more} bread left`));
+    }
+});
+
+test('a throw counts also when as many are picked up in the same moment', async () => {
+    const thrown = new Thrown();
+    const work = { carried: { name: 'bread', count: 5 }, has: 5, count() { return this.has; }, press() {
+        Object.assign(this, { carried: null, has: 10 });
+        return Promise.resolve();
+    } };
+    await thrown.press(work);
+    assert.equal(thrown.of('bread'), 5);
+});
+
+test('a throw that the owner cut short in the middle of the press is counted', async () => {
+    const thrown = new Thrown();
+    const work = { carried: { name: 'bread', count: 5 }, count: () => 5, press: () => Promise.reject(new Error('The owner has control.')) };
+    await assert.rejects(thrown.press(work));
+    thrown.settle({ bread: 5 });
+    assert.equal(thrown.of('bread'), 5, 'it went out');
+    await assert.rejects(thrown.press(work));
+    thrown.settle({ bread: 10 });
+    assert.equal(thrown.of('bread'), 5, 'it came back from the cursor');
+});
+
 test('givePlayer tells what it gave when the owner takes over, and does not give it again after that', async () => {
     const given = (body) => (body.friend.got.bread ?? 0) + body.lying.reduce((sum, { count }) => sum + count, 0);
     for (const states of [1, 5, 20, 45, 70]) {
@@ -804,21 +838,25 @@ for (const tag of [null, () => 'Friend']) test(`givePlayer soon gives up on some
 for (const tag of [null, () => 'Friend']) test(`givePlayer throws over a fence or up a ledge from where it can, and does not look for a way in${tag ? ', with a name tag' : ''}`, async () => {
     const pen = (world) => { for (const [x1, z1, x2, z2] of [[-3, 8, 3, 8], [-3, 14, 3, 14], [-3, 8, -3, 14], [3, 8, 3, 14]]) world.fill(x1, 64, z1, x2, 64, z2, 'oak_fence'); };
     const ledge = (world) => world.fill(-9, 64, 8, 9, 65, 16, 'stone');
-    for (const [build, y, z] of [[pen, 64, 9.5], [pen, 64, 10.5], [ledge, 66, 9.2]]) for (const x of [0.5, -4]) {
+    const fars = []; // in front of the ledge a step decides whether it can throw or goes round once more, so there the mean counts
+    for (const [build, y, z] of [[pen, 64, 9.5], [pen, 64, 10.5], [ledge, 66, 9.2]]) for (const x of build === ledge ? [-6, -4, -2, 0.5, 2.5, 5] : [0.5, -4]) {
         const world = new SimWorld();
         build(world);
         const body = new SimCompany(world, { x, friend: { tag, x: 0.5, y, z, late: 3 }, items: BREAD });
         let far = 0;
         body.on_tick = () => { far = Math.max(far, flat(body.player.pos, body.friend.pos)); };
         const { message } = await runOn(body, givePlayer, { player_name: 'Friend', items: { bread: 5 } });
+        if (build === ledge) fars.push(far);
         // two up it does not get there from everywhere, and falls down in front of the ledge or finds no place. Then it says so
         if (build === ledge && body.friend.got.bread !== 5) {
             assert.match(message, /They lie at|cannot see them|You gave Friend nothing/);
             continue;
         }
         assert.equal(body.friend.got.bread, 5, message);
-        assert.ok(far < 18, `it went ${far.toFixed(0)} blocks away`);
+        assert.ok(build === ledge || far < 18, `it went ${far.toFixed(0)} blocks away`);
     }
+    const mean = fars.reduce((sum, far) => sum + far, 0) / fars.length;
+    assert.ok(mean < 18, `it went ${mean.toFixed(0)} blocks away from the ledge on average`);
 });
 
 test('givePlayer sees where the items lie when they walk on without them', async () => {

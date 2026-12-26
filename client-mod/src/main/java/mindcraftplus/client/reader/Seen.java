@@ -82,8 +82,8 @@ public final class Seen {
     }
 
     /**
-     * Which world this is. An address does not tell: another world may be there the next time, or be behind it, so each
-     * visit to a server counts as a world of its own. A server can also move the player to another of its worlds without a
+     * Which world this is: "single:folder#when it was made" or "server:mark of the address#visit". An address does not tell:
+     * another world may be there the next time, or be behind it, so each visit to a server counts as a world of its own. A server can also move the player to another of its worlds without a
      * word, and the only sign is that the game makes the level anew. That counts too, also when it was the same one after all.
      */
     public String world(Minecraft minecraft) {
@@ -93,7 +93,9 @@ public final class Seen {
             world = single(minecraft.getSingleplayerServer().getWorldPath(LevelResource.ROOT).normalize());
         } else {
             if (level != null && place.equals(dimension)) visit++;
-            world = "server:" + (minecraft.getCurrentServer() == null ? "" : minecraft.getCurrentServer().ip) + "#" + visit;
+            // the address itself goes to nobody
+            String address = minecraft.getCurrentServer() == null ? null : minecraft.getCurrentServer().ip;
+            world = "server:" + ServerMark.of(address, minecraft.gameDirectory.toPath()) + "#" + visit;
         }
         level = minecraft.level;
         dimension = place;
@@ -130,8 +132,12 @@ public final class Seen {
         return n;
     }
 
-    /** Looks for a moment. @return the message for Node, or null when there is nothing new. */
-    public JsonObject tick(Minecraft minecraft) {
+    /**
+     * Looks for a moment.
+     * @param turning the head turns fast, so entities are told every tick: some would be half across the view otherwise
+     * @return the message for Node, or null when there is nothing new
+     */
+    public JsonObject tick(Minecraft minecraft, boolean turning) {
         world(minecraft);
         tick++;
         all = vision.seesAll();
@@ -142,7 +148,7 @@ public final class Seen {
         nextNear = look(sight, eye, pos, 0, near, nextNear, start + NANOS_PER_TICK / 2);
         if (!all) rays(sight, start + NANOS_PER_TICK * 3 / 4);
         nextFar = look(sight, eye, pos, near, offsets.length, nextFar, start + NANOS_PER_TICK);
-        JsonArray entities = tick % ENTITIES_EVERY != 0 ? null : all ? Everything.entities(ENTITIES_ALL) : sight.entities();
+        JsonArray entities = !turning && tick % ENTITIES_EVERY != 0 ? null : all ? Everything.entities(ENTITIES_ALL) : sight.entities();
         JsonArray tags = entities == null || all ? null : Tags.read(minecraft, sight); // see-all knows more than they say
         return message(entities, tags, sight.eye);
     }

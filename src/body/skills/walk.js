@@ -90,29 +90,37 @@ export const BY_TYPE = 'by type';
  * @param {{name, point, block, entity}} target - as find in look.js gives it. An entity is followed when it moves.
  * @param {number} near - how close to get, in blocks. As close as one can stand when that is less.
  * @param {number | BY_TYPE} [search] - how many blocks to walk without getting nearer before it gives up. For what is not worth a long search.
- * @param {number} [stray] - how many blocks further from it than now a way of which not all is known may lead.
- * @returns {Promise<string | null>} why it did not get there, in words, or null when it did.
+ * @param {Object} [more]
+ * @param {number} [more.stray] - how many blocks further from it than now a way of which not all is known may lead.
+ * @param {function(): boolean} [more.no_use] - says on the way that there is nothing to go to any more, and it stops where it is.
+ * @returns {Promise<string | null>} why it did not get there, in words, or null when it did or there was no use.
  */
-export async function travelTo(ctx, target, near, search, stray) {
-    return (await journey(ctx, target, near, { stay: true, search, stray })).reason;
+export async function travelTo(ctx, target, near, search, { no_use, stray } = {}) {
+    return (await journey(ctx, target, near, { stay: true, search, no_use, stray })).reason;
 }
 
 /** The same, with more of what came of it: {reason, water}, as travel has it. stay: it may end in deep water. */
-async function journey(ctx, target, near, { stay = false, search, stray }) {
+async function journey(ctx, target, near, { stay = false, search, no_use, stray }) {
     const { sees_all } = ctx.body;
     if (search === BY_TYPE && sees_all) {
         // following a player who walks on takes longer than getting to what stays where it is
         search = (target.entity?.player ? MAX_SEARCH : SEARCH_BY_TYPE) + 2 * distance(groundOf(ctx, target), await ctx.nextState());
-        const first = await journey(ctx, target, near, { stay, search, stray });
+        const first = await journey(ctx, target, near, { stay, search, no_use, stray });
         if (first.reason !== NO_WAY || first.water === 'no air') return first;
         await learnAhead(ctx, groundOf(ctx, target), 0, FAR_ASIDE);
-        const second = await journey(ctx, target, near, { stay, search, stray });
+        const second = await journey(ctx, target, near, { stay, search, no_use, stray });
         return { ...second, water: second.water ?? (second.reason ? first.water : undefined) };
     }
     if (search === BY_TYPE) search = undefined;
     // far down is not sent without asking, and without a search all of the way has to be known
     if (sees_all) await learnAhead(ctx, groundOf(ctx, target), search === undefined ? AHEAD : 6);
-    return travel(ctx, goalAt(ctx, target, near), { stay, search, stray });
+    const there = goalAt(ctx, target, near);
+    const goal = () => {
+        if (!no_use?.()) return there();
+        const { x, y, z } = ctx.body.state;
+        return { x, y, z, radius: 1 };
+    };
+    return travel(ctx, goal, { stay, search, stray });
 }
 
 function goalAt(ctx, target, near) {

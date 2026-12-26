@@ -2,7 +2,7 @@
     "required": true,
     "package": "mindcraftplus.dev.mixin",
     "compatibilityLevel": "JAVA_25",
-    "client": ["ConnectionMixin", "FramerateLimiterMixin", "GLXMixin", "GameRendererMixin", "GlBufferMixin", "GlCommandEncoderMixin", "GlDeviceMixin", "GlFenceMixin", "GlSamplerMixin", "GlTextureMixin", "GlTextureViewMixin", "LevelRendererMixin", "RenderTargetMixin", "ScreenshotMixin", "SectionCompilerMixin", "SectionRenderDispatcherMixin",
-        "TextureManagerMixin", "UberGpuBufferMixin", "WindowMixin"],
+    "client": ["ConnectionMixin", "FramerateLimiterMixin", "GLXMixin", "GameRendererMixin", "GlBufferMixin", "GlCommandEncoderMixin", "GlDeviceMixin", "GlFenceMixin", "GlSamplerMixin", "GlTextureMixin", "GlTextureViewMixin", "LevelRendererMixin",
+        "MindcraftClientMixin", "RenderTargetMixin", "ScreenshotMixin", "SectionCompilerMixin", "SectionRenderDispatcherMixin", "TextureManagerMixin", "UberGpuBufferMixin", "WindowMixin"],
     "injectors": { "defaultRequire": 1 }
 }
