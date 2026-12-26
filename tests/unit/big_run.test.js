@@ -14,6 +14,7 @@ import { bring } from '../client/courses/big/to_page.js';
 import { build } from '../client/courses/big/land.js';
 import { Land as Survey, sites } from '../client/courses/big/search.js';
 import { LiveRows } from '../client/recording/live.js';
+import { nowText } from '../../src/body/now.js';
 import { strictFormat, stringifyTurns } from '../../src/utils/text.js';
 
 const GOAL = 'This is your house. Get ready for your first night.';
@@ -32,12 +33,14 @@ class Land {
         Object.assign(this, { things: things.map(([name, at, left = 0]) => ({ name, at, left })), commands, broken, at: [100, 70, 100], has: {}, food: 14, memory: '', turns: [], asked: [], ended: false });
     }
     view() { return this.things.filter(({ at }) => away(at, this.at) <= 64).sort((a, b) => away(a.at, this.at) - away(b.at, this.at)); }
-    system(template) {
-        const list = Object.values(Object.fromEntries(this.view().reverse().map(one => [one.name, one]))).map(({ name, at }) => `\n- ${name}: 3 seen, nearest at (${at.join(', ')}), ${away(at, this.at).toFixed(1)} away`).join('');
+    /** What a model gets: the part that is always the same, the conversation, and how things stand. */
+    question() {
         const docs = `\n*COMMAND DOCS\nYou can use the following commands.\n${this.commands.map(name => `${name}: What it does.\n`).join('')}*\n`;
-        return template.replaceAll('$NAME', 'tuna').replace('$SELF_PROMPT', `YOUR CURRENT ASSIGNED GOAL: "${GOAL}"\n`).replace('$MEMORY', () => this.memory).replace('$EXAMPLES', '').replace('$COMMAND_DOCS', docs)
-            .replace('$INVENTORY', `INVENTORY${Object.entries(this.has).filter(([, count]) => count).map(([name, count]) => `\n- ${name}: ${count}`).join('') || ': Nothing'}\nWEARING: Nothing\nHOLDING: Nothing\nOFF HAND: Nothing`)
-            .replace('$STATS', `STATS\n- Position: x: ${this.at[0]}.50, y: ${this.at[1]}.00, z: ${this.at[2]}.50\n- Health: 20 / 20\n- Hunger: ${this.food} / 20\nENTITIES_IN_VIEW none\nBLOCKS_IN_VIEW${list}`);
+        const [x, y, z] = this.at;
+        const blocks = Object.fromEntries(this.view().reverse().map(({ name, at }) => [name, { count: 3, nearest: [at] }]));
+        const items = Object.entries(this.has).filter(([, count]) => count).map(([name, count], slot) => ({ name, count, slot }));
+        const now = nowText({ goal: GOAL, notes: this.memory, state: { x: x + 0.5, y, z: z + 0.5, health: 20, food: this.food, dimension: 'overworld' }, view: { blocks, entities: [] }, inventory: { items, selected: 8 } });
+        return [{ role: 'system', content: `You are tuna.\n${docs}` }, ...strictFormat(structuredClone([...this.turns, { role: 'system', content: now }]))];
     }
     give(name, count) { this.has[name] = (this.has[name] ?? 0) + count; }
     perform({ name, params = {} }) {
@@ -80,7 +83,7 @@ class Land {
     }
     step() {
         this.add('system', `You are self-prompting with the goal: '${GOAL}'. Your next response MUST end with a command block. Respond:`);
-        const messages = [{ role: 'system', content: this.system(profile.conversing) }, ...strictFormat(structuredClone(this.turns))];
+        const messages = this.question();
         const said = decide(messages, this.clock());
         const command = JSON.parse(said.match(/```command\n(.*)\n```$/)[1]);
         this.asked.push({ messages, said, command, at: this.at, view: this.view() });
@@ -110,7 +113,7 @@ test('the stand-in names no place but those in the request, or 20 to 40 blocks a
         for (const { messages, command, at } of land.play().asked) {
             const spot = command.params?.target?.block_loc;
             if (!spot) continue;
-            const given = messages.some(({ content }) => content.includes(`(${spot.join(', ')})`));
+            const given = messages.some(({ content }) => content.replaceAll(', ', ',').includes(`(${spot.join(',')})`));
             assert.ok(given || away(spot, at) >= 19 && away(spot, at) <= 41, `${spot} from ${at}`);
         }
     }
@@ -176,7 +179,7 @@ test('the stand-in follows the lanterns it saw to the old mine, but only after f
     assert.ok(late.asked.indexOf(step) * 20 >= 300);
     for (const { messages, command, at } of late.asked) {
         const spot = command.params?.target?.block_loc;
-        assert.ok(!spot || messages.some(({ content }) => content.includes(`(${spot.join(', ')})`)) || away(spot, at) >= 19 && away(spot, at) <= 41, String(spot));
+        assert.ok(!spot || messages.some(({ content }) => content.replaceAll(', ', ',').includes(`(${spot.join(',')})`)) || away(spot, at) >= 19 && away(spot, at) <= 41, String(spot));
     }
     assert.ok(!new Path(things).play().asked.some(follows), 'not before');
     assert.ok(!new Late([...things.slice(0, 5), ...things.slice(8)]).play().asked.some(follows), 'not when it saw none');
@@ -221,8 +224,7 @@ test('the stand-in answers over HTTP as LM Studio does, and tells of each questi
     const told = [];
     const { url, close } = await serve(event => told.push(event), { faster: 100 });
     t.after(close);
-    const land = new Land(GOOD);
-    const messages = [{ role: 'system', content: land.system(profile.conversing) }, { role: 'user', content: '_' }];
+    const messages = new Land(GOOD).question();
     const { choices: [choice] } = await (await fetch(`${url}/chat/completions`, { method: 'POST', body: JSON.stringify({ model: 'x', messages }) })).json();
     assert.equal(choice.message.content, decide(messages));
     assert.equal(choice.finish_reason, 'stop');

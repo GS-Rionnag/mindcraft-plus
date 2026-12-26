@@ -38,7 +38,7 @@ function startBot(url, orders, saved) {
         mkdirSync(path.join(root, 'bots', NAME), { recursive: true });
         writeFileSync(path.join(root, 'bots', NAME, 'memory.json'), saved.memory);
     }
-    const profile = tempFile('day.json', { name: NAME, cooldown: 0, model: { api: 'lmstudio', model: 'stand-in', url }, embedding: 'mock' });
+    const profile = tempFile('day.json', { name: NAME, cooldown: 0, max_messages: 80, model: { api: 'lmstudio', model: 'stand-in', url }, embedding: 'mock' });
     const who_asked = pathToFileURL(path.join(root, 'tests/client/recording/who_asked.js')).href;
     bot = start(process.execPath, ['main.js'], { cwd: root, env: { ...process.env, NODE_OPTIONS: `--import ${who_asked}`, MINDCRAFT_ORDERS: orders,
         MINDCRAFT_CLIENT_FILE: tempFile('day.client.json', { port: AGENT_PORT, token }), MINDSERVER_PORT, PROFILES: JSON.stringify([profile]),

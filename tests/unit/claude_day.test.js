@@ -11,6 +11,7 @@ import { serve } from '../client/courses/big/brain.js';
 import { Claude, MOST_DAYS, book, cleanResults, realBrain, settle, withoutOwner } from '../client/courses/big/claude.js';
 import { countQuestions } from '../client/courses/big/questions.js';
 import { listen } from '../client/courses/big/listen.js';
+import { finish, writeEvents } from '../client/recording/store.js';
 import { claudeDayEnded, countClaudeDay } from '../remote/there.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -49,7 +50,8 @@ test('a day ends at once when Claude is not signed in, and after three questions
 
 test('the film tells which model answered, how long it took and what it said', async (t) => {
     const told = [];
-    const { think } = realBrain(() => {}, { model: model('I need wood.\n```command\n{"name":"goToSurface"}\n```') });
+    const times = { all_ms: 900, duration_ms: 700, duration_api_ms: 600 };
+    const { think } = realBrain(() => {}, { model: { ...model('I need wood.\n```command\n{"name":"goToSurface"}\n```'), times } });
     const { url, close } = await serve(event => told.push(event), { think });
     t.after(close);
     await (await fetch(`${url}/chat/completions`, { method: 'POST', body: JSON.stringify({ model: 'x', messages }) })).json();
@@ -57,6 +59,7 @@ test('the film tells which model answered, how long it took and what it said', a
     assert.equal(text, 'I need wood.\n{"name":"goToSurface"}');
     assert.equal(data.by, 'claude-x');
     assert.equal(data.made_up, false);
+    assert.deepEqual(data.times, times, 'and what a start of the program costs');
     assert.ok(data.seconds >= 0 && data.seconds < 5);
 });
 
@@ -167,6 +170,22 @@ test('it can be counted what the first day with Claude spent its questions on', 
     const { commands, ...count } = countQuestions(JSON.parse(readFileSync(path.join(root, 'tests/unit/samples/claude_day_1.json'), 'utf8')));
     assert.deepEqual(count, { all: 60, until: 13, looked: 16, shortened: 4, silent: 2, failed: 0 });
     assert.equal(commands.placeHere, 22);
+});
+
+test('shortening the conversation beside the game takes no answer from the other questions, and nobody waits for it', async () => {
+    const at = (n, kind, text, number) => ({ wall: 1000 + 50 * n, kind, text, data: { n: number } });
+    const task = (n) => ({ wall: 1000 + 50 * n, kind: 'task', text: 'goTo', data: { name: 'goTo' } });
+    const events = [at(2, 'question', 'shorten the conversation', 1), at(2, 'question', 'what next', 2), at(4, 'answer', 'notes', 1), at(6, 'answer', 'I go', 2), task(7),
+        at(10, 'question', 'shorten the conversation', 3), at(10, 'question', 'what next', 4), at(12, 'answer', 'I go', 4), task(13), at(16, 'answer', 'notes', 3)];
+    const { all, shortened, silent } = countQuestions(events);
+    assert.deepEqual([all, shortened, silent], [4, 2, 0]);
+    await temporary(dir => {
+        writeFileSync(path.join(dir, 'run.json'), '{}');
+        writeFileSync(path.join(dir, 'ticks.jsonl'), Array.from({ length: 20 }, (_, n) => `${JSON.stringify({ wall: 1000 + 50 * n, tick: n, ms: 50, at: [0, 64, 0] })}\n`).join(''));
+        writeEvents(dir, events);
+        const waited = finish(dir).rows.flatMap(({ n, waits }) => waits ? [n] : []);
+        assert.deepEqual(waited, [2, 3, 4, 5, 6, 10, 11, 12]);
+    });
 });
 
 test('when the program is not there, neither the reason nor the log tells where it was looked for', async (t) => {

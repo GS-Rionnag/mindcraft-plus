@@ -80,7 +80,8 @@ wrapper through which `claude` is started there sets its flags itself and refuse
 wants around them could get around them.
 
 Of all that runs there only the program `claude` gets the owner's home folder, for its sign-in. If it is not signed in, the day ends: ask the owner, and do not
-try another way. What Claude said, which model it was and how long it took are the `answer` events of the recording. A question without an answer after a
+try another way. What Claude said, which model it was and how long it took are the `answer` events of the recording. `times` in them says how much of
+that was the program (`all_ms` less `duration_ms`) and how much the model (`duration_api_ms`). A question without an answer after a
 minute has failed. Its event is by `nobody` and says why, and nothing is decided in Claude's place: the stand-in never takes over. After three in a row the day
 ends, with the reason as its result.
 

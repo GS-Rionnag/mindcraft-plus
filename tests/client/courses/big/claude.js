@@ -73,8 +73,8 @@ export function cleanResults(dir, known) {
 /**
  * Asks the real model, for serve() of brain.js. The stand-in never takes over: what Claude does not answer, nobody does.
  * @param {(why: string) => void} stop - is told when nothing more will be asked, and the day has to end.
- * @returns {{think: function(Object[]): Promise<{text, by, failed}>, total: function(): {questions, seconds, failed, reason}}} failed: why
- *   there is no answer. total: up to now, and a question that still waits counts as failed.
+ * @returns {{think: function(Object[]): Promise<{text, by, failed, times}>, total: function(): {questions, seconds, failed, reason}}} failed: why
+ *   there is no answer. times: those of src/models/claude_code.js. total: up to now, and a question that still waits counts as failed.
  */
 export function realBrain(stop, { model = new Claude(), most = Number(process.env.MINDCRAFT_CLAUDE_MOST) || MOST_QUESTIONS, seconds = ANSWER_S } = {}) {
     const used = { questions: 0, seconds: 0, failed: 0, reason: null };
@@ -86,6 +86,7 @@ export function realBrain(stop, { model = new Claude(), most = Number(process.en
         let late;
         const text = await Promise.race([model.sendRequest(turns, system.content), new Promise(resolve => { late = setTimeout(resolve, seconds * 1000, null); })]);
         clearTimeout(late);
+        const { times = null } = model; // at once, before another answer comes
         waits = null;
         used.seconds += (Date.now() - began) / 1000;
         const failed = text === null ? 'nothing came within a minute' : text === FAILED ? withoutOwner(model.problem ?? model.reason ?? 'it is not known why') : null;
@@ -95,7 +96,7 @@ export function realBrain(stop, { model = new Claude(), most = Number(process.en
         if (failed && model.problem) in_a_row = FAILURES;
         if (in_a_row >= FAILURES) stop(model.problem ? failed : `Claude did not answer ${FAILURES} times: ${failed}`);
         else if (used.questions >= most) stop(`Claude had asked its ${most} questions`);
-        return failed ? { text: FAILED, by: 'nobody', failed } : { text: withoutOwner(text), by: model.model_name };
+        return failed ? { text: FAILED, by: 'nobody', failed } : { text: withoutOwner(text), by: model.model_name, ...times && { times } };
     };
     const total = () => waits === null ? { ...used } : { ...used, seconds: used.seconds + (Date.now() - waits) / 1000, failed: used.failed + 1, reason: 'the day ended before the answer came' };
     return { think, total };

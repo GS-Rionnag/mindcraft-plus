@@ -102,9 +102,16 @@ export function finish(dir, end = {}) {
     }
     let since = null;
     const waits = (from, to) => { for (let n = from; n <= to && n < rows.length; n++) rows[n].waits = 1; };
-    for (const { kind, n } of events) {
-        if (kind === 'question') since ??= n;
-        else if (kind === 'answer' && since !== null) {
+    // the conversation is shortened beside the game: the bot waits for that only as long as it waits for the next step too
+    const shortens = new Set();
+    let next = false;
+    for (const { kind, n, text, data } of events) {
+        if (kind === 'question') {
+            since ??= n;
+            if (text === 'shorten the conversation') shortens.add(data?.n);
+            else next = true;
+        } else if (kind === 'answer' && since !== null && !(next && data?.n !== undefined && shortens.has(data.n))) {
+            next = false;
             waits(since, n);
             since = null;
         }

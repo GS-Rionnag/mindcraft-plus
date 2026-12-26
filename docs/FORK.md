@@ -96,6 +96,10 @@ whoever resolves the next sync knows what to keep.
     in one plain sentence what the CLI adds of its computer and account. E-mail addresses go out of every answer. Its prompt files
     are deleted also when the process ends during an answer, and those of killed processes at the next start
     (`tests/unit/claude_code.test.js`).
+    It writes down the times of each request, `times`. `profiles/claude_code.json`: no cooldown, and 80 messages.
+  - `src/models/prompter.js`: with a `!now` command, which only the client has, how things stand goes to the end of the question.
+  - `src/agent/history.js`: a profile can have its own `max_messages`. Old turns stay until their summary has come, which in the client
+    nobody waits for. An error text of a provider is never kept as the memory. `goal_began` is saved with the conversation.
   - `eslint.config.js`: leaves out `client-mod/`, and the code in `tests/client/courses/candidates/` and `ideas/`.
   - `tests/challenges/` is as upstream has it, but `tests/client/courses/` uses `lib/cell.js`, `lib/job.js`, `lib/suite.js`
     and `lib/parts.js` of it. After a sync that changes these, run `node tests/client/courses/run.js`.

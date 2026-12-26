@@ -68,8 +68,25 @@ function readNotes(memory) {
         seen: [...memory.matchAll(/^- (\w+) at \((-?\d+), (-?\d+), (-?\d+)\)/gm)].map(([, name, ...at]) => ({ name, at: numbers(...at) })), been: [...memory.matchAll(/^- was at \((-?\d+), (-?\d+), (-?\d+)\)/gm)].map(([, ...at]) => numbers(...at)) };
 }
 
-// a line of a list of blocks in view
+// a line of a list of blocks in view, in what lookAt tells
 const LISTED = /^- (\w+): \d+ seen, nearest at \((-?\d+), (-?\d+), (-?\d+)\), [\d.]+ away/gm;
+const NOW = 'NOW (newer than all above)'; // begins how things stand, at the end of a question
+/** The conversation, and how things stand. */
+const split = (turns) => { const at = turns.lastIndexOf(NOW); return at < 0 ? [turns, ''] : [turns.slice(0, at).replace(/\s*(SYSTEM: )?$/, ''), turns.slice(at)]; };
+
+/** What stands in NOW. */
+function readNow(now) {
+    const line = (start) => now.match(new RegExp(`^${start}: (.*)\\.$`, 'm'))?.[1] ?? '';
+    const seen = [...`${line('In view, few of a kind \\([^)]*\\)')}, ${line('In view, many of a kind')}`.matchAll(/(\w+) \((-?\d+),(-?\d+),(-?\d+)\) (\d+)/g)];
+    return {
+        memory: now.match(/^Your notes: ([\s\S]*?)\nYou: health/m)?.[1] ?? '',
+        at: numbers(...now.match(/^You: health .*?, at \((-?\d+),(-?\d+),(-?\d+)\)/m)?.slice(1) ?? [NaN, NaN, NaN]),
+        hunger: Number(now.match(/^You: .*?hunger (\d+) of 20/m)?.[1] ?? 20),
+        inventory: Object.fromEntries([...(now.match(/^You carry: (.*?)\. In hand/m)?.[1] ?? '').matchAll(/(\d+) (\w+)/g)].map(([, count, name]) => [name, Number(count)])),
+        view: seen.sort((a, b) => a[5] - b[5]),
+        kinds: new Set([...line('Creatures in view').matchAll(/(?:^|; )(\w+)[^;]*?, id \d+/g)].map(([, kind]) => kind)),
+    };
+}
 
 /** Everything it said, did and was told, in order. */
 function readTalk(text) {
@@ -86,11 +103,9 @@ function readTalk(text) {
 
 /** What can be known from a request. */
 export function knowledge(system, turns) {
-    const memory = system.match(/Summarized memory:'([\s\S]*?)'\n/)?.[1] ?? '';
+    const [talk, now_text] = split(turns);
+    const { memory, at, hunger, inventory, view: in_view, kinds } = readNow(now_text);
     const notes = readNotes(memory);
-    const [, x, y, z] = system.match(/- Position: x: (-?[\d.]+), y: (-?[\d.]+), z: (-?[\d.]+)/) ?? [];
-    const at = numbers(x, y, z).map(Math.floor);
-    const inventory = Object.fromEntries([...(system.match(/INVENTORY(\n- [\s\S]*?)\nWEARING/)?.[1] ?? '').matchAll(/^- (\w+): (\d+)/gm)].map(([, name, count]) => [name, Number(count)]));
     const docs = system.match(/\*COMMAND DOCS([\s\S]*?)\n\*\n/)?.[1] ?? '';
 
     const seen = new Map(notes.seen.map(({ name, at: spot }) => [`${name} ${spot}`, { name, at: spot }]));
@@ -98,13 +113,12 @@ export function knowledge(system, turns) {
     const did = notes.did.map(name => ({ name, wish: null }));
     const tries = { ...notes.tries };
     let [home, now, last, chest, to_hand] = [notes.home, notes.now, null, {}, null];
-    const kinds = new Set([...system.matchAll(/^- (\w+), id \d+, at \(/gm)].map(([, kind]) => kind));
     const see = (found) => {
         const spot = { name: found[1], at: numbers(...found.slice(2, 5)) };
         seen.set(`${spot.name} ${spot.at}`, spot);
         return spot;
     };
-    for (const { kind, found } of readTalk(turns)) {
+    for (const { kind, found } of readTalk(talk)) {
         if (kind === 'said') home ??= numbers(...found.slice(1));
         else if (kind === 'wish') now = WISHES.find(({ says }) => says === found[0]).id;
         else if (kind === 'seen') see(found);
@@ -123,8 +137,8 @@ export function knowledge(system, turns) {
         }
     }
     const told = new Set(seen.keys());
-    // the prompt has what is in view at this moment, and only what it says itself stays in the conversation
-    const view = [...system.matchAll(LISTED)].map(see);
+    // what is in view at this moment is told anew each time, and only what it says itself stays in the conversation
+    const view = in_view.map(see);
     const known = [...seen.values()];
     const count = (name) => inventory[name] ?? 0;
     const k = {
@@ -133,7 +147,7 @@ export function knowledge(system, turns) {
         done: (name) => did.some(one => one.name === name),
         /** What it takes out of the chest it looked into, or null. */
         wanted: () => { const take = Object.entries(chest).filter(([name]) => FOOD.includes(name) || /^torch$|_(pickaxe|sword|axe)$/.test(name)); return take.length ? Object.fromEntries(take) : null; },
-        hunger: Number(system.match(/- Hunger: (\d+)/)?.[1] ?? 20),
+        hunger,
         logs: sum(Object.entries(inventory).map(([name, much]) => LOGS.test(name) ? much : 0)),
         planks: sum(Object.entries(inventory).map(([name, much]) => name.endsWith('_planks') ? much : 0)),
         has: (pattern) => Object.keys(inventory).some(name => pattern.test(name)),
@@ -246,7 +260,7 @@ const block = ({ name, params }) => '```command\n' + JSON.stringify(params ? { n
 /** The answer to a request of the bot, which has played for so many seconds. */
 export function answer(system, turns, seconds = 0) {
     const k = knowledge(system, turns);
-    const goal = system.match(/YOUR CURRENT ASSIGNED GOAL: "([^"]*)"/)?.[1] ?? turns.match(/You are self-prompting with the goal: '([^']*)'/)?.[1];
+    const goal = split(turns)[1].match(/^Goal: "([^"]*)"/m)?.[1] ?? turns.match(/You are self-prompting with the goal: '([^']*)'/)?.[1];
     if (!goal) return 'I have nothing to do.';
     const start = k.home ? '' : `I start at (${k.at.join(', ')}). That is home. `;
     k.home ??= k.at;
@@ -274,7 +288,7 @@ export function answer(system, turns, seconds = 0) {
 export function shorten(prompt) {
     const old = prompt.match(/Old Memory: '([\s\S]*?)'\nRecent conversation:/)?.[1] ?? '';
     const recent = prompt.match(/Recent conversation: ?\n([\s\S]*)\nSummarize your old memory/)?.[1] ?? '';
-    const k = knowledge(`Summarized memory:'${old}'\n`, recent);
+    const k = knowledge('', `${recent}\n${NOW}\nYour notes: ${old}\nYou: health`);
     const spot = (at) => `(${at.join(', ')})`;
     const nearest = new Map();
     // of each kind the last two: more would push out what matters
@@ -306,7 +320,7 @@ const PAUSES = [4.1, 3.2, 5.4, 3.7, 4.8, 3.0, 5.9, 4.4, 3.5, 5.1];
  * Answers on 127.0.0.1 as LM Studio would.
  * @param {(event: {kind, wall, text, data}) => void} tell - is told of every question and answer.
  * @param {number} [faster] - divides the pauses, for tests.
- * @param {(messages: Object[]) => Promise<{text, by}>} [think] - the real model in place of the stand-in, see claude.js.
+ * @param {(messages: Object[]) => Promise<{text, by, failed, times}>} [think] - the real model in place of the stand-in, see claude.js.
  * @returns {Promise<{url, close}>}
  */
 export async function serve(tell, { port = 0, faster = 1, think = null } = {}) {
@@ -323,13 +337,14 @@ export async function serve(tell, { port = 0, faster = 1, think = null } = {}) {
             const began = Date.now();
             first ??= began;
             // how the last task ended, which is why it is asked
-            if (!kept && messages.length > 2) tell({ kind: 'report', wall: began, text: text(messages.at(-1).content), data: { n } });
+            const [report] = split(text(messages.at(-1).content));
+            if (!kept && messages.length > 2 && report) tell({ kind: 'report', wall: began, text: report, data: { n } });
             tell({ kind: 'question', wall: began, text: kept ? 'shorten the conversation' : 'what next', data: { n, messages: messages.length } });
-            const { text: content, by, failed = null } = think ? await think(messages) : await sleep(pause * 1000, { text: decide(messages, (began - first) / 1000), by: 'stand-in' });
+            const { text: content, by, failed = null, times } = think ? await think(messages) : await sleep(pause * 1000, { text: decide(messages, (began - first) / 1000), by: 'stand-in' });
             const now = Date.now();
             // the bot hears that its brain is gone, and the film says why
             const said = failed ? `Claude gave no answer: ${failed}. Nobody decided in its place` : content.replace(/```command\n([\s\S]*?)\n```/, '$1');
-            tell({ kind: 'answer', wall: now, text: said, data: { n, by, ...failed && { failed }, made_up: !think, seconds: think ? (now - began) / 1000 : pause }, raw: content });
+            tell({ kind: 'answer', wall: now, text: said, data: { n, by, ...failed && { failed }, ...times && { times }, made_up: !think, seconds: think ? (now - began) / 1000 : pause }, raw: content });
             response.writeHead(200, { 'Content-Type': 'application/json' });
             response.end(JSON.stringify({ id: String(n), object: 'chat.completion', model, choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }] }));
         };

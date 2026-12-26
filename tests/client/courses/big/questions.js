@@ -18,15 +18,18 @@ const LOOKS = new Set(['nearbyBlocks', 'stats', 'inventory', 'entities', 'crafta
 export function countQuestions(events, thing = 'stone_sword') {
     const count = { all: 0, until: null, looked: 0, shortened: 0, silent: 0, failed: 0, commands: {} };
     let gave = false; // whether the last answer had a command
-    let shortens = false;
-    const ended = () => { if (count.all && !gave) count.silent++; };
+    let asked = false;
+    const ended = () => { if (asked && !gave) count.silent++; };
     for (const { kind, text, data } of events) {
         if (kind === 'question') {
-            ended();
             count.all++;
-            shortens = text === 'shorten the conversation';
-            if (shortens) count.shortened++;
-            gave = shortens;
+            if (text === 'shorten the conversation') { // it goes on beside the others, and never has a command
+                count.shortened++;
+                continue;
+            }
+            ended();
+            asked = true;
+            gave = false;
         } else if (kind === 'answer' && data?.failed) {
             count.failed++;
             gave = true;
