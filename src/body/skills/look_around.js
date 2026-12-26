@@ -173,7 +173,7 @@ export class Lookout {
 
     /** Looks over the whole view, which takes some ticks. */
     async _view() {
-        const { blocks, entities } = await this.ctx.body.view(this.range, true);
+        const { blocks, entities } = await this.ctx.body.view(this.range, undefined, undefined, true);
         if (this.wanted.block) for (const [name, { nearest }] of Object.entries(blocks)) for (const at of nearest) this._block(name, at);
         this._entities(entities);
     }

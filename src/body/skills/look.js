@@ -50,7 +50,16 @@ function matches(entity, target) {
 const foundBlock = (name, at) => ({ name, block: at, point: middle(at) });
 const foundEntity = (entity) => ({ name: entity.player ?? `${entity.type} (entity ${entity.id})`, entity, point: { x: entity.x, y: entity.y + entity.height * 0.8, z: entity.z } });
 
-/** The nearest there is of a target in what was seen before. */
+function pick(view, target, state) {
+    if (target.block_type) {
+        const found = view.blocks[target.block_type];
+        return found?.nearest.length ? foundBlock(target.block_type, nearestOf(found.nearest, middle, state)) : null;
+    }
+    const entity = nearestOf(view.entities.filter(e => matches(e, target)), e => e, state);
+    return entity ? foundEntity(entity) : null;
+}
+
+/** The same, out of what was seen before. */
 function recall(memory, target, state, range) {
     if (target.block_type) {
         const block = memory.nearest(target.block_type, state, range);
@@ -87,6 +96,7 @@ export async function find(ctx, target, range = 64, to_go = false) {
         const block = seen.find(b => b.y === y) ?? memory.get(x, y, z);
         return { name: block?.name ?? 'something you cannot see', point, block: target.block_loc, seen: seen.length > 0, known: !!block, remembered: !seen.length && !!block };
     }
+    if (body.sees_all) return findAnywhere(ctx, target, range, to_go);
     const missed = new Set(); // what was not where it was remembered
     const eyes = new Lookout(ctx, target.block_type
         ? { block: (name, at) => name === target.block_type ? foundBlock(name, at) : null }
@@ -129,6 +139,30 @@ export async function find(ctx, target, range = 64, to_go = false) {
     return null;
 }
 
+/** The same with see-all, where turning around would show nothing new. */
+async function findAnywhere(ctx, target, range, to_go) {
+    const { body } = ctx;
+    const view = await body.view(range, target.block_type ? [target.block_type] : [], to_go);
+    ctx.check();
+    const state = await ctx.nextState();
+    const found = pick(view, target, state);
+    if (!found || distance(found.point, state) > range) {
+        const { count = 0, nearest = [] } = view.blocks[target.block_type] ?? {};
+        ctx.fail(count > nearest.length
+            ? `There is no ${describe(target)} within ${range} blocks that you can walk to: what there is of it is closed in by other blocks on all sides.`
+            : `There is no ${describe(target)} within ${range} blocks in what is loaded around you.`);
+        return null;
+    }
+    if (!to_go) {
+        await body.aimAt(found.point);
+        await settle(ctx);
+    }
+    return { ...found, seen: true, known: true };
+}
+
+/** Where the things in a view are, which depends on the vision mode. */
+export const whereSeen = (body) => body.sees_all ? 'around you' : 'in view';
+
 /** What is in view, in words. */
 export function viewText(view, state) {
     const here = { x: state.x, y: state.y + EYE, z: state.z };
@@ -165,6 +199,6 @@ export async function lookAt(ctx, { target }) {
     const away = round(distance(found.point, { ...state, y: state.eye }));
     if (!found.known) ctx.log(`You look towards ${atBlock(found.block)}, ${away} blocks away, but cannot see that block from here.`);
     else ctx.log(`You look at ${found.name} at ${atBlock(found.block ?? [found.entity.x, found.entity.y, found.entity.z].map(Math.floor))}, ${away} blocks away.`);
-    ctx.log(`Blocks in view:${viewText(view, state)}`);
-    ctx.log(`Entities in view:${entitiesText(view, state)}`);
+    ctx.log(`Blocks ${whereSeen(ctx.body)}:${viewText(view, state)}`);
+    ctx.log(`Entities ${whereSeen(ctx.body)}:${entitiesText(view, state)}`);
 }

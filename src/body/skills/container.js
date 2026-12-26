@@ -1,6 +1,7 @@
+import { isHidden } from './ground.js';
 import { distance, glanceAt } from './look.js';
 import { Lookout, maySee } from './look_around.js';
-import { travelTo } from './walk.js';
+import { BY_TYPE, travelTo } from './walk.js';
 import { aim, middleOf, placeText, sameBlock } from './hands.js';
 import { inScreen } from './screen.js';
 
@@ -9,6 +10,7 @@ import { inScreen } from './screen.js';
 const HEIGHT = [0, 30]; // of the view when it looks around. What one opens stands on the ground, mostly
 const CLICK = 3; // states in which the button goes down and is seen by the game, but fewer than the 4 ticks of a second click
 const CLOSE = 2.5; // how near it goes to a block that it wants to open
+const BESIDE = 1.5; // from the middle of a block to that of the one beside it, where no wall is in between
 const FILL_STATES = 5; // what is in a chest comes from the server after its screen, mostly in the same tick
 const TRIPS = 3; // times it goes by what it remembers, and finds it gone, before it looks around
 const NEAR = 4; // blocks from the eye, within reach of any part of it that is seen
@@ -19,6 +21,7 @@ const NEAR = 4; // blocks from the eye, within reach of any part of it that is s
  * @param {Object[]} [known] - what an earlier search found, which was not enough: look all around for others.
  */
 export async function search(ctx, names, range = 32, known = []) {
+    if (ctx.body.sees_all) return searchAll(ctx, names, range, known);
     const old = new Set(known.map(({ block }) => block.join()));
     const placeOf = (name, at) => names.includes(name) && !old.has(at.join()) ? { name, block: at, point: middleOf(at) } : null;
     const eyes = new Lookout(ctx, { block: placeOf }, range);
@@ -39,6 +42,19 @@ export async function search(ctx, names, range = 32, known = []) {
     } finally {
         eyes.close();
     }
+}
+
+/** The same with see-all, where one question has all there is and the head stays as it is. */
+async function searchAll(ctx, names, range, known) {
+    const { blocks } = await ctx.body.view(range, names, true);
+    ctx.check();
+    const state = await ctx.nextState();
+    const away = ({ point }) => distance(point, { ...state, y: state.eye });
+    const found = names.flatMap(name => (blocks[name]?.nearest ?? []).map(at => ({ name, block: at, point: middleOf(at) })))
+        .filter(place => away(place) <= range && !known.some(({ block }) => sameBlock(block, place.block))).sort((a, b) => away(a) - away(b));
+    const shut = names.filter(name => blocks[name]?.count > blocks[name]?.nearest.length);
+    if (!found.length && !known.length && shut.length) ctx.log(`What there is of ${shut.join(' and ')} around you is closed in by other blocks on all sides.`);
+    return found;
 }
 
 /** The nearest that was seen before, unless it is seen to be gone, by a look or on the way there. */
@@ -95,7 +111,7 @@ export async function given(ctx, target, names, what) {
     let problem;
     if (!block) ({ now: block, problem } = await see(ctx, at, name => names.includes(name)));
     if (block && !names.includes(block.name)) return { problem: `The block at ${placeText(at)} is ${block.name}, not ${what}.` };
-    return { place: { name: block?.name ?? what, block: at, point: middleOf(at), problem } };
+    return { place: { name: block?.name ?? what, block: at, point: middleOf(at), named: true, problem } };
 }
 
 /** Goes to a block and gets the crosshair on it. @returns {Promise<string | null>} why that did not work. */
@@ -104,12 +120,20 @@ async function reach(ctx, place) {
     const where = `the ${place.name} at ${placeText(place.block)}`;
     let state = await ctx.nextState();
     const away = () => distance(place.point, { ...state, y: state.eye });
+    const limit = place.named ? undefined : BY_TYPE; // a place that was named is worth a long search
     let { problem = null } = place; // it was on the way there before, and could not get nearer
     if (away() > NEAR && !problem) {
-        problem = await travelTo(ctx, place, CLOSE);
+        problem = await travelTo(ctx, place, CLOSE, limit);
         await body.hold([]);
         state = await ctx.nextState();
     }
+    const isBehind = () => body.sees_all && isHidden(body.memory, state, place.block);
+    if (isBehind() && !problem) {
+        problem = await travelTo(ctx, place, BESIDE, limit);
+        await body.hold([]);
+        state = await ctx.nextState();
+    }
+    if (isBehind()) return problem ? `You could not get to ${where}: ${problem}.` : `You cannot click on ${where}: other blocks are in front of it.`;
     // one move of the head, straight to the part that is clicked, when that can be seen from here
     let part = await body.partOf(place.block);
     ctx.check();

@@ -553,6 +553,13 @@ export function createMindServer(host_public = false, port = 8080, options = {})
             });
         });
 
+        // takes the bot in the owner's client back to sight. See-all is switched on in the game only, by the owner's own typing
+        socket.on('switch-to-sight', (agentName, callback) => {
+            const agent = agent_connections[agentName];
+            if (!agent?.socket || !agent.in_game) return callback?.({ error: `${agentName} is not in game.` });
+            agent.socket.timeout(5000).emit('switch-to-sight', (err, res) => callback?.(err ? { error: `${agentName} did not answer.` } : res));
+        });
+
         // what a profile gets for the keys it leaves out, under a base profile: the page shows these where a profile sets nothing
         // an agent switched one of its own modes with the setMode command, and says how they all stand now. Kept
         // in its profile here as a switch on the page is, so that a restart or a loaded session does not undo it
@@ -647,8 +654,9 @@ export function createMindServer(host_public = false, port = 8080, options = {})
             }))));
         });
 
-        socket.on('bot-output', (agentName, message) => {
+        socket.on('bot-output', (agentName, message, logged = true) => {
             io.emit('bot-output', agentName, message);
+            if (!logged) return;
             // and into the firehose: the log of all that the agents say, which its page follows as it grows
             io.emit('firehose', logEvent(agentName, message));
         });
