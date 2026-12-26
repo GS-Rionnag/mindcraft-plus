@@ -123,9 +123,9 @@ class Past extends Error {}
 
 /** As the bot goes with the calm walk chosen: by the planner, by the walker past edges, and by the walker from where the planner gives up. `hands` for the walker. */
 export async function goIt(terrain, one, options, hands) {
-    let body = null, ms, worst_ms, gave_up, habits = [], left_at = 0, stuck = 0, edges = 0;
+    let body = null, ms, worst_ms, gave_up, habits = [], left_at = 0, stuck = 0, edges = 0, alone = false;
     for (;;) {
-        const planned = planIt(terrain, one, { ...options, gives_up: true, body, seed: options.seed + left_at * 1000 });
+        const planned = planIt(terrain, one, { ...options, gives_up: true, body, edges: !alone, seed: options.seed + left_at * 1000 });
         ({ body, ms, worst_ms, gave_up } = planned);
         habits = habits.concat(planned.habits ?? []);
         if (!gave_up || left_at === 40 || gave_up === true && ++stuck === 3) break;
@@ -142,7 +142,10 @@ export async function goIt(terrain, one, options, hands) {
             if (quiet > enough && state.on_ground && (!lost || Math.hypot(state.x - x, state.z - z) > 8 * stuck)) throw new Past();
         };
         const { reason } = await finish(body, body, one, go, LONGEST - body.trace.length, past);
-        if (reason !== 'past') break;
+        if (reason !== 'past') {
+            if (!reason || alone || !/no way/.test(reason)) break;
+            alone = true;
+        }
     }
     if (stuck === 3) {
         body.planned = null;
@@ -154,7 +157,7 @@ export async function goIt(terrain, one, options, hands) {
 }
 
 /** @returns also the tape, the keys and mouse steps it chose, to play in the game, and all it knew at the end */
-export function planIt(terrain, one, { told = false, view = GENTLE, gives_up = false, body: used = null, ...options } = {}) {
+export function planIt(terrain, one, { told = false, view = GENTLE, gives_up = false, edges = true, body: used = null, ...options } = {}) {
     const body = used ?? new LabBody(terrain, one.start), { me } = body;
     body.stop();
     const start = used ? { x: me.x, y: me.y, z: me.z, yaw: me.yaw, pitch: body.pitch } : one.start;
@@ -179,7 +182,7 @@ export function planIt(terrain, one, { told = false, view = GENTLE, gives_up = f
         state = { x: body.me.x, y: body.me.y, z: body.me.z, yaw: body.me.yaw, pitch: body.pitch };
         if (body.wet || Math.hypot(state.x - goal.x, state.z - goal.z) < 1 && Math.abs(state.y - goal.y) < 1.3) break;
         gave_up = !!doubts && doubts.after(planner.way.floorUnder(planner.now) ? planner.way.left(planner.now) : null, HEALTH - body.me.damage);
-        if (gives_up && !gave_up) gave_up = forTheWalker(body.memory, body.state, before, goal);
+        if (gives_up && !gave_up) gave_up = forTheWalker(body.memory, body.state, before, goal, edges);
         before = body.state;
         if (gave_up) break;
     }

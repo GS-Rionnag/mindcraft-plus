@@ -78,12 +78,13 @@ export class Doubts {
 
 /**
  * @param {boolean} [options.going] - it was on its way already, so it does not look around before it goes.
+ * @param {boolean} [options.edges] - whether it leaves edges to the walker
  * @param {function(): {x, y, z, radius}} goal - asked again and again, since what is walked to can move
  * body.calm.style is the name of a style (style.js), with body.calm.mood and body.calm.seed for its luck. None if there is none.
  * body.calm.how can hold other settings and another view for the planner, for the lab to compare.
  * @returns {Promise<{there: boolean, why?: string, stuck?: boolean, thinking?: Object}>} thinking: how long the ticks took it
  */
-export async function calmWalk(ctx, goal, { going = false } = {}) {
+export async function calmWalk(ctx, goal, { going = false, edges = true } = {}) {
     const { body } = ctx, { memory } = body, worker = thread(), id = ++walks;
     const { style: name, mood, seed: luck } = body.calm ?? {}, seed = Math.floor(Math.random() * 2 ** 31), style = name ? { name, mood, seed: (luck ?? seed) + id } : null;
     let foes = false, states = 0, before;
@@ -113,7 +114,7 @@ export async function calmWalk(ctx, goal, { going = false } = {}) {
         const { world, dimension } = state;
         for (;;) {
             result.why = failed ? failed.message : state.world !== world || state.dimension !== dimension ? 'in another world' : notByFoot(state);
-            if (!result.why && distance(state, to) > to.radius) result.why = forTheWalker(memory, state, before, to);
+            if (!result.why && distance(state, to) > to.radius) result.why = forTheWalker(memory, state, before, to, edges);
             if (result.why) break;
             if (distance(state, to) <= to.radius && state.on_ground) {
                 result.there = true;

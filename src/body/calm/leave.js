@@ -23,9 +23,10 @@ export const quietFor = (why, edges) => why === 'at an edge' ? QUIET_EDGE * 2 **
  * @param {Object} state - the player's
  * @param {{x: number, z: number}} [before] - where it was a state ago. Standing, it counts what it looks at as ahead
  * @param {{x: number, y: number, z: number}} [goal]
+ * @param {boolean} [edges] - whether an edge is a reason
  * @returns {string | null} what is ahead
  */
-export function forTheWalker(memory, { x, y, z, yaw, on_ground }, before = { x, z }, goal = null) {
+export function forTheWalker(memory, { x, y, z, yaw, on_ground }, before = { x, z }, goal = null, edges = true) {
     // up a tower or a stair there is a way to find, and the calm planner went at it and round it
     if (goal && goal.y - y > HIGH && goal.y - y > STEEP * Math.hypot(goal.x - x, goal.z - z)) return 'far below the goal';
     if (!on_ground) return null; // what is under a jump says nothing about the ground it comes from
@@ -40,7 +41,7 @@ export function forTheWalker(memory, { x, y, z, yaw, on_ground }, before = { x, 
         let down = 0;
         // what nobody saw is no edge yet: the planner looks before it goes there
         for (let block; down < DEEP + 1 && (block = memory.get(cx, feet - down, cz)) && kindOf(block) === AIR;) down++;
-        if (down > DEEP) return 'at an edge';
+        if (edges && down > DEEP) return 'at an edge';
     }
     return null;
 }

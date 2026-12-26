@@ -1829,9 +1829,9 @@ class BackOnLand extends Error {}
 
 /** As far as the calm planner brings it, with the walker for what that cannot do. Off unless body.calm is set. */
 async function goCalmly(ctx, goal) {
-    let times_stuck = 0, edges = 0;
+    let times_stuck = 0, edges = 0, alone = false;
     for (let turn = 0; turn < MAX_TURNS; turn++) {
-        const { there, stuck, why, thinking, style } = await calmWalk(ctx, goal, { going: turn > 0 });
+        const { there, stuck, why, thinking, style } = await calmWalk(ctx, goal, { going: turn > 0, edges: !alone });
         ctx.body.emit('calm', { there, why, thinking, style });
         if (there || stuck && ++times_stuck === MOST_STUCK) return;
         // the walker has it until it has been on dry ground for a while, or past the edge, the door or the place without a way
@@ -1848,8 +1848,10 @@ async function goCalmly(ctx, goal) {
             return state;
         };
         try {
-            await walk(past, goal, {});
-            return;
+            const { reason } = await walk(past, goal, {});
+            // from the edge in a forest the walker saw no way, where the planner steps down three blocks
+            if (!reason || alone) return;
+            alone = true;
         } catch (error) {
             if (!(error instanceof BackOnLand)) throw error;
         }
