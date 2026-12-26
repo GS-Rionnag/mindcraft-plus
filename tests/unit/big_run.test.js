@@ -1,10 +1,14 @@
 // The stand-in for a model in the big run: tests/client/courses/big/brain.js. A made-up land in place of the game.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { decide, serve } from '../client/courses/big/brain.js';
+import { Story, chaptersOf } from '../client/courses/big/index.js';
 import { build } from '../client/courses/big/land.js';
 import { Land as Survey, sites } from '../client/courses/big/search.js';
+import { LiveRows } from '../client/recording/live.js';
 import { strictFormat, stringifyTurns } from '../../src/utils/text.js';
 
 const GOAL = 'Get ready for your first night.';
@@ -174,6 +178,50 @@ test('the stand-in answers over HTTP as LM Studio does, and tells of each questi
     assert.equal(choice.finish_reason, 'stop');
     assert.deepEqual(told.map(({ kind }) => kind), ['question', 'answer']);
     assert.ok(told[1].data.made_up && told[1].wall >= told[0].wall);
+});
+
+const WAY = { site: { width: 6 }, hash: 'x', places: { start: [0, 70, 0], door: [3, 70, 0], gap: [20, 70, 0], over: [26, 70, 0], wood: [40, 70, 0], front: [90, 70, 0], room: [100, 60, 0], chest: [0, 70, 1] } };
+const HOME = 'goTo {"target":{"block_loc":[0,70,0]},"closeness":2}';
+/** A day that is walked along a line, a block a row. */
+function walked() {
+    const spots = [...Array(101).keys(), ...Array(101).keys().map(i => 100 - i)];
+    const rows = spots.map((x, i) => ({ n: i, wall: 1000 + 50 * i, at: [x, 70, 0], state: 0, keys: x === 40 ? 128 : 0, target: x === 40 ? { block: 'oak_log' } : null, screen: null }));
+    return { rows, events: [{ kind: 'task', n: 101, wall: rows[101].wall + 10, text: HOME }] };
+}
+
+test('the chapters of a day are found, and a chapter saved in it goes on to the same next one', () => {
+    const { rows, events } = walked();
+    const whole = chaptersOf(rows, events, WAY);
+    assert.deepEqual(whole.map(({ id }) => id), ['house', 'stream', 'tree', 'hill', 'mine', 'dusk', 'home']);
+    for (const [i, { id, from, to }] of whole.entries()) {
+        // what had begun is saved with its place
+        const story = new Story(WAY);
+        for (const row of rows.slice(0, from + 1)) story.next(row, events.find(({ n }) => n === row.n)?.text);
+        const saved = JSON.parse(JSON.stringify({ ...WAY, chapter: id, begun: story.begun }));
+        const alone = chaptersOf(rows.slice(from + 1), events.map(event => ({ ...event, n: event.n - from - 1 })), saved);
+        assert.deepEqual(alone.map(one => one.id), whole.slice(i).map(one => one.id));
+        assert.equal(alone[0].to + 1, to - from);
+        assert.equal(alone[0].edition, whole[i].edition);
+    }
+});
+
+test('the rows of a day are read while it goes on, with the task given in each', () => {
+    const { rows, events } = walked();
+    const dir = mkdtempSync(path.join(tmpdir(), 'live-'));
+    try {
+        const live = new LiveRows(dir);
+        assert.deepEqual(live.take([]), []);
+        const text = rows.map(row => `${JSON.stringify(row)}\n`).join('');
+        const got = [];
+        for (let i = 0; i < text.length; i += 5000) { // which cuts lines in two
+            appendFileSync(path.join(dir, 'ticks.jsonl'), text.slice(i, i + 5000));
+            got.push(...live.take(events));
+        }
+        assert.deepEqual(got.map(({ row }) => row), rows.slice(0, -1), 'all but the last, of which it is not known how long it lasts');
+        assert.deepEqual(got.filter(({ task }) => task).map(({ row, task }) => [row.n, task]), [[101, HOME]]);
+    } finally {
+        rmSync(dir, { recursive: true });
+    }
 });
 
 /** 140 by 140 blocks: a stream from north to south at x = 0, trees and then a hill to the east of it. */

@@ -51,6 +51,7 @@ const argv = yargs(hideBin(process.argv))
     .option('add', { type: 'boolean', describe: 'Add to the runs that are in the folder of --name already. The candidates have to be the same' })
     .option('stand-in', { type: 'boolean', describe: 'To try the runner itself: no game opens, and what comes out is made up' })
     .option('world', { type: 'string', default: 'a', describe: 'Of the big run: which one of results/land/worlds' })
+    .option('starts', { type: 'boolean', describe: 'Of the big run: save the start of every chapter, so that --courses can name chapters to be played alone' })
     .option('film', { type: 'boolean', describe: 'Film the days of the big run, for the page of recordings' })
     .option('list', { type: 'boolean', describe: 'Name the courses and stop' })
     .strict().help().parse();
@@ -166,9 +167,12 @@ async function race({ suite, courses, candidates, limits, repeats, out, seeds, a
 async function main() {
     // whole days, and nothing that the other courses have
     if (argv.suite === 'big') {
-        if (!['', 'day'].includes(argv.courses ?? '')) throw new Error('Of the big run only the whole day can be played yet: --courses day.');
+        const { CHAPTERS } = await import('./big/index.js');
+        const chapters = list(argv.courses).filter(name => name !== 'day');
+        const unknown = chapters.find(name => !CHAPTERS.some(({ id }) => id === name));
+        if (unknown) throw new Error(`The big run has no chapter ${unknown}. It has day, for all of it, ${CHAPTERS.map(({ id }) => id).join(', ')}.`);
         const { playDays } = await import('./big/days.js');
-        await playDays({ repeats: argv.repeats, games: argv.games, world: argv.world, film: argv.film, name: path.basename(argv.name ?? `day-${new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19)}`) });
+        await playDays({ repeats: argv.repeats, games: argv.games, world: argv.world, film: argv.film, starts: argv.starts, chapters: chapters.length ? chapters : [null], name: path.basename(argv.name ?? `day-${new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19)}`) });
         return;
     }
     const seeds = list(argv.seeds).map(Number);

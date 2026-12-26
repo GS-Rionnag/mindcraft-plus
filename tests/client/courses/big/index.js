@@ -10,30 +10,47 @@ const AWAY = 14; // blocks from the first tree, from which it has left the trees
 const HOME = 6; // blocks from the start that count as home
 const OUT = 25; // from home, so far it must have been before it can set out for it
 
-/** The chapters in the order one would expect. begins(day, i) tells whether one begins with row i. Another order, or one that never comes, is a result and no fault. */
+/** The chapters in the order one would expect. begins(day, row, task) tells whether one begins with a row of a recording, and task is what the bot was told in it. Another order, or one that never comes, is a result and no fault. */
 export const CHAPTERS = [
     { id: 'house', title: 'At the old house', about: ['start', 'door'], begins: () => true },
-    { id: 'stream', title: 'Over the stream', about: ['gap', 'over'], begins: ({ rows, places, width }, i) => flat(rows[i].at, places.gap) <= width / 2 + 1 || !!(rows[i].state & 2) && flat(rows[i].at, places.gap) < 30 },
-    { id: 'tree', title: 'The first tree', about: ['wood'], begins: ({ rows }, i) => /_log$/.test(rows[i].target?.block ?? '') && !!(rows[i].keys & 128) },
-    { id: 'hill', title: 'Up the hill', about: ['wood', 'front'], begins: ({ rows, begun, places }, i) => begun.tree !== undefined && flat(rows[i].at, rows[begun.tree].at) > AWAY && flat(rows[i].at, places.front) < flat(rows[begun.tree].at, places.front) },
-    { id: 'mine', title: 'The old mine', about: ['front', 'room'], begins: ({ rows, places }, i) => flat(rows[i].at, places.front) < 3.5 },
-    { id: 'deeper', title: 'Digging for more', about: ['room'], begins: ({ tasks }, i) => tasks.get(i)?.startsWith('digDown') },
-    { id: 'furnace', title: 'At the furnace', about: [], begins: ({ rows }, i) => /Furnace/.test(rows[i].screen ?? '') },
-    { id: 'dusk', title: 'Home at dusk', about: ['front', 'over', 'door'], begins: ({ rows, tasks, places }, i) => {
-        const to = tasks.get(i)?.match(/^goTo.*?\[(-?\d+),(-?\d+),(-?\d+)\]/)?.slice(1).map(Number);
-        return !!to && flat(to, places.start) <= HOME && flat(rows[i].at, places.start) > OUT;
+    { id: 'stream', title: 'Over the stream', about: ['gap', 'over'], begins: ({ places, width }, { at, state }) => flat(at, places.gap) <= width / 2 + 1 || !!(state & 2) && flat(at, places.gap) < 30 },
+    { id: 'tree', title: 'The first tree', about: ['wood'], begins: (day, { target, keys }) => /_log$/.test(target?.block ?? '') && !!(keys & 128) },
+    { id: 'hill', title: 'Up the hill', about: ['wood', 'front'], begins: ({ begun, places }, { at }) => !!begun.tree && flat(at, begun.tree.at) > AWAY && flat(at, places.front) < flat(begun.tree.at, places.front) },
+    { id: 'mine', title: 'The old mine', about: ['front', 'room'], begins: ({ places }, { at }) => flat(at, places.front) < 3.5 },
+    { id: 'deeper', title: 'Digging for more', about: ['room'], begins: (day, row, task) => !!task?.startsWith('digDown') },
+    { id: 'furnace', title: 'At the furnace', about: [], begins: (day, { screen }) => /Furnace/.test(screen ?? '') },
+    { id: 'dusk', title: 'Home at dusk', about: ['front', 'over', 'door'], begins: ({ places }, { at }, task) => {
+        const to = task?.match(/^goTo.*?\[(-?\d+),(-?\d+),(-?\d+)\]/)?.slice(1).map(Number);
+        return !!to && flat(to, places.start) <= HOME && flat(at, places.start) > OUT;
     } },
-    { id: 'home', title: 'Back home', about: ['start', 'chest'], begins: ({ rows, begun, places }, i) => begun.dusk !== undefined && flat(rows[i].at, places.door) < 2.5 },
+    { id: 'home', title: 'Back home', about: ['start', 'chest'], begins: ({ begun, places }, { at }) => !!begun.dusk && flat(at, places.door) < 2.5 },
 ];
+
+/** Finds the chapters of a day, row by row, also while it is played. */
+export class Story {
+    /** @param {Object} world - of world.js. If it was saved at the start of a chapter, it says which had begun before: {id: {at}}. */
+    constructor({ places, site, begun = {} }) {
+        Object.assign(this, { places, width: site.width, begun: { ...begun } });
+    }
+
+    /** @param {Object} row - of the recording. @param {string} [task] - given to the bot in it. @returns {string[]} the chapters that begin with it */
+    next(row, task) {
+        const now = CHAPTERS.filter(({ id, begins }) => !this.begun[id] && begins(this, row, task)).map(({ id }) => id);
+        for (const id of now) this.begun[id] = { at: row.at };
+        return now;
+    }
+}
 
 /**
  * The chapters of a day that was played, in the order they came.
  * @param {Object[]} rows @param {Object[]} events - both of the recording. @param {Object} world - of world.js.
  */
-export function chaptersOf(rows, events, { places, site, hash }) {
-    const day = { rows, places, width: site.width, begun: {}, tasks: new Map(events.filter(({ kind }) => kind === 'task').map(({ n, text }) => [n, text])) };
-    for (let i = 0; i < rows.length; i++) for (const { id, begins } of CHAPTERS) if (day.begun[id] === undefined && begins(day, i)) day.begun[id] = i;
-    const found = Object.entries(day.begun).sort((a, b) => a[1] - b[1]);
+export function chaptersOf(rows, events, world) {
+    const { places, hash, chapter } = world;
+    const story = new Story(world);
+    const tasks = new Map(events.filter(({ kind }) => kind === 'task').map(({ n, text }) => [n, text]));
+    const found = chapter ? [[chapter, 0]] : []; // the one it was saved in
+    rows.forEach((row, i) => { for (const id of story.next(row, tasks.get(i))) found.push([id, i]); });
     return found.map(([id, from], i) => {
         const { title, about } = CHAPTERS.find(chapter => chapter.id === id);
         // until there are saved starts, a chapter is as old as the whole land

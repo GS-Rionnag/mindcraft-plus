@@ -1,10 +1,11 @@
 // Plays the big run once, as a process of its own: one game, one bot with the stand-in for its model, and one recording.
-// days.js starts it, with what to do as JSON in BIG_DAY: {world, day, days, recordings, film, commit, branch, command}. It tells how it went with process.send.
+// days.js starts it, with what to do as JSON in BIG_DAY: {world, chapter, starts, day, days, recordings, film, commit, branch, command}. It tells how it went with process.send.
 
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { LiveRows } from '../../recording/live.js';
 import { finish, begin, packFilm, readRunJson, writeEvents, writeRun } from '../../recording/store.js';
 import { kill, killAll, sleep, start, until } from '../../lib/checks.js';
 import { driver, endGame, focus, gameRuns, removeWorld, startGame, status, type } from '../../lib/game.js';
@@ -13,7 +14,8 @@ import { relay, relayOpen, startRelay } from '../../lib/relay.js';
 import { about as aboutTest, doing, part, said, task } from '../../lib/wall.js';
 import { GAME_OPTIONS } from '../lib/one_game.js';
 import { serve } from './brain.js';
-import { GOAL, chaptersOf, isHome } from './index.js';
+import { CHAPTERS, GOAL, Story, chaptersOf, isHome } from './index.js';
+import { giveBack, saveStart, startOf } from './starts.js';
 import { open, run } from './world.js';
 
 const MOST_MINUTES = 15;
@@ -24,17 +26,21 @@ const LOOK_S = 1;
 const NAME = `day${process.env.CLIENT_TEST_SLOT ?? ''}`; // of the bot, whose folder is its own in each game
 
 const FILM = { width: 960, height: 540, per_tick: 2 }; // with 3 a sixth of them came too late on nzxt, beside other games
-const { world, recordings, film, day, days, ...about } = JSON.parse(process.env.BIG_DAY);
+const { world, chapter, starts, recordings, film, day, days, ...about } = JSON.parse(process.env.BIG_DAY);
 
 let bot = null;
-/** The bot as its owner would have it, but for who thinks for it. */
-function startBot(url, orders) {
+/** The bot as its owner would have it, but for who thinks for it. @param {Object} [start] - of a chapter, of which it keeps what it remembered. */
+function startBot(url, orders, start) {
     rmSync(path.join(root, 'bots', NAME), { recursive: true, force: true }); // it remembers nothing of another day
+    if (start) {
+        mkdirSync(path.join(root, 'bots', NAME), { recursive: true });
+        writeFileSync(path.join(root, 'bots', NAME, 'memory.json'), start.memory);
+    }
     const profile = tempFile('day.json', { name: NAME, cooldown: 0, model: { api: 'lmstudio', model: 'stand-in', url }, embedding: 'mock' });
     const who_asked = pathToFileURL(path.join(root, 'tests/client/recording/who_asked.js')).href;
     bot = start(process.execPath, ['main.js'], { cwd: root, env: { ...process.env, NODE_OPTIONS: `--import ${who_asked}`, MINDCRAFT_ORDERS: orders,
         MINDCRAFT_CLIENT_FILE: tempFile('day.client.json', { port: AGENT_PORT, token }), MINDSERVER_PORT, PROFILES: JSON.stringify([profile]),
-        SETTINGS_JSON: JSON.stringify({ body: 'client', init_message: '', load_memory: false, chat_ingame: false, narrate_behavior: false, listen_cooldown: 50 }) } });
+        SETTINGS_JSON: JSON.stringify({ body: 'client', init_message: '', load_memory: !!start, chat_ingame: false, narrate_behavior: false, listen_cooldown: 50 }) } });
 }
 
 /** What happened since it was last asked, with the time of each. */
@@ -66,7 +72,8 @@ function listen(events, state) {
 }
 
 /** Watches the day until it is over. @returns why it ended */
-async function watch(events, state, describes) {
+async function watch(events, state, describes, dir) {
+    const story = new Story(describes), live = new LiveRows(dir);
     const began = Date.now();
     let last = '', gained = Date.now(), deaths = 0, looks = 0;
     const places = [];
@@ -87,6 +94,9 @@ async function watch(events, state, describes) {
             await sleep(1500); // a person sees first where they are
             await type('/bot resume');
         }
+        const begun = live.take(events).flatMap(({ row, task }) => story.next(row, task)).filter(id => id !== chapter);
+        if (begun.length && chapter) return `went on to ${begun[0]}`;
+        if (starts) for (const id of begun) await saveStart(starts, id, { ...describes, begun: story.begun }, { memory: path.join(root, 'bots', NAME, 'memory.json'), seen: relay.from_mod });
         const at = [now.x, now.y, now.z];
         if (inventory !== last || !places.some(place => Math.hypot(...place.map((value, i) => value - at[i])) < NEW_PLACE)) {
             gained = Date.now();
@@ -115,27 +125,34 @@ async function main() {
     writeFileSync(orders, '');
     startRelay();
     aboutTest('A whole day: the bot is told only to get ready for its first night, and finds out the rest by itself');
-    part({ n: day, of: days, name: 'The big run', about: 'From an old house over a stream to the trees, into an old mine for iron, and home before dark' });
+    const start = chapter && chapter !== CHAPTERS[0].id ? startOf(world, chapter) : null; // the day itself starts with the first
+    part({ n: day, of: days, name: 'The big run', about: chapter ? `Only one part of the day: ${CHAPTERS.find(({ id }) => id === chapter).title}` : 'From an old house over a stream to the trees, into an old mine for iron, and home before dark' });
     doing('The world is being opened');
     await startGame({ options: GAME_OPTIONS, film: !!film });
-    const describes = await open(world);
+    const describes = await open(start?.world ?? world);
     const brain = await serve(listen(events, state));
-    startBot(brain.url, orders);
+    startBot(brain.url, orders, start);
     await until('the bot to be in the game', () => relay.connections > 0 && relayOpen(), 60);
     await focus();
-    // people are a little hungry when a day begins
-    await run('effect give @a hunger 30 200 true');
-    await until('it to be a little hungry', async () => Number((await run('data get entity TestOwner foodLevel')).match(/(\d+)$/)?.[1]) <= 20 - HUNGER, 30);
-    await run('effect clear @a');
+    if (start) await giveBack(start);
+    else {
+        // people are a little hungry when a day begins
+        await run('effect give @a hunger 30 200 true');
+        await until('it to be a little hungry', async () => Number((await run('data get entity TestOwner foodLevel')).match(/(\d+)$/)?.[1]) <= 20 - HUNGER, 30);
+        await run('effect clear @a');
+    }
     await run('scoreboard objectives add died deathCount');
+    await run('scoreboard players reset TestOwner died');
     await driver('motion'); // what was before does not belong to the day
-    const dir = begin({ scenario: 'The big run', world, agent: 'client-courses', stand_in: true, machine: process.platform === 'win32' ? 'this PC' : 'nzxt', ...about }, { folder: recordings });
+    const dir = begin({ scenario: chapter ? `The big run, only ${chapter}` : 'The big run', world, agent: 'client-courses', stand_in: true, machine: process.platform === 'win32' ? 'this PC' : 'nzxt', ...about }, { folder: recordings });
     await driver('tape', { folder: dir, ...film ? { film: FILM } : {} });
-    relay.from_mod.length = 0;
-    await type(`/bot !goal("${GOAL}")`);
+    if (!start) {
+        relay.from_mod.length = 0;
+        await type(`/bot !goal("${GOAL}")`); // the others remember it
+    }
     let result = 'the runner failed';
     try {
-        result = await watch(events, state, describes);
+        result = await watch(events, state, describes, dir);
     } catch (error) {
         console.error(error);
     }
@@ -152,7 +169,7 @@ async function main() {
     writeRun(dir, { ...readRunJson(dir), chapters });
     writeEvents(dir, [...all, ...chapters.map(({ from, id, title }) => ({ n: from, tick: rows[from].tick, wall: rows[from].wall, kind: 'chapter', text: title, data: { id } }))].sort((a, b) => a.n - b.n || a.wall - b.wall));
     writeFileSync(path.join(dir, 'bot.log'), bot.text.slice(-400000));
-    process.send?.({ day: { dir, result, carried, seconds: Math.round(rows.length / 20), chapters: chapters.map(({ id }) => id), questions: all.filter(({ kind }) => kind === 'question').length } });
+    process.send?.({ day: { dir, result, carried, seconds: Math.round(rows.length / 20), chapters: chapters.map(({ id }) => id), spans: chapters.map(({ from, to }) => Math.round((to - from + 1) / 20)), questions: all.filter(({ kind }) => kind === 'question').length } });
     await brain.close();
 }
 
