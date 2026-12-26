@@ -24,7 +24,6 @@ const option = (name) => args.includes(name) ? args.splice(args.indexOf(name), 2
 const times = Number(option('--times') ?? 5), out = option('--out'), film = option('--film');
 const FONT = process.env.FILM_FONT ?? 'C\\:/Windows/Fonts/arial.ttf';
 const HALF = 60; // blocks of ground to each side
-const END = 50; // there one gets round everything
 const LOG = path.join(root, 'bots', AGENT, 'works.jsonl');
 
 // ---- one walk ----
@@ -58,11 +57,13 @@ async function walk(app, name, change, picture) {
     await app.call('resume', { restart_task: false });
     await sleep(picture ? 11000 : 800); // what stands in the chat fades
     const there = [x + goal[0], F + goal[1], goal[2]];
-    if (back) { // on the way there it gets to know the other side
-        const by = (to) => task(app, 'goTo', { target: { block_loc: to }, closeness: 1, change: 'nothing' });
-        for (const z of [8, 22]) await by([x + END, F, z]);
-        const { text } = await by(there), { x: at_x, z: at_z } = await status();
-        if (Math.hypot(at_x - there[0] - 0.5, at_z - there[2] - 0.5) > 3) throw new Error(`${name}: it did not get to the other side: ${text.slice(0, 400)}`);
+    if (back) { // it gets to know the ridge from both sides, as who came by there before
+        for (const [z, yaw] of [[3, 0], [34, 180]]) for (const at of [-45, -15, 15, 45]) {
+            await server(`tp @a ${x + at + 0.5} ${F} ${z}.5 ${yaw} 5`);
+            await sleep(1200);
+        }
+        await server(`tp @a ${there[0] + 0.5} ${F} ${there[2] + 0.5} 180 5`);
+        await sleep(800);
     }
     const to = back ? [x, F, 0] : there, before = await blocks(x), jobs = logged().length, from = relay.from_mod.length, ops = relay.ops.length;
     await focus();

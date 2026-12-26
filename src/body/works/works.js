@@ -202,7 +202,8 @@ export class Works {
         let end = 'done', taken = 0;
         this.working = true;
         try {
-            const wrong = check(this.at, [job]);
+            await this._showsGround(job);
+            const wrong = check(this.at, [job], { planned: this._standsOn(job.stand) });
             if (wrong) throw new Dropped(wrong.why);
             await this._takesPlace(job);
             const { health } = body.state;
@@ -227,6 +228,25 @@ export class Works {
             this.working = false;
         }
         body.emit('works', { kind: job.kind, stand: job.stand, exit: job.exit, blocks, reckoned: Math.round(job.ticks), taken, end, way: Math.round(job.plan_ticks), round: job.round && Math.round(job.round), first: this.first });
+    }
+
+    /** Whether the body is on this place: the ground there carries, though nobody sees it under their own feet. */
+    _standsOn([x, y, z]) {
+        const { state } = this.body;
+        return state.on_ground && Math.floor(state.x) === x && Math.floor(state.z) === z && Math.abs(state.y - y) < 0.3;
+    }
+
+    /** The plan can stand on ground that was not seen, at the foot of what is dug. */
+    async _showsGround({ stand }) {
+        const ground = [stand[0], stand[1] - 1, stand[2]];
+        for (let n = 0; this.at(...ground) === STUFF.UNSEEN && !this._standsOn(stand) && n < SHOWS; n++) {
+            if (n === 0) await this._lookAt(ground);
+            await this.ctx.nextState();
+        }
+    }
+
+    _lookAt([x, y, z]) {
+        return aim(this.ctx, { x: x + 0.5, y: y + 1, z: z + 0.5, room: 0.4 });
     }
 
     /** Comes to rest, faces what it is to dig, and takes a small step if it slid past the place or under a block. */
@@ -254,7 +274,7 @@ export class Works {
         if (far > 3 || Math.abs(state.y - y) > 0.3) return false;
         for (let s = 0; s <= far; s += 0.25) {
             const at = [Math.floor(state.x + (x - state.x) * s / far), level, Math.floor(state.z + (z - state.z) * s / far)];
-            if (!isFree(this.at(...at)) || !isFree(this.at(at[0], level + 1, at[2])) || !carries(this.at, [at[0], level - 1, at[2]])) return false;
+            if (!isFree(this.at(...at)) || !isFree(this.at(at[0], level + 1, at[2])) || !carries(this.at, [at[0], level - 1, at[2]]) && !this._standsOn([at[0], level, at[2]])) return false;
         }
         return true;
     }
@@ -303,7 +323,7 @@ export class Works {
         for (let i = 1; i < far; i++) {
             const floor = [stand[0] + dx * i, stand[1] - 1 + (kind === 'cut' ? i : 0), stand[2] + dz * i];
             for (let n = 0; this.at(...floor) === STUFF.UNSEEN && n < SHOWS; n++) {
-                if (n === 4) await aim(this.ctx, { x: floor[0] + 0.5, y: floor[1] + 1, z: floor[2] + 0.5, room: 0.4 });
+                if (n === 4) await this._lookAt(floor);
                 await this.ctx.nextState();
             }
             if (!carries(this.at, floor)) throw new Dropped(`nothing firm at (${floor.join(', ')})`);

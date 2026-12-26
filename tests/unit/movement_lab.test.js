@@ -364,7 +364,7 @@ test('the walker jumps at a sprint only where it has seen that nothing is in the
     assert.ok(!clearAhead(memory((x, y, z) => z === 4 && y === 63 ? null : undefined), from)); // not seen
 });
 
-test('it goes at once where the way is plain, looks first where it is not, and longer before a ledge it cannot get up again', () => {
+test('it goes at once where the way is plain, looks first where it has not seen it, and longer before a ledge it cannot get up again', () => {
     const stands = (change) => {
         const all = new Blocks(20, 14, 60);
         all.fill(0, 0, 0, 19, 5, 59, FULL);
@@ -374,8 +374,9 @@ test('it goes at once where the way is plain, looks first where it is not, and l
         planner.first = 0; // as thinker.js says when something was seen before
         for (let t = 0; ; t++) if (planner.act(t, { x: 10.5, y: 6, z: 8.5, yaw: 0, pitch: 0 }).keys || t > 60) return t;
     };
+    const unseen = stands(all => { for (let x = 0; x < 20; x++) for (let y = 0; y < 14; y++) for (let z = 13; z < 60; z++) all.set(x, y, z, UNKNOWN); });
     const plain = stands(), wall = stands(all => all.fill(3, 6, 20, 19, 9, 20, FULL)), ledge = stands(all => all.fill(0, 3, 11, 19, 5, 51, 0));
-    assert.ok(plain <= 2, `${plain} ticks on open ground`);
-    assert.ok(wall >= 8 && wall <= 11, `${wall} ticks before a wall`);
-    assert.ok(ledge >= wall + 5 && ledge <= 17, `${ledge} ticks before a ledge`);
+    assert.ok(plain <= 2 && wall <= 2, `${plain} ticks on open ground, ${wall} with a wall further on`);
+    assert.ok(unseen >= 8 && unseen <= 11, `${unseen} ticks before what it has not seen`);
+    assert.ok(ledge >= 13 && ledge <= 17, `${ledge} ticks before a ledge`);
 });
