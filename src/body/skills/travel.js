@@ -68,6 +68,7 @@ const KNOWN_MS = 5 * 60 * 1000; // for which a landing that was seen is taken to
 const LOOK_BEFORE = 2; // blocks before the edge at which the eyes go down for it, so that they are there in time
 const LANDING_IN_VIEW = 34; // degrees from the middle of the view, which ends at 35. With more the eyes go down further than they have to
 const EYES = 1.62; // blocks over the feet
+const UP_AGAIN = 7; // degrees that the eyes come up at once after such a glance, so that the horizon is well in the picture. More is a nod: the rest comes with the way
 const AT_EDGE = 0.8; // blocks from the middle of the landing under a drop, where it comes into view
 
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
@@ -144,6 +145,7 @@ class Traveller {
         this.felt = new Map(); // blocks that turned out not to be what it remembers, on the way to air
         // for finding air. A way that failed on foot may still do
         this.waters = { get: (x, y, z) => { const key = `${x},${y},${z}`; return this.felt.get(key) ?? this.memory.get(x, y, z) ?? this.been.get(key); } };
+        this.glanced = Infinity; // how low the eyes went for a glance at a landing, until they are up again
         this.seen_again = new Map(); // when the mod said that a block is in view, by place
         this.own = new Map(); // what must be where the body is, seen or not. It counts more than an old look
         const seen = (x, y, z) => this.own.get(`${x},${y},${z}`) ?? this.memory.get(x, y, z);
@@ -1036,20 +1038,34 @@ class Traveller {
     /** Whether the floor of a landing has yet to come into view again, as after a day. What was seen a few minutes ago is not checked again, unless something changed there. */
     _unsure(landing = this.landing) {
         if (!landing) return false;
-        const at = Math.max(this.memory.get(...landing.floor)?.seen_at ?? 0, this.seen_again.get(landing.floor.join()) ?? 0);
-        return Date.now() - at > KNOWN_MS || at < this.memory.back_at || this.memory.changedNear(landing.to, 2, at);
+        const floor = this.memory.get(...landing.floor);
+        return !floor || this._isOld(floor) || this.memory.changedNear(landing.to, 2, this._seenAt(floor));
+    }
+
+    _seenAt({ x, y, z, seen_at }) {
+        return Math.max(seen_at, this.seen_again.get(`${x},${y},${z}`) ?? 0);
+    }
+
+    _isOld(block) {
+        const at = this._seenAt(block);
+        return Date.now() - at > KNOWN_MS || at < this.memory.back_at;
     }
 
     /** The usual pitch, but for a glance at the landing ahead, no lower than shows it from the edge. As soon as it is seen the eyes come up again. */
     _overEdge(usual) {
         const { landing, state } = this;
         const pitch = usual(); // in any case, since it counts how far it has come
-        if (!landing?.near || !this._unsure()) return pitch;
+        if (!landing?.near || !this._unsure()) {
+            const up = Math.min(pitch, this.glanced - UP_AGAIN);
+            if (this.aimed?.pitch < up + 2.5) this.glanced = Infinity;
+            return up;
+        }
         const { to: [, y], type, eye } = landing; // of a drop, from its edge, which can be lower than where it is now
         // under a drop it shows only from the edge, so the eyes go at once to where it will be then. The far part of it shows first.
         // Not seen from over the edge either, it is not there any more: then they go down to see what is
         const flat = Math.min(flatDistance(middle(landing.to), state), type === 'drop' ? AT_EDGE : Infinity);
         const least = Math.atan2(eye - y, flat < 0.7 ? flat : flat + 0.4) * 180 / Math.PI - LANDING_IN_VIEW;
+        this.glanced = Math.max(least, 30);
         return clamp(pitch, least, Math.max(least, WALKING[1]));
     }
 
@@ -1121,7 +1137,7 @@ class Traveller {
         const pitch = this._pitch(looks ? yaw : look, line);
         // up to one that stands higher, as far as the ground ahead stays in the picture
         if (looks) this.aim(look, Math.max(Math.min(pitch, eyes.pitch + 6), Math.min(pitch, EYES_UP)), 5);
-        else if (!this.airborne || left > 1.5 || falling) this.aim(look, pitch, left < 1.5 ? 8 : 2.5);
+        else if (!this.airborne || left > 1.5 || falling) this.aim(look, pitch, left < 1.5 && this.glanced === Infinity ? 8 : 2.5);
 
         if (!state.on_ground && !state.in_water) {
             if (falling || this.airborne_to) return this._steerInAir(this.airborne_to ?? to);
@@ -1388,7 +1404,8 @@ class Traveller {
                 const block = this.world.get(Math.floor(x + dx), at, Math.floor(z + dz));
                 if (HURTS.has(block?.name)) return false;
                 const top = block?.top;
-                if (top !== undefined && at + top <= y + 0.1 && at + top >= y - below) return true;
+                // a floor further down that it saw long ago may be gone, and to slide off onto it is no better than to drop there
+                if (top !== undefined && at + top <= y + 0.1 && at + top >= y - below) return !(y - at - top > SMALL_DROP && block.seen_at !== undefined && this._isOld(block));
             }
             return false;
         }));

@@ -24,13 +24,14 @@ function place({ drop = 0, gap = 0 }) {
 }
 
 /** Walks there with the landing changed since it was seen. Tells each state in which it is in the air and still takes the landing for what it was. */
-async function walk(t, where, now, { x = 0.5, z = 0.5, pitch = 0, age = DAY, states = 1200 } = {}) {
+async function walk(t, where, now, { x = 0.5, z = 0.5, pitch = 0, age = DAY, states = 1200, then } = {}) {
     const { world, floor, first, last, goal } = where;
     const body = new SimBody(world, { x, z, pitch });
     const types = [], cells = [];
     for (let cx = -3; cx <= 3; cx++) for (let y = floor - 4; y <= 67; y++) for (let cz = -4; cz <= last + 2; cz++) cells.push(types.push(world.kind(cx, y, cz).seen) - 1, cx, y, cz);
     body.memory.learn({ world: 'sim', dimension: 'overworld', types, cells });
     t.mock.timers.tick(age);
+    then?.(body.memory, where);
     if (now) world.fill(-1, floor, first, 1, floor, last, now);
     let blind = 0, looks = 0, low = false, knows = 0; // looks: how often the view went down
     body.on_tick = ({ player, memory, pitch }) => {
@@ -91,8 +92,37 @@ for (const drop of [2, 3]) {
         const lowest = Math.max(...trace.map(({ pitch }) => pitch));
         assert.ok(lowest < 48, `looked ${lowest.toFixed(0)} degrees down`);
         assert.equal(nods(trace), 0);
+        const down = trace.filter(({ pitch }) => pitch > 35).length;
+        assert.ok(down <= 15, `the horizon was out of the picture for ${down} states`);
     });
 }
+
+test('a view that is low already is not kept low', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'] });
+    const { reason, trace } = await walk(t, place({ drop: 3 }), null, { pitch: 75, z: -2.5 });
+    assert.equal(reason, null);
+    const down = trace.filter(({ pitch }) => pitch > 35).length;
+    assert.ok(down <= 25, `the horizon was out of the picture for ${down} states`);
+});
+
+const MINUTES = 60 * 1000;
+const learn = (memory, x, y, z, name) => memory.learn({ world: 'sim', dimension: 'overworld', types: [{ name, solid: name !== 'air' }], cells: [0, x, y, z] });
+const seenAgo = {
+    'seen 4 minutes ago': [false, { age: 4 * MINUTES }],
+    'seen 6 minutes ago': [true, { age: 6 * MINUTES }],
+    'seen a minute ago, and away in another world since': [true, { age: MINUTES, then(memory) {
+        memory.enter('sim', 'the_nether');
+        memory.enter('sim', 'overworld');
+    } }],
+    'seen a minute ago, and a block beside it changed since': [true, { age: MINUTES, then: (memory, { floor, first }) => learn(memory, 2, floor + 1, first, 'dirt') }],
+    'seen a minute ago, and a block far from it changed since': [false, { age: MINUTES, then: (memory, { floor, first }) => learn(memory, 3, floor + 1, first + 8, 'dirt') }],
+};
+for (const [name, [look, start]] of Object.entries(seenAgo)) test(`down 3 onto a floor ${name}: ${look ? 'one look' : 'no look'}`, async (t) => {
+    t.mock.timers.enable({ apis: ['Date'] });
+    const { reason, looks } = await walk(t, place({ drop: 3 }), null, start);
+    assert.equal(reason, null);
+    assert.equal(looks, look ? 1 : 0);
+});
 
 /** How often the view goes 8 degrees or more down and up again, or up and down, within 3 seconds. */
 function nods(trace) {
@@ -136,9 +166,9 @@ test('onto a floor under a layer of snow it goes as quickly as onto a bare one',
     }
 });
 
-test('no look down where the floor is on the screen anyway, was seen a moment ago, or is one block lower', async (t) => {
+test('no look down where the floor is on the screen anyway, was seen minutes ago, or is one block lower', async (t) => {
     t.mock.timers.enable({ apis: ['Date'] });
-    for (const [where, start] of [[{ gap: 1 }], [{ gap: 2 }], [{ gap: 3 }], [{ drop: 1 }], [{ drop: 3 }, { z: 6.5, age: 300 }]]) {
+    for (const [where, start] of [[{ gap: 1 }], [{ gap: 2 }], [{ gap: 3 }], [{ drop: 1 }], [{ drop: 3 }, { z: 6.5, age: 240000 }]]) {
         const { reason, trace } = await walk(t, place(where), null, start);
         assert.equal(reason, null);
         const lowest = Math.max(...trace.map(({ pitch }) => pitch));
