@@ -15,8 +15,9 @@ performance.now = () => clocks.getStore()?.thought() ?? real.thought();
 
 export class GameClock {
     constructor() {
-        this.at = real.now();
-        this.think = real.thought();
+        // from where the clock is here: that of a body played before is far ahead, and time must not go back
+        this.at = Date.now();
+        this.think = performance.now();
         this.stopped = null; // when, by the real clock
     }
 

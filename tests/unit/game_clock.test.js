@@ -67,6 +67,17 @@ for (const [name, make] of Object.entries(BODIES)) {
     });
 }
 
+test('for the next body in the same test time does not go back', async () => {
+    let before = Date.now();
+    for (let i = 0; i < 3; i++) {
+        const body = new SimBody(new SimWorld());
+        await states(body, 100);
+        body.stop();
+        assert.ok(body.memory.began >= before && Date.now() - before >= 5000);
+        before = Date.now();
+    }
+});
+
 test('a machine that is slow does not take away the time to think', async () => {
     const body = new SimBody(new SimWorld());
     const [now, thought] = [Date.now(), performance.now()];
