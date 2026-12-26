@@ -442,14 +442,14 @@ test('a carrot is eaten where there are blocks all around', async () => {
 });
 
 /** placeHere with real sight lines, beside water with only some ground: {status, message, placed, aims}. blocks: what stands there. */
-async function placing(ground, blocks, { start = { x: -0.1, y: 64, z: 0.3 }, state } = {}) {
-    const sim = new SimWorld();
+async function placing(ground, blocks, { off: [ox, oy, oz] = [0, 0, 0], state } = {}) {
+    const sim = new SimWorld(() => 63 + oy);
     if (ground) {
-        sim.fill(-5, 62, -5, 5, 63, 5, 'water');
-        for (const [x, z] of [[-1, 0], [0, 0], ...ground]) sim.set(x, 63, z, 'stone');
+        sim.fill(ox - 5, oy + 62, oz - 5, ox + 5, oy + 63, oz + 5, 'water');
+        for (const [x, z] of [[-1, 0], [0, 0], ...ground]) sim.set(ox + x, oy + 63, oz + z, 'stone');
     }
-    for (const [at, name] of Object.entries(blocks)) sim.set(...at.split(',').map(Number), name);
-    const body = new SimMiner(sim, start);
+    for (const [at, name] of Object.entries(blocks)) sim.set(...at.split(',').map((v, i) => Number(v) + [ox, oy, oz][i]), name);
+    const body = new SimMiner(sim, { x: ox - 0.1, y: oy + 64, z: oz + 0.3 });
     body.items = { cobblestone: 16 };
     state?.(body);
     const points = new Set();
@@ -477,6 +477,10 @@ test('placeHere names the block that is in the way of the only free ground', asy
     assert.deepEqual(placed, []);
     assert.doesNotMatch(message, /tried/);
     assert.match((await placing([], {})).message, /there is no free, level ground/);
+    // where that happened on the first filmed day, when it said that it had tried four places
+    const day = { off: [-179, -1, 82] };
+    assert.match((await placing([[0, 1], [0, 2]], { '0,64,1': 'cobblestone' }, day)).message, /only free ground .* \(-179, 63, 84\), where the cobblestone at \(-179, 63, 83\) is in the way/);
+    assert.deepEqual((await placing([[0, 1], [0, 2], [2, 0]], { '0,64,1': 'cobblestone' }, day)).placed, ['-177,63,82,cobblestone']);
 });
 
 test('placeHere takes another place when a stone hides the first, wherever that is', async () => {
