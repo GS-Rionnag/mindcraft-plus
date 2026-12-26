@@ -10,6 +10,8 @@ import java.io.PrintWriter;
 import java.net.InetAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
@@ -132,6 +134,23 @@ public final class DevDriver implements ClientModInitializer {
     private static final int MOST_FRAMES = 3 * 60 * 3600;
     private static JsonArray frames = new JsonArray();
 
+    /** Writes down every few seconds how evenly the game runs, for the program that decides whether the machine can hold another. */
+    private static void tellPace(Path file) {
+        Thread teller = new Thread(() -> {
+            try {
+                while (true) {
+                    Thread.sleep(5000);
+                    boolean playing = Minecraft.getInstance().player != null;
+                    Files.writeString(file, "{\"playing\":" + playing + ",\"ticks\":" + tick_pace.lately() + ",\"frames\":" + frame_pace.lately() + "}");
+                }
+            } catch (IOException | InterruptedException gone) {
+                // the test has ended and its folder is gone
+            }
+        }, "mindcraft-dev-pace");
+        teller.setDaemon(true);
+        teller.start();
+    }
+
     private static final Pace frame_pace = new Pace();
     private static final Pace tick_pace = new Pace(); // of the client: 50 when it keeps up
     private static final Pace server_pace = new Pace(); // the work of a tick of the world, which has 50 at most
@@ -177,12 +196,15 @@ public final class DevDriver implements ClientModInitializer {
     public void onInitializeClient() {
         String port = System.getenv("MINDCRAFT_DEV_PORT");
         if (port == null) return;
+        FineTimer.keep();
         ClientTickEvents.END_CLIENT_TICK.register(DevDriver::watchHead);
-        ClientTickEvents.END_CLIENT_TICK.register(DevDriver::watchDigging);
-        ClientTickEvents.END_CLIENT_TICK.register(DevDriver::takePicture);
         ClientTickEvents.END_CLIENT_TICK.register(minecraft -> tick_pace.beat());
+        String pace_file = System.getenv("MINDCRAFT_DEV_PACE_FILE");
+        if (pace_file != null) tellPace(Path.of(pace_file));
         ServerTickEvents.START_SERVER_TICK.register(server -> server_tick = System.nanoTime());
         ServerTickEvents.END_SERVER_TICK.register(server -> server_pace.add(System.nanoTime() - server_tick));
+        ClientTickEvents.END_CLIENT_TICK.register(DevDriver::watchDigging);
+        ClientTickEvents.END_CLIENT_TICK.register(DevDriver::takePicture);
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("mindcraft-client-dev", "frames"), (graphics, delta) -> watchFrame());
         Thread thread = new Thread(() -> serve(Integer.parseInt(port)), "mindcraft-dev");
         thread.setDaemon(true);
@@ -329,6 +351,7 @@ public final class DevDriver implements ClientModInitializer {
             }
             // a picture every tick, until it is asked again without a name
             case "film" -> {
+                if (Drawing.WINDOWLESS && request.has("name")) needsWindow(); // nothing is drawn, so each picture would be an old one
                 film = request.has("name") ? request.get("name").getAsString() : null;
                 pictures = 0;
             }

@@ -2,7 +2,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { kill, sleep, start } from './checks.js';
@@ -89,14 +89,14 @@ export async function buildClient({ args = [] } = {}) {
         mkdirSync(path.dirname(file), { recursive: true });
         const wrapper = path.join(mod, process.platform === 'win32' ? 'gradlew.bat' : 'gradlew');
         if (process.platform !== 'win32') spawnSync('chmod', ['+x', wrapper]);
+        const answer = `${file}.${process.pid}.new`; // two workspaces may build the same into one store
         // a machine with a folder of its own for tests has its own Java there as well
         const own_java = process.env.MINDCRAFT_TESTS_HOME ? ['-Porg.gradle.java.installations.auto-detect=false'] : [];
-        const gradle = start(`"${wrapper}"`, ['--console=plain', ...own_java, ...args, `"-PdevClientStore=${store}"`, `"-PdevClientAnswer=${file}.new"`, 'devClient'], { cwd: mod, shell: true });
+        const gradle = start(`"${wrapper}"`, ['--console=plain', ...own_java, ...args, `"-PdevClientStore=${store}"`, `"-PdevClientAnswer=${answer}"`, 'devClient'], { cwd: mod, shell: true });
         const code = await new Promise(resolve => { gradle.on('close', resolve); });
         kill(gradle);
-        if (code || !existsSync(`${file}.new`)) throw new Error(`The test client could not be built.\n${gradle.text.slice(-3000)}`);
-        writeFileSync(file, readFileSync(`${file}.new`));
-        rmSync(`${file}.new`);
+        if (code || !existsSync(answer)) throw new Error(`The test client could not be built.\n${gradle.text.slice(-3000)}`);
+        renameSync(answer, file);
         return known();
     });
 }

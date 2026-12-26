@@ -19,7 +19,9 @@ let client = null;
 let world = null;
 let server_socket = null;
 let listening = false;
-const JVM = ['-Xmx2G'];
+// A game keeps about 300 MB. What it took while it started is given back, since many games run beside each other
+const JVM = ['-Xms64m', '-Xmx1200m', '-XX:MaxHeapFreeRatio=25', '-XX:MinHeapFreeRatio=10', '-XX:G1PeriodicGCInterval=15000',
+    ...(process.env.CLIENT_TEST_JVM?.split(' ').filter(option => option) ?? [])]; // more options for java, to try them
 const ANSWER_S = 60; // the longest the game is given for one answer. It takes a second or so, and more only while a world loads
 
 function listen() {
@@ -69,10 +71,17 @@ export function driver(op, params = {}) {
 
 /** What the game is told by its surroundings when it has no window. */
 function surroundings() {
+    const pace = process.env.MINDCRAFT_TESTS_PACE; // a folder, where a machine that runs many games wants to know how they run
+    return { ...drawing(), ...(pace ? { MINDCRAFT_DEV_PACE_FILE: path.join(pace, `${process.pid}.json`) } : {}) };
+}
+
+function drawing() {
     if (!windowless) return {};
     // sound goes nowhere, by the sound library's own way for that
     const env = { MINDCRAFT_DEV_WINDOWLESS: '1', ALSOFT_DRIVERS: 'null' };
     if (!no_display) return env;
+    // for films, where the owner of the machine allows it
+    if (process.env.CLIENT_TEST_GPU === '1') return { ...env, MINDCRAFT_DEV_NO_DISPLAY: '1', __EGL_VENDOR_LIBRARY_FILENAMES: '/usr/share/glvnd/egl_vendor.d/10_nvidia.json' };
     // the processor does what is left to draw, even if the machine has a graphics card: that may be busy with something else
     return { ...env, MINDCRAFT_DEV_NO_DISPLAY: '1', LIBGL_ALWAYS_SOFTWARE: '1', GALLIUM_DRIVER: 'llvmpipe', LP_NUM_THREADS: '2', EGL_PLATFORM: 'surfaceless',
         __EGL_VENDOR_LIBRARY_FILENAMES: '/usr/share/glvnd/egl_vendor.d/50_mesa.json' };
@@ -174,7 +183,8 @@ export const walking = async () => {
 };
 
 /** Waits until the bot has the controls, or with false until the owner has. */
-export const bot = (on, limit) => until(`control to be the ${on ? 'bot' : 'owner'}'s`, async () => { const now = await status(); return now.bot === on && now; }, limit);
+// A look takes a few milliseconds of each tick, so an answer that takes 7 s on a quiet PC took over 15 on a busy machine
+export const bot = (on, limit = 30) => until(`control to be the ${on ? 'bot' : 'owner'}'s`, async () => { const now = await status(); return now.bot === on && now; }, limit);
 
 /** Puts the player where every topic begins, facing south. */
 export const home = async () => {
