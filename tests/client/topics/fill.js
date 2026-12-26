@@ -4,7 +4,7 @@ import process from 'node:process';
 import { check, section, sleep, until } from '../lib/checks.js';
 import { driver, focus, home, server, status } from '../lib/game.js';
 import { connectApp } from '../lib/outside.js';
-import { task } from './dig.js';
+import { task } from '../lib/task.js';
 
 export const about = 'The bot lays floors and builds walls out of what it carries';
 
