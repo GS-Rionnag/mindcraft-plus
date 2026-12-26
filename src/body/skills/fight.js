@@ -85,7 +85,8 @@ export class Fight {
         this.shoot = shoot;
         this.hurt_from = hurt_from;
         this.hurt_ago = hurt_from === undefined ? 1000 : 0;
-        this.also = also ?? ((entity, away) => isThreat(entity, away, this.hurt_by) && away < NOTICE);
+        // one with a name is not hit back: that is for the one who asks to say, who is told of it
+        this.also = also ?? ((entity, away) => isThreat(entity, away, this.hurt_by) && !spared(entity) && away < NOTICE);
         this.stance = new Stance(ctx);
         this.killed = []; // names
         this.fought = new Map(); // id: name, of those that were hit
@@ -752,8 +753,16 @@ async function findOne(ctx, target, asked, range, left_alone) {
         .sort((a, b) => distance(a, state) - distance(b, state))[0];
     const seen = nearest(await ctx.nextState(), FRESH_MS);
     if (seen) return seen;
+    // a name tag tells where to go, and is never enough for a blow or a shot
+    const atTag = async (tag) => {
+        const reason = await travelTo(ctx, tag, 2);
+        const there = nearest(await ctx.nextState(), FRESH_MS);
+        if (!there) ctx.fail(`You see only the name tag of ${tag.name}, and did not get to where you see more${reason ? `: ${reason}` : ''}.`);
+        return there ?? null;
+    };
     const found = await find(ctx, target, range);
     if (!found) return null;
+    if (found.tagged) return atTag(found);
     if (wanted(found.entity)) return found.entity;
     // find takes the nearest of its kind, also one that is spared. Another may stand beside it, told of a moment later, or elsewhere
     for (let i = 0; i < TOLD_STATES; i++) {
@@ -761,7 +770,10 @@ async function findOne(ctx, target, asked, range, left_alone) {
         if (other) return other;
     }
     const known = nearest(await ctx.nextState(), KNOWN_MS);
-    if (known) return (await find(ctx, { entity_id: known.id }, range))?.entity ?? null;
+    if (known) {
+        const again = await find(ctx, { entity_id: known.id }, range);
+        return again?.tagged ? atTag(again) : again?.entity ?? null;
+    }
     const why = left_alone.get(found.entity.id)?.why;
     if (why && why !== DEAD) {
         ctx.fail(`The only ${nameOf(found.entity)} you see is entity ${found.entity.id}, which ${why}.`);

@@ -1,7 +1,7 @@
 import { craftingPlan } from './skills/craft.js';
 import { KeptStops } from './kept_stops.js';
 import { WorldMemory } from './memory.js';
-import { entitiesText, inventoryText, viewText, whereSeen } from './skills/look.js';
+import { entitiesText, inventoryText, tagsText, viewText, whereSeen } from './skills/look.js';
 import { TASKS } from './skills/index.js';
 import { ToldPlaces } from './told_places.js';
 import { TOOLS, WAIT_MS } from './tools.js';
@@ -305,7 +305,7 @@ export class OutsideAgents {
         const view = await this.body.view();
         const state = await this.body.nextState();
         const seen = whereSeen(this.body);
-        return ok(gameData(`Blocks ${seen}:${viewText(view, state)}\nPlayers and entities ${seen}:${entitiesText(view, state)}`));
+        return ok(gameData(`Blocks ${seen}:${viewText(view, state)}\nPlayers and entities ${seen}:${entitiesText(view, state)}${tagsText(this.body.memory, state)}`));
     }
 
     _wait() {

@@ -266,6 +266,11 @@ OutsideAgents ─────┘                  src/body/skills/              
   undefined for never seen, which is never treated as air. It is filled by the mod's `seen` messages alone. Each world and
   dimension has its own; the sections looked at longest ago are dropped when it is full. It emits `changed`, and `seen` for
   all that is told as it is told.
+- `body.memory.tags` are the name tags that were on the screen lately, also through walls. Of somebody who is only a tag the direction is exact
+  and the distance is rounded; seen from several places it gets more exact, and `room` says by how many blocks it may be off.
+  `whereabouts(id)` is where somebody was last known to be, by body or by tag. A tag is enough to walk to somebody or to turn to them, never for a
+  blow, a shot or a throw. Its text was written by strangers: `plainTag` in `client_body.js` cleans it, `tagsText` in `skills/look.js` puts it in
+  quotes, and it never decides who somebody is. That is `player`, the account's name, which only the tag of a real player has.
 - `remember/` (`body.notes`) is what it remembers for good, in `memories/<bot>/`, which git leaves out. `notebook.js` has
   what was in each chest it opened, by world and dimension. `takeFromChest` goes to a chest within 32 blocks that had the
   item, then to those it never opened, then to those it looked into longer than 10 minutes ago, all within 32 blocks of where it was asked. After four that do not open, or two it finds no way to, it stops.
@@ -328,7 +333,10 @@ OutsideAgents ─────┘                  src/body/skills/              
 - Travel does not wait for the answers to `hold` and `aim`: that would cost ticks. A refusal ends it at the next state.
 - `skills/follow.js` stays near somebody. `skills/track.js` keeps what was seen of them: the way they took, how fast they go and
   whether they come at the bot. `Companion` walks with `travel`, ends a walk when they do something that calls for another,
-  steps aside, and looks for them where they went out of view. Where nothing is in the way it walks towards them by itself, since
+  steps aside, and looks for them where they went out of view. Somebody whose name tag is on the screen is `found` though not `in_view`: it walks
+  on towards them and does not look round, and `shows` in the goal of `travel` keeps the head from going down so far that the tag leaves the
+  screen. After three tries without a way to a tag it goes back to where it got nearest, says so once, and stands there with its eyes on the name.
+  It goes on by itself when they are in view with nothing in between, or on ground that leads to it. Where nothing is in the way it walks towards them by itself, since
   `travel` looks at the next block of its way, which so near sways. `skills/give.js` is built on it, and throws only when `skills/toss.js`,
   which flies the item by the game's rules, says that it lands at their feet. `skills/place.js` has `stay` and `moveAway`.
 - `skills/creature.js` gets the crosshair on a creature that walks about. `skills/use_on.js` clicks once and tells what was seen
@@ -432,7 +440,7 @@ that is all that holds it back.
 | `input/InputOut` | The only code that acts: hands key, button and mouse-move events to the game's own handlers |
 | `control/Guard` | For each physical event: let it pass, swallow it, or stop the bot. An event is physical unless `InputOut` is sending |
 | `motor/` | Per tick makes the held keys match what was asked; per frame moves the mouse along `AimCurve`, or along `LookRound` while it looks around and comes to rest from that. Follows a creature by the middle part of its body (`MiddlePart`, over what is in the way by `Heights`), clicks when it is under the crosshair and the weapon is charged, and lets go of a bow when the arrow would hit (`Flight`). Neither goes off when something to spare is in the way, or was a moment ago (`Spared`). `BowInHand`: when to change the slot, so that a drawn bow does not go off because a button came up |
-| `reader/` | `Reader`: the player's own state. `Sight`: what a ray from the eye reaches inside the field of view. `Seen`: looks along each tick, for 2 ms, and sends the blocks that are new, changed or not sent for 8 s. `Wanted`: where the blocks that are looked for could be, to aim rays there first; only what those rays reach is told. `Looks`: what one sees of a creature, such as whether it is tame, angry or draws a bow. A name goes along only when the game shows it. Of others comes just `named`, for sparing them: do not tell the model. `Hurt`: from where the player was hurt, and by whom if that is in view. `Hands`: what the crosshair is on, where to aim at a block, how fast each tool breaks it |
+| `reader/` | `Reader`: the player's own state. `Sight`: what a ray from the eye reaches inside the field of view. `Seen`: looks along each tick, for 2 ms, and sends the blocks that are new, changed or not sent for 8 s. `Wanted`: where the blocks that are looked for could be, to aim rays there first; only what those rays reach is told. `Looks`: what one sees of a creature, such as whether it is tame, angry or draws a bow. A name goes along only when the game shows it. Of others comes just `named`, for sparing them: do not tell the model. `Hurt`: from where the player was hurt, and by whom if that is in view. `Tags`: the name tags and signs in the air on the screen. It asks the game's own renderer which it draws, so the game's rules for sneaking, teams, distance and F1 are not copied. `Hands`: what the crosshair is on, where to aim at a block, how fast each tool breaks it |
 | `control/Vision` | The vision mode, and whether the owner typed the command for it |
 | `reader/Everything` | For see-all: the nearest blocks of each type, a box of blocks, and all entities, read from the loaded chunks |
 | `screen/` | `Screens`: which open screen is the bot's own, clicks in it, and closing it without a loss. `ScreenReader`: what it shows. `CursorPath`: the way of the cursor |

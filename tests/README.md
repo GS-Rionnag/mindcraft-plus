@@ -43,6 +43,10 @@ server has must add up. `client/hands.js` does the same kind of thing for diggin
 on loopback alone. `PLAYERS_TIMES=5 PLAYERS_SCENES=walk,give npm run test:client -- players` does two of its scenes five times each.
 `client/topics/use.js` does the same for tools and trading, with `USE_TIMES` and `USE_SCENES`.
 
+`client/topics/tags.js` compares the name tags that the mod tells of with a picture of the game, and follows a friend whose tag shows through walls.
+`TAGS_SCENES=all TAGS_TIMES=10 TAGS_BEFORE=1 npm run test:client -- tags` does every scene ten times without the tags and with them. The same scenes in
+the simulator, in a few minutes: `node tests/unit/tag_numbers.js`.
+
 `client/fights.js` fights zombies, skeletons, spiders and creepers by day and night, one and several, in survival on normal difficulty,
 is stopped by the owner halfway, and walks through fire, lava and enemies with the reflexes on: `node tests/client/fights.js [--times 5] [case ...]`, and `--list` names the cases. It says for each how
 often the bot won and died. `tests/unit/fight.test.js` plays the same decisions against simulated creatures in seconds, and `fight_hard.test.js` what went wrong once.

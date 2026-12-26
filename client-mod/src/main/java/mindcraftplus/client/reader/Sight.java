@@ -98,9 +98,14 @@ public final class Sight {
     }
 
     boolean inView(Vec3 point) {
+        return point.distanceToSqr(eye) <= range * range && onScreen(point);
+    }
+
+    /** Whether it is between the edges of the screen, at any distance. */
+    boolean onScreen(Vec3 point) {
         Vec3 to = point.subtract(eye);
         double depth = to.dot(forward);
-        return depth > 0 && to.lengthSqr() <= range * range
+        return depth > 0
             && Math.abs(to.dot(right)) <= depth * tanSide && Math.abs(to.dot(up)) <= depth * tanUp;
     }
 
@@ -246,7 +251,7 @@ public final class Sight {
         return block;
     }
 
-    private boolean sees(Entity entity) {
+    boolean sees(Entity entity) {
         if (entity.isInvisibleTo(player)) return false;
         AABB box = entity.getBoundingBox();
         Vec3 middle = box.getCenter();
