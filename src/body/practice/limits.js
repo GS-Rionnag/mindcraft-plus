@@ -9,6 +9,16 @@ const FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../h
 
 // the least and the most each can be
 const LIMITS = {
+    look_reaction_ms: [0, 2000],
+    look_reaction_varies_ms: [0, 1000],
+    look_speed: [30, 1000],
+    look_again_speed: [30, 1000],
+    look_speed_varies_percent: [0, 50],
+    look_speed_up_ms: [50, 2000],
+    look_slow_down_ms: [100, 2000],
+    look_height_drift: [0, 20],
+    look_off_middle_percent: [0, 80],
+    look_off_middle_varies_percent: [0, 20],
     run_view_up: [-10, 10],
     run_view_down: [5, 35],
     run_view_slope: [5, 35],

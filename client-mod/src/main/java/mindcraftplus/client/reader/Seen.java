@@ -130,8 +130,12 @@ public final class Seen {
         return n;
     }
 
-    /** Looks for a moment. @return the message for Node, or null when there is nothing new. */
-    public JsonObject tick(Minecraft minecraft) {
+    /**
+     * Looks for a moment.
+     * @param turning the head turns fast, so entities are told every tick: some would be half across the view otherwise
+     * @return the message for Node, or null when there is nothing new
+     */
+    public JsonObject tick(Minecraft minecraft, boolean turning) {
         world(minecraft);
         tick++;
         all = vision.seesAll();
@@ -142,7 +146,7 @@ public final class Seen {
         nextNear = look(sight, eye, pos, 0, near, nextNear, start + NANOS_PER_TICK / 2);
         if (!all) rays(sight, start + NANOS_PER_TICK * 3 / 4);
         nextFar = look(sight, eye, pos, near, offsets.length, nextFar, start + NANOS_PER_TICK);
-        JsonArray entities = tick % ENTITIES_EVERY != 0 ? null : all ? Everything.entities(ENTITIES_ALL) : sight.entities();
+        JsonArray entities = !turning && tick % ENTITIES_EVERY != 0 ? null : all ? Everything.entities(ENTITIES_ALL) : sight.entities();
         return message(entities);
     }
 
