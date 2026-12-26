@@ -538,15 +538,17 @@ class Follower extends Companion {
      */
     async _walkBehind(watch) {
         const { track } = this;
-        let aimed = null, from = null, since = 0, closed = 0, way = null, rests = false;
+        let aimed = null, from = null, since = 0, closed = 0, way = null, rests = false, slowly = 0;
         for (;;) {
             const state = await this.ctx.nextState();
             // in the air there is nothing to decide
             if (!state.on_ground && !state.in_water && !state.climbing) continue;
             const left = watch(state);
             const gap = this.gap(state);
+            // who only slows down to stop is that slow for a moment too
+            slowly = track.moving && track.speed < SNEAKS ? slowly + 1 : 0;
+            const slow = slowly > 10;
             // they turned and it cut the corner. To leave here would be to stand until they are some way off, and to run after them
-            const slow = track.speed < SNEAKS;
             // with no space between letting go and going on, it tapped the key several times a second
             rests = gap <= this.keep - SLIDES || rests && gap < this.keep - (slow ? 0 : SLIDES - 0.3);
             if (!left && rests && track.moving && track.in_view && state.on_ground && !track.nears(state, COMING)) {
