@@ -344,12 +344,12 @@ test('only the strip behind a step down of one block is taken for ground without
         assert.equal(memory.learned, before);
         return found;
     };
-    assert.deepEqual(strip(), { x: 0, y: 63, z: 0, name: 'stone', bottom: 0, top: 1, guessed: true });
+    assert.deepEqual(strip(), { x: 0, y: 63, z: 0, name: 'stone', bottom: 0, top: 1, guessed: true, beyond: [1, 0] });
     for (const [what, changes, then] of [
         ['air was seen there', { '0,63,0': AIR }], ['the ground beyond was not seen', { '1,63,0': null }], ['the edge was not seen', { '-1,64,0': null }],
         ['the air over it was not seen', { '0,64,0': null }], ['a step of two', { '-1,65,0': STONE }], ['a strip two wide', { '1,63,0': null, '2,63,0': STONE }], ['lower beyond', { '1,63,0': AIR, '1,62,0': STONE }],
         ['water beside it', { '0,63,1': WATER }], ['lava round the corner', { '1,63,1': LAVA }], ['lava beyond', { '2,63,0': LAVA }], ['a cactus beside it', { '0,64,-1': CACTUS }], ['what is under it was seen', { '0,62,0': STONE }],
-        ['somebody dug beside it', { '0,63,1': STONE }, { '0,63,1': AIR }], ['the step itself was dug', { '0,64,0': STONE }, { '0,64,0': AIR }],
+        ['somebody dug beside it', { '0,63,1': STONE }, { '0,63,1': AIR }], ['it is a hole one block to the side', { '0,63,1': AIR, '0,62,1': AIR }], ['the step itself was dug', { '0,64,0': STONE }, { '0,64,0': AIR }],
     ]) assert.equal(strip(changes, then), undefined, what);
 });
 
@@ -378,6 +378,15 @@ test('over a hidden hole that shows only as it runs off the edge it goes on, and
         assert.equal(reason, null);
         for (const state of trace) assert.ok(state.y > level(Math.floor(state.z)) - 1, `it fell in at ${state.z.toFixed(1)}`);
     }));
+});
+
+test('where the way turns on the strip behind a step it does not come down in a hole there', async () => {
+    // steps every six blocks, each with a trench behind it. From here it ran along one, saw the hole beside it, and went down on the next block of it
+    const level = (at) => 110 - Math.max(0, Math.floor((at + 1) / 6));
+    const world = new SimWorld((_, at) => at > 1 && level(at) !== level(at - 1) ? level(at) - 12 : level(at));
+    const { trace, reason } = await go(world, [-20, 105, 37], { radius: 1, start: { x: 0.4269, y: 111, z: 0.5822 } });
+    assert.equal(reason, null);
+    for (const state of trace) assert.ok(state.y > level(Math.floor(state.z)) - 1, `it fell in at ${state.z.toFixed(1)}`);
 });
 
 test('past the corner of a flight of steps is no straight line up it', () => {

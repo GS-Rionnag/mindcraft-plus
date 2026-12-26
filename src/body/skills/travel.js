@@ -119,6 +119,7 @@ class Traveller {
             wasOpened: (x, y, z) => this.memory.wasOpened(x, y, z),
         };
         this.guesses = new Map(); // the strips behind a step that it took for ground, and what is beyond each
+        this.looked_at = new Set(); // those of them that it looked at, since the way ends or turns on them
         this.crossing = null; // the point beyond one that is a hole after all, on the way over it
         const guess = (x, y, z, key) => {
             const strip = behindStep(seen, x, y, z);
@@ -336,6 +337,13 @@ class Traveller {
         }
         if (this._hanging()) return 'you are in the air and do not come down. You may be flying, or sitting on something';
         if (this._overHole()) return undefined;
+        const guess = this.standing && !this.replan && this._turnsOnGuess();
+        if (guess && !this.looked_at.has(guess.key)) { // once: when it does not show, looking on does not help
+            this.looked_at.add(guess.key);
+            await this._lookFor(guess);
+            this.replan = true;
+            return undefined;
+        }
         // what is walked to has moved
         if (this.plan && distance(goal, this.planned_goal) > 1.5) this.replan = true;
         if (this.plan?.status === 'partial' && this.memory.learned !== this.learned && this._careless()) {
@@ -381,6 +389,19 @@ class Traveller {
     }
 
     /**
+     * A strip that was only taken for ground is run across. Where the way ends or turns on it, it comes down right on it, and so it has
+     * to be seen first. @returns {{x, y, z} | null} the strip to look at, once that is near.
+     */
+    _turnsOnGuess() {
+        const move = this.moves[this.index];
+        if (!move || flatDistance(middle(move.to), this.state) > 2.5) return null;
+        const [x, y, z] = move.to, next = this.moves[this.index + 1]?.to;
+        const beyond = this.guesses.get(`${x},${y - 1},${z}`);
+        if (!beyond || this.memory.get(x, y - 1, z) || next?.[0] === x + beyond[0] && next[2] === z + beyond[1]) return null;
+        return { x: x + 0.5, y: y - 0.1, z: z + 0.5, key: `${x},${y - 1},${z}` };
+    }
+
+    /**
      * The strip behind a step was taken for ground, and shows to be a hole when it is all but over it. To brake then is what makes it
      * fall in: at the speed it has it comes down beyond. Only when it is slow enough does it hold on to the edge.
      * @returns {boolean} whether that is what it does now.
@@ -407,7 +428,8 @@ class Traveller {
             const [x, z] = [Math.floor(at.x), Math.floor(at.z)];
             const beyond = this.guesses.get(`${x},${y - 1},${z}`);
             const strip = this.memory.get(x, y - 1, z);
-            if (!beyond || !strip || strip.top !== undefined) return false;
+            // when it is not seen yet, and was to come down right on it, it goes over it as well
+            if (!beyond || (strip ? strip.top !== undefined : !this._turnsOnGuess())) return false;
             if (this.speed < 0.1 && state.on_ground) {
                 this.hold(['sneak']);
                 this.replan = true;
