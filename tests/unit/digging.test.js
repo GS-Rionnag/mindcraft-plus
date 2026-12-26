@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { apart, bestView, leanTo } from '../../src/body/skills/line.js';
 import { TASKS } from '../../src/body/skills/index.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
-import { gameClock, inTurn } from './helpers/game_clock.js';
 import { SimWorld } from './helpers/sim_body.js';
 import { SimMiner } from './helpers/sim_miner.js';
 
@@ -14,7 +13,6 @@ async function play(build, name, params, { start = {}, seed = 17, watch = () => 
     const world = new SimWorld();
     build(world);
     const body = new SimMiner(world, start, () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
-    const setClock = gameClock(body);
     body.on('state', () => {
         watch(body, world);
         if (body.trace.length < 2400 || !body.has_control) return;
@@ -24,13 +22,13 @@ async function play(build, name, params, { start = {}, seed = 17, watch = () => 
     try {
         return { ...await new TaskRunner(body, TASKS).run(name, params), body, world };
     } finally {
-        setClock();
         body.stop();
     }
 }
 const collect = (build, type, num, options) => play(build, 'collectBlocks', { type, num }, options);
 const middle = (list) => list.toSorted((a, b) => a - b)[list.length >> 1];
 const rock = w => w.fill(-6, 64, 3, 8, 70, 14, 'stone');
+const walked = ({ trace }) => trace.reduce((sum, s, i) => sum + (i ? Math.hypot(s.x - trace[i - 1].x, s.z - trace[i - 1].z) : 0), 0);
 const names = (body) => new Set(body.broken.map(text => text.split(',')[3]));
 
 /** What line.js needs of a memory: everything in these places, and air around them. */
@@ -98,7 +96,7 @@ test('a tunnel goes round a corner, and nothing beside or behind it breaks', asy
         w.fill(0, 64, 9, 0, 65, 9, 'oak_planks'); // behind the last one before the corner
         w.fill(6, 64, 8, 6, 65, 8, 'oak_planks'); // and behind the last of all
     };
-    for (const { status, message, body } of await inTurn([1, 17, 99], seed => collect(build, 'coal_ore', 22, { seed }))) {
+    for (const { status, message, body } of await Promise.all([1, 17, 99].map(seed => collect(build, 'coal_ore', 22, { seed })))) {
         assert.equal(status, 'done', message);
         assert.deepEqual([...names(body)], ['coal_ore']);
         assert.ok(middle(body.pauses) <= 7, body.pauses.join(' '));
@@ -112,7 +110,7 @@ test('a vein gives all of its ore, also what fell into the hole behind', async (
         w.fill(-1, 64, 3, 1, 65, 3, 'iron_ore');
         w.fill(0, 65, 4, 1, 66, 4, 'iron_ore');
     };
-    for (const { status, message, body } of await inTurn([1, 3, 5, 1234], seed => collect(build, 'iron_ore', 9, { seed }))) {
+    for (const { status, message, body } of await Promise.all([1, 3, 5, 1234].map(seed => collect(build, 'iron_ore', 9, { seed })))) {
         assert.equal(status, 'done', message);
         assert.deepEqual([...names(body)], ['iron_ore']);
         assert.equal(body.presses, 1);
@@ -169,7 +167,6 @@ test('a tunnel that was filled up again since is dug to its end, though the way 
     const world = new SimWorld();
     const body = new SimMiner(world, {}, () => 0.4);
     const runner = new TaskRunner(body, TASKS);
-    const setClock = gameClock(body);
     const results = [];
     try {
         for (let i = 0; i < 3; i++) {
@@ -182,7 +179,6 @@ test('a tunnel that was filled up again since is dug to its end, though the way 
             results.push(await runner.run('collectBlocks', { type: 'coal_ore', num: 22 }));
         }
     } finally {
-        setClock();
         body.stop();
     }
     assert.deepEqual(results.map(({ status }) => status), ['done', 'done', 'done'], results.at(-1).message);
@@ -252,6 +248,76 @@ test('where trees touch it goes back to a trunk that it began, and looks for one
     }
 });
 
+test('leaves that somebody put there are not cut open to look for a trunk', async () => {
+    const built = {
+        'a hedge': w => w.fill(5, 64, 1, 6, 65, 8, 'oak_leaves'),
+        'a high hedge': w => w.fill(5, 64, 1, 7, 67, 8, 'oak_leaves'),
+        'a roof on walls': w => {
+            w.fill(5, 64, 3, 9, 66, 7, 'oak_planks');
+            w.fill(6, 64, 4, 8, 66, 6, 'air');
+            w.fill(5, 64, 5, 5, 65, 5, 'air');
+            w.fill(5, 67, 3, 9, 69, 7, 'oak_leaves');
+        },
+        'a garden with a hedge round it': w => {
+            w.fill(-6, 64, -4, 8, 65, 9, 'oak_leaves');
+            w.fill(-5, 64, -3, 7, 65, 8, 'air');
+            w.fill(0, 64, 4, 0, 67, 4, 'oak_log');
+        },
+        'a roof on posts': w => {
+            for (const [x, z] of [[5, 3], [9, 3], [5, 7], [9, 7]]) w.fill(x, 64, z, x, 65, z, 'cobblestone_wall');
+            w.fill(5, 66, 3, 9, 66, 7, 'oak_leaves');
+        },
+        'a thick roof on posts': w => {
+            for (const [x, z] of [[5, 3], [9, 3], [5, 7], [9, 7]]) w.fill(x, 64, z, x, 65, z, 'oak_fence');
+            w.fill(5, 66, 3, 9, 67, 7, 'oak_leaves');
+        },
+    };
+    for (const [what, build] of Object.entries(built)) for (const seed of [1, 2, 3]) {
+        const { status, body } = await collect(w => {
+            w.fill(0, 64, 4, 0, 67, 4, 'oak_log');
+            build(w);
+        }, 'wood', 8, { seed });
+        assert.equal(status, 'failed', what);
+        assert.ok(walked(body) < 15, `${what}: walked ${walked(body)}`);
+        assert.deepEqual(body.broken.filter(text => !text.endsWith('oak_log')), [], what);
+    }
+});
+
+test('a bent tree is one tree: it does not look up each of its columns again', async () => {
+    const acacia = (w, x, z) => {
+        w.fill(x, 64, z, x, 66, z, 'acacia_log');
+        for (const [dx, y] of [[1, 67], [2, 68], [2, 69], [-1, 66], [-2, 67]]) w.set(x + dx, y, z, 'acacia_log');
+        w.fill(x, 70, z - 2, x + 4, 70, z + 2, 'acacia_leaves');
+        w.fill(x + 1, 71, z - 1, x + 3, 71, z + 1, 'acacia_leaves');
+        w.fill(x - 4, 68, z - 1, x - 1, 68, z + 1, 'acacia_leaves');
+    };
+    for (const seed of [1, 2, 3, 4]) {
+        let nodded = 0;
+        let before = null;
+        const { status, message } = await collect(w => {
+            for (const [x, z] of [[2, 6], [2, 17], [13, 6]]) acacia(w, x, z);
+        }, 'wood', 16, { seed, watch: ({ pitch }) => {
+            nodded += Math.abs(pitch - (before ?? pitch));
+            before = pitch;
+        } });
+        assert.equal(status, 'done', message);
+        assert.ok(nodded < 1100, `seed ${seed}: up and down ${nodded.toFixed(0)}`);
+    }
+});
+
+test('leaves over a cliff, a lake or lava are left alone', async () => {
+    for (const over of ['air', 'water', 'lava']) {
+        const { body } = await collect(w => {
+            w.fill(0, 64, 4, 0, 68, 4, 'oak_log');
+            w.fill(4, 40, -10, 14, 63, 20, 'air');
+            if (over !== 'air') w.fill(4, 58, -10, 14, 63, 20, over);
+            w.fill(5, 65, 2, 9, 68, 6, 'oak_leaves');
+        }, 'wood', 10, { seed: 1 });
+        assert.ok(walked(body) < 20, `${over}: walked ${walked(body).toFixed(0)}`);
+        assert.ok(body.trace.every(({ y }) => y > 63.5), over);
+    }
+});
+
 test('a block that breaks fast counts also when the view was still on its way to it', async () => {
     // the first look at these is a little off, and it breaks during the second
     for (const [x, z] of [[-3, 6], [6, 5], [0, 6], [2, 4], [5, 4], [0, 7], [-5, 3], [-4, 8]]) {
@@ -271,7 +337,6 @@ test('sand that it stands on when all else is fetched is dug from beside it', as
         world.fill(0, 64, 4, 0, 66, 4, 'sand');
         let next = seed;
         const body = new SimMiner(world, { x: 0.5 + (seed % 4) * 0.2 }, () => (next = (next * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
-        const setClock = gameClock(body);
         for (const name of ['partOf', 'blocksAt']) {
             const ask = body[name].bind(body);
             body[name] = async (...params) => {
@@ -284,7 +349,6 @@ test('sand that it stands on when all else is fetched is dug from beside it', as
             const { status, message } = await new TaskRunner(body, TASKS).run('collectBlocks', { type: 'sand', num: 3 });
             assert.equal(status, 'done', `seed ${seed}: ${message}`);
         } finally {
-            setClock();
             body.stop();
         }
     }
