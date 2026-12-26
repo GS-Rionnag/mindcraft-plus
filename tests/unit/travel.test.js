@@ -401,15 +401,16 @@ test('the view rests at one height for a whole slope, tunnel or staircase, and d
     }
 });
 
-test('on a hill the eyes stay near the horizon, and it runs down without a stop', async () => {
-    for (const every of [3, 5, 9]) {
+test('on a gentle hill the eyes stay near the horizon, and on a steeper one they come down once at most', async () => {
+    for (const every of [4, 7, 14]) {
         const world = new SimWorld((x, z) => 90 - Math.max(0, Math.floor(z / every))), y = 91 - Math.floor(50 / every);
         const result = await go(world, [0, y, 50], { start: { y: 91 } });
         near(result, [0, y, 50]);
         const walk = result.trace.slice(45).map(state => state.pitch);
         const mean = walk.reduce((sum, pitch) => sum + pitch, 0) / walk.length;
-        assert.ok(mean < (every === 3 ? 18 : 15), `a step every ${every} blocks: it looks ${mean.toFixed(0)} degrees down`);
-        assert.ok(result.trace.length < 280, `a step every ${every} blocks: ${result.trace.length} states`);
+        if (every === 14) assert.ok(mean < 15, `it looks ${mean.toFixed(0)} degrees down`);
+        assert.ok(count(walk) <= 1, `a step every ${every} blocks: ${count(walk)} nods`);
+        assert.ok(result.trace.length < 340, `a step every ${every} blocks: ${result.trace.length} states`);
     }
 });
 

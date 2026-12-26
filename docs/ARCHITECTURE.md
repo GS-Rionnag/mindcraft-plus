@@ -256,11 +256,12 @@ OutsideAgents ─────┘                  src/body/skills/              
 - `skills/walk.js` has `goTo` and `travelTo(ctx, target, near)`, which other skills use to get somewhere. `skills/travel.js`
   does the work: it asks the planner in `path/` for moves over the memory, heads for the furthest block of them that a
   straight line leads to (`skills/ground.js`), and does jumps over gaps, swimming, ladders and doors one at a time. It plans
-  again when a block on the way is not what it was, when it is off the way or stuck, and when a way that ended at the edge of
+  again when a block on the way is not what it was, when it is off the way or stuck, on a way round or through water when it has seen more, and when a way that ended at the edge of
   what was seen can go on.
 - On the way the eyes rest near the horizon, where a person looks: `runView` in `skills/run_view.js`, the one place that says how
-  high, for every skill that walks. That holds on hills too. What an edge hides it
-  does not look down for: it comes into view by walking on. In a tunnel they rest lower, for all of it, since each bend has more ground
+  high, for every skill that walks. On a slope down one step hides the next. There they come down once, where the ground behind a
+  step has to show, and stay there until the slope ends. What a single edge hides it does not look down for: it comes into view by
+  walking on. Going about in search of a way it looks at the ground near it. In a tunnel they rest lower, for all of it, since each bend has more ground
   not seen yet: up and down again at every bend is a nod. After a look up, as on a staircase, they stay up for a few blocks.
   While no way is known to a goal far below, they go down to it, or it runs past the hole or the water that leads there. `tests/unit/run_view.test.js` and `travel.test.js` hold it to that.
   Eyes that are low after digging come up only as far as the near thing it goes to next. At a door they stay where they are if that
