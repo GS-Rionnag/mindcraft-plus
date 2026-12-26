@@ -98,8 +98,11 @@ export class Approach {
 }
 
 const watched = new WeakMap();
+/** What a stand-in for a body has the body itself under, so that one watcher does for all of them. */
+export const REAL = Symbol('the body itself');
 /** The one that watches for this body, from the first time it is asked for. */
 export function approachOf(body) {
+    body = body[REAL] ?? body;
     if (!watched.has(body)) watched.set(body, new Approach(body));
     return watched.get(body);
 }

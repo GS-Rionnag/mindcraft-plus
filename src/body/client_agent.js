@@ -57,11 +57,11 @@ export function modelProblem({ model }) {
 
 // what the shared agent code keeps on a mineflayer bot. It holds no part of the game
 class AgentRecord extends EventEmitter {
-    constructor(modes) {
+    constructor(modes, shares) {
         super();
         this.output = '';
         this.interrupt_code = false;
-        this.modes = new ClientModes(modes);
+        this.modes = new ClientModes(modes, shares);
     }
 }
 
@@ -360,7 +360,7 @@ export class ClientAgent extends Agent {
         const { mind, known } = this.see_all.open(id, this, this.load_mem || !this.start_with);
         if (old) old.gone = true;
         this.mind = mind;
-        mind.bot = new AgentRecord();
+        mind.bot = new AgentRecord(undefined, this.sight_mind.bot.modes); // one switch: the reflexes know of no minds
         const stopped = mind.kept.get('brain');
         mind.cut = { task: null, goal: null, turn: false, ...stopped };
         this.period = goes_on && !stopped ? this._newPeriod() : null;
@@ -598,7 +598,7 @@ export class ClientAgent extends Agent {
                 hunger: state.food,
             },
             action: { current, kind, thinking, isIdle: this.isIdle() },
-            modes: { summary: '', list: [] },
+            modes: { summary: '', list: this.bot.modes.getList() },
             vision: this.body.sees_all ? 'see-all' : 'sight',
         };
     }

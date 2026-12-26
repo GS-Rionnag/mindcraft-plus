@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { ClientModes, Reflexes } from '../../src/body/reflexes.js';
 import { TASKS } from '../../src/body/skills/index.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
+import { cave, roofed } from './helpers/flooded.js';
 import { SimWorld } from './helpers/sim_body.js';
 import { SimFight } from './helpers/sim_fight.js';
 
@@ -155,11 +156,16 @@ test('a choice holds between two tasks too, and the next task waits for that', (
 
 test('what matters most comes first', () => among([], async ({ body, reflexes, modes }) => {
     await body.nextState();
-    const state = { ...body.state, hurt: undefined };
+    const state = { ...body.state, hurt: undefined, on_ground: true };
     const name = (changes, ...rest) => reflexes.react({ ...state, ...changes }, ...rest)?.name;
     assert.equal(name({}), undefined);
     assert.equal(name({ in_lava: true, on_fire: true }), 'lava');
+    assert.equal(name({ on_fire: true }), undefined, 'nothing to put it out with');
+    assert.match(reflexes.note(), /on fire, and there is no water near/);
+    reflexes.items = [{ slot: 1, name: 'water_bucket' }];
+    reflexes.rest = {};
     assert.equal(name({ on_fire: true }), 'fire');
+    assert.equal(name({ on_fire: true, on_ground: false }), undefined, 'not in the middle of a jump');
     assert.equal(name({ on_fire: true }, 5), undefined, 'not while it does that');
     assert.equal(name({ health: 2, food: 1 }), undefined, 'low health alone is no reflex');
     assert.equal(name({ in_lava: true, gamemode: 'creative' }), undefined);
@@ -180,12 +186,11 @@ test('it goes up for air in time, the earlier the deeper it is', () => among([],
     assert.equal(due(200), undefined);
     assert.equal(due(50), 'air');
     depth = 20;
-    assert.equal(due(200), 'air');
+    assert.equal(due(180), 'air');
     reflexes._notice({ ...body.state, in_water: true, air: 30 });
     reflexes._notice({ ...body.state, in_water: true, air: 34 });
     assert.equal(reflexes.react({ ...body.state, in_water: true, air: 34 }), null, 'it breathes');
-    const open = reflexes._openWater({ x: 3.5, z: 0.5, eye: 64.1 });
-    assert.equal(Math.abs(open.x - 3.5), 1, 'beside the lid over it');
+    assert.equal(reflexes.react({ ...body.state, in_water: true, air: 20 }, 0, false, new Set(['air'])), null, 'the walker finds its way to air itself');
 }));
 
 test('a player who hits it is told of also in a task that nobody drives', () => among([at('player', 0.5, 8)], async ({ body, runner }) => {
@@ -228,6 +233,130 @@ test('under a lid with one hole it comes up through that in time', async () => {
         assert.match(message, /came up to breathe/);
         assert.ok(least > 0 && body.health === 20, `air ${least}, health ${body.health}`);
     }, { world, start: { x: 0.5, y: 64, z: 8, pitch: 20 } });
+});
+
+test('what the reflexes do in random flooded caves: a walk through them drowns no more than without', async () => {
+    let clock = 0;
+    mock.method(performance, 'now', () => clock += 0.2);
+    for (const [make, seeds] of [[cave, [25]], [roofed, [9]]]) for (const seed of seeds) {
+        const { world, start, goal } = make(seed);
+        await among([], async ({ body, runner }) => {
+            let least = 20;
+            body.on('state', ({ health }) => { least = Math.min(least, health); });
+            await runner.run('goTo', { target: { block_loc: goal }, closeness: 1 }, me);
+            for (let i = 0; i < 200 && body.has_control; i++) await body.nextState(); // the driver thinks
+            assert.equal(least, 20, `${make.name} ${seed}`);
+        }, { world, start, items: [] });
+    }
+});
+
+/** Burns as in the game: for 8 seconds after it was in flames. */
+function burning(body, for_ticks = 0) {
+    let burns = for_ticks;
+    body.on_tick = () => {
+        const { x, y, z } = body.player.pos;
+        const flames = [-0.29, 0.29].some(dx => [-0.29, 0.29].some(dz => body.world.kind(...[x + dx, y + 0.01, z + dz].map(Math.floor)).seen.name === 'fire'));
+        if (flames) burns = 160;
+        body.on_fire = burns-- > 0;
+        if (flames && body.ticks % 10 === 0) body.hurt = { count: body.hurt.count + 1, kind: 'inFire' };
+        body.in_flames = (body.in_flames ?? 0) + flames;
+    };
+}
+const wait = { run: async (ctx) => { for (let i = 0; i < 160; i++) await ctx.nextState(); } };
+
+test('out of flames it steps to the side that is safe, wherever it looks', async () => {
+    for (const pitch of [0, 25, 50]) for (const edge of ['lava', 'air']) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const world = new SimWorld();
+        const side = [2 * dx, 2 * dz]; // a pool or a pit two blocks from the middle
+        world.fill(side[0] - 1 + dx, 45, side[1] - 1 + dz, side[0] + 1 + dx, 63, side[1] + 1 + dz, edge);
+        world.fill(-1, 64, -1, 1, 64, 1, 'fire');
+        await among([], async ({ body, runner }) => {
+            burning(body);
+            runner.tasks = { wait };
+            const { message } = await runner.run('wait', {}, me);
+            const { x, y, z } = body.player.pos;
+            const what = `${edge} at ${dx} ${dz}, pitch ${pitch}: ${message}, at ${x.toFixed(1)} ${y.toFixed(1)} ${z.toFixed(1)}`;
+            assert.match(message, /stepped out of it/, what);
+            assert.ok(y === 64 && body.in_flames < 70, `${what}, ${body.in_flames} ticks in it`);
+        }, { world, start: { x: 0.5, y: 64, z: 0.5, yaw: 40, pitch }, items: [] });
+    }
+});
+
+test('burning it still jumps over gaps, and tells once that it knows no water', async () => {
+    const world = new SimWorld(() => 40);
+    for (const z of [-3, 5, 13]) world.fill(-1, 60, z, 1, 63, z + 4, 'stone');
+    await among([], async ({ body, runner }) => {
+        burning(body, 200);
+        const { status, message } = await runner.run('goTo', goal(16), me);
+        assert.equal(status, 'done', message);
+        assert.equal(message.match(/no water near/g).length, 1);
+    }, { world, start: { x: 0.5, y: 64, z: -1.5 }, items: [] });
+});
+
+test('a player it was told to fight is no news, nor is a blow at the owner or one of long ago', () => among([at('player', 0.5, 6)], async ({ body, runner, reflexes }) => {
+    await body.nextState();
+    const hit = () => reflexes._notice({ ...body.state, hurt: { count: (reflexes.hurts ?? 0) + 1, kind: 'player', by: 100 } });
+    hit();
+    assert.equal(reflexes.note(), null, 'the owner played');
+    await runner.run('goTo', goal(1), me);
+    hit();
+    assert.equal(reflexes.note(true), null);
+    assert.equal(reflexes.note(), null, 'and it is not kept for later');
+    hit();
+    mock.timers.tick(6000);
+    assert.equal(reflexes.note(), null);
+    hit();
+    assert.match(reflexes.note(), /hit you/);
+}));
+
+test('against a bank that is too high it does not say it got out of the lava', async () => {
+    const world = new SimWorld();
+    world.fill(-3, 64, 5, 3, 64, 11, 'stone');
+    world.fill(-2, 62, 6, 2, 63, 10, 'lava');
+    world.fill(-2, 64, 6, 2, 64, 10, 'air');
+    await among([], async ({ body, reflexes }) => {
+        // it hops: out of the lava for a while, but never on the ground
+        let i = 0;
+        const ctx = { body, nextState: async () => ({ ...await body.nextState(), on_ground: false, in_water: false, in_lava: i++ % 24 < 10 }) };
+        await body.takeControl();
+        assert.match((await reflexes._leaveLava(ctx)).text, /cannot get out/);
+    }, { world, start: { x: 0.5, y: 63, z: 8 } });
+});
+
+test('after a reflex the skill has its view again and asks for its keys anew, and one watcher does for all tasks', () => among([], async ({ body, runner, reflexes }) => {
+    let once = true;
+    const held = [];
+    reflexes.react = (state) => {
+        if (!once || state.z < 3) return null;
+        once = false;
+        return { level: 5, name: 'test', run: async (ctx) => {
+            await ctx.body.aimAlong(90, 0);
+            for (let i = 0; i < 12; i++) await ctx.nextState();
+            return {};
+        } };
+    };
+    const hold = body.hold.bind(body);
+    body.hold = (keys, ...rest) => {
+        held.push([keys.join(), Math.abs(body.yaw)]);
+        return hold(keys, ...rest);
+    };
+    const { status } = await runner.run('goTo', goal(12), me);
+    assert.equal(status, 'done');
+    const sideways = held.filter(([keys, yaw]) => /^forward(,sprint)?$/.test(keys) && yaw > 45);
+    assert.deepEqual(sideways, [], 'it does not walk on while it looks elsewhere');
+    const watchers = () => body.listenerCount('state');
+    await runner.run('keepAway', { seconds: 1 }, me);
+    const before = watchers();
+    for (let i = 0; i < 5; i++) await runner.run('keepAway', { seconds: 1 }, me);
+    assert.equal(watchers(), before);
+}));
+
+test('two minds have one switch, each with its own log', () => {
+    const sight = new ClientModes(), see_all = new ClientModes(undefined, sight);
+    see_all.setOn('self_preservation', false);
+    assert.equal(sight.isOn('self_preservation'), false);
+    see_all.behavior_log = 'what see-all showed';
+    assert.equal(sight.flushBehaviorLog(), '');
 });
 
 test('the modes as the commands and the web page use them', () => {

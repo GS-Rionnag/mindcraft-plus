@@ -240,8 +240,10 @@ OutsideAgents ─────┘                  src/body/skills/              
   before the enemy is down, so with them it does not jump. `node tests/unit/criticals.js 40` compares simulated fights with and without. What blows do, for the choice of the weapon and for what the model is told, is in `skills/foes.js`.
 - `reflexes.js` is what the bot does without being asked, and `ClientModes` the modes that switch it, with the interface of the ones in
   `modes.js`. `react(state, above, fights)` says what to do about a state, and `TaskRunner` asks it whenever a skill waits for the next
-  one (`TaskContext.nextState`), and between two tasks of a driver. It is done while the skill waits; then the keys, view and slot are as
-  the skill had them and it goes on, knowing nothing of it. A skill must therefore judge by the state it gets, not by the one before it.
+  one (`TaskContext.nextState`), and between two tasks of a driver. It is done while the skill waits; then the view and slot are as
+  the skill had them, and it goes on. It does not walk on by itself, since it stands elsewhere now: a skill that remembers which keys it holds
+  looks at `ctx.disturbed`, as `Stance` and `Traveller` do. A skill must judge by the state it gets, not by the one before it. What a skill sees to
+  itself is in `ctx.sees_to`: a walk finds its own way to air and out of flames, and no reflex comes in for those. In mid-jump only lava does.
   Only something that matters more interrupts a reflex. It never takes control: without it nobody is asked. A task that fights itself
   is marked `fights` in `TASKS`.
 - By itself the bot only gets out of lava, fire and water without air, and away from a creeper that hisses. What to do about any other

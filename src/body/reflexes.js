@@ -1,6 +1,9 @@
 import { isLit, isThreat, spared } from './skills/foes.js';
 import { getAway } from './skills/evade.js';
-import { KEYS } from './skills/footwork.js';
+import { KEYS, along, step } from './skills/footwork.js';
+import { AirSearch, SWIM_STATES, swimLength, wayUp } from './skills/air.js';
+import { lineOver } from './skills/ground.js';
+import { toAir } from './skills/travel.js';
 import { Fight } from './skills/fight.js';
 import { HOTBAR, selectSlot } from './skills/hands.js';
 import { distance, flatDistance, settle, yawTo } from './skills/look.js';
@@ -18,16 +21,17 @@ const HISSING = 7; // blocks from a lit creeper, which goes out beyond that
 const NEAR = 16; // blocks at which an enemy counts for the health to get away at
 const TELL_PLAYER_MS = 10_000;
 const WATER = 12; // blocks to go to put out a fire. It burns out by itself in the time a longer way takes
-const RISES = 0.12; // blocks a tick, of a swimmer with jump held
-const SWIMS = 0.09; // blocks a tick to the side
 const SPARE_AIR = 40; // ticks
 const LEAST_AIR = 100; // of 300. With so little it goes up however near the air seems, since what it remembers over it can be wrong
 const OUT_OF_FIRE = 3; // ticks. For a moment the game shows no flames in between
 const UNSEEN_ABOVE = 60; // ticks more when what is over the water was not seen: it may be a lid
 const LOOKS_FOR_AIR = 100; // ticks more under a lid, when no way out is known
+const SEARCHES_FROM = 250; // ticks of air left from which a way out from under a lid is looked for
+const SEARCH_MS = 3; // of a state, for that
 const DOUSES = 14; // ticks water needs to run over the flames around
-const OUT = 10; // ticks out of the lava after which it is out. A swimmer bobs
-const BREATHES = 200; // of 300. With so much it goes on
+const FLAMES_MS = 1000; // for so long after flames hurt it, it stands in them, though their block is not in view
+const STEPS_FAR = 6; // blocks it looks for a way out of the flames
+const HIT_MS = 5000; // after which a player's blow is no news any more
 
 const MODES = {
     self_preservation: 'Get out of lava and fire, up for air, and away from a creeper that is about to blow up. Interrupts all tasks.',
@@ -37,9 +41,10 @@ const CHOICES = ['kill', 'away', 'ignore'];
 
 /** The modes there are when playing through the owner's client, with the interface of the ModeController in modes.js. */
 export class ClientModes {
-    constructor(profile = {}) {
+    /** @param {ClientModes} [shares] - another with the same switches. The log is not shared: each mind has its own. */
+    constructor(profile = {}, shares) {
         this.behavior_log = '';
-        this.on = Object.fromEntries(Object.entries(ON).map(([name, on]) => [name, profile?.[name] ?? on]));
+        this.on = shares?.on ?? Object.fromEntries(Object.entries(ON).map(([name, on]) => [name, profile?.[name] ?? on]));
     }
     exists(name) { return Object.hasOwn(MODES, name); }
     isOn(name) { return !!this.on[name]; }
@@ -76,11 +81,13 @@ export class Reflexes {
         if (hurt && this.hurts !== null && hurt.count > this.hurts) {
             this.hurt = { at: Date.now(), by: hurt.by, kind: hurt.kind };
             const by = hurt.by === undefined ? undefined : this.body.memory.entity(hurt.by);
-            if (by?.player !== undefined || hurt.kind === 'player') this.hit_by = by?.player ?? null;
+            if (this.body.has_control && (by?.player !== undefined || hurt.kind === 'player')) this.hit_by = { name: by?.player ?? null, at: Date.now() };
+            if (hurt.kind === 'inFire' || hurt.kind === 'hotFloor') this.felt = { at: Date.now(), x: state.x, z: state.z };
         }
         this.hurts = hurt?.count ?? null;
         this.sinks = state.in_water && state.air < this.air;
         this.air = state.air;
+        if (!state.on_fire) this.told_fire = false;
         if (state.on_ground && !state.in_lava && !state.on_fire) this.safe = { x: state.x, y: state.y, z: state.z };
         if (this.body.has_control && Date.now() > (this.looked ?? 0)) { // into the pockets, now and then
             this.looked = Date.now() + 2000;
@@ -107,21 +114,27 @@ export class Reflexes {
      * @param {Object} state
      * @param {number} [above] - only what matters more than this, the level of what is being done about another thing.
      * @param {boolean} [fights] - the task deals with creatures itself.
+     * @param {Set<string>} [sees_to] - what else it deals with itself: 'air', 'flames'.
      * @returns {{level: number, name: string, run: function(Object): Promise<{text, end}>} | null} run takes a context as a skill does.
      *   text says what happened, and end is true when the task should not go on.
      */
-    react(state, above = 0, fights = false) {
+    react(state, above = 0, fights = false, sees_to = NOTHING) {
         if (state.dead || state.gamemode === 'creative' || state.gamemode === 'spectator') return null;
         const all = [];
         const add = (level, name, run) => { if (level > above && Date.now() > (this.rest[name] ?? 0)) all.push({ level, name, run }); };
+        // in the air the keys are what brings it over a gap
+        const steady = state.on_ground || state.in_water || state.climbing;
         if (this.modes.isOn('self_preservation')) {
             if (state.in_lava) add(6, 'lava', ctx => this._leaveLava(ctx));
-            else if (state.on_fire) add(5, 'fire', ctx => this._putOut(ctx));
-            if (this.sinks && state.air <= this._airNeeded(state)) add(6, 'air', ctx => this._breathe(ctx));
-            if (!fights && this._around(state).some(entity => isLit(entity) && entity.away < HISSING)) add(3, 'creeper', ctx => this._backOff(ctx));
+            else if (state.on_fire && steady && above < 5) {
+                const work = this._fireWork(state, sees_to);
+                if (work) add(5, work.name, ctx => work.run(ctx));
+            }
+            if (this.sinks && !sees_to.has('air') && state.air <= this._airNeeded(state)) add(6, 'air', ctx => this._breathe(ctx));
+            if (!fights && steady && this._around(state).some(entity => isLit(entity) && entity.away < HISSING)) add(3, 'creeper', ctx => this._backOff(ctx));
         }
         const { choice } = this;
-        if (choice && !fights) {
+        if (choice && !fights && steady) {
             const covered = this._covered(state);
             const low = choice.leave !== undefined && state.health <= choice.leave && [...covered, ...this._enemies(state)].some(({ away }) => away < NEAR);
             if (low || choice.do === 'away' && covered.length) add(2, 'away', ctx => this._getAway(ctx, low));
@@ -130,13 +143,18 @@ export class Reflexes {
         return all.sort((a, b) => b.level - a.level)[0] ?? null;
     }
 
-    /** A line for the driver about a player who hit the bot, or null. Nothing is done about it: it may be a mistake or a game. */
-    note() {
-        const { hit_by } = this;
-        this.hit_by = undefined;
-        if (hit_by === undefined || Date.now() - (this.players.get(hit_by) ?? 0) < TELL_PLAYER_MS) return null;
-        this.players.set(hit_by, Date.now());
-        return `${hit_by === null ? 'A player you did not see' : `The player ${hit_by}`} hit you. You did nothing about it. Tell the owner who it was.`;
+    /**
+     * A line for the driver about what nothing is done about, or null: a fire that cannot be put out, or a player who hit the bot, which may
+     * be a mistake or a game.
+     * @param {boolean} [fights] - the task deals with who hits it, and tells of it.
+     */
+    note(fights = false) {
+        const { hit_by, fire_note } = this;
+        this.hit_by = this.fire_note = undefined;
+        if (fire_note) return fire_note;
+        if (fights || !hit_by || Date.now() - hit_by.at > HIT_MS || Date.now() - (this.players.get(hit_by.name) ?? 0) < TELL_PLAYER_MS) return null;
+        this.players.set(hit_by.name, Date.now());
+        return `${hit_by.name === null ? 'A player you did not see' : `The player ${hit_by.name}`} hit you. You did nothing about it. Tell the owner who it was.`;
     }
 
     _around(state) {
@@ -204,54 +222,25 @@ export class Reflexes {
         return { text: `A creeper was about to blow up, and you ${away ? 'got away from it' : 'backed off'}. ${healthOf(await ctx.nextState())}` };
     }
 
-    /** Ticks of air it takes to get up from here, as far as the water above was seen. */
+    /** Ticks of air it takes to get to air from here, as far as was seen. */
     _airNeeded(state) {
         const { memory } = this.body;
-        const [x, y, z] = [state.x, state.eye, state.z].map(Math.floor);
-        let up = 0;
-        while (up < 24 && memory.get(x, y + up, z)?.liquid) up++;
-        const need = Math.max(LEAST_AIR, up / RISES + SPARE_AIR);
-        const over = memory.get(x, y + up, z);
-        if (!over) return need + UNSEEN_ABOVE;
-        if (over.top === undefined || state.air > need + 12 / SWIMS + LOOKS_FOR_AIR) return need;
-        // under a lid
-        const to = this._openWater(state);
-        return need + (to ? flatDistance(to, state) / SWIMS : LOOKS_FOR_AIR);
+        const from = [state.x, state.y + 0.2, state.z].map(Math.floor);
+        const needs = (length) => Math.max(LEAST_AIR, length * SWIM_STATES + SPARE_AIR);
+        const up = wayUp(memory, from);
+        if (up) return needs(up.length) + (up.unseen ? UNSEEN_ABOVE : 0);
+        // under a lid, round corners. That is looked for a little in each state, and again now and then, since it moves and sees more
+        if (state.air > SEARCHES_FROM) return LEAST_AIR;
+        if (!this.search || Date.now() > this.search.until) this.search = { until: Date.now() + 1000, way: new AirSearch(memory, from, state.air / SWIM_STATES) };
+        const { way } = this.search;
+        way.advance(SEARCH_MS);
+        return way.way ? needs(swimLength([way.from, ...way.way.cells])) : LEAST_AIR + LOOKS_FOR_AIR;
     }
 
-    /** Up, or first to where the way up is open. */
+    /** To the nearest air, as one who walks does it. */
     async _breathe(ctx) {
-        const { body } = ctx;
-        let state = await ctx.nextState();
-        for (let i = 0; i < 300 && state.in_water && state.air < BREATHES; i++) {
-            const to = this._openWater(state);
-            // a hole one block wide lets the body through only when it is under its middle
-            const aside = to && flatDistance(to, state) > 0.15;
-            if (i % 4 === 0) await body.aimAlong(aside && flatDistance(to, state) > 0.7 ? yawTo(state, to) : state.yaw, to ? -20 : -60);
-            await body.hold(aside ? ['jump', ...keysTo(state, to)] : ['jump']);
-            state = await ctx.nextState();
-        }
-        await body.hold([]);
-        const out = state.air > 0 && (!state.in_water || state.air >= BREATHES);
-        return { end: !out, text: `You were running out of air and ${out ? 'came up to breathe' : 'could not get up to breathe'}. ${healthOf(state)}` };
-    }
-
-    /** The nearest place to come up: water with nothing over it. */
-    _openWater(state) {
-        const { memory } = this.body;
-        const [x0, y0, z0] = [state.x, state.eye, state.z].map(Math.floor);
-        let best = null, least = Infinity;
-        for (let x = x0 - 8; x <= x0 + 8; x++) for (let z = z0 - 8; z <= z0 + 8; z++) {
-            const away = Math.hypot(x + 0.5 - state.x, z + 0.5 - state.z);
-            if (away >= least) continue;
-            for (let y = y0; y < y0 + 24; y++) {
-                const block = memory.get(x, y, z);
-                if (block?.liquid) continue;
-                if (block && block.top === undefined && y > y0) [best, least] = [{ x: x + 0.5, y, z: z + 0.5 }, away];
-                break;
-            }
-        }
-        return best;
+        const out = await toAir(ctx);
+        return { end: !out, text: `You were running out of air and ${out ? 'came up to breathe' : 'could not get up to breathe'}. ${healthOf(ctx.body.state)}` };
     }
 
     /** Swims to the nearest solid ground that was seen, or back to where it last stood. */
@@ -261,16 +250,17 @@ export class Reflexes {
         // every half second costs two hearts, so it keeps to one shore, and goes there with the keys while the view still turns
         let to = null;
         const been = new Set(); // where it was in lava there is no ground, whatever it remembers
-        for (let i = 0, out = 0; i < 200 && out < OUT && !(state.on_ground && !state.in_lava); i++) {
+        // out only where it stands: against a bank that is too high it hops out of the lava and falls back in
+        const isOut = () => !state.in_lava && (state.on_ground || state.in_water || state.climbing);
+        for (let i = 0; i < 200 && !isOut(); i++) {
             if (state.in_lava) been.add(`${Math.floor(state.x)},${Math.floor(state.z)}`);
             if (!to || !this._stands(to) || been.has(`${Math.floor(to.x)},${Math.floor(to.z)}`)) to = this._shore(state, been) ?? this.safe;
             if (to && i % 4 === 0) await body.aimAlong(yawTo(state, to), Math.min(Math.max(state.pitch, -10), 10));
             await body.hold(to ? ['jump', ...keysTo(state, to)] : ['jump']);
             state = await ctx.nextState();
-            out = state.in_lava ? 0 : out + 1;
         }
         await body.hold([]);
-        if (state.in_lava) return { end: true, text: 'You are in lava and cannot get out.' };
+        if (!isOut()) return { end: true, text: 'You are in lava and cannot get out.' };
         return { text: `You fell into lava and got out. Your health is ${Math.round(state.health)} of 20.` };
     }
 
@@ -295,67 +285,131 @@ export class Reflexes {
         return best;
     }
 
-    /** Into water, seen near by or out of a bucket, and at least out of the fire. */
-    async _putOut(ctx) {
+    /** What there is to do about burning: {name, run}, or null. Then nothing is touched, and note() tells why. */
+    _fireWork(state, sees_to) {
+        const { memory } = this.body;
+        if (Date.now() > (this.rest.fire ?? 0)) {
+            const bucket = this.items?.find(({ name, slot }) => name === 'water_bucket' && slot < HOTBAR);
+            if (bucket && !/nether/.test(state.dimension)) return { name: 'fire', run: ctx => this._pour(ctx, bucket) };
+            const water = memory.nearest('water', state, WATER);
+            const lava = water && memory.nearest('lava', state, WATER + 3);
+            const beside = !!lava && distance(water, lava) < 3;
+            if (water && !beside) return { name: 'fire', run: ctx => this._intoWater(ctx, water) };
+            this.rest.fire = Date.now() + 1000; // it may come to know some
+            if (!this.told_fire) this.fire_note = `You are on fire, and ${beside ? 'the only water near has lava beside it' : 'there is no water near that you know of'}. ${healthOf(state)}`;
+            this.told_fire = true;
+        }
+        return !sees_to.has('flames') && this._inFlames(state) ? { name: 'flames', run: ctx => this._stepOut(ctx) } : null;
+    }
+
+    /** Whether flames hurt it a moment ago, where it still is. What burns at the feet is seldom in view, and the memory may say air there. */
+    _feels({ x, z }) {
+        const { felt } = this;
+        return !!felt && Date.now() - felt.at < FLAMES_MS && Math.hypot(x - felt.x, z - felt.z) < 0.5;
+    }
+
+    /** Whether it stands in flames, seen or felt. */
+    _inFlames(state) {
+        const { memory } = this.body;
+        return this._feels(state) || [-0.3, 0.3].some(dx => [-0.3, 0.3].some(dz => /fire$/.test(memory.get(...[state.x + dx, state.y + 0.01, state.z + dz].map(Math.floor))?.name ?? '')));
+    }
+
+    async _pour(ctx, bucket) {
         const { body } = ctx;
         this.rest.fire = Date.now() + 4000; // what cannot be put out burns out
         let state = await ctx.nextState();
-        const lost = (now) => `Your health is ${Math.round(now.health)} of 20.`;
-        const put_out = async (states) => {
-            for (let i = 0; i < states && state.on_fire; i++) state = await ctx.nextState();
-            return !state.on_fire;
+        await selectSlot(ctx, bucket.slot);
+        await body.aimAlong(state.yaw, 88);
+        await settle(ctx, 15);
+        await click(ctx);
+        state = await ctx.nextState();
+        for (let i = 0; i < 12 && state.on_fire; i++) state = await ctx.nextState();
+        const out = !state.on_fire;
+        // taken up at once it leaves the flames around, and there is no way out between them
+        for (let i = 0; out && i < DOUSES; i++) state = await ctx.nextState();
+        await click(ctx); // and takes the water up again
+        await body.aimAlong(state.yaw, 15);
+        return out ? { text: `You were on fire and put it out with your water bucket. ${healthOf(state)}` } : {};
+    }
+
+    async _intoWater(ctx, water) {
+        const { body } = ctx;
+        this.rest.fire = Date.now() + 4000;
+        let state = await ctx.nextState();
+        // it stops when it is out
+        const own = Object.create(ctx);
+        let out = 0, wet = false;
+        own.nextState = async () => {
+            state = await ctx.nextState();
+            wet ||= state.in_water;
+            out = state.on_fire ? 0 : out + 1;
+            if (out >= OUT_OF_FIRE) throw new Out();
+            return state;
         };
-        const bucket = this.items?.find(({ name, slot }) => name === 'water_bucket' && slot < HOTBAR);
-        if (bucket && !/nether/.test(state.dimension)) {
-            await selectSlot(ctx, bucket.slot);
-            await body.aimAlong(state.yaw, 88);
-            await settle(ctx, 15);
-            await click(ctx);
-            const out = await put_out(12);
-            // taken up at once it leaves the flames around, and there is no way out between them
-            for (let i = 0; out && i < DOUSES; i++) state = await ctx.nextState();
-            await click(ctx); // and takes the water up again
-            await body.aimAlong(state.yaw, 15);
-            if (out) return { text: `You were on fire and put it out with your water bucket. ${lost(state)}` };
+        try {
+            await travelTo(own, { name: 'water', point: { x: water.x + 0.5, y: water.y, z: water.z + 0.5 } }, 0.5);
+            for (let i = 0; i < 20; i++) await own.nextState();
+        } catch (error) {
+            if (!(error instanceof Out)) throw error;
         }
-        const water = body.memory.nearest('water', state, WATER);
-        const lava = body.memory.nearest('lava', state, WATER + 3);
-        if (water && !(lava && distance(water, lava) < 3)) {
-            const middle = { x: water.x + 0.5, y: water.y, z: water.z + 0.5 };
-            // it stops when it is out
-            const own = Object.create(ctx);
-            let out = 0;
-            own.nextState = async () => {
-                state = await ctx.nextState();
-                out = state.on_fire ? 0 : out + 1;
-                if (out >= OUT_OF_FIRE) throw new Out();
-                return state;
-            };
-            try {
-                await travelTo(own, { name: 'water', point: middle }, 0.5);
-                await put_out(20);
-            } catch (error) {
-                if (!(error instanceof Out)) throw error;
+        await body.hold([]);
+        if (state.on_fire) return { text: `You are on fire and did not get to the water you know of. ${healthOf(state)}` };
+        return { text: `You were on fire ${wet ? 'and put it out in water' : 'until it burned out'}. ${healthOf(state)}` };
+    }
+
+    /** Out of the flames, by steps over ground that was seen to bear and to be safe. Fire counts as free there: it stands in it already. */
+    async _stepOut(ctx) {
+        const { body } = ctx;
+        const memory = { get: (...at) => { const block = body.memory.get(...at); return block && /fire$/.test(block.name) && !/campfire/.test(block.name) ? { ...block, name: 'air', top: undefined, bottom: undefined } : block; } };
+        let state = await ctx.nextState();
+        let heading, looks = 0;
+        for (let i = 0, clear = 0; i < 80; i++) {
+            const { to, yaw } = this._nextToFlames(memory, state, heading) ?? {};
+            clear = to || this._isBurning(state) || this._feels(state) ? 0 : clear + 1;
+            if (clear > 2) break;
+            const wish = to && { x: to.x - state.x, z: to.z - state.z };
+            const keys = wish && step(memory, state, wish, { look: Math.min(1.6, Math.hypot(wish.x, wish.z) + 0.3) })?.keys;
+            heading = keys ? yaw : undefined;
+            await body.hold(keys ?? []);
+            // the ground around has to be seen, and a person looks where the fire is
+            if (!keys && clear === 0 && i % 10 === 0) {
+                if (looks > 4) break;
+                await body.aimAlong(state.yaw + (looks++ ? 80 : 0), 50);
             }
-            await body.hold([]);
-            if (!state.on_fire) return { text: `You were on fire and put it out in water. ${lost(state)}` };
+            state = await ctx.nextState();
         }
-        // no water: only out of the flames
-        const [x, y, z] = [state.x, state.y, state.z].map(Math.floor);
-        if (HOT.test(body.memory.get(x, y, z)?.name ?? '')) {
-            const to = this._shore(state);
-            if (to) {
-                await body.aimAlong(yawTo(state, to), 15);
-                await body.hold(['forward']);
-                for (let i = 0; i < 25 && flatDistance(to, state) > 0.4; i++) state = await ctx.nextState();
-                await body.hold([]);
+        await body.hold([]);
+        const out = !this._isBurning(state) && !this._feels(state);
+        if (!out) this.rest.flames = Date.now() + 2000;
+        return { text: `You stood in fire and ${out ? 'stepped out of it' : 'know no safe way out of it'}. ${healthOf(state)}` };
+    }
+
+    /** Whether there are flames where it stands, as far as was seen. */
+    _isBurning({ x, y, z }) {
+        const names = [-0.35, 0.35].flatMap(dx => [-0.35, 0.35].map(dz => this.body.memory.get(...[x + dx, y + 0.01, z + dz].map(Math.floor))?.name));
+        return names.some(name => name === undefined || /fire$/.test(name));
+    }
+
+    /** The nearest place beside the flames to which a straight and safe line leads: {to, yaw}. None when it stands in no flames, or knows of none. */
+    _nextToFlames(memory, state, heading) {
+        if (!this._isBurning(state) && !this._feels(state)) return null;
+        let best = null;
+        for (let i = 0; i < 16; i++) {
+            const yaw = i * 22.5, way = along(yaw);
+            const line = lineOver(memory, state, { x: state.x + way.x * STEPS_FAR, z: state.z + way.z * STEPS_FAR }, 0.05);
+            for (let away = 0.5; away <= line.length; away += 0.25) {
+                const to = { x: state.x + way.x * away, y: state.y, z: state.z + way.z * away };
+                if (this._isBurning(to) || this._feels(to)) continue;
+                const worth = away + (heading === undefined || heading === yaw ? 0 : 0.5);
+                if (!best || worth < best.worth) best = { to, yaw, worth };
+                break;
             }
-            return { text: `You stood in fire and stepped out of it. ${lost(state)}` };
         }
-        return state.on_fire ? { text: `You are on fire, and there is no water near that you know of. ${lost(state)}` } : {};
+        return best;
     }
 }
 
+const NOTHING = new Set();
 const HOT = /lava|fire$|magma|campfire|cactus|sweet_berry|wither_rose/;
 class Out extends Error {}
 

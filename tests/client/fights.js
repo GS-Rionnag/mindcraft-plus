@@ -546,6 +546,24 @@ const SCENES = {
         return `${end}, health ${Math.round(body.state.health)}: ${message}`;
     },
     /** At the bottom of a pool, once open and once with a lid that has one hole: up for air before it runs out. */
+    /** It stands and waits, and the ground around begins to burn. Two blocks off, on a side by turns, is lava or a pit. */
+    async fire_edge(round) {
+        await reset({ kit: 'fists' });
+        const [dx, dz] = [[1, 0], [-1, 0], [0, 1], [0, -1]][round % 4], pit = round % 2 === Math.floor(round / 4) % 2;
+        await server(`fill -4 ${G - 1} -4 4 ${G - 1} 4 netherrack`);
+        await server(`fill ${3 * dx - 1} ${G - (pit ? 3 : 2)} ${3 * dz - 1} ${3 * dx + 1} ${G - 1} ${3 * dz + 1} ${pit ? 'air' : 'lava'}`);
+        await server(`tp @p 0.5 ${G} 0.5 ${Math.floor(Math.random() * 360) - 180} ${[0, 25, 50][round % 3]}`);
+        await sleep(500);
+        const task = run('stay', { seconds: 12 });
+        await sleep(700);
+        await server(`fill -1 ${G} -1 1 ${G} 1 fire`);
+        const { message } = await task;
+        const low = Math.min(...trace.map(({ y }) => y)), hot = trace.some(({ in_lava }) => in_lava);
+        await server(`fill -4 ${G} -4 4 ${G} 4 air replace fire`);
+        await server(`fill -5 ${G - 3} -5 5 ${G - 2} 5 dirt`);
+        if (hot || low < G - 0.5 || !/stepped out of it/.test(message)) throw new Error(`${hot ? 'it was in the lava' : `lowest at ${low.toFixed(1)}`}: ${message}`);
+        return `${pit ? 'pit' : 'lava'}: health ${Math.round(body.state.health)}. ${message.replaceAll('\n', ' ')}`;
+    },
     async air(round) {
         await reset({ kit: 'fists' });
         await server(`fill -4 ${G - 1} 4 4 ${G + 7} 12 glass`);
@@ -668,6 +686,7 @@ const ABOUT = {
     spare_two_high: 'The same in a room two blocks high, where there is hardly a jump',
     enderman: 'The bot fights beside an enderman and must not make it angry',
     dig: 'The bot digs, a zombie comes, the bot fights it and digs on',
+    fire_edge: 'The ground burns around the bot, with lava or a pit two blocks off, and it has to step out on a safe side',
     fire: 'The ground burns under the bot, and it has to put itself out',
     lava: 'The bot is pushed into lava and has to get out',
     air: 'The bot stands at the bottom of a pool and has to come up for air',

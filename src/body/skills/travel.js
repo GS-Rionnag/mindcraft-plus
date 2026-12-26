@@ -135,6 +135,13 @@ class Traveller {
         const before = this.state;
         this.state = await this.ctx.nextState();
         if (this.error) throw this.error;
+        // a reflex came in between: it stands elsewhere, looks elsewhere, and no key is held
+        if (before && this.ctx.disturbed !== this.disturbed) {
+            this.held = '?';
+            this.aimed = null;
+            this._forgetPlan();
+        }
+        this.disturbed = this.ctx.disturbed;
         const { state } = this;
         this.velocity = before ? { x: state.x - before.x, y: state.y - before.y, z: state.z - before.z } : { x: 0, y: 0, z: 0 };
         this.speed = Math.hypot(this.velocity.x, this.velocity.z);
@@ -1303,8 +1310,26 @@ class Traveller {
  */
 export async function travel(ctx, goal, { stay = false, search, stray } = {}) {
     const traveller = new Traveller(ctx, goal, search, stray);
-    const reason = await traveller.run(stay);
-    const { water } = traveller;
-    await ctx.body.hold(water === 'afloat' || water === 'no air' ? ['jump'] : []);
-    return { reason, water };
+    // it finds its way to air and out of flames itself. A reflex that came in would know less of the way
+    const own = ['air', 'flames'];
+    own.forEach(name => ctx.sees_to?.add(name));
+    try {
+        const reason = await traveller.run(stay);
+        const { water } = traveller;
+        await ctx.body.hold(water === 'afloat' || water === 'no air' ? ['jump'] : []);
+        return { reason, water };
+    } finally {
+        own.forEach(name => ctx.sees_to?.delete(name));
+    }
+}
+
+/** For one who is not travelling: to the nearest air, and stays there until it has its breath back. @returns {Promise<boolean>} whether it got there. */
+export async function toAir(ctx) {
+    const traveller = new Traveller(ctx, () => ({ ...ctx.body.state, radius: 1 }));
+    traveller.rescuing = true;
+    await traveller.next();
+    traveller.under = traveller.state.in_water && traveller.state.air < FULL_AIR;
+    const there = await traveller._toAir();
+    await ctx.body.hold(traveller.state.in_water ? ['jump'] : []);
+    return there;
 }
