@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { filmed, giveCardBack, goFirst, likeOthers, takeCard, takeEncoder, whenNeeded } from './card.js';
+import { goFirst, leave, likeOthers, takeCard, takeEncoder, whenNeeded } from './card.js';
 
 const dir = path.join(process.env.MINDCRAFT_TESTS_DIR || path.join(tmpdir(), 'mindcraft-plus-tests'), 'tests');
 const file = path.join(dir, `${Date.now()}-${process.pid}.json`);
@@ -301,20 +301,17 @@ async function startVideo(res, params) {
 }
 
 /** The card is for others again once the game is off it, some seconds after the video. */
-const leaveCard = () => setTimeout(async () => {
-    if (video || opening) return;
-    if (filmed()) return goFirst(false);
-    let still;
-    try {
-        still = (await game.look('status', {})).card;
-    } catch {
-        still = !!test.video; // it may be busy. When it is gone, nothing is left on the card
-    }
-    if (video || opening) return;
-    if (still) return leaveCard();
-    giveCardBack();
-    await goFirst(false);
-}, 1000).unref();
+const leaveCard = () => leave({
+    watched: () => !!video,
+    opens: () => opening > 0,
+    async still() {
+        try {
+            return (await game.look('status', {})).card;
+        } catch {
+            return !!test.video; // it may be busy. When it is gone, nothing is left on the card
+        }
+    },
+});
 
 async function answer(req, res) {
     // a web page can reach this port too, but not with the token, and browsers say which page it is
