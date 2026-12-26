@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { giveCardBack, goFirst, takeCard, takeEncoder } from './card.js';
 
 const dir = path.join(process.env.MINDCRAFT_TESTS_DIR || path.join(tmpdir(), 'mindcraft-plus-tests'), 'tests');
 const file = path.join(dir, `${Date.now()}-${process.pid}.json`);
@@ -144,9 +145,6 @@ export function watchRunner(runner) {
 /** Where the page reaches this very test, for tests of the page. */
 export const door = () => ({ port: test.port, token, video: test.video });
 
-/** Whether this test shows how the bot plays, as far as it has said so. */
-export const showsBot = () => !test.tool;
-
 /** The library's own: whether the game that runs can give a video, for the page. */
 export const givesVideo = quietly(can => {
     if (test.video === can) return;
@@ -203,6 +201,7 @@ async function picture(width, fps) {
 const STATE_MS = 100;
 const CONNECT_MS = 5000;
 let video = null; // {stop(why, again), got(n)}
+let opening = 0; // requests that wait to hear whether the card is free
 
 /** A packet of the video: a length of all that follows, the length of the JSON, the JSON, and the picture. */
 function packed(about, picture = Buffer.alloc(0)) {
@@ -234,9 +233,21 @@ export function packets(each) {
 }
 
 /** The game sends its video to a port of its own, and it goes on from here with the state of the game. */
-function startVideo(res, params) {
+async function startVideo(res, params) {
     if (!test.video) return res.writeHead(503).end();
     video?.stop('Somebody else opened it', false);
+    opening++;
+    const free = await takeCard().finally(() => { opening--; });
+    if (res.destroyed) return leaveCard(); // nobody waited for it
+    video?.stop('Somebody else opened it', false); // two asked at once
+    if (!free) return res.writeHead(200, { 'content-type': 'application/octet-stream' }).end(packed({ end: 'The graphics card is busy with other things now', again: true }));
+    const giveEncoderBack = await takeEncoder();
+    goFirst(true);
+    if (res.destroyed || video) { // somebody came later and was quicker
+        giveEncoderBack?.();
+        leaveCard();
+        return res.end(packed({ end: 'Somebody else opened it', again: false }));
+    }
     let socket = null, fresh = null, told = 0;
     const incoming = listenFor(from => {
         incoming.close();
@@ -266,7 +277,9 @@ function startVideo(res, params) {
             clearTimeout(late);
             incoming.close();
             socket?.destroy(); // which tells the game
+            giveEncoderBack?.();
             res.end(packed({ end: why, again }));
+            leaveCard();
         },
     };
     const late = setTimeout(() => mine.stop('The game gives no pictures now', true), CONNECT_MS);
@@ -278,9 +291,24 @@ function startVideo(res, params) {
         const size = Object.fromEntries(['width', 'height', 'fps'].map((name, i) => [name, Number(params.get(name)) || [1280, 720, 60][i]]));
         res.writeHead(200, { 'content-type': 'application/octet-stream' });
         res.flushHeaders();
-        game.look('video', { port: incoming.address().port, ...size }).catch(error => mine.stop(error.message, true));
+        game.look('video', { port: incoming.address().port, by_card: !!giveEncoderBack, ...size }).catch(error => mine.stop(error.message, true));
     });
 }
+
+/** The card is for others again once the game is off it, some seconds after the video. */
+const leaveCard = () => setTimeout(async () => {
+    if (video || opening) return;
+    let still;
+    try {
+        still = (await game.look('status', {})).card;
+    } catch {
+        still = !!test.video; // it may be busy. When it is gone, nothing is left on the card
+    }
+    if (video || opening) return;
+    if (still) return leaveCard();
+    giveCardBack();
+    await goFirst(false);
+}, 1000).unref();
 
 async function answer(req, res) {
     // a web page can reach this port too, but not with the token, and browsers say which page it is
@@ -288,7 +316,7 @@ async function answer(req, res) {
     const url = new URL(req.url, 'http://127.0.0.1');
     try {
         if (url.pathname === '/video') {
-            startVideo(res, url.searchParams);
+            await startVideo(res, url.searchParams);
         } else if (url.pathname === '/video/got') {
             video?.got(Number(url.searchParams.get('n')) || 0);
             res.writeHead(204).end();

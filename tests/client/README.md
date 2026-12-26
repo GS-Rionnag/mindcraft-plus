@@ -26,11 +26,14 @@ pictures are drawn by the processor.
 
 ## Pictures
 
-**Video.** On the machine without a screen up to four games at once draw on its graphics card, so that whoever opens one on the page of
-all tests sees it as a smooth video, 1280x720 at 60 pictures a second, or 30 when the game cannot keep up. `lib/card.js` says which get a
-place: games that show how the bot plays, first come first served, and games of a series only two of the four. The others are drawn by the
-processor, a picture now and then, since each takes a tenth of a second of the game. Nothing of a video is made while nobody watches.
-`node tests/client/video.js` checks it and measures what it costs the game.
+**Video.** On the machine without a screen the processor draws, a picture now and then, since each takes a tenth of a second of the game.
+Whoever opens a test on the page of all tests sees it as a smooth video, 1280x720 at 60 pictures a second, or 30 when the game cannot keep
+up. For that the running game changes to the graphics card, which takes some seconds in small steps and lets it stand still for a moment
+only (`Change.java` in the test mod). It goes back 5 seconds after the video was closed, and nothing of it stays on the card.
+Up to five games can be there at once, if enough of the card is free (`lib/card.js`). If not, or if the change fails, the test goes on with
+the processor. The card's own encoder makes the video, for one game at a time, and x264 if it is taken or does not start. While it is watched
+the run goes before all others on the machine: beside 13 other games that is 59 pictures a second instead of 32. Nothing of a video is made while nobody watches. `node tests/client/video.js` checks all this and measures what it costs the
+game.
 
 A picture is drawn only when somebody asks for it, through `driver` in `lib/game.js`:
 

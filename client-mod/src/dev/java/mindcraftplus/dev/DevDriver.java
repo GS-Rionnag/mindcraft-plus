@@ -268,7 +268,10 @@ public final class DevDriver implements ClientModInitializer {
         long window = minecraft.getWindow().handle();
         JsonObject answer = new JsonObject();
         switch (request.get("op").getAsString()) {
-            case "status" -> status(minecraft, answer);
+            case "status" -> {
+                status(minecraft, answer);
+                answer.addProperty("card", Change.onCard() || Change.busy() || Video.waits());
+            }
             case "world" -> minecraft.createWorldOpenFlows().createFreshLevel(request.get("name").getAsString(),
                 new LevelSettings("test", GameType.SURVIVAL,
                     new LevelSettings.DifficultySettings(Difficulty.PEACEFUL, false, false), true, WorldDataConfiguration.DEFAULT),
@@ -381,6 +384,10 @@ public final class DevDriver implements ClientModInitializer {
                 answer.add("server", server_pace.take());
                 answer.add("draws", Drawing.draw_pace.take()); // work of this thread for a picture
                 answer.add("fetches", Drawing.fetch_pace.take()); // and for bringing one of a video
+                JsonArray changes = new JsonArray(); // between the processor and the graphics card
+                Video.changes.forEach(changes::add);
+                Video.changes.clear();
+                answer.add("changes", changes);
             }
             case "screenshot" -> Screenshot.grab(minecraft.gameDirectory, request.get("name").getAsString(), minecraft.getMainRenderTarget(), 1, done -> { });
             default -> throw new IllegalArgumentException("unknown op");

@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { test } from 'node:test';
-import { giveCardBack, mayTakeCard } from '../client/lib/card.js';
+import { giveCardBack, takeCard, takeEncoder } from '../client/lib/card.js';
 import { packets } from '../client/lib/wall.js';
 import { openVideo, saying } from '../wall/source.mjs';
 
@@ -15,29 +15,40 @@ const card = new URL('../client/lib/card.js', import.meta.url).href;
 const first = 20000 + process.pid % 5000;
 const plenty = () => Promise.resolve(20000);
 
-test('a game takes the card only when it is wanted and enough stays free', async () => {
-    assert.equal(await mayTakeCard({ first, room: plenty, wanted: false }), false);
-    assert.equal(await mayTakeCard({ first, room: () => Promise.resolve(2200), wanted: true }), false);
-    assert.equal(await mayTakeCard({ first, room: plenty, wanted: true }), true);
+test('a game gets the card only when enough of it stays free', async () => {
+    assert.equal(await takeCard({ first, room: () => Promise.resolve(2200) }), false);
+    assert.equal(await takeCard({ first, room: plenty }), true);
+    assert.equal(await takeCard({ first, room: () => Promise.resolve(2200) }), true, 'it has it already');
+    giveCardBack();
+    assert.deepEqual(await Promise.all([takeCard({ first, room: plenty }), takeCard({ first, room: plenty })]), [true, true]);
     giveCardBack();
 });
 
-test('games of a series leave places for others, and a killed one gives its place back', async () => {
-    const holder = (env = {}) => {
+test('one video at a time has the encoder of the card', async () => {
+    const back = await takeEncoder(first + 9);
+    assert.ok(back);
+    assert.equal(await takeEncoder(first + 9), null);
+    back();
+    const again = await takeEncoder(first + 9);
+    assert.ok(again);
+    again();
+});
+
+test('five games have the card at most, and a killed one gives its place back', async () => {
+    const holder = () => {
         const child = spawn(process.execPath, ['--input-type=module', '-e',
-            `import { mayTakeCard } from '${card}'; console.log(await mayTakeCard({ first: ${first}, room: async () => 20000, wanted: true })); setInterval(() => {}, 1000);`],
-        { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'inherit'] });
+            `import { takeCard } from '${card}'; console.log(await takeCard({ first: ${first}, room: async () => 20000 })); setInterval(() => {}, 1000);`],
+        { stdio: ['ignore', 'pipe', 'inherit'] });
         return once(child.stdout, 'data').then(([says]) => ({ child, has: says.toString().trim() === 'true' }));
     };
-    const all = [];
+    const all = await Promise.all([1, 2, 3, 4, 5].map(holder));
     try {
-        for (const env of [{ CLIENT_TEST_SERIES: '1' }, { CLIENT_TEST_SERIES: '1' }, { CLIENT_TEST_SERIES: '1' }, {}, {}]) all.push(await holder(env));
-        assert.deepEqual(all.map(({ has }) => has), [true, true, false, true, true]);
-        assert.equal(await mayTakeCard({ first, room: plenty, wanted: true }), false);
+        assert.deepEqual(all.map(({ has }) => has), [true, true, true, true, true]);
+        assert.equal(await takeCard({ first, room: plenty }), false);
         const gone = once(all[3].child, 'exit');
         all[3].child.kill('SIGKILL');
         await gone;
-        assert.equal(await mayTakeCard({ first, room: plenty, wanted: true }), true);
+        assert.equal(await takeCard({ first, room: plenty }), true);
     } finally {
         giveCardBack();
         all.forEach(({ child }) => child.kill('SIGKILL'));

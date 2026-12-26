@@ -30,10 +30,8 @@ import org.lwjgl.opengl.GL11;
  */
 public final class Drawing {
     public static final boolean WINDOWLESS = "1".equals(System.getenv("MINDCRAFT_DEV_WINDOWLESS"));
-    /** No screen and no window system either, as on a server: everything is drawn by the processor, unless CARD is on. */
+    /** No screen and no window system either, as on a server: everything is drawn by the processor, and by the graphics card while somebody watches a video. */
     public static final boolean NO_DISPLAY = WINDOWLESS && "1".equals(System.getenv("MINDCRAFT_DEV_NO_DISPLAY"));
-    /** The graphics card draws all the same, so that somebody can watch a video. */
-    private static final boolean CARD = NO_DISPLAY && "1".equals(System.getenv("MINDCRAFT_DEV_CARD"));
 
     private static final long SECOND = 1_000_000_000L;
     private static final long ASKED = 2 * SECOND; // after the last request it goes on for so long
@@ -105,12 +103,14 @@ public final class Drawing {
 
     /** A frame begins: decides whether it is drawn. */
     public static void frame() {
+        Video.settle();
+        Change.step();
         long now = System.nanoTime();
         boolean video = Video.due();
         if (!WINDOWLESS) return;
         drawing = shaping = false;
         boolean viewed = now - asked < ASKED;
-        if (viewed || !waiting.isEmpty() || Video.on()) lastNeeded = now;
+        if (viewed || !waiting.isEmpty() || Video.on() || Video.waits()) lastNeeded = now;
         if (now - lastNeeded > ASKED) {
             active = warm = false;
             return;
@@ -121,8 +121,8 @@ public final class Drawing {
             settled = 0;
         }
         if (!warm && (Minecraft.getInstance().level == null || settled >= SETTLED || now - activeSince > WARM_UP)) warm = true;
-        if (Video.on()) {
-            shaping = true;
+        if (Video.on() || Video.waits()) {
+            shaping = true; // also while the graphics card gets ready, or the first pictures would have holes
             drawing = video || !waiting.isEmpty();
             began = 0;
             return;
@@ -153,7 +153,7 @@ public final class Drawing {
 
     /** Whether anyone looks, so that what moves in the pictures of blocks has to move. */
     public static boolean active() {
-        return !WINDOWLESS || active;
+        return !WINDOWLESS || active && !Video.waits(); // while the graphics card gets ready they would be copied again and again
     }
 
     /**
@@ -163,7 +163,7 @@ public final class Drawing {
     public static void size(WindowRenderState window) {
         if (!WINDOWLESS || !drawing) return;
         // the video keeps one size, or each picture for something else would change it twice
-        int times = NO_DISPLAY && !CARD || !waiting.isEmpty() ? 1 : Video.on() ? Math.ceilDiv(Video.width(), window.width) : warm ? Math.ceilDiv(width, window.width) : 1;
+        int times = NO_DISPLAY && !Change.onCard() || !waiting.isEmpty() ? 1 : Video.on() ? Math.ceilDiv(Video.width(), window.width) : warm ? Math.ceilDiv(width, window.width) : 1;
         window.width *= times;
         window.height *= times;
         window.guiScale *= times;

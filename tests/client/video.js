@@ -25,14 +25,32 @@ const [width, height] = given('size', '1280x720').split('x').map(Number);
 const fps = Number(given('fps', 60));
 const KEY_W = 87;
 const GOT_MS = 100;
+const CHANGE_S = 8; // for changing to the graphics card, and for staying there a while and changing back
 const LONGEST_MS = 50; // between two pictures. Beside fifteen other games the frames of a game are no more even than that
+const STILL_MS = 50; // the game may stand while it changes between the processor and the graphics card
+const CARD_MS = 20_000; // until it is off it again
 const MOST_KEY_MB = 10 / 8 / 4; // a key picture is a quarter of a second long at most, on a line of 10 Mbit/s
 
 const at = (values, part) => [...values].sort((a, b) => a - b)[Math.floor(part * (values.length - 1))] ?? 0;
 let x = 400;
 
-async function walk() {
-    for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(100)) await driver('move', { x: x += 12, y: 300 });
+async function walk(how_long) {
+    for (const end = Date.now() + how_long * 1000; Date.now() < end; await sleep(100)) await driver('move', { x: x += 12, y: 300 });
+}
+
+const apart = { alone: [], watched: [] }; // 95% of the ticks, in ms
+
+/** Says how even the game was since the last time, and checks how it changed if it should have. */
+async function paced(change) {
+    const { ticks, frames, draws, fetches, changes } = await driver('pace');
+    const says = ({ count: n, half, p95, most }) => n ? `half in ${half} ms, 95% in ${p95}, all in ${most}` : 'none';
+    console.log(`      ticks: ${says(ticks)}; frames: ${says(frames)}; drawing one: ${says(draws)}; bringing it: ${says(fetches)}`);
+    if (change) {
+        const [took] = changes;
+        check(`it goes ${change}`, changes.length === 1 && !took.failed, JSON.stringify(took));
+        if (took && !took.failed) check('it stands still for a moment only', took.stood_still <= STILL_MS, `${took.stood_still} ms, and ${took.slices} frames before took at most ${took.longest_slice} longer`);
+    }
+    return ticks.p95;
 }
 
 /** Watches as the page does, and keeps what came. */
@@ -52,7 +70,7 @@ function watch() {
 function look(got, asked, name) {
     const all = got.packets;
     if (!all.length) return check('pictures come', false, got.end ?? 'none, and no word why');
-    const apart = all.slice(1).map((one, i) => one.at - all[i].at);
+    const between = all.slice(1).map((one, i) => one.at - all[i].at);
     const lasted = (all.at(-1).at - all[0].at) / 1000;
     const keys = all.filter(({ key }) => key);
     const file = path.join(game, 'videos', `${name}.h264`);
@@ -60,21 +78,24 @@ function look(got, asked, name) {
     const run = (program, ...args) => execFileSync(program, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
     const [read, ...colours] = run('ffprobe', '-v', 'error', '-count_frames', '-show_entries', 'stream=nb_read_frames,color_space,color_range,has_b_frames', '-of', 'default=nw=1', file).split('\n').reverse();
     run('ffmpeg', '-loglevel', 'error', '-y', '-i', file, '-vf', `select=eq(n\\,${Math.floor(all.length / 2)})`, '-frames:v', '1', path.join(game, 'videos', `${name}.png`));
-    console.log(`      ${(all.length / lasted).toFixed(1)} pictures a second, apart: half ${at(apart, 0.5)} ms, 95% ${at(apart, 0.95)}, 99% ${at(apart, 0.99)}, all ${at(apart, 1)}; the first after ${all[0].at - asked} ms; ` +
+    // how many in each 4 s: it may go down to half as many, and has to come back
+    const each = Array.from({ length: Math.floor(lasted / 4) }, (_, i) => Math.round(all.filter(({ at: when }) => Math.floor((when - all[0].at) / 4000) === i).length / 4));
+    console.log(`      made by ${all[0].encoder}, pictures a second in each 4 s: ${each.join(' ')}`);
+    console.log(`      ${(all.length / lasted).toFixed(1)} pictures a second, apart: half ${at(between, 0.5)} ms, 95% ${at(between, 0.95)}, 99% ${at(between, 0.99)}, all ${at(between, 1)}; the first after ${all[0].at - asked} ms; ` +
         `leave the game after: half ${at(all.map(({ age }) => age), 0.5)} ms, all ${at(all.map(({ age }) => age), 1)}; ${(statSync(file).size * 8 / 1e6 / lasted).toFixed(1)} Mbit/s; ${colours.join(' ')}`);
     check('every packet is a whole picture', read === `nb_read_frames=${all.length}`, `${all.length} packets, ${read}`);
     check('they are numbered without a gap', all.every(({ n }, i) => n === i + 1));
     check('the first is a key picture, and then one each second', all[0].key && keys.length >= lasted - 1, `${keys.length} in ${lasted.toFixed(1)} s`);
     check('key pictures are short', keys.every(({ bytes }) => bytes / 1e6 <= MOST_KEY_MB), `at most ${Math.max(...keys.map(({ bytes }) => bytes)) / 1000} KB`);
     check('the state of the game comes along', all.filter(({ state }) => state?.status?.x !== undefined).length > lasted * 4);
-    check('they come evenly', at(apart, 0.95) <= LONGEST_MS, `95% within ${at(apart, 0.95)} ms`);
+    check('they come evenly', at(between, 0.95) <= LONGEST_MS, `95% within ${at(between, 0.95)} ms`);
 }
 
 async function main() {
     about('Checks that a test can be watched as a smooth video, and that this does not slow it down');
     startRelay();
     await startGame();
-    if (!door().video) throw new Error('This game got no place on the graphics card, so it gives no video. Try again when fewer are watched.');
+    if (!door().video) throw new Error('This computer has no graphics card for a video.');
     await newWorld('7');
     await server('time set 6000');
     await server('gamemode creative @a');
@@ -88,26 +109,30 @@ async function main() {
             console.log(`\n-- round ${round}, ${watched ? 'watched' : 'nobody watches'}`);
             const name = `round-${round}`;
             rmSync(path.join(game, 'videos', `${name}.h264`), { force: true });
+            await driver('pace');
             const asked = Date.now();
             const got = watched ? watch() : null;
-            await sleep(3000); // the way to 60 pictures, which a page has too
-            await driver('pace');
-            await walk();
-            const { ticks, frames, draws, fetches } = await driver('pace');
-            const says = ({ count: n, half, p95, most }) => n ? `half in ${half} ms, 95% in ${p95}, all in ${most}` : 'none';
-            console.log(`      ticks: ${says(ticks)}; frames: ${says(frames)}; drawing one: ${says(draws)}; bringing it: ${says(fetches)}`);
-            if (!got) continue;
-            got.close();
-            look(got, asked, name);
+            await walk(CHANGE_S);
+            const over = await paced(watched && 'to the graphics card');
+            await walk(seconds);
+            const during = await paced();
+            got?.close();
+            const closed = Date.now();
+            do await walk(CHANGE_S / 2); while (Date.now() - closed < CHANGE_S * 1000 || (await driver('status')).card && Date.now() - closed < CARD_MS);
+            const back = await paced(watched && 'back');
+            apart[watched ? 'watched' : 'alone'].push(over, during, back);
+            if (got) look(got, asked, name);
         }
     }
+    console.log(`\n95% of the ticks, with nobody watching: ${apart.alone.join(', ')} ms; while it changes over, is watched, and changes back: ${apart.watched.join(', ')} ms`);
     doing('Two watch, and the first is told so');
     const first = watch();
-    await sleep(2000);
+    await sleep(5000);
     const second = watch();
     await sleep(2000);
     check('a second one ends the first, and says so', first.end === 'Somebody else opened it' && second.packets.length > 20, `${first.end}, ${second.packets.length} pictures`);
     second.close();
+    await sleep(500);
 }
 
 main().catch(error => {
