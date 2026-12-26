@@ -10,7 +10,6 @@ import { search } from '../../src/body/skills/container.js';
 import { find, glanceAt, settle } from '../../src/body/skills/look.js';
 import { lookAround, restingPlace, wayRound } from '../../src/body/skills/look_around.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
-import { gameClock } from './helpers/game_clock.js';
 import { SimBody, SimWorld } from './helpers/sim_body.js';
 
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
@@ -20,15 +19,13 @@ const secondsOf = (trace) => trace.length / 20;
 /** Runs a skill in a simulated world, and gives what it returned and how the head went. */
 async function look(t, skill, { world = new SimWorld(), start, prepare, stands = 0 } = {}) {
     const body = new SimBody(world, start);
-    const setClock = gameClock(body); // ways are planned for some ms of each tick, and on a busy machine it stood waiting for them
-    t.after(() => { setClock(); body.stop(); });
+    t.after(() => body.stop());
     prepare?.(body);
     for (let i = 0; i < stands; i++) await body.nextState();
     let result;
     const runner = new TaskRunner(body, { ...TASKS, look: { run: async ctx => { result = await skill(ctx); } } });
     const from = body.trace.length;
     const end = await runner.run('look');
-    setClock();
     const trace = body.trace.slice(from);
     const steps = trace.slice(1).map((state, i) => state.yaw - trace[i].yaw);
     return { result, end, body, trace, steps, turned: steps.reduce((sum, step) => sum + Math.abs(step), 0) };
