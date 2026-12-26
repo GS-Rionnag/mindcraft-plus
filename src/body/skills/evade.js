@@ -256,7 +256,8 @@ export async function raiseShield(ctx, { seconds = 5, min_health }) {
         const foe = threats.find(entity => isShooter(entity) && entity.using) ?? threats[0];
         quiet = foe ? 0 : quiet + 1;
         if (foe) stance.face(foe.id);
-        stance.hold(!state.using && wouldUse(state, foe, kit.shield ? kit.melee.name : 'shield') ? [] : ['use']);
+        const up = inWater(body.memory, state).deep ? ['jump'] : [];
+        stance.hold(!state.using && wouldUse(state, foe, kit.shield ? kit.melee.name : 'shield') ? up : [...up, 'use']);
         state = await stance.next();
     }
     await body.hold([]);

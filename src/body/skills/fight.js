@@ -32,6 +32,7 @@ const NO_REASON = 15; // states a blow with a sword does not come and nobody to 
 const ALONE = 10; // blocks to the next enemy, for a jump that is only a try
 const BESIDE = 3; // blocks from the enemy at which one to spare can be what holds it back
 const BEHIND = 40; // states for which one that hit and was not seen is taken to be there yet
+const THROW = 2.5; // blocks a blow throws it at most
 const TURN = 14; // states to turn round to it
 const JUMP = 14; // states
 const FALLS = 10; // states from the jump key to the one in which the mod lets the blow fall, low on the way down
@@ -373,7 +374,7 @@ export class Fight {
 
     /** Where one to spare stays beside the enemy a sword would never be let go. A blow that falls out of a jump has no sweep. */
     _jumpsForIt(foe) {
-        if (this.held_back <= HELD_BACK) return false;
+        if (this.held_back <= HELD_BACK || this.edge) return false; // off the ground a blow throws it further
         if (this.friend) return true;
         // nobody is seen who could be the reason, so it is a try. Not with another enemy near, since one cannot get out of the way in the air
         if (this.threats.some(({ id, away }) => id !== foe.id && away < ALONE)) return false;
@@ -489,7 +490,9 @@ export class Fight {
         const across = { x: -to.z * this.side, z: to.x * this.side };
         const mix = (a, b, share) => ({ x: a.x + b.x * share, z: a.z + b.z * share });
         const back = { x: -to.x, z: -to.z };
-        if (this.states % 14 === 0 && !this.cornered && this.no_blow < NO_BLOW) this.side = Math.random() < 0.5 ? -this.side : this.side;
+        const inland = this.no_blow < NO_BLOW ? this._edgeBehind(back) : null;
+        this.edge = !!inland;
+        if (this.states % 14 === 0 && !this.cornered && !inland && this.no_blow < NO_BLOW) this.side = Math.random() < 0.5 ? -this.side : this.side;
         if (this.cornered) this.side = -this.side;
 
         // away from the others, the more the nearer they are
@@ -525,6 +528,8 @@ export class Fight {
         if (foe.away > reach + 1.5) return { wish: pushed(to), sprint: line.length > 3 && !this.critical };
         // a post, or one to spare, stands in the way, and not from every side: a few steps round it, and a moment for the view to settle
         if (this.no_blow >= NO_BLOW && this.no_blow % NO_BLOW < ROUND) return { wish: pushed(mix(across, to, foe.away > reach - 0.4 ? 0.5 : 0)) };
+        // the next blow would throw it down there: round the enemy, until there is ground behind it
+        if (inland && (ready > 3 || this.friend)) return { wish: mix(across, inland, 0.5), sprint: true };
         // for a blow out of a jump it walks: one that runs hits no harder for falling
         if (this.jumped || this.critical && ready <= FALLS + EARLY)
             return { wish: this.then > this.from - 0.3 ? to : this.then < hits + 0.6 ? pushed(back) : crowd.length ? pushed({ x: 0, z: 0 }) : null };
@@ -532,6 +537,24 @@ export class Fight {
         if (ready <= 3) return { wish: foe.away > reach - 0.2 ? to : foe.away < hits ? pushed(back) : crowd.length ? pushed({ x: 0, z: 0 }) : null, sprint: true };
         if (foe.away < reach + 0.2) return { wish: pushed(this.cornered ? across : back) };
         return { wish: crowd.length ? pushed({ x: 0, z: 0 }) : null };
+    }
+
+    /** The way from an edge or lava onto which a blow would throw it, or null when there is none. */
+    _edgeBehind(back) {
+        const { state, memory } = this;
+        const falls = (way) => {
+            const { problem, length } = lineTo(memory, state, { x: state.x + way.x * THROW, z: state.z + way.z * THROW }, 0);
+            return /drop|lava/.test(problem) ? THROW - Math.max(0, length) : 0;
+        };
+        if (!state.on_ground || !falls(back)) return null;
+        const inland = { x: 0, z: 0 };
+        for (let i = 0; i < 8; i++) {
+            const way = along(i * 45), near = falls(way);
+            inland.x -= way.x * near;
+            inland.z -= way.z * near;
+        }
+        const length = Math.hypot(inland.x, inland.z);
+        return length < 0.5 ? null : { x: inland.x / length, z: inland.z / length }; // on a ridge no side is better
     }
 
     /** Whether to have the shield up now. */

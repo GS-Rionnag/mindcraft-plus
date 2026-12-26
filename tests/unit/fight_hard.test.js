@@ -117,6 +117,21 @@ test('when no blow can spare the one beside it says whom it would hit', async ()
     assert.deepEqual(types(body), []);
 });
 
+test('with its back to a drop, and somebody to spare beside the enemy, it is not thrown down there', async () => {
+    for (const x of [0.4, 1.5]) for (const seed of [1, 2, 3, 4, 5]) {
+        let low = 64;
+        const { body, log, failed } = await among([at('zombie', 5, seed * 0.4 - 1), at('villager', 6, 1)], attack('zombie'), {
+            known: true, seed, world: new SimWorld((x) => x < 0 ? 50 : 63), start: { x, z: 0.5, yaw: -90 }, on_tick: ({ mobs, player }) => {
+                low = Math.min(low, player.pos.y);
+                if (mobs[0].type === 'zombie') Object.assign(mobs[1], { x: mobs[0].x + 0.5, z: mobs[0].z + 0.9 });
+            },
+        });
+        assert.equal(failed, false, log);
+        assert.ok(low >= 63.9, `down to ${low}`);
+        assert.deepEqual(types(body), ['zombie']);
+    }
+});
+
 // ---- dying without need ----
 
 test('in a river it does not stay with a creeper until it blows up', async () => {
@@ -416,6 +431,16 @@ test('with a bow in deep water it stays up, breathes and hits', async () => {
             assert.match(log, new RegExp(`You killed 1 ${mob.type}`));
         }
     }
+});
+
+test('behind the shield in deep water it stays up', async () => {
+    const lake = LAKE();
+    lake.fill(-40, 58, -4, 40, 60, 4, 'water');
+    const heights = [];
+    await among([at('skeleton', 0.5, 16)], task('raiseShield', { seconds: 10 }), {
+        world: lake, items: [...SWORD, { slot: 40, name: 'shield', count: 1 }], start: { y: 62 }, known: true, on_tick: ({ player }) => { heights.push(player.pos.y); },
+    });
+    assert.ok(Math.min(...heights.slice(-60)) > 61.5, `down to ${Math.min(...heights)}`);
 });
 
 test('hit while it keeps away it backs off first where there is room', async () => {
