@@ -12,12 +12,14 @@ import { connectApp } from './lib/outside.js';
 import { game, removeTemp } from './lib/places.js';
 import { relay, startRelay } from './lib/relay.js';
 import { task } from './lib/task.js';
+import { about, part } from './lib/wall.js';
 
 const places = Number(process.argv[2] ?? 5);
 const seed = Number(process.argv[3] ?? 7);
 const DEPTH = 14;
 
 async function main() {
+    about('The bot digs down in natural ground and gets back up into the open');
     startRelay();
     startAgent([]);
     await startGame();
@@ -30,6 +32,7 @@ async function main() {
     const say = (name, good, { text, seconds: took, turned, least }) =>
         check(name, good, `${took} s, turned ${turned}, least health ${least}: ${text.slice(0, 380)}`);
     for (let i = 1; i <= places; i++) {
+        part({ n: i, of: places, name: `place ${i}` });
         const angle = i * 2.4, out = 90 * Math.sqrt(i);
         const [x, z] = [Math.round(spawn.x + out * Math.cos(angle)), Math.round(spawn.z + out * Math.sin(angle))];
         await focus();

@@ -6,6 +6,8 @@ import { driver, focus, home, server, status } from '../lib/game.js';
 import { connectApp } from '../lib/outside.js';
 import { task } from '../lib/task.js';
 
+export const about = 'The bot digs a stair down, and finds or digs its way back up into the open';
+
 const times = Number(process.env.DIG_TIMES ?? 1);
 const only = process.env.DIG_SCENES?.split(',');
 const TOP = -30; // of the ground that is built for it, for the flat world is only 4 blocks deep
