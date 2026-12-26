@@ -17,6 +17,7 @@ const SAFE_UNTIL = 11500;
 const LIE_DOWN = 20; // states until the game has answered a click on a bed
 const NO_CLOCK_STATES = 20 * 60 * 10; // to wait when the sky was not seen
 const SLOW = 20 * 12; // ticks. A block that takes longer to dig by hand is no place for a hole
+const BAG = 36; // slots, with the hotbar
 const DEEP = 3; // blocks. Room for the player, and the lid level with the ground
 const SIDES = [['north', 0, -1], ['south', 0, 1], ['west', -1, 0], ['east', 1, 0]]; // as the game names them
 const OPPOSITE = { north: 'south', south: 'north', west: 'east', east: 'west' };
@@ -185,6 +186,7 @@ export async function takeShelter(ctx) {
         if (!top) break;
         tried.push(top);
         hole = await digHole(ctx, top);
+        if (top.everywhere) break; // another hole would end in the same way, and an open one is a trap
     }
     if (!hole) {
         const why = tried.map(({ why, at }) => `at ${placeText(at)} ${why}`).join('; ');
@@ -245,8 +247,10 @@ async function digHole(ctx, spot) {
     for (let deep = 0; deep < DEEP; deep++) {
         const at = [x, y - deep, z];
         await aim(ctx, middleOf(at));
-        for (let i = 0; i < 3; i++) await ctx.nextState();
+        // what is under the last one comes into view a moment later
+        for (let i = 0; i < 3 || i < 20 && !memoryAt(ctx, at); i++) await ctx.nextState();
         const block = memoryAt(ctx, at);
+        if (!block) return no(`you cannot see what is ${deep} down`);
         if (!solid(block)) return no(`the ground is hollow ${deep} down`);
         const here = await ctx.nextState();
         const problem = digProblem(here, block.name, at, (...where) => memoryAt(ctx, where));
@@ -262,8 +266,12 @@ async function digHole(ctx, spot) {
     for (let i = 0; i < 16 && !memoryAt(ctx, floor); i++) await ctx.nextState();
     await body.hold([]);
     if (!solid(memoryAt(ctx, floor))) return no('there is no solid floor under it');
-    if (await material(ctx) === null) return no('you have no block to close it with');
-    if (await blocksLeft(ctx) < DEEP) return no('it gave you too few blocks to climb out with');
+    for (let i = 0; i < 20 && !lyingIn(ctx, spot.at).length; i++) await ctx.nextState();
+    // most of what came out lies at the bottom, out of reach until it is in there
+    if (await blocksFor(ctx, spot.at) < DEEP) {
+        spot.everywhere = true;
+        return no('it gave you too few blocks to close it and climb out with');
+    }
     return { at: spot.at, names };
 }
 
@@ -279,7 +287,7 @@ async function stepIn(ctx, [x, y, z]) {
     }
     await body.hold([]);
     if (state.y > y - 1) throw new Error('You did not get into the hole.');
-    for (let i = 0; i < 12; i++) await ctx.nextState(); // what was dug out is picked up
+    for (let i = 0; i < 12 || i < 40 && lyingIn(ctx, [x, y, z]).length; i++) await ctx.nextState(); // what was dug out is picked up
 }
 
 /** Puts a block over the head. @returns its name, or null. */
@@ -288,7 +296,7 @@ async function close(ctx, [x, y, z]) {
         if (!solid(memoryAt(ctx, [x + dx, y, z + dz]))) continue;
         const item = await material(ctx);
         if (!item) return null;
-        await selectSlot(ctx, item.slot);
+        await takeOut(ctx, item);
         if (await put(ctx, [x + dx, y, z + dz], OPPOSITE[side], [x, y, z])) return item.name;
     }
     return null;
@@ -322,7 +330,7 @@ async function climbOut(ctx, [, y]) {
         if (base >= ground) break;
         const item = await material(ctx, true);
         if (!item) return { up: false, why: 'you have no more blocks to stand on' };
-        await selectSlot(ctx, item.slot);
+        await takeOut(ctx, item);
         await body.hold(['jump']);
         for (let i = 0; i < 12 && state.y < base + 1.02; i++) state = await ctx.nextState();
         await body.hold(['use']); // and no jump, so that it is one block and not two
@@ -345,21 +353,35 @@ const count = async (ctx, name) => {
     return items.filter(item => item.name === name).reduce((sum, item) => sum + item.count, 0);
 };
 
-/** Something in the hotbar to build with: {slot, name}, or null. The most plentiful, and earth and stone before the rest. */
+/** Has it in hand, also when the hotbar was full and it went into the bag. */
+async function takeOut(ctx, { slot, name }) {
+    if (slot < HOTBAR) return selectSlot(ctx, slot);
+    const why = await takeInHand(ctx, name);
+    if (why) throw new Error(why);
+}
+
+/** Something to build with: {slot, name}, or null. What is in the hotbar comes first. The most plentiful, and earth and stone before the rest. */
 async function material(ctx, loose = false) {
     const { items } = await ctx.body.inventory();
     ctx.check();
-    const good = items.filter(({ slot, block, name }) => slot < HOTBAR && block && (!NO_LID.test(name) || loose && LOOSE.test(name)));
+    const good = items.filter(({ slot, block, name }) => slot < BAG && block && (!NO_LID.test(name) || loose && LOOSE.test(name)));
     const worth = ({ name, count }) => (/dirt|cobble|stone$|deepslate$|andesite|diorite|granite|tuff|netherrack/.test(name) ? 100 : 0) + count;
-    return good.sort((a, b) => worth(b) - worth(a))[0] ?? null;
+    const [best] = good.sort((a, b) => (b.slot < HOTBAR) - (a.slot < HOTBAR) || worth(b) - worth(a));
+    return best ?? null;
 }
 
-async function blocksLeft(ctx) {
+/** What lies in a hole and can be built with. */
+const lyingIn = (ctx, [x, y, z]) => ctx.body.memory.entities.filter(({ item, seen_at, ...at }) => item && !NO_LID.test(item) && Date.now() - seen_at < 2000
+    && Math.floor(at.x) === x && Math.floor(at.z) === z && at.y < y + 1 && at.y > y - DEEP);
+
+/** How many blocks it will have to build with once it is in the hole. */
+async function blocksFor(ctx, hole) {
     const { items } = await ctx.body.inventory();
     ctx.check();
-    // three more come out of the hole, if it gives any. What lies in it is picked up on the way in
-    const lying = ctx.body.memory.entities.filter(({ item, seen_at }) => item && Date.now() - seen_at < 5000).length;
-    return items.filter(({ block, name, slot }) => slot < HOTBAR && block && !NO_LID.test(name)).reduce((sum, item) => sum + item.count, 0) + (lying ? DEEP : 0);
+    const carried = items.filter(({ block, name, slot }) => slot < BAG && block && !NO_LID.test(name));
+    const fits = ({ item }) => items.filter(({ slot }) => slot < BAG).length < BAG || carried.some(({ name, count }) => name === item && count <= 64 - DEEP);
+    // three come out of the hole, if it gives any
+    return carried.reduce((sum, { count }) => sum + count, 0) + (lyingIn(ctx, hole).some(fits) ? DEEP : 0);
 }
 
 /** Puts what is in hand against a side of a block. @returns whether something is there now. */

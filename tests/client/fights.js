@@ -506,9 +506,13 @@ const SCENES = {
         if (end !== 'failed' || !/only sleep at night/.test(message)) throw new Error(`${end}: ${message}`);
         return message;
     },
-    /** From dusk to morning in a hole, with zombies, a skeleton, a spider and a creeper about. The time runs FASTER times as fast, for them too. */
-    async shelter() {
+    /** From dusk to morning in a hole, without a block at first, with zombies, a skeleton, a spider and a creeper about. The time runs FASTER times as fast, for them too. */
+    async shelter(round) {
         await reset({ kit: 'fists' });
+        // the holes of the round before, of which reset levels only the top
+        await server(`fill -30 ${G - 3} -30 30 ${G - 2} 30 dirt`);
+        // every other time the hotbar is full, and what it digs out goes into the bag
+        if (round % 2) for (let i = 0; i < 9; i++) await server(`item replace entity @p hotbar.${i} with stick`);
         await night();
         const task = run('takeShelter', {});
         await until('the lid', () => runner.current?.log.some(line => /over your head/.test(line)) || !runner.current, 60);

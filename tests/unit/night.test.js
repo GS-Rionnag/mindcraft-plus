@@ -43,6 +43,15 @@ test('no shelter by day, nor where the ground is hollow', async () => {
     assert.match(message, /no place to dig/);
 });
 
+test('it goes into no hole that it could not close, and leaves only that one open', async () => {
+    const full = Array.from({ length: 36 }, (_, slot) => ({ slot, name: `thing_${slot}`, count: 1 }));
+    const { status, message, body, world } = await atNight(new SimWorld(), { items: full }, 'takeShelter');
+    assert.equal(status, 'failed');
+    assert.match(message, /too few blocks to close it and climb out with/);
+    assert.equal(ground(world).length, 3);
+    assert.ok(Math.abs(body.state.y - 64) < 0.01);
+});
+
 test('a night in a bed that stands there', async () => {
     const world = new SimWorld();
     world.set(2, 64, 5, 'red_bed');

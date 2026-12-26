@@ -27,7 +27,7 @@ export class SimNight extends SimBody {
         } else this.uses = 0;
         const { pos } = this.player;
         this.drops = this.drops.filter(drop => {
-            if (++drop.age < 10 || Math.hypot(drop.x - pos.x, drop.z - pos.z) > 1.3 || Math.abs(drop.y - pos.y) > 1.5) return true;
+            if (++drop.age < 10 || Math.hypot(drop.x - pos.x, drop.z - pos.z) > 1.3 || drop.y < pos.y - 0.75 || drop.y > pos.y + 2.3 || !this._hasRoom(drop.item)) return true; // as the game reaches for them
             this.give(drop.item);
             return false;
         });
@@ -37,6 +37,10 @@ export class SimNight extends SimBody {
 
     _state() {
         return { ...super._state(), sleeping: this.sleeping, bed_says: this.bed_says };
+    }
+
+    _hasRoom(name) {
+        return this.items.length < 36 || this.items.some(item => item.name === name);
     }
 
     give(name) {
