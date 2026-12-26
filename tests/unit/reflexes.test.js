@@ -235,6 +235,26 @@ test('under a lid with one hole it comes up through that in time', async () => {
     }, { world, start: { x: 0.5, y: 64, z: 8, pitch: 20 } });
 });
 
+test('a lid that came since it saw the water open costs it a few hearts, and not its life', async () => {
+    const world = new SimWorld();
+    world.fill(-4, 63, 4, 4, 70, 12, 'glass');
+    world.fill(-3, 64, 5, 3, 70, 11, 'water');
+    for (const yaw of [0, 90, 180]) {
+        await among([], async ({ body, runner }) => {
+            const [name, dimension] = JSON.parse(body.memory.place_name);
+            const cells = [-3, -2, -1, 0, 1, 2, 3].flatMap(x => [5, 6, 7, 8, 9, 10, 11].flatMap(z => [64, 65, 66, 67, 68, 69, 70, 71, 72].flatMap(y => [y > 70 ? 1 : 0, x, y, z])));
+            body.memory.learn({ world: name, dimension, types: [{ name: 'water', liquid: true }, { name: 'air' }], cells });
+            world.fill(-4, 71, 4, 4, 71, 12, 'glass');
+            world.fill(3, 71, 11, 3, 71, 11, 'air');
+            runner.tasks = { ...TASKS, wait: { run: async (ctx) => { for (let i = 0; i < 500; i++) await ctx.nextState(); } } };
+            const { message } = await runner.run('wait', {}, me);
+            assert.match(message, /came up to breathe/);
+            assert.ok(body.health >= 14, `health ${body.health}`);
+        }, { world, items: [], start: { x: 0.5, y: 64, z: 8.5, yaw, pitch: 20 } });
+        world.fill(-4, 71, 4, 4, 71, 12, 'air');
+    }
+});
+
 test('what the reflexes do in random flooded caves: a walk through them drowns no more than without', async () => {
     let clock = 0;
     mock.method(performance, 'now', () => clock += 0.2);

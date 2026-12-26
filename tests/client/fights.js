@@ -86,6 +86,18 @@ async function calm() {
     }
 }
 
+/**
+ * It remembers nothing of these blocks any more. What a scene builds out of its view it would remember as it was before, and grass does not
+ * turn into lava behind one's back in a world. Before they are built: the mod tells of a block that is in view when that changes.
+ */
+function forgetBlocks(x1, y1, z1, x2, y2, z2) {
+    for (const { x: sx, y: sy, z: sz, types } of body.memory.place.sections.values()) {
+        for (let x = x1; x <= x2; x++) for (let y = y1; y <= y2; y++) for (let z = z1; z <= z2; z++) {
+            if (x >> 4 === sx && y >> 4 === sy && z >> 4 === sz) types[(y & 15) << 8 | (z & 15) << 4 | x & 15] = 0;
+        }
+    }
+}
+
 async function reset({ when = 'night', kit = 'sword', health = 20 }) {
     await calm();
     for (const { name } of modes.getList()) modes.setOn(name, true);
@@ -552,6 +564,7 @@ const SCENES = {
     async fire_edge(round) {
         await reset({ kit: 'fists' });
         const [dx, dz] = [[1, 0], [-1, 0], [0, 1], [0, -1]][round % 4], pit = round % 2 === Math.floor(round / 4) % 2;
+        forgetBlocks(-4, G - 3, -4, 4, G - 1, 4);
         await server(`fill -4 ${G - 1} -4 4 ${G - 1} 4 netherrack`);
         await server(`fill ${3 * dx - 1} ${G - (pit ? 3 : 2)} ${3 * dz - 1} ${3 * dx + 1} ${G - 1} ${3 * dz + 1} ${pit ? 'air' : 'lava'}`);
         await server(`tp @p 0.5 ${G} 0.5 ${Math.floor(Math.random() * 360) - 180} ${[0, 25, 50][round % 3]}`);
@@ -568,16 +581,29 @@ const SCENES = {
     },
     async air(round) {
         await reset({ kit: 'fists' });
+        const lid = round % 3 > 0, since = round % 3 === 2;
+        forgetBlocks(-4, G - 1, 4, 4, G + 8, 12);
         await server(`fill -4 ${G - 1} 4 4 ${G + 7} 12 glass`);
         await server(`fill -3 ${G} 5 3 ${G + 6} 11 water`);
-        await server(`fill -4 ${G + 7} 4 4 ${G + 7} 12 ${round % 2 ? 'glass' : 'air'}`);
-        if (round % 2) await server(`setblock 3 ${G + 7} 11 air`);
+        await server(`fill -4 ${G + 7} 4 4 ${G + 7} 12 ${lid && !since ? 'glass' : 'air'}`);
+        if (lid && !since) await server(`setblock 3 ${G + 7} 11 air`);
         await server(`tp @p 0.5 ${G} 8 0 20`);
         await sleep(300);
+        if (since) {
+            // it has seen that the water is open, and then the lid comes while it looks down, as ice does
+            await server(`tp @p 0.5 ${G} 8 0 -90`);
+            await until('it to see that it is open', () => body.memory.get(0, G + 7, 8)?.name === 'air', 5);
+            await server(`tp @p 0.5 ${G} 8 0 60`);
+            await sleep(300);
+            await server(`fill -4 ${G + 7} 4 4 ${G + 7} 12 glass`);
+            await server(`setblock 3 ${G + 7} 11 air`);
+        }
         const least = () => Math.min(...trace.map(({ air }) => air));
         const { status: end, message } = await run('stay', { seconds: 25 });
-        if (!/came up to breathe/.test(message) || least() <= 0 || body.state.health < 20) throw new Error(`${end}, air ${least()} at least: ${message}`);
-        return `${round % 2 ? 'lid' : 'open'}: ${least()} of 300 air at least`;
+        const health = Math.min(...trace.map(state => state.health));
+        // that it finds out with its last air, and a few hearts are what it costs
+        if (!/came up to breathe/.test(message) || !since && (least() <= 0 || health < 20) || health < 12) throw new Error(`${end}, air ${least()} and health ${health.toFixed(0)} at least: ${message}`);
+        return `${since ? 'a lid since' : lid ? 'lid' : 'open'}: air ${least()} of 300, health ${health.toFixed(0)} at least`;
     },
     /** A zombie, a spider or a skeleton on the way, and it was said beforehand what to do: the choice is carried out, no other. */
     async chosen(round) {

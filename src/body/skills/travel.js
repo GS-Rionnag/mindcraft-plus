@@ -35,6 +35,7 @@ const SEARCH_MS = 8; // of a state, for a shorter way to air than the one it cam
 const LADDER_NEAR = Array.from({ length: 32 }, (_, i) => i % 2 ? -(i + 1) / 2 : i / 2 + 1);
 const QUICK_STATES = 8; // for a block, when it swims on without stopping. SWIM_STATES is for setting off in time
 const EARLY = 60; // states of air before it has to go, for that search
+const LOOKS_UP = 15; // states
 const MAX_RESCUE = 900; // states of looking for air, which is longer than anyone lives without
 const MAX_RESCUES = 3; // before it gives up a way that runs out of air
 const NEAR_LAND = 32; // blocks it swims to land when it ends in deep water
@@ -613,7 +614,7 @@ class Traveller {
             // cells: the way it swims. known: that ends in air
             const back = () => this.trail?.slice(0, -1).toReversed() ?? null;
             let cells = back(), known = !!cells;
-            let search = null, still = 0, far = 1, decided = false;
+            let search = null, still = 0, far = 1, decided = false, looks_up = 0;
             let mark = this.state;
             for (let i = 0; i < MAX_RESCUE; i++) {
                 const { state } = this;
@@ -636,6 +637,10 @@ class Traveller {
                     this.trail = cells = search = null;
                     still = 0;
                 }
+                // water that was open may have ice or a lid on it since. It looks up at what stops it, and takes no way that it sees is closed
+                if (still > 5 && cells?.[0]?.[1] > from[1]) looks_up = i + LOOKS_UP;
+                const closed = known && cells?.length && this.waters.get(cells.at(-1)[0], cells.at(-1)[1] + 1, cells.at(-1)[2])?.top !== undefined;
+                if (closed) this.trail = cells = search = null;
                 const lost = cells?.length && distance(middle(cells[0]), state) > 2.5;
                 // the lower block of a wall right before it is out of view, so one that is solid is enough
                 const target = cells?.length && !known ? [0, 1].map(up => this.waters.get(cells.at(-1)[0], cells.at(-1)[1] + up, cells.at(-1)[2])) : null;
@@ -679,7 +684,7 @@ class Traveller {
                         }
                     }
                 }
-                this._swimTo(cells ?? [], cells !== null && !known);
+                this._swimTo(cells ?? [], cells !== null && !known, i < looks_up);
                 await this.next();
                 // by the way it made and not by its speed, since it bobs up and down before a wall too
                 if (distance(mark, this.state) > 0.3 || !cells && i <= 60) {
@@ -693,7 +698,7 @@ class Traveller {
         }
     }
 
-    _swimTo(cells, unseen) {
+    _swimTo(cells, unseen, looks_up = false) {
         const { state } = this;
         const next = cells[0] ?? blockOf(state);
         const to = middle(next);
@@ -701,7 +706,7 @@ class Traveller {
         const yaw = further ? yawTo(state, middle(further)) : this.aimed?.yaw ?? state.yaw;
         const end = cells.at(-1);
         // what is over it shows only with the head up
-        const pitch = unseen && end ? this.glimpse({ ...middle(end), y: end[1] + 1.5 }) : this.keep([-30, 30]);
+        const pitch = looks_up ? this.keep([-75, -55]) : unseen && end ? this.glimpse({ ...middle(end), y: end[1] + 1.5 }) : this.keep([-30, 30]);
         this.aim(yaw, clamp(pitch, -80, 80), 8);
         const left = flatDistance(to, state);
         const keys = left > 0.2 ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : [];
