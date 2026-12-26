@@ -313,6 +313,10 @@ test('what is unseen in front of a wall is no way through', () => {
     const { way, straight } = ridge();
     assert.equal(straight, -1);
     assert.ok(way._shut({ x: 20.5, y: 4.5, z: 21.5 })); // the corner in the niche
+    // what lies unseen behind its back, 17 blocks of seen floor before the ridge. Where the ridge was seen to end there may be a way
+    const back = { x: 20.5, y: 4.5, z: 2.5 }, behind = (all) => all.fill(0, 3, 0, 39, 13, 2, UNKNOWN);
+    assert.ok(ridge(behind).way._shut(back));
+    assert.ok(!ridge(all => { behind(all); all.fill(17, 3, 20, 24, 3, 39, FULL); all.fill(17, 4, 20, 24, 13, 39, 0); }).way._shut(back));
     // the wall itself, of which nobody saw the top
     assert.equal(ridge(all => all.fill(0, 4, 20, 39, 7, 20, FULL)).straight, -1);
     // a trunk, which one goes round, and nothing at all
