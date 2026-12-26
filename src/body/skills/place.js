@@ -1,7 +1,7 @@
 import { flatDistance, yawTo } from './look.js';
 import { lineOver } from './ground.js';
 import { travelUntil } from './follow.js';
-import { groundAt } from './track.js';
+import { bodiesNear, groundAt } from './track.js';
 import { isDrowning } from './air.js';
 import { travel } from './travel.js';
 
@@ -14,9 +14,8 @@ const TURNING = 2; // blocks that turning right round is worth
 const PAST = 1.5; // blocks further than asked for, to come to a stand beyond it
 const ROOM = 3.5; // blocks to keep from others on the way. A creeper goes off within 3
 const HOSTILE = /^(creeper|zombie|zombie_villager|husk|drowned|skeleton|stray|bogged|parched|wither_skeleton|wither|spider|cave_spider|witch|slime|magma_cube|phantom|breeze|blaze|ghast|hoglin|zoglin|piglin_brute|pillager|vindicator|evoker|ravager|vex|guardian|elder_guardian|warden|silverfish|endermite|shulker|creaking)$/;
-const NEAR = 10; // blocks from one of those, within which it rather turns its back on it
-const LATELY = 10000; // ms since somebody was seen, after which they no longer count
-const NO_BODY = /^(item|experience_orb|arrow|spectral_arrow|item_frame|glow_item_frame|painting|leash_knot|marker|.*_display)$/;
+const NEAR = 24; // blocks from one of those, within which it rather turns its back on it: it walks here meanwhile
+const DEEP = 4; // blocks. It goes down less than that by itself
 const SEARCH = 30; // blocks walked without getting nearer, on top of twice the distance
 
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
@@ -64,7 +63,9 @@ export async function moveAway(ctx, { distance }) {
         tried.push(yaw);
         const to = { x: start.x - Math.sin(yaw * Math.PI / 180) * (distance + PAST), z: start.z + Math.cos(yaw * Math.PI / 180) * (distance + PAST) };
         const goal = () => ({ ...to, y: groundAt(world, to.x, state.y, to.z) ?? state.y, radius: 1 });
-        const result = await travelUntil(ctx, goal, there, { search: SEARCH + 2 * distance });
+        // What is behind it, it sees only now. To look for a way down there would be to stand at the edge with a zombie at its back
+        const watch = (now) => there(now) ? 'there' : tried.length < TRIES && now.on_ground && isDeep(world, lineOver(world, now, to)) ? 'edge' : null;
+        const result = await travelUntil(ctx, goal, watch, { search: SEARCH + 2 * distance });
         reason = result.reason ?? reason;
         state = await ctx.nextState();
     }
@@ -75,8 +76,12 @@ export async function moveAway(ctx, { distance }) {
     else ctx.fail(`You could not get ${distance} blocks away${reason ? `: ${reason}` : ''}. You are ${text}.`);
 }
 
-/** The creatures and people that were seen lately, where they were last. */
-const bodiesNear = (memory) => memory.entities.filter(({ type, seen_at }) => !NO_BODY.test(type) && Date.now() - seen_at < LATELY);
+/** Whether a line ends at a drop that was seen, and is too deep to go down, as far as is known. It does not lean out to look. */
+function isDeep({ get }, { problem, at: end }) {
+    if (!problem?.startsWith('a drop')) return false;
+    const [x, y, z] = end;
+    return Array.from({ length: DEEP - 1 }, (_, i) => get(x, y - i, z)).every(block => block?.top === undefined);
+}
 
 /** How much nearer than ROOM a straight way comes to somebody, from 0 to 1. Who is near already only counts if it goes nearer. */
 function meets(bodies, from, to) {
@@ -96,7 +101,7 @@ function towards(bodies, from, to) {
     const hostile = bodies.filter(({ type, x, z }) => HOSTILE.test(type) && flatDistance({ x, z }, from) < NEAR);
     if (!hostile.length) return 0;
     const yaw = yawTo(from, to);
-    return hostile.reduce((sum, one) => sum + (1 + Math.cos((yawTo(from, one) - yaw) * Math.PI / 180)) / 2 * (1 - flatDistance(one, from) / NEAR), 0) / hostile.length;
+    return hostile.reduce((sum, one) => sum + (1 + Math.cos((yawTo(from, one) - yaw) * Math.PI / 180)) / 2 * Math.min(1, 1.5 * (1 - flatDistance(one, from) / NEAR)), 0) / hostile.length;
 }
 
 /**

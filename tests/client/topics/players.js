@@ -9,7 +9,8 @@ import { connectApp, first } from '../lib/outside.js';
 
 const times = Number(process.env.PLAYERS_TIMES ?? 1);
 const only = process.env.PLAYERS_SCENES?.split(',');
-const ME = `@a[name=!${FRIEND}]`;
+const OTHERS = ['Bystander1', 'Bystander2'];
+const ME = `@a[${[FRIEND, ...OTHERS].map(name => `name=!${name}`).join()}]`;
 const BODY = 0.6; // blocks from the middle of one player to that of another when they touch
 
 let app = null;
@@ -41,7 +42,7 @@ const task = async (name, params) => (await begin(name, params)).ended;
 
 /** Watches both while something goes on: the least and the most between them. */
 async function watched(play) {
-    const seen = { least: Infinity, most: 0, on: true, path: [] };
+    const seen = { least: Infinity, most: 0, on: true, path: [], steps: [] };
     const from = Date.now();
     const watching = (async () => {
         while (seen.on) {
@@ -49,6 +50,7 @@ async function watched(play) {
             const now = apart(me, them);
             seen.path.push(`${Date.now() - from}: ${me.x.toFixed(1)} ${me.z.toFixed(1)} looks ${me.yaw.toFixed(0)} ${me.pitch.toFixed(0)}, they ${them.x.toFixed(1)} ${them.z.toFixed(1)}`);
             seen.least = Math.min(seen.least, now);
+            seen.steps.push({ ms: Date.now() - from, me, them });
             seen.most = Math.max(seen.most, now);
             await sleep(50);
         }
@@ -62,8 +64,48 @@ async function watched(play) {
     return seen;
 }
 
+/** How often it came to a stand while they walked on, but for its start. */
+function stopsIn(steps) {
+    let stops = 0, stood = true;
+    for (let i = 3; i < steps.length; i++) {
+        const [before, now] = [steps[i - 3], steps[i]];
+        if (now.ms < 3000 || apart(before.them, now.them) < 0.3) continue;
+        const stands = apart(before.me, now.me) < 0.1;
+        if (stands && !stood) stops++;
+        stood = stands;
+    }
+    return stops;
+}
+
+/** Follows past two other players who stand on the way, and whom the friend goes round. */
+async function pastOthers() {
+    const others = [];
+    try {
+        for (const [i, name] of OTHERS.entries()) {
+            others.push(await friendJoins(name));
+            await server(`tp ${name} 0.5 -60 ${[10.5, 17.5][i]}`);
+        }
+        await sleep(1000);
+        let least = Infinity, on = true;
+        const watching = (async () => {
+            while (on) {
+                const me = await status();
+                least = Math.min(least, ...others.map(other => apart(me, other.position())));
+                await sleep(50);
+            }
+        })();
+        const wrong = await followed(() => friend.go([[0.5, 7], [2.3, 10.5], [0.5, 14], [-1.3, 17.5], [0.5, 21], [0.5, 30]]), { most: 16 });
+        on = false;
+        await watching;
+        console.log(`      ${least.toFixed(1)} blocks from the nearest of the others`);
+        return wrong ?? (least >= BODY ? null : `it came as near to somebody else as ${least.toFixed(1)} blocks`);
+    } finally {
+        for (const other of others) other.leave();
+    }
+}
+
 /** Follows while the friend does something, and stops then. What is wrong with it, or null. */
-async function followed(play, { most = 14, end = 6, passes = false } = {}) {
+async function followed(play, { most = 14, end = 6, passes = false, paced = false } = {}) {
     const { ended } = await begin('follow', { target: { player: FRIEND } });
     let over = null;
     let near_after = 0;
@@ -83,7 +125,9 @@ async function followed(play, { most = 14, end = 6, passes = false } = {}) {
     const now = await status();
     const numbers = `${seen.least.toFixed(1)} to ${seen.most.toFixed(1)} blocks apart, ${last.toFixed(1)} at the end, near them ${near_after.toFixed(1)} s after they stood`;
     // who comes past the bot has to have been near it, or this shows nothing
-    const good = !early && (!passes || seen.least < 2) && seen.least >= BODY && seen.most <= most && last <= end && !now.down.length;
+    const stops = paced ? stopsIn(seen.steps) : 0;
+    if (paced) console.log(`      it stood still ${stops} times while they walked`);
+    const good = !early && !stops && (!passes || seen.least < 2) && seen.least >= BODY && seen.most <= most && last <= end && !now.down.length;
     if (good) console.log(`      ${numbers}`);
     else console.log(seen.path.slice(0, 60).map(line => `        ${line}`).join('\n'));
     return good ? null : `${numbers}, held ${now.down}${early ? `, ended early: ${flat(early.text)}` : ''}`;
@@ -130,6 +174,9 @@ const SCENES = {
     run: [[`tp ${FRIEND} 0.5 -60 4.5`], () => followed(() => friend.go([[-3.5, 13], [-14, 13], [-14, 0]], { sprint: true }))],
     // as people travel. They are hardly ever seen on the ground then
     'run and jump': [[`tp ${FRIEND} 0.5 -60 4.5`], () => followed(() => friend.go([[0.5, 14], [-14, 13], [-14, -12], [10, -12]], { sprint: true, jumps: true }), { most: 20 })],
+    'walks far': [[`tp ${FRIEND} 0.5 -60 4.5`], () => followed(() => friend.go([[0.5, 60]]), { paced: true })],
+    'past two others': [[`tp ${FRIEND} 0.5 -60 4.5`], pastOthers],
+    'turns round': [[`tp ${FRIEND} 0.5 -60 4.5`], () => followed(() => friend.go([[0.5, 18], [0.5, -10]]))],
     // the friend jumps it, and it finds a way of its own
     gap: [[`tp ${FRIEND} 0.5 -60 4.5`, 'fill -7 -63 8 7 -61 9 air'], () => followed(async () => {
         await friend.go([[0.5, 7.5, 'jump'], [0.5, 15]], { sprint: true });
