@@ -1,7 +1,7 @@
 import { distance, findSomebody, flatDistance, settle, yawTo } from './look.js';
 import { Companion } from './follow.js';
 import { PICKED_UP_AFTER, entries, listed, throwOut } from './items.js';
-import { groundAt } from './track.js';
+import { groundAt, onFoot } from './track.js';
 import { OUT_OF_REACH, planToss } from './toss.js';
 
 // Giving things to another player: throwing them so that they land at their feet.
@@ -13,6 +13,9 @@ const TRIES = 6;
 const PATIENCE = 60000; // ms for them to stand still
 const FAR = 64;
 const ROUND = 8; // places around them to throw from
+const ABOUT = 16; // blocks around them to look for a way in
+const AIMING = 30; // states out of view, after which who stood may still be taken to stand there: the arc over a fence begins far up
+const TURNS = 45; // states with only their name tag in view, in which it has turned to them and would see them
 const LIES = 3; // blocks from where they stood. What lies further off is something else
 const POCKETS = 36; // slots of the hotbar and the inventory. After them come the armour and the off hand
 const COMES_BACK = 10; // states
@@ -54,7 +57,6 @@ class Giver extends Companion {
             if (spot) {
                 barred.push(spot);
                 ({ reason = null } = await this.walk(() => ({ ...spot, radius: 0.5 }), () => track.moving && track.in_view, 20));
-                if (reason && this._isBlocked()) break; // no way to them, and none to where one could throw from
                 continue;
             }
             await this.body.aimAlong(plan.yaw, plan.pitch);
@@ -77,21 +79,25 @@ class Giver extends Companion {
         return state;
     }
 
+    /** The throw to where they were seen last. Their name tag alone is nothing to throw at, but it can tell that they are gone from there. */
     _plan(state) {
-        const gap = this.gap(state);
-        return gap >= OUT_OF_REACH && gap <= NEAR + 1.5 ? planToss(this.world, state, this.track.at) : null;
+        const { at, last } = this.track;
+        if (!last || flatDistance(at, last) > 1 + (at.room ?? 0)) return null;
+        const gap = flatDistance(state, last);
+        return gap >= OUT_OF_REACH && gap <= NEAR + 1.5 ? planToss(this.world, state, last) : null;
     }
 
     /** Whether what it throws now gets there. */
     _ready(state) {
         const { track } = this;
-        return track.in_view && !track.moving && !!this._plan(state);
+        const plan = !track.moving && track.unseen < AIMING ? this._plan(state) : null;
+        return !!plan && (track.in_view || plan.sure);
     }
 
     /** Goes after them until they are near and stand. */
     async _toStanding(until) {
         const { track } = this;
-        for (let still = 0; still < STANDS;) {
+        for (let still = 0, hidden = 0; still < STANDS;) {
             const state = await this.ctx.nextState();
             if (Date.now() > until) return false;
             if (!track.found) {
@@ -102,11 +108,18 @@ class Giver extends Companion {
                 await this.stepAside(state);
                 continue;
             }
-            if (!track.in_view && this._isBlocked()) return false; // only their name tag shows, and there is no way to them
-            if ((distance(state, track.ground) > NEAR + 1 || !track.in_view) && !this._isBlocked()) {
+            // from outside of a pen, or from below a ledge, it need not get to them
+            const reaches = (now) => track.in_view && !track.moving && now.on_ground && !!this._plan(now)?.sure;
+            hidden = track.in_view ? 0 : hidden + 1;
+            if (hidden > TURNS && this._isBlocked()) return false; // only their name tag shows, and there is no way to them
+            if ((distance(state, track.ground) > NEAR + 1 || !track.in_view) && !this._isBlocked() && !reaches(state)) {
                 still = 0;
+                if (track.in_view && !track.moving && this._isCutOff(state)) {
+                    this.blocked_at = track.ground;
+                    continue;
+                }
                 const { reason } = await this.walk(() => ({ ...track.ground, radius: track.in_view ? NEAR : Math.max(1, track.at.room ?? 0) }),
-                    now => Date.now() > until || track.in_view && !!track.comesAt(now, 2.5), 60);
+                    now => Date.now() > until || track.in_view && !!track.comesAt(now, 2.5) || distance(now, track.ground) > NEAR + 1 && reaches(now), 60);
                 this.blocked_at = reason ? track.ground : null; // it may still throw something there from here
                 continue;
             }
@@ -120,6 +133,17 @@ class Giver extends Companion {
             still = track.moving || !track.in_view ? 0 : still + 1; // a name tag is not enough to throw at
         }
         return true;
+    }
+
+    /** Whether by the ground it has seen it cannot get to them, but to a place from which it can throw. To look for a way led far off. */
+    _isCutOff(state) {
+        const { ground } = this.track;
+        if (onFoot(this.world, state, ground, ABOUT).has(`${Math.floor(ground.x)},${Math.floor(ground.z)}`)) return false;
+        const before = this.blocked_at;
+        this.blocked_at = ground;
+        const spot = this._spot(state, [], true);
+        this.blocked_at = before;
+        return !!spot;
     }
 
     /** Whether it found no way to them, and they are still there. */
@@ -154,13 +178,15 @@ class Giver extends Companion {
     /** The nearest place around them from which a throw would reach them, by what was seen, and one where that is sure before others. */
     _spot(state, barred, only_sure) {
         const { at } = this.track;
+        // with no way to them, half of the places are on their side of the fence too
+        const on_foot = this._isBlocked() ? onFoot(this.world, state, at, ABOUT) : null;
         const spots = [];
         for (let i = 0; i < ROUND; i++) {
-            for (const away of [2.7, 2.1]) {
+            for (const away of on_foot ? [2.7, 2.1, 3.6] : [2.7, 2.1]) {
                 const angle = i / ROUND * 2 * Math.PI;
                 const [x, z] = [at.x + Math.cos(angle) * away, at.z + Math.sin(angle) * away].map(v => Math.floor(v) + 0.5);
                 const y = groundAt(this.world, x, at.y, z);
-                if (y === null || Math.abs(y - at.y) > 3 || flatDistance({ x, z }, at) < NEAREST || barred.some(spot => flatDistance(spot, { x, z }) < 0.9)) continue;
+                if (y === null || on_foot && !on_foot.has(`${Math.floor(x)},${Math.floor(z)}`) || Math.abs(y - at.y) > 3 || flatDistance({ x, z }, at) < NEAREST || barred.some(spot => flatDistance(spot, { x, z }) < 0.9)) continue;
                 const plan = planToss(this.world, { x, y, z, eye: y + 1.62 }, at);
                 if (plan && (plan.sure || !only_sure)) spots.push({ x, y, z, sure: plan.sure });
             }

@@ -1,6 +1,6 @@
 import { distance, findSomebody, flatDistance, seenAgo, yawTo } from './look.js';
 import { lineOver } from './ground.js';
-import { Track, groundAt } from './track.js';
+import { Track, bodiesNear, groundAt } from './track.js';
 import { isDrowning, isUnderWater } from './air.js';
 import { travel } from './travel.js';
 
@@ -16,12 +16,16 @@ const IN_SIGHT = 22; // the same, for where it turns to then
 const STEADY = 6; // degrees that they may be off the middle of the view as it walks behind them
 const RUNS = 1.5; // blocks further away than it is to keep, to run
 const SLIDES = 0.4; // blocks that it goes on after letting go. Nearer than it is to keep, there is no time to turn round for who comes back
-const OPEN = 8; // states with a clear way to them, before it leaves the way travel() has planned
+const OPEN = 8; // states with a clear way to them, before it leaves the way travel() has planned, and without one, before it goes back to that
+const CLEAR = 2.5; // blocks that are clear at least, to go on for so long
+const BESIDE = 1.1; // blocks to the side of their line, where there is room. Behind them it would be in their way when they turn round
+const BODY = 0.8; // blocks from the middle of one to that of another who walks past
 const STUCK = 30; // states without getting on
 const ASIDE = 1.2; // blocks off the line of somebody who comes by. Two bodies are 0.6 wide
 const COMING = 10; // blocks. From nearer it lets somebody who comes to it come, as walking at each other leaves no time to get aside
+const LETS_COME = 40; // states at most that it waits for somebody out of view. Who sneaks would take 7 seconds
 const LATE = 10; // states more than they need to get here
-const DOWN = 55; // degrees, to see the ground beside its own feet and as much as can be of who comes
+const DOWN = 65; // degrees, to see the ground beside its own feet and as much as can be of who comes
 const GLANCE = 14; // states at most
 const AT_FEET = 40; // degrees down, to see the next block from its feet too. Without that it stood there, as it did not know of it
 const KNOWS = 3; // blocks behind it
@@ -59,10 +63,11 @@ export function keysTowards(yaw, { x, z }) {
 /**
  * Walks as travel() does, until watch(state) gives something. It is asked in every state in which one can stop, not in the
  * middle of a jump.
- * @param {Object} [options] - as those of travel().
+ * @param {Object} [options] - as those of travel(). goes_on: what watch gives when the caller walks on from there, so that no key
+ *   is let go.
  * @returns {Promise<{left?: *, reason?: string | null}>} what watch gave, or what travel() did.
  */
-export async function travelUntil(ctx, goal, watch, { search, stay = false } = {}) {
+export async function travelUntil(ctx, goal, watch, { search, stay = false, goes_on } = {}) {
     let left;
     const watched = {
         __proto__: ctx,
@@ -78,7 +83,7 @@ export async function travelUntil(ctx, goal, watch, { search, stay = false } = {
         return { reason: (await travel(watched, goal, { search, stay })).reason };
     } catch (error) {
         if (!(error instanceof Leave)) throw error;
-        await ctx.body.hold([]);
+        if (left !== goes_on) await ctx.body.hold([]);
         return { left };
     }
 }
@@ -131,7 +136,7 @@ export class Companion {
 
     /** Walks until watch gives something, see travelUntil. */
     async walk(goal, watch, search) {
-        const result = await travelUntil(this.ctx, goal, watch, { search, stay: true }); // rest() keeps it afloat
+        const result = await travelUntil(this.ctx, goal, watch, { search, stay: true, goes_on: 'open' }); // rest() keeps it afloat
         this.held = '';
         return result;
     }
@@ -227,7 +232,7 @@ export class Companion {
         const { track } = this;
         let state = await this.ctx.nextState();
         if (!track.nears(state, COMING)) return track.found;
-        for (let left = flatDistance(state, track.at) / track.speed + LATE; left > 0 && !track.found && !over(state); left--) {
+        for (let left = Math.min(flatDistance(state, track.at) / track.speed + LATE, LETS_COME); left > 0 && !track.found && !over(state); left--) {
             await this.rest(state);
             state = await this.ctx.nextState();
         }
@@ -359,6 +364,18 @@ export class Companion {
     }
 }
 
+/** Whether a straight way, but for the last blocks of it, leads through somebody. */
+function meetsBody(others, from, to, last) {
+    const whole = flatDistance(from, to), length = Math.max(0, whole - last);
+    if (!whole) return false;
+    const way = { x: (to.x - from.x) / whole, z: (to.z - from.z) / whole };
+    return others.some(({ x, y, z }) => {
+        const off = { x: x - from.x, z: z - from.z };
+        const along = clamp(off.x * way.x + off.z * way.z, 0, length);
+        return Math.abs(y - from.y) < 2 && Math.hypot(off.x - way.x * along, off.z - way.z * along) < BODY;
+    });
+}
+
 class Follower extends Companion {
     constructor(ctx, found, { follow_dist, seconds }) {
         super(ctx, found);
@@ -459,11 +476,31 @@ class Follower extends Companion {
         return { ...track.ground, radius: this.keep };
     }
 
-    /** Whether nothing is in the way straight to them, but for steps. */
-    _isOpen(state) {
+    /**
+     * Where to walk to get behind them, when nothing is in the way there but steps: {to, line}, else {clear}, the blocks that are. That
+     * is a little to the side of their way if there is room, on the side it is on.
+     */
+    _straight(state) {
         const { track } = this;
-        if (!track.in_view || !state.on_ground || state.in_water || track.states < (this.stuck_until ?? 0)) return false;
-        return !lineOver(this.body.memory, state, track.ground, 0.1).problem && Math.abs(state.y - track.ground.y) < 4;
+        const { memory } = this.body;
+        if (!track.in_view || !state.on_ground || state.in_water || track.states < (this.stuck_until ?? 0) || Math.abs(state.y - track.ground.y) >= 4) return { clear: 0 };
+        const others = bodiesNear(memory).filter(({ id, player }) => id !== track.id && (player === undefined || player !== track.player));
+        const clearTo = (to) => {
+            const line = lineOver(memory, state, to, 0.1);
+            return line.problem ? { clear: line.length } : meetsBody(others, state, to, track.moving ? 0 : this.keep - BEHIND) ? { clear: 0 } : { to, line };
+        };
+        if (track.moving) {
+            const { ground, velocity: { x, z }, speed } = track;
+            const left = { x: z / speed, z: -x / speed };
+            this.side ||= Math.sign((state.x - ground.x) * left.x + (state.z - ground.z) * left.z) || 1;
+            for (const side of [this.side, -this.side]) {
+                const way = clearTo({ x: ground.x + left.x * side * BESIDE, z: ground.z + left.z * side * BESIDE });
+                if (!way.to) continue;
+                this.side = side;
+                return way;
+            }
+        }
+        return clearTo(track.ground);
     }
 
     /**
@@ -473,7 +510,7 @@ class Follower extends Companion {
      */
     async _walkBehind(watch) {
         const { track } = this;
-        let aimed = null, from = null, since = 0;
+        let aimed = null, from = null, since = 0, closed = 0, way = null;
         for (;;) {
             const state = await this.ctx.nextState();
             // in the air there is nothing to decide
@@ -486,19 +523,25 @@ class Follower extends Companion {
             }
             if (!from || flatDistance(from, state) > 0.5) [from, since] = [state, track.states];
             if (track.states - since > STUCK) this.stuck_until = track.states + WAIT;
-            if (!this._isOpen(state)) {
-                await this.hold([]);
+            const now = this._straight(state);
+            closed = now.to ? 0 : closed + 1;
+            if (now.to) way = now;
+            else if (!way || now.clear < CLEAR || closed > OPEN) {
+                await this.hold([]); // travel() begins without any
                 return { left: 'way' };
             }
-            const yaw = yawTo(state, track.ground), pitch = pitchFor(state, track.at, clamp(aimed?.pitch ?? state.pitch, 10, 30));
+            const { to } = way;
+            const yaw = yawTo(state, to), pitch = pitchFor(state, track.at, clamp(aimed?.pitch ?? state.pitch, 10, 30));
             if (!aimed || Math.abs(wrap(yaw - aimed.yaw)) > STEADY || Math.abs(pitch - aimed.pitch) > STEADY) {
                 aimed = { yaw, pitch };
                 await this.body.aimAlong(yaw, pitch);
             }
-            const keys = keysTowards(state.yaw, { x: track.ground.x - state.x, z: track.ground.z - state.z });
+            const keys = keysTowards(state.yaw, { x: to.x - state.x, z: to.z - state.z });
             const runs = keys.join() === 'forward' && state.food > 6 && gap > this.keep + (this.held.includes('sprint') ? RUNS / 3 : RUNS);
-            const [rise] = lineOver(this.body.memory, state, track.ground).rises;
+            const [rise] = lineOver(this.body.memory, state, to).rises;
             if (runs) keys.push('sprint');
+            // the game goes on running until forward is let go. It came too near then, stood still, and ran again
+            else if (this.held.includes('sprint')) keys.length = 0;
             if (rise <= (runs ? 1.3 : 0.8)) keys.push('jump');
             await this.hold(keys);
         }
@@ -518,13 +561,13 @@ class Follower extends Companion {
         };
         let open = 0;
         const opens = (state) => {
-            open = this._isOpen(state) ? open + 1 : 0;
+            open = this._straight(state).to ? open + 1 : 0;
             return open > OPEN ? 'open' : null;
         };
         let left, reason;
         do {
             open = 0;
-            ({ left, reason } = this._isOpen(now) ? await this._walkBehind(watch)
+            ({ left, reason } = this._straight(now).to ? await this._walkBehind(watch)
                 : await this.walk(() => this._goal(now), (state) => watch(state) || opens(state), Infinity));
         } while (left === 'open' || left === 'way');
         this.facing = this.facing_pitch = undefined;
