@@ -12,6 +12,9 @@ const TRIES = 3; // of one wish, after which it goes on without
 const NEAR = 24; // blocks from where it was before, within which a place is not new
 const FAR = [20, 40]; // blocks to a point it walks to when it knows no place
 
+const ALOFT = /leaves|vine|cocoa|bee_nest/;
+const CLIMB = 10; // blocks up or down that it goes without a reason
+
 const LOGS = /^(?!stripped)(\w+)_log$/;
 const FOOD = ['cooked_beef', 'cooked_porkchop', 'cooked_mutton', 'cooked_chicken', 'bread', 'baked_potato', 'carrot', 'apple', 'beef', 'porkchop', 'mutton'];
 const GAME = ['cow', 'pig', 'sheep', 'chicken'];
@@ -69,6 +72,7 @@ function readTalk(text) {
     const patterns = [
         ['said', /I start at \((-?\d+), (-?\d+), (-?\d+)\)/g], ['command', /```command\s*(\{.*?\})\s*```/gs], ['wish', new RegExp(WISHES.map(({ says }) => says.replaceAll('.', '\\.')).join('|'), 'g')],
         ['seen', LISTED], ['seen', /You placed (\w+) at \((-?\d+), (-?\d+), (-?\d+)\)/g], ['seen', /I see an? (\w+) at \((-?\d+), (-?\d+), (-?\d+)\)/g],
+        ['hand', /The (\w+) is in your inventory and not in your hotbar\. Take it in hand with equip first/g],
         ['chest', /contains:((?:\n- \d+ \w+)+)/g],
     ];
     for (const [kind, pattern] of patterns) for (const found of text.matchAll(pattern)) events.push({ kind, index: found.index, found });
@@ -88,7 +92,7 @@ export function knowledge(system, turns) {
     const been = [...notes.been];
     const did = notes.did.map(name => ({ name, wish: null }));
     const tries = { ...notes.tries };
-    let [home, now, last, chest] = [notes.home, notes.now, null, {}];
+    let [home, now, last, chest, to_hand] = [notes.home, notes.now, null, {}, null];
     const kinds = new Set([...system.matchAll(/^- (\w+), id \d+, at \(/gm)].map(([, kind]) => kind));
     const see = (found) => {
         const spot = { name: found[1], at: numbers(...found.slice(2, 5)) };
@@ -99,10 +103,12 @@ export function knowledge(system, turns) {
         if (kind === 'said') home ??= numbers(...found.slice(1));
         else if (kind === 'wish') now = WISHES.find(({ says }) => says === found[0]).id;
         else if (kind === 'seen') see(found);
+        else if (kind === 'hand') to_hand = found[1];
         else if (kind === 'chest') chest = Object.fromEntries([...found[1].matchAll(/- (\d+) (\w+)/g)].map(([, much, name]) => [name, Number(much)]));
         else if (kind === 'command') {
             let command;
             try { command = JSON.parse(found[1]); } catch { continue; }
+            to_hand = null;
             const search = command.name === 'goTo' && now !== 'home';
             last = { ...command, wish: now, search };
             did.push(last);
@@ -117,7 +123,7 @@ export function knowledge(system, turns) {
     const known = [...seen.values()];
     const count = (name) => inventory[name] ?? 0;
     const k = {
-        at, inventory, seen: known, view, been, did, tries, home, now, last, lost: new Set(notes.lost), kinds, count,
+        at, inventory, seen: known, view, been, did, tries, home, now, last, to_hand, lost: new Set(notes.lost), kinds, count,
         fresh: view.filter(one => WORTH.test(one.name) && !told.has(`${one.name} ${one.at}`)),
         done: (name) => did.some(one => one.name === name),
         /** What it takes out of the chest it looked into, or null. */
@@ -173,12 +179,17 @@ function elsewhere(k, wish) {
     const left = !['wood', 'food'].includes(wish.id) && k.seen.filter(({ name, at }) => LEFT.includes(name) && known(at) >= (k.home && away(at, k.home) < NEAR ? NEAR : 6)).sort((a, b) => away(a.at, k.at) - away(b.at, k.at))[0];
     if (left) return { say: `Somebody left a ${left.name.replaceAll('_', ' ')} there. I go and see.`, name: 'goTo', params: { target: { block_loc: left.at }, closeness: 3 } };
     // with nothing new in view, on past what is least known, and not to and fro
-    const things = k.view.length ? k.view : k.seen;
+    const all = k.view.length ? k.view : k.seen;
+    // nobody walks to the top of a tree or up a cliff when there is anything else
+    const level = all.filter(({ name, at }) => !ALOFT.test(name) && Math.abs(at[1] - k.at[1]) <= CLIMB);
+    const things = level.length ? level : all;
     const [far] = things.some(({ at }) => fresh(at)) ? things.filter(({ at }) => fresh(at)).sort((a, b) => away(b.at, k.at) - away(a.at, k.at)) : things.toSorted((a, b) => known(b.at) - known(a.at));
     if (!far) return { say: 'I look around.', name: 'lookAt', params: { target: { block_loc: [k.at[0] - 30, k.at[1] + 1, k.at[2]] } } };
     const flat = Math.hypot(far.at[0] - k.at[0], far.at[2] - k.at[2]) || 1;
     const go = Math.min(FAR[1], Math.max(FAR[0], flat));
-    const point = [k.at[0] + Math.round((far.at[0] - k.at[0]) * go / flat), far.at[1] + 1, k.at[2] + Math.round((far.at[2] - k.at[2]) * go / flat)];
+    // on the way there the ground is about in between
+    const height = k.at[1] + Math.round((far.at[1] + 1 - k.at[1]) * Math.min(1, go / flat));
+    const point = [k.at[0] + Math.round((far.at[0] - k.at[0]) * go / flat), height, k.at[2] + Math.round((far.at[2] - k.at[2]) * go / flat)];
     return { say: 'I try somewhere else.', name: 'goTo', params: { target: { block_loc: point }, closeness: 4 } };
 }
 
@@ -220,8 +231,9 @@ export function answer(system, turns) {
         const { say, ...command } = elsewhere(k, wish);
         return `${start}${wish.says} ${say} ${notes}${block(command)}`;
     }
+    if (k.to_hand && k.can('equip')) return `${start}${wish.says} ${notes}${block({ name: 'equip', params: { item_name: k.to_hand } })}`;
     const next = wish.next(k);
-    const other = WORK.includes(next.name) && !last?.search && k.asked(wish.id, next) ? closer(k, wish, next) : null;
+    const other = WORK.includes(next.name) && !last?.search && last?.name !== 'equip' && k.asked(wish.id, next) ? closer(k, wish, next) : null;
     return other ? `${start}${wish.says} ${other.say} ${notes}${block({ name: other.name, params: other.params })}` : `${start}${wish.says} ${notes}${block(next)}`;
 }
 

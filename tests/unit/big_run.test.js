@@ -143,6 +143,29 @@ test('the stand-in goes closer to a table it cannot reach, and to other ground w
     for (const tool of ['wooden_pickaxe', 'stone_pickaxe']) assert.ok(times(land, 'craftRecipe', tool) <= 2, tool);
 });
 
+test('the stand-in takes in hand what the bot asks for, and places it there', () => {
+    class Bag extends Land {
+        perform(command) {
+            if (command.name === 'equip') { this.held = command.params.item_name; return `You hold ${this.held}.`; }
+            if (command.name === 'placeHere' && this.held !== command.params.type) return `The ${command.params.type} is in your inventory and not in your hotbar. Take it in hand with equip first.`;
+            return super.perform(command);
+        }
+    }
+    const land = new Bag(GOOD, { commands: [...DOCS, 'equip'] }).play();
+    assert.equal(land.has.iron_sword, 1);
+    const names = land.asked.map(({ command }) => command.name);
+    for (const [i, name] of names.entries()) if (name === 'equip') assert.deepEqual([names[i - 1], names[i + 1]], ['placeHere', 'placeHere']);
+    assert.ok(names.includes('equip'));
+});
+
+test('the stand-in walks to no treetop or cliff while there is anything on the ground', () => {
+    const land = new Land([...NEAR_HOME, ['jungle_leaves', [160, 84, 100]], ['andesite', [100, 95, 155]], ['sand', [70, 69, 130]]]);
+    for (const { command, view } of land.play(12).asked) {
+        const spot = command.params?.target?.block_loc;
+        if (spot && view.some(({ name }) => name === 'sand')) assert.ok(Math.abs(spot[1] - 70) <= 3, String(spot));
+    }
+});
+
 test('the stand-in goes on without what cannot be made after three tries', () => {
     class Never extends Land { perform(command) { return command.params?.recipe_name === 'stone_pickaxe' ? 'You cannot click on the crafting_table.' : super.perform(command); } }
     const land = new Never(GOOD).play();
