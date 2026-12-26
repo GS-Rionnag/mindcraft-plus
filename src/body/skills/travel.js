@@ -49,6 +49,13 @@ const BESIDE = 65; // degrees to the side the feet go to without a turn
 const ELSEWHERE = 60; // degrees to where the way goes on from which it is time to turn
 const STEPS = 2.2; // blocks to a place that the feet get to in any direction
 const NEAR = 1.2; // blocks to a place at which a small step turns the way to it a lot
+const HOP_FROM = 10; // blocks straight on that have to be clear before it begins to jump as it runs
+const HOP_ON = 5.5; // and for each jump after that. One goes 4 blocks, and further where it comes down a block lower
+const HOP_ROOM = 1.3; // blocks over the head that a jump takes
+const HOP_STRAIGHT = 8; // degrees at most between the view and the way it moves
+const HEIGHT = 1.8; // of the player
+const HOP_SPEED = 0.2; // blocks a state, which it has only at a sprint
+const HOP_FOOD = 12; // jumping makes hungry
 const ON_FOOT = new Set(['walk', 'step', 'drop']);
 
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
@@ -1015,8 +1022,36 @@ class Traveller {
         const keys = side ? side.keys : off > (look === yaw ? 45 : 15) ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : ['forward'];
         if (sprint) keys.push('sprint');
         this.held_running = [...keys];
-        if (jump && !needless || state.in_water) keys.push('jump');
+        this.hopping = !jump && !side && sprint && this._hops();
+        if (jump && !needless || state.in_water || this.hopping) keys.push('jump');
         this.hold(keys);
+    }
+
+    /**
+     * Whether to jump now as it runs, as people do over open ground. It gains next to nothing, so it does that only where all
+     * it takes was seen, nothing beside it is a fall, and it has nothing to think about: in the air it cannot change its way.
+     */
+    _hops() {
+        const { state, velocity, running } = this;
+        if (!running || running.doubt || !state.on_ground || this.thinking || this.replan || this.speed < HOP_SPEED || state.food <= HOP_FOOD) return false;
+        const moves = Math.atan2(-velocity.x, velocity.z) * 180 / Math.PI;
+        if (Math.abs(wrap(moves - state.yaw)) > HOP_STRAIGHT || Math.abs(wrap(running.yaw - state.yaw)) > HOP_STRAIGHT) return false;
+        const clear = this.hopping ? HOP_ON : HOP_FROM;
+        const { places, lengths } = this._onward();
+        if (flatDistance(state, places[this.index]) + lengths[this.index] < clear) return false;
+        const yaw = state.yaw * Math.PI / 180;
+        const on = (d, side = 0) => ({ x: state.x - Math.sin(yaw) * d + Math.cos(yaw) * side, y: state.y, z: state.z + Math.cos(yaw) * d + Math.sin(yaw) * side });
+        const line = lineOver(this.world, state, on(clear), SPARE);
+        if (line.problem || line.rises.length || line.floor > state.y + 0.1) return false;
+        for (let d = 0; d <= HOP_ON; d += 0.5) {
+            if (!this._firm(on(d))) return false;
+            for (const side of [-0.3, 0.3]) for (const up of [HEIGHT, HEIGHT + HOP_ROOM / 2, HEIGHT + HOP_ROOM]) {
+                const { x, z } = on(d, side);
+                const block = this.world.get(Math.floor(x), Math.floor(state.y + up), Math.floor(z));
+                if (!block || block.top !== undefined || HURTS.has(block.name)) return false;
+            }
+        }
+        return true;
     }
 
     /** The places to go to on foot from here, up to what needs care, and how far it is from each to the last of them. */

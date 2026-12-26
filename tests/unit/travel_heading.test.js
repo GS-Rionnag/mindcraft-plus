@@ -40,3 +40,35 @@ test('keeps one direction over hills, between trees', async () => {
     const { back, blocks } = added(looks);
     assert.ok(back / blocks * 100 < 8, `${(back / blocks * 100).toFixed(1)} turns taken back in 100 blocks`);
 });
+
+/** Runs 40 blocks along z, and gives how often it jumped, with what else came of it. */
+async function run(world, before) {
+    const { reason, trace, end } = await go(world, [0, 64, 40], { start: { x: 0.5, y: 64, z: 0.5 }, before });
+    assert.equal(reason, null);
+    return { jumps: trace.filter(({ keys }, i) => keys.includes('jump') && !trace[i - 1]?.keys.includes('jump')).length, trace, end };
+}
+
+test('jumps as it runs over open ground, with the view still, and only there', async () => {
+    const open = await run(new SimWorld());
+    assert.ok(open.jumps >= 5, `${open.jumps} jumps`);
+    assert.equal(heading(open.trace).turns, 0);
+    assert.ok(Math.abs(open.end.z - 40.5) < 1, `ended at ${open.end.z}`);
+
+    const roofed = new SimWorld();
+    roofed.fill(-9, 66, -4, 9, 66, 50, 'stone');
+    assert.equal((await run(roofed)).jumps, 0, 'under a roof two blocks up');
+    const higher = new SimWorld();
+    higher.fill(-9, 67, -4, 9, 67, 50, 'stone');
+    assert.equal((await run(higher)).jumps, 0, 'under a roof three blocks up');
+    const ridge = new SimWorld((x) => Math.abs(x) <= 1 ? 63 : 50);
+    assert.equal((await run(ridge)).jumps, 0, 'on a ridge');
+    const lava = new SimWorld();
+    lava.fill(-1, 63, -4, -1, 63, 50, 'lava');
+    lava.fill(1, 63, -4, 1, 63, 50, 'lava');
+    assert.equal((await run(lava)).jumps, 0, 'between lava');
+    const hungry = (body) => {
+        const { nextState } = body;
+        body.nextState = async () => ({ ...await nextState.call(body), food: 10 });
+    };
+    assert.equal((await run(new SimWorld(), hungry)).jumps, 0, 'hungry');
+});
