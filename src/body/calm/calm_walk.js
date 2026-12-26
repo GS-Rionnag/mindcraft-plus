@@ -11,8 +11,8 @@ import { KEYS, UNKNOWN } from './physics.js';
 
 export const SIZE = { width: 96, height: 64, length: 96 }; // the piece of world it plans in, in blocks
 export const EDGE = 24; // blocks from its side at which it takes the next piece, if the goal is not in this one
-const NO_NEARER = 160; // states without getting nearer, after which it gives up
-const NO_WAY = 40; // and states in which it knows no way at all
+const NO_NEARER = 70; // states without getting nearer, after which it gives up. With 160 it looked lost for eight seconds
+const NO_WAY = 30; // and states in which it knows no way at all
 const WEAK = 10; // half hearts below which it has no habits
 const FOES_EACH = 5; // states from one look for foes to the next
 const HUNGRY = 6; // food at which nobody can sprint
@@ -54,7 +54,7 @@ export function notByFoot({ in_water, climbing, food }) {
     return in_water ? 'in water' : climbing ? 'on a ladder' : food <= HUNGRY ? 'too hungry to sprint' : null;
 }
 
-/** Whether the calm planner should leave the rest to the walker: it gets no nearer, sees no way or was hurt badly. */
+/** Whether the calm planner should leave this place to the walker: it gets no nearer, sees no way or was hurt badly. */
 export class Doubts {
     constructor(health) {
         this.health = health;

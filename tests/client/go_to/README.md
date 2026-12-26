@@ -4,9 +4,10 @@ Plays the same routes with several ways of walking, in several real games at onc
 
 ```bash
 node tests/client/go_to/run.js --games 4 --times 2                      # all practice routes, all ways
-node tests/client/go_to/run.js --ways main,weaver --routes "Over the meadow,Through the forest"
+node tests/client/go_to/run.js --ways main,weaver --routes 'meadow|forest'
 node tests/client/go_to/run.js --exam --times 3                         # the routes kept apart. Never tune by them
-node tests/client/go_to/run.js --ways main,calm,weaver --routes "Over the meadow" --film
+node tests/client/go_to/run.js --ways main,calm,weaver --routes meadow --film   # films each, three games at most
+node tests/client/go_to/film.js --routes meadow                          # and puts the ways next to each other
 ```
 
 - `routes.js`: natural ground of several worlds, and what is built on it. `ways.js`: the ways to compare.

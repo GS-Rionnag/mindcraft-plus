@@ -107,12 +107,10 @@ async function play({ route: name, way, time, n, of, film, seed }) {
     clearTimeout(stop);
     if (film) await sleep(LAST_S * 1000);
     const ticks = readTicks(await driver('motion')), even = await pace();
-    if (film) {
-        const end = await driver('tape', { stop: true });
-        writeFileSync(path.join(film, 'told.json'), JSON.stringify({ told, ...end }));
-    }
+    const end = film && await driver('tape', { stop: true });
     await runner.release?.();
     const row = { route: name, kind: route.kind, exam: !!route.exam, way, time, seed: body.calm?.seed ?? null, ...measure(ticks, route.to), message: result.message, calm: said, late: Number(even.match(/95% in (\d+)/)?.[1]) };
+    if (film) writeFileSync(path.join(film, 'told.json'), JSON.stringify({ told, ...end, ...row })); // for film.js
     return { row, ticks: ticks.map(({ at, yaw, pitch, keys, ground: on, health }) => [...at, yaw, pitch, keys, on ? 1 : 0, health]) };
 }
 

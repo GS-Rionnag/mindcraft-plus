@@ -62,6 +62,8 @@ const MAX_RESCUES = 3; // before it gives up a way that runs out of air
 const NEAR_LAND = 32; // blocks it swims to land when it ends in deep water
 const PAST = 0.5; // blocks past a place beside a ladder that it heads for, to get off in that direction and to the middle of it
 const DRY_STATES = 30; // on land after water or a ladder, after which the calm planner goes on
+const MOST_STUCK = 4; // times that the calm planner may find no way on, after which the walker does the rest
+const PAST_STUCK = 8; // blocks from there at which the calm planner goes on
 const MAX_TURNS = 40; // times it does so in one walk
 const ON_FOOT = new Set(['walk', 'step', 'drop']);
 
@@ -1800,19 +1802,20 @@ class BackOnLand extends Error {}
 
 /** As far as the calm planner brings it, with the walker for what that cannot do. Off unless body.calm is set. */
 async function goCalmly(ctx, goal) {
+    let times_stuck = 0;
     for (let turn = 0; turn < MAX_TURNS; turn++) {
         const { there, stuck, why, thinking, style } = await calmWalk(ctx, goal, { going: turn > 0 });
         ctx.body.emit('calm', { there, why, thinking, style });
-        if (there || stuck) return;
-        // the walker has it until it has been on dry ground for a while, or past the edge or the door
-        const { memory } = ctx.body, enough = notByFoot(ctx.body.state) ? DRY_STATES : QUIET;
+        if (there || stuck && ++times_stuck === MOST_STUCK) return;
+        // the walker has it until it has been on dry ground for a while, or past the edge, the door or the place without a way
+        const { memory, state: from } = ctx.body, enough = notByFoot(ctx.body.state) ? DRY_STATES : QUIET;
         const past = Object.create(ctx);
         let dry = 0, before;
         past.nextState = async () => {
             const state = await ctx.nextState();
             dry = notByFoot(state) || forTheWalker(memory, state, before) ? 0 : state.on_ground ? dry + 1 : dry;
             before = state;
-            if (dry > enough && state.on_ground) throw new BackOnLand();
+            if (dry > enough && state.on_ground && (!stuck || flatDistance(from, state) > PAST_STUCK)) throw new BackOnLand();
             return state;
         };
         try {

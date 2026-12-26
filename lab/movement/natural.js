@@ -123,32 +123,33 @@ class Past extends Error {}
 
 /** As the bot goes with the calm walk chosen: by the planner, by the walker past edges, and by the walker from where the planner gives up. `hands` for the walker. */
 export async function goIt(terrain, one, options, hands) {
-    let body = null, ms, worst_ms, gave_up, habits = [], left_at = 0;
+    let body = null, ms, worst_ms, gave_up, habits = [], left_at = 0, stuck = 0;
     for (;;) {
         const planned = planIt(terrain, one, { ...options, gives_up: true, body, seed: options.seed + left_at * 1000 });
         ({ body, ms, worst_ms, gave_up } = planned);
         habits = habits.concat(planned.habits ?? []);
-        if (gave_up !== 'at an edge' || left_at === 40) break;
+        if (!gave_up || left_at === 40 || gave_up === true && ++stuck === 4) break;
         left_at++;
         body.planned = null;
         Object.assign(body, hands, { running: true });
         body._run().catch(error => { body.failed = error; });
+        const { x, z } = body.me, lost = gave_up === true;
         let quiet = 0, before;
         const past = (state) => {
             quiet = forTheWalker(body.memory, state, before) ? 0 : quiet + 1;
             before = state;
-            if (quiet > QUIET && state.on_ground) throw new Past();
+            if (quiet > QUIET && state.on_ground && (!lost || Math.hypot(state.x - x, state.z - z) > 8)) throw new Past();
         };
         const { reason } = await finish(body, body, one, travel, LONGEST - body.trace.length, past);
         if (reason !== 'past') break;
     }
-    if (gave_up && gave_up !== 'at an edge') {
+    if (stuck === 4) {
         body.planned = null;
         Object.assign(body, hands, { running: true });
         body._run().catch(error => { body.failed = error; });
         await finish(body, body, one, travel, LONGEST - body.trace.length);
     }
-    return { ...result(body, one), ms, worst_ms, gave_up: gave_up && gave_up !== 'at an edge', left_at, habits };
+    return { ...result(body, one), ms, worst_ms, gave_up: stuck > 0, left_at, habits };
 }
 
 /** @returns also the tape, the keys and mouse steps it chose, to play in the game, and all it knew at the end */
