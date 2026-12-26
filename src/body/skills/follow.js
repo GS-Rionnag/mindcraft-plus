@@ -23,6 +23,7 @@ const COMING = 10; // blocks. From nearer it lets somebody who comes to it come,
 const LATE = 10; // states more than they need to get here
 const DOWN = 55; // degrees, to see the ground beside its own feet and as much as can be of who comes
 const GLANCE = 14; // states at most
+const AT_FEET = 40; // degrees down, to see the next block from its feet too. Without that it stood there, as it did not know of it
 const KNOWS = 3; // blocks behind it
 const AHEAD = 10; // blocks it goes on in front of them before it looks back
 const SEARCH = 60; // blocks walked for a way to somebody who stands still
@@ -224,9 +225,8 @@ export class Companion {
     async _letCome(over) {
         const { track } = this;
         let state = await this.ctx.nextState();
-        const off = { x: state.x - track.at.x, z: state.z - track.at.z }, away = Math.hypot(off.x, off.z);
-        if (!track.moving || away > COMING || (off.x * track.velocity.x + off.z * track.velocity.z) / track.speed < away * 0.7) return track.in_view;
-        for (let left = away / track.speed + LATE; left > 0 && !track.in_view && !over(state); left--) {
+        if (!track.nears(state, COMING)) return track.in_view;
+        for (let left = flatDistance(state, track.at) / track.speed + LATE; left > 0 && !track.in_view && !over(state); left--) {
             await this.rest(state);
             state = await this.ctx.nextState();
         }
@@ -325,7 +325,7 @@ export class Companion {
     /** Turns round and goes along in front of them, until there is room at the side. */
     async _goAhead(along) {
         const { at: from } = this.track;
-        await this.body.aimAlong(yawTo({ x: 0, z: 0 }, along), 20);
+        await this.body.aimAlong(yawTo({ x: 0, z: 0 }, along), AT_FEET);
         for (let i = 0, went = 0, before = null; i < 80 && went < AHEAD; i++) {
             const state = await this.ctx.nextState();
             went += before ? flatDistance(before, state) : 0;
@@ -400,7 +400,8 @@ class Follower extends Companion {
             }
             const will_come = track.comesAt(state, COMING);
             if (will_come) await this._glanceDown(state, will_come);
-            else if (this.gap(state) > this.keep + SETS_OFF && !this._isWaiting()) {
+            // it may have stepped out of their way just now, and would step back into it
+            else if (this.gap(state) > this.keep + SETS_OFF && !this._isWaiting() && !track.nears(state, COMING)) {
                 const reason = await this._goAfter();
                 if (!reason) {
                     this.waits = null;
