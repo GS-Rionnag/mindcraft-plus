@@ -33,6 +33,7 @@ const STEEP = 12; // blocks: a step down so near keeps the eyes from coming up, 
 const UP_FAR = 8; // blocks for which the head may stay up after a look up, as the next steps of a staircase need another
 const DEEP_FAR = 15; // blocks for which it stays as low as a look at the ground took it
 const FIRST_DOWN = 25; // degrees down that it looks at first where a walk begins
+const CLIMB = 2.4, UP_HILL = 2; // blocks that the way goes up soon, and degrees down that the eyes are at most then
 const COMPANY = 16; // blocks to a foe or a player within which that first look shows the ground at once
 const FIRST_LOOK = 3; // blocks from where the walk begins
 const BELOW = 3; // blocks under the feet from which a goal is looked down to
@@ -1573,6 +1574,8 @@ class Traveller {
         const unseen = plan.status === 'partial' && !this.body.sees_all && flatDistance(look, state) < 12 &&
             Math.abs(wrap(yawTo(state, look) - yaw)) < 40 && !this.memory.get(...blockOf(look)) && (downhill && look.y < state.y || !this._behindKnown(blockOf(look)));
         let [low, high] = this._towardsBelow(runView(this.view, line?.rises[0] < 4 || this.came < this.up_to, this._staysLow(), this.came < this.deep_to));
+        // up a hill people look along it, to where they are going. Only beside the calm walk, whose eyes do so too
+        if (this.steady && !this.roof && this.moves.slice(this.index).some(({ to }) => to[1] > state.y + CLIMB && flatDistance(middle(to), state) < CLIMB * 4)) high = Math.max(low, Math.min(high, UP_HILL));
         // a way to something high up, such as a ladder, shows only with the head up
         const high_up = goal.y - state.y > 2 && flatDistance(goal, state) < 20 ? goal : this.goal().shows;
         const up = high_up ? Math.atan2(high_up.y - state.eye, flatDistance(high_up, state)) * 180 / Math.PI : -90;
