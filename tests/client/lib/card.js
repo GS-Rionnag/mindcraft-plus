@@ -21,6 +21,7 @@ const ENCODER_PORT = 27320; // one of ours at a time
 let ticket = null;
 let asks = null;
 let went_first = false;
+let checks = null; // another game of the same run sets the weight back when it begins or is no longer watched
 
 /** A ticket is a port held open, not a file: two can never have the same one, and it is free again the moment this process ends, however that happens. */
 const take = (port) => new Promise(resolve => {
@@ -88,12 +89,19 @@ export async function goFirst(on) {
     const group = ownGroup();
     if (!group) return;
     went_first = on;
+    clearInterval(checks);
+    if (on) checks = setInterval(async () => { if (weightOf(group) !== MANY) await weigh(group, true); }, CHECKS_MS).unref();
+    await weigh(group, on);
+}
+
+async function weigh(group, on) {
     try {
         await run(...weighs(group, on), { timeout: 5000, env: for_systemd() });
     } catch { /* then it runs like all others */ }
 }
 
 const MANY = 10000, ALL = 100;
+const CHECKS_MS = 4000;
 const for_systemd = () => ({ ...process.env, XDG_RUNTIME_DIR: `/run/user/${process.getuid()}` });
 const weighs = (group, on) => ['systemctl', ['--user', 'set-property', '--runtime', path.basename(group), `CPUWeight=${on ? MANY : ALL}`]];
 
@@ -114,12 +122,18 @@ process.on('exit', () => {
     } catch { /* the next test sees to it */ }
 });
 
+function weightOf(group) {
+    try {
+        return Number(readFileSync(`/sys/fs/cgroup${group}/cpu.weight`, 'utf8'));
+    } catch {
+        return null;
+    }
+}
+
 /** For a test that begins: the one before it may have been killed while somebody watched it. */
 export async function likeOthers() {
     const group = ownGroup();
-    try {
-        if (group && Number(readFileSync(`/sys/fs/cgroup${group}/cpu.weight`, 'utf8')) !== ALL) await goFirst(false);
-    } catch { /* it has no weight */ }
+    if (group && weightOf(group) === MANY) await goFirst(false);
 }
 
 let leaving = null;
