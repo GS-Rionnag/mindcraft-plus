@@ -59,9 +59,11 @@ export class Fight {
      * @param {'leave' | 'fight'} [options.shoot] - with the bow or crossbow, and what to do once one is too near for that.
      * @param {number} [options.hurt_from] - the yaw from which it was hurt just now.
      * @param {Map<number, {why, x, z}>} [options.left_alone] - ids of those that are let be, why, and where they stood. It is added to.
+     * @param {{at: {x, z} | null}} [options.set_out] - where it was when it first had to go to one, since the last blow. It is changed.
      * @param {function(Object, number): boolean} [options.also] - who else is fought when it comes near, by entity and distance.
      */
-    constructor(ctx, wanted, { low, also, left_alone = new Map(), once = false, shoot = null, hurt_from }) {
+    constructor(ctx, wanted, { low, also, left_alone = new Map(), once = false, shoot = null, hurt_from, set_out = { at: null } }) {
+        this.set_out = set_out;
         this.ctx = ctx;
         this.body = ctx.body;
         this.memory = ctx.body.memory;
@@ -175,6 +177,7 @@ export class Fight {
         if (state.strikes !== this.strikes) {
             this.strikes = state.strikes;
             this.since_strike = this.no_blow = this.no_ways = 0;
+            this.set_out.at = null;
             if (this.target) this.fought.set(this.target.id, nameOf(this.target));
             if (this.target && this.wanted(this.target)) this.struck = true;
         }
@@ -548,6 +551,9 @@ export class Fight {
         this.way = null;
         const before = await this.stance.next();
         const { hurt, health } = before;
+        // from where the first journey began, or each would lead further off than the last
+        this.set_out.at ??= { x: before.x, z: before.z };
+        const stray = STRAY + Math.min(0, flatDistance(foe, this.set_out.at) - foe.away);
         // the nearest any journey got to it, or one that went astray would count its way back
         const began = Math.min(foe.away, this.nearest.get(foe.id) ?? Infinity);
         let nearest = began, since = 0, lost_way = false, cut = false;
@@ -572,7 +578,7 @@ export class Fight {
         let reason = null, there = false;
         try {
             // with a bow it goes there to get far enough off, or a free line, and need not arrive
-            reason = await travelTo(cutShort(this.ctx, comesUp), { name: foe.type, point: foe, entity: foe }, foe.type === 'creeper' ? CREEPER_LIGHTS + 1 : 1.5, undefined, this.shoot ? undefined : STRAY);
+            reason = await travelTo(cutShort(this.ctx, comesUp), { name: foe.type, point: foe, entity: foe }, foe.type === 'creeper' ? CREEPER_LIGHTS + 1 : 1.5, undefined, this.shoot ? undefined : stray);
         } catch (error) {
             if (!(error instanceof CutShort)) throw error;
         }
@@ -659,6 +665,7 @@ async function fightThem(ctx, target, wanted, what, { num = 1, min_health, once 
     approachOf(ctx.body);
     const killed = [];
     const left_alone = new Map(); // also in the next fight, or it would go back to the one it could not get to
+    const set_out = { at: null };
     let mine = 0, losses = 0, hurt_from, last = null, again = false;
     const so_far = () => killed.length ? `You killed ${listed(killed)}. ` : '';
     const over = async (text) => ctx.fail(`${so_far()}${text} ${await situation(ctx)}`);
@@ -672,7 +679,7 @@ async function fightThem(ctx, target, wanted, what, { num = 1, min_health, once 
             if (!(error instanceof CutShort)) throw error;
             hurt_from = (await ctx.nextState()).hurt?.from;
         }
-        const fight = new Fight(ctx, wanted, { low: min_health, left_alone, once, shoot, hurt_from });
+        const fight = new Fight(ctx, wanted, { low: min_health, left_alone, once, shoot, hurt_from, set_out });
         const { ended, name = what, friend } = await fight.run(num - mine);
         hurt_from = undefined;
         again = true;
