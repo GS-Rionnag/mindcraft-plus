@@ -584,6 +584,15 @@ const SCENES = {
         if (body.state.strikes > strikes) throw new Error(`it hit it: ${message}`);
         return `health ${Math.round(body.state.health)}. ${message}`;
     },
+    /** It stands there with something else to do, and the creeper comes up to it and hisses. */
+    async creeper_comes() {
+        await reset({});
+        await summon('creeper', near(-2, 2), 7);
+        const { strikes } = body.state;
+        const { status: end, message } = await run('stay', { seconds: 12 });
+        if (!/creeper was about to blow up/.test(message) || body.state.strikes > strikes || body.state.dead) throw new Error(`${end}: ${message}`);
+        return `health ${Math.round(body.state.health)}, creeper ${await left('creeper') ? 'alive' : 'blown up'}. ${message.replaceAll('\n', ' ')}`;
+    },
     /** A blow by a player, as the game tells it. No second player is there to be seen. */
     async player() {
         await reset({});
@@ -651,6 +660,7 @@ const ABOUT = {
     chosen: 'An enemy is on the way, and the bot does what was chosen beforehand: kill it, get away or go on',
     two_come: 'Two zombies come while the bot digs, and it digs on after the fight',
     creeper: 'A creeper is on the way, and the bot has to get clear when it hisses',
+    creeper_comes: 'A creeper comes up to the bot, which stands there, and it has to get clear when that hisses',
     player: 'A player hits the bot, and it must not hit back',
     owners_turn: 'While the owner plays, the bot does nothing by itself',
     owner: 'The owner takes over in the middle of a fight, and every key has to be let go',
