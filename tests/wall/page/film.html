@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>The big run</title>
+<title>Films</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath fill='%23388e5a' d='M1 0l6 4-6 4z'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/page.css">
 <link rel="stylesheet" href="/film.css">
@@ -12,7 +12,7 @@
 </head>
 <body>
 <header>
-    <nav><a href="/" aria-current="page">The big run</a><a href="/live">Live tests</a><a href="/asked">What you asked for</a></nav>
+    <nav><a href="/film" aria-current="page">Films and the big run</a><a href="/live">Live tests</a><a href="/asked">What you asked for</a></nav>
     <label id="which_label">Film <select id="which"></select></label>
     <button id="changed" type="button" class="act" hidden></button>
     <p id="trouble" role="status"></p>
@@ -98,7 +98,7 @@
         <label>Speed <select id="pair_speed"><option value="0.25">a quarter</option><option value="0.5">half</option><option value="1" selected>normal</option></select></label>
         <span class="gap"></span>
         <button id="good" type="button">Good</button>
-        <label class="wide">or not yet, because <input id="because" type="text" maxlength="4000"></label>
+        <label class="wide">or not yet, because <input id="because" type="text"></label>
         <button id="not_yet" type="button">Not yet</button>
         <button id="again_next" type="button">Next note</button>
     </div>

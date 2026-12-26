@@ -29,7 +29,7 @@ const TILE = { fps: 1, now_ms: 1000 };
 const BIG = { fps: 12, now_ms: 250 };
 const SLOW_LINK = 512 * 1024; // bytes on the way to a page, above which it gets no more pictures
 const FILES = { '/live': ['index.html', 'text/html'], '/page.js': ['page.js', 'text/javascript'], '/page.css': ['page.css', 'text/css'],
-    '/': ['film.html', 'text/html'], '/film.js': ['film.js', 'text/javascript'], '/film.css': ['film.css', 'text/css'], '/make.js': ['make.js', 'text/javascript'],
+    '/film': ['film.html', 'text/html'], '/film.js': ['film.js', 'text/javascript'], '/film.css': ['film.css', 'text/css'], '/make.js': ['make.js', 'text/javascript'], '/notes.js': ['notes.js', 'text/javascript'],
     '/asked': ['asked.html', 'text/html'], '/asked.js': ['asked.js', 'text/javascript'] };
 // workspaces that build tools: what they run is a check of those, whatever the bot does in it
 const TOOL_MAKERS = (process.env.TEST_WALL_TOOLS ?? 'test-wall,test-client').split(',');
@@ -76,6 +76,9 @@ export class Wall {
         this.places = []; // workspaces and their agents
         this.timers = [];
         this.closing = null;
+        this.scanned = false; // whether it is known what runs
+        this.learns = new Set(); // machines whose versions are being looked up
+        this.sends = new Map(); // film: its letter that is being made
     }
 
     // ---- only while a page is open ----
@@ -120,6 +123,7 @@ export class Wall {
         this.closing = setTimeout(() => {
             this.closing = null;
             this.timers.splice(0).forEach(clearInterval);
+            this.scanned = false;
             for (const machine of this.machines) machine.close();
         }, LEFT_OPEN_MS);
     }
@@ -139,14 +143,28 @@ export class Wall {
                 if (run.state === 'ended') this.runs.get(key).last = null;
             }
         }
-        for (const entry of this.runs.values()) {
-            if (entry.machine !== machine) continue;
-            // of those that ended only the one that is open: there are many, and git is asked for each
-            if (entry.run.state === 'runs' || [...this.pages.values()].some(({ big }) => big === entry.key)) await this._learnVersion(entry);
-            entry.view = this._view(entry);
-        }
-        this._tellRuns();
+        for (const entry of this.runs.values()) if (entry.machine === machine) entry.view = this._view(entry);
+        if (got) this.scanned = true;
+        if (this.scanned) this._tellRuns();
         this._look();
+        this._learnVersions(machine).catch(() => {});
+    }
+
+    /** Looks the versions up after the runs are told, since git takes its time for many. */
+    async _learnVersions(machine) {
+        if (this.learns.has(machine)) return;
+        this.learns.add(machine);
+        try {
+            for (const entry of [...this.runs.values()]) {
+                // of those that ended only the one that is open: there are many, and git is asked for each
+                if (entry.machine !== machine || entry.run.state !== 'runs' && ![...this.pages.values()].some(({ big }) => big === entry.key)) continue;
+                const before = JSON.stringify(entry.version);
+                try { await this._learnVersion(entry); } catch (error) { if (process.env.TEST_WALL_DEBUG) console.error(error); }
+                if (JSON.stringify(entry.version) === before) continue;
+                entry.view = this._view(entry);
+                this._tellRuns();
+            }
+        } finally { this.learns.delete(machine); }
     }
 
     /** Finds which version of the bot a run plays, and what of the owner's wishes is in it. */
@@ -323,11 +341,13 @@ export class Wall {
         this.pages.set(socket, page);
         this._wake();
         this._tellFeedback(socket);
-        this._tellRuns();
+        if (this.scanned) this._tellRuns(); // before that it would say that nothing runs
         socket.on('message', data => {
-            let message;
-            try { message = JSON.parse(data.toString()); } catch { return; }
-            if (message.look) this._pageLooks(socket, page, message.look);
+            // whatever comes must not end the server
+            try {
+                const { look } = JSON.parse(data.toString()) ?? {};
+                if (look) this._pageLooks(socket, page, { tiles: look.tiles ?? {}, big: look.big ?? null });
+            } catch (error) { if (process.env.TEST_WALL_DEBUG) console.error(error); }
         });
         socket.on('close', () => {
             this.pages.delete(socket);
@@ -337,7 +357,7 @@ export class Wall {
     }
 
     /** @param {{tiles: Object<string, number>, big}} look - the runs in view with the width of their pictures, and the open one. */
-    _pageLooks(socket, page, { tiles = {}, big = null }) {
+    _pageLooks(socket, page, { tiles, big }) {
         const before = page.tiles;
         page.tiles = {};
         for (const [key, width] of Object.entries(tiles)) if (this.runs.has(key)) page.tiles[key] = Math.min(1920, Math.max(160, Math.round(width) || 320));
@@ -395,8 +415,11 @@ export class Wall {
             const notes = this.recordings.notes(id);
             return { id, name, at, seconds: end, notes: notes.length, unsent: notes.filter(note => this._isNew(note)).length, run: true, latest: id === latest, best: id === best };
         });
-        return [...runs, ...this.films.list().map(film => ({ ...film, unsent: 0, run: false }))];
+        return [...runs, ...this.films.list().map(film => ({ ...film, unsent: film.notes && this.films.notes(film.id).filter(note => this._isNew(note)).length, run: false }))];
     }
+
+    /** Whether the big run was played yet. A trial only shows what the page can do. */
+    hasBigRun() { return this.recordings.list().some(({ run }) => !run.trial); }
 
     /** A film, and who keeps its notes: {film, keeper}. */
     _film(id) {
@@ -413,9 +436,12 @@ export class Wall {
         if (!found) return null;
         this._mail().catch(() => {});
         const { file: _, was_at: __, kept: ___, run, ...known } = found.film;
-        const notes = found.keeper.notes(id);
+        // what the owner said to a note and nobody got
+        const unsent = this.feedback.entries.filter(entry => entry.note && this.feedback.isUnsent(entry.id));
+        const notes = found.keeper.notes(id).map(note => ({ ...note, not_sent: unsent.filter(entry => note.number && String(entry.note.number) === String(note.number)).map(({ id: letter, problem }) => ({ id: letter, problem })) }));
         const letters = this.feedback.entries.filter(entry => entry.film?.id === id && (!this.feedback.isUnsent(entry.id) || notes.some(note => note.letter === entry.id))).map(({ id: letter, state, problem, answers, at }) => ({ id: letter, state, problem, answers, at }));
-        return { ...known, notes, letters, run: run ? this.recordings.about(found.film) : null, version: await this._filmVersion(found.film) };
+        // older and gone are told for each, since the page puts one film over the other
+        return { older: null, gone: false, ...known, notes, letters, run: run ? this.recordings.about(found.film) : null, version: await this._filmVersion(found.film) };
     }
 
     /** One whose letter did not go out counts as new: it can be changed, and goes with the next letter. */
@@ -444,6 +470,20 @@ export class Wall {
         if (what === 'put-back') return keeper.putBack(id) ?? {};
         if (what === 'best' && film.run) return this.recordings.setBest(id) ?? {};
         if (what !== 'send') throw new Error('Not known');
+        // two pages may ask for it at once, and both get the answer of the one letter
+        if (!this.sends.has(id)) this.sends.set(id, this._sendNotes(id, film, keeper).finally(() => this.sends.delete(id)));
+        return await this.sends.get(id);
+    }
+
+    async _sendNotes(id, film, keeper) {
+        // the clips come first, since they take a second each and the owner may change a note meanwhile. The letter has what stands there then
+        const packed = new Map(); // number: when that note was kept
+        for (;film.run;) {
+            const fresh = keeper.notes(id).filter(entry => this._isNew(entry) && packed.get(entry.number) !== entry.at);
+            if (!fresh.length) break;
+            for (const { number, at } of fresh) packed.set(number, at);
+            await this.recordings.pack(id, fresh.map(({ number }) => number));
+        }
         // a letter that did not go out is written anew, since its notes may be changed or deleted by now
         const notes = keeper.notes(id).filter(entry => this._isNew(entry));
         if (!notes.length) throw new Error('There is no new note to send.');
@@ -456,7 +496,6 @@ export class Wall {
                 : { file: this.films.lastingFile(film), was_at: film.was_at ?? film.file, gone: !!film.gone } } });
         keeper.sent(id, notes.map(kept => kept.id), letter);
         for (const { id: old, film: its } of [...this.feedback.entries]) if (old !== letter && its?.id === id && this.feedback.isUnsent(old)) this.feedback.replace(old, letter);
-        if (film.run) await this.recordings.pack(id, notes.map(kept => kept.number));
         const sent = await this._mailOut(letter);
         if (sent?.state === 'sent' && film.run) this.recordings.arrived(id, letter);
         return { state: sent?.state, problem: sent?.problem };
@@ -472,10 +511,15 @@ export class Wall {
 
     /** What the owner says to a note that came back. It is kept, whether the mail goes out or not. */
     async _answer(number, state, text) {
-        const { note, dir } = this.recordings.answer(number, state, text);
+        const { note, dir } = this.recordings.mayAnswer(number, state, text);
+        // the letter first: if it cannot be written, the note stays as it was and can be answered again
         const entry = this.feedback.keep({ at: Date.now(), text: String(text ?? ''), test: { about: `Note ${number}: ${note.text.slice(0, 80)}`, part: null }, note: { number, state, text: note.text, dir } });
-        const sent = await this._mailOut(entry.id);
-        return { state: sent?.state, problem: sent?.problem };
+        try { this.recordings.answer(number, state, text); } catch (error) {
+            this.feedback.replace(entry.id, null);
+            throw error;
+        }
+        try { await this._mailOut(entry.id); } catch { /* it stands in the entry, and the page shows it at the note */ }
+        return { state: entry.state, problem: entry.problem };
     }
 }
 
@@ -514,11 +558,11 @@ export function serve(wall, port) {
         if (req.method === 'POST' && what === 'films') return json(await wall.noteFilm(one, two, await said(req, MOST_NOTE)));
         if (req.method !== 'GET') return res.writeHead(405).end();
         const jpeg = (body) => body ? res.writeHead(200, { ...HEADERS, 'content-type': 'image/jpeg' }).end(body) : res.writeHead(404, HEADERS).end();
-        if (FILES[pathname]) {
-            const [name, type] = FILES[pathname];
-            return res.writeHead(200, { ...HEADERS, 'content-type': `${type}; charset=utf-8` }).end(readFileSync(path.join(here, 'page', name)));
+        const page = pathname === '/' ? wall.hasBigRun() ? '/film' : '/live' : pathname;
+        if (FILES[page]) {
+            const [file, type] = FILES[page];
+            return res.writeHead(200, { ...HEADERS, 'content-type': `${type}; charset=utf-8` }).end(readFileSync(path.join(here, 'page', file)));
         }
-        if (pathname === '/film') return res.writeHead(302, { location: '/' }).end(); // where the films were first
         if (pathname === '/wishes') return json(wall.wishes.groups());
         if (what === 'changed') return json(wall.recordings.changed());
         if (what === 'films') {
