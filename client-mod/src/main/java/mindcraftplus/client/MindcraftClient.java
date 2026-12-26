@@ -18,10 +18,13 @@ import mindcraftplus.client.control.Guard;
 import mindcraftplus.client.control.Vision;
 import mindcraftplus.client.input.InputOut;
 import mindcraftplus.client.link.Link;
+import mindcraftplus.client.motor.Human;
 import mindcraftplus.client.motor.LookRound;
 import mindcraftplus.client.motor.Motor;
+import mindcraftplus.client.motor.OwnSlot;
 import mindcraftplus.client.reader.Everything;
 import mindcraftplus.client.reader.Hands;
+import mindcraftplus.client.reader.Hurt;
 import mindcraftplus.client.reader.Reader;
 import mindcraftplus.client.reader.Seen;
 import mindcraftplus.client.reader.Sight;
@@ -66,6 +69,7 @@ public final class MindcraftClient implements ClientModInitializer {
     private static final Set<Integer> botLooks = new HashSet<>(); // those of them that nobody waits for once the bot has no control
     private static final Vision vision = new Vision();
     private static final Seen seen = new Seen(vision);
+    private static final Hurt hurt = new Hurt();
     private static KeyMapping stopKey;
     private static boolean botHasControl;
     private static String driver = ""; // who plays when the bot has control, for the label
@@ -117,7 +121,7 @@ public final class MindcraftClient implements ClientModInitializer {
         return botHasControl;
     }
 
-    private static String takeControl(Minecraft minecraft, String by) {
+    private static String takeControl(Minecraft minecraft, String by, Human human) {
         if (minecraft.player == null) return "The game is not in a world.";
         if (minecraft.player.isDeadOrDying()) return "The player is dead. The owner has to respawn first.";
         String name = plain(by).trim();
@@ -126,20 +130,35 @@ public final class MindcraftClient implements ClientModInitializer {
         if (!botHasControl) {
             botHasControl = true;
             settle = SETTLE_TICKS;
-            motor.start();
+            motor.start(human);
             sendControl("taken");
         }
         return null;
     }
 
+    /** What the hands may do, as src/body/human.js has it. */
+    private static Human human(JsonObject given) {
+        return Human.of(given.get("reaction_ms").getAsDouble(), pair(given, "turn_speed"), pair(given, "turn_sharpness"),
+            given.get("clicks_per_second").getAsDouble());
+    }
+
+    private static double[] pair(JsonObject given, String name) {
+        JsonArray values = given.getAsJsonArray(name);
+        return new double[] {values.get(0).getAsDouble(), values.get(1).getAsDouble()};
+    }
+
     /** @return whether a screen of the bot was open. It is closed now, unless that would have dropped something */
     private static boolean dropControl(String reason) {
+        return dropControl(reason, OwnSlot.NONE);
+    }
+
+    private static boolean dropControl(String reason, OwnSlot own) {
         if (!botHasControl) return false;
         Minecraft minecraft = Minecraft.getInstance();
         boolean had_screen = screens.owns(minecraft);
         // while the bot still counts as in control, or a game in the background would not take the cursor back
         if (!screens.leave(minecraft)) say("[bot] Your inventory is full, so this screen is still open: closing it drops what is on the cursor or in the grid.");
-        motor.stop();
+        motor.stop(own);
         InputOut.forgetCursor();
         botHasControl = false;
         waitingFor = null;
@@ -165,9 +184,17 @@ public final class MindcraftClient implements ClientModInitializer {
     }
 
     private static boolean allow(Guard.Verdict verdict) {
+        return allow(verdict, OwnSlot.NONE);
+    }
+
+    private static boolean allow(Guard.Verdict verdict, OwnSlot own) {
         // a key or click meant for the bot's screen must not reach the world, now that the screen is closed
-        if (verdict == Guard.Verdict.STOP) return !dropControl("input");
+        if (verdict == Guard.Verdict.STOP) return !dropControl("input", own);
         return verdict != Guard.Verdict.SWALLOW;
+    }
+
+    private static OwnSlot ownSlot(Predicate<KeyMapping> isEventKey) {
+        return Motor.takesSlot(isEventKey) ? OwnSlot.KEY : OwnSlot.NONE;
     }
 
     private static boolean opensChat(Predicate<KeyMapping> isEventKey) {
@@ -181,7 +208,9 @@ public final class MindcraftClient implements ClientModInitializer {
             return true;
         }
         Predicate<KeyMapping> isEventKey = mapping -> mapping.matches(event);
-        boolean allowed = allow(guard.key(now(), action, event.key(), event.modifiers(), motor.holds(isEventKey), opensChat(isEventKey)));
+        boolean opens_chat = opensChat(isEventKey);
+        boolean allowed = allow(guard.key(now(), action, event.key(), event.modifiers(), motor.holds(isEventKey), opens_chat), ownSlot(isEventKey));
+        if (allowed && opens_chat && action == Guard.PRESS && botHasControl) motor.screenOpens();
         if (action != Guard.RELEASE && !botHasControl) motor.owned(isEventKey);
         if (action == PRESS && allowed) vision.key(event.key(), Minecraft.getInstance().screen instanceof ChatScreen);
         else vision.somethingElse();
@@ -193,7 +222,9 @@ public final class MindcraftClient implements ClientModInitializer {
         if (InputOut.emitting()) return true;
         InputConstants.Key key = InputConstants.Type.MOUSE.getOrCreate(button.button());
         Predicate<KeyMapping> isEventKey = mapping -> KeyMappingHelper.getBoundKeyOf(mapping).equals(key);
-        boolean allowed = allow(guard.button(now(), action, motor.holds(isEventKey), opensChat(isEventKey)));
+        boolean opens_chat = opensChat(isEventKey);
+        boolean allowed = allow(guard.button(now(), action, motor.holds(isEventKey), opens_chat), ownSlot(isEventKey));
+        if (allowed && opens_chat && action == Guard.PRESS && botHasControl) motor.screenOpens();
         if (action != Guard.RELEASE && !botHasControl) motor.owned(isEventKey);
         return allowed;
     }
@@ -207,7 +238,7 @@ public final class MindcraftClient implements ClientModInitializer {
     }
 
     public static boolean allowScroll() {
-        return InputOut.emitting() || allow(guard.scroll(now()));
+        return InputOut.emitting() || allow(guard.scroll(now()), OwnSlot.SCROLL);
     }
 
     public static boolean allowMove() {
@@ -287,6 +318,11 @@ public final class MindcraftClient implements ClientModInitializer {
         state.addProperty("bot", botHasControl);
         state.addProperty("aimed", motor.aimed());
         state.addProperty("half_view", Math.round(Sight.now().halfWidth()));
+        state.addProperty("strikes", motor.strikes());
+        state.addProperty("shots", motor.shots());
+        state.add("hurt", hurt.tick(minecraft));
+        // every tick, while others in view are told of five times a second
+        if (botHasControl && motor.creature() >= 0) state.add("creature", Sight.now().creatureNow(motor.creature()));
         state.add("target", Hands.target(minecraft));
         if (waitingFor != null) state.addProperty("waiting_for", waitingFor);
         if (botHasControl && screens.owns(minecraft)) state.addProperty("screen", true);
@@ -346,7 +382,7 @@ public final class MindcraftClient implements ClientModInitializer {
                 return new JsonObject();
             }
             case "take" -> {
-                String refused = takeControl(minecraft, request.get("driver").getAsString());
+                String refused = takeControl(minecraft, request.get("driver").getAsString(), human(request.getAsJsonObject("human")));
                 return refused == null ? new JsonObject() : error(refused);
             }
             case "release" -> {
@@ -402,6 +438,7 @@ public final class MindcraftClient implements ClientModInitializer {
         switch (op) {
             case "aim" -> {
                 if (request.has("turn")) motor.lookRound(round(request));
+                else if (request.has("entity")) motor.aimAt(orders(request));
                 else if (request.has("yaw")) motor.aimAlong(number(request, "yaw"), number(request, "pitch"));
                 else motor.aimAt(new Vec3(number(request, "x"), number(request, "y"), number(request, "z")),
                     request.has("room") ? Math.clamp(number(request, "room"), 0.005, 1) : AIM_ROOM);
@@ -437,13 +474,21 @@ public final class MindcraftClient implements ClientModInitializer {
                 int slot = request.get("slot").getAsInt();
                 if (slot < 0 || slot > 8) return error("There is no hotbar slot " + slot + ".");
                 if (waitingFor != null) return error("A screen is open.");
-                if (!Motor.select(slot)) return error("The game has no key set for hotbar slot " + (slot + 1) + ".");
+                if (!motor.choose(slot)) return error("The game has no key set for hotbar slot " + (slot + 1) + ".");
             }
             default -> {
                 return error("Unknown request: " + op);
             }
         }
         return new JsonObject();
+    }
+
+    private static Motor.Orders orders(JsonObject request) {
+        Set<Integer> spare = new HashSet<>();
+        if (request.has("spare")) for (JsonElement id : request.getAsJsonArray("spare")) spare.add(id.getAsInt());
+        return new Motor.Orders(request.get("entity").getAsInt(), request.has("strike") && request.get("strike").getAsBoolean(),
+            request.has("speed") ? Math.clamp(number(request, "speed"), 0, 10) : 0,
+            request.has("loaded") && request.get("loaded").getAsBoolean(), spare);
     }
 
     /** The names of blocks that are asked for, or null when it is all of them. */

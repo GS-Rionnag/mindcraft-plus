@@ -41,6 +41,7 @@ Running bots needs a Minecraft server and, for real models, API keys in `keys.js
 | `node tests/client/courses/run.js` | the same. Scores the bot on practice courses: `tests/client/courses/README.md` |
 | `npm run test:client -- real_focus` | `CLIENT_TEST_WINDOW=1` and a desktop nobody uses: it takes the computer's focus |
 | `node tests/remote/remote.mjs -- npm test` | the ssh alias `nzxt`. Runs any of these on a second machine: [tests/remote/README.md](tests/remote/README.md) |
+| `npm run wall` | nothing. Opens no window: the page with every running test, live, is http://127.0.0.1:8600, and `/film` there plays films. `tests/wall/README.md` |
 | `npm run challenge` | a Paper server with RCON |
 
 There is no CI, so run lint and unit tests yourself and put the results in the PR.
@@ -65,7 +66,7 @@ Baseline on 2026-12-24 (Node 22.24.0, Windows 11), so you can tell new failures 
 - `src/utils/`: game data, bot creation, tick loop
 - `profiles/`: bot profiles; `profiles/defaults/` holds the base prompts and modes
 - `patches/`: changes to npm packages
-- `tests/`: `unit/`, `agent/` (in-world), `client/` (the mod in a real client; a topic to a file), `remote/` (runs a command on another machine), `challenges/` (benchmarks, with their own `AGENTS.md`, which agents must not edit)
+- `tests/`: `unit/`, `agent/` (in-world), `client/` (the mod in a real client; a topic to a file), `remote/` (runs a command on another machine), `wall/` (the page that shows running tests and films), `challenges/` (benchmarks, with their own `AGENTS.md`, which agents must not edit)
 - `bots/`, `sessions/`: runtime data, ignored by git except the two templates in `bots/`
 
 ## Conventions
@@ -76,6 +77,8 @@ Baseline on 2026-12-24 (Node 22.24.0, Windows 11), so you can tell new failures 
 - Comments explain why, often with the failure that led to the code. Keep them when editing.
 - Long-running skills check `bot.interrupt_code` and stop soon after it is set. An action that has not stopped after
   10 seconds gets the agent process killed.
+- A client test says what it is about in one plain sentence, for the owner who watches it: `about` in a topic or course, or
+  `about()`, `part()` and `doing()` of `tests/client/lib/wall.js`.
 - Skills report with `skills.log(bot, ...)`. The `/** ... **/` block inside an exported skill is shown to the model,
   so write it for the model.
 - Per-tick work registers with `onTick` in `src/utils/tick.js`, never with its own `physicsTick` listener, and must be
@@ -89,7 +92,7 @@ Baseline on 2026-12-24 (Node 22.24.0, Windows 11), so you can tell new failures 
 - A new skill for the body is an entry in `TASKS` (`src/body/skills/index.js`), which makes it a tool for outside agents as
   it stands; the built-in brain needs a command in `client_commands.js`. Report what could not be done with `ctx.fail`.
 - What a person's hands and eyes can do, such as how fast the head turns and how long a reaction takes, is said in
-  `human_limits.json` and nowhere else. The owner tunes it.
+  `human_limits.json` for looking around and in `src/body/human.js` for the rest, and nowhere else. The owner tunes both.
 - Whatever looks for something it does not see uses `src/body/skills/look_around.js`. No skill turns the head step by step.
   To see what is at a place use `glanceAt`; the crosshair goes onto a thing only for `lookAt`, a click or digging.
 - Outside agents get no key or mouse tools and no way to switch the vision mode. What they are given from the game goes
