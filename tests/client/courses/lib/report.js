@@ -100,7 +100,7 @@ export function summarize(run, compared = compareAll(run)) {
         const [first] = names;
         text.push(`## Compared with ${first}`, '',
             table(['candidate', 'verdict', 'chance by luck alone', 'place among the runs', 'score', 'time of successes', 'how it looks'], compared.map(comparisonRow)), '',
-            `The verdict is on the place of each run among those of both on its course: first by whether it got there and how unhurt, and between runs that are alike in that by the time. Over 0 is better than ${first}. It is not called better when it does what no person could, gets there less often or more hurt, looks odder, has more errors of any kind on any course, or no valid run of a course that ${first} has. "No difference shown" does not mean that there is none. "Too few runs" means that not even the clearest result could have been told from luck.`, '');
+            `The verdict is on the place of each run among those of both on its course: first by whether it got there, then by deaths, then by how unhurt, and between runs that are alike in that by the time. Over 0 is better than ${first}. It is not called better when it does what no person could, fails or dies more often on the whole or clearly on one course, is hurt more, looks odder, has more errors of any kind on any course, or no valid run of a course that ${first} has. "No difference shown" does not mean that there is none. "Too few runs" means that not even the clearest result could have been told from luck.`, '');
     }
     text.push(...sharing(run));
 

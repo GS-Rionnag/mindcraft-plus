@@ -99,6 +99,13 @@ agent works on.
 - **Pictures** come from the window of the game, if it has one: `window.ps1` has Windows draw it into a picture (`PrintWindow`), read only,
   without focus and also when it is covered. It takes a window only if its game was started by the build of the mod, is connected to a process
   of the run, and that run's process is not a younger one with the same number. So every branch shows, and the owner's own game never does. A game without a window gives them by the op `view` of the test mod, or, where that is missing, as screenshots.
+- **The opened test is a video**, if its game can give one (`"video": true` in the test's file, which every running game on nzxt has; a test
+  without that word is from an older branch, and the page says so): H.264 at up to 60 pictures a second, over an
+  ssh connection of its own. `page/video.js` decodes it with WebCodecs and holds each picture back for 1.3 to 3 seconds, so that they
+  come evenly also when the line does not: the owner prefers that to a short delay. The page says ten times a second what has arrived, and the
+  game leaves pictures out before it encodes them when more than 1.5 seconds are on their way. There is one video at a time, `video.js` shares it between pages. It stops when the test is closed or the tab
+  is out of sight. Other tiles, and games without a video, have single pictures. A note takes the picture of the video that was on the screen, as sharp as it was seen.
+  How well it goes is in `data-video` of the canvas. `pretend_video.mjs` is a made-up test with a video of numbered pictures.
 - **Whose a run is** comes from Orca, also from that of paired computers: by the name of the workspace, else by the agent that started it. A
   copy of the code that Orca does not know is called by its folder.
 - **Branches without `lib/wall.js`** have a picture on this PC, and none on the other. Part, checks and reason are read from their
@@ -126,6 +133,13 @@ The same on nzxt, where the processor draws the pictures of a game without a win
 
 A walk takes as long, but a frame with a picture takes about a tenth of a second there. The game gives pictures at most a fifth of its
 time, so the big view gets about two a second. What is judged by single frames, such as how evenly the view turns, is better run with the page closed.
+
+The smooth video, `measure.js 6 closed,video` twice on nzxt, very busy with other tests (load 50 to 100 on 32 threads):
+
+| page | walks that arrived | seconds a walk | frames a second | time of a frame: mean, 1 of 100, longest | pictures |
+| --- | --- | --- | --- | --- | --- |
+| closed | 24 of 24 | 11.75, 11.62 | 57.3, 57.5 | 17.4, 40, 186 ms | 0 |
+| video | 24 of 24 | 11.57, 11.63 | 53.6, 53.9 | 18.7, 56, 224 ms | 4216, 5255 |
 
 `node tests/wall/pretend.js 24` shows a page full of made-up tests on port 8601. `node tests/wall/measure.js`, through the queue, tells
 whether looking slows a test.

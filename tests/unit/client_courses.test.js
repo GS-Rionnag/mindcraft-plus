@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import process from 'node:process';
 import { test } from 'node:test';
-import { voxelize } from '../challenges/lib/cell.js';
+import { seeded, voxelize } from '../challenges/lib/cell.js';
 import { courses } from '../client/courses/basic/index.js';
 import { Candidate } from '../client/courses/lib/candidate.js';
-import { readIdea } from '../client/courses/lib/code.js';
-import { slotsFor } from '../client/courses/lib/games.js';
+import { readIdea, unlikeHands } from '../client/courses/lib/code.js';
+import { Games, slotsFor } from '../client/courses/lib/games.js';
 import { arrival, compareAll, winners } from '../client/courses/lib/judge.js';
 import { beyondHuman, mostDone } from '../client/courses/lib/limits.js';
 import { findMoments, groupMoments, timeLost } from '../client/courses/lib/moments.js';
@@ -13,6 +17,8 @@ import { errorOf, summarize } from '../client/courses/lib/report.js';
 import { roundText } from '../client/courses/lib/record.js';
 import { company, next, plan } from '../client/courses/lib/schedule.js';
 import { compareScores } from '../client/courses/lib/stats.js';
+import { freshSeeds, suiteOf } from '../client/courses/lib/suites.js';
+import { countLuck, drawRace } from '../client/courses/luck.js';
 import { lossesOf, numbersOf, say, tableOf } from '../client/courses/lib/numbers.js';
 import { KEY, STATE, arrivedAt, readHappenings, readTicks } from '../client/courses/lib/ticks.js';
 import { steadiness } from '../client/courses/lib/view.js';
@@ -208,7 +214,7 @@ test('the basic courses are whole', () => {
 
 // ---- races ----
 
-const run_of = (rows, more = {}) => ({ when: '2026-12-25T00:00:00Z', suite: 'round', courses: [...new Set(rows.map(({ course }) => course))], candidates: [...new Set(rows.map(({ candidate }) => candidate))].map(name => ({ name, from: name, src: 's', mod: 'm' })),
+const run_of = (rows, more = {}) => ({ when: '2026-12-25T00:00:00Z', suite: 'round', courses: [...new Set(rows.map(({ course }) => course))], candidates: [...new Set(rows.map(({ candidate }) => candidate))].map(name => ({ name, from: name, src: name, mod: 'm' })),
     options: { tick_rate: 20, patience: 5, games: 1, limits: { turn_speed: 400, presses_per_second: 7 } }, minutes: 1, rows, ...more });
 const result = (candidate, repeat, more = {}) => ({ candidate, course: 'flat', repeat, success: true, score: 99, time: 5 + repeat / 100, progress: 1, deaths: 0, damage: 0, still: 0, note: '', error: null,
     turned: 80, nods: 0, jitter: 0, jerks: 0, backs: 0, let_go: 0, turn_speed: 200, presses: 1, ...more });
@@ -226,9 +232,128 @@ test('time decides between runs that are as safe, and only then', () => {
 
 test('a faster candidate that is hurt or fails now and then is not better', () => {
     assert.notEqual(beside(i => ({ time: 3, damage: i === 0 ? 8 : 0 })).kind, 'better');
-    assert.match(beside(i => ({ time: 3, success: i !== 0 })).verdict, /not better: it got there less often or more hurt/);
+    assert.match(beside(i => ({ time: 3, success: i !== 0 })).verdict, /not settled: one run went wrong on flat \(got there in 7 of 8, a got there in 8 of 8.*Play more runs/);
     assert.equal(arrival({ success: true }), 100);
     assert.ok(arrival({ success: true, deaths: 2 }) > arrival({ success: false, progress: 1 }));
+});
+
+test('failing or dying more is worse whatever else gets better, and the course is named', () => {
+    const on = (course, a, b, count = 8) => Array.from({ length: count }, (_, i) => [result('a', i, { course, ...a(i) }), result('b', i, { course, ...b(i) })]).flat();
+    const judged = (...parts) => compareAll(run_of(parts.flat()))[0];
+    // less harm everywhere does not make up for deaths
+    const died = judged(on('lava', () => ({ damage: 12 }), i => ({ damage: 0, deaths: i < 2 ? 1 : 0, time: 3 })));
+    assert.notEqual(died.kind, 'better');
+    assert.match(died.verdict, /worse on lava \(died 2 times, a died 0 times\)/);
+    // nor does one course for another
+    const other = judged(on('easy', i => ({ success: i > 5 }), () => ({ time: 3 })), on('hard', () => ({}), i => ({ success: i > 2 })));
+    assert.notEqual(other.kind, 'better');
+    assert.match(other.verdict, /hard \(got there in 5 of 8, a got there in 8 of 8\)/);
+    // so clearly that luck does not give it
+    assert.equal(judged(on('hard', () => ({ time: 9 }), i => ({ success: i > 5, time: 2 }))).kind, 'worse');
+    // one more, where the first fails as well, is named and does not decide
+    const close = judged(on('mixed', i => ({ success: i > 2 }), i => ({ success: i > 3, time: 3 })), on('far', i => ({ success: i > 6, damage: 9 }), () => ({ time: 3 })), on('wide', () => ({ damage: 9 }), () => ({ time: 3 })));
+    assert.equal(close.kind, 'better', close.verdict);
+    assert.match(close.verdict, /worse on mixed \(got there in 4 of 8, a got there in 5 of 8\)/);
+});
+
+/** Eight runs each of a and b on every course: {name: [what differs for a, what differs for b]}. */
+const over = (courses) => compareAll(run_of(Object.entries(courses).flatMap(([course, [a, b]]) => Array.from({ length: 8 }, (_, i) => [result('a', i, { course, ...a(i) }), result('b', i, { course, time: 3, ...b(i) })]).flat())))[0];
+const usual = () => ({});
+
+test('harm on one course is not made up for by less of it on another', () => {
+    const swapped = over({ lava: [() => ({ damage: 0 }), () => ({ damage: 10 })], cave: [() => ({ damage: 10 }), () => ({ damage: 0 })],
+        b1: [usual, usual], c1: [usual, usual], d1: [usual, usual] });
+    assert.equal(swapped.kind, 'no', swapped.verdict);
+    assert.match(swapped.verdict, /not better: it fails, dies or is hurt more on lava \(hurt \+10\.0 a run\)/);
+    // beyond luck, though under a heart, and hidden among five courses
+    const little = over({ lava: [() => ({ damage: 1 }), () => ({ damage: 2.5 })], b1: [usual, usual], c1: [usual, usual], d1: [() => ({ damage: 3 }), usual], e1: [usual, usual] });
+    assert.match(little.verdict, /not better.*lava \(hurt \+1\.5 a run\)/);
+    // what luck gives as well is only named
+    const some = over({ lava: [i => ({ damage: i % 2 }), i => ({ damage: i % 2 + (i === 0 ? 1 : 0) })], b1: [() => ({ damage: 2 }), usual] });
+    assert.equal(some.kind, 'better');
+    assert.match(some.verdict, /worse on lava \(hurt \+0\.1 a run\)/);
+});
+
+test('nobody is called as safe who did worse on a course', () => {
+    const more = (i) => ({ success: i > 2 }), one_more = (i) => ({ success: i > 3 }), fewer = (i) => ({ success: i > 1 });
+    const mixed = over({ x: [more, one_more], y: [more, one_more], z: [more, fewer], w: [more, fewer], v: [usual, usual] });
+    assert.doesNotMatch(mixed.verdict, /as safe/);
+    assert.match(mixed.verdict, /worse on x \(got there in 4 of 8, a got there in 5 of 8\), y/);
+    assert.match(over({ v: [usual, usual] }).verdict, /as safe and faster/);
+});
+
+test('one unlucky run settles nothing, and two are worse', () => {
+    const unlucky = (count) => over({ x: [usual, i => ({ success: i >= count })], y: [usual, usual], z: [usual, usual] });
+    assert.match(unlucky(1).verdict, /not settled: one run went wrong on x .*Play more runs.*better otherwise/);
+    assert.match(unlucky(2).verdict, /not better: it fails, dies or is hurt more on x/);
+    assert.match(over({ x: [usual, i => ({ deaths: i ? 0 : 1 })], y: [usual, usual] }).verdict, /not settled: one run went wrong on x \(died 1 times/);
+    for (const count of [1, 2]) assert.deepEqual(winners([unlucky(count)]), []);
+});
+
+test('the same code twice is never better, whatever the runs say', () => {
+    const run = run_of(Array.from({ length: 8 }, (_, i) => [result('a', i, { time: 9 }), result('b', i, { time: 3 })]).flat());
+    const with_code = (...srcs) => compareAll({ ...run, candidates: srcs.map((src, i) => ({ name: 'ab'[i], src, mod: 'm', rest: 'r' })) })[0];
+    assert.equal(with_code('one', 'two').kind, 'better');
+    assert.equal(with_code('one', 'one').kind, 'same');
+    assert.match(with_code('one', 'one').verdict, /the same code as a.*luck/);
+});
+
+test('races drawn from runs of the same code use each run once, and hardly ever find a better side', () => {
+    const run = run_of(['flat', 'far'].flatMap(course => Array.from({ length: 32 }, (_, i) => result('ab'[i % 2], i >> 1, { course, time: 5 + (i * 7 % 32) / 50 }))));
+    const { rows } = drawRace(run, 4, seeded(1));
+    assert.equal(rows.length, 16);
+    assert.equal(new Set(rows.map(({ course, time }) => `${course} ${time}`)).size, 16);
+    const { better = 0, worse = 0 } = countLuck(run, 4, 20);
+    assert.ok(better + worse <= 4, `${better} better and ${worse} worse of 20`);
+});
+
+test('a race that was stopped has no verdict until the rest is played', () => {
+    const rows = Array.from({ length: 8 }, (_, i) => [result('a', i), result('b', i, { time: 3 })]).flat();
+    const plan = rows.map(({ candidate, course, repeat }) => `${candidate} ${course} ${repeat}`);
+    const stopped = run_of(rows.slice(0, 15), { plan });
+    assert.match(compareAll(stopped)[0].verdict, /not finished\*\*, 1 of 16 runs/);
+    assert.deepEqual(winners(compareAll(stopped)), []);
+    assert.match(summarize(stopped), /not finished/);
+    assert.equal(compareAll(run_of(rows, { plan }))[0].kind, 'better');
+});
+
+test('an exam holds no course that was trained on, and no two alike', async () => {
+    const blocks = ({ courses }) => courses.map(course => JSON.stringify([...voxelize(course).grid]));
+    const seen = await suiteOf({ name: 'round', seeds: [1, 2] });
+    const kinds = new Set(Object.keys(round.families));
+    // 1 is known, and 7 comes twice
+    const draws = [1, 7, 7, 2, 8];
+    assert.deepEqual(await freshSeeds({ name: 'round', count: 2, kinds, seen: seen.courses, draw: () => draws.shift() }), [7, 8]);
+    await assert.rejects(freshSeeds({ name: 'round', count: 1, kinds, seen: seen.courses, draw: () => 1 }), /not enough different/);
+    for (const family of ['tunnel_dig', 'tunnel_run']) {
+        const all = Array.from({ length: 200 }, (_, seed) => blocks({ courses: round.courses([seed]).filter(course => course.family === family) })[0]);
+        assert.ok(new Set(all).size > 150, `${family} has ${new Set(all).size} of 200`);
+    }
+});
+
+test('a run without numbers switches off no check, and a course the first never played settles nothing', () => {
+    const jerking = Array.from({ length: 8 }, (_, i) => [result('a', i), result('b', i, { time: 3, jerks: 4 }), result('c', i, i ? {} : { jerks: undefined })]).flat();
+    assert.match(compareAll(run_of(jerking))[0].verdict, /not better: it jerks its head more/);
+    const alone = Array.from({ length: 8 }, (_, i) => [result('a', i), result('b', i, { time: 3 }), result('a', i, { course: 'hard', error: 'the bot crashed' }), result('b', i, { course: 'hard', success: false })]).flat();
+    assert.match(compareAll(run_of(alone))[0].verdict, /not settled: a has no valid run of hard/);
+    // better by less harm alone is not faster
+    assert.doesNotMatch(beside(i => ({ time: 5 + i / 100 })).verdict, /faster/);
+});
+
+test('versions whose hands are not told by the same file are not compared', t => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'hands-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const made = (name, reads, file) => {
+        mkdirSync(path.join(dir, name, 'src'), { recursive: true });
+        writeFileSync(path.join(dir, name, 'src/a.js'), reads ? "read('human_limits.json')" : 'x');
+        if (file) writeFileSync(path.join(dir, name, 'human_limits.json'), '{}');
+        return { name, dir: path.join(dir, name) };
+    };
+    const [old, now, bare] = [made('main', false, false), made('mine', true, true), made('idea', true, false)];
+    assert.match(unlikeHands([old, now]), /mine takes its hands from human_limits.json, and main is from before/);
+    assert.equal(unlikeHands([now, bare]), null);
+    assert.match(unlikeHands([bare, now]), /idea comes first/);
+    assert.equal(unlikeHands([old, old]), null);
 });
 
 test('a candidate that does what no person can, or looks odder, is not better', () => {
@@ -513,4 +638,22 @@ test('the record of a round says who tried what, without the folders of a PC', (
     assert.match(text, /## Round 2, 2026-12-25/);
     assert.match(text, /\| b \| worker 3 \| holds \/ the button \| better, as safe and faster \| -1\.04 s \| - \| b, commit unknown/);
     assert.doesNotMatch(text, /somebody/);
+});
+
+test('what a killed game had started is ended before the next one takes its slot', async t => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'lane-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const file = path.join(dir, 'left.txt');
+    writeFileSync(path.join(dir, 'stand_in.json'), JSON.stringify({ gone: true, leaves: file }));
+    const games = new Games({ games: 1, slot: 0, options: { stand_in: true, bots: 1 } });
+    const rows = [];
+    const job = { heat: 0, course: { name: 'flat_walk' }, repeat: 0, tries: 1, candidate: { name: 'a', dir, origin: { mod: 'm' } } };
+    await games.play([job], { name: 'basic', seeds: [1] }, (_, { row }) => rows.push(row));
+    await games.close();
+    assert.match(rows[0].error, /the process of the game ended/);
+    assert.ok(existsSync(file));
+    const left = Number(readFileSync(file, 'utf8'));
+    const lives = () => { try { process.kill(left, 0); return true; } catch { return false; } };
+    for (let i = 0; i < 40 && lives(); i++) await new Promise(resolve => { setTimeout(resolve, 50); });
+    assert.equal(lives(), false);
 });

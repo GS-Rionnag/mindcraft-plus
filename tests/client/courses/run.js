@@ -16,16 +16,16 @@ import yargs from 'yargs';
 import { hideBin } from 'yargs/helpers';
 import { voxelize } from '../../challenges/lib/cell.js';
 import { buildClient } from '../lib/game.js';
-import { LIMITS, MAX_CANDIDATES, copyCode, readSpec, removeCopies } from './lib/code.js';
+import { LIMITS, MAX_CANDIDATES, copyCode, readSpec, removeCopies, unlikeHands } from './lib/code.js';
 import { Games, MAX_GAMES } from './lib/games.js';
-import { compareAll, winners } from './lib/judge.js';
+import { compareAll, missingOf, planned, winners } from './lib/judge.js';
 import { readLimits } from './lib/limits.js';
 import { dropPictures, saveRun, writeMoments } from './lib/moments_report.js';
 import { writeNumbers } from './lib/numbers_report.js';
 import { addRound } from './lib/record.js';
 import { summarize } from './lib/report.js';
 import { plan } from './lib/schedule.js';
-import { choose, hasSeeds, names, suiteOf } from './lib/suites.js';
+import { choose, freshSeeds, hasSeeds, names, suiteOf } from './lib/suites.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const LOG_CHARS = 200000; // of what a candidate wrote, from the end
@@ -63,10 +63,29 @@ const describe = (row) => row.error ? `ERROR ${row.error}` : `${row.success ? 'o
     `${row.success ? '' : row.items_wanted ? `  got ${row.items}/${row.items_wanted}` : row.closest !== null ? `  closest ${row.closest} of ${row.start_distance}` : ''}` +
     `${row.deaths ? `  deaths ${row.deaths}` : ''}${row.damage ? `  damage ${row.damage}` : ''}  turned ${row.turned}, nods ${row.nods}, jitter ${row.jitter}${row.success || !row.note ? '' : `  (${row.note.slice(0, 140)})`}`;
 
+/** The folder, or with a number behind it when there is one of that name: an exam that was added to an old one would mix the two. */
+function freeFolder(folder) {
+    let free = folder;
+    for (let n = 2; existsSync(free); n++) free = `${folder}-${n}`;
+    return free;
+}
+
+/** How a candidate stands so far, for the page that shows the tests: its mean score, and the best of all. */
+function standing(rows, candidate, candidates) {
+    const score = ({ name }) => {
+        const valid = rows.filter(row => row.candidate === name && !row.error);
+        return valid.length ? Math.round(valid.reduce((sum, row) => sum + row.score, 0) / valid.length) : null;
+    };
+    const scores = candidates.map(score).filter(value => value !== null);
+    return { name: candidate.name, by: candidate.origin.by ?? null, score: score(candidate), best: scores.length ? Math.max(...scores) : null };
+}
+
 /** Copies the code of all candidates and has their mods built, so that nothing of them changes from here on. */
 async function freeze(specs) {
     const candidates = specs.map(copyCode);
     // all play with the hands of the first
+    const problem = unlikeHands(candidates);
+    if (problem) throw new Error(problem);
     const limits = path.join(candidates[0].dir, LIMITS);
     const starts = new Map();
     for (const candidate of candidates) {
@@ -83,33 +102,33 @@ async function freeze(specs) {
     return { candidates, limits: readLimits(limits) };
 }
 
-/** How a candidate stands so far, for the page that shows running tests: its mean score, and the best of all. */
-function standing(rows, candidate, candidates) {
-    const score = ({ name }) => {
-        const valid = rows.filter(row => row.candidate === name && !row.error);
-        return valid.length ? Math.round(valid.reduce((sum, row) => sum + row.score, 0) / valid.length) : null;
-    };
-    const scores = candidates.map(score).filter(value => value !== null);
-    return { name: candidate.name, by: null, score: score(candidate), best: scores.length ? Math.max(...scores) : null };
-}
-
 /** Plays courses with candidates, and keeps what comes of it in a folder. @returns what results.json holds, and compared, as compareAll gives it. */
-async function race({ suite, courses, candidates, limits, repeats, out, seeds }) {
+async function race({ suite, courses, candidates, limits, repeats, out, seeds, add = false }) {
     const when = new Date();
     const run = {
         when: when.toISOString(), suite: suite.name, courses: courses.map(course => course.name),
         candidates: candidates.map(({ name, origin }) => ({ name, ...origin })),
-        options: { patience: argv.patience, tick_rate: argv['tick-rate'], games: argv.games, seeds, limits }, minutes: 0, rows: [],
+        options: { patience: argv.patience, tick_rate: argv['tick-rate'], games: argv.games, seeds, limits }, minutes: 0, plan: [], rows: [],
     };
+    let left = []; // of a race that was stopped
     if (existsSync(path.join(out, 'results.json'))) {
-        if (!argv.add) throw new Error(`There are results in ${out}. Take another --name, or --add to add to them.`);
+        if (!add) throw new Error(`There are results in ${out}. Take another --name, or --add to add to them.`);
         const before = JSON.parse(readFileSync(path.join(out, 'results.json'), 'utf8'));
-        const same = ({ suite, options, candidates }) => JSON.stringify([suite, options.patience, options.tick_rate, options.limits, candidates.map(({ name, src, mod }) => [name, src, mod])]);
+        const same = ({ suite, options, candidates }) => JSON.stringify([suite, options.patience, options.tick_rate, options.limits, candidates.map(({ name, src, mod, rest }) => [name, src, mod, rest])]);
         if (same(before) !== same(run)) throw new Error(`The results in ${out} are of another suite, other options or other code, so these runs cannot be added.`);
-        Object.assign(run, { when: before.when, minutes: before.minutes, rows: before.rows, courses: [...new Set([...before.courses, ...run.courses])] });
+        left = missingOf(before);
+        Object.assign(run, { when: before.when, minutes: before.minutes, rows: before.rows, plan: before.plan ?? [], courses: [...new Set([...before.courses, ...run.courses])] });
     }
     const minutes_before = run.minutes;
-    const jobs = plan(courses, candidates, Math.max(0, ...run.rows.map(row => row.repeat + 1)), repeats);
+    const jobs = plan(courses, candidates, Math.max(0, ...run.rows.map(row => row.repeat + 1), ...left.map(one => Number(one.split(' ').at(-1)) + 1)), repeats);
+    // what was left out then comes first, or the race would never be finished
+    jobs.unshift(...left.map(one => {
+        const [candidate, course, repeat] = one.split(' ');
+        const job = { heat: -1, course: courses.find(({ name }) => name === course), repeat: Number(repeat), candidate: candidates.find(({ name }) => name === candidate), tries: 0 };
+        if (!job.course) throw new Error(`The race in ${out} was stopped before all runs of ${course} were played. Add with that course as well, or take another --name.`);
+        return job;
+    }));
+    run.plan.push(...jobs.map(({ candidate, course, repeat }) => planned(candidate.name, course.name, repeat)).filter(one => !run.plan.includes(one)));
     mkdirSync(path.join(out, 'traces'), { recursive: true });
     console.log(`${courses.length} courses x ${repeats} repeats x ${candidates.length} candidates = ${jobs.length} runs in ${argv.games} ${argv.games > 1 ? 'games at once' : 'game'}. Results in ${out}`);
     const save = () => {
@@ -118,9 +137,11 @@ async function race({ suite, courses, candidates, limits, repeats, out, seeds })
         writeFileSync(path.join(out, 'summary.md'), summarize(run, null));
     };
     let done = 0;
-    let begun = 0;
-    games.page = job => ({ n: Math.min(++begun, jobs.length), of: jobs.length, versions: candidates.length, attempt: candidates.length > 1 ? standing(run.rows, job.candidate, candidates) : null, commit: job.candidate.origin.commit ?? null });
-    await games.play(jobs, { name: suite.name, seeds }, (job, { row, trace, reports, ...recorded }, last) => {
+    const about = candidates.length > 1 ? `${candidates.length} versions of the bot play the same ${courses.length} practice courses, to see which is better`
+        : courses.length === 1 ? `Practice course: ${courses[0].about}` : `The bot plays ${courses.length} practice courses, and gets a score for each`;
+    // every game is a process of its own, and tells the page itself
+    const tell = ({ candidate }) => ({ about, n: done + 1, of: jobs.length, attempt: candidates.length > 1 ? standing(run.rows, candidate, candidates) : null, commit: candidate.origin.commit ?? null });
+    await games.play(jobs, { name: suite.name, seeds, tell }, (job, { row, trace, reports, ...recorded }, last) => {
         if (last) done++;
         run.rows.push(row);
         console.log(`[${done}/${jobs.length}] ${row.candidate.padEnd(10)} ${row.course.padEnd(16)} ${describe(row)}${last ? '' : ', once more'}`);
@@ -171,19 +192,20 @@ async function main() {
         patience: argv.patience, tick_rate: argv['tick-rate'], stand_in: argv['stand-in'],
         bots: Math.ceil(candidates.length / argv.games), // that are up in each game, so that few have to be started
     } });
-    const run = await race({ suite, courses, candidates, limits, repeats: argv.repeats, out, seeds });
+    const run = await race({ suite, courses, candidates, limits, repeats: argv.repeats, out, seeds, add: argv.add });
 
     let exam = null;
     const better = winners(run.compared).slice(0, MOST_IN_EXAM);
     if (argv.exam && !better.length) console.log('\nNo exam: nobody was better.');
     else if (argv.exam) {
         // only now, long after the code was copied, is it settled what the courses are
-        const fresh = Array.from({ length: argv.exam }, () => randomInt(SEEDS));
-        const unseen = await suiteOf({ name: suite.name, seeds: fresh });
         const kinds = new Set(courses.map(({ family }) => family));
+        const seen = await suiteOf({ name: suite.name, seeds: [...new Set([...seeds, ...run.courses.map(name => Number(name.split('.').at(-1)))])] });
+        const fresh = await freshSeeds({ name: suite.name, count: argv.exam, kinds, seen: seen.courses, draw: () => randomInt(SEEDS) });
+        const unseen = await suiteOf({ name: suite.name, seeds: fresh });
         console.log(`\nThe exam, for ${better.join(', ')}, on courses that nobody has seen. Their seeds are ${fresh.join(', ')}.\n`);
         exam = await race({ suite: unseen, courses: unseen.courses.filter(({ family }) => kinds.has(family)), candidates: candidates.filter(({ name }, i) => !i || better.includes(name)),
-            limits, repeats: argv.repeats, out: `${out}-exam`, seeds: fresh });
+            limits, repeats: argv.repeats, out: freeFolder(`${out}-exam`), seeds: fresh });
         const passed = winners(exam.compared);
         console.log(`\n${passed.length ? `Better in the exam as well: ${passed.join(', ')}.` : 'Nobody was better in the exam as well.'}`);
     }

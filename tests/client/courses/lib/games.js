@@ -1,8 +1,9 @@
 // Plays runs in several games at once. Each game is a process of its own (lane.js) with a slot of its own.
 
-import { fork, spawnSync } from 'node:child_process';
+import { fork } from 'node:child_process';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { killFamily } from '../../lib/checks.js';
 import { next } from './schedule.js';
 
 const RETRIES = 1; // of a run with an error
@@ -38,13 +39,18 @@ export class Games {
     /** What the scheduler has to know of a game that was just started. */
     open(lane) {
         const child = fork(fileURLToPath(new URL('lane.js', import.meta.url)), [], { env: { ...process.env, CLIENT_TEST_SLOT: String(lane.slot) } });
-        Object.assign(lane, { child, job: null, mod: null, bots: [], repeat: null, played: new Map() });
-        child.on('message', ({ result, logs }) => {
+        Object.assign(lane, { child, job: null, mod: null, bots: [], repeat: null, played: new Map(), started: new Set(), ended: false });
+        child.on('message', ({ result, logs, started, gone }) => {
+            if (started) lane.started.add(started);
+            if (gone) lane.started.delete(gone); // its number may soon be another program's
+            if (logs) lane.ended = true; // it closed all it had
             for (const [name, text] of Object.entries(logs ?? {})) this.logs[name] = (this.logs[name] ?? '') + text;
             if (result) lane.done(result);
         });
         child.on('exit', () => {
             if (lane.child === child) lane.child = null;
+            // or the next game finds the ports of this slot taken
+            if (!lane.ended) lane.started.forEach(killFamily);
             if (lane.job) lane.done({ row: { candidate: lane.job.candidate.name, course: lane.job.course.name, repeat: lane.job.repeat, error: 'the process of the game ended', seconds: 0 }, game_lost: true });
         });
         child.send({ options: this.options });
@@ -80,13 +86,14 @@ export class Games {
                 resolve(result);
             };
             const { name, dir, origin, limits, start } = job.candidate;
-            lane.child.send({ job: { page: this.page?.(job), suite, course: job.course.name, repeat: job.repeat, code: { name, dir, origin, limits, start } } });
+            const { tell, ...from_suite } = suite;
+            lane.child.send({ job: { suite: from_suite, tell: tell?.(job), course: job.course.name, repeat: job.repeat, code: { name, dir, origin, limits, start } } });
         });
     }
 
     /**
      * @param {Object[]} jobs - from schedule.js.
-     * @param {{name, seeds}} suite - that their courses are of.
+     * @param {{name, seeds, tell}} suite - that their courses are of. tell gives what the page of all tests is to say of a run, see lane.js.
      * @param {function(Object, Object, boolean)} onResult - called with each run, what came of it, and whether that is the last word on it.
      */
     async play(jobs, suite, onResult) {
@@ -119,8 +126,7 @@ export class Games {
         this.stopping = true;
         await Promise.all(this.lanes.filter(({ child }) => child).map(({ child }) => new Promise(resolve => {
             const hung = setTimeout(() => {
-                if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F']);
-                else child.kill('SIGKILL');
+                killFamily(child.pid);
             }, CLOSING_S * 1000);
             child.on('exit', () => { clearTimeout(hung); resolve(); });
             if (child.connected) child.send({ stop: true });

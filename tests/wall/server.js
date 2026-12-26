@@ -5,7 +5,8 @@
 // README.md here says how it works. While no page is open it does nothing at all.
 
 import { Buffer } from 'node:buffer';
-import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import process from 'node:process';
@@ -15,6 +16,7 @@ import { WebSocketServer } from 'ws';
 import { Feedback } from './feedback.js';
 import { Films, sendFilm } from './films.js';
 import { Far, Here } from './machines.js';
+import { LiveVideo } from './video.js';
 import { workspaces } from './orca.js';
 import { Recordings } from './recordings.js';
 import { Wishes, commitAt } from './wishes.js';
@@ -27,9 +29,10 @@ const MAIL_MS = 15000;
 const LEFT_OPEN_MS = 20000; // a page that is loaded again finds everything still there
 const TILE = { fps: 1, now_ms: 1000 };
 const BIG = { fps: 12, now_ms: 250 };
+const MOST_TILES = 1000;
 const SLOW_LINK = 512 * 1024; // bytes on the way to a page, above which it gets no more pictures
 const FILES = { '/live': ['index.html', 'text/html'], '/page.js': ['page.js', 'text/javascript'], '/page.css': ['page.css', 'text/css'],
-    '/film': ['film.html', 'text/html'], '/film.js': ['film.js', 'text/javascript'], '/film.css': ['film.css', 'text/css'], '/make.js': ['make.js', 'text/javascript'], '/notes.js': ['notes.js', 'text/javascript'],
+    '/film': ['film.html', 'text/html'], '/film.js': ['film.js', 'text/javascript'], '/film.css': ['film.css', 'text/css'], '/make.js': ['make.js', 'text/javascript'], '/video.js': ['video.js', 'text/javascript'], '/seen.js': ['seen.js', 'text/javascript'], '/notes.js': ['notes.js', 'text/javascript'],
     '/asked': ['asked.html', 'text/html'], '/asked.js': ['asked.js', 'text/javascript'] };
 // workspaces that build tools: what they run is a check of those, whatever the bot does in it
 const TOOL_MAKERS = (process.env.TEST_WALL_TOOLS ?? 'test-wall,test-client').split(',');
@@ -37,9 +40,14 @@ const MOST_BODY = 4 * 1024 * 1024; // words, with the one picture they are about
 const MOST_NOTE = 24 * 1024 * 1024; // with the pictures that were drawn on
 const HEADERS = { 'content-security-policy': "default-src 'self'; img-src 'self' blob: data:; frame-ancestors 'none'", 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' };
 
+// an open page loads itself anew when the server that comes back has other files
+const VERSION = readdirSync(path.join(here, 'page')).sort().reduce((hash, name) => hash.update(readFileSync(path.join(here, 'page', name))), createHash('sha256')).digest('hex').slice(0, 12);
+
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const folder = (text) => String(text ?? '').replaceAll('\\', '/').toLowerCase().replace(/\/$/, '');
 const whoseName = (text) => String(text).replaceAll(/[^A-Za-z0-9]/g, '_');
+/** Whether the test can be opened as a smooth video. null if its branch is older than that: only the machine without a screen has it at all. */
+const givesVideo = ({ name }, { live, test }) => live && test && test.video === undefined && name !== 'here' ? null : !!(live && test?.video);
 
 /** Any picture as a small JPEG. */
 async function small(body, width) {
@@ -70,7 +78,8 @@ export class Wall {
         this.recordings = recordings;
         this.wishes = wishes;
         this.mail_at = 0;
-        this.runs = new Map(); // key: {machine, run, now, view, looking}
+        this.video = new LiveVideo(this);
+        this.runs = new Map(); // key: {machine, run, now, view, watched}
         this.order = [];
         this.pages = new Map(); // socket: {tiles: {key: width}, big: key, told: what it was told of each run}
         this.places = []; // workspaces and their agents
@@ -138,7 +147,7 @@ export class Wall {
             for (const [key, entry] of this.runs) if (entry.machine === machine && !keys.has(key)) this.runs.delete(key);
             for (const run of got.changed) {
                 const key = `${machine.name}/${run.id}`;
-                if (!this.runs.has(key)) this.runs.set(key, { key, machine, now: null, looking: false });
+                if (!this.runs.has(key)) this.runs.set(key, { key, machine, now: null, watched: new Set() });
                 Object.assign(this.runs.get(key), { run });
                 if (run.state === 'ended') this.runs.get(key).last = null;
             }
@@ -208,7 +217,7 @@ export class Wall {
             doing: run.state === 'runs' ? momentWords(known, now) : null, ...whose, why: instead ? null : why,
             tool: run.test?.tool ?? (!!tool || TOOL_MAKERS.some(name => whose.whose === name.replaceAll(/[_-]+/g, ' '))),
             queued: run.queued, started: run.started, first: run.kind === 0, last: run.kind === 3, passed: told?.passed ?? 0, failed: told?.failed ?? 0,
-            game: run.game ?? !withoutGame(run.command), sees: run.live || machine.windows && !elsewhere ? 'live' : run.shot_at ? 'shot' : null, told: !!(run.test || run.log?.lines.length), version, ...ended,
+            game: run.game ?? !withoutGame(run.command), sees: run.live || machine.windows && !elsewhere ? 'live' : run.shot_at ? 'shot' : null, told: !!(run.test || run.log?.lines.length), video: givesVideo(machine, run), version, ...ended,
         };
     }
 
@@ -263,7 +272,8 @@ export class Wall {
         let wanted = null;
         for (const { tiles, big } of this.pages.values()) {
             if (!tiles[key]) continue;
-            const { fps, now_ms } = big === key ? BIG : TILE;
+            // while the video comes, single pictures are only there for when it breaks off
+            const { fps, now_ms } = big === key && !this.video.comes(key) ? BIG : TILE;
             wanted = { width: Math.max(tiles[key], wanted?.width ?? 0), fps: Math.max(fps, wanted?.fps ?? 0), now_ms: Math.min(now_ms, wanted?.now_ms ?? Infinity) };
         }
         return wanted;
@@ -271,9 +281,13 @@ export class Wall {
 
     _look() {
         for (const entry of this.runs.values()) {
-            if (entry.looking || entry.run?.state !== 'runs' || !entry.view?.sees || !this._wanted(entry.key)) continue;
-            entry.looking = true;
-            Promise.all([this._watchState(entry), this._watchPicture(entry)]).catch(() => {}).finally(() => { entry.looking = false; });
+            if (entry.run?.state !== 'runs' || !entry.view?.sees || !this._wanted(entry.key)) continue;
+            // each by itself: while a page is loaded again the quick one may end and the slow one not notice
+            for (const watch of ['_watchState', '_watchPicture']) {
+                if (entry.watched.has(watch)) continue;
+                entry.watched.add(watch);
+                this[watch](entry).catch(() => {}).finally(() => entry.watched.delete(watch));
+            }
         }
     }
 
@@ -297,17 +311,21 @@ export class Wall {
     _watchState(entry) {
         return this._while(entry, async ({ now_ms }) => {
             if (!entry.run.live) return 2000;
-            const now = await entry.machine.now(entry.run.id);
-            entry.now = now;
-            entry.view = this._view(entry);
-            const moment = this._moment(entry);
-            if (!same(entry.moment_told, moment)) {
-                entry.moment_told = moment;
-                for (const [socket, { tiles }] of this.pages) if (tiles[entry.key]) this._send(socket, { now: { key: entry.key, ...moment } });
-            }
-            for (const [socket, page] of this.pages) if (page.big === entry.key) this._tellBig(socket, page);
+            if (!this.video.tells(entry.key)) this._isNow(entry, await entry.machine.now(entry.run.id));
             return now_ms;
         });
+    }
+
+    /** What the test says it does now goes to all who look at it. */
+    _isNow(entry, now) {
+        entry.now = now;
+        entry.view = this._view(entry);
+        const moment = this._moment(entry);
+        if (!same(entry.moment_told, moment)) {
+            entry.moment_told = moment;
+            for (const [socket, { tiles }] of this.pages) if (tiles[entry.key]) this._send(socket, { now: { key: entry.key, ...moment } });
+        }
+        for (const [socket, page] of this.pages) if (page.big === entry.key) this._tellBig(socket, page);
     }
 
     _moment({ view, now }) {
@@ -339,6 +357,7 @@ export class Wall {
     connect(socket) {
         const page = { tiles: {}, big: null, told: new Map() };
         this.pages.set(socket, page);
+        this._send(socket, { version: VERSION });
         this._wake();
         this._tellFeedback(socket);
         if (this.scanned) this._tellRuns(); // before that it would say that nothing runs
@@ -360,9 +379,10 @@ export class Wall {
     _pageLooks(socket, page, { tiles, big }) {
         const before = page.tiles;
         page.tiles = {};
-        for (const [key, width] of Object.entries(tiles)) if (this.runs.has(key)) page.tiles[key] = Math.min(1920, Math.max(160, Math.round(width) || 320));
+        // also those that are not known yet: a page says it once, and another computer may answer later than that
+        for (const [key, width] of Object.entries(tiles).slice(0, MOST_TILES)) page.tiles[key] = Math.min(1920, Math.max(160, Math.round(width) || 320));
         // the last picture, so that nothing is black for a second
-        for (const key of Object.keys(page.tiles)) if (!before[key] && this.runs.get(key).last && socket.readyState === 1) socket.send(this.runs.get(key).last);
+        for (const key of Object.keys(page.tiles)) if (!before[key] && this.runs.get(key)?.last && socket.readyState === 1) socket.send(this.runs.get(key).last);
         if (page.big !== big) {
             page.big = big;
             page.big_told = null;
@@ -378,6 +398,12 @@ export class Wall {
     async say({ id = null, key, text, seen = null, ...told_test }) {
         let entry = id ? this.feedback.entries.find(kept => kept.id === id) : null;
         if (id && !entry) throw new Error('This note is not known any more.');
+        // a page that was opened before the server was replaced may still mark a moment first, and send the words with its id
+        const added = entry && String(text ?? '').trim();
+        if (added && added !== entry.text) {
+            if (this.feedback.isUnsent(id)) entry.text = added;
+            else entry = null;
+        }
         if (!entry) {
             if (!String(text ?? '').trim()) throw new Error('There are no words to send.');
             const known = this.runs.get(key);
@@ -583,9 +609,13 @@ export function serve(wall, port) {
         return res.writeHead(404, HEADERS).end();
     }
 
-    const sockets = new WebSocketServer({ server, path: '/live', maxPayload: 100000, verifyClient: ({ req }) => ours(req, true) });
-    sockets.on('error', () => {}); // the server below tells it
-    sockets.on('connection', socket => wall.connect(socket));
+    const sockets = new WebSocketServer({ noServer: true, maxPayload: 100000, perMessageDeflate: false });
+    server.on('upgrade', (req, socket, head) => {
+        socket.on('error', () => {}); // whoever is refused may be gone before the answer
+        const connect = { '/live': page => wall.connect(page), '/video': page => wall.video.connect(page) }[req.url];
+        if (!connect || !ours(req, true)) return socket.end(`HTTP/1.1 ${connect ? '401 Unauthorized' : '404 Not Found'}\r\n\r\n`);
+        sockets.handleUpgrade(req, socket, head, connect);
+    });
     return new Promise((resolve, reject) => {
         server.once('error', reject);
         server.listen(port, '127.0.0.1', () => resolve(server));
