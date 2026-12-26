@@ -43,6 +43,7 @@ const SECRETS = /(^|\/)(keys\.json.*|\.env(\..*)?|.*\.pem|id_[a-z0-9]+|credentia
 const LOOKS_LIKE_ONE = /(^|\/)keys\.example\.json$/i;
 const MAX_WITH_MB = 100;
 
+const CLAUDE_LAND = 'tests/client/courses/results/land/worlds';
 const CLAUDE_DAY = /^node tests\/client\/courses\/run\.js --suite big --courses day --film --claude --name claude-[\w-]+$/; // as in there.mjs
 
 const usage = (problem) => {
@@ -67,6 +68,7 @@ for (let args = process.argv.slice(2, split); args.length;) {
 }
 // there.mjs refuses it as well
 if (options.claude && (options.games !== 1 || !CLAUDE_DAY.test(command.join(' ')))) usage('--claude is only for the filmed days that the owner allowed. Start one with node tests/client/courses/big/claude_day.js');
+if (options.claude && (options.env.length || options.with.some(name => name !== CLAUDE_LAND))) usage(`--claude takes no --env, and no --with but ${CLAUDE_LAND}`);
 options.cores ||= options.games ? 2 * options.games : 4;
 options.memory ||= options.games ? 3 * options.games : 4;
 if (![options.cores, options.memory, options.minutes].every(n => n > 0)) usage('--cores, --memory and --minutes have to be numbers above 0.');

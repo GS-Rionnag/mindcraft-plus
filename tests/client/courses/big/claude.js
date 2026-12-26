@@ -12,21 +12,27 @@ export const MOST_DAYS = 3;
 const FAILURES = 3; // in a row, after which it is no use to go on
 const FAILED = 'My brain disconnected, try again.'; // what the class says then
 
-/** The class of the bot's brain with the program that the remote tool gives, and without the owner's folders in what it says of an error. */
-class Claude extends ClaudeCode {
+/** The class of the bot's brain with the program that the remote tool gives, and without anything of the owner in what it says of an error. */
+export class Claude extends ClaudeCode {
     constructor() {
-        super(MODEL, null, { cli_path: process.env.MINDCRAFT_CLAUDE });
+        super(MODEL);
     }
     async _run(...request) {
+        const { cli } = this;
+        this.cli = process.env.MINDCRAFT_CLAUDE ?? cli;
         try {
             return await super._run(...request);
         } catch (error) {
-            error.message = withoutHome(error.message);
+            error.message = withoutOwner(error.message);
             throw error;
+        } finally {
+            this.cli = cli; // it names this when it finds no program, and the other is a path
         }
     }
 }
-export const withoutHome = (text) => text.replace(/\/home\/[^/\s:"']+/g, '~');
+
+/** Without home folders and e-mail addresses: Claude Code itself tells the model the address of the account, and what it says is in the film. */
+export const withoutOwner = (text) => text.replace(/(\/home\/|\/Users\/|\b[a-z]:[\\/]+Users[\\/]+)[^\\/\s:"'`]+/gi, '~').replace(/[^\s@<>"'`(),;:]+@[^\s@<>"'`(),;:]+\.[^\s@<>"'`(),;:.]+/g, '(an address)');
 
 /**
  * Asks the real model, for serve() of brain.js.
@@ -41,13 +47,13 @@ export function realBrain(stop, { model = new Claude(), most = MOST_QUESTIONS } 
         if (used.questions >= most || in_a_row >= FAILURES) return { text: 'I stop here.', by: 'nobody' };
         used.questions++;
         const began = Date.now();
-        const text = await model.sendRequest(turns, system.content);
+        const text = withoutOwner(await model.sendRequest(turns, system.content));
         used.seconds += (Date.now() - began) / 1000;
         in_a_row = text === FAILED ? in_a_row + 1 : 0;
         if (in_a_row) used.failed++;
         // not signed in, or not there: nobody tries another way
         if (model.problem) in_a_row = FAILURES;
-        if (in_a_row >= FAILURES) stop(model.problem ?? `Claude did not answer ${FAILURES} times`);
+        if (in_a_row >= FAILURES) stop(model.problem ? withoutOwner(model.problem) : `Claude did not answer ${FAILURES} times`);
         else if (used.questions >= most) stop(`asked ${most} questions`);
         return { text, by };
     };

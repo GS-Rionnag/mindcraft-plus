@@ -8,7 +8,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { serve } from '../client/courses/big/brain.js';
-import { MOST_DAYS, book, realBrain, settle, withoutHome } from '../client/courses/big/claude.js';
+import { Claude, MOST_DAYS, book, realBrain, settle, withoutOwner } from '../client/courses/big/claude.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const messages = [{ role: 'system', content: 'You are a player.' }, { role: 'user', content: 'What next?' }];
@@ -73,8 +73,23 @@ test('the fourth day of one date is refused, for all agents, and one in which no
     assert.throws(() => book(file, { run: 'claude-x', now: new Date(2026, 11, 27) }), /Somebody else/);
 }));
 
-test('no error names the folder of the owner', () => {
-    assert.equal(withoutHome('spawn /home/somebody/x/claude ENOENT, "/home/somebody"'), 'spawn ~/x/claude ENOENT, "~"');
+test('nothing that Claude says, and no error, names the folder or the address of the owner', async () => {
+    assert.equal(withoutOwner('spawn /home/somebody/x/claude ENOENT, "/home/somebody"'), 'spawn ~/x/claude ENOENT, "~"');
+    assert.equal(withoutOwner('in C:\\Users\\somebody\\x'), 'in ~\\x');
+    const said = 'I go to 12, 64. Is some.body+x@mail.example.org you, or <a@b.co>?\n```command\n{"name":"goToSurface"}\n```';
+    const { think } = realBrain(() => {}, { model: model(said) });
+    assert.equal((await think(messages)).text, said.replace('some.body+x@mail.example.org', '(an address)').replace('a@b.co', '(an address)'));
+});
+
+test('when the program is not there, neither the reason nor the log tells where it was looked for', async (t) => {
+    const before = process.env.MINDCRAFT_CLAUDE, logged = [];
+    process.env.MINDCRAFT_CLAUDE = '/home/somebody/tests/claude.exe'; // .exe, so that no shell starts it on Windows
+    t.mock.method(console, 'log', text => logged.push(text));
+    t.after(() => { if (before === undefined) delete process.env.MINDCRAFT_CLAUDE; else process.env.MINDCRAFT_CLAUDE = before; });
+    const stops = [];
+    await realBrain(why => stops.push(why), { model: new Claude() }).think(messages);
+    assert.match(stops[0], /was not found at "claude"/);
+    assert.doesNotMatch([...stops, ...logged].join(), /somebody/);
 });
 
 test('the remote tool gives Claude to nothing but such a day', () => {
@@ -83,6 +98,11 @@ test('the remote tool gives Claude to nothing but such a day', () => {
         const { status, stderr } = spawnSync(process.execPath, ['tests/remote/remote.mjs', '--claude', '--games', games, '--host', 'nowhere.invalid', '--', ...command.split(' ')], { cwd: root, encoding: 'utf8' });
         assert.equal(status, 2, command);
         assert.match(stderr, /only for the filmed days/);
+    }
+    for (const more of [['--env', 'NODE_OPTIONS=-r x'], ['--env', 'TEST_RUN_WHY'], ['--with', 'tests/client/courses/results/days1']]) {
+        const { status, stderr } = spawnSync(process.execPath, ['tests/remote/remote.mjs', '--claude', '--games', '1', ...more, '--host', 'nowhere.invalid', '--', ...day.split(' ')], { cwd: root, encoding: 'utf8' });
+        assert.equal(status, 2, more.join(' '));
+        assert.match(stderr, /takes no --env/);
     }
     const rule = (file) => readFileSync(path.join(root, 'tests/remote', file), 'utf8').match(/^const CLAUDE_DAY = (.*?);/m)[1];
     assert.equal(rule('remote.mjs'), rule('there.mjs'));

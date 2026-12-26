@@ -362,6 +362,7 @@ function surroundings(temp, more = {}) {
 
 // ---- Claude, for the filmed days that the owner allowed ----
 
+const CLAUDE_LAND = 'tests/client/courses/results/land/worlds/';
 const CLAUDE_DAY = /^node tests\/client\/courses\/run\.js --suite big --courses day --film --claude --name claude-[\w-]+$/;
 // Claude Code finds its sign-in by the home folder, and a run has another one. Only this program gets the owner's, and nothing here looks into it or
 // writes down where it is. It tells the model which folder it runs in, so that is an empty one whose name says nothing
@@ -476,6 +477,9 @@ function results(dir, since) {
 
 async function run(spec, lines) {
     if (spec.claude && (spec.games !== 1 || spec.folder || !CLAUDE_DAY.test(spec.command.join(' ')))) throw new Error('--claude is only for the filmed days that the owner allowed');
+    // what would reach the program that has the owner's home, or change the code that starts it
+    if (spec.claude && Object.keys(spec.env).some(name => !/^TEST_RUN_[A-Z]+$/.test(name))) throw new Error('--claude takes no --env');
+    if (spec.claude && Object.keys(spec.files).some(name => !name.startsWith(CLAUDE_LAND) || name.includes('..'))) throw new Error(`--claude takes no --with but ${CLAUDE_LAND}`);
     let over = null; // why it was ended, and the exit code for that
     let child = null;
     const end = (why, code) => {
