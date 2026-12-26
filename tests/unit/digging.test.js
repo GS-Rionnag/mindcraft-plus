@@ -31,6 +31,7 @@ async function play(build, name, params, { start = {}, seed = 17, watch = () => 
 const collect = (build, type, num, options) => play(build, 'collectBlocks', { type, num }, options);
 const middle = (list) => list.toSorted((a, b) => a - b)[list.length >> 1];
 const rock = w => w.fill(-6, 64, 3, 8, 70, 14, 'stone');
+const walked = ({ trace }) => trace.reduce((sum, s, i) => sum + (i ? Math.hypot(s.x - trace[i - 1].x, s.z - trace[i - 1].z) : 0), 0);
 const names = (body) => new Set(body.broken.map(text => text.split(',')[3]));
 
 /** What line.js needs of a memory: everything in these places, and air around them. */
@@ -243,6 +244,76 @@ test('where trees touch it goes back to a trunk that it began, and looks for one
     for (const seed of [1, 2, 19, 24]) {
         const { status, message } = await collect(build, 'wood', 10, { seed });
         assert.equal(status, 'done', `seed ${seed}: ${message}`);
+    }
+});
+
+test('leaves that somebody put there are not cut open to look for a trunk', async () => {
+    const built = {
+        'a hedge': w => w.fill(5, 64, 1, 6, 65, 8, 'oak_leaves'),
+        'a high hedge': w => w.fill(5, 64, 1, 7, 67, 8, 'oak_leaves'),
+        'a roof on walls': w => {
+            w.fill(5, 64, 3, 9, 66, 7, 'oak_planks');
+            w.fill(6, 64, 4, 8, 66, 6, 'air');
+            w.fill(5, 64, 5, 5, 65, 5, 'air');
+            w.fill(5, 67, 3, 9, 69, 7, 'oak_leaves');
+        },
+        'a garden with a hedge round it': w => {
+            w.fill(-6, 64, -4, 8, 65, 9, 'oak_leaves');
+            w.fill(-5, 64, -3, 7, 65, 8, 'air');
+            w.fill(0, 64, 4, 0, 67, 4, 'oak_log');
+        },
+        'a roof on posts': w => {
+            for (const [x, z] of [[5, 3], [9, 3], [5, 7], [9, 7]]) w.fill(x, 64, z, x, 65, z, 'cobblestone_wall');
+            w.fill(5, 66, 3, 9, 66, 7, 'oak_leaves');
+        },
+        'a thick roof on posts': w => {
+            for (const [x, z] of [[5, 3], [9, 3], [5, 7], [9, 7]]) w.fill(x, 64, z, x, 65, z, 'oak_fence');
+            w.fill(5, 66, 3, 9, 67, 7, 'oak_leaves');
+        },
+    };
+    for (const [what, build] of Object.entries(built)) for (const seed of [1, 2, 3]) {
+        const { status, body } = await collect(w => {
+            w.fill(0, 64, 4, 0, 67, 4, 'oak_log');
+            build(w);
+        }, 'wood', 8, { seed });
+        assert.equal(status, 'failed', what);
+        assert.ok(walked(body) < 15, `${what}: walked ${walked(body)}`);
+        assert.deepEqual(body.broken.filter(text => !text.endsWith('oak_log')), [], what);
+    }
+});
+
+test('a bent tree is one tree: it does not look up each of its columns again', async () => {
+    const acacia = (w, x, z) => {
+        w.fill(x, 64, z, x, 66, z, 'acacia_log');
+        for (const [dx, y] of [[1, 67], [2, 68], [2, 69], [-1, 66], [-2, 67]]) w.set(x + dx, y, z, 'acacia_log');
+        w.fill(x, 70, z - 2, x + 4, 70, z + 2, 'acacia_leaves');
+        w.fill(x + 1, 71, z - 1, x + 3, 71, z + 1, 'acacia_leaves');
+        w.fill(x - 4, 68, z - 1, x - 1, 68, z + 1, 'acacia_leaves');
+    };
+    for (const seed of [1, 2, 3, 4]) {
+        let nodded = 0;
+        let before = null;
+        const { status, message } = await collect(w => {
+            for (const [x, z] of [[2, 6], [2, 17], [13, 6]]) acacia(w, x, z);
+        }, 'wood', 16, { seed, watch: ({ pitch }) => {
+            nodded += Math.abs(pitch - (before ?? pitch));
+            before = pitch;
+        } });
+        assert.equal(status, 'done', message);
+        assert.ok(nodded < 1100, `seed ${seed}: up and down ${nodded.toFixed(0)}`);
+    }
+});
+
+test('leaves over a cliff, a lake or lava are left alone', async () => {
+    for (const over of ['air', 'water', 'lava']) {
+        const { body } = await collect(w => {
+            w.fill(0, 64, 4, 0, 68, 4, 'oak_log');
+            w.fill(4, 40, -10, 14, 63, 20, 'air');
+            if (over !== 'air') w.fill(4, 58, -10, 14, 63, 20, over);
+            w.fill(5, 65, 2, 9, 68, 6, 'oak_leaves');
+        }, 'wood', 10, { seed: 1 });
+        assert.ok(walked(body) < 20, `${over}: walked ${walked(body).toFixed(0)}`);
+        assert.ok(body.trace.every(({ y }) => y > 63.5), over);
     }
 });
 

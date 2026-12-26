@@ -26,6 +26,7 @@ const FALL_STATES = 14; // until a drop has come down two blocks
 const CROWN = 2; // blocks from a trunk to the leaves furthest from it
 const LEAVES_WITHIN = 8; // blocks
 const MOST_CROWNS = 4; // that it looks into for a trunk
+const CROWN_LAYERS = 2; // of a tree that show at least. A roof can be flat
 const VEIN = 3; // blocks. Where one cannot be got to, those this near cannot either
 const AT_ONCE = 10; // blocks dug before their drops are fetched
 const LEANS_BEFORE = 8; // ticks before a block breaks, in which the view begins to go to the next
@@ -35,7 +36,8 @@ export const FALLS = /^(sand|red_sand|suspicious_sand|gravel|suspicious_gravel|d
 export const SOFT = /_leaves$|^(short_grass|tall_grass|fern|large_fern|dead_bush|bush|short_dry_grass|tall_dry_grass|leaf_litter|vine|snow|glow_lichen|hanging_roots|cobweb)$/;
 
 const key = (at) => at.join();
-const trunkOf = ([x, , z]) => `${x},${z}`;
+/** Whether two blocks touch, also at a corner, as the logs of a bent tree do. */
+const touch = (a, b) => a.every((v, axis) => Math.abs(v - b[axis]) <= 1);
 /** How long an item falls. From overhead it takes longer than one that lies there needs to be picked up. */
 const fallMs = (height) => Math.sqrt(50 * Math.max(0, height)) * 50; // it gets faster by 0.04 blocks a tick in every tick
 
@@ -298,8 +300,9 @@ class Collecting {
         this.gone = new Map(); // when one that was remembered turned out to be gone, by key
         this.skipped = new Map(); // key: why
         this.hidden = new Map(); // of those, what may show once other blocks are gone: key: how many were broken then
-        this.trunks = new Map(); // the log dug last of each, by trunkOf
+        this.trees = []; // that it began: {last, logs}, the log dug last and the places of all
         this.no_trunks = []; // where it looked for one behind leaves
+        this.no_crowns = new Set(); // places of leaves that belong to no tree
         this.peeked = new Set(); // places looked at for more, by key
         this.broken = 0;
         this.without = 0; // broken since something last arrived
@@ -482,11 +485,12 @@ class Collecting {
     /** Looks up the trunks it dug from, the last one first, until something shows. Where trees touch it went from one to another. */
     async lookUpTrunks() {
         const { ctx } = this;
-        const last = this.last && this.trunks.get(trunkOf(this.last.at));
-        if (last) await this.lookUpTrunk(last);
-        for (const left = [...this.trunks.values()].filter(log => log !== last); left.length;) {
+        const { last } = this;
+        if (last && isLog(last.name)) await this.lookUpTrunk(last);
+        for (let left = this.trees.map(tree => tree.last).filter(log => log !== last); ;) {
             const state = ctx.body.state;
-            if (this.best(state)) return;
+            left = left.filter(({ at }) => flatDistance(middleOf(at), state) <= LEAVES_WITHIN); // one further off touches none of these
+            if (!left.length || this.best(state)) return;
             left.sort((a, b) => flatDistance(middleOf(b.at), state) - flatDistance(middleOf(a.at), state));
             await this.lookUpTrunk(left.pop());
         }
@@ -531,30 +535,72 @@ class Collecting {
         this.recallNear(await ctx.nextState());
     }
 
+    /**
+     * Whether leaves can be those of a tree. They hang on its trunk, so what lies on the ground or against anything else is a hedge
+     * or a roof that somebody built, which is not to be cut open. A tree that touches a slope is taken for one too.
+     */
+    isCrown(leaves) {
+        const { memory } = this.ctx.body;
+        const isOther = (at) => {
+            const block = memory.get(...at);
+            return block?.top !== undefined && !isLeaves(block.name) && !isLog(block.name);
+        };
+        const sides = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+        const lies = ([x, y, z]) => isOther([x, y - 1, z]) || isOther([x, y + 1, z])
+            // the ground under it does not show, but that beside it does
+            || sides.some(([dx, dz]) => isOther([x + dx, y, z + dz]) || isOther([x + dx, y - 1, z + dz]) && !isLeaves(memory.get(x + dx, y, z + dz)?.name));
+        return new Set(leaves.map(({ at }) => at[1])).size >= CROWN_LAYERS && !leaves.some(({ at }) => lies(at));
+    }
+
+    /** Whether nothing seen speaks against standing there: no water, lava or drop. */
+    canStandAt({ x, y, z }) {
+        const { memory } = this.ctx.body;
+        return [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].every(([dx, dz]) => {
+            const { height } = this.landing({ x: x + dx, y, z: z + dz });
+            const under = memory.get(Math.floor(x + dx), Math.floor(height + 0.01) - 1, Math.floor(z + dz));
+            return Math.abs(height - y) < 1.1 && !under?.liquid && under?.name !== 'lava';
+        });
+    }
+
+    /** Adds a log that was dug to its tree. The logs of one touch each other, and it can have begun it at two ends. */
+    toTree(log) {
+        const own = this.trees.filter(({ logs }) => logs.some(at => touch(at, log.at)));
+        this.trees = this.trees.filter(tree => !own.includes(tree));
+        this.trees.push({ last: log, logs: [...own.flatMap(({ logs }) => logs), log.at] });
+    }
+
     /** Leaves near here that belong to none of the trunks it dug have one of their own, though they hide it: goes there, and in if need be. @returns whether there were any. */
     async lookBehindLeaves() {
         const { ctx } = this;
         const { memory } = ctx.body;
-        if (!this.trunks.size || this.no_trunks.length >= MOST_CROWNS) return false;
+        if (!this.trees.length || this.no_trunks.length >= MOST_CROWNS) return false;
         const state = await ctx.nextState();
         const [cx, cy, cz] = [state.x, state.y, state.z].map(Math.floor);
-        const own = [...this.trunks.values(), ...this.no_trunks].map(({ at }) => at);
+        const own = [...this.trees.flatMap(({ logs }) => logs), ...this.no_trunks];
         const leaves = [];
         for (let x = cx - LEAVES_WITHIN; x <= cx + LEAVES_WITHIN; x++) for (let z = cz - LEAVES_WITHIN; z <= cz + LEAVES_WITHIN; z++) {
             if (own.some(at => Math.max(Math.abs(at[0] - x), Math.abs(at[2] - z)) <= CROWN)) continue;
             for (let y = cy; y < cy + 6; y++) {
                 const name = memory.get(x, y, z)?.name;
-                if (name && isLeaves(name) && this.wanted(name.replace('_leaves', '_log'))) leaves.push({ x: x + 0.5, z: z + 0.5 });
+                if (name && isLeaves(name) && this.wanted(name.replace('_leaves', '_log'))) leaves.push({ at: [x, y, z], x: x + 0.5, z: z + 0.5 });
             }
         }
-        if (!leaves.length) return false;
-        const near = leaves.reduce((best, leaf) => flatDistance(leaf, state) < flatDistance(best, state) ? leaf : best);
-        const crown = leaves.filter(leaf => flatDistance(leaf, near) <= 2 * CROWN);
+        let crown = null;
+        for (;;) {
+            const left = leaves.filter(({ at }) => !this.no_crowns.has(key(at)));
+            if (!left.length) return false;
+            const near = left.reduce((best, leaf) => flatDistance(leaf, state) < flatDistance(best, state) ? leaf : best);
+            crown = leaves.filter(leaf => flatDistance(leaf, near) <= 2 * CROWN);
+            if (this.isCrown(crown)) break;
+            for (const { at } of crown) this.no_crowns.add(key(at));
+        }
         const middle = (axis) => crown.reduce((sum, leaf) => sum + leaf[axis], 0) / crown.length;
         const foot = { x: middle('x'), y: cy, z: middle('z') };
-        this.no_trunks.push({ at: [foot.x, foot.y, foot.z].map(Math.floor) }); // once each
-        await travelTo(ctx, { name: 'the next tree', point: foot }, CROWN + 1.5, SEARCH);
+        this.no_trunks.push([foot.x, foot.y, foot.z].map(Math.floor)); // once each
+        if (!this.canStandAt(foot)) return false;
+        const problem = await travelTo(ctx, { name: 'the next tree', point: foot }, CROWN + 1.5, SEARCH);
         await ctx.body.hold([]);
+        if (problem) return false;
         this.recallNear(await ctx.nextState());
         if (this.best(ctx.body.state)) return true;
         await aim(ctx, { ...foot, y: foot.y + 0.3 });
@@ -724,7 +770,7 @@ class Collecting {
         const broke = (block) => {
             this.forget(block.at);
             this.last = { at: block.at, name: block.name };
-            if (isLog(block.name)) this.trunks.set(trunkOf(block.at), this.last);
+            if (isLog(block.name)) this.toTree(this.last);
             this.open.push({ ...this.last, when: Date.now() });
             this.broken++;
             first = null;
