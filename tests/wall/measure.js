@@ -59,7 +59,8 @@ function watch(page) {
 const PORT = process.env.TEST_WALL_PORT ?? 8600;
 const answers = () => fetch(`http://127.0.0.1:${PORT}/`).then(({ ok }) => ok, () => false);
 
-const ABOUT = 'Whether looking at a test slows it: the same walks with the page closed and open';
+// with the time, since another one may run beside it, and each must look at itself
+const ABOUT = `Whether looking at a test slows it: the same walks with the page closed and open, since ${new Date().toLocaleTimeString()} (${process.pid})`;
 
 async function main() {
     about(ABOUT); // not as a check of the tools: those never get the graphics card, and with it the video
