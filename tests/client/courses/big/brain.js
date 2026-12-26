@@ -19,6 +19,7 @@ const JUNK = ['dirt', 'gravel', 'andesite', 'diorite', 'granite', 'rotten_flesh'
 // what only people leave in a landscape, so that it is worth a look
 const LEFT = ['lantern', 'rail', 'ladder', 'oak_fence', 'spruce_fence', 'cobweb', 'cobblestone_wall'];
 const WORTH = new RegExp(`^(chest|crafting_table|furnace|coal_ore|iron_ore|${LEFT.join('|')})$`);
+const WORK = ['craftRecipe', 'placeHere', 'smeltItem'];
 const LOST = 'Lost'; // in its notes, wishes it gave up
 
 const away = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -132,6 +133,10 @@ export function knowledge(system, turns) {
         /** The usual word at first, and after a try that did not do, the name of a kind it has seen. */
         others: (usual, test) => (tries[now] ?? 0) > 0 ? known.filter(one => test(one.name)).sort((a, b) => away(a.at, at) - away(b.at, at))[(tries[now] - 1) % 2]?.name ?? usual : usual,
     };
+    /** How often it asked for exactly this in a wish. */
+    k.asked = (wish, { name, params }) => did.filter(one => one.wish === wish && one.name === name && JSON.stringify(one.params) === JSON.stringify(params)).length;
+    // what it made or placed would be there: asked for so often, it does not work
+    k.stuck = (wish) => did.some(one => one.wish === wish && WORK.includes(one.name) && k.asked(wish, one) >= TRIES);
     k.craft = (what, times = 1) => craft(k, what, times);
     k.smelt = () => smelt(k);
     return k;
@@ -177,12 +182,22 @@ function elsewhere(k, wish) {
     return { say: 'I try somewhere else.', name: 'goTo', params: { target: { block_loc: point }, closeness: 4 } };
 }
 
+/** Where to stand for another try of what did not work: next to the table or the furnace, or on other ground. */
+function closer(k, wish, { name, params }) {
+    const station = name === 'smeltItem' ? 'furnace' : name === 'craftRecipe' && RECIPES[params.recipe_name] && !RECIPES[params.recipe_name].hand ? 'crafting_table' : null;
+    const spot = station && k.near(station, 16);
+    if (spot) return { say: `I go closer to the ${station.replace('_', ' ')}.`, name: 'goTo', params: { target: { block_loc: spot.at }, closeness: 2 } };
+    if (name !== 'placeHere') return null;
+    const [other] = k.view.filter(({ at }) => away(at, k.at) >= 6 && away(at, k.at) <= FAR[0]).sort((a, b) => away(a.at, k.at) - away(b.at, k.at));
+    return other ? { say: 'There is no room here.', name: 'goTo', params: { target: { block_loc: other.at }, closeness: 3 } } : elsewhere(k, wish);
+}
+
 const FOUND_OUTSIDE = ['wood', 'stone', 'food', 'light', 'iron'];
 
 /** The first wish that is open, from the one it is at. */
 function wishOf(k) {
     const from = Math.max(0, ORDER.indexOf(k.now));
-    return WISHES.slice(from).find(wish => !k.lost.has(wish.id) && (k.tries[wish.id] ?? 0) < limitOf(wish.id) && !wish.is(k)) ?? null;
+    return WISHES.slice(from).find(wish => !k.lost.has(wish.id) && !k.stuck(wish.id) && (k.tries[wish.id] ?? 0) < limitOf(wish.id) && !wish.is(k)) ?? null;
 }
 // a thing to craft takes a step for each of its parts
 const limitOf = (id) => ['tools', 'better', 'torches', 'furnace', 'sword'].includes(id) ? 10 : id === 'eat' ? 5 : TRIES;
@@ -205,7 +220,9 @@ export function answer(system, turns) {
         const { say, ...command } = elsewhere(k, wish);
         return `${start}${wish.says} ${say} ${notes}${block(command)}`;
     }
-    return `${start}${wish.says} ${notes}${block(wish.next(k))}`;
+    const next = wish.next(k);
+    const other = WORK.includes(next.name) && !last?.search && k.asked(wish.id, next) ? closer(k, wish, next) : null;
+    return other ? `${start}${wish.says} ${other.say} ${notes}${block({ name: other.name, params: other.params })}` : `${start}${wish.says} ${notes}${block(next)}`;
 }
 
 /** Its notes, when the bot asks for a shorter conversation. */
@@ -218,7 +235,7 @@ export function shorten(prompt) {
     // of each kind the last two: more would push out what matters
     for (const one of k.seen) if (WORTH.test(one.name)) nearest.set(one.name, [...nearest.get(one.name) ?? [], one].slice(-2));
     const tried = Object.entries(k.tries);
-    const lost = [...new Set([...k.lost, ...tried.filter(([id, count]) => count >= limitOf(id) && id !== k.now).map(([id]) => id)])];
+    const lost = [...new Set([...k.lost, ...ORDER.filter(k.stuck), ...tried.filter(([id, count]) => count >= limitOf(id) && id !== k.now).map(([id]) => id)])];
     const did = [...new Set(k.did.map(({ name }) => name).filter(name => ['viewChest', 'takeFromChest', 'putInChest', 'digDown', 'goToSurface'].includes(name)))];
     return [`${k.home ? `Home at ${spot(k.home)}. ` : ''}Now: ${k.now ?? 'nothing'}. ${LOST}: ${lost.join(', ') || 'nothing'}. Tried: ${tried.map(([id, count]) => `${id} ${count}`).join(', ') || 'nothing'}. Did: ${did.join(', ') || 'nothing'}.`,
         ...[...nearest.values()].flat().map(({ name, at }) => `- ${name} at ${spot(at)}`), ...k.been.slice(-6).map(at => `- was at ${spot(at)}`)].join('\n');

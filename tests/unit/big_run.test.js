@@ -117,6 +117,35 @@ test('the stand-in goes on without what fails three times, and still knows that 
     assert.ok(away(land.at, [100, 70, 100]) <= 6);
 });
 
+/** The commands it gave, without those in between that did something else. */
+const times = (land, name, item) => land.asked.filter(({ command: { name: one, params } }) => one === name && (params.recipe_name ?? params.type) === item).length;
+
+test('the stand-in goes closer to a table it cannot reach, and to other ground when there is no room', () => {
+    class Tight extends Land {
+        perform(command) {
+            const { name, params } = command;
+            const reached = this.things.some(one => one.name === 'crafting_table' && away(one.at, this.at) <= 2);
+            if (name === 'craftRecipe' && /pickaxe|sword|furnace/.test(params.recipe_name) && !reached) return 'You cannot click on the crafting_table: no side of it is in view and within reach.';
+            if (name === 'placeHere' && String(this.at) === (this.no_room ??= String(this.at))) return 'There is no free, level ground here.';
+            const said = super.perform(command);
+            if (name === 'placeHere') this.at = [this.at[0] + 5, this.at[1], this.at[2]];
+            return said;
+        }
+    }
+    const land = new Tight(GOOD).play();
+    assert.ok(land.ended, land.asked.map(({ said }) => said).join('\n'));
+    assert.equal(land.has.iron_sword, 1);
+    for (const tool of ['wooden_pickaxe', 'stone_pickaxe']) assert.ok(times(land, 'craftRecipe', tool) <= 2, tool);
+});
+
+test('the stand-in goes on without what cannot be made after three tries', () => {
+    class Never extends Land { perform(command) { return command.params?.recipe_name === 'stone_pickaxe' ? 'You cannot click on the crafting_table.' : super.perform(command); } }
+    const land = new Never(GOOD).play();
+    assert.ok(land.ended);
+    // one more when the conversation was shortened in between, as the count is not in its notes
+    assert.ok([3, 4].includes(times(land, 'craftRecipe', 'stone_pickaxe')));
+});
+
 test('the stand-in keeps nothing between requests, and uses only commands the bot has', () => {
     const { asked } = new Land(GOOD).play();
     for (const { messages, said } of asked.toReversed()) assert.equal(decide(messages), said);
