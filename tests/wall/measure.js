@@ -47,6 +47,12 @@ function openPage() {
     return page;
 }
 
+/** Whether the page for everyone shows a picture of this very game. */
+async function seenByVisitors() {
+    const answer = await fetch(`http://127.0.0.1:${process.env.TEST_PUBLIC_PORT ?? 8610}/now.json`).catch(() => null);
+    return !!answer?.ok && (await answer.json()).runs.some(run => run.about === ABOUT && run.picture);
+}
+
 /** Takes the video as the page does, and says what has arrived. */
 function watch(page) {
     const film = new WebSocket(`ws://127.0.0.1:${PORT}/video`, { origin: `http://127.0.0.1:${PORT}` });
@@ -70,7 +76,9 @@ const answers = () => fetch(`http://127.0.0.1:${PORT}/`).then(({ ok }) => ok, ()
 const ABOUT = crowd ? 'The bot walks and jumps while 200 people watch' : `Whether looking at a test slows it: the same walks with the page closed and open, since ${new Date().toLocaleTimeString()} (${process.pid})`;
 
 async function main() {
-    about(ABOUT); // not as a check of the tools: those never get the graphics card, and with it the video
+    // the crowd's game has to be one that visitors see. The other is not marked as a check of the tools: those never get the graphics card,
+    // and with it the video
+    about(ABOUT, { tool: crowd ? false : null });
     startRelay();
     startAgent([]);
     await startGame();
@@ -84,6 +92,7 @@ async function main() {
     }
     const page = openPage();
     await until('the page to know this test', () => page.key, 20);
+    if (crowd) await until('visitors to see this game', seenByVisitors, 30);
     if (names.includes('video')) await until('a video: all places on the graphics card may be taken', () => page.video, 20);
     const found = Object.fromEntries(names.map(name => [name, { ticks: [], server: [], frames: [], answers: [], walks: [], arrived: 0, pictures: 0 }]));
     for (let round = 0; round < rounds; round++) {

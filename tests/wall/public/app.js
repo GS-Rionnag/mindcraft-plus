@@ -150,7 +150,7 @@ function drawFirst() {
     $('first_video').height = film.height;
     $('first_video').poster = picture_of(film.poster);
     $('first_video').src = film_of(film.id);
-    put($('first_words'), film.big ? `The big run: ${titleOf(film)}, ${length(film.seconds)}` : `The newest film: ${titleOf(film)}, ${length(film.seconds)}`);
+    put($('first_words'), film.big ? `${/^the big run/i.test(titleOf(film)) ? '' : 'The big run: '}${titleOf(film)}, ${length(film.seconds)}` : `The newest film: ${titleOf(film)}, ${length(film.seconds)}`);
 }
 
 const video = $('video');
