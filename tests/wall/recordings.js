@@ -2,7 +2,7 @@
 // folder with run.json, film.mp4, ticks.json.gz (a row for each tick of the client) and events.jsonl.
 
 import { execFile } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { gunzipSync } from 'node:zlib';
@@ -160,7 +160,12 @@ export class Recordings {
         return one.rows[row] ? sameMoment(one, row, two) : null;
     }
 
-    /** Notes that can be looked at again: [{note, before: {id, from, to, clip}, after: {id, from, to, same}}]. all: also those the owner has said something to. */
+    /**
+     * All notes that are to be looked at again: [{note, before: {id, from, to, clip}, after: {id, from, to, same, found}}]. None is left out, since
+     * the owner can answer it nowhere else: when the newer run did not come to that part, found is false and it is shown from its
+     * beginning, and after is null when its film is gone.
+     * all: also those the owner has said something to.
+     */
     changed({ all: also_done = false } = {}) {
         const films = this.list();
         const all = [];
@@ -169,17 +174,15 @@ export class Recordings {
                 const last = also_done ? note.states.findLast(({ state }) => state === 'look') : note.states.at(-1);
                 if (last?.state !== 'look') continue;
                 const [film, other] = [id, last.run].map(name => films.find(entry => entry.id === name));
-                if (!other) continue;
                 const run = film?.run ?? readJson(path.join(this.dir, id, 'run.json'));
-                const per = run?.film?.per_tick ?? 1, other_per = other.run.film?.per_tick ?? 1;
+                const per = run?.film?.per_tick ?? 1, other_per = other?.run.film?.per_tick ?? 1;
                 const row = Math.floor(note.from / per);
-                const found = this.sameMoment({ id, run }, row, other);
-                if (!found) continue;
+                const found = other && run ? this.sameMoment({ id, run }, row, other) : null;
                 // as long as the note, and a little more, since nobody does it in the very same time
                 const long = Math.max(note.to - note.from + 1, per * TICKS_S);
-                const from = found.n * other_per;
+                const from = (found?.n ?? 0) * other_per;
                 all.push({ note: this._seen(id, note), before: { id, from: note.from, to: note.to, from_s: note.from_s, to_s: note.to_s, clip: !film && existsSync(path.join(notesDir(id, this.dir), String(note.number), 'clip.mp4')), film: !!film },
-                    after: { id: other.id, from, from_s: other.times[from], to_s: other.times[Math.min(other.times.length - 1, from + Math.round(long / per * other_per * 1.25))], same: found.same } });
+                    after: other ? { id: other.id, from, from_s: other.times[from], to_s: other.times[Math.min(other.times.length - 1, from + Math.round(long / per * other_per * 1.25))], same: !!found?.same, found: !!found } : null });
             }
         }
         return all;
@@ -219,16 +222,23 @@ export class Recordings {
         const note = notesOf(id, this.dir).find(entry => String(entry.number) === String(number));
         if (!note) return;
         if (note.letter) throw new Error('This note is sent already.');
-        rmSync(this._folder(id, note.number), { recursive: true, force: true });
-        this.dropped = { id, note };
+        // what was put aside before goes now. Its empty folder stays, so that its number is not given again
+        for (const run of this._names()) for (const aside of this._aside(run)) for (const name of readdirSync(aside)) rmSync(path.join(aside, name), { recursive: true, force: true });
+        renameSync(this._folder(id, note.number), this._folder(id, `dropped-${note.number}`));
+        this.dropped = { id, number: note.number };
     }
 
     putBack(id) {
         if (this.dropped?.id !== id) throw new Error('This note cannot be put back any more.');
-        const { note } = this.dropped;
+        const { number } = this.dropped;
+        renameSync(this._folder(id, `dropped-${number}`), this._folder(id, number));
         this.dropped = null;
-        const number = newNumber(id, this.dir);
-        writeJson(path.join(this._folder(id, number), 'note.json'), { ...note, number });
+    }
+
+    /** The folders of deleted notes. */
+    _aside(id) {
+        const dir = notesDir(id, this.dir);
+        try { return readdirSync(dir).filter(name => /^dropped-\d+$/.test(name)).map(name => path.join(dir, name)); } catch { return []; }
     }
 
     sent(id, numbers, letter) {
@@ -264,15 +274,20 @@ export class Recordings {
             .filter(({ file }) => existsSync(file));
     }
 
-    /** What the owner says to a note that came back. */
-    answer(number, state, text) {
+    /** Whether the owner can say this to a note now, and where the note is: {run, dir, note}. */
+    mayAnswer(number, state, text) {
         const found = findNote(number, this.dir);
         if (!found) throw new Error('This note is not there any more.');
-        const allowed = { not_meant: ['understood', 'changing', 'kept'], good: ['look', 'not_yet', 'good'], not_yet: ['look', 'good', 'not_yet'] }[state];
-        if (!allowed?.includes(stateOf(found.note))) throw new Error('This cannot be said to the note now. Load the page again.');
+        // the agent may have moved the note on while the owner wrote, and "not what I meant" is worth hearing all the same
+        const allowed = { not_meant: ['understood', 'changing', 'kept', 'look', 'good', 'not_yet', 'not_meant'], good: ['look', 'not_yet'], not_yet: ['look', 'good'] }[state];
+        const last = found.note.states.at(-1);
+        if (last?.state === state && (state !== 'not_meant' || last.text === text?.trim())) throw new Error('You said this already.');
+        if (!allowed?.includes(last?.state)) throw new Error('This cannot be said to the note now. What came of it stands at the note.');
         if (state !== 'good' && !text?.trim()) throw new Error('Say in a few words what is different from what you meant.');
-        return { run: found.run, note: setState(number, state, { ...text?.trim() && { text: text.trim() } }, this.dir), dir: found.dir };
+        return found;
     }
+
+    answer(number, state, text) { return setState(number, state, { ...text?.trim() && { text: text.trim() } }, this.dir); }
 
     /** A picture an agent put to a state of a note, or the clip of it. */
     file(id, number, name) {

@@ -380,6 +380,26 @@ test('nonsense from the owner\'s page does not end the public one', async () => 
     }
 });
 
+test('the owner\'s page knows by the message that small pictures are enough', () => {
+    const state = new PublicState(folder());
+    state.begin();
+    const feedback = new Feedback(folder(), { send: () => Promise.resolve('x'), mail: () => Promise.resolve([]) });
+    const wall = new Wall({ machines: [], feedback, films: new Films({ from: [folder()], dir: folder() }), recordings: new Recordings(folder()), wishes: new Wishes(path.join(folder(), 'none.json')), who: () => Promise.resolve([]), for_all: new PublicSwitch(state) });
+    const heard = {};
+    const socket = { readyState: 1, bufferedAmount: 0, on: (what, does) => { heard[what] = does; }, send: () => {} };
+    try {
+        wall.connect(socket);
+        const owner = new OwnerPage({ port: 1 });
+        owner.socket = { readyState: 1, send: text => heard.message(Buffer.from(text)), close: () => {} };
+        owner.look([]);
+        assert.equal(wall.pages.get(socket).small, true);
+        heard.message(Buffer.from('{"look":{"tiles":{}}}'));
+        assert.equal(wall.pages.get(socket).small, false);
+    } finally {
+        heard.close();
+    }
+});
+
 // ---- together with the owner's page ----
 
 test('a letter and a film go from the owner\'s page to everyone, without anything else', { skip: !has_ffmpeg && 'needs ffmpeg' }, async () => {
@@ -410,7 +430,9 @@ test('a letter and a film go from the owner\'s page to everyone, without anythin
     await feedback.send(secret.id);
 
     // a note that has been answered with a newer film. Both are the same one here
-    wall.recordings.changed = () => [{ note: { number: 7, letter: first.id, text: 'LEAK', id: 'LEAK' }, before: { id, from: 10, to: 30, from_s: 0.5, to_s: 1.5, film: true, clip: false, LEAK: 1 }, after: { id, from: 20, from_s: 1, to_s: 2.25, same: 'LEAK' } }];
+    wall.recordings.changed = () => [{ note: { number: 7, letter: first.id, text: 'LEAK', id: 'LEAK' }, before: { id, from: 10, to: 30, from_s: 0.5, to_s: 1.5, film: true, clip: false, LEAK: 1 }, after: { id, from: 20, from_s: 1, to_s: 2.25, same: 'LEAK', found: true } },
+        { note: { number: 8, letter: first.id }, before: { id, from_s: 0, to_s: 1, film: true }, after: null },
+        { note: { number: 9, letter: first.id }, before: { id, from_s: 0, to_s: 1, film: true }, after: { id, from_s: 0, to_s: 1, same: false, found: false } }];
 
     const page = new PublicPage({ state, owner_port });
     const server = await servePublic(page, 0);

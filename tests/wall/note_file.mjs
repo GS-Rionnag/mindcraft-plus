@@ -15,6 +15,8 @@ export const STATES = {
 };
 
 const names = (dir) => { try { return readdirSync(dir); } catch { return []; } };
+// a number is never given twice: words that were begun to a deleted note must not end up in another one
+const given = (dir) => names(dir).map(name => Number(name.match(/^(?:dropped-)?(\d+)$/)?.[1] ?? 0));
 const numbers = (dir) => names(dir).filter(name => /^\d+$/.test(name)).map(Number).sort((a, b) => a - b);
 export const readJson = (file) => { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; } };
 
@@ -33,7 +35,7 @@ export function notesOf(run, root = recordings_folder) {
 
 /** Makes the folder of a new note. They are numbered through all runs, and two pages cannot get the same number. */
 export function newNumber(run, root = recordings_folder) {
-    let number = 1 + Math.max(0, ...names(root).flatMap(name => numbers(notesDir(name, root))));
+    let number = 1 + Math.max(0, ...names(root).flatMap(name => given(notesDir(name, root))));
     mkdirSync(notesDir(run, root), { recursive: true });
     for (;; number++) {
         try {
@@ -47,6 +49,7 @@ export function newNumber(run, root = recordings_folder) {
 
 /** Where a note is: {run, dir, note}, or null. */
 export function findNote(number, root = recordings_folder) {
+    if (!/^\d+$/.test(String(number))) return null; // it comes from a browser, and becomes a path
     for (const run of names(root)) {
         const dir = path.join(notesDir(run, root), String(number));
         const note = readJson(path.join(dir, 'note.json'));

@@ -42,6 +42,7 @@ if (!state) {
         kept = `${state}-${found.note.states.length}${type}`;
         copyFileSync(picture, path.join(found.dir, kept));
     }
+    if (state === 'look' && !newer.chapters?.some(({ id }) => id === found.note.chapter)) console.log(`${run} did not play the chapter of this note (${found.note.chapter}). The owner is shown its beginning, and told so.`);
     setState(number, state, { text: text.trim(), ...kept && { picture: kept }, ...run && { run } });
     console.log(`Note ${number}: ${state}`);
 }

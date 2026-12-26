@@ -226,7 +226,7 @@ export class PublicPage {
         this._build();
         const wanted = new Map(listed.filter(({ id }) => known.has(id)).map(({ id }) => [this._film(id), () => owner.video(id)]));
         // of a note whose film is gone there is still a short piece
-        for (const { note, before } of changed) if (before?.clip) wanted.set(`clip ${note.number}`, () => owner.video(before.id, note.number));
+        for (const { note, before, after } of changed) if (before?.clip && after?.found) wanted.set(`clip ${note.number}`, () => owner.video(before.id, note.number));
         const { hidden } = this.state.settings();
         for (const [of, open] of wanted) {
             if (hidden.includes(of.split(' ')[0])) continue;
@@ -261,6 +261,7 @@ export class PublicPage {
         const { hidden } = this.state.settings();
         const { listed, known, changed, wishes } = this.inner;
         const copy = (id) => hidden.includes(id) ? null : this.films.get(this._film(id));
+        // only where the newer run came to the same part. Without it there is nothing to compare, or its film is gone
         const pairOf = ({ note, before, after }) => {
             const [old, now] = [before.film ? copy(before.id) : hidden.includes(before.id) ? null : this.films.get(`clip ${note.number}`), copy(after.id)];
             return old && now && { before: { film: old.id, from_s: before.film ? before.from_s : 0, to_s: before.film ? before.to_s : old.end }, now: { film: now.id, from_s: after.from_s, to_s: after.to_s } };
@@ -268,7 +269,7 @@ export class PublicPage {
         const asks = [], ask_ids = new Map();
         for (const entry of this._letters()) {
             const notes = known.get(entry.film?.id)?.notes ?? [];
-            const pairs = changed.filter(({ note }) => note.letter === entry.id).map(pairOf).filter(pair => pair);
+            const pairs = changed.filter(({ note, after }) => note.letter === entry.id && after?.found).map(pairOf).filter(pair => pair);
             const ask = askForAll({ id: this._id(entry.id), entry, notes, film: entry.film && copy(entry.film.id)?.id, picture: this.still_of.get(entry.id) ?? null, pairs, names });
             if (!ask) continue;
             asks.push(ask);

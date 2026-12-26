@@ -60,6 +60,9 @@ function stem(word) {
 }
 const stems = (text) => new Set(String(text).toLowerCase().split(/[^a-z]+/).filter(word => word).map(stem));
 
+/** What a wish is about, as a list. Agents write the file by hand, and one word is easily written without the brackets. */
+const topics = (about) => [about ?? []].flat().map(String);
+
 export class Wishes {
     constructor(file = list_file) {
         this.file = file;
@@ -72,7 +75,7 @@ export class Wishes {
         try {
             const at = statSync(this.file).mtimeMs;
             if (at !== this.read_at) {
-                const all = JSON.parse(readFileSync(this.file, 'utf8')).filter(({ say }) => typeof say === 'string');
+                const all = JSON.parse(readFileSync(this.file, 'utf8')).filter(wish => typeof wish?.say === 'string');
                 this.known = all.reverse().sort((a, b) => String(b.since ?? '').localeCompare(String(a.since ?? '')));
                 this.read_at = at;
             }
@@ -96,7 +99,7 @@ export class Wishes {
      */
     async of(commit, text = null) {
         const words = text === null ? null : stems(text);
-        const all = this.list().filter(({ about }) => !words || (about ?? ['all']).some(word => word === 'all' || words.has(stem(word.toLowerCase()))));
+        const all = this.list().filter(({ about }) => !words || topics(about ?? 'all').some(word => word === 'all' || words.has(stem(word.toLowerCase()))));
         const told = await Promise.all(all.map(async wish => {
             const brings = [wish.commit ?? []].flat();
             return { ...wish, brings, there: await anyIn(brings, commit) };
@@ -110,6 +113,6 @@ export class Wishes {
     /** Whether a text names anything the wishes are about. */
     names(text) {
         const words = stems(text);
-        return this.list().some(({ about }) => (about ?? []).some(word => word !== 'all' && words.has(stem(word.toLowerCase()))));
+        return this.list().some(({ about }) => topics(about).some(word => word !== 'all' && words.has(stem(word.toLowerCase()))));
     }
 }
