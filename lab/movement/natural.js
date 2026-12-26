@@ -19,13 +19,14 @@ import { Worker, isMainThread, parentPort, workerData } from 'node:worker_thread
 import { travel } from '../../src/body/skills/travel.js';
 import { SimBody } from '../../tests/unit/helpers/sim_body.js';
 import { CalmPlanner, EASY } from '../../src/body/calm/calm_planner.js';
+import { Doubts } from '../../src/body/calm/calm_walk.js';
 import { GroundWay } from './ground_way.js';
 import { CALM, GENTLE, LIMITS } from './limits.js';
-import { HEAD, added, look, rates, row } from './look.js';
+import { HEAD, added, look, rates, row, sway } from './look.js';
 import { HOP, hopping } from './hop.js';
 import { KEYS, Player, touched } from './physics.js';
 import { handsOf, spread } from './person.js';
-import { HELD_OUT, PRACTICE, RIDGES, SECOND, surveyed, tunnel, walksOver } from './terrain.js';
+import { HELD_OUT, PRACTICE, RIDGES, SECOND, SLANTS, slanted, surveyed, tunnel, walksOver } from './terrain.js';
 import { RESULTS } from './train.js';
 
 const LONGEST = 1200; // ticks
@@ -85,16 +86,19 @@ function result(body, { goal, start, inside }) {
     return {
         arrived: at >= 0 && !body.wet, wet: !!body.wet, ticks: run.length, damage: run.at(-1).damage, hits: run.filter(one => one.hit).length,
         straight: Math.hypot(goal.x - start.x, goal.z - start.z), halted: run.filter(one => one.moved < 0.03).length,
-        look: look(run), look_inside: inside ? look(run.filter(one => one.z > inside[0] && one.z < inside[1])) : null,
+        look: look(run), sway: sway(run), look_inside: inside ? look(run.filter(one => one.z > inside[0] && one.z < inside[1])) : null,
         path: run.map(one => [one.x, one.y, one.z, one.yaw, one.keys].map(v => Math.round(v * 100) / 100)),
     };
 }
 
 /** @param {{unsteady?: Unsteady, hop?: Object}} [how] - hop: with a sprint-jump by these settings on clear ground, which it does not do itself (hop.js) */
-export async function walkIt(terrain, one, { unsteady = null, mouse = null, hop = null, go = travel } = {}) {
+export function walkIt(terrain, one, { unsteady = null, mouse = null, hop = null, go = travel } = {}) {
     const lab_body = new LabBody(terrain, one.start, { unsteady, mouse }), body = hop ? hopping(lab_body, hop) : lab_body;
+    return finish(lab_body, body, one, go, LONGEST);
+}
+
+async function finish(lab_body, body, one, go, left) {
     await body.takeControl();
-    let left = LONGEST;
     const { goal } = one;
     const ctx = { body, check() {}, nextState: () => left-- < 0 ? Promise.reject(new Error('too long')) : body.nextState() };
     let reason;
@@ -107,12 +111,27 @@ export async function walkIt(terrain, one, { unsteady = null, mouse = null, hop 
     return { ...result(lab_body, one), reason: reason && typeof reason === 'object' ? reason.reason : reason };
 }
 
+const HEALTH = 20;
+
+/** As the bot goes with the calm walk chosen: by the planner, and by the walker from where the planner gives up. `hands` for the walker. */
+export async function goIt(terrain, one, options, hands) {
+    const planned = planIt(terrain, one, { ...options, gives_up: true }), { body, ms, worst_ms, gave_up } = planned;
+    if (gave_up) {
+        body.planned = null;
+        Object.assign(body, hands, { running: true });
+        body._run().catch(error => { body.failed = error; });
+        await finish(body, body, one, travel, LONGEST - body.trace.length);
+    }
+    return { ...result(body, one), ms, worst_ms, gave_up };
+}
+
 /** @returns also the tape, the keys and mouse steps it chose, to play in the game, and all it knew at the end */
-export function planIt(terrain, one, { told = false, view = GENTLE, ...options } = {}) {
+export function planIt(terrain, one, { told = false, view = GENTLE, gives_up = false, ...options } = {}) {
     const body = new LabBody(terrain, one.start);
     body.stop();
     const planner = new CalmPlanner(told ? terrain.blocks : terrain.unknown(), one, { view, ...options });
-    const { goal } = one, slow = [];
+    const { goal } = one, slow = [], doubts = gives_up && new Doubts(HEALTH);
+    let gave_up = false;
     let state = { ...one.start };
     for (let t = 0; t < LONGEST; t++) {
         // it learns what it sees no sooner than it feels where it is
@@ -124,10 +143,12 @@ export function planIt(terrain, one, { told = false, view = GENTLE, ...options }
         body.tick();
         state = { x: body.me.x, y: body.me.y, z: body.me.z, yaw: body.me.yaw, pitch: body.pitch };
         if (body.wet || Math.hypot(state.x - goal.x, state.z - goal.z) < 1 && Math.abs(state.y - goal.y) < 1.3) break;
+        gave_up = !!doubts && doubts.after(planner.way.floorUnder(planner.now) ? planner.way.left(planner.now) : null, HEALTH - body.me.damage);
+        if (gave_up) break;
     }
     slow.sort((a, b) => a - b);
     const tape = { keys: body.trace.map(tick => tick.keys), mouse: body.trace.map((tick, t) => Math.round((tick.yaw - (body.trace[t - 1]?.yaw ?? one.start.yaw)) / LIMITS.degrees_per_step)) };
-    return { ...result(body, one), tape, known: planner.blocks, ms: slow[slow.length >> 1], worst_ms: slow.at(-1) };
+    return { ...result(body, one), tape, body, gave_up, known: planner.blocks, ms: slow[slow.length >> 1], worst_ms: slow.at(-1) };
 }
 
 /** @param {number} seed - PRACTICE, HELD_OUT or SECOND */
@@ -141,6 +162,7 @@ export function groundCourses(seed) {
     for (const at of RIDGES[seed]) {
         for (const [name, bend] of [['tunnel', 5], ['tunnel straight', 0]]) for (const one of tunnel({ seed: at, bend }).walks) list.push({ name: `${name} ${at}`, tunnel: at, bend, one });
     }
+    for (const slant of SLANTS) list.push({ name: `slanted ${slant}`, slant, one: slanted(slant).walks[0] });
     return list;
 }
 
@@ -150,19 +172,17 @@ export const STYLES = {
     walker: { walker: true },
     hop: { walker: true, hop: true }, // the walker that jumps as it sprints
     easy: { settings: EASY, view: GENTLE },
-    before: { settings: { ...EASY, eyes_from: 5, eyes_to: 35, pitch: 12, blind: 0, deep: 0, slips_near_holes: 6, tries_near_holes: 300, work: 1e9 }, view: CALM }, // as the owner saw it in calm.mp4
+    before: { settings: { ...EASY, eyes_from: 5, eyes_to: 35, pitch: 12, blind: 0, deep: 0, deepest: 12, sure: 0, stops: false, slips_near_holes: 6, tries_near_holes: 300, work: 1e9 }, view: CALM }, // as the owner saw it in calm.mp4
 };
 
-async function run({ course: { ground, tunnel: at, bend, one, name }, style, variant = {}, exact, seed }) {
-    const terrain = ground ? surveyed(ground) : tunnel({ seed: at, bend }).terrain, how = STYLES[variant.of ?? style], { settings, view } = variant;
+async function run({ course: { ground, tunnel: at, bend, slant, one, name }, style, variant = {}, exact, seed }) {
+    const terrain = ground ? surveyed(ground) : slant !== undefined ? slanted(slant).terrain : tunnel({ seed: at, bend }).terrain, how = STYLES[variant.of ?? style], { settings, view } = variant;
     const { later, unsteady, mouse } = exact ? {} : handsOf('person', 'fast', seed);
     // the walker looks for its way for a time and not for a number of steps, so it goes otherwise each time
     const go = variant.src && (await import(pathToFileURL(path.resolve(variant.src, 'body/skills/travel.js')))).travel;
     if (how.walker) return { course: name, style, seed, ...await walkIt(terrain, one, { unsteady, mouse, go, hop: how.hop && { ...HOP, ...settings } }) };
     const effort = { ...how.settings.effort, ...settings?.effort };
-    const done = planIt(terrain, one, { seed, later, unsteady, mouse, view: { ...LIMITS, ...how.view, ...view }, settings: { ...how.settings, ...settings, effort } });
-    delete done.tape;
-    delete done.known;
+    const done = await goIt(terrain, one, { seed, later, unsteady, mouse, view: { ...LIMITS, ...how.view, ...view }, settings: { ...how.settings, ...settings, effort } }, exact ? {} : handsOf('person', 'fast', seed + 500));
     return { course: name, style, seed, ...done };
 }
 
@@ -171,7 +191,7 @@ export const secondsOf = (list) => list.some(one => one.arrived) ? middle(list.f
 
 /** What came out, for natural ground and for the made ridges: the time of each walk, the gain, and how it looked. */
 export function report(rows, styles, say = console.log) {
-    for (const [title, of] of [['natural ground', row => !row.course.startsWith('tunnel')], ['ridges', row => /^tunnel \d/.test(row.course)], ['straight', row => row.course.startsWith('tunnel straight')]]) {
+    for (const [title, of] of [['natural ground', row => /^\d/.test(row.course)], ['ridges', row => /^tunnel \d/.test(row.course)], ['straight', row => row.course.startsWith('tunnel straight')], ['slanted lines', row => row.course.startsWith('slanted')]]) {
         const mine = rows.filter(of), names = [...new Set(mine.map(one => one.course))];
         if (!names.length) continue;
         const times = {};
@@ -187,6 +207,10 @@ export function report(rows, styles, say = console.log) {
         if (styles.length > 1 && all.length) say(`middle gain   ${styles.map(style => `${gain(style).toFixed(1)}%`.padStart(11).padEnd(18)).join('')}`);
         say(`for 100 blocks   ${HEAD}`);
         for (const style of styles) say(style.padEnd(8) + row(added(mine.filter(one => one.style === style).map(one => one.look))));
+        if (title === 'slanted lines') for (const style of styles) say(`${style.padEnd(8)}turns back by more than 4 degrees in a run, and degrees between left and right, the middle and the most: ${names.map(name => {
+            const list = mine.filter(one => one.course === name && one.style === style).map(one => one.sway), of = (what) => `${middle(list.map(one => one[what])).toFixed(0)}/${Math.max(...list.map(one => one[what])).toFixed(0)}`;
+            return `${name.split(' ')[1]}: ${of('back')}, ${of('wide')}`;
+        }).join('; ')}`);
         for (const style of styles) if (mine[0].look_inside) {
             const inside = added(mine.filter(one => one.style === style && one.look_inside.blocks > 5).map(one => one.look_inside)), hits = mine.filter(one => one.style === style).reduce((sum, one) => sum + one.hits, 0);
             say(`${style.padEnd(8)}in the tunnel: ${rates(inside).taken_back.toFixed(1)} turns taken back in 100 blocks, the view moves ${(inside.degrees / inside.blocks).toFixed(1)} degrees a block, ${(inside.blocks / inside.ticks * 20).toFixed(1)} blocks a second, the head hits the roof ${(hits / inside.blocks * 100).toFixed(0)} times in 100 blocks`);
@@ -203,9 +227,10 @@ async function main() {
     const rows = await spread(jobs, fileURLToPath(import.meta.url), 'natural');
     if (out) writeFileSync(path.join(RESULTS, `${out}.json`), JSON.stringify(rows));
     report(rows, styles);
-    const planned = rows.filter(one => one.ms);
+    const planned = rows.filter(one => one.ms), left = (style) => rows.filter(one => one.style === style && one.gave_up).length;
     const lost = (style) => rows.filter(one => one.style === style && !one.arrived).length, hurt = (style) => rows.filter(one => one.style === style && one.damage).length;
     console.log(`did not arrive / hurt: ${styles.map(style => `${style} ${lost(style)} / ${hurt(style)}`).join(', ')} of ${rows.length / styles.length}`);
+    if (planned.length) console.log(`left to the walker: ${styles.map(style => `${style} ${left(style)}`).join(', ')}`);
     if (planned.length) console.log(`planning: ${middle(planned.map(one => one.ms)).toFixed(1)} ms a tick, worst ${Math.max(...planned.map(one => one.worst_ms)).toFixed(0)}`, JSON.stringify(variants));
 }
 

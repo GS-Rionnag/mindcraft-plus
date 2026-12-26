@@ -1,0 +1,90 @@
+# The page with every running test
+
+```
+npm run wall          then open http://127.0.0.1:8600, or http://127.0.0.1:8600/film for the films
+```
+
+For whoever watches the client tests rather than reads their output. It shows each test that runs, who waits, what ended and why,
+and one test big and live, with the keys the bot holds, its messages and the checks so far. It follows the system's dark or light theme. It is for testing only: nothing of it is in the mod or the bot, and it cannot act in a game.
+
+**What the agent should know.** "Send" mails what was written to an open test to the Home chat of the bot mindcraft+, which passes it on.
+With it goes the one picture that was on the screen when the writing began, with its time and the part of the test. The answer shows under
+"What you said". Each note is a folder in `%LOCALAPPDATA%\mindcraft-plus-tests\feedback`, with that picture and what was known of the test.
+They stay until someone deletes them. Words that are begun and not sent stay in the browser, by test, film and note, those to a test with their picture, until they are sent
+or deleted by hand. Orca takes mail only from one of its own terminals, so the page uses the terminal it was started
+in, or makes one named "Test wall (mail)". Close that one only if you no longer wait for an answer.
+
+## Films
+
+`/film` plays films of the bot frame by frame. Drag over the frames to mark a stretch, draw on the picture, write what a person would
+do, and keep as many notes as you like; "Send" mails the new ones together to the same Home chat. The keys are listed on the page.
+
+- `TEST_WALL_FILMS` names films and folders of them, separated by `;` (`:` on Linux). If it is not set, that is
+  `%TEMP%\mindcraft-plus-tests\films`. Only MP4: its index tells when each frame shows, which a browser does not.
+- A film that shows an older version has a small file beside it, `film.json` for `film.mp4`: `{"older": true, "newer": "calm.mp4"}`. It then
+  stands at the end of the list, and says so above the picture with a link to the newer one.
+- Notes are in `%LOCALAPPDATA%\mindcraft-plus-tests\film-notes` (`TEST_WALL_NOTES`), by what is in the film, so that a copy or a new
+  name keeps them. The first note also puts a copy of the film there (up to 300 MB), since films are often made again under the same name:
+  the old one then stays in the list among the older versions, and the letter names the copy. A note has frames counted from 0 and seconds, lines from 0 to 1 across the picture, and the pictures drawn on.
+- A key frame every second or two (`-g 20` in ffmpeg for a film with a frame a tick) keeps going backwards quick in a long film.
+
+## What a test has to do
+
+Nothing: the library in `tests/client/lib` tells sections, checks, tasks and reports by itself. To say more, use `lib/wall.js`:
+
+| | |
+| --- | --- |
+| `about('The bot digs a stair down')` | What the bot tries to do in the whole test, in one plain sentence. In a topic: `export const about` |
+| `about('...', { tool: true })` | It checks a tool, or the owner taking over, and not how the bot plays. In a topic: `export const tool = true`. The page leaves these out until "also show checks of the tools" is on, and with them unit tests and the runs of the workspaces in `TEST_WALL_TOOLS` |
+| `part({ n: 3, of: 8, name, about })` | The part that begins. Its `about` is what a tile says while it runs. `run.js`, courses, terrain and screens do it |
+| `part({ ..., attempt: { name, by, score, best } })` | One of several ways to do the same thing, and how it stands against the best |
+| `doing('The owner presses a key')` | What happens at this moment, when a section says too little |
+| `watchRunner(runner)` | For a test with a `TaskRunner` of its own: tells its tasks and reports |
+
+Write for someone who does not read code: no file names, no numbers without a unit. `TEST_WALL=0` lets a test give no pictures.
+
+A run started through the queue gives its reason with `--why "<one sentence>"`; without it the page shows the title of the task the
+agent works on.
+
+## How it works
+
+- The queue (`client-slot.mjs`, here in the version that writes runs down) leaves a record and the output of each run in
+  `%TEMP%\mindcraft-plus-tests\runs` (`MINDCRAFT_TESTS_DIR`), and `lib/wall.js` a file for each test in `tests` beside it. Old ones are
+  deleted by the next run.
+- `source.mjs` reads both, and the queue's tickets and slots. It also asks a running test for its picture and state, on a port of
+  127.0.0.1 that only answers to the token in the test's file.
+- `server.js` asks only for what a page has on the screen: a tile once a second, the open test up to 12 times. With no page open it
+  does nothing. It keeps no pictures of a test but the newest, and that one only while the test runs.
+- **Pictures** come from the window of the game, if it has one: `window.ps1` has Windows draw it into a picture (`PrintWindow`), read only,
+  without focus and also when it is covered. It takes a window only if its game was started by the build of the mod, is connected to a process
+  of the run, and that run's process is not a younger one with the same number. So every branch shows, and the owner's own game never does. A game without a window gives them by the op `view` of the test mod, or, where that is missing, as screenshots.
+- **Whose a run is** comes from Orca, also from that of paired computers: by the name of the workspace, else by the agent that started it. A
+  copy of the code that Orca does not know is called by its folder.
+- **Branches without `lib/wall.js`** have a picture on this PC, and none on the other. Part, checks and reason are read from their
+  output, if they ran through a queue that writes it down. Otherwise the page knows who runs, the command and for how long.
+- **The other machine**, `ssh nzxt`: the page copies `source.mjs` to `~/mindcraft-tests/wall` and talks to it through the input and
+  output of ssh. What runs and waits there is in `~/mindcraft-tests/state` (`tests/remote`). Nothing listens there for it, and it ends with the page. `TEST_WALL_FAR` names other machines, or none if empty. ssh
+  carries no environment over, so what starts a test there sets `TEST_RUN_BY` (the agent's Orca session), `TEST_RUN_FOR` (its workspace)
+  and `TEST_RUN_WHY`.
+
+**Whether looking slows a test** (`measure.js 6` on 2026-12-25, a game with a window, this PC to itself, walks in turns):
+
+| page | walks that arrived | seconds a walk | frames a second | time of a frame: mean, 1 of 100, longest | pictures |
+| --- | --- | --- | --- | --- | --- |
+| closed | 12 of 12 | 11.67 | 59.8 | 16.7, 23, 54 ms | 0 |
+| a tile | 12 of 12 | 11.55 | 59.8 | 16.7, 23, 32 ms | 383 |
+| big | 12 of 12 | 11.53 | 59.6 | 16.8, 23, 494 ms | 749 |
+
+The same on nzxt, where the processor draws the pictures of a game without a window, with 20 other runs beside it:
+
+| page | walks that arrived | seconds a walk | frames a second | time of a frame: mean, 1 of 100, longest | pictures |
+| --- | --- | --- | --- | --- | --- |
+| closed | 12 of 12 | 11.57 | 58.2 | 17.2, 36, 129 ms | 0 |
+| a tile | 12 of 12 | 11.61 | 52.1 | 19.2, 100, 213 ms | 132 |
+| big | 12 of 12 | 11.70 | 44.8 | 22.3, 130, 286 ms | 363 |
+
+A walk takes as long, but a frame with a picture takes about a tenth of a second there. The game gives pictures at most a fifth of its
+time, so the big view gets about two a second. What is judged by single frames, such as how evenly the view turns, is better run with the page closed.
+
+`node tests/wall/pretend.js 24` shows a page full of made-up tests on port 8601. `node tests/wall/measure.js`, through the queue, tells
+whether looking slows a test.

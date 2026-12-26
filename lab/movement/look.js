@@ -85,3 +85,19 @@ export function row(sum) {
     const one = rates(sum), text = (value, wide, after = 0) => value.toFixed(after).padStart(wide);
     return `${text(one.reversals, 9)} ${text(one.big_reversals, 9)} ${text(one.bursts, 7, 1)} ${text(one.presses, 8)} ${text(one.jumps, 6)} ${text(one.degrees_a_minute, 8)} ${text(one.turning, 7)}% ${text(one.diagonal, 8)}% ${text(one.nods, 5)} ${text(one.falls, 8, 2)} ${text(one.turns, 6)} ${text(one.taken_back, 11)} ${text(one.small_back, 9)} ${text(one.still_seconds, 10, 1)} s`;
 }
+
+/** Whether the view stays still on a straight line: how often it turns back by more than `least` degrees, and degrees between the furthest left and right. */
+export function sway(run, least = 4) {
+    let low = run[0].yaw, high = low, from = low, way = 0, back = 0;
+    for (const { yaw } of run) {
+        [low, high] = [Math.min(low, yaw), Math.max(high, yaw)];
+        if (way ? (yaw - from) * way > 0 : Math.abs(yaw - from) > least) {
+            way ||= Math.sign(yaw - from);
+            from = yaw;
+        } else if (way && Math.abs(yaw - from) > least) {
+            back++;
+            [way, from] = [-way, yaw];
+        }
+    }
+    return { back, wide: high - low };
+}

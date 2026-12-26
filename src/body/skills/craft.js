@@ -1,5 +1,6 @@
 import { itemCounts, placeText, plain } from './hands.js';
 import { atBlock, given, search } from './container.js';
+import { distance } from './look.js';
 import { PLAYER, REFUSED, inInventory } from './screen.js';
 import { FUEL, SMELTING, groups, missing, needs, planText, recipesFor } from '../recipes.js';
 
@@ -10,6 +11,8 @@ const STACK = 64;
 const RESULT_STATES = 60; // the server works out the result, and may be far away
 const ONE_SMELT = 200; // ticks
 const LOOK_EVERY = 10; // states between looks at a furnace
+const MAX_TABLES = 3;
+const APART = 4; // blocks. Tables nearer to each other are mostly behind the same wall
 const CLEAR_TRIES = 3;
 const COLD = 60; // states without a fire that mean that it is out
 
@@ -184,14 +187,20 @@ export async function craftRecipe(ctx, { recipe_name, num = 1 }) {
     if (recipe.size === 2) {
         done = await inInventory(ctx, work => craftIn(work, recipe, item, num));
     } else {
-        const [table] = await search(ctx, ['crafting_table'], 32);
-        if (!table) {
+        let tables = await search(ctx, ['crafting_table'], 32);
+        if (!tables.length) {
             return ctx.fail(`Crafting ${item} takes a crafting table, and you looked around and see none. ` +
                 (have.crafting_table ? 'You have one: place it with placeHere.' : 'Craft one from 4 planks and place it with placeHere.'));
         }
-        const { problem, result } = await atBlock(ctx, table, ['crafting'], work => craftIn(work, recipe, item, num));
-        if (problem) return ctx.fail(`Crafting ${item} takes a crafting table. ${problem}`);
-        done = result;
+        const problems = [];
+        while (!done && tables.length && problems.length < MAX_TABLES) {
+            const [table] = tables;
+            const { problem, result } = await atBlock(ctx, table, ['crafting'], work => craftIn(work, recipe, item, num));
+            done = result;
+            if (problem) problems.push(problem);
+            tables = tables.filter(({ point }) => distance(point, table.point) > APART);
+        }
+        if (!done) return ctx.fail(`Crafting ${item} takes a crafting table. ${problems.join(' ')}`);
     }
     const now = (await itemCounts(ctx))[item] ?? 0;
     const text = `You crafted ${done.made * recipe.count} ${item}, and have ${now} now.`;

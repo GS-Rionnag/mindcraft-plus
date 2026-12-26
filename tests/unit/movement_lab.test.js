@@ -5,7 +5,7 @@ import { FLOOR, build } from '../../lab/movement/courses.js';
 import { learn, random } from '../../lab/movement/learn.js';
 import { GENTLE, LIMITS, PERSON } from '../../lab/movement/limits.js';
 import { clearAhead } from '../../lab/movement/hop.js';
-import { look, rates } from '../../lab/movement/look.js';
+import { look, rates, sway } from '../../lab/movement/look.js';
 import { planIt } from '../../lab/movement/natural.js';
 import { CalmPlanner, EASY } from '../../src/body/calm/calm_planner.js';
 import { downCost } from '../../src/body/calm/ground_way.js';
@@ -181,6 +181,13 @@ test('the look of a run counts shaking, bursts, presses and falls', () => {
     assert.equal(sum.nods, 0);
 });
 
+test('a view that sways on a straight line is seen, and one that turns once is not', () => {
+    const of = (...yaws) => sway(yaws.map(yaw => ({ yaw })));
+    assert.deepEqual(of(0, 3, 0, -3, 1), { back: 0, wide: 6 });
+    assert.deepEqual(of(0, 10, 20, 20), { back: 0, wide: 20 });
+    assert.deepEqual(of(0, 10, 0, 1, 12), { back: 2, wide: 12 });
+});
+
 test('the calm planner gets there too, and shakes far less', () => {
     const { terrain, walks: [one] } = tunnel({ seed: 4 });
     const free = Object.fromEntries(Object.keys(EASY.effort).map(name => [name, 0]));
@@ -233,8 +240,35 @@ function ledge(seen, deep = 2) {
 test('it goes down where it cannot come up again only for a good reason', () => {
     const [blind, seen, deep] = [ledge(2), ledge(30), ledge(30, 5)];
     assert.ok(blind > seen + 10, `${blind} against ${seen}`);
-    assert.ok(deep > seen + EASY.deep, `${deep} against ${seen}`);
+    assert.ok(deep > seen + 10, `${deep} against ${seen}`); // that is no way for it, and it has to look for another
     assert.equal(downCost(EASY, 1, 0), 0);
+});
+
+test('it goes straight at the goal over what it has not seen yet, but not at what is in the way', () => {
+    const blocks = (change) => {
+        const all = new Blocks(20, 12, 60);
+        all.fill(0, 0, 0, 19, 3, 59, FULL);
+        for (let z = 24; z < 50; z++) for (let x = 0; x < 20; x++) for (let y = 0; y < 12; y++) all.set(x, y, z, UNKNOWN);
+        change?.(all);
+        return all;
+    };
+    const straight = (all, z) => {
+        const { way } = new CalmPlanner(all, { start: { x: 10.5, y: 4, z, yaw: 0 }, goal: { x: 6.5, y: 4, z: 55.5 } }), at = { x: 10.5, y: 4, z };
+        return way.straight(at, way.floorUnder(at)) >= 0;
+    };
+    assert.ok(straight(blocks(), 4.5));
+    assert.ok(!straight(blocks(), 20.5)); // it has to look first
+    assert.ok(!straight(blocks(all => all.fill(0, 4, 12, 19, 6, 12, FULL)), 4.5)); // a wall
+    assert.ok(!straight(blocks(all => all.fill(0, 0, 12, 19, 3, 15, 0)), 4.5)); // a hole
+});
+
+test('at an edge it lets go when nothing else it thought of is safe', () => {
+    const blocks = new Blocks(5, 40, 40);
+    for (let z = 0; z < 20; z++) for (let x = 0; x < 5; x++) for (let y = 0; y < 30; y++) blocks.set(x, y, z, FULL);
+    const keeps = EASY.keeps, mind = new CalmPlanner(blocks, { start: { x: 2.5, y: 30, z: 19.3, yaw: 0 }, goal: { x: 2.5, y: 30, z: 37.5 } }, { settings: { ...EASY, tries: keeps, tries_near_holes: keeps } });
+    for (const plan of mind.group) [plan.keys, plan.yaw] = [plan.keys.fill(RUN), plan.yaw.fill(0)];
+    mind.act(0, { x: 2.5, y: 30, z: 19.3, yaw: 0, pitch: 0 });
+    assert.ok(mind.next.keys.every(keys => keys === 0), String(mind.next.keys));
 });
 
 test('at a run it cannot stop on the last block before an edge, and knows it', () => {

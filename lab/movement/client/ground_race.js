@@ -13,6 +13,7 @@ import { travel } from '../../../src/body/skills/travel.js';
 import { ClientBody } from '../../../src/body/client_body.js';
 import { sleep } from '../../../tests/client/lib/checks.js';
 import { driver, server } from '../../../tests/client/lib/game.js';
+import { about, part } from '../../../tests/client/lib/wall.js';
 import { hopping } from '../hop.js';
 import { LIMITS } from '../limits.js';
 import { look, rates } from '../look.js';
@@ -74,6 +75,7 @@ async function walk(client, real, { goal }, style) {
 }
 
 async function run(client, one, { course, style, time }, film) {
+    part({ name: `${TITLES[style]}, walk ${time + 1}`, about: `${course.startsWith('tunnel') ? 'The bot walks over hills and through a tunnel' : 'The bot walks over natural ground it has never seen'}, by ${TITLES[style]}` });
     await client.toStart();
     await sleep(600);
     await driver('record', { on: true });
@@ -120,6 +122,7 @@ async function main() {
     const option = (name, other) => { const at = args.indexOf(name); return at < 0 ? other : args.splice(at, 2)[1]; };
     const film = option('--film', null), times = film ? 1 : Number(option('--times', 2)), styles = option('--styles', 'walker,easy').split(',');
     const client = new Client(), rows = [], wild = args.filter(name => name.includes('-'));
+    about('Two ways to walk race over the same ground: the usual one and the calm one');
     getReady();
     try {
         await client.open(wild.length ? Number(wild[0].split('-')[0]) : null, link => {

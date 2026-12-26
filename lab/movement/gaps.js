@@ -4,7 +4,7 @@
 // node lab/movement/gaps.js                 the gaps to practise on
 // node lab/movement/gaps.js --held-out      those kept apart. Not to be looked at while anything is still changed
 
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
@@ -60,6 +60,7 @@ async function main() {
     const all = (style) => rows.filter(row => row.style === style).flatMap(row => row.runs);
     console.log('falls'.padEnd(12) + styles.map(style => `${all(style).filter(run => run.fell).length} of ${all(style).length}`.padStart(18)).join(''));
     console.log('worst ms'.padEnd(12) + styles.map(style => (STYLES[style] ? Math.max(...all(style).map(run => run.worst_ms)).toFixed(0) : '-').padStart(18)).join(''));
+    mkdirSync(RESULTS, { recursive: true });
     writeFileSync(path.join(RESULTS, `gaps_${set}.json`), JSON.stringify(rows));
 }
 

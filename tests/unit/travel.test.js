@@ -9,6 +9,11 @@ import { goTo } from '../../src/body/skills/walk.js';
 import { SimBody, SimWorld } from './helpers/sim_body.js';
 import { cave, hall, roofed } from './helpers/flooded.js';
 
+// The walker thinks for some milliseconds a state. On a busy machine it got little done in those, and then took other ways
+// than the ones a test is about. So here time goes by with what it does: as on the PC, about 80 places to a millisecond
+let clock = 0;
+performance.now = () => clock += 0.2;
+
 /** Goes somewhere in a simulated world, and gives {reason, end, trace, body}. */
 async function go(world, [x, y, z], { radius = 0.6, start, states = 1200, on_tick, before } = {}) {
     const body = new SimBody(world, start);
@@ -777,6 +782,50 @@ test('out of a pool by the ladder at its side, without sneaking down beside it',
         const { trace, reason } = await go(world, [0, top, 12], { start: { x, y, z, yaw }, radius: 1, before: ({ memory }) => learnAll(memory, world, [-6, 56, -2], [6, 71, 15]) });
         assert.equal(reason, null);
         assert.ok(trace.length < 400 && trace.at(-1).health === 20, `${trace.length} states, begun at ${x} ${y} ${z}`);
+    }
+});
+
+test('from the edge of leaves with a vine over them it goes back onto them, and not into the drop or the lava below', async () => {
+    for (const lava of [false, true]) for (const [yaw, z] of [[-90, 0.5], [-90, 0.2], [0, 0.2], [90, 0.5]]) for (const x of [1.04, 1.16, 1.28]) {
+        const world = new SimWorld(() => lava ? 60 : 40);
+        if (lava) world.fill(-8, 61, -8, 8, 61, 8, 'lava');
+        world.fill(-6, 63, -1, 0, 63, 1, 'oak_leaves');
+        world.set(0, 64, 0, 'vine');
+        world.set(0, 63, 1, 'air');
+        world.set(0, 63, -1, 'air');
+        const before = ({ memory }) => learnAll(memory, world, [-10, 38, -10], [10, 70, 10]);
+        let lowest = 64;
+        // it moved to the middle of its column first, where nothing is under it
+        const { reason } = await go(world, [-5, 64, 0], { start: { x, z, yaw, pitch: 40 }, states: 300, before, on_tick: ({ player }) => { lowest = Math.min(lowest, player.pos.y); } });
+        assert.ok(lowest > 63.9, `came down to ${lowest}, begun at ${x} ${z}, lava: ${lava}`);
+        assert.equal(reason, null);
+    }
+});
+
+test('off the last rung of a ladder over lava into a tunnel at its side', async () => {
+    for (const yaw of [0, -120]) {
+        const world = new SimWorld();
+        world.fill(4, 54, 4, 4, 63, 4, 'ladder facing=north');
+        world.set(4, 53, 4, 'lava');
+        world.fill(5, 54, 4, 9, 55, 4, 'air');
+        // that it finds no way is fine, sliding off the ladder while it thinks or turns is not
+        let lowest = 64;
+        await go(world, [9, 54, 4], { start: { yaw, pitch: 20 }, states: 1200, on_tick: ({ player }) => { lowest = Math.min(lowest, player.pos.y); } }).catch(() => {});
+        assert.ok(lowest > 53.95, `came down to ${lowest}`);
+    }
+});
+
+test('stops at the end of a ladder that hangs over lava', async () => {
+    for (const rungs of [2, 3, 5]) {
+        const world = new SimWorld(), floor = 63 - rungs - 4;
+        world.fill(-2, floor, -2, 2, 62 - rungs, 2, 'air');
+        world.fill(0, floor, 0, 0, 63, 0, 'air');
+        world.fill(-2, floor - 1, -2, 2, floor - 1, 2, 'lava');
+        for (let i = 0; i < rungs; i++) world.set(0, 63 - i, 0, 'ladder facing=south');
+        let lowest = 64;
+        // that it says there is no way, or still looks for one, is both fine
+        await go(world, [1, floor, 1], { start: { x: -3.5 }, states: 500, on_tick: ({ player }) => { lowest = Math.min(lowest, player.pos.y); } }).catch(() => {});
+        assert.ok(lowest > 63 - rungs - 0.1, `came down to ${lowest}, below ${rungs} rungs`);
     }
 });
 

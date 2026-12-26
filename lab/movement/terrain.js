@@ -96,6 +96,17 @@ export function tunnel({ seed, long = 24, bend = 5, wide = 2 }) {
     return { terrain, walks: [] };
 }
 
+/** Degrees off the axis of straight lines over open ground. The walker of main swayed on such lines, and not along an axis or a diagonal. */
+export const SLANTS = [0, 10, 22, 33, 60, 75];
+
+/** Flat open ground, and one line over it. It looks along the line from the start, so there is no reason to turn at all. */
+export function slanted(angle, far = 40) {
+    const width = 56, length = 56, height = 12, cells = new Uint16Array(width * height * length).fill(1, 0, 4 * width * length);
+    const terrain = new Terrain({ x: 0, y: 0, z: 0, width, height, length, types: [NOTHING, EVEN], cells }), way = angle * Math.PI / 180;
+    const goal = { x: Math.floor(50 - Math.sin(way) * far) + 0.5, y: 4, z: Math.floor(5 + Math.cos(way) * far) + 0.5 }, start = { x: 50.5, y: 4, z: 5.5 };
+    return { terrain, walks: [{ start: { ...start, yaw: Math.atan2(start.x - goal.x, goal.z - start.z) * 180 / Math.PI }, goal }] };
+}
+
 /** The top of the ground under the open sky, or null if feet should not be there. */
 export function surface({ blocks }, x, z) {
     for (let y = blocks.height - 1; y > 0; y--) {

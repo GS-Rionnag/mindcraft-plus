@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Tests</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath fill='%23388e5a' d='M0 0h3v3H0zM5 0h3v3H5zM0 5h3v3H0z'/%3E%3Cpath fill='%23c8453b' d='M5 5h3v3H5z'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/page.css">
+<script type="module" src="/page.js"></script>
+</head>
+<body>
+<header>
+    <nav><a href="/film">Films</a><a href="/" aria-current="page">Live tests</a></nav>
+    <h1 id="summary">Looking for tests</h1>
+    <p id="trouble" role="status"></p>
+    <form id="sieve" aria-label="Sort and filter">
+        <label>Show <select id="whose"><option value="">all agents</option></select></label>
+        <label id="where_label">on <select id="where"><option value="">all computers</option></select></label>
+        <label>first <select id="sort">
+            <option value="started">the newest</option>
+            <option value="longest">the longest running</option>
+            <option value="failed">those with faults</option>
+            <option value="whose">by agent</option>
+        </select></label>
+        <label id="tools_label"><input id="tools" type="checkbox"> also show checks of the tools<span id="tools_count"></span></label>
+    </form>
+</header>
+<main>
+    <section id="wall" aria-label="Tests that run now"></section>
+    <p id="nothing" hidden>The bot plays in no test now. The next one shows up here by itself.</p>
+    <div id="below">
+        <section>
+            <div id="quiet_box" hidden><h2>Running without a picture</h2><ol id="quiet"></ol></div>
+            <h2>Waiting <span id="waiting_count"></span></h2><ol id="waiting"></ol>
+        </section>
+        <section><h2>Ended</h2><ol id="ended"></ol></section>
+        <section><h2>What you said</h2><ol id="said"></ol></section>
+    </div>
+</main>
+
+<dialog id="big" aria-labelledby="big_about">
+    <div class="big_head">
+        <div>
+            <h2 id="big_about"></h2>
+            <p id="big_who"></p>
+            <p id="big_trouble" role="status"></p>
+        </div>
+        <button id="big_close" type="button">Close</button>
+    </div>
+    <div class="big_body">
+        <div class="big_left">
+            <figure>
+                <img id="big_picture" alt="What the bot sees">
+                <p id="big_no_picture"></p>
+                <figcaption id="big_doing"></figcaption>
+            </figure>
+            <form id="note">
+                <label for="note_text">What should the agent know?</label>
+                <textarea id="note_text" rows="2" maxlength="20000" placeholder="For example: it turns its head for no reason here"></textarea>
+                <div class="note_row">
+                    <button id="send" type="submit">Send</button>
+                    <p id="note_state" role="status"></p>
+                </div>
+            </form>
+        </div>
+        <div class="big_right">
+            <section id="big_part_box"><h3 id="big_part_n"></h3><p id="big_part"></p><div class="bar"><i id="big_bar"></i></div></section>
+            <section id="body_box">
+                <h3>Hands</h3>
+                <div id="keys"></div>
+                <div class="gauges">
+                    <div>Health <b id="health"></b><div class="bar health"><i id="health_bar"></i></div></div>
+                    <div>Food <b id="food"></b><div class="bar food"><i id="food_bar"></i></div></div>
+                </div>
+            </section>
+            <section id="messages_box"><h3>Said and reported</h3><ol id="messages"></ol></section>
+            <section><h3>Checks <span id="checks_count"></span></h3><ol id="checks"></ol></section>
+            <details><summary>For the agents</summary><p id="command"></p><pre id="lines"></pre></details>
+        </div>
+    </div>
+</dialog>
+</body>
+</html>
