@@ -22,7 +22,7 @@ const settled = () => sleep(5);
 
 test('the model is asked once, beside its first job, which does not wait for that', () => withOrders(async (t) => {
     const agent = brainAgent(t);
-    agent.owner_wrote = ['get me 8 oak logs, quick'];
+    agent._mindNow().owner_wrote = ['get me 8 oak logs, quick'];
     const done = agent.runTask('goTo', NEAR);
     const question = await asked(agent);
     assert.match(await done, /You walked to/, 'the job is done, and there is no answer yet');

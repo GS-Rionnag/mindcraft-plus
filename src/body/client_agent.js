@@ -557,7 +557,7 @@ export class ClientAgent extends Agent {
         const has = (slots) => items.filter(({ slot }) => slots(slot)).map(({ name, count }) => count > 1 ? `${count} ${name}` : name).join(', ') || 'nothing';
         const before = meetings.book.orders.get(this.name);
         let question = `You have just begun with: ${job}. It goes on while you answer.\n${this.self_prompter?.isActive?.() ? `Your goal: "${this.self_prompter.prompt}".\n` : ''}` +
-            `The owner wrote last: ${(this.owner_wrote ?? []).slice(-3).map(line => JSON.stringify(line)).join(', ') || 'nothing'}.\n` +
+            `The owner wrote last: ${(this._mindNow().owner_wrote ?? []).slice(-3).map(line => JSON.stringify(line)).join(', ') || 'nothing'}.\n` +
             `You have ${Math.round(health)} of 20 health and ${food} of 20 hunger. You wear: ${has(slot => slot >= 36 && slot < 40)}. In your off hand: ${has(slot => slot === 40)}. In your hotbar: ${has(slot => slot < 9)}.\n` +
             'Write your orders.';
         for (let i = 0; i < ORDERS_ASKED; i++) {
@@ -584,6 +584,8 @@ export class ClientAgent extends Agent {
         this.shut_up = false;
         console.log(this.name, 'received message from', from, ':', message);
         this.owner_wrote = [...this.owner_wrote ?? [], message].slice(-OWNER_LINES);
+        const mind = this._mindNow();
+        mind.owner_wrote = [...mind.owner_wrote ?? [], message].slice(-OWNER_LINES); // for what is quoted, which stays in the mode it was written in
         if (containsLegacyCommand(message) === '!stop') {
             this.runUserCommand(from, { commandName: '!stop' }).catch(err => console.error('Error stopping:', err));
             return;
