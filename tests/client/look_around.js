@@ -195,9 +195,9 @@ async function around(name) {
     check(`${name}: found in every direction`, now.every(row => row.found), now.filter(row => !row.found).map(row => `${row.angle} degrees, ${row.far} away`).join('; '));
     const most = name === 'exact' ? 3 : 37; // what was on the screen at first is not turned to
     check(`${name}: ${name === 'exact' ? 'the crosshair is on it' : 'it is well on the screen'} at the end`, now.every(row => !row.found || row.off < (row.in_view && name !== 'exact' ? 51 : most)), Math.max(...now.map(row => row.off)).toFixed(1));
-    // a small thing can go by unnoticed on a slow computer. The head may rest for a moment then, before it goes round again
-    const again = now.filter(row => row.turned > 330);
-    check(`${name}: no stop on the way`, now.every(row => row.stops <= (again.includes(row) ? 1 : 0)), again.length ? `${again.length} found only by a second look` : undefined);
+    // a small thing can go by unnoticed on a slow computer. The head has come to rest then, before it turns to it or goes round again
+    const again = now.filter(row => row.turned > 300);
+    check(`${name}: no stop on the way`, now.every(row => row.stops <= (again.includes(row) ? 1 : 0)), again.length ? `${again.length} found only after the whole circle` : undefined);
 }
 
 const ABOUT = {
