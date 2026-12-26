@@ -172,7 +172,7 @@ export const STYLES = {
     walker: { walker: true },
     hop: { walker: true, hop: true }, // the walker that jumps as it sprints
     easy: { settings: EASY, view: GENTLE },
-    before: { settings: { ...EASY, eyes_from: 5, eyes_to: 35, pitch: 12, blind: 0, deep: 0, deepest: 12, sure: 0, stops: false, slips_near_holes: 6, tries_near_holes: 300, work: 1e9 }, view: CALM }, // as the owner saw it in calm.mp4
+    before: { settings: { ...EASY, eyes_from: 5, eyes_to: 35, pitch: 12, blind: 0, deep: 0, deepest: 12, sure: 0, stops: false, astray: false, slips_near_holes: 6, tries_near_holes: 300, work: 1e9 }, view: CALM }, // as the owner saw it in calm.mp4
 };
 
 async function run({ course: { ground, tunnel: at, bend, slant, one, name }, style, variant = {}, exact, seed }) {

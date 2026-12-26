@@ -7,6 +7,7 @@ import { GENTLE, LIMITS, PERSON } from '../../lab/movement/limits.js';
 import { clearAhead } from '../../lab/movement/hop.js';
 import { look, rates, sway } from '../../lab/movement/look.js';
 import { planIt } from '../../lab/movement/natural.js';
+import { handsOf } from '../../lab/movement/person.js';
 import { CalmPlanner, EASY } from '../../src/body/calm/calm_planner.js';
 import { downCost } from '../../src/body/calm/ground_way.js';
 import { Blocks, FULL, ICE, KEYS, Player, UNKNOWN } from '../../lab/movement/physics.js';
@@ -260,6 +261,27 @@ test('it goes straight at the goal over what it has not seen yet, but not at wha
     assert.ok(!straight(blocks(), 20.5)); // it has to look first
     assert.ok(!straight(blocks(all => all.fill(0, 4, 12, 19, 6, 12, FULL)), 4.5)); // a wall
     assert.ok(!straight(blocks(all => all.fill(0, 0, 12, 19, 3, 15, 0)), 4.5)); // a hole
+});
+
+test('it reckons with slips in the ticks that it has not seen yet', () => {
+    const blocks = new Blocks(5, 8, 60);
+    blocks.fill(0, 0, 0, 4, 3, 59, FULL);
+    const start = { x: 2.5, y: 4, z: 4.5, yaw: 0 }, mind = new CalmPlanner(blocks, { start, goal: { x: 2.5, y: 4, z: 55.5 } }, { ...handsOf('person', 'fast', 3) });
+    const me = new Player(blocks, start);
+    let state = { ...start, pitch: 0 }, inside = 0, all = 0;
+    for (let t = 0; t < 60; t++) {
+        const { keys, mouse } = mind.act(t, state);
+        if (t > 20) {
+            const where = Array.from({ length: 24 }, (_, luck) => mind._start(luck).player.z);
+            const [low, high] = [Math.min(...where), Math.max(...where)];
+            assert.ok(high - low < 1, `${high - low}`);
+            all++;
+            if (me.z > low - 0.02 && me.z < high + 0.02) inside++;
+        }
+        me.tick(keys, mouse * LIMITS.degrees_per_step);
+        state = { x: me.x, y: me.y, z: me.z, yaw: me.yaw, pitch: 0 };
+    }
+    assert.ok(inside > all * 0.8, `${inside} of ${all}`);
 });
 
 test('at an edge it lets go when nothing else it thought of is safe', () => {

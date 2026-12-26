@@ -118,16 +118,35 @@ export class Planner {
     _do(best) {
         const { out, group } = this, steps = this.wrist.tick(best.yaw[0]);
         this.told = this.fingers.tick(best.keys[0]);
+        const before = { unsteady: this.unsteady?.twin(), mouse: this.mouse?.twin() };
         out.mouse = this.mouse ? this.mouse.tick(steps) : steps;
         out.keys = this.unsteady ? this.unsteady.tick(this.told) : this.told;
         // it feels what its fingers really did, but as late as everything else
-        this.did.push({ keys: this.told, really: out.keys, mouse: steps });
+        this.did.push({ keys: this.told, really: out.keys, mouse: steps, before });
+        const old = this.did[this.did.length - 2 - this.delay];
+        if (old) old.before = null;
         for (const plan of group) {
             // the end of a plan stays as it was for one more tick
             plan.keys.copyWithin(0, 1);
             plan.yaw.copyWithin(0, 1);
         }
         return out;
+    }
+
+    /**
+     * Where it may be by now, if the fingers slipped in the ticks it has not seen yet, and those fingers. A try with slips
+     * starts there: from where it reckoned to be it stood safely at an edge, and was 0.2 blocks further and falling.
+     */
+    _start(luck) {
+        const { starts, did, delay, known } = this, t = did.length, from = Math.max(0, t - delay), one = random(this.luck + luck), two = random(this.luck + luck + 5000);
+        if (!from || !this.settings.astray || !this.unsteady) return { player: this.now, unsteady: this.unsteady?.copy(one), mouse: this.mouse?.copy(two) };
+        let start = starts[luck];
+        if (!start) {
+            const { before } = did[from], unsteady = before.unsteady.copy(one), mouse = before.mouse?.copy(two), player = Object.assign(newPlayer(this.course), known);
+            for (let i = from; i < t; i++) player.tick(unsteady.tick(did[i].keys), (mouse ? mouse.tick(did[i].mouse) : did[i].mouse) * STEP);
+            start = starts[luck] = { player, unsteady, mouse };
+        }
+        return { player: start.player, unsteady: start.unsteady.copy(one), mouse: start.mouse?.copy(two) };
     }
 
     /** Marks the columns around the body where one falls, and those next to them. */
@@ -162,6 +181,7 @@ export class Planner {
         this.risky = false;
         this.order = Array.from({ length: Math.max(settings.slips, settings.slips_near_holes) }, (_, i) => i);
         this._findHoles();
+        this.starts = [];
         for (const plan of group) plan.score = this._rate(plan, Infinity);
         // to let go of everything has to be among them. At an edge all its plans had gone bad at once, that one did not come up by
         // chance, and it jumped down six blocks with the least bad of the others
