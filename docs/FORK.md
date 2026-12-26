@@ -88,6 +88,7 @@ whoever resolves the next sync knows what to keep.
   - `src/agent/agent.js`: `start` ends by calling `startBody`, which holds everything that needs mineflayer.
   - `src/process/init_agent.js`: picks `ClientAgent` or `Agent`.
   - `src/agent/commands/index.js`: `replaceCommands`, and `exampleBlock` so that the docs never show a missing command.
+  - `src/agent/self_prompter.js`: a goal that was stopped while the model answered says nothing more about ending itself.
   - `src/agent/mindserver_proxy.js`: uses the agent's own `getFullState` if it has one, passes on `switch-to-sight`, and
     `sendOutputToServer` has a third param, `logged`.
   - `src/mindcraft/mindserver.js`: `switch-to-sight`, and `bot-output` that is not to be logged. `sessions.js`: `syncDir` leaves out
