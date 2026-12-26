@@ -1,0 +1,8 @@
+import { readFileSync } from 'node:fs';
+const rows = process.argv.slice(2).flatMap(f => readFileSync(f, 'utf8').trim().split('\n').filter(l => l.startsWith('{')).map(l => JSON.parse(l)));
+const seen = new Map(); for (const r of rows) seen.set(`${r.family} ${r.seed} ${r.v}`, r);
+const all = [...seen.values()], fams = [...new Set(all.map(r => r.family))];
+const line = (name, list) => { const c = (f) => list.filter(f).length; const h = {}; for (const r of list) for (const [k, n] of Object.entries(r.harm ?? {})) h[k] = (h[k] ?? 0) + n;
+    return `${name.padEnd(16)} walks ${String(list.length).padStart(4)} falls>3 ${String(c(r => r.fall > 3.01)).padStart(3)} (>3.5 ${String(c(r => r.fall > 3.5)).padStart(3)}) lava ${String(c(r => r.lava)).padStart(3)} dead ${String(c(r => r.dead)).padStart(3)} health ${String(list.reduce((s, r) => s + 20 - (r.health ?? 20), 0)).padStart(4)} reached ${list.reduce((s, r) => s + (r.reached ?? 0), 0)}/${list.reduce((s, r) => s + (r.of ?? 0), 0)} time ${c(r => r.over === 'time')} ticks ${(list.reduce((s, r) => s + (r.ticks ?? 0), 0) / list.length).toFixed(0)} pitch ${(list.reduce((s, r) => s + (r.pitch ?? 0), 0) / list.length).toFixed(0)} swings ${list.reduce((s, r) => s + (r.dips ?? 0), 0)} err ${c(r => r.error)} ${JSON.stringify(h)}`; };
+for (const f of fams) for (const v of [...new Set(rows.map(r => r.v))]) { const l = all.filter(r => r.family === f && r.v === v); if (l.length) console.log(line(`${f} ${v}`, l)); }
+for (const v of [...new Set(rows.map(r => r.v))]) if (all.some(r => r.v === v)) console.log(line(`ALL ${v}`, all.filter(r => r.v === v)));

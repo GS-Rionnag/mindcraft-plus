@@ -16,6 +16,7 @@ const WALKING = [5, 35];
 const DOWN_FAR = 8; // blocks ahead in which a step down is a reason to look down
 const NEAR_GOAL = 8; // blocks
 const NEAR_LOW = 37; // degrees. Lower than that, too little of the way is in view
+const NEAR_STRIP = 2.2; // blocks. Nearer than that a strip behind a step has to be seen
 const STEEP = 12; // blocks for which the eyes stay low after they had to look down under the sky: where one step hides the next, more come
 const UP_FAR = 8; // blocks for which the head may stay up after a look up, as the next steps of a staircase need another
 const DEEP_FAR = 15; // blocks for which it stays as low as a look at the ground took it
@@ -118,12 +119,12 @@ class Traveller {
             get: (x, y, z) => this.own.get(`${x},${y},${z}`) ?? this.memory.get(x, y, z),
             wasOpened: (x, y, z) => this.memory.wasOpened(x, y, z),
         };
-        this.looked_at = new Set(); // those of the strips below that it looked at, since the way ends or turns on them
+        this.no_guess = new Set(); // strips behind a step that it does not take for ground: the way does not go straight over them
         this.guesses = new Map(); // the strips behind a step that it took for ground, and what is beyond each
         this.crossing = null; // the point beyond one that is a hole after all, on the way over it
         const guess = (x, y, z, key) => {
-            // a look at it that did not show it leaves it unknown
-            const strip = this.looked_at.has(key) ? undefined : behindStep(seen, x, y, z);
+            const strip = this.no_guess.has(key) ? undefined : behindStep(seen, x, y, z);
+            if (strip && this._tooNear(x, z)) return undefined;
             if (strip && !this.guesses.has(key)) {
                 if (this.guesses.size > 5000) this.guesses.clear();
                 this.guesses.set(key, strip.beyond);
@@ -337,13 +338,12 @@ class Traveller {
             return null;
         }
         if (this._hanging()) return 'you are in the air and do not come down. You may be flying, or sitting on something';
-        if (this._overHole()) return undefined;
-        const guess = this.standing && !this.replan && this._turnsOnGuess();
-        if (guess && !this.looked_at.has(guess.key)) {
-            this.looked_at.add(guess.key);
-            await this._lookFor(guess);
+        if (this.moves[this.index]?.type !== 'jump' && this._overHole()) return undefined;
+        if (this.standing && this._relies()) {
+            this.moves = [];
+            this.plan = this.thinking = null;
+            this.rest();
             this.replan = true;
-            return undefined;
         }
         // what is walked to has moved
         if (this.plan && distance(goal, this.planned_goal) > 1.5) this.replan = true;
@@ -389,17 +389,45 @@ class Traveller {
         return undefined;
     }
 
-    /**
-     * A strip that was only taken for ground is run across. Where the way ends or turns on it, it comes down right on it, and so it has
-     * to be seen first. @returns {{x, y, z} | null} the strip to look at, once that is near.
-     */
-    _turnsOnGuess() {
-        const move = this.moves[this.index];
-        if (!move || flatDistance(middle(move.to), this.state) > 2.5) return null;
-        const [x, y, z] = move.to, next = this.moves[this.index + 1]?.to;
-        const beyond = this.guesses.get(`${x},${y - 1},${z}`);
-        if (!beyond || this.memory.get(x, y - 1, z) || next?.[0] === x + beyond[0] && next[2] === z + beyond[1]) return null;
-        return { x: x + 0.5, y: y - 0.1, z: z + 0.5, key: `${x},${y - 1},${z}` };
+    /** Whether a strip behind a step is so near that it has to be seen. */
+    _tooNear(x, z) {
+        const { state } = this;
+        if (!state) return true;
+        const away = Math.hypot(Math.max(Math.abs(x + 0.5 - state.x) - 0.5, 0), Math.max(Math.abs(z + 0.5 - state.z) - 0.5, 0));
+        return away < NEAR_STRIP;
+    }
+
+    /** Those of its moves that go onto a strip it only took for ground: [move, x, y, z, beyond]. */
+    _guessed(from = this.sure) {
+        const found = [];
+        for (let i = from; i < this.moves.length; i++) {
+            const [x, y, z] = this.moves[i].to, key = `${x},${y - 1},${z}`;
+            const beyond = this.guesses.get(key);
+            if (beyond && !this.memory.get(x, y - 1, z) && !this.own.has(key)) found.push([i, x, y, z, beyond]);
+        }
+        return found;
+    }
+
+    /** Whether the way still leads over a strip that is not taken for ground any more. */
+    _relies() {
+        if (this.guesses.size === 0) return false;
+        return this._guessed().some(([, x, , z]) => this._tooNear(x, z)) || this.moves.slice(this.sure).some(({ to: [x, y, z] }) => {
+            const block = this.guesses.has(`${x},${y - 1},${z}`) && this.memory.get(x, y - 1, z);
+            return block && (block.top === undefined || HURTS.has(block.name));
+        });
+    }
+
+    /** Whether the way ends, turns or goes along on a strip only taken for ground. That one is not taken for ground again. */
+    _leans() {
+        const { moves } = this;
+        let leans = false;
+        for (const [i, x, y, z, [dx, dz]] of this.guesses.size ? this._guessed(0) : []) {
+            const next = moves[i + 1]?.to, before = i ? moves[i - 1].to : blockOf(this.state);
+            if (next?.[0] === x + dx && next[1] === y && next[2] === z + dz && before[0] === x - dx && before[1] === y + 1 && before[2] === z - dz) continue;
+            this.no_guess.add(`${x},${y - 1},${z}`);
+            leans = true;
+        }
+        return leans;
     }
 
     /**
@@ -429,8 +457,7 @@ class Traveller {
             const [x, z] = [Math.floor(at.x), Math.floor(at.z)];
             const beyond = this.guesses.get(`${x},${y - 1},${z}`);
             const strip = this.memory.get(x, y - 1, z);
-            // when it is not seen yet, and was to come down right on it, it goes over it as well
-            if (!beyond || (strip ? strip.top !== undefined : !this._turnsOnGuess())) return false;
+            if (!beyond || strip?.top !== undefined) return false;
             if (this.speed < 0.1 && state.on_ground) {
                 this.hold(['sneak']);
                 this.replan = true;
@@ -560,7 +587,13 @@ class Traveller {
     /** Stays where it is, which takes a key in water and on a ladder. */
     rest() {
         const { state } = this;
-        this.hold(state.in_water ? ['jump'] : state.climbing && !state.on_ground ? ['sneak'] : []);
+        this.hold(state.in_water ? ['jump'] : state.climbing && !state.on_ground || this._slidesOver() ? ['sneak'] : []);
+    }
+
+    /** Whether it slides over an edge when it lets go of the keys now. Sneaking it does not. */
+    _slidesOver() {
+        const { state, velocity } = this;
+        return state.on_ground && this.speed > 0.01 && !this._holdsUp({ x: state.x + velocity.x * GROUND_SLIDE, y: state.y, z: state.z + velocity.z * GROUND_SLIDE }, 1.1);
     }
 
     /** Begins to plan. A long way takes several states, in which it goes on as it was if it can. */
@@ -605,6 +638,13 @@ class Traveller {
             }
             return plan.reason;
         }
+        if (this._leans()) {
+            this.moves = [];
+            this.plan = null;
+            this.rest();
+            this.replan = true;
+            return undefined;
+        }
         // with see-all what is between here and there is known, so a way that is not there would only be found far around.
         // Not when the goal itself is not known yet: a player walks out of what was asked for, and a tree can be farther than that
         if (plan.status === 'partial' && this.body.sees_all && this.max_search !== undefined && distance(state, goal) < KNOWN_AHEAD && this.memory.get(...blockOf(goal))) {
@@ -617,7 +657,7 @@ class Traveller {
             return NO_WAY;
         }
         // from the edge of a block the first move may not be free, though it is from the middle
-        const own = blockOf(this._foothold());
+        const own = this._heldBy(blockOf(this._foothold()));
         this.start = own; // not where the last move of the old plan ended
         if (state.on_ground && this.moves.length && !this._clearTo(this.moves[0]) && flatDistance(middle(own), state) > 0.2 && !same(this.moves[0].to, own)
             && this._holdsUp({ ...middle(own), y: state.y }, 3.1)) // its middle may be over a drop
@@ -920,6 +960,16 @@ class Traveller {
         this.hold([]);
         for (let i = 0; i < 3; i++) await this.next();
         this.mark = { x: this.state.x, y: this.state.y, z: this.state.z, states: 0 };
+    }
+
+    /** The block whose top holds it: with its middle past an edge that is the one beside its own. */
+    _heldBy([x, y, z]) {
+        const { state } = this;
+        const holds = ([ax, az]) => { const top = this.world.get(ax, y - 1, az)?.top; return top !== undefined && Math.abs(y - 1 + top - state.y) < 0.06; };
+        if (!state.on_ground || this.world.get(x, y - 1, z)?.top !== undefined || this.world.get(x, y, z)?.top !== undefined) return [x, y, z];
+        const away = ([ax, az]) => Math.hypot(ax + 0.5 - state.x, az + 0.5 - state.z);
+        const at = [[-0.3, -0.3], [-0.3, 0.3], [0.3, -0.3], [0.3, 0.3]].map(([dx, dz]) => [Math.floor(state.x + dx), Math.floor(state.z + dz)]).filter(holds).sort((p, q) => away(p) - away(q))[0];
+        return at ? [at[0], y, at[1]] : [x, y, z];
     }
 
     /** The move it was at did not work out. */
