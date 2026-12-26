@@ -49,6 +49,13 @@ test('digDown digs a stair that one can walk back up, and turns the head little'
     assert.deepEqual(body.keys, []);
 });
 
+test('a stair lets go of the jump that kept the player afloat, when they are on land by now', async () => {
+    for (const task of [down(3), UP]) {
+        const { results: [result] } = await play(w => { if (task === UP) cave(w); }, [task], { start: task === UP ? { y: 50 } : {}, prepare: body => { body.keys = ['jump']; } });
+        assert.equal(result.status, 'done', result.message);
+    }
+});
+
 test('digDown stops before lava, water and a drop, and says so', async () => {
     for (const [what, text] of [['lava', /because of lava at/], ['water', /because of water at/], ['air', /because of a drop at .* at least [23] blocks deep/]]) {
         const { results: [result], body } = await play(w => w.fill(-14, 54, -14, 14, 58, 14, what), [down(12)]);

@@ -89,6 +89,8 @@ class Stair {
     /** Gets ready where the player stands. @returns why it cannot be begun, or null. */
     async start() {
         let state = await this.ctx.nextState();
+        // the task before may have ended in deep water with jump held, and on land one hops on with that
+        if (!state.in_water) await this.ctx.body.hold([]);
         for (let i = 0, still = 0; i < LANDS && still < 2 && !state.in_water; i++) {
             const before = state;
             state = await this.ctx.nextState();

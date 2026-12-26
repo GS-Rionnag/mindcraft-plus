@@ -52,8 +52,8 @@ async function drop(x, z) {
     throw new Error(`There is no ground near ${x}, ${z}`);
 }
 
-/** Whether nothing but leaves is over the player, by the game's own map of heights. */
-const inTheOpen = async () => /passed/i.test((await driver('console', { command: 'execute as @p at @s positioned over motion_blocking_no_leaves if entity @s[distance=..1.5]' })).text);
+/** Whether nothing but leaves is over the player, by the game's own map of heights. They can also stand on top of a tree. */
+const inTheOpen = async () => /passed/i.test((await driver('console', { command: 'execute as @p at @s positioned over motion_blocking_no_leaves positioned ~ ~-1.5 ~ if entity @s[dx=0,dy=40,dz=0]' })).text);
 
 async function main() {
     about('The bot digs down in natural ground and gets back up into the open');
