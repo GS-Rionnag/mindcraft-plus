@@ -1430,9 +1430,15 @@ class Traveller {
                 return this.hold(Math.hypot(velocity.x, velocity.z) > 0.03 ? back : [...back, 'sneak']);
             }
             this.aim(yawTo(state, to), this.keep([-20, 25]));
-            return this.hold([...left > 0.2 ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : [], ...move.to[1] > from[1] ? ['jump'] : []]);
+            // from the water it would sink under it otherwise, and under what is beneath it
+            const sinks = state.in_water && state.y < move.to[1] + 0.2;
+            return this.hold([...left > 0.2 ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : [], ...move.to[1] > from[1] || sinks ? ['jump'] : []]);
         }
         const up = move.to[1] > from[1];
+        if (left > 0.9 && !state.climbing && this._settled()) { // it came off the ladder, and no key would bring it back
+            this._failed();
+            return this.rest();
+        }
         if (up ? state.y >= move.to[1] - 0.05 : state.y <= move.to[1] + 0.25) return this._done(move);
         if (!up && this.index === this.moves.length - 1 && state.climbing && state.y <= move.to[1] + 0.7 && !this._goesOnBelow(move.to)) {
             // sliding, it would be off the end before a key works
@@ -1441,6 +1447,10 @@ class Traveller {
         }
         const yaw = wall ?? this.aimed?.yaw ?? state.yaw;
         this.aim(yaw, this.keep(up ? [-45, -5] : [30, 60]), 3);
+        if (up && wall === undefined && state.climbing) {
+            // a vine that hangs free: jump alone goes up there, and forwards would lead off it
+            return this.hold([...left > 0.15 ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : [], 'jump']);
+        }
         if (up) {
             const facing = Math.abs(wrap(yaw - state.yaw)) < 30;
             if (!facing) return state.on_ground ? void this._stepOnto(to, 0.2) : this.hold(['sneak']);

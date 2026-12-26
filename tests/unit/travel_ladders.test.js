@@ -215,3 +215,17 @@ test('stops at the end of a ladder that hangs over lava', async () => {
         assert.ok(lowest > 63 - rungs - 0.1, `came down to ${lowest}, below ${rungs} rungs`);
     }
 });
+
+test('up a vine that hangs free over water, from under it and from beside', async () => {
+    for (const yaw of [0, 90, 180, 270]) {
+        for (const [x, z] of [[0.5, 0.5], [-2.5, 1.5]]) {
+            const world = new SimWorld();
+            world.fill(-1, 57, -1, 3, 63, 3, 'water');
+            world.set(0, 62, 0, 'stone');
+            world.fill(0, 63, 0, 0, 70, 0, 'vine');
+            world.fill(-1, 70, -4, 1, 70, -1, 'stone');
+            const before = ({ memory }) => learnAll(memory, world, [-6, 55, -6], [6, 75, 6]);
+            near(await go(world, [0, 71, -3], { start: { x, z, y: 64, yaw }, states: 500, before }), [0, 71, -3]);
+        }
+    }
+});
