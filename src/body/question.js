@@ -114,9 +114,12 @@ export class Asker {
      * @param {Object} [options]
      * @param {number} [options.per_hour] - at most.
      * @param {function(string)} [options.tell] - tells the owner, once, why it cannot be asked.
+     * @param {function()} [options.forget] - has the model forget what it was asked so far.
      */
-    constructor(ask, { per_hour = 120, tell = () => {} } = {}) {
+    constructor(ask, { per_hour = 120, tell = () => {}, forget = () => {} } = {}) {
         this.send = ask;
+        this.forget = forget;
+        this.cold = true;
         this.per_hour = per_hour;
         this.tell = tell;
         this.asked_at = []; // the times of the last hour
@@ -141,6 +144,7 @@ export class Asker {
         const asked = { at: Date.now(), answer: null, seconds: 0, failed: false };
         this.asked_at.push(asked.at);
         this.total++;
+        this.cold = false;
         Promise.resolve().then(() => this.send(RULES, text)).then(answer => {
             asked.answer = String(answer ?? '');
             asked.seconds = (Date.now() - asked.at) / 1000;
@@ -155,7 +159,13 @@ export class Asker {
 
     /** A question at the start wakes the model: the first answer takes much longer than the others. */
     warmUp() {
-        if (Date.now() - (this.asked_at.at(-1) ?? -Infinity) > COLD_MS && this.ready) this.ask(WARM_UP);
+        if ((this.cold || Date.now() - (this.asked_at.at(-1) ?? -Infinity) > COLD_MS) && this.ready) this.ask(WARM_UP);
+    }
+
+    /** For when the owner switches the vision mode: no question of the one may be in what the model has heard in the other. */
+    beginAnew() {
+        this.forget();
+        this.cold = true;
     }
 
     /** What came of the last question. One that nobody waited for any more counts for neither. */

@@ -196,6 +196,24 @@ test('the owner takes over in the middle of a question: the answer does nothing,
     assert.deepEqual([t.lines, t.body.keys], [[], []]);
 }));
 
+test('the owner switches the vision mode in the middle of a question: the answer does nothing, and the model has forgotten all it was asked', async () => {
+    let forgotten = 0;
+    await among([at('zombie', 0.5, 22, { speed: 0 })], () => [1.2, says('kill')], async (t) => {
+        const { body, runner, meetings, asked, lines } = t;
+        const walk = walks(t);
+        while (!asked.length) await body.nextState();
+        meetings.earlier = [{ kind: 'zombie', do: 'kill', seconds: 1, lost: 0 }];
+        const warm = t.warm.length;
+        Object.assign(body, { sees_all: true, vision_id: 1 });
+        body.emit('vision', { see_all: true, id: 1 });
+        assert.equal((await walk).status, 'interrupted');
+        for (let i = 0; i < 40; i++) await body.nextState();
+        assert.deepEqual([forgotten, lines, meetings.earlier], [1, [], []]);
+        await runner.run('stay', { states: 5 }, me);
+        assert.equal(t.warm.length, warm + 1, 'the new process is woken');
+    }, { asker: { forget: () => { forgotten++; } } });
+});
+
 test('a kill without a health to leave at takes that of the orders, and says so', async () => {
     for (const leave of ['never', 'now']) await among([at('zombie', 0.5, 22)], () => [0.6, says('kill', leave)], async (t) => {
         const { message } = await walks(t);

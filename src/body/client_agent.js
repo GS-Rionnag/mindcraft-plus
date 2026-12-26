@@ -126,6 +126,7 @@ export class ClientAgent extends Agent {
         const { quick_model } = this.prompter;
         this.asker = quick_model && new Asker((system, text) => quick_model.sendRequest([{ role: 'user', content: text }], system), {
             per_hour: settings.creature_questions_per_hour ?? 120,
+            forget: () => quick_model.close?.(),
             tell: text => {
                 console.log(text);
                 this.body.say(text).catch(err => console.error('Could not tell the owner about the quick model:', err.message));
@@ -133,7 +134,7 @@ export class ClientAgent extends Agent {
         });
         this.meetings = new Meetings(this.runner, {
             asker: this.asker,
-            said: () => this.owner_wrote ?? [],
+            said: () => this._mindNow().owner_wrote ?? [],
             isKind: isCreature,
             folder: `./bots/${this.name}`,
             keep: settings.load_memory,

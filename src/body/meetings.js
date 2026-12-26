@@ -683,7 +683,9 @@ export class Meetings {
         if (meeting?.see_all) this.meeting = this.last = null;
         else if (meeting) this._over('the vision mode was switched', false);
         this.last_hit = null;
+        this.earlier = [];
         this._stop();
+        this.asker?.beginAnew();
         this.book.switchTo(see_all);
     }
 
