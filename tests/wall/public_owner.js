@@ -91,10 +91,10 @@ export class OwnerPage {
     }
 
     _hear({ runs, keys, now, feedback }) {
-        if (feedback) this.letters = feedback;
-        if (runs) {
+        if (Array.isArray(feedback)) this.letters = feedback.filter(entry => entry && typeof entry === 'object');
+        if (Array.isArray(runs) && Array.isArray(keys)) {
             this.reached = true;
-            for (const view of runs) this.runs.set(view.key, { ...this.runs.get(view.key), view });
+            for (const view of runs) if (view && typeof view.key === 'string') this.runs.set(view.key, { ...this.runs.get(view.key), view });
             const there = new Set(keys);
             for (const key of this.runs.keys()) if (!there.has(key)) this.runs.delete(key);
         }

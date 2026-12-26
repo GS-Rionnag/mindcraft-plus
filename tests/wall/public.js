@@ -104,9 +104,14 @@ export class PublicPage {
     start() {
         this.state.tell({ pid: process.pid, port: this.port, watching: 0 });
         this.watching = 0;
-        this.timer = setInterval(() => this._tick(), TICK_MS);
+        this.timer = setInterval(() => {
+            // what the owner's page says may be odd, and must not end this one
+            try { this._tick(); } catch (error) { this._odd(error); }
+        }, TICK_MS);
         if (this.on) this._read(); // so that the first visitor finds everything there
     }
+
+    _odd(error) { if (process.env.TEST_WALL_DEBUG) console.error(error); }
 
     stop() {
         clearInterval(this.timer);
@@ -125,8 +130,13 @@ export class PublicPage {
                 this.live_pictures.clear();
             }
         }
-        if (this.hidden_known !== hidden) this._build();
-        this.hidden_known = hidden;
+        if (this.hidden_known !== hidden) {
+            // if it cannot be built anew, nothing is shown rather than what is to be hidden, and it is tried again
+            this.page = this._ready(PAGE, { films: [], asks: [], wishes: {} });
+            this.shown_stills = this.shown_films = this.shown_posters = null;
+            this._build();
+            this.hidden_known = hidden;
+        }
         const watching = this.on ? this.limits.count('seen', STAYS_MS) : 0;
         if (watching !== this.watching) {
             this.watching = watching;
@@ -196,10 +206,10 @@ export class PublicPage {
     _read() {
         if (this.reading) return;
         this.read_at = Date.now();
-        this.reading = this._readAll().catch(error => { if (process.env.TEST_WALL_DEBUG) console.error(error); }).finally(() => {
+        this.reading = this._readAll().catch(error => this._odd(error)).then(() => {
             this.reading = null;
             this._build();
-        });
+        }).catch(error => this._odd(error));
     }
 
     async _readAll() {

@@ -319,6 +319,62 @@ test('the public page never asks for the smooth video of a test, only for a smal
     assert.deepEqual(sent, [{ look: { tiles: { 'here/1798231387915-1': 640 }, big: null, small: true } }]);
 });
 
+test('no nonsense from a visitor ends the server or gets through to a file', async () => {
+    const limits = new Limits({ visitor: { per_s: 1e5, most: 1e5 }, all: { per_s: 1e5, most: 1e5 } });
+    const { page, port, get, close } = await site({ limits });
+    try {
+        page.owner._ask = where => { throw new Error(`asked for ${where}`); };
+        page.owner.open = () => {};
+        const messages = ['null', '{"look":{"tiles":null}}', '{"look":null}', '[]', '0', '""', '{', '{"__proto__":{"x":1}}', '['.repeat(50000), '{"note":{"number":"../../../outside"}}', '\u0000\u00ff', 'x'.repeat(2e6)];
+        const wheres = ['/', '/live', '/page.json', '/now.json', '/films/x/keep', '/films/x/note/../../../outside/clip.mp4', '/films/x/note/..%2f..%2f..%2foutside/clip.mp4', '/note/../../../outside', '/public', '/feedback'];
+        const refused = answer => [0, 400, 404].includes(status(answer)); // 0: it hung up
+        for (const text of messages) {
+            for (const where of wheres) {
+                const answer = await raw(port, `POST ${where} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(text)}\r\n\r\n${text}`).catch(() => '');
+                assert.ok(refused(answer), `${where} ${text.slice(0, 40)}: ${status(answer)}`);
+            }
+            // a web socket is never opened, so what is sent as if it were is read by nobody
+            const frame = Buffer.concat([Buffer.from([0x81, 0x80 | Math.min(text.length, 125), 0, 0, 0, 0]), Buffer.from(text.slice(0, 125))]).toString('latin1');
+            const answer = await raw(port, `GET /live HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n${frame}`).catch(() => '');
+            assert.ok(refused(answer), `web socket: ${status(answer)}`);
+        }
+        for (const number of ['../../../outside', '..%2f..%2f..%2foutside', '..\\..\\outside', '%2e%2e/%2e%2e', '-1', '1e9', 'null', '%00', '%zz'])
+            for (const where of [`/picture/${number}.jpg`, `/film/${number}.mp4`, `/live/${number}.jpg`, `/films/x/note/${number}/clip.mp4`]) assert.ok(refused(await get(where)), where);
+        assert.equal(status(await get('/')), 200, 'it still answers');
+        assert.equal(status(await get('/now.json')), 200);
+    } finally {
+        await close();
+    }
+});
+
+test('nonsense from the owner\'s page does not end the public one', async () => {
+    const { page, get, close } = await site();
+    try {
+        page.owner.open = () => {};
+        page.owner.close = () => {};
+        for (const what of [null, 0, [], { feedback: 1 }, { feedback: [null, 1, { state: 'sent' }] }, { runs: 1, keys: null }, { runs: [null, 1, {}, view({ part: 5, started: 'x' })], keys: [view().key] }, { now: 5 }, { now: { key: view().key, keys: 7 } }]) {
+            try { page.owner._hear(what); } catch { /* as the socket does */ }
+            await get('/now.json');
+            assert.doesNotThrow(() => page._look());
+        }
+        page.owner.films = () => Promise.resolve([null]);
+        page._build = () => { throw new Error('odd'); };
+        page._read();
+        await page.reading;
+        page.page = { ...page.page, plain: Buffer.from('to be hidden'), small: null };
+        assert.match(await get('/page.json'), /to be hidden/);
+        page.shown_films = new Set(['x']);
+        page.hidden_known = 'other';
+        await wait(1200); // some ticks, each of which fails
+        const answer = await get('/page.json');
+        assert.equal(status(answer), 200);
+        assert.doesNotMatch(answer, /to be hidden/);
+        assert.equal(page.shown_films, null);
+    } finally {
+        await close();
+    }
+});
+
 // ---- together with the owner's page ----
 
 test('a letter and a film go from the owner\'s page to everyone, without anything else', { skip: !has_ffmpeg && 'needs ffmpeg' }, async () => {
