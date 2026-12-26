@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { ClientBody } from '../../src/body/client_body.js';
 import { WorldMemory } from '../../src/body/memory.js';
 import { gameData } from '../../src/body/outside_agents.js';
+import { attackPlayer } from '../../src/body/skills/fight.js';
 import { givePlayer } from '../../src/body/skills/give.js';
 import { find, findSomebody, lookAt, tagsText } from '../../src/body/skills/look.js';
 import { goTo } from '../../src/body/skills/walk.js';
@@ -28,6 +29,12 @@ const walled = (friend, options = {}) => {
     const world = new SimWorld();
     world.fill(-12, 64, 5, 12, 68, 5, 'stone');
     return new SimCompany(world, { friend: { x: 0.5, z: 9.5, tag: () => 'Friend', ...friend }, ...options });
+};
+const shutIn = (options) => {
+    const body = walled({}, options);
+    for (const x of [-2, 3]) body.world.fill(x, 64, 5, x, 68, 12, 'stone');
+    body.world.fill(-2, 64, 12, 3, 68, 12, 'stone');
+    return body;
 };
 const turned = ({ trace }) => trace.reduce((sum, { yaw }, i) => sum + (i ? Math.abs(yaw - trace[i - 1].yaw) : 0), 0);
 
@@ -123,10 +130,8 @@ test('it gives nothing to a tag behind a wall, and goes round to them', async ()
     assert.ok(!failed, message);
     assert.deepEqual(open.friend.got, { bread: 5 });
 
-    // shut in: there is no way, and nothing is thrown at the wall
-    const shut = walled({}, { items });
-    for (const x of [-2, 3]) shut.world.fill(x, 64, 5, x, 68, 12, 'stone');
-    shut.world.fill(-2, 64, 12, 3, 68, 12, 'stone');
+    // there is no way, and nothing is thrown at the wall
+    const shut = shutIn({ items });
     shut.most = 6000;
     const result = await runOn(shut, givePlayer, { player_name: 'Friend', items: { bread: 5 } });
     assert.ok(result.failed, result.message);
@@ -146,4 +151,14 @@ test('somebody who sneaks shows no tag behind the wall, and is followed as befor
     const [before, now] = [await play('sneaks behind the wall', { tags: false }), await play('sneaks behind the wall')];
     assert.ok(!now.lost && now.behind !== null, now.message);
     assert.ok(Math.abs(now.stops - before.stops) <= 1);
+});
+
+test('a tag is no target: whoever is asked to attack somebody behind a wall strikes no blow', async () => {
+    const body = shutIn();
+    const asked = [];
+    body.aimAtCreature = (id) => { asked.push(id); }; // the only way to a blow or a shot
+    body.most = 6000;
+    const { failed, message } = await runOn(body, attackPlayer, { player_name: 'Friend', min_health: 6 });
+    assert.ok(failed && /only the name tag of Friend/.test(message), message);
+    assert.deepEqual(asked, []);
 });

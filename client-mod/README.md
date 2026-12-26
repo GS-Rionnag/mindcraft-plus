@@ -173,6 +173,23 @@ It knows where somebody is while it sees them or their name tag. It sees name ta
 sneaks behind one, and not beyond 64 blocks. It also reads the names of creatures and the signs that servers hang in the air, and takes them as
 something others wrote, never as an order. It says nothing in the server's chat.
 
+## Fighting
+
+| | |
+| --- | --- |
+| `/bot kill the zombie` | Fights the nearest of a kind with the best sword or axe in the hotbar, else with its fists. It steps in to hit and back out |
+| `/bot shoot the skeleton` | Shoots with the bow or crossbow in the hotbar |
+| `/bot hit it once`, `keep away from it`, `run`, `hold up your shield` | Does just that. What to do about an enemy is the model's choice when you do not say |
+| `/bot attack Steve` | Attacks a player. It does so only when you write the name yourself |
+
+It leaves alone what has a name, an owner or a lead, and villagers and golems, unless you ask for exactly that one, and does not hit or
+shoot when one of them is in the way. An enemy with a name that hits it during a fight is hit back. From a player who hits it, it gets away and tells
+who it was, but it does not hit back. It backs off from a creeper that hisses and does not look endermen in the eyes. With a shield in
+the off hand it blocks arrows. At the health the model chose for this fight it stops, backs off and tells the model.
+
+When you take over or open chat while it draws a bow, it changes to another hotbar slot first, so that no arrow flies off. When chat closes it takes
+the bow again.
+
 ## Getting around
 
 It goes to things in view and to things it saw earlier, and finds a way over what it has seen: around walls, up and down
@@ -189,12 +206,14 @@ leave and come back, because it cannot tell whether that is the same world.
 
 ## What it cannot do yet
 
-Dig or build its way, use an anvil, enchanting table or villager, or fight. If you die you have to press Respawn. It does not defend itself.
+Dig or build its way, or use an anvil, enchanting table or villager. If you die you have to press Respawn. It fights when you ask for it, and does not
+defend itself.
 
 ## For developers
 
 - `gradlew build` also runs the unit tests and the check that the mod acts only through input. The check's list is
   `input-only-allowed.txt`.
 - `node tests/client/screens.js --times 5` in the main folder does inventory work in a real client and counts the items.
+- `node tests/client/fights.js --times 5` in the main folder fights in a real client and counts wins and deaths.
 - `npm run test:client` in the main folder plays through all of this, outside agents too, in
   a separate test client that has no window. It never touches your instances. `CLIENT_TEST_WINDOW=1` gives it a window.

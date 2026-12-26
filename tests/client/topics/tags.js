@@ -17,7 +17,19 @@ import { FRIEND, friendJoins } from '../lib/friend.js';
 import { driver, focus, server, status, tap } from '../lib/game.js';
 import { connectApp } from '../lib/outside.js';
 import { relay } from '../lib/relay.js';
+import { doing } from '../lib/wall.js';
 import { SCENES, route } from '../../unit/helpers/tag_scenes.js';
+
+export const about = 'The bot follows a friend it cannot see, by the name over their head, which shows through walls';
+const DOES = {
+    'behind a wall and on': 'The friend walks behind a wall and on',
+    'into a house': 'The friend walks into a house and behind a wall in it',
+    'round two corners': 'The friend walks round two corners',
+    'down a hill': 'The friend walks down a hill',
+    'sneaks behind the wall': 'The friend sneaks behind a wall, where no name shows',
+    'goes further than 64': 'The friend runs far away, until no name shows',
+    'in a cave below': 'The friend walks through a cave below',
+};
 
 const times = Number(process.env.TAGS_TIMES ?? 1);
 const asked = process.env.TAGS_SCENES ?? 'behind a wall and on,sneaks behind the wall';
@@ -118,6 +130,7 @@ async function setRule([, commands, { sneak = false } = {}]) {
 
 async function rules() {
     section('name tags: those the game draws, and no other');
+    doing('Names are put up one after the other, to see whether the bot reads exactly those that show');
     await server('team add tags');
     await server('team add others');
     await server('team modify tags color light_purple');
@@ -320,6 +333,7 @@ async function following() {
         for (const tags of process.env.TAGS_BEFORE === '1' ? [false, true] : [true]) {
             const runs = [];
             for (let i = 0; i < times; i++) {
+                doing(`${DOES[name]}${tags ? '' : '. The bot may not use the name this time, to compare'}`);
                 const run = await followed(name, tags, i);
                 runs.push(run);
                 console.log(`      ${name}, ${tags ? 'tag' : 'no tag'}, time ${i + 1}: ${run.behind === null ? 'not with them' : `with them after ${run.behind.toFixed(1)} s`}, ` +

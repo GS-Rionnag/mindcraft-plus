@@ -46,7 +46,17 @@ on loopback alone. `PLAYERS_TIMES=5 PLAYERS_SCENES=walk,give npm run test:client
 `TAGS_SCENES=all TAGS_TIMES=10 TAGS_BEFORE=1 npm run test:client -- tags` does every scene ten times without the tags and with them. The same scenes in
 the simulator, in a few minutes: `node tests/unit/tag_numbers.js`.
 
+`client/fights.js` fights zombies, skeletons, spiders and creepers by day and night, one and several, in survival on normal difficulty,
+and is stopped by the owner halfway: `node tests/client/fights.js [--times 5] [case ...]`, and `--list` names the cases. It says for each how
+often the bot won and died. `tests/unit/fight.test.js` plays the same decisions against simulated creatures in seconds, and `fight_hard.test.js` what went wrong once.
+`helpers/sim_fight.js` does what the mod and the game do with an order: keep it so when they change.
+
 To run test clients from two worktrees at once, give each another `CLIENT_TEST_SLOT` (0, 1, ...), which moves its ports.
+
+## Watching the tests
+
+`npm run wall` serves a page on http://127.0.0.1:8600 with every client test that runs on this PC and on the second test machine:
+a live picture, what it is about, what the bot does, and a way to say what looks wrong. It also plays films of the bot frame by frame, for notes to stretches of them. See [wall/README.md](wall/README.md).
 
 ## Practice courses
 
