@@ -92,6 +92,14 @@ public final class Sight {
         return Double.MAX_VALUE;
     }
 
+    /** Where a direction is on the screen: {right, up}, each from -1 to 1 between the edges, or null when it is behind. */
+    public double[] onScreen(double yaw, double pitch) {
+        double flat = Math.cos(Math.toRadians(pitch));
+        Vec3 way = new Vec3(-Math.sin(Math.toRadians(yaw)) * flat, -Math.sin(Math.toRadians(pitch)), Math.cos(Math.toRadians(yaw)) * flat);
+        double depth = way.dot(forward);
+        return depth <= 0.01 ? null : new double[] {way.dot(right) / depth / tanSide, way.dot(up) / depth / tanUp};
+    }
+
     boolean inView(Vec3 point) {
         Vec3 to = point.subtract(eye);
         double depth = to.dot(forward);

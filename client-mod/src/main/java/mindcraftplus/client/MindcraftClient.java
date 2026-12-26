@@ -72,6 +72,7 @@ public final class MindcraftClient implements ClientModInitializer {
     private static final Vision vision = new Vision();
     private static final Seen seen = new Seen(vision);
     private static final Hurt hurt = new Hurt();
+    private static final EyesShown eyes = new EyesShown();
     private static KeyMapping stopKey;
     private static boolean botHasControl;
     private static String driver = ""; // who plays when the bot has control, for the label
@@ -93,7 +94,10 @@ public final class MindcraftClient implements ClientModInitializer {
         ClientTickEvents.END_CLIENT_TICK.register(MindcraftClient::endTick);
         // not for a change of dimension, after which what was seen still holds
         ClientPlayConnectionEvents.JOIN.register((connection, sender, minecraft) -> seen.joined());
-        HudElementRegistry.addLast(id("label"), (graphics, delta) -> label(graphics));
+        HudElementRegistry.addLast(id("label"), (graphics, delta) -> {
+            label(graphics);
+            if (botHasControl) eyes.draw(graphics, Minecraft.getInstance().getWindow().getGuiScaledWidth(), Minecraft.getInstance().getWindow().getGuiScaledHeight());
+        });
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, context) -> dispatcher.register(
             ClientCommands.literal("bot")
                 .executes(command -> command(""))
@@ -101,6 +105,7 @@ public final class MindcraftClient implements ClientModInitializer {
                 .then(ClientCommands.literal("resume").executes(command -> command("resume")))
                 .then(ClientCommands.literal("see-all").executes(command -> command("see-all")))
                 .then(ClientCommands.literal("sight").executes(command -> command("sight")))
+                .then(ClientCommands.literal("eyes").executes(command -> command("eyes")))
                 .then(ClientCommands.argument("message", StringArgumentType.greedyString())
                     .executes(command -> command(StringArgumentType.getString(command, "message"))))));
         // /Bot is not a client command, so it would go to the server, with whatever the owner wrote to the bot
@@ -346,6 +351,7 @@ public final class MindcraftClient implements ClientModInitializer {
                 hello.addProperty("player", minecraft.getUser().getName());
                 hello.addProperty("see_all", vision.seesAll());
                 hello.addProperty("vision_id", vision.id());
+                hello.addProperty("eyes", eyes.on());
                 link.send(hello);
             } else {
                 dropControl("disconnected");
@@ -442,14 +448,16 @@ public final class MindcraftClient implements ClientModInitializer {
             case "aim" -> {
                 if (request.has("turn")) motor.lookRound(round(request));
                 else if (request.has("entity")) motor.aimAt(orders(request));
+                else if (request.has("ahead")) motor.aimBeside(number(request, "yaw"), number(request, "pitch"),
+                    Math.clamp(number(request, "ahead"), 0, 90), Math.clamp(number(request, "most"), 0, 90));
                 else if (request.has("yaw")) motor.aimAlong(number(request, "yaw"), number(request, "pitch"));
                 else motor.aimAt(new Vec3(number(request, "x"), number(request, "y"), number(request, "z")),
                     request.has("room") ? Math.clamp(number(request, "room"), 0.005, 1) : AIM_ROOM);
             }
+            // where the eyes are, only to be drawn
+            case "gaze" -> eyes.at(number(request, "yaw"), number(request, "pitch"), request.get("doing").getAsInt());
             case "hold" -> {
                 Set<Motor.Key> keys = EnumSet.noneOf(Motor.Key.class);
-                else if (request.has("ahead")) motor.aimBeside(number(request, "yaw"), number(request, "pitch"),
-                    Math.clamp(number(request, "ahead"), 0, 90), Math.clamp(number(request, "most"), 0, 90));
                 for (JsonElement key : request.getAsJsonArray("keys")) {
                     keys.add(Motor.Key.valueOf(key.getAsString().toUpperCase(Locale.ROOT)));
                 }
@@ -557,7 +565,10 @@ public final class MindcraftClient implements ClientModInitializer {
     private static int command(String text) {
         if (text.isEmpty()) {
             say("[bot] /bot <message> talks to the bot, /bot stop stops it, /bot resume lets it carry on. "
-                + "/bot see-all lets it know everything that is loaded, /bot sight only what you could see.");
+                + "/bot see-all lets it know everything that is loaded, /bot sight only what you could see. /bot eyes shows where it looks.");
+        } else if (text.equals("eyes")) {
+            showEyes(!eyes.on());
+            say(eyes.on() ? "[bot] A circle shows where its eyes are while it looks for something. /bot eyes hides it." : "[bot] The circle is hidden.");
         } else if (text.equals("see-all") || text.equals("sight")) {
             vision(text.equals("see-all"));
         } else if (text.equals("stop")) {
@@ -577,6 +588,15 @@ public final class MindcraftClient implements ClientModInitializer {
             link.send(event);
         }
         return 1;
+    }
+
+    /** Shows where the eyes of the bot are, or no longer. Node says it only as long as it is shown. Also for the test client. */
+    public static void showEyes(boolean show) {
+        eyes.show(show);
+        JsonObject event = new JsonObject();
+        event.addProperty("event", "eyes");
+        event.addProperty("on", show);
+        if (link.connected()) link.send(event);
     }
 
     /** The owner wants the other vision mode. */

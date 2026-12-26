@@ -91,6 +91,7 @@ Any other app that can start a local (stdio) MCP server works the same way: comm
 | `/bot stop` | Stop it |
 | `/bot resume` | Let it carry on with what it was doing |
 | `/bot see-all`, `/bot sight` | Let it know what is behind walls too, or only what you could see: see [See-all](#see-all) |
+| `/bot eyes` | Show a small circle where its eyes are while it looks for something, or hide it again |
 | any key, click, scroll or mouse movement | You have control again, at once |
 | T or / | Chat: the bot waits, and goes on when you close it |
 | Alt, Alt+Tab, Windows key | Switch to another app. The bot plays on, also when the game is minimized |
@@ -193,11 +194,13 @@ leave and come back, because it cannot tell whether that is the same world.
 
 ## How it looks around
 
-When it does not see what it looks for, it turns its head round in one movement, and as soon as the thing comes into view the
-head slows down and rests with it well on the screen. The crosshair goes onto it only when you ask to look at exactly that
+Its eyes move by themselves, apart from the crosshair. When it does not see what it looks for, the eyes go to one side of the screen
+and the head follows in one movement. As soon as the thing comes into view the head slows down, the eyes jump onto it, and a moment
+later it knows what it is. The head rests with it well on the screen. What is on the screen already it only looks at with its eyes, and
+the view stays still. `/bot eyes` shows where they are: faint while they wait, yellow when they go to something, green when it knows it. The crosshair goes onto it only when you ask to look at exactly that
 thing, or when it digs or clicks it. How quick its eyes and hands are is in `human_limits.json` in the main folder: the reaction time, how
-fast the head turns, how much that varies, how long it takes to speed up and to come to rest, and how far from the middle of
-the screen a thing may stay. Each number is explained at the
+fast the head turns, how much that varies, how long it takes to speed up and to come to rest, how far from the middle of
+the screen a thing may stay, and how soon the eyes are on it and know it. Each number is explained at the
 top of that file. Change one and save: it holds from the next look on, with nothing to restart. If something in the file is
 wrong, mindcraft says what in its window and goes on with the numbers from before.
 

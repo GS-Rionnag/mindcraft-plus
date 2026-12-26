@@ -197,6 +197,7 @@ public final class DevDriver implements ClientModInitializer {
         String port = System.getenv("MINDCRAFT_DEV_PORT");
         if (port == null) return;
         FineTimer.keep();
+        MindcraftClient.showEyes(true); // whoever watches a test wants to see them
         ClientTickEvents.END_CLIENT_TICK.register(DevDriver::watchHead);
         ClientTickEvents.END_CLIENT_TICK.register(minecraft -> tick_pace.beat());
         String pace_file = System.getenv("MINDCRAFT_DEV_PACE_FILE");
@@ -320,6 +321,7 @@ public final class DevDriver implements ClientModInitializer {
                 answer.addProperty("ticks", taken[2]);
             }
             case "resize" -> GLFW.glfwSetWindowSize(window, number(request, "width"), number(request, "height"));
+            case "eyes" -> MindcraftClient.showEyes(request.get("on").getAsBoolean());
             case "lag" -> lag = number(request, "ms");
             case "gui_scale" -> {
                 minecraft.options.guiScale().set(number(request, "scale"));

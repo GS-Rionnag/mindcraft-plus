@@ -37,11 +37,13 @@ export class ClientBody extends EventEmitter {
         this.has_control = false;
         this.sees_all = false;
         this.vision_id = 0; // another one after each switch
+        this.shows_gaze = false; // whether the owner wants to see where the eyes are
         this.regions = new Map(); // when each part of the world was asked for, by place
         this.memory = this.sight_memory = new WorldMemory(); // what was seen, also what is out of view now
         link.on('connected', hello => {
             this.player = hello.player;
             this._vision(hello);
+            this.shows_gaze = !!hello.eyes;
             this.emit('connected');
         });
         link.on('disconnected', () => {
@@ -59,6 +61,8 @@ export class ClientBody extends EventEmitter {
                 this.memory.learn({ ...event, entities: event.entities?.map(named) });
             } else if (event.event === 'vision') {
                 this._vision(event);
+            } else if (event.event === 'eyes') {
+                this.shows_gaze = event.on;
             } else if (event.event === 'control') {
                 this._control(event.bot, event.reason);
             } else if (['message', 'stop', 'resume'].includes(event.event)) {
@@ -280,6 +284,14 @@ export class ClientBody extends EventEmitter {
      */
     lookRound({ turn, pitch, speed, varies, drift, speed_up, slow_down }) {
         return this.link.ask('aim', { turn, pitch, speed, varies, drift, speed_up, slow_down });
+    }
+
+    /**
+     * Draws a circle where the eyes are. Only while shows_gaze is true, as the owner has to want it.
+     * @param {{yaw, pitch, doing}} gaze - a direction in the world. doing: 0 when they wait or jump, 1 when they are on something or go there, 2 when they know it.
+     */
+    showGaze({ yaw, pitch, doing }) {
+        this.link.ask('gaze', { yaw, pitch, doing }).catch(() => {}); // the owner took over, or the game is gone
     }
 
     /** Shows a line to the owner only. What is said with see-all is kept out of the game's log file. */
