@@ -117,10 +117,19 @@ const away = (distance) => async () => {
     return done && went >= distance - 0.2 && went < distance + 4 && Math.abs(now.y + 60) < 0.01 ? null : `${went.toFixed(1)} blocks at y ${now.y.toFixed(1)}: ${flat(text)}`;
 };
 
+/** Gets away with the friend right in front of it. */
+const awayFrom = (distance) => async () => {
+    let wrong = null;
+    const { least } = await watched(async () => { wrong = await away(distance)(); });
+    return wrong ?? (least > 1.8 ? null : `came as near to them as ${least.toFixed(1)} blocks`);
+};
+
 /** What each builds, and what it does: null when it went well, else what went wrong. */
 const SCENES = {
     walk: [[`tp ${FRIEND} 0.5 -60 4.5`], () => followed(() => friend.go([[0.5, 14], [9, 14], [9, 4]]))],
     run: [[`tp ${FRIEND} 0.5 -60 4.5`], () => followed(() => friend.go([[-3.5, 13], [-14, 13], [-14, 0]], { sprint: true }))],
+    // as people travel. They are hardly ever seen on the ground then
+    'run and jump': [[`tp ${FRIEND} 0.5 -60 4.5`], () => followed(() => friend.go([[0.5, 14], [-14, 13], [-14, -12], [10, -12]], { sprint: true, jumps: true }), { most: 20 })],
     // the friend jumps it, and it finds a way of its own
     gap: [[`tp ${FRIEND} 0.5 -60 4.5`, 'fill -7 -63 8 7 -61 9 air'], () => followed(async () => {
         await friend.go([[0.5, 7.5, 'jump'], [0.5, 15]], { sprint: true });
@@ -158,6 +167,7 @@ const SCENES = {
         return takenOver(ended);
     }],
     away: [[`tp ${FRIEND} 3.5 -60 4.5`], away(8)],
+    'away from who is in front': [[`tp ${FRIEND} 0.5 -60 4.5`], awayFrom(8)],
     // open only to the west, past a pit
     'away from between walls': [[`tp ${FRIEND} 3.5 -60 8.5`, 'fill -4 -60 -3 3 -57 -3 stone', 'fill 3 -60 -3 3 -57 3 stone', 'fill -4 -60 3 3 -57 3 stone',
         'fill -3 -63 -2 -3 -61 0 air'], away(8)],

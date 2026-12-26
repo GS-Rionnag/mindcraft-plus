@@ -1,7 +1,6 @@
 import { distance, findSomebody, flatDistance, settle, yawTo } from './look.js';
 import { Companion } from './follow.js';
 import { PICKED_UP_AFTER, entries, listed, throwOut } from './items.js';
-import { itemCounts } from './hands.js';
 import { groundAt } from './track.js';
 import { OUT_OF_REACH, planToss } from './toss.js';
 
@@ -14,12 +13,16 @@ const TRIES = 6;
 const PATIENCE = 60000; // ms for them to stand still
 const FAR = 64;
 const ROUND = 8; // places around them to throw from
-const LIES = 3; // blocks from them. What lies further off is something else
+const LIES = 3; // blocks from where they stood. What lies further off is something else
+const POCKETS = 36; // slots of the hotbar and the inventory. After them come the armour and the off hand
+const COMES_BACK = 10; // states
 
 class Giver extends Companion {
     constructor(ctx, found) {
         super(ctx, found);
         const { memory } = this.body;
+        this.thrown_to = null; // where they were at the last throw
+        this.blocked_at = null; // where they were when it found no way to them
         this.world = { get: (x, y, z) => memory.get(x, y, z) };
     }
 
@@ -37,7 +40,10 @@ class Giver extends Companion {
         const barred = []; // places it could not get to, or not throw from after all
         let reason = null;
         for (let tries = 0; tries < TRIES; tries++) {
-            if (!await this._toStanding(until)) return track.in_view ? `${track.name} does not stand still` : this.lostText();
+            if (!await this._toStanding(until)) {
+                if (this._isBlocked()) break;
+                return track.in_view ? `${track.name} does not stand still` : this.lostText();
+            }
             const state = await this.ctx.nextState();
             if (this.gap(state) < NEAREST) await this._backUp(state);
             const now = await this._atRest();
@@ -48,6 +54,7 @@ class Giver extends Companion {
             if (spot) {
                 barred.push(spot);
                 ({ reason = null } = await this.walk(() => ({ ...spot, radius: 0.5 }), () => track.moving && track.in_view, 20));
+                if (reason && this._isBlocked()) break; // no way to them, and none to where one could throw from
                 continue;
             }
             await this.body.aimAlong(plan.yaw, plan.pitch);
@@ -95,11 +102,16 @@ class Giver extends Companion {
                 await this.stepAside(state);
                 continue;
             }
-            if (distance(state, track.ground) > NEAR + 1 && this.blocked_at !== track.ground) {
+            if (distance(state, track.ground) > NEAR + 1 && !this._isBlocked()) {
                 still = 0;
                 const { reason } = await this.walk(() => ({ ...track.ground, radius: track.in_view ? NEAR : 1 }),
                     now => Date.now() > until || track.in_view && !!track.comesAt(now, 2.5), 60);
-                if (reason) this.blocked_at = track.ground; // it may still throw something there from here
+                this.blocked_at = reason ? track.ground : null; // it may still throw something there from here
+                continue;
+            }
+            if (this.isDrowning(state)) {
+                await this.breathe();
+                still = 0;
                 continue;
             }
             await this.rest(state);
@@ -107,6 +119,11 @@ class Giver extends Companion {
             still = track.moving ? 0 : still + 1;
         }
         return true;
+    }
+
+    /** Whether it found no way to them, and they are still there. */
+    _isBlocked() {
+        return !!this.blocked_at && distance(this.blocked_at, this.track.ground) < 1;
     }
 
     /** A step or two away from them. */
@@ -150,71 +167,121 @@ class Giver extends Companion {
         return spots.sort((a, b) => b.sure - a.sure || distance(a, state) - distance(b, state))[0] ?? null;
     }
 
-    /** Those of some entities that are items of these names near them. */
+    /** Those of some entities that are items of these names near where they stood at the throw. They may have walked on since. */
     lying(entities, names) {
-        return entities.filter(entity => entity.type === 'item' && names.includes(entity.item) && flatDistance(entity, this.track.at) < LIES);
+        return entities.filter(entity => entity.type === 'item' && names.includes(entity.item) && flatDistance(entity, this.thrown_to) < LIES);
+    }
+}
+
+/** What can be given, and what cannot since it is worn or in the off hand: {has, worn}, each {name: count}. */
+function sorted({ items }) {
+    const [has, worn] = [{}, {}];
+    for (const { slot, name, count } of items) {
+        const counts = slot < POCKETS ? has : worn;
+        counts[name] = (counts[name] ?? 0) + count;
+    }
+    return { has, worn };
+}
+
+/** Counts what goes out, throw by throw: what it picks up on the way to them would else hide some of it. */
+class Gift {
+    constructor(ctx, player_name, some) {
+        this.ctx = ctx;
+        this.player_name = player_name;
+        this.some = some; // [{name, count}]
+        this.thrown = {};
+        this.start = null; // what it had before the throw that is going on
+        this.has = null; // what it had when that was last looked at
+    }
+
+    /** What is still to go, as [[name, count], ...]. */
+    get left() {
+        return this.some.map(({ name, count }) => [name, count - (this.thrown[name] ?? 0)]).filter(([, count]) => count > 0);
+    }
+
+    async begin() {
+        this.start = sorted(await this.ctx.body.inventory()).has;
+        this.ctx.check();
+    }
+
+    /** Takes in what is gone since begin(). It has to be told even when the task was stopped, so nothing here ends it. */
+    async add() {
+        const { start } = this;
+        if (!start) return;
+        this.has = sorted(await this.ctx.body.inventory()).has;
+        this.start = null;
+        for (const { name } of this.some) this.thrown[name] = (this.thrown[name] ?? 0) + Math.max(0, (start[name] ?? 0) - (this.has[name] ?? 0));
+        this.ctx.left({ player_name: this.player_name, items: Object.fromEntries(this.left) }); // or /bot resume gives it all again
     }
 }
 
 /** Task: give items to a player. Params: player_name, items as {name: count}. */
 export async function givePlayer(ctx, { player_name, items }) {
     if (player_name.toLowerCase() === ctx.body.player?.toLowerCase()) return ctx.fail('That is you.');
-    const before = await itemCounts(ctx);
-    const wanted = entries(items).map(([name, count]) => ({ name, asked: count, count: Math.min(count, before[name] ?? 0) }));
-    for (const { name, count } of wanted) if (!count) ctx.fail(`You have no ${name} to give.`);
+    if (!entries(items).length) return ctx.log(`You threw it all to ${player_name} already, before you were stopped. Nothing is left to give.`);
+    const { has, worn } = sorted(await ctx.body.inventory());
+    ctx.check();
+    const wanted = entries(items).map(([name, count]) => ({ name, asked: count, count: Math.min(count, has[name] ?? 0) }));
+    for (const { name, count } of wanted) {
+        if (count) continue;
+        ctx.fail(worn[name] ? `You wear the ${name} or have it in your off hand, and can give only what is in your inventory.` : `You have no ${name} to give.`);
+    }
     const some = wanted.filter(({ count }) => count);
     if (!some.length) return;
     const found = await findSomebody(ctx, { player: player_name }, FAR);
     if (!found) return;
     const giver = new Giver(ctx, found);
-    const names = some.map(({ name }) => name);
-    const thrown = {}; // by what is gone from the inventory
-    const count = async () => {
-        const now = await itemCounts(ctx);
-        for (const { name } of some) thrown[name] = Math.max(0, before[name] - (now[name] ?? 0));
-    };
+    const gift = new Gift(ctx, player_name, some);
+    const { thrown } = gift;
     let problem = null, others = new Set();
     try {
-        for (let tries = 0; tries < TRIES; tries++) {
-            const left = some.map(({ name, count: all }) => [name, all - (thrown[name] ?? 0)]).filter(([, rest]) => rest > 0);
-            if (!left.length) break;
+        for (let tries = 0; tries < TRIES && gift.left.length; tries++) {
             problem = await giver.reach();
             if (problem) break;
             if (!tries) others = new Set(ctx.body.memory.entities.map(({ id }) => id));
             const stood = await giver.ctx.nextState();
-            await throwOut(giver.ctx, left, () => giver._ready(stood));
-            await count();
+            giver.thrown_to = giver.track.at;
+            await gift.begin();
+            await throwOut(giver.ctx, gift.left, () => giver._ready(stood));
+            await gift.add();
+            ctx.check();
         }
+        if (listed(thrown)) await report(ctx, giver, { gift, others });
     } catch (error) {
-        // the owner took over in the middle of it, or the screen closed
-        const now = await ctx.body.inventory().catch(() => null);
-        if (now) {
-            const has = (name) => now.items.filter(item => item.name === name).reduce((sum, item) => sum + item.count, 0);
-            const gone = Object.fromEntries(names.map(name => [name, Math.max(0, before[name] - has(name))]));
-            if (listed(gone)) ctx.log(`You threw ${listed(gone)} to ${found.name} before it ended.`);
-        }
+        // The owner took over in the middle of it, or the screen closed. What was on the cursor then comes back a moment later. While
+        // the bot has the controls still, they are not to wait for that
+        for (let i = 0; gift.start && !ctx.body.has_control && i < COMES_BACK; i++) await ctx.body.nextState().catch(() => {});
+        await gift.add().catch(() => {});
+        if (listed(thrown)) ctx.log(`You threw ${listed(thrown)} to ${found.name} before it ended.${gift.left.length ? '' : ' That was all of it.'}`);
         throw error;
     }
-    if (listed(thrown)) await report(ctx, giver, { some, thrown, before, count, others });
+    const left = listed(Object.fromEntries(gift.left));
     if (problem) ctx.fail(`${listed(thrown) ? 'The rest you still have' : `You gave ${giver.track.name} nothing, and still have it all`}: ${problem.replace(/\.$/, '')}.`);
-    for (const { name, asked, count: all } of some) if (all < asked && thrown[name] === all) ctx.fail(`That was all the ${name} you had, of the ${asked} asked for.`);
+    else if (left) ctx.fail(`${left} did not go, and you still have it.`);
+    for (const { name, asked, count } of some) {
+        if (count < asked && thrown[name] >= count) ctx.fail(`That was all the ${name} you had${worn[name] ? ' in your inventory' : ''}, of the ${asked} asked for.`);
+    }
 }
 
 /** Watches for a moment what becomes of the items, without going near them, and tells it. */
-async function report(ctx, giver, { some, thrown, before, count, others }) {
-    const names = some.map(({ name }) => name);
+async function report(ctx, giver, { gift, others }) {
     const { track } = giver;
+    const { thrown } = gift;
+    const names = gift.some.map(({ name }) => name);
     const fresh = (entities) => giver.lying(entities, names).filter(({ id }) => !others.has(id));
     for (let i = 0; i < PICKED_UP_AFTER + 10; i++) await giver.ctx.nextState();
     const seen = fresh(ctx.body.memory.entities).length > 0;
     const lie = fresh((await ctx.body.view()).entities);
+    const { has } = sorted(await ctx.body.inventory());
     ctx.check();
     const threw = listed(thrown);
-    await count();
-    const rest = names.map(name => `${before[name] - thrown[name]} ${name}`).join(', ');
-    if (listed(thrown) !== threw) ctx.fail(`You threw ${threw}, and some of it came back to you.`);
-    if (!listed(thrown)) return;
+    const back = Object.fromEntries(names.map(name => [name, Math.min(thrown[name] ?? 0, Math.max(0, (has[name] ?? 0) - (gift.has[name] ?? 0)))]));
+    const rest = names.map(name => `${has[name] ?? 0} ${name}`).join(', ');
+    if (listed(back)) {
+        ctx.fail(`You threw ${threw}, and ${listed(back)} came back to you.`);
+        if (names.every(name => back[name] >= (thrown[name] ?? 0))) return;
+    }
     const what = lie.length ? `They lie at (${[lie[0].x, lie[0].y, lie[0].z].map(Math.floor).join(', ')}), ${flatDistance(lie[0], track.at).toFixed(1)} blocks from them, and are not picked up yet`
         : seen ? 'They are gone from the ground, so they were most likely picked up' : 'You did not see where they landed';
-    ctx.log(`You threw ${listed(thrown)} to ${track.name}. ${what}. You have ${rest} left.`);
+    ctx.log(`You threw ${listed(Object.fromEntries(names.map(name => [name, (thrown[name] ?? 0) - back[name]])))} to ${track.name}. ${what}. You have ${rest} left.`);
 }

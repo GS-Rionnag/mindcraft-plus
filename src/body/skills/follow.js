@@ -1,6 +1,7 @@
 import { distance, findSomebody, flatDistance, seenAgo, yawTo } from './look.js';
 import { lineOver } from './ground.js';
 import { Track, groundAt } from './track.js';
+import { isDrowning, isUnderWater } from './air.js';
 import { travel } from './travel.js';
 
 // Staying near somebody, as a friend would. travel() does the walking, and is given a point on the way they took.
@@ -10,6 +11,13 @@ const SETS_OFF = 1; // blocks further away than it is to keep, before it goes af
 const TOO_NEAR = 1.4;
 const BEHIND = 1; // blocks nearer than it is to keep, where it walks behind them
 const LEAVES_VIEW = 35; // degrees to the side. One sees about 50
+const TOP_OF_VIEW = 28; // degrees up or down. One sees 35
+const IN_SIGHT = 22; // the same, for where it turns to then
+const STEADY = 6; // degrees that they may be off the middle of the view as it walks behind them
+const RUNS = 1.5; // blocks further away than it is to keep, to run
+const SLIDES = 0.4; // blocks that it goes on after letting go. Nearer than it is to keep, there is no time to turn round for who comes back
+const OPEN = 8; // states with a clear way to them, before it leaves the way travel() has planned
+const STUCK = 30; // states without getting on
 const ASIDE = 1.2; // blocks off the line of somebody who comes by. Two bodies are 0.6 wide
 const COMING = 10; // blocks. From nearer it lets somebody who comes to it come, as walking at each other leaves no time to get aside
 const DOWN = 55; // degrees, to see the ground beside its own feet and as much as can be of who comes
@@ -26,6 +34,12 @@ const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
 const clamp = (value, low, high) => Math.min(Math.max(value, low), high);
 const at = ({ x, y, z }) => `(${[x, y, z].map(Math.floor).join(', ')})`;
 const heading = ({ x, z }) => ['south', 'south-west', 'west', 'north-west', 'north', 'north-east', 'east', 'south-east'][((Math.round(Math.atan2(-x, z) / Math.PI * 4) % 8) + 8) % 8];
+
+/** The pitch nearest to one in which somebody is well in view. */
+function pitchFor(state, there, pitch, within = IN_SIGHT) {
+    const to = Math.atan2(state.y + 1.62 - there.y - 0.9, flatDistance(state, there)) * 180 / Math.PI;
+    return clamp(pitch, Math.max(to - within, -80), Math.min(to + within, 80));
+}
 
 /** Thrown out of a walk that is no longer wanted. */
 class Leave extends Error {}
@@ -95,6 +109,23 @@ export class Companion {
         return this.hold(state.in_water && !state.on_ground ? ['jump'] : []);
     }
 
+    /** Gets to where there is air: on to them if they have some, else wherever it knows of any. */
+    async breathe() {
+        const { track } = this;
+        const have_air = () => track.in_view && !isUnderWater(this.body.memory, track.ground);
+        if (have_air()) {
+            await this.walk(() => ({ ...track.ground, radius: 1 }), state => !have_air() || distance(track.at, state) < TOO_NEAR
+                || !isUnderWater(this.body.memory, state), SEARCH);
+        }
+        const { x, y, z, ...state } = await this.ctx.nextState();
+        if (this.isDrowning({ x, y, z, ...state })) await travel(this.ctx, () => ({ x, y, z, radius: 1 }));
+        this.held = '';
+    }
+
+    isDrowning(state) {
+        return isDrowning(this.body.memory, state);
+    }
+
     /** Walks until watch gives something, see travelUntil. */
     async walk(goal, watch, search) {
         const result = await travelUntil(this.ctx, goal, watch, { search, stay: true }); // rest() keeps it afloat
@@ -107,12 +138,15 @@ export class Companion {
         const { at: there } = this.track;
         if (flatDistance(state, there) < 0.5) return; // over or under it, where a direction means nothing
         const yaw = yawTo(state, there);
-        if (Math.abs(wrap(yaw - (this.facing ?? state.yaw))) < LEAVES_VIEW) {
-            if (this.facing !== undefined && state.aimed) this.facing = undefined;
+        const pitch = this.facing_pitch ?? state.pitch;
+        const above = pitchFor(state, there, pitch, TOP_OF_VIEW) !== pitch;
+        if (!above && Math.abs(wrap(yaw - (this.facing ?? state.yaw))) < LEAVES_VIEW) {
+            if (this.facing !== undefined && state.aimed) this.facing = this.facing_pitch = undefined;
             return;
         }
         this.facing = yaw;
-        await this.body.aimAlong(yaw, clamp(state.pitch, -10, 25));
+        this.facing_pitch = pitchFor(state, there, clamp(state.pitch, -10, 25));
+        await this.body.aimAlong(yaw, this.facing_pitch);
     }
 
     /** Waits until they come into view, for as long as it takes to turn there and look. @returns {Promise<boolean>} */
@@ -136,7 +170,7 @@ export class Companion {
             turned += Math.abs(wrap(state.yaw - yaw));
         }
         if (!this.track.in_view) return this._seenAfterTurn();
-        await this.body.aimAlong(yawTo(state, this.track.at), pitch);
+        await this.body.aimAlong(yawTo(state, this.track.at), pitchFor(state, this.track.at, pitch));
         // the ground over there too, or travel() goes back the way it knows
         for (let i = 0, after = 0; i < 45 && after < LOOK_STATES; i++) if ((await this.ctx.nextState()).aimed) after++;
         return this.track.in_view;
@@ -153,8 +187,9 @@ export class Companion {
         let state = await this.ctx.nextState();
         await this.rest(state);
         const went = { x: track.at.x + velocity.x * 15, y: track.at.y, z: track.at.z + velocity.z * 15 };
-        if (Math.abs(wrap(yawTo(state, went) - state.yaw)) > 20) {
-            await this.body.aimAlong(yawTo(state, went), clamp(state.pitch, -10, 25));
+        const pitch = pitchFor(state, went, clamp(state.pitch, -10, 25));
+        if (Math.abs(wrap(yawTo(state, went) - state.yaw)) > 20 || Math.abs(pitch - state.pitch) > 20) {
+            await this.body.aimAlong(yawTo(state, went), pitch);
             if (await this._seenAfterTurn()) return true;
         }
         // in one go: to where they were, and on without a stop
@@ -325,7 +360,14 @@ class Follower extends Companion {
             if (!track.in_view) {
                 if (await this.regain(() => this.over())) continue;
                 if (this.over()) break;
+                if (this.isDrowning(await this.ctx.nextState())) await this.breathe();
+                if (track.in_view) continue;
                 return this.ctx.fail(this.lostText());
+            }
+            // they are near, or it waits for them, and it is under a roof in the water
+            if (this.isDrowning(state) && (this.gap(state) <= this.keep + SETS_OFF || this._isWaiting())) {
+                await this.breathe();
+                continue;
             }
             const comes = track.comesAt(state);
             if (comes) {
@@ -356,6 +398,7 @@ class Follower extends Companion {
             await this.keepInView(state);
         }
         await this.hold([]);
+        if (this.isDrowning(await this.ctx.nextState())) await this.breathe();
         const state = await this.ctx.nextState();
         this.ctx.log(`You followed ${track.name} for ${this.seconds} seconds. They are at ${at(track.at)}, ${distance(track.at, state).toFixed(0)} blocks from you.`);
     }
@@ -374,6 +417,51 @@ class Follower extends Companion {
         return { ...track.ground, radius: this.keep };
     }
 
+    /** Whether nothing is in the way straight to them, but for steps. */
+    _isOpen(state) {
+        const { track } = this;
+        if (!track.in_view || !state.on_ground || state.in_water || track.states < (this.stuck_until ?? 0)) return false;
+        return !lineOver(this.body.memory, state, track.ground, 0.1).problem && Math.abs(state.y - track.ground.y) < 4;
+    }
+
+    /**
+     * Walks behind them while nothing is in the way, with the view on them. travel() looks at the middle of the next block of its way,
+     * which so near is now left and now right of them.
+     * @returns {Promise<{left?: *, reason?: null}>} as travelUntil. left is 'way' when travel() has to go on.
+     */
+    async _walkBehind(watch) {
+        const { track } = this;
+        let aimed = null, from = null, since = 0;
+        for (;;) {
+            const state = await this.ctx.nextState();
+            // in the air there is nothing to decide
+            if (!state.on_ground && !state.in_water && !state.climbing) continue;
+            const left = watch(state);
+            const gap = this.gap(state);
+            if (left || gap <= this.keep + (track.moving ? -SLIDES : SLIDES)) {
+                await this.hold([]);
+                return left ? { left } : { reason: null };
+            }
+            if (!from || flatDistance(from, state) > 0.5) [from, since] = [state, track.states];
+            if (track.states - since > STUCK) this.stuck_until = track.states + WAIT;
+            if (!this._isOpen(state)) {
+                await this.hold([]);
+                return { left: 'way' };
+            }
+            const yaw = yawTo(state, track.ground), pitch = pitchFor(state, track.at, clamp(aimed?.pitch ?? state.pitch, 10, 30));
+            if (!aimed || Math.abs(wrap(yaw - aimed.yaw)) > STEADY || Math.abs(pitch - aimed.pitch) > STEADY) {
+                aimed = { yaw, pitch };
+                await this.body.aimAlong(yaw, pitch);
+            }
+            const keys = keysTowards(state.yaw, { x: track.ground.x - state.x, z: track.ground.z - state.z });
+            const runs = keys.join() === 'forward' && state.food > 6 && gap > this.keep + (this.held.includes('sprint') ? RUNS / 3 : RUNS);
+            const [rise] = lineOver(this.body.memory, state, track.ground).rises;
+            if (runs) keys.push('sprint');
+            if (rise <= (runs ? 1.3 : 0.8)) keys.push('jump');
+            await this.hold(keys);
+        }
+    }
+
     /** @returns {Promise<string | null>} why there is no way, or null when it is near them, or something else comes first. */
     async _goAfter() {
         const { track } = this;
@@ -386,8 +474,18 @@ class Follower extends Companion {
             if (track.in_view && (track.comesAt(state, COMING) || distance(track.at, state) < TOO_NEAR)) return 'near';
             return walked > SEARCH + 2 * this.keep ? 'far' : this.over();
         };
-        const { left, reason } = await this.walk(() => this._goal(now), watch, Infinity);
-        this.facing = undefined;
+        let open = 0;
+        const opens = (state) => {
+            open = this._isOpen(state) ? open + 1 : 0;
+            return open > OPEN ? 'open' : null;
+        };
+        let left, reason;
+        do {
+            open = 0;
+            ({ left, reason } = this._isOpen(now) ? await this._walkBehind(watch)
+                : await this.walk(() => this._goal(now), (state) => watch(state) || opens(state), Infinity));
+        } while (left === 'open' || left === 'way');
+        this.facing = this.facing_pitch = undefined;
         if (left === 'far') return `you walked ${SEARCH} blocks and found no way`;
         // they went on meanwhile, so that says nothing about where they are now
         return reason && distance(from, track.ground) < 1 && !track.moving ? reason : null;

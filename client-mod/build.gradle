@@ -84,3 +84,65 @@ tasks.register('checkInputOnlyCatches', InputOnlyFixtures) {
 tasks.named('check') { dependsOn 'checkInputOnly', 'checkInputOnlyCatches', 'devClasses' }
 // not even a jar comes out of code that breaks the rule
 tasks.named('jar') { dependsOn 'checkInputOnly' }
+
+// What it takes to start the test client without Gradle: java, and a file with all its arguments. tests/client/lib/build.js reads it.
+// The mods are copied to a folder named by what is in them, so a game that runs is not disturbed by the next build, and games
+// with different mods can run at once.
+tasks.register('devClient') {
+    description = 'Builds the test client and writes down how java starts it.'
+    dependsOn 'devClasses', 'configureClientLaunch'
+    def game = tasks.named('runDevClient')
+    def store = file(findProperty('devClientStore') ?: layout.buildDirectory.dir('dev-client'))
+    def answer = findProperty('devClientAnswer')
+    def own = projectDir
+    def folders = ['mod': sourceSets.main.output, 'dev': sourceSets.dev.output]
+    def config = file('.gradle/loom-cache/launch.cfg')
+    doLast {
+        def digest = java.security.MessageDigest.getInstance('SHA-256')
+        def parts = folders.collectEntries { name, output -> [name, output.files.findAll { it.exists() }] }
+        parts.each { name, dirs ->
+            dirs.each { dir ->
+                dir.eachFileRecurse(groovy.io.FileType.FILES) {
+                    digest.update("${name}/${dir.relativePath(it)}\0".bytes)
+                    digest.update(it.bytes)
+                }
+            }
+        }
+        def home = new File(store, digest.digest().encodeHex().toString().substring(0, 16))
+        parts.each { name, dirs -> if (!new File(home, name).exists()) {
+            def fresh = new File(home, "${name}.new")
+            ant.copy(todir: fresh) { dirs.each { fileset(dir: it) } }
+            fresh.renameTo(new File(home, name))
+        } }
+        // what loom made in this project has to be there as long as the copy is
+        def keep = { File jar ->
+            if (!jar.path.startsWith(own.path)) return jar
+            def copy = new File(store, "lib/${jar.name}")
+            if (!copy.exists() || copy.length() != jar.length()) {
+                copy.parentFile.mkdirs()
+                def fresh = new File(copy.path + '.' + ProcessHandle.current().pid())
+                fresh.bytes = jar.bytes
+                if (!fresh.renameTo(copy)) fresh.delete()
+            }
+            return copy
+        }
+        def settings = [:].withDefault { [] }
+        def section = null
+        config.eachLine { line ->
+            if (line ==~ /\S.*/) section = line.trim()
+            else if (line.trim()) settings[section] << line.trim()
+        }
+        def run = game.get()
+        def outputs = parts.values().flatten() as Set
+        def classpath = ['mod', 'dev'].collect { new File(home, it) } + run.classpath.files.findAll { it.isFile() && !outputs.contains(it) }.collect(keep)
+        def properties = (settings.commonProperties + settings.clientProperties).findAll { !it.startsWith('fabric.classPathGroups=') }
+            .collect { it.startsWith('log4j.configurationFile=') ? 'log4j.configurationFile=' + keep(new File(it.split('=', 2)[1])) : it }
+        def jvm = properties.collect { "-D$it" } + run.allJvmArgs.findAll { !it.startsWith('-Dfabric.dli.') && !it.startsWith('@') }
+        def words = jvm + ['-cp', classpath.join(File.pathSeparator)]
+        new File(home, 'java.args').text = words.collect { '"' + "$it".replace('\\', '\\\\').replace('"', '\\"') + '"' }.join('\n')
+        def text = groovy.json.JsonOutput.toJson([java: run.javaLauncher.get().executablePath.asFile.path, file: new File(home, 'java.args').path,
+            main: 'net.fabricmc.loader.impl.launch.knot.KnotClient', args: settings.clientArgs])
+        new File(answer ?: new File(home, 'client.json').path).text = text
+        println "The test client is in $home"
+    }
+}

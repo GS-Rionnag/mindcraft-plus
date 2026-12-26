@@ -72,6 +72,23 @@ test('saving again copies only what changed, and drops what is gone', () => {
     assert.ok(!existsSync('sessions/files/bots/bo'));
 });
 
+test('loading a session keeps what outside agents may not use from see-all', () => {
+    const TOLD = 'bots/hal/not_in_sight.json';
+    botFiles('hal');
+    const agents = [{ name: 'hal', settings: settingsFor('hal') }];
+    sessions.saveSession({ name: 'told-none', world: WORLD, agents });
+    write(TOLD, 'salt\nfirst\n');
+    sessions.saveSession({ name: 'told-first', world: WORLD, agents });
+    write(TOLD, 'salt\nfirst\nsecond\n');
+    sessions.restoreSession('told-none');
+    assert.equal(read(TOLD), 'salt\nfirst\nsecond\n');
+    sessions.restoreSession('told-first');
+    assert.equal(read(TOLD), 'salt\nfirst\nsecond\n', 'that is not only what the session knows');
+    write(TOLD, 'other\nthird\n');
+    sessions.restoreSession('told-first');
+    assert.equal(read(TOLD), 'salt\nfirst\n', 'hashes of another salt cannot be added');
+});
+
 test('an agent\'s output log is saved by adding what is new to its copy', () => {
     const agents = [{ name: 'log', settings: settingsFor('log') }];
     const big = 'x'.repeat(10000) + '\n';
@@ -155,7 +172,6 @@ test('the firehose is saved by adding to its copy, and carried on from a save', 
 
 // ---- the MindServer ----
 
-const PORT = 8141;
 /** Stands in for what starts and stops agent processes: it only notes what it was asked, and registers the agent. */
 const control = {
     created: [], destroyed: [],
@@ -167,7 +183,10 @@ const control = {
     },
     async destroyAgentAndWait(name) { this.destroyed.push(name); },
 };
-mindserver.createMindServer(false, PORT, { agent_control: control, autosave_ms: 60 });
+// a free port: with a fixed one, two runs on one machine met on it and hung
+const server = mindserver.createMindServer(false, 0, { agent_control: control, autosave_ms: 60 });
+await new Promise((resolve, reject) => { server.once('listening', resolve); server.once('error', reject); });
+const PORT = server.address().port;
 const socket = connect(`http://localhost:${PORT}`);
 await new Promise(resolve => socket.on('connect', resolve));
 const ask = (event, ...args) => new Promise(resolve => socket.emit(event, ...args, resolve));
@@ -182,6 +201,7 @@ test('the MindServer saves the agents it holds, with their settings as they are 
     mindserver.registerAgent(settingsFor('dee'));
     mindserver.registerAgent(settingsFor('eli', { port: 25566 }));
     socket.emit('bot-output', 'dee', 'hello from dee');
+    socket.emit('bot-output', 'dee', 'only see-all knows this', false);
     await sleep(50);
 
     assert.equal((await ask('save-session', { name: 'bad name' })).success, false);
@@ -199,6 +219,7 @@ test('the MindServer saves the agents it holds, with their settings as they are 
     assert.equal(session.agents[1].settings.port, 25566, 'and each agent keeps its own settings');
     assert.match(read('sessions/run/bots/dee/memory.json'), /dee before/);
     assert.match(read('sessions/run/firehose.jsonl'), /hello from dee/);
+    assert.doesNotMatch(read('sessions/run/firehose.jsonl'), /only see-all/);
 
     const list = await ask('get-sessions');
     assert.ok(list.sessions.some(s => s.name === 'run' && s.agents.length === 2));
