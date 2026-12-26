@@ -44,6 +44,10 @@ node tests/client/courses/run.js --suite big --courses tree,hill,mine --repeats 
 node tests/client/courses/big/best.js --best results/chapters-old,results/days-old --new results/chapters-new,results/days-new --show
 ```
 
+`hill` lasts one minute or six, by whether the bot finds a cow and sees the mine, and that hides small differences in the others. So each chapter is told by itself as
+well, with what speaks against a version even when its time does not. To compare single tasks instead, seconds for a block walked or dug, was tried on eight recorded days of
+the same code: in 2 of 6 ways to split them it called one half worse, so it is not here.
+
 `--show` names the film of the best for the page: the middle one of its clean days that came home. One that the owner picked stays.
 
 ## Who decides
