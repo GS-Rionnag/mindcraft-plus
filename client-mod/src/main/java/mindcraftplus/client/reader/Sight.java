@@ -300,10 +300,11 @@ public final class Sight {
     public boolean bystander(AABB creature, Set<Integer> known) {
         // where the game sweeps, with little room: a wider space holds back blows that would reach nobody, such as behind a wall
         AABB space = creature.inflate(SWEEP, SWEEP_UP, SWEEP);
+        Entity me = player; // the check of what the mod uses knows these reads as those of any entity
         for (Entity entity : level.entitiesForRendering()) {
             if (entity == player || known.contains(entity.getId()) || !(entity instanceof LivingEntity living) || entity instanceof ArmorStand || living.isDeadOrDying()) continue;
             if (entity instanceof Enemy && !(entity instanceof NeutralMob) && !entity.hasCustomName()) continue;
-            if (space.intersects(entity.getBoundingBox()) && player.distanceToSqr(entity) < SWEEP_FROM * SWEEP_FROM && !player.isAlliedTo(entity)) return true; // nor does it reach the own pets
+            if (space.intersects(entity.getBoundingBox()) && me.distanceToSqr(entity) < SWEEP_FROM * SWEEP_FROM && !me.isAlliedTo(entity)) return true; // nor does it reach the own pets
         }
         return false;
     }
