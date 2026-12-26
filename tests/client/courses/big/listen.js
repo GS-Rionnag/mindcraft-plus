@@ -38,8 +38,9 @@ export function listen(events, state) {
         }
         if (kind === 'report') said('report', text);
         if (kind !== 'answer') return;
-        state.last_answer = raw;
         doing(null);
+        if (data.failed) return said('report', text);
+        state.last_answer = raw;
         const { name, params, words } = commandIn(raw);
         said('bot', words);
         if (!name) return;

@@ -18,7 +18,8 @@
 //   --with <file or folder>     something git ignores that the command needs. Can be given more than once
 //   --env <NAME>                an environment variable to take along, or NAME=value. Can be given more than once
 //   --claude                    lets the command ask the owner's Claude. Only the filmed days that they allowed, see big/claude_day.js in
-//                               tests/client/courses: everything else is refused
+//                               tests/client/courses: other commands are refused, and a fourth on one day of the calendar. That guards against
+//                               mistakes. Code in a workspace that wants around it could
 //   --no-back                   leave the files it made there
 //   --host <name>               the ssh name of the machine, nzxt if not given (or MINDCRAFT_TEST_HOST). local is this machine, without ssh:
 //                               agent.mjs is for that
