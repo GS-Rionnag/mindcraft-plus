@@ -53,7 +53,6 @@ const argv = yargs(hideBin(process.argv))
     .option('day', { type: 'number', default: 1, describe: 'The number of the first day of the big run, as the page shows it. The next ones count on' })
     .option('world', { type: 'string', default: 'a', describe: 'Of the big run: which one of results/land/worlds' })
     .option('starts', { type: 'boolean', describe: 'Of the big run: save the start of every chapter, so that --courses can name chapters to be played alone' })
-    .option('claude', { type: 'boolean', hidden: true, describe: 'The real model decides. Only through big/claude_day.js' })
     .option('film', { type: 'boolean', describe: 'Film the days of the big run, for the page of recordings' })
     .option('list', { type: 'boolean', describe: 'Name the courses and stop' })
     .strict().help().parse();
@@ -169,13 +168,12 @@ async function race({ suite, courses, candidates, limits, repeats, out, seeds, a
 async function main() {
     // whole days, and nothing that the other courses have
     if (argv.suite === 'big') {
-        if (argv.claude && (!process.env.MINDCRAFT_CLAUDE || argv.repeats !== 1)) throw new Error('Days with Claude are counted. Start one with node tests/client/courses/big/claude_day.js');
         const { CHAPTERS } = await import('./big/index.js');
         const chapters = list(argv.courses).filter(name => name !== 'day');
         const unknown = chapters.find(name => !CHAPTERS.some(({ id }) => id === name));
         if (unknown) throw new Error(`The big run has no chapter ${unknown}. It has day, for all of it, ${CHAPTERS.map(({ id }) => id).join(', ')}.`);
         const { playDays } = await import('./big/days.js');
-        await playDays({ repeats: argv.repeats, games: argv.games, world: argv.world, film: argv.film, starts: argv.starts, claude: argv.claude, first: argv.day, chapters: chapters.length ? chapters : [null], name: path.basename(argv.name ?? `day-${new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19)}`) });
+        await playDays({ repeats: argv.repeats, games: argv.games, world: argv.world, film: argv.film, starts: argv.starts, first: argv.day, chapters: chapters.length ? chapters : [null], name: path.basename(argv.name ?? `day-${new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19)}`) });
         return;
     }
     const seeds = list(argv.seeds).map(Number);
