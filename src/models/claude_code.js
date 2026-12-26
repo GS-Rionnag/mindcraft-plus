@@ -102,6 +102,7 @@ export class ClaudeCode {
         this.model_name = model_name;
         this.params = params || {};
         this.cli = this.params.cli_path || 'claude';
+        this.times = null; // of the last request that was answered, see timesOf
         this.problem = null; // why the last request failed, and what to do about it, when that is known
         mkdirSync(WORK_DIR, { recursive: true });
         removeOldPrompts();
@@ -185,6 +186,7 @@ export class ClaudeCode {
             CLAUDE_CODE_SKIP_PROMPT_HISTORY: '1',
         });
 
+        const began = Date.now();
         return new Promise((resolve, reject) => {
             // an npm install of the CLI is a .cmd file on Windows, which only starts through a shell
             const shell = process.platform === 'win32' && !/\.exe$/i.test(this.cli);
@@ -211,6 +213,8 @@ export class ClaudeCode {
                     try { result = JSON.parse(line); } catch { /* not the result line */ }
                 }
                 if (result && !result.is_error) {
+                    this.times = timesOf(result, Date.now() - began);
+                    console.log(`Claude Code took ${this.times.all_ms} ms: ${this.times.duration_ms ?? '?'} by its own count, of these ${this.times.duration_api_ms ?? '?'} for the model.`);
                     resolve(result.result || ''); // an empty response is treated as having nothing to say
                 } else {
                     const reason = result?.result || result?.subtype || stderr.trim() || stdout.trim().slice(-500);
@@ -222,6 +226,12 @@ export class ClaudeCode {
         });
     }
 }
+
+/**
+ * What a request took, in ms: all_ms from the start of the process to its end, and from the CLI's result line duration_ms, which it counts
+ * for the whole turn, and duration_api_ms, for the model alone. So what all_ms has more than duration_ms is about the price of a new process.
+ */
+const timesOf = ({ duration_ms, duration_api_ms }, all_ms) => ({ all_ms, duration_ms, duration_api_ms });
 
 // Print mode takes one user message and no earlier assistant turns, so a conversation is written out
 // inside that one message. Returns the message's content blocks.

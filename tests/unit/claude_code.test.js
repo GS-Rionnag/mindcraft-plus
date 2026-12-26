@@ -63,6 +63,19 @@ test('the prompt says in one sentence what the lines of the program are, and tha
     assert.doesNotMatch(prompt, /never|do not|reveal/i);
 });
 
+test('it writes down how long the program ran, and what the program says it took', { skip: process.platform === 'win32' && 'the stand-in program is a shell script' }, async (t) => {
+    // the names of the result line are those in the program's own description of it, 2.1.241
+    const program = path.join(temp, 'stand-in.sh');
+    writeFileSync(program, '#!/bin/sh\ncat > /dev/null\nsleep 0.1\necho \'{"type":"result","subtype":"success","is_error":false,"duration_ms":70,"duration_api_ms":50,"result":"I walk."}\'\n', { mode: 0o700 });
+    const log = t.mock.method(console, 'log', () => {});
+    const model = new ClaudeCode('', '', { cli_path: program });
+    assert.equal(await model.sendRequest([{ role: 'user', content: 'hi' }], 'x'), 'I walk.');
+    const { all_ms, ...own } = model.times;
+    assert.deepEqual(own, { duration_ms: 70, duration_api_ms: 50 });
+    assert.ok(all_ms >= 100, `${all_ms} ms`);
+    assert.ok(log.mock.calls.some(({ arguments: [line] }) => line === `Claude Code took ${all_ms} ms: 70 by its own count, of these 50 for the model.`));
+});
+
 const command = (name, params) => `Here you are.\n\`\`\`command\n${JSON.stringify({ name, params })}\n\`\`\``;
 
 /** What the bot gets when the model answers so. */
