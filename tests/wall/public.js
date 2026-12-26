@@ -390,8 +390,9 @@ export function servePublic(page, port, { hosts = (process.env.TEST_PUBLIC_HOSTS
         const known = status === 200 && req.headers['if-none-match'] === headers.etag;
         const squeezed = small && /\bgzip\b/.test(req.headers['accept-encoding'] ?? '');
         const body = squeezed ? small : plain;
-        const picture = headers['content-type'] === 'image/jpeg', whole = !known && req.method !== 'HEAD';
-        if (!limits.words(visitor, HEAD_BYTES + (whole && !picture ? body.length : 0)) || whole && picture && !limits.picture_bytes.take(body.length)) return refuse(res);
+        const whole = !known && req.method !== 'HEAD', bytes = HEAD_BYTES + (whole ? body.length : 0);
+        // a picture takes nothing from the words, also when there are too many: the page itself comes first
+        if (!(whole && headers['content-type'] === 'image/jpeg' ? limits.picture_bytes.take(bytes) : limits.words(visitor, bytes))) return refuse(res);
         if (known) return res.writeHead(304, { ...HEADERS, ...headers }).end();
         res.writeHead(status, { ...HEADERS, ...headers, ...squeezed && { 'content-encoding': 'gzip' }, ...small && { vary: 'accept-encoding' }, 'content-length': body.length, ...more });
         res.end(req.method === 'HEAD' ? undefined : body);

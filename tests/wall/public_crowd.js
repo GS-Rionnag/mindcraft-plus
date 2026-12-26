@@ -18,7 +18,7 @@ const wait = (ms) => new Promise(resolve => { setTimeout(resolve, ms); });
 const part = (values, share) => [...values].sort((a, b) => a - b)[Math.floor(share * (values.length - 1))] ?? 0;
 const ms = (value) => `${value.toFixed(value < 10 ? 1 : 0)} ms`;
 const end = Date.now() + 5000 + seconds * 1000;
-const told = { answers: {}, bytes: 0, times: [], pictures: 0, pictures_late: 0, lost: {} };
+const told = { answers: {}, bytes: 0, times: [], pictures: 0, pictures_late: 0, words_late: 0, lost: {} };
 
 function ask(where, { address, agent, to = port, headers = {} }) {
     return new Promise(resolve => {
@@ -35,6 +35,7 @@ function ask(where, { address, agent, to = port, headers = {} }) {
 async function counted(where, options) {
     const answer = await ask(where, options);
     told.answers[answer.status] = (told.answers[answer.status] ?? 0) + 1;
+    if (answer.status === 503 && options.visitor && !/^\/(?:live|picture|film)\//.test(where)) told.words_late++;
     told.bytes += answer.body.length;
     if (!answer.status) {
         const what = `${where.split('/')[1] || 'the page'}: ${answer.why}, asked after ${Math.floor((performance.now() - answer.ms) / 5000) * 5} s`;
@@ -46,7 +47,7 @@ async function counted(where, options) {
 
 /** One visitor: opens the page, looks at a film, and watches what is live. */
 async function visit(i) {
-    const options = { address: `10.${i >> 8}.${i & 255}.7`, agent: new http.Agent({ keepAlive: true, maxSockets: 6 }) };
+    const options = { visitor: true, address: `10.${i >> 8}.${i & 255}.7`, agent: new http.Agent({ keepAlive: true, maxSockets: 6 }) };
     await wait(Math.random() * 2000);
     const html = (await counted('/', options)).body;
     await Promise.all(['/page.json', '/now.json'].map(where => counted(where, options)));
@@ -106,7 +107,7 @@ async function main() {
     const last = costs(), took = (Date.now() - began) / 1000;
     console.log(`${visitors} visitors${flood ? ' and 20 who mean harm' : ''}, ${Math.round(took)} s: ${Object.entries(told.answers).map(([status, many]) => `${many} times ${status === '0' ? 'no answer' : status}`).join(', ')}. ${(told.bytes / 1e6 / took).toFixed(1)} MB a second.`);
     for (const [what, many] of Object.entries(told.lost)) console.log(`No answer ${many} times: ${what}`);
-    console.log(`An answer took ${ms(part(told.times, 0.5))}, 1 of 20 ${ms(part(told.times, 0.95))}, 1 of 100 ${ms(part(told.times, 0.99))}. Live pictures: ${told.pictures} came, ${told.pictures_late} did not.`);
+    console.log(`An answer took ${ms(part(told.times, 0.5))}, 1 of 20 ${ms(part(told.times, 0.95))}, 1 of 100 ${ms(part(told.times, 0.99))}. Live pictures: ${told.pictures} came, ${told.pictures_late} did not. The page or what is live was refused to an ordinary visitor ${told.words_late} times.`);
     console.log(`The program took ${((last.cpu - first.cpu) / took * 100).toFixed(0)}% of one core and ${last.memory.toFixed(0)} MB.`);
     console.log(`The owner's page answered in ${ms(part(before, 0.5))}, 1 of 20 in ${ms(part(before, 0.95))} before, and in ${ms(part(during, 0.5))}, 1 of 20 in ${ms(part(during, 0.95))}, longest ${ms(Math.max(0, ...during))} meanwhile.`);
 }

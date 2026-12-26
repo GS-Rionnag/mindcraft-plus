@@ -313,6 +313,15 @@ test('too many are told to come back, and the switch turns it off at once', asyn
         page.limits.word_bytes.left = 0;
         assert.ok((await from('1.1.1.5')).length < 150, 'words have a limit for all');
         page.limits.word_bytes.left = 3e6;
+        // pictures that are refused take nothing from the words
+        const picture = 'c'.repeat(32);
+        page.pictures = new Map([[picture, { plain: Buffer.alloc(5000), small: null, headers: { 'content-type': 'image/jpeg', etag: '"c"' } }]]);
+        page.limits.picture_bytes.per_s = page.limits.picture_bytes.left = 0;
+        page.limits.word_bytes.per_s = 0;
+        const words = page.limits.word_bytes.left;
+        assert.equal(status(await get(`/picture/${picture}.jpg`, { 'cf-connecting-ip': '1.1.1.6' })), 503);
+        assert.equal(page.limits.word_bytes.left, words);
+        page.limits.word_bytes.per_s = 1e6;
         state.change({ on: false });
         await until('it is off', () => !page.on, 2000);
         for (const where of ['/', '/page.json', '/now.json', '/film/x.mp4']) {
