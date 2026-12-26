@@ -10,10 +10,10 @@ const bank = (half) => [
     fill(-60, 0, 14, 60, 0, 40, 'dirt'), fill(-60, 1, 15, 60, 1, 40, 'grass_block'), fill(-half, 1, 14, half, 1, 14, 'grass_block'),
     fill(-60, 0, 14, -half - 1, 0, 14, 'grass_block'), fill(half + 1, 0, 14, 60, 0, 14, 'grass_block'),
 ];
-/** Uneven, of stone, with a piece of dirt 12 blocks to the side. Nearer, that is quicker for an iron pickaxe too, since stone wears it. */
+/** Uneven, of stone, with a piece of dirt 17 blocks to the side. Nearer, that is quicker with an iron pickaxe too, since the inside of the stone cannot be seen. */
 const ridge = () => Array.from({ length: 93 }, (_, i) => i - 46).flatMap(x => {
     // 4 high around the middle: over 3 it is quicker to cut a step on top and to go down behind
-    const soft = x >= 11 && x <= 13, middle = Math.abs(x) <= 18, thick = soft ? 2 : middle ? 3 + (Math.abs(x) < 3 ? 0 : Math.abs(x % 2)) : 2 + Math.abs(x * 7 % 3), high = middle ? 4 : 3 + Math.abs(x * 5 % 2);
+    const soft = x >= 16 && x <= 18, middle = Math.abs(x) <= 24, thick = soft ? 2 : middle ? 3 + (Math.abs(x) < 3 ? 0 : Math.abs(x % 2)) : 2 + Math.abs(x * 7 % 3), high = middle ? 4 : 3 + Math.abs(x * 5 % 2);
     return [fill(x, 0, 14, x, high - 1, 13 + thick, soft ? 'dirt' : 'stone'), ...(soft ? [fill(x, high - 1, 14, x, high - 1, 13 + thick, 'grass_block')] : [])];
 });
 const near = (x, from, to) => x >= from && x <= to;
@@ -28,7 +28,7 @@ export const SCENES = {
     },
     ridge_hand: {
         about: 'A ridge is in the way, and the bot has no tool: it goes through where the ridge is of earth',
-        build: ridge(), goal: [0, 0, 28], back: true, hotbar: [], fits: (jobs, x) => jobs.length === 1 && jobs[0].kind === 'open' && near(jobs[0].stand[0] - x, 11, 13),
+        build: ridge(), goal: [0, 0, 28], back: true, hotbar: [], fits: (jobs, x) => jobs.length === 1 && jobs[0].kind === 'open' && near(jobs[0].stand[0] - x, 16, 18),
     },
     narrow_bank: {
         about: 'A small bank is in the way: walking round is quicker, so the bot should not dig',
