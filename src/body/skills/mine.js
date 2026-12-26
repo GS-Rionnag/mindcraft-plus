@@ -30,6 +30,7 @@ const LEAVES_WITHIN = 8; // blocks
 const MOST_CROWNS = 4; // that it looks into for a trunk
 const CROWN_LAYERS = 2; // of a tree that show at least. A roof can be flat
 const VEIN = 3; // blocks. Where one cannot be got to, those this near cannot either
+const COMES_DOWN = 14; // states until the sand over one that broke lies in its place
 const AT_ONCE = 10; // blocks dug before their drops are fetched
 const LEANS_BEFORE = 8; // ticks before a block breaks, in which the view begins to go to the next
 const SETTLED_MS = 150; // an answer about a block can have been on its way when it broke
@@ -385,7 +386,8 @@ class Collecting {
             // what stands on the ground is better than a hole in it. One under the feet can be dug once the player has moved on
             const low = at[1] >= state.y - 0.01 ? 0 : inOwnColumn(state, at) ? 100 : 2;
             // under another block there is no room to step in for the drop, so the upper one goes first. The drops of a trunk lie at its foot
-            const roofed = !isLog(name) && at[1] <= state.y + 0.01 && this.ctx.body.memory.get(at[0], at[1] + 1, at[2])?.top !== undefined ? 3 : 0;
+            // but sand comes down into the place of the lowest
+            const roofed = !isLog(name) && !FALLS.test(name) && at[1] <= state.y + 0.01 && this.ctx.body.memory.get(at[0], at[1] + 1, at[2])?.top !== undefined ? 3 : 0;
             return (away <= REACH ? away * 0.3 : away) + turnTo(state, point) / 30 + low + roofed;
         };
         const can = ({ at }) => !this.skipped.has(key(at)) && !this.isShut(at);
@@ -781,7 +783,10 @@ class Collecting {
         if (now && !this.wanted(now.name)) return this.forget(at); // it is gone, or something else by now
         // with it all that is within reach, as one would, and then their drops together
         let first = { at, name: now?.name ?? name };
+        let comes = null; // the place that sand is about to fall into
         const broke = (block) => {
+            const [x, y, z] = block.at;
+            if (FALLS.test(block.name) && FALLS.test(ctx.body.memory.get(x, y + 1, z)?.name)) comes = block.at;
             this.forget(block.at);
             this.last = { at: block.at, name: block.name };
             if (isLog(block.name)) this.toTree(this.last);
@@ -798,6 +803,12 @@ class Collecting {
             // what it uncovered is seen a tick later
             this.recallNear(await ctx.nextState());
             if (!this.room) await this.settleOpen();
+            if (comes && this.room) { // the button stays down and the view where it is
+                for (let i = 0; i < COMES_DOWN && !FALLS.test(ctx.body.memory.get(...comes)?.name); i++) this.recallNear(await ctx.nextState());
+                const again = this.within(ctx.body.state).find(other => sameBlock(other.at, comes));
+                comes = null;
+                if (again) return [again];
+            }
             return this.within(ctx.body.state).slice(0, this.room);
         }, { broke, fell });
     }
@@ -811,7 +822,10 @@ class Collecting {
     within(state) {
         const { sees_all, memory } = this.ctx.body;
         const isThere = (at) => this.wanted(memory.get(...at)?.name ?? this.known.get(key(at)).name);
-        return this.choices(state).filter(({ at, cost }) => cost < 100 && isThere(at) && distance(middleOf(at), { ...state, y: state.eye }) <= REACH && !(sees_all && isHidden(memory, state, at)));
+        const all = this.choices(state).filter(({ at, cost }) => cost < 100 && isThere(at) && distance(middleOf(at), { ...state, y: state.eye }) <= REACH && !(sees_all && isHidden(memory, state, at)));
+        // of sand only the lowest: what lies on it comes down by itself
+        const falls = new Set(all.filter(({ name }) => FALLS.test(name)).map(({ at }) => key(at)));
+        return all.filter(({ at: [x, y, z] }) => !falls.has(key([x, y, z])) || !falls.has(key([x, y - 1, z])));
     }
 
     /** The drops seen near the blocks broken lately, the nearest first. One that was gone to is not in it. */
