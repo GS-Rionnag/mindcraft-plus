@@ -18,6 +18,7 @@ export const order = 60;
 
 const G = -60; // where the feet are on the flat world
 const oak = (x, z, half) => `oak_door[facing=south,half=${half},open=false,hinge=left]`;
+const doorAt = (floor, open) => ['fill -20 0 7 20 4 7 stone', ...floor ? ['fill -4 0 8 4 0 14 stone'] : [], ...['lower', 'upper'].map((half, i) => `setblock 0 ${floor + i} 7 oak_door[facing=south,half=${half},open=${open},hinge=left]`)];
 
 /** Each builds at an origin, facing south: commands with ~ replaced, the start, and where to go. halt: seconds it may stand still, wide: blocks it may stray to the side, nods: degrees the head may go up or down and back, look: states at the start for a first look at the ground, which do not count for that, alive: it is enough that it ends on land with its health, past: when it went at least this far south first. */
 export const COURSES = {
@@ -47,6 +48,15 @@ export const COURSES = {
     slab: { build: ['fill -6 0 -6 6 0 16 smooth_stone_slab'], start: 0.5, to: [0, 0, 14], halt: 1 },
     ladder: { build: ['fill -2 0 6 2 5 10 stone', 'fill 0 0 5 0 5 5 ladder[facing=north]'], to: [0, 6, 8], halt: 2 },
     door: { build: ['fill -20 0 7 20 3 7 stone', `setblock 0 0 7 ${oak(0, 7, 'lower')}`, `setblock 0 1 7 ${oak(0, 7, 'upper')}`], to: [0, 0, 12], halt: 1, wide: 3 },
+    // houses often stand one block higher than the ground at their door
+    door_up: { build: doorAt(1, false), to: [0, 1, 12], halt: 1.5, wide: 3 },
+    // open already, so that it can come at a run
+    door_up_open: { build: doorAt(1, true), to: [0, 1, 12], halt: 1.5, wide: 3 },
+    // on a dirt path the feet are in the block of the path, and before most doors of a village there is one
+    door_path: { build: [...doorAt(0, false), 'fill -1 -1 2 1 -1 6 dirt_path'], to: [0, 0, 12], halt: 1, wide: 3 },
+    door_up_path: { build: [...doorAt(1, false), 'fill -1 -1 2 1 -1 6 dirt_path'], to: [0, 1, 12], halt: 1.5, wide: 3 },
+    door_carpet: { build: [...doorAt(0, false), 'fill -1 0 8 1 0 9 white_carpet'], to: [0, 0, 12], halt: 1, wide: 3 },
+    door_up_carpet: { build: [...doorAt(1, false), 'fill -1 1 8 1 1 9 white_carpet'], to: [0, 1, 12], halt: 1.5, wide: 3 },
     ore: { build: ['fill -6 0 9 6 3 9 stone', 'setblock 0 0 11 diamond_ore', 'setblock 1 0 11 diamond_ore', 'fill -2 0 10 3 0 10 stone', 'fill -2 0 11 -1 0 11 stone', 'fill 2 0 11 3 0 11 stone', 'fill -2 0 12 3 0 12 stone',
         'fill -2 1 10 3 1 12 stone'], to: [0, 0, 16], halt: 2, hidden: 'diamond_ore' },
     // one wide, with nothing beside them for 8 blocks down
