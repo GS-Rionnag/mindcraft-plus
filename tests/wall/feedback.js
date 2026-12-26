@@ -31,10 +31,11 @@ function filmLetter({ film }, dir) {
         ...film.was_at && film.was_at !== film.file ? [`That is a copy that stays as the owner saw it. It was made from ${film.was_at}, which may hold a newer film by now.`] : [],
         ...film.gone ? ['The file is gone, or holds another film by now. The frames are those of the film the owner saw.'] : [],
         `It has ${film.frames} frames, counted from 0. Times are from its start, in minutes and seconds.`,
-        ...film.notes.flatMap(({ from, to, from_s, to_s, text, lines, pictures, number, chapter, rows }, i) => [
+        ...film.notes.flatMap(({ from, to, from_s, to_s, text, lines, pictures, finding, number, chapter, rows }, i) => [
             '',
             `${number ? `Note ${number}` : i + 1}. ${from === to ? `Frame ${from}, at ${seconds(from_s)}` : `From frame ${from} to ${to}, ${seconds(from_s)} to ${seconds(to_s)}`}${text ? `:\n"${text}"` : ', without a word to it.'}`,
             ...chapter ? [`Chapter: ${chapter}. Rows ${rows.join(' to ')}.`] : [],
+            ...finding ? [`It is about what an agent found there: "${line(finding)}".`] : [],
             ...lines.length ? [`The owner drew on the picture: ${pictures.length ? pictures.join(', ') : `frame ${[...new Set(lines.map(({ frame }) => frame))].join(', ')}`}`] : [],
         ]),
         '',

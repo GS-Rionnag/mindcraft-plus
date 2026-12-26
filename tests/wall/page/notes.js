@@ -115,7 +115,7 @@ export class NoteList {
         const fixed = isFixed(kept, film);
         const where = button(does.where(kept), () => fixed && !begun(placeOf(film.id, kept.id)) ? does.show(kept) : does.open(kept));
         where.className = 'where';
-        const facts = [kept.number && `Note ${kept.number}`, kept.lines.length && 'With a drawing', !kept.state && (SENT[stateOf(kept, film)] ?? 'Not sent yet'),
+        const facts = [kept.number && `Note ${kept.number}`, kept.finding && `About "${kept.finding}"`, kept.lines.length && 'With a drawing', !kept.state && (SENT[stateOf(kept, film)] ?? 'Not sent yet'),
             more && (fixed ? 'You began to write more to it' : 'You began to change it')].filter(part => part).join('. ');
         const go_on = more && fixed ? button('Go on writing', () => does.open(kept)) : null;
         const row = make('li', kept.id === open_id ? 'on' : '', where, kept.text ? make('p', '', kept.text) : null, ...kept.states ? this._became(kept) : [],
