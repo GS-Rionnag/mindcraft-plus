@@ -6,9 +6,10 @@ import path from 'node:path';
 import process from 'node:process';
 import { createInterface } from 'node:readline';
 import { buildClient } from './build.js';
+import { CARD, giveCardBack, hasCard } from './card.js';
 import { kill, sleep, start, until } from './checks.js';
 import { DRIVER_PORT, RELAY_PORT, game, no_display, tempFile, token, windowless } from './places.js';
-import { said, showGame } from './wall.js';
+import { givesVideo, said, showGame } from './wall.js';
 
 export { buildClient, windowless };
 
@@ -92,9 +93,11 @@ function drawing() {
     if (!no_display) return env;
     // for films, where the owner of the machine allows it
     if (process.env.CLIENT_TEST_GPU === '1') return { ...env, MINDCRAFT_DEV_NO_DISPLAY: '1', __EGL_VENDOR_LIBRARY_FILENAMES: '/usr/share/glvnd/egl_vendor.d/10_nvidia.json' };
-    // the processor does what is left to draw, even if the machine has a graphics card: that may be busy with something else
-    return { ...env, MINDCRAFT_DEV_NO_DISPLAY: '1', LIBGL_ALWAYS_SOFTWARE: '1', GALLIUM_DRIVER: 'llvmpipe', LP_NUM_THREADS: '2', EGL_PLATFORM: 'surfaceless',
-        __EGL_VENDOR_LIBRARY_FILENAMES: '/usr/share/glvnd/egl_vendor.d/50_mesa.json' };
+    // the processor does what is left to draw, even if the machine has a graphics card: that may be busy with something else.
+    // It has both drivers, since it goes over to the card while somebody watches a video. The driver of the card would start a thread of
+    // its own if it were not told not to, which brings nothing here
+    return { ...env, MINDCRAFT_DEV_NO_DISPLAY: '1', LIBGL_ALWAYS_SOFTWARE: '1', GALLIUM_DRIVER: 'llvmpipe', LP_NUM_THREADS: '2', __GL_THREADED_OPTIMIZATIONS: '0', EGL_PLATFORM: 'surfaceless',
+        __EGL_VENDOR_LIBRARY_FILENAMES: `/usr/share/glvnd/egl_vendor.d/50_mesa.json:${CARD}` };
 }
 
 /** How long the start took, in seconds: the build, java until the game has connected, and the game until its title screen. */
@@ -111,17 +114,23 @@ export async function startGame({ options = [], args = [], built } = {}) {
     const look = (op, params) => ask(op, params, { patient: true });
     showGame({ status: () => look('status', {}), last, look, screenshots: path.join(game, 'screenshots') });
     mkdirSync(game, { recursive: true });
-    // quiet, no welcome screens, and pausing when unfocused as in a normal game
+    // quiet, no welcome screens, and pausing when unfocused as in a normal game. A game nobody touches for a minute would make only 30 frames a second
     writeFileSync(path.join(game, 'options.txt'), ['onboardAccessibility:false', 'pauseOnLostFocus:true', 'soundCategory_master:0.0',
-        'tutorialStep:none', 'renderDistance:6', 'narrator:0', 'skipMultiplayerWarning:true', 'maxFps:60', ...options].join('\n') + '\n');
+        'tutorialStep:none', 'renderDistance:6', 'narrator:0', 'skipMultiplayerWarning:true', 'maxFps:60',
+        'inactivityFpsLimit:"minimized"', ...options].join('\n') + '\n');
     built ??= await buildClient({ args });
     took.build = built.seconds;
+    await open(built);
+    givesVideo(no_display && process.env.CLIENT_TEST_GPU !== '1' && hasCard());
+}
+
+async function open(built) {
     let began = Date.now();
-    client = start(built.java, [`@${built.file}`, ...JVM, built.main, ...built.args, '--username', 'TestOwner', '--width', '960', '--height', '540'], { cwd: game,
+    const mine = client = start(built.java, [`@${built.file}`, ...JVM, built.main, ...built.args, '--username', 'TestOwner', '--width', '960', '--height', '540'], { cwd: game,
         env: { ...process.env, ...surroundings(), MINDCRAFT_CLIENT_FILE: tempFile('mod.json', { port: RELAY_PORT, token }), MINDCRAFT_DEV_PORT: DRIVER_PORT } });
-    client.on('exit', code => {
-        client.gone = true;
-        if (!client.ending) console.log(client.text.slice(-3000), '\nThe client exited with', code);
+    mine.on('exit', code => { // another one may have been started by then
+        mine.gone = true;
+        if (!mine.ending) console.log(mine.text.slice(-3000), '\nThe client exited with', code);
     });
     await until('the game window', () => { if (client.gone) throw new Error('The client did not start.'); return send; }, 150);
     took.java = (Date.now() - began) / 1000;
@@ -138,6 +147,8 @@ export async function stopGame() {
     server_socket?.destroy(); // the second mod closes the game when the test is gone
     send = null;
     await until('the game to close', () => !client || client.gone, 30).catch(() => kill(client));
+    givesVideo(false);
+    giveCardBack();
     removeWorld();
 }
 
