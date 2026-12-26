@@ -23,7 +23,7 @@ const HUNGER = 6; // half drumsticks that it starts without
 const LOOK_S = 1;
 const NAME = `day${process.env.CLIENT_TEST_SLOT ?? ''}`; // of the bot, whose folder is its own in each game
 
-const FILM = { width: 960, height: 540, per_tick: 3 };
+const FILM = { width: 960, height: 540, per_tick: 2 }; // with 3 a sixth of them came too late on nzxt, beside other games
 const { world, recordings, film, day, days, ...about } = JSON.parse(process.env.BIG_DAY);
 
 let bot = null;
@@ -117,7 +117,7 @@ async function main() {
     aboutTest('A whole day: the bot is told only to get ready for its first night, and finds out the rest by itself');
     part({ n: day, of: days, name: 'The big run', about: 'From an old house over a stream to the trees, into an old mine for iron, and home before dark' });
     doing('The world is being opened');
-    await startGame({ options: GAME_OPTIONS });
+    await startGame({ options: GAME_OPTIONS, film: !!film });
     const describes = await open(world);
     const brain = await serve(listen(events, state));
     startBot(brain.url, orders);

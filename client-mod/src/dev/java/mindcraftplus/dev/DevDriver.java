@@ -301,7 +301,11 @@ public final class DevDriver implements ClientModInitializer {
         ServerTickEvents.END_SERVER_TICK.register(server -> server_pace.add(System.nanoTime() - server_tick));
         ClientTickEvents.END_CLIENT_TICK.register(DevDriver::watchDigging);
         ClientTickEvents.END_CLIENT_TICK.register(DevDriver::takePicture);
-        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("mindcraft-client-dev", "frames"), (graphics, delta) -> watchFrame());
+        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("mindcraft-client-dev", "frames"), (graphics, delta) -> {
+            watchFrame();
+            String number = Film.number();
+            if (number != null) graphics.text(Minecraft.getInstance().font, number, 4, 4, 0xFFFFFFFF);
+        });
         Thread thread = new Thread(() -> serve(Integer.parseInt(port)), "mindcraft-dev");
         thread.setDaemon(true);
         thread.start();
@@ -322,7 +326,10 @@ public final class DevDriver implements ClientModInitializer {
                     else if (op.equals("view")) Drawing.view(request, answer);
                     else if (op.equals("survey")) Survey.make(minecraft.getSingleplayerServer(), request, answer);
                     else if (op.equals("digest")) Survey.digest(minecraft.getSingleplayerServer(), request, answer);
-                    else if (op.equals("screenshot") && Drawing.WINDOWLESS) {
+                    else if (op.equals("tape")) {
+                        tape(minecraft, request, answer, out);
+                        if (!request.has("stop")) continue;
+                    } else if (op.equals("screenshot") && Drawing.WINDOWLESS) {
                         // it has to be drawn first. The answer comes when it is taken, and other requests go on meanwhile
                         minecraft.execute(() -> {
                             handle(minecraft, request);
@@ -344,6 +351,41 @@ public final class DevDriver implements ClientModInitializer {
             // the test script ended
         }
         minecraft.execute(minecraft::stop);
+    }
+
+    /**
+     * Writes the run down in a folder while it is played, see Tape, until stop. With film {width, height, per_tick} also what the player
+     * sees, see Film: then it begins, and the answer comes, when the chunks around can be seen. Stop answers when the film is a whole file.
+     */
+    private static void tape(Minecraft minecraft, JsonObject request, JsonObject answer, PrintWriter out) {
+        if (request.has("stop")) {
+            Film film = minecraft.submit(() -> {
+                answer.addProperty("rows", Tape.stop());
+                return Film.stop();
+            }).join();
+            if (film != null) film.finish(answer);
+            return;
+        }
+        Path folder = Path.of(request.get("folder").getAsString());
+        Runnable begin = () -> {
+            JsonObject begun = new JsonObject();
+            try {
+                if (request.has("film")) Film.start(folder, request.getAsJsonObject("film"));
+                Tape.start(folder);
+            } catch (RuntimeException failed) {
+                begun.addProperty("error", failed.toString());
+            }
+            begun.add("id", request.get("id"));
+            out.println(begun);
+        };
+        minecraft.execute(() -> {
+            if (!request.has("film") || !Drawing.later(begin)) begin.run();
+        });
+    }
+
+    /** Whether what is drawn goes into a film. */
+    public static boolean filming() {
+        return Film.on();
     }
 
     /** Runs a command on the world's console and gives what it said, as RCON does on a server. */
@@ -438,11 +480,6 @@ public final class DevDriver implements ClientModInitializer {
                 MinecraftServer server = minecraft.getSingleplayerServer();
                 return server.submit(() -> items(server)).join();
             }
-            // writes the run down in a folder while it is played, see Tape, until stop
-            case "tape" -> {
-                if (request.has("stop")) answer.addProperty("rows", Tape.stop());
-                else Tape.start(java.nio.file.Path.of(request.get("folder").getAsString()));
-            }
             // how the head and the body moved since this was last asked. item: what to count from now on
             case "motion" -> {
                 answer.add("samples", motion);
@@ -487,6 +524,7 @@ public final class DevDriver implements ClientModInitializer {
                 answer.add("frames", frame_pace.take());
                 answer.add("ticks", tick_pace.take());
                 answer.add("server", server_pace.take());
+                answer.addProperty("drawn", Drawing.count());
             }
             case "screenshot" -> Screenshot.grab(minecraft.gameDirectory, request.get("name").getAsString(), minecraft.getMainRenderTarget(), 1, done -> { });
             default -> throw new IllegalArgumentException("unknown op");

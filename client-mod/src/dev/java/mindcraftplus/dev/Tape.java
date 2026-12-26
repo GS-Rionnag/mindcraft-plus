@@ -92,6 +92,7 @@ final class Tape {
         if (!lives) row.addProperty("health", 0);
         write(rows, row.toString());
         n++;
+        Film.row();
         if (n % FLUSH == 0) flush();
     }
 

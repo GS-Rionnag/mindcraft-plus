@@ -64,7 +64,7 @@ function sizeOf(dir) {
 
 const describe = (row) => row.error ? `ERROR ${row.error}` : `${row.success ? 'ok  ' : 'FAIL'} ${row.time.toFixed(2).padStart(6)} s  score ${String(row.score).padStart(5)}` +
     `${row.success ? '' : row.items_wanted ? `  got ${row.items}/${row.items_wanted}` : row.closest !== null ? `  closest ${row.closest} of ${row.start_distance}` : ''}` +
-    `${row.deaths ? `  deaths ${row.deaths}` : ''}${row.damage ? `  damage ${row.damage}` : ''}  turned ${row.turned}, nods ${row.nods}, jitter ${row.jitter}${row.success || !row.note ? '' : `  (${row.note.slice(0, 140)})`}`;
+    `${row.deaths ? `  deaths ${row.deaths}` : ''}${row.damage ? `  damage ${row.damage}` : ''}  turned ${row.turned}, nods ${row.nods}, jitter ${row.jitter}${row.tick_p95 ? `, ticks ${Math.round(row.tick_p95)}/${Math.round(row.tick_most)} ms` : ''}${row.success || !row.note ? '' : `  (${row.note.slice(0, 140)})`}`;
 
 /** The folder, or with a number behind it when there is one of that name: an exam that was added to an old one would mix the two. */
 function freeFolder(folder) {
