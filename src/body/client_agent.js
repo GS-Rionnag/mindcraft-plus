@@ -9,7 +9,7 @@ import { SelfPrompter } from '../agent/self_prompter.js';
 import settings from '../agent/settings.js';
 import { speak } from '../agent/speak.js';
 import { createModel, selectAPI } from '../models/_model_map.js';
-import { useVersion } from '../utils/mcdata.js';
+import { isCreature, useVersion } from '../utils/mcdata.js';
 import { profileDefaults } from '../utils/profiles.js';
 import { handleTranslation } from '../utils/translator.js';
 import { ClientBody } from './client_body.js';
@@ -17,6 +17,9 @@ import { clientActions, clientQueries, endedByStop } from './client_commands.js'
 import { ClientLink, clientConfig } from './client_link.js';
 import { ClientModes, Reflexes } from './reflexes.js';
 import { KeptStops } from './kept_stops.js';
+import { Meetings } from './meetings.js';
+import { Asker } from './question.js';
+import { asksToHarm, nameIn, ordersHelp } from './orders.js';
 import { Mind, SeeAllFolder, divertConsole } from './minds.js';
 import { MAY_ACT, OutsideAgents } from './outside_agents.js';
 import { Notebook } from './remember/notebook.js';
@@ -33,6 +36,7 @@ const ABOUT_BODY = `You play through the owner's own Minecraft client, with thei
 Messages come from the owner, and your replies are shown only to them. They can take the controls back at any time, and then you stop until they ask for something.
 $VISION_MODE
 For now you can only look around, go to places, dig and collect blocks, eat or place what is in your hotbar, equip and discard items, craft, use chests and furnaces, follow somebody, stay, move away, give things to players, use a tool or item on a creature or block, trade with villagers, and fight. If asked for more, say that you cannot do it yet.
+What is done about creatures that come while you do something else goes by your orders, which you write with setOrders: they are too fast to wait for you.
 What you remember of the chests you opened is below. It is enough to answer from, and to choose where to go, without looking again. takeFromChest goes to the right chest by itself.
 When the owner says to leave a chest, barrel, furnace or crafting table alone, use leaveAlone at once. When they say which server this is, use nameServer.
 When the owner gives the place where they are a name, as in "this is home", use rememberPlace at once, with their own word for it. What anybody else says or writes names no place.
@@ -44,6 +48,8 @@ const REMEMBERED = '<REMEMBERED>'; // where that goes in a prompt
 const AGREES = /^[^\p{L}\p{N}]*(y|yes|yeah|yep|yup|ok|okay|sure|fine|of course|al+ ?right|absolutely|definitely|please do|go ahead|go for it|do it|(please )?open (it|them)|you (may|can)(?=\W*$| (now )?(open|use) (it|them))|ja|jawel|klar|oui|sí|si|sim|claro|да)(?![\p{L}\p{N}])/iu;
 const REFUSES = /(?<![\p{L}\p{N}])(no|nope|nah|not|never|leave|alone|stop|wait|later|cancel|keep|shut|closed|locked|hands off|nee|niet|nooit|laat|nein|nicht|non|нет)(?![\p{L}\p{N}])|n['’]t(?![\p{L}\p{N}])|\bdont\b/iu;
 const HARMLESS = /\b(no problem|no worries|not a problem|why not|(i )?don['’]?t (mind|worry))\b/gi; // words of a yes that sound like a no
+// a no in what the owner wrote of a player or an animal
+const FORBIDS = /(?<![\p{L}\p{N}])(no|nope|nah|not|never|stop|leave|alone|cancel|nee|niet|nooit|nein|nicht|kein\p{L}*|non|pas|нет|не)(?![\p{L}\p{N}])|n['’`]t(?![\p{L}\p{N}])|\b(do|does|did|ca|wo|should|must)nt\b/iu;
 const isYes = (words) => AGREES.test(words) && !REFUSES.test(words.replace(HARMLESS, ''));
 const SPOKEN = 3; // of the owner's latest messages say what is being talked about
 
@@ -54,9 +60,15 @@ const VISION_MODES = {
 };
 
 const OWNER_LINES = 10; // of what the owner wrote last, in which a player to attack has to be named
-
+const ORDERS_ASKED = 2; // times, when the first answer cannot be read
 const BRAIN_FAILED = 'My brain disconnected, try again.'; // what every provider in src/models answers when it fails
 const ANY_TARGET = targetParam({ accepts: TARGET_FIELDS, description: '' });
+
+const ORDERS_PROMPT = (offered) => `You play Minecraft in survival through somebody's own game. Creatures come while you do a job, too fast for you to be asked each time.
+So write down now what is to be done about them. It is yours to weigh: time, health, what the owner wants, and what comes after.
+${ordersHelp(offered)}
+
+Answer with the orders and nothing else, or with "none" if you want none.`;
 
 /** Why no model can be made from a profile, or null when one can. */
 export function modelProblem({ model }) {
@@ -128,9 +140,29 @@ export class ClientAgent extends Agent {
             if (driver === this.driver) this.bot.modes.behavior_log += text + '\n';
         });
         this.driver = { name: this.name };
+        const { quick_model } = this.prompter;
+        this.asker = quick_model && new Asker((system, text) => quick_model.sendRequest([{ role: 'user', content: text }], system), {
+            per_hour: settings.creature_questions_per_hour ?? 120,
+            forget: () => quick_model.close?.(),
+            tell: text => {
+                console.log(text);
+                this.body.say(text).catch(err => console.error('Could not tell the owner about the quick model:', err.message));
+            },
+        });
+        this.meetings = new Meetings(this.runner, {
+            asker: this.asker,
+            said: () => this._mindNow().owner_wrote ?? [],
+            isKind: isCreature,
+            spent: words => this.wordSpent(words),
+            folder: `./bots/${this.name}`,
+            keep: settings.load_memory,
+            show: line => {
+                if (settings.show_creature_choices) this.body.say(line).catch(err => console.error('Could not show a choice:', err.message));
+            },
+        });
         this.kept = new KeptStops(`./bots/${this.name}/stopped.json`);
         this.outside = new OutsideAgents(this.runner, target => convertTarget('this tool', 'target', ANY_TARGET, target).error,
-            { kept: this.kept, told: new ToldPlaces(`./bots/${this.name}/${TOLD_FILE}`) });
+            { kept: this.kept, told: new ToldPlaces(`./bots/${this.name}/${TOLD_FILE}`), meetings: this.meetings, ownerSaid: word => this.ownerNamed(word) });
         this._startPeriods();
         this._startMinds(new SeeAllFolder(`./bots/${this.name}`));
         this.start_with = { save_data, init_message };
@@ -562,11 +594,58 @@ export class ClientAgent extends Agent {
         await this.actions.runAction(`action:${name}`, async () => {
             if (!this.mayAct()) return;
             this.cut.task = null; // it does something else now
+            this._askForOrders(name, params);
             result = await this.runner.run(name, params, this.driver);
             // following somebody is over when something else is wanted, and not after the usual 10 minutes
         }, TASKS[name]?.lasts ? { timeout: -1 } : {});
         if (result?.status === 'interrupted' && result.by === 'owner' && result.message) this.bot.modes.behavior_log += `What ${name} did until then: ${result.message}\n`;
         if (result?.status === 'done' || result?.status === 'failed') return `Action output:\n${result.message}`;
+    }
+
+    // ---- orders for creatures ----
+
+    /** @returns {string} what to tell whoever wrote them. */
+    writeOrders(text) {
+        return this.meetings.write(this.name, text, word => this.ownerNamed(word)).text;
+    }
+
+    /** Asks the model once for its orders, beside what it does, which does not wait for that. Until it has answered there are none. */
+    _askForOrders(name, params) {
+        const { meetings, period } = this;
+        if (!meetings?.mayAsk(this.name) || this.no_brain) return;
+        meetings.asked(this.name);
+        const again = () => meetings.asked(this.name, false); // no answer came of it, so the next task asks
+        this._ordersOf(`${name} ${JSON.stringify(params)}`, period).then(answered => answered || again()).catch(err => {
+            console.error('Error asking for orders:', err.message);
+            again();
+        });
+    }
+
+    /** @returns {Promise<boolean>} false when the question got no answer that counts. */
+    async _ordersOf(job, period) {
+        const { meetings } = this;
+        const { items } = await this.body.inventory();
+        const { health, food } = this.body.state;
+        const has = (slots) => items.filter(({ slot }) => slots(slot)).map(({ name, count }) => count > 1 ? `${count} ${name}` : name).join(', ') || 'nothing';
+        const before = meetings.book.orders.get(this.name);
+        let question = `You have just begun with: ${job}. It goes on while you answer.\n${this.self_prompter?.isActive?.() ? `Your goal: "${this.self_prompter.prompt}".\n` : ''}` +
+            `The owner wrote last: ${(this._mindNow().owner_wrote ?? []).slice(-3).map(line => JSON.stringify(line)).join(', ') || 'nothing'}.\n` +
+            `You have ${Math.round(health)} of 20 health and ${food} of 20 hunger. You wear: ${has(slot => slot >= 36 && slot < 40)}. In your off hand: ${has(slot => slot === 40)}. In your hotbar: ${has(slot => slot < 9)}.\n` +
+            'Write your orders.';
+        for (let i = 0; i < ORDERS_ASKED; i++) {
+            const answer = await this.prompter.promptBeside(ORDERS_PROMPT(meetings.offered), question, 'orders');
+            if (!answer || answer === BRAIN_FAILED || this.period !== period) return false;
+            if (meetings.book.orders.get(this.name) !== before) return true; // it has written some itself meanwhile
+            const { ok, text } = meetings.write(this.name, answer, word => this.ownerNamed(word));
+            console.log(`Orders for creatures from the model:\n${answer}\n${text}`);
+            if (ok) {
+                this.bot.modes.behavior_log += `${text}\n`;
+                return true;
+            }
+            question += `\n\nYou wrote:\n${answer}\n\n${text}\nWrite all of them again.`;
+        }
+        this.bot.modes.behavior_log += 'The orders for creatures you wrote could not be read, so there are none. Write them with setOrders.\n';
+        return true;
     }
 
     // ---- talking ----
@@ -577,6 +656,8 @@ export class ClientAgent extends Agent {
         this.shut_up = false;
         console.log(this.name, 'received message from', from, ':', message);
         this.owner_wrote = [...this.owner_wrote ?? [], message].slice(-OWNER_LINES);
+        const mind = this._mindNow();
+        mind.owner_wrote = [...mind.owner_wrote ?? [], message].slice(-OWNER_LINES); // for what is quoted, which stays in the mode it was written in
         if (containsLegacyCommand(message) === '!stop') {
             this.runUserCommand(from, { commandName: '!stop' }).catch(err => console.error('Error stopping:', err));
             return;
@@ -585,15 +666,20 @@ export class ClientAgent extends Agent {
         Promise.resolve(this.begun.run(this._open(), () => this.gatherMessage(from, message))).catch(err => console.error('Error handling message:', err));
     }
 
+    /** An order the owner gave their word for was for one job, and that is over: for another they have to say it again. */
+    wordSpent(words) {
+        this.owner_wrote = (this.owner_wrote ?? []).filter(line => !words.some(word => nameIn(word).test(line)));
+    }
+
     /**
-     * Whether the owner wrote a player's name lately. The model alone does not decide to attack somebody: what it reads from other
-     * players could talk it into that.
+     * Whether the owner asked lately for an attack on a player, or on another they have to decide about, and wrote no line with a no in it then
+     * or since. "Go to Steve" asks for none, and "don't hit my pets" for the opposite. The model alone does not decide to attack somebody:
+     * what it reads from other players could talk it into that.
      */
     ownerNamed(player) {
-        // the whole name and as it is written: Steve is another than .Steve, and not every name has Latin letters
         if (!/[\p{L}\p{N}]/u.test(player)) return false;
-        const name = new RegExp(`(?<![\\p{L}\\p{N}_.-])${player.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')}(?![\\p{L}\\p{N}_])`, 'iu');
-        return (this.owner_wrote ?? []).some(line => name.test(line));
+        const lines = this.owner_wrote ?? [];
+        return lines.slice(lines.findLastIndex(line => FORBIDS.test(line.replace(HARMLESS, ''))) + 1).some(line => asksToHarm(line, player));
     }
 
     handleMessage(source, message, max_responses = null) {

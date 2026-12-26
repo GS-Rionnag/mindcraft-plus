@@ -258,7 +258,7 @@ class Gift {
 /** Task: give items to a player. Params: player_name, items as {name: count}. */
 export async function givePlayer(ctx, { player_name, items }) {
     if (player_name.toLowerCase() === ctx.body.player?.toLowerCase()) return ctx.fail('That is you.');
-    if (!entries(items).length) return ctx.log(`You threw it all to ${player_name} already, before you were stopped. Nothing is left to give.`);
+    if (!entries(items).length) return ctx.log(`You threw it all to ${player_name} already, before it was cut off. Nothing is left to give.`);
     const { has, worn } = sorted(await ctx.body.inventory());
     ctx.check();
     const wanted = entries(items).map(([name, count]) => ({ name, asked: count, count: Math.min(count, has[name] ?? 0) }));

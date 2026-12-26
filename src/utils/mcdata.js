@@ -212,6 +212,12 @@ export function getEntityId(entityName) {
     return null;
 }
 
+/** Whether the game has a creature of this name, and not only an arrow or a boat. */
+export function isCreature(name) {
+    const { type } = mcdata.entitiesByName[name] ?? {};
+    return type !== undefined && !['projectile', 'other', 'player', 'living'].includes(type); // living is an armour stand
+}
+
 export function getAllItems(ignore) {
     if (!ignore) {
         ignore = [];

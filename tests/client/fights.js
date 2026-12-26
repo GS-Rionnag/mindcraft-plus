@@ -11,6 +11,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { ClientBody } from '../../src/body/client_body.js';
 import { ClientLink } from '../../src/body/client_link.js';
+import { Meetings } from '../../src/body/meetings.js';
 import { ClientModes, Reflexes } from '../../src/body/reflexes.js';
 import { HABITS } from '../../src/body/skills/fight.js';
 import { TASKS } from '../../src/body/skills/index.js';
@@ -41,6 +42,20 @@ const runner = new TaskRunner(body, { ...TASKS, stay: { run: stay } }, reflexes)
 const told = []; // what reflexes did between tasks
 runner.on('reflex', text => told.push(text));
 watchRunner(runner);
+// creatures by standing orders. They count for this driver only, so the other cases go without
+const BRAIN = { name: 'fights' };
+const shown = []; // what the owner is shown
+let shown_by_then = []; // when the walk ended
+const meetings = new Meetings(runner, { isKind: kind => /^(zombie|spider|skeleton|creeper)$/.test(kind), show: line => { shown.push(line); body.say(line).catch(() => {}); } });
+function order(text) {
+    const { ok, text: answer } = meetings.write(BRAIN.name, text);
+    if (!ok) throw new Error(answer);
+    shown.length = 0;
+}
+const walkByOrder = () => {
+    runner.allow();
+    return runner.run('goTo', { target: { block_loc: [0, G, 24] }, closeness: 2 }, BRAIN);
+};
 let trace = [];
 body.on('state', state => { if (body.has_control) trace.push({ ...state, foes: enemiesOf(state) }); });
 /** The enemies in view, the nearest first. */
@@ -581,7 +596,7 @@ const SCENES = {
     async fire_edge(round) {
         await reset({ kit: 'fists' });
         const [dx, dz] = [[1, 0], [-1, 0], [0, 1], [0, -1]][round % 4], pit = round % 2 === Math.floor(round / 4) % 2;
-        forgetBlocks(-4, G - 3, -4, 4, G - 1, 4);
+        forgetBlocks(-14, G - 3, -14, 14, G - 1, 14); // also the water of the scene before, or it walks there
         await server(`fill -4 ${G - 1} -4 4 ${G - 1} 4 netherrack`);
         await server(`fill ${3 * dx - 1} ${G - (pit ? 3 : 2)} ${3 * dz - 1} ${3 * dx + 1} ${G - 1} ${3 * dz + 1} ${pit ? 'air' : 'lava'}`);
         await server(`tp @p 0.5 ${G} 0.5 ${Math.floor(Math.random() * 360) - 180} ${[0, 25, 50][round % 3]}`);
@@ -639,6 +654,110 @@ const SCENES = {
         if (!right) throw new Error(`${choice} a ${kind}, ${blows} blows, ${end}: ${message}`);
         return `${choice} a ${kind}, health ${Math.round(body.state.health)}: ${message.replaceAll('\n', ' ')}`;
     },
+    /** By a standing order, with nobody asked: a creature on the way is killed, and the walk goes on. */
+    order_kill(round) {
+        return ordered(round, 'enemy: kill, leave at 6', ({ end, blows, alive }) => end === 'done' && blows > 0 && !alive);
+    },
+    /** It walks on past it, without a blow, whatever that one does. */
+    order_ignore(round) {
+        return ordered(round, 'enemy: ignore, leave never', ({ end, blows, alive }) => end === 'done' && !blows && alive);
+    },
+    /** It walks on until it has 10 health, and then gets away. It starts with 12, and loses the rest on the way if they do not see to that. */
+    async order_away(round) {
+        await server('gamerule natural_health_regeneration false');
+        try {
+            const told = await ordered(round, 'enemy: ignore, leave at 10', ({ end, blows, message }) => end === 'failed' && !blows && /health/.test(message), 12);
+            const at = trace.findIndex(({ health }) => health <= 10);
+            // it does not waver. When it is followed all the way, and hit again, it runs again
+            const lines = shown_by_then.map(line => /away/.test(line)), first = lines.indexOf(true);
+            if (at < 0 || first < 0 || lines.slice(first).includes(false) || lines.length > first + 1 && !/clear/.test(told)) throw new Error(`shown: ${shown_by_then}. ${told}`);
+            return told;
+        } finally {
+            await server('gamerule natural_health_regeneration true');
+        }
+    },
+    /** It fetches bread from a chest it knows and does not see, and a zombie comes on the way. It gets the bread all the same. */
+    async order_chest() {
+        await reset({});
+        await server(`setblock 3 ${G} 14 chest[facing=north]{Items:[{Slot:0b,id:"minecraft:bread",count:9}]}`);
+        await sleep(600);
+        forgetBlocks(3, G, 14, 3, G, 14); // it saw that place without one
+        await sleep(600);
+        const seen = await run('viewChest', { chest: { block_loc: [3, G, 14] } });
+        if (seen.status !== 'done') throw new Error(seen.message);
+        await runner.release();
+        await server(`tp @p 0.5 ${G} -6 180 0`);
+        await sleep(500);
+        return amid('takeFromChest', { items: { bread: 5 } }, () => body.state.z > -4, () => summon('zombie', near(0, 3), 8), { bread: 5 });
+    },
+    /** It buys bread, and a zombie comes while the list of the villager is open. It pays for ten in all, and not for one more. */
+    async order_trade() {
+        await reset({});
+        await server(`summon villager 1.5 ${G} 4.5 {NoAI:1b,Invulnerable:1b,VillagerData:{profession:"farmer",level:3,type:"plains"},Xp:80,Offers:{Recipes:[{buy:{id:"emerald",count:1},sell:{id:"bread",count:6},maxUses:99,uses:0,rewardExp:0b,xp:0,priceMultiplier:0f}]}}`);
+        await server('give @p emerald 40');
+        await sleep(600);
+        const trader = await until('the villager', () => body.memory.entities.find(({ type, seen_at }) => type === 'villager' && Date.now() - seen_at < 300));
+        return amid('tradeWithVillager', { villager: { entity_id: trader.id }, index: 1, num: 10 }, () => body.state.screen, () => summon('zombie', near(-1.5, -0.5), 4.5), { emerald: 30, bread: 60 });
+    },
+    /** It makes pickaxes out of logs, and a zombie comes while it is at that. */
+    async order_craft() {
+        await reset({});
+        await server(`setblock 2 ${G} 3 crafting_table`);
+        await server('give @p oak_log 12');
+        await sleep(500);
+        return amid('craftRecipe', { recipe_name: 'wooden_pickaxe', num: 3 }, () => body.state.screen, () => summon('zombie', near(-2, -1), 4.5), { wooden_pickaxe: 3 });
+    },
+    /** Its way leads up steps and over a bridge three wide, on which a zombie comes at it. */
+    async order_steps() {
+        await reset({});
+        forgetBlocks(-8, G - 1, 3, 8, G + 7, 30);
+        for (let i = 0; i < 3; i++) await server(`fill -3 ${G + i} ${4 + 2 * i} 3 ${G + i} 11 grass_block`);
+        await server(`fill -1 ${G + 2} 12 1 ${G + 2} 20 stone`);
+        await server(`fill -3 ${G} 21 3 ${G + 2} 26 grass_block`);
+        const told_so = await amid('goTo', { target: { block_loc: [0, G + 3, 24] }, closeness: 2 }, () => true, () => server(`summon zombie 0.5 ${G + 3} 18.5 {${NBT.zombie}PersistenceRequired:1b,Tags:["foe"],equipment:{${HELMET}}}`), {});
+        if (body.state.z < 21 || body.state.y < G + 2.9) throw new Error(`it is at ${body.state.y.toFixed(1)}, ${body.state.z.toFixed(1)}: ${told_so}`);
+        return told_so;
+    },
+    /** The owner takes over at any moment of all that, and has it go on again. Nothing old is pressed: with the creature gone there is not one blow more. */
+    async order_owner(round) {
+        await reset({});
+        order(['enemy: kill, leave at 6', 'enemy: away, leave at 6', 'enemy: ignore, leave at 19'][round % 3]);
+        await summon(['zombie', 'spider', 'skeleton'][Math.floor(round / 3) % 3], near(-1, 1), 9);
+        const task = walkByOrder();
+        await until('it to have the body', () => body.has_control, 5);
+        const after = Math.round(near(0, 5000));
+        await Promise.race([sleep(after), task.then(() => sleep(100))]);
+        if (!body.has_control) return `it was over before the owner came: ${shown}`;
+        const doing = `${runner.current?.name ?? 'nothing'}${meetings.busy_since ? `, in the middle of: ${meetings.now?.choice.do}` : ''}`;
+        await driver('focus_event', { focused: true });
+        const asked = Date.now();
+        if (round % 2) await driver('button', { button: 0, action: 1 }).then(() => driver('button', { button: 0, action: 0 }));
+        else await press(KEY.W).then(() => release(KEY.W));
+        await until('the owner to have control', async () => !(await status()).bot, 2);
+        const took = Date.now() - asked;
+        const down = new Set(), looks = new Set();
+        if (round % 4 < 2) { // in the others it goes on again at once
+            for (let i = 0; i < 20; i++) {
+                const now = await status();
+                now.down.forEach(key => down.add(key));
+                looks.add(`${now.yaw} ${now.pitch}`);
+                await sleep(25);
+            }
+            if (down.size || looks.size > 1) throw new Error(`${after} ms, ${doing}: held ${[...down]}, looked ${looks.size} ways`);
+        }
+        await server('tp @e[type=!player] 0 -200 0');
+        await driver('focus_event', { focused: false });
+        await task;
+        const { strikes } = body.state;
+        const again = runner.resume();
+        for (const end = Date.now() + 1500; Date.now() < end; await sleep(20)) (await status()).down.forEach(key => down.add(key));
+        const result = await again;
+        const old = [...down].filter(key => /attack|use/.test(key));
+        if (old.length || body.state.strikes !== strikes) throw new Error(`${after} ms, ${doing}: after going on it held ${old}, ${body.state.strikes - strikes} blows`);
+        // one it saw a moment ago can still be there for all it knows, and the order may be to get away from it
+        if (result && result.status !== 'done' && !/got away/.test(result.message)) throw new Error(`${after} ms, ${doing}: gone on, it ended ${result.status}: ${result.message}`);
+        return `after ${after} ms in ${doing}, ${took} ms${result ? ', and went on' : ''}`;
+    },
     /** Two zombies come while it digs: it goes on after the fight, and gets as many as it was asked for and no more. */
     async two_come() {
         await reset({});
@@ -695,6 +814,47 @@ const SCENES = {
     },
 };
 
+/** Walks 24 blocks with a creature on the way, by an order. right: whether it went as the order says. */
+/** Does a job with the order to kill, into which a zombie comes once it is time, and gives what was told. has: what there has to be at the end. */
+async function amid(name, params, isTime, comes, has) {
+    order('enemy: kill, leave at 6\nunseen attacker: kill, leave at 6');
+    const { strikes } = body.state;
+    runner.allow();
+    let over = false;
+    const job = runner.run(name, params, BRAIN).finally(() => { over = true; });
+    await until('the moment for the zombie', () => over || isTime());
+    await comes();
+    const { status: end, message } = await job;
+    await sleep(500);
+    const { items } = await body.inventory();
+    const got = Object.fromEntries(Object.keys(has).map(item => [item, items.reduce((sum, { name: of_it, count }) => sum + (of_it === item ? count : 0), 0)]));
+    const said = `shown: ${shown.join(' | ')}. ${message.replaceAll('\n', ' ')}`;
+    const blows = body.state.strikes - strikes;
+    if (end !== 'done' || !blows || await left('zombie') || JSON.stringify(got) !== JSON.stringify(has)) throw new Error(`${end}, ${blows} blows, ${JSON.stringify(got)}: ${said}`);
+    if (body.has_control) await runner.release(BRAIN);
+    return said;
+}
+async function ordered(round, text, right, health = 20) {
+    await reset({ health });
+    order(text);
+    const kind = ['zombie', 'spider', 'skeleton'][round % 3];
+    await summon(kind, near(-1, 1), 11);
+    if (health < 20 && kind !== 'skeleton') await summon(kind, near(-1, 1), 13); // one arrow is enough to get there
+    const { strikes } = body.state;
+    const walk = walkByOrder();
+    if (health < 20) {
+        await until('it to be among them', () => body.state.z > 5 || body.state.health <= 10, 10);
+        if (body.state.health > 10) await server(`damage @p ${Math.ceil(body.state.health - 10)}`);
+    }
+    const { status: end, message } = await walk;
+    shown_by_then = [...shown];
+    const about = { end, message, blows: body.state.strikes - strikes, alive: await left(kind) };
+    const said = `${kind}, health ${Math.round(body.state.health)}, shown: ${shown.join(' | ')}. ${message.replaceAll('\n', ' ')}`;
+    if (!right(about) || !shown.length) throw new Error(`${end}, ${about.blows} blows, ${about.alive} left: ${said}`);
+    if (body.has_control) await runner.release(BRAIN);
+    return said;
+}
+
 /** Walks south, and has to arrive. @returns what the task told. */
 async function walk(z, may_end = false) {
     const { status: end, message } = await run('goTo', { target: { block_loc: [0, G, z] }, closeness: 2 });
@@ -742,6 +902,14 @@ const ABOUT = {
     two_come: 'Two zombies come while the bot digs, and it digs on after the fight',
     creeper: 'A creeper is on the way, and the bot has to get clear when it hisses',
     creeper_comes: 'A creeper comes up to the bot, which stands there, and it has to get clear when that hisses',
+    order_kill: 'The bot was told to kill monsters: it does so on its way, and then walks on',
+    order_ignore: 'The bot was told to leave monsters alone: it walks past them without a blow',
+    order_away: 'The bot was told to run when it is down to half its health: it does, and nobody dies',
+    order_chest: 'The bot was told to kill monsters. One comes while it fetches bread from a chest it knows, and it gets the bread all the same',
+    order_trade: 'The bot was told to kill monsters. One comes while it buys bread, and it buys the rest after the fight, and not one too many',
+    order_craft: 'The bot was told to kill monsters. One comes while it crafts, and it makes the rest after the fight',
+    order_steps: 'The bot was told to kill monsters. One comes at it on the way up steps and over a bridge, and it gets to the end',
+    order_owner: 'The owner takes over at a random moment while the bot deals with a monster, and it lets go at once',
     player: 'A player hits the bot, and it must not hit back',
     owners_turn: 'While the owner plays, the bot does nothing by itself',
     owner: 'The owner takes over in the middle of a fight, and every key has to be let go',

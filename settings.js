@@ -53,6 +53,8 @@ const settings = {
     "num_examples": 2, // number of examples to give to the model
     "max_commands": -1, // max number of commands that can be used in consecutive responses. -1 for no limit
     "show_command_syntax": "full", // "full", "shortened", or "none"
+    "creature_questions_per_hour": 120, // with body "client" and a quick_model in the profile: how often that may be asked about creatures. It shares the limits of your plan with all else you do
+    "show_creature_choices": true, // with body "client": a line in the game for each decision about creatures, such as "zombie 24 ahead: kill (order)"
     "narrate_behavior": true, // chat simple automatic actions ('Picking up item!')
 
     "listen_cooldown": 1000, // ms to wait after a player's message before answering, so messages sent in a row are answered together. 0 to answer each at once

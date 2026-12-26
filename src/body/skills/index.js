@@ -67,7 +67,9 @@ const SPARED = 'Pets, and those with a name tag or on a lead, are only attacked 
  * The tasks a driver can give a TaskRunner. Each one is also a tool for outside agents (tools.js) as it stands here:
  * description is written for a model, params is a JSON schema per param, and those not in optional must be given. A
  * param named target is checked for names the game does not have. One that lasts goes on for the seconds it is given, or
- * without an end.
+ * without an end. fights: it deals with creatures itself, so the orders for them rest. goes_on: it takes note of what is left to do
+ * (ctx.left), so it is begun again when a fight closed the screen it worked in.
+ * passes: the choices about creatures it can carry out beside itself, 'hit' and 'round'. It finds them in ctx.choice.
  */
 export const TASKS = {
     lookAt: {
@@ -137,6 +139,7 @@ export const TASKS = {
     },
     craftRecipe: {
         run: craftRecipe,
+        goes_on: true,
         description: 'Craft an item from what is in your inventory. The planks, sticks and crafting table it takes are made on the way, out of logs or planks, so one ' +
             'call goes from logs to a pickaxe. It walks to a table it knows of, or else places one. It gathers and smelts nothing: when anything else is missing it makes nothing and says what.',
         params: {
@@ -209,6 +212,7 @@ export const TASKS = {
     },
     givePlayer: {
         run: givePlayer,
+        goes_on: true,
         description: 'Give items from your inventory to a player: you go to them, wait until they stand still, and throw the items so that they land at their feet. ' +
             'You are told whether they still lie there.',
         params: {
@@ -236,6 +240,7 @@ export const TASKS = {
     },
     tradeWithVillager: {
         run: tradeWithVillager,
+        goes_on: true,
         description: 'Trade with a villager, as often as asked if you have enough. See the trades first with showVillagerTrades.',
         params: {
             villager: VILLAGER,
@@ -301,3 +306,7 @@ export const TASKS = {
         optional: [],
     },
 };
+
+/** The choices about creatures that can be offered: those possible anywhere, and those one of the tasks takes beside it. */
+export const offeredBy = (tasks) => ['kill', 'away', 'ignore', ...['hit', 'round'].filter(name => Object.values(tasks).some(({ passes }) => passes?.includes(name)))];
+export const OFFERED = offeredBy(TASKS);

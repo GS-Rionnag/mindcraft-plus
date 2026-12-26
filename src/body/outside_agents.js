@@ -7,6 +7,7 @@ import { ToldPlaces } from './told_places.js';
 import { TOOLS, WAIT_MS } from './tools.js';
 
 const HOLD_MS = 30000; // an agent thinks between two tasks, and keeps the controls for this long
+const FIRST_MS = 1500; // the first task of an agent without orders is waited for no longer, so that it can write them meanwhile
 const NAME_CHARS = 24;
 const HEARD = 5; // lines about what the bot did by itself, kept for the next answer
 const STOPS = {
@@ -46,8 +47,11 @@ const error = (text) => ({ text, error: true });
 export class OutsideAgents {
     /**
      * @param {function(Object): string | undefined} targetProblem - what is wrong with a target param, if anything.
+     * @param {Object} [options]
+     * @param {Meetings} [options.meetings] - which goes by the orders for creatures.
+     * @param {function(string): boolean} [options.ownerSaid] - whether the owner asked in the game for an attack on the one with this name.
      */
-    constructor(runner, targetProblem = () => undefined, { wait_ms = WAIT_MS, hold_ms = HOLD_MS, kept = new KeptStops(), told = new ToldPlaces() } = {}) {
+    constructor(runner, targetProblem = () => undefined, { wait_ms = WAIT_MS, hold_ms = HOLD_MS, kept = new KeptStops(), told = new ToldPlaces(), meetings = null, ownerSaid = () => false } = {}) {
         this.runner = runner;
         this.body = runner.body;
         this.targetProblem = targetProblem;
@@ -56,6 +60,8 @@ export class OutsideAgents {
         this.drivers = new Set(); // {name, yields, timer}, one per connection
         this.kept = kept;
         this.told = told;
+        this.meetings = meetings;
+        this.ownerSaid = ownerSaid;
         this.stopped = kept.get('outside'); // why, a key of STOPS
         this.unfinished = null; // the task that was cut off by that, as {name, params, driver}
         this.task = null; // the latest: {id, name, driver, began, result, ended}
@@ -190,15 +196,31 @@ export class OutsideAgents {
             console.log(`${name} of ${driver.name}: ${result.status}`);
             this._holdOn(driver);
         });
-        return this._report(task);
+        return this._report(task, this._asksForOrders(driver));
     }
 
-    /** How a task stands, once it has ended or the time a call may take is over. */
-    async _report(task) {
-        let timer;
-        await Promise.race([task.ended, new Promise(resolve => { timer = setTimeout(resolve, this.wait_ms); })]);
+    /** Whether an agent has never written orders for creatures, which it is asked for once. */
+    _asksForOrders({ name }) {
+        if (!this.meetings?.mayAsk(name)) return false;
+        this.meetings.asked(name);
+        return true;
+    }
+
+    /**
+     * How a task stands, once it has ended, the time a call may take is over, or something hit the player that the agent has no order for.
+     * @param {boolean} [ask] - for its orders too, soon, while the task goes on.
+     */
+    async _report(task, ask = false) {
+        let timer, onNews;
+        await Promise.race([task.ended, new Promise(resolve => {
+            timer = setTimeout(resolve, ask ? Math.min(FIRST_MS, this.wait_ms) : this.wait_ms);
+            onNews = (text, driver) => { if (driver === task.driver) resolve(); };
+            this.runner.on('news', onNews);
+        })]);
         clearTimeout(timer);
-        return this._taskText(task);
+        this.runner.off('news', onNews);
+        const answer = this._taskText(task);
+        return ask ? { ...answer, text: `${answer.text}\n${ASK_ORDERS}` } : answer;
     }
 
     _taskText(task) {
@@ -249,9 +271,17 @@ export class OutsideAgents {
         const lines = [`Has the controls: ${playing}.`, `Vision mode: ${this.body.sees_all ? 'see-all' : 'sight'}. Only the owner can change it.`];
         if ((this.stopped || this.runner.stopped) && this.task?.result?.by !== 'owner') lines.push(`You are STOPPED. ${this._stopText()}`);
         lines.push(this.task ? this._taskText(this.task).text : 'No task has been started yet.');
+        if (this.meetings) lines.push(`Your orders for creatures: ${this.meetings.text(driver.name) ?? 'none'}`);
         lines.push(state ? gameData(`Playing as: ${this.body.player}\nPosition: ${place(state)}\nFacing: yaw ${Math.round(state.yaw)}, pitch ${Math.round(state.pitch)}\n` +
             `Dimension: ${state.dimension}\nGamemode: ${state.gamemode}\nHealth: ${Math.round(state.health)} / 20\nHunger: ${state.food} / 20`) : NO_WORLD);
         return ok(lines.join('\n'));
+    }
+
+    _setOrders(driver, { orders }) {
+        const ids = [...String(orders).matchAll(/entity\s+"?(\d+)/gi)].map(([, id]) => ({ entity_id: Number(id) }));
+        if (!this.body.sees_all && this.told.names(this._where(), ids, this.body.memory)) return error(NOT_SEEN);
+        const { ok: taken, text } = this.meetings.write(driver.name, orders, this.ownerSaid);
+        return taken ? ok(text) : error(text);
     }
 
     async _inventory() {
@@ -364,6 +394,8 @@ export class OutsideAgents {
     }
 }
 
+const ASK_ORDERS = 'You have written no orders for creatures yet. Write them now with setOrders, or "none", while your task goes on. You are asked for them only this once. ' +
+    'Until there are some, the task goes on whatever creatures do, and you are told.';
 const AFLOAT = 'The player is in deep water, so the bot goes on keeping them afloat and does nothing else. Any key or mouse movement gives the owner the controls, and the player sinks then';
 export const MAY_ACT = 'The outside agent may act again. Tell it there what to do.';
 const NO_WORLD = 'The Minecraft client is not connected, or not in a world. The owner has to start it.';
