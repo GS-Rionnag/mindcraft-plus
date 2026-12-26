@@ -518,6 +518,7 @@ public final class DevDriver implements ClientModInitializer {
                 pictures = 0;
             }
             case "reload" -> minecraft.reloadResourcePacks(); // as when a server sends a resource pack
+            case "respawn" -> minecraft.player.respawn(); // as the button on the screen of a dead player does
             case "toggles" -> {
                 minecraft.options.toggleAttack().set(request.get("on").getAsBoolean());
                 minecraft.options.toggleCrouch().set(request.get("on").getAsBoolean());

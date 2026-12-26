@@ -96,6 +96,8 @@ export class ClientLink extends EventEmitter {
         socket.on('pong', () => { heard = Date.now(); });
         socket.on('error', err => console.error('Client link error:', err.message));
         socket.on('message', data => {
+            // what was read with the hello of an outdated mod still comes after terminate(), and has the address of the server in it
+            if (socket.readyState !== socket.OPEN) return;
             heard = Date.now();
             let message;
             try { message = JSON.parse(data.toString()); } catch { return socket.terminate(); }

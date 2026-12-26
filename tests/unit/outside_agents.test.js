@@ -41,7 +41,7 @@ test('what the bot did by itself between two tasks is told with the next answer,
 test('every task is a tool, and there is none for keys, the mouse or the vision mode', () => {
     const names = TOOLS.map(tool => tool.name);
     for (const name of Object.keys(TASKS)) assert.ok(names.includes(name), name);
-    assert.deepEqual(names.toSorted(), [...Object.keys(TASKS), 'getCraftingPlan', 'inventory', 'resume', 'status', 'stop', 'view', 'wait'].toSorted());
+    assert.deepEqual(names.toSorted(), [...Object.keys(TASKS), 'getCraftingPlan', 'inventory', 'leaveAlone', 'mayOpenAgain', 'forgetPlace', 'nameServer', 'recall', 'rememberPlace', 'resume', 'status', 'stop', 'view', 'wait'].toSorted());
     assert.deepEqual(TOOLS.find(tool => tool.name === 'goTo').inputSchema.required, ['target']);
 });
 

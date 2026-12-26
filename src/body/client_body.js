@@ -1,6 +1,7 @@
 import { EventEmitter } from 'events';
 import { HUMAN } from './human.js';
 import { WorldMemory } from './memory.js';
+import { Notebook } from './remember/notebook.js';
 
 // names of players come from the server, which can put anything in them: a line of its own, for instance
 const plainName = (name) => name.replace(/\p{C}+/gu, ' ').slice(0, 40);
@@ -27,7 +28,8 @@ const named = (entity) => entity.player === undefined && entity.name_tag === und
  * changes hands, 'vision' ({see_all, id}) when the owner switched the mode, and 'message' ({text}), 'stop' and 'resume' for what the owner writes after /bot.
  */
 export class ClientBody extends EventEmitter {
-    constructor(link) {
+    /** @param {Notebook} [notes] - what it remembers for good. Without one that ends with the program. */
+    constructor(link, notes = new Notebook()) {
         super();
         this.setMaxListeners(50);
         this.link = link;
@@ -38,6 +40,13 @@ export class ClientBody extends EventEmitter {
         this.vision_id = 0; // another one after each switch
         this.regions = new Map(); // when each part of the world was asked for, by place
         this.memory = this.sight_memory = new WorldMemory(); // what was seen, also what is out of view now
+        this.notes = notes;
+        // what see-all shows is never noted, and corrects no note
+        notes.block = (x, y, z) => this.sight_memory.get(x, y, z);
+        notes.nearest = (...args) => this.sight_memory.nearest(...args);
+        this.early = []; // what was seen, told before the state that says the player is there. The notes would miss it
+        this.left_at = null; // the block the bot had the crosshair on when it was done, until the owner looks at something else
+        this.sight_memory.on('seen', seen => notes.see(seen));
         link.on('connected', hello => {
             this.player = hello.player;
             this._vision(hello);
@@ -52,9 +61,17 @@ export class ClientBody extends EventEmitter {
         link.on('event', event => {
             if (event.event === 'state') {
                 this.memory.enter(event.world, event.dimension);
+                this.sight_memory.enter(event.world, event.dimension); // the notes go by it, also while see-all is on
+                this.notes.enter(event.world, event.dimension);
+                for (const seen of this.early.splice(0)) if (seen.world === event.world && seen.dimension === event.dimension) notes.see(seen);
+                this._doubt(event);
+                // its own death, seen to happen. With the program started while dead it does not know when that was
+                if (!event.dead) this.notes.stand(event);
+                else if (this.state?.dead === false && this.state.world === event.world) this.notes.noteDeath([event.x, event.y, event.z].map(Math.floor));
                 this.state = event.creature ? { ...event, creature: named(event.creature) } : event;
                 this.emit('state', this.state);
             } else if (event.event === 'seen') {
+                if (!this.sees_all && (event.world !== this.state?.world || event.dimension !== this.state.dimension)) this.early.push(event);
                 this.memory.learn({ ...event, entities: event.entities?.map(named) });
             } else if (event.event === 'vision') {
                 this._vision(event);
@@ -64,6 +81,16 @@ export class ClientBody extends EventEmitter {
                 this.emit(event.event, event);
             }
         });
+    }
+
+    /** What the owner may have been at. After a task the crosshair is still on the chest the bot used, which says nothing about them. */
+    _doubt({ bot, target }) {
+        const at = target?.block?.join() ?? null;
+        if (bot) this.left_at = at;
+        else if (at !== this.left_at) {
+            this.left_at = null;
+            if (at) this.notes.doubt(target.block);
+        }
     }
 
     /** The mode the mod is in. All that comes from it after this is of that mode, and all before it was of the last. */
@@ -80,6 +107,7 @@ export class ClientBody extends EventEmitter {
 
     _control(bot, reason) {
         this.has_control = bot;
+        if (!bot && reason !== 'released') this.left_at = null; // the owner took over, maybe with the chest open
         if (!bot && (reason === 'left' || reason === 'disconnected')) this.state = null;
         this.emit('control', { bot, reason });
     }

@@ -663,7 +663,7 @@ export class Fight {
         let reason = null, there = false;
         try {
             // with a bow it goes there to get far enough off, or a free line, and need not arrive
-            reason = await travelTo(cutShort(this.ctx, comesUp), { name: foe.type, point: foe, entity: foe }, foe.type === 'creeper' ? CREEPER_LIGHTS + 1 : 1.5, undefined, this.shoot ? undefined : stray);
+            reason = await travelTo(cutShort(this.ctx, comesUp), { name: foe.type, point: foe, entity: foe }, foe.type === 'creeper' ? CREEPER_LIGHTS + 1 : 1.5, undefined, { stray: this.shoot ? undefined : stray });
         } catch (error) {
             if (!(error instanceof CutShort)) throw error;
         }

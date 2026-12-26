@@ -62,6 +62,7 @@ net/minecraft/client/KeyMapping.isDown
 net/minecraft/client/KeyMapping.isUnbound
 net/minecraft/client/KeyMapping.matches
 net/minecraft/client/Minecraft.font
+net/minecraft/client/Minecraft.gameDirectory
 net/minecraft/client/Minecraft.gameMode
 net/minecraft/client/Minecraft.gameRenderer
 net/minecraft/client/Minecraft.getCurrentServer
@@ -285,6 +286,7 @@ net/minecraft/world/level/block/state/BlockState.is
 net/minecraft/world/level/block/state/BlockState.isAir
 net/minecraft/world/level/block/state/BlockState.isSolidRender
 net/minecraft/world/level/block/state/BlockState.requiresCorrectToolForDrops
+net/minecraft/world/level/block/state/properties/BlockStateProperties.CHEST_TYPE
 net/minecraft/world/level/block/state/properties/BlockStateProperties.DOUBLE_BLOCK_HALF
 net/minecraft/world/level/block/state/properties/BlockStateProperties.HALF
 net/minecraft/world/level/block/state/properties/BlockStateProperties.HORIZONTAL_FACING
@@ -331,6 +333,7 @@ inject net/minecraft/client/gui/components/ChatComponent.logChatMessage # keeps 
 inject net/minecraft/client/gui/screens/ChatScreen.<init>(Ljava/lang/String;ZZ)V # these three only watch who wrote the line in the chat field
 inject net/minecraft/client/gui/screens/ChatScreen.insertText
 inject net/minecraft/client/gui/screens/ChatScreen.onEdited
+inject net/minecraft/client/player/LocalPlayer.respawn # only watches, to tell where the player died
 invoke net/minecraft/client/KeyboardHandler.keyPress
 invoke net/minecraft/client/MouseHandler.onButton
 invoke net/minecraft/client/MouseHandler.onMove

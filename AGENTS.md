@@ -68,6 +68,7 @@ Baseline on 2026-12-24 (Node 22.24.0, Windows 11), so you can tell new failures 
 - `profiles/`: bot profiles; `profiles/defaults/` holds the base prompts and modes
 - `patches/`: changes to npm packages
 - `tests/`: `unit/`, `agent/` (in-world), `client/` (the mod in a real client; a topic to a file), `remote/` (runs a command on another machine), `wall/` (the pages with films, running tests and what the owner asked for), `challenges/` (benchmarks, with their own `AGENTS.md`, which agents must not edit)
+- `memories/`: what bots that play through the client remember for good, ignored by git
 - `bots/`, `sessions/`: runtime data, ignored by git except the two templates in `bots/`
 
 ## Conventions

@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BiConsumer;
@@ -231,6 +232,15 @@ public final class Sight {
         state.getOptionalValue(BlockStateProperties.HORIZONTAL_FACING).ifPresent(facing -> block.addProperty("facing", String.valueOf(facing)));
         state.getOptionalValue(BlockStateProperties.DOUBLE_BLOCK_HALF).ifPresent(half -> block.addProperty("half", String.valueOf(half)));
         state.getOptionalValue(BlockStateProperties.HALF).ifPresent(half -> block.addProperty("half", String.valueOf(half)));
+        // which way a chest is joined to the other half of a double one, false for a small one. One sees that by its lid
+        state.getOptionalValue(BlockStateProperties.CHEST_TYPE).ifPresent(type -> {
+            Direction facing = state.getOptionalValue(BlockStateProperties.HORIZONTAL_FACING).orElseThrow();
+            switch (String.valueOf(type).toLowerCase(Locale.ROOT)) {
+                case "left" -> block.addProperty("joined", String.valueOf(facing.getClockWise()));
+                case "right" -> block.addProperty("joined", String.valueOf(facing.getCounterClockWise()));
+                default -> block.addProperty("joined", false);
+            }
+        });
         return block;
     }
 

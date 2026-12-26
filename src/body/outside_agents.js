@@ -264,6 +264,42 @@ export class OutsideAgents {
         return ok(gameData(craftingPlan(await this.body.inventory(), item_name, num)));
     }
 
+    // ---- what it remembers ----
+
+    _recall(driver, { about }) {
+        if (!this.body.state) return error(NO_WORLD);
+        return ok(gameData(this.body.notes.recall(this.body.state, about)));
+    }
+
+    _leaveAlone(driver, { block_loc, words }) {
+        return this._remembered(driver, this.body.notes.forbid(block_loc, words, driver.name));
+    }
+
+    _mayOpenAgain(driver, { block_loc, words }) {
+        return this._remembered(driver, this.body.notes.permit(block_loc, words, driver.name));
+    }
+
+    _nameServer(driver, { name }) {
+        return this._remembered(driver, this.body.notes.nameServer(name, false));
+    }
+
+    _rememberPlace(driver, { name }) {
+        const { state, notes } = this.body;
+        if (!state) return error(NO_WORLD);
+        return this._remembered(driver, notes.namePlace(name, [state.x, state.y, state.z].map(Math.floor), driver.name));
+    }
+
+    _forgetPlace(driver, { name }) {
+        return this._remembered(driver, this.body.notes.forgetPlace(name, driver.name));
+    }
+
+    /** The owner reads it too, since the bot did not hear them say it. */
+    _remembered(driver, { text, done }) {
+        if (!done) return error(gameData(text));
+        this.body.say(`[${driver.name}] ${text}`).catch(err => console.error('Could not tell the owner:', err.message));
+        return ok(`${gameData(text)}\nThe owner was told this in the game.`);
+    }
+
     async _view() {
         if (!this.body.state) return error(NO_WORLD);
         const view = await this.body.view();
