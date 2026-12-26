@@ -13,6 +13,8 @@ const APART = 40; // degrees between two that are tried
 const TURNING = 2; // blocks that turning right round is worth
 const PAST = 1.5; // blocks further than asked for, to come to a stand beyond it
 const ROOM = 3.5; // blocks to keep from others on the way. A creeper goes off within 3
+const HOSTILE = /^(creeper|zombie|zombie_villager|husk|drowned|skeleton|stray|bogged|parched|wither_skeleton|wither|spider|cave_spider|witch|slime|magma_cube|phantom|breeze|blaze|ghast|hoglin|zoglin|piglin_brute|pillager|vindicator|evoker|ravager|vex|guardian|elder_guardian|warden|silverfish|endermite|shulker|creaking)$/;
+const NEAR = 10; // blocks from one of those, within which it rather turns its back on it
 const LATELY = 10000; // ms since somebody was seen, after which they no longer count
 const NO_BODY = /^(item|experience_orb|arrow|spectral_arrow|item_frame|glow_item_frame|painting|leash_knot|marker|.*_display)$/;
 const SEARCH = 30; // blocks walked without getting nearer, on top of twice the distance
@@ -89,9 +91,17 @@ function meets(bodies, from, to) {
     }));
 }
 
+/** How much a direction leads towards the hostile creatures near by, from 0 for right away from one next to it to 1. */
+function towards(bodies, from, to) {
+    const hostile = bodies.filter(({ type, x, z }) => HOSTILE.test(type) && flatDistance({ x, z }, from) < NEAR);
+    if (!hostile.length) return 0;
+    const yaw = yawTo(from, to);
+    return hostile.reduce((sum, one) => sum + (1 + Math.cos((yawTo(from, one) - yaw) * Math.PI / 180)) / 2 * (1 - flatDistance(one, from) / NEAR), 0) / hostile.length;
+}
+
 /**
- * The direction from the start in which it gets furthest by what was seen, does not run into anybody, and does not have to turn
- * much.
+ * The direction from the start in which it gets furthest by what was seen, does not run into anybody, leads away from what is
+ * hostile, and does not have to turn much.
  */
 function freeDirection(world, bodies, state, start, distance, tried) {
     let best = null;
@@ -102,7 +112,7 @@ function freeDirection(world, bodies, state, start, distance, tried) {
         const line = lineOver(world, state, to);
         // what was not seen may be open or not
         const free = line.length + (line.unseen ? (flatDistance(state, to) - line.length) / 2 : 0);
-        const score = Math.min(free, distance) - meets(bodies, state, to) * Math.max(distance, 2 * TURNING) - Math.abs(wrap(yawTo(state, to) - state.yaw)) / 180 * TURNING;
+        const score = Math.min(free, distance) - (meets(bodies, state, to) + towards(bodies, state, to)) * Math.max(distance, 4 * TURNING) - Math.abs(wrap(yawTo(state, to) - state.yaw)) / 180 * TURNING;
         if (!best || score > best.score) best = { yaw, score };
     }
     return best?.yaw ?? null;

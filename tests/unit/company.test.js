@@ -72,16 +72,16 @@ test('it runs with somebody who runs', async () => {
     assert.ok(gap < 5.5 && Math.max(...gaps) < 13, `${gap.toFixed(1)} off in the end, ${Math.max(...gaps).toFixed(1)} at most`);
 });
 
-test('it keeps up with somebody who runs and jumps all the time, and walks towards somebody who flies', async () => {
+test('it keeps up with somebody who runs and jumps all the time', async () => {
     // they are hardly ever seen on the ground, and it stood where they had begun to jump
-    for (const begins of [5, 20, 33]) {
-        const { gap, body } = await followed(new SimWorld(), { x: 0.5, z: 4.5, late: 4, drive: (friend, tick) => {
+    for (const begins of [5, 6, 20, 33]) for (const smooth of [false, true]) {
+        const { gap, body } = await followed(new SimWorld(), { x: 0.5, z: 4.5, late: 4, smooth, drive: (friend, tick) => {
             friend.yaw = 0;
             friend.keys = tick < begins || tick > 220 ? [] : ['forward', 'sprint', 'jump'];
             friend.arrived = tick > 220;
         } }, { after: 100 });
         assert.ok(body.friend.pos.z > 60);
-        assert.ok(gap < 6, `from ${begins}: ${gap.toFixed(1)} off in the end`);
+        assert.ok(gap < 6, `from ${begins}${smooth ? ' smoothed' : ''}: ${gap.toFixed(1)} off in the end`);
     }
 });
 
@@ -108,6 +108,22 @@ test('it looks up at somebody who flies up over it, and does not take them for l
     }
 });
 
+test('it looks up at somebody who climbs the ladder of a house, also with its head down', async () => {
+    const wrong = [];
+    for (const height of [3, 4, 6]) for (const z of [3.5, 5.5]) {
+        const world = new SimWorld();
+        world.fill(-3, 64, Math.floor(z) + 1, 3, 63 + height, Math.floor(z) + 6, 'stone');
+        const { failed, message } = await followed(world, { x: 0.5, z, late: 4, drive: (friend, tick) => {
+            if (tick > 40) friend.player.pos.y = Math.min(64 + height, 64 + (tick - 40) * 0.118);
+            friend.player.vel.y = 0;
+            if (tick > 40 + height / 0.118) friend.player.pos.z = Math.min(z + 2, friend.player.pos.z + 0.2);
+            friend.arrived = tick > 60 + height / 0.118;
+        } }, { start: { pitch: 35 }, after: 150 });
+        if (failed) wrong.push(`${height} up from ${z}: ${message}`);
+    }
+    assert.deepEqual(wrong, []);
+});
+
 /** Water, then a passage under a roof, then a room with air. */
 function flooded(length) {
     const world = new SimWorld();
@@ -125,6 +141,17 @@ test('it does not wait under a roof in the water until it drowns', async () => {
             { start: { y: 62, z: 6.5 }, each: ({ air }) => { least = Math.min(least, air); } });
         assert.ok(least > 100, `${least} of its air were left in a passage of ${length}`);
         assert.ok(body.player.pos.z > 9 + length, 'it did not go on to them');
+    }
+});
+
+test('it does not drown with somebody who stays under water', async () => {
+    for (const z of [9.5, 10.5, 12.5]) {
+        let least = 300;
+        await followed(flooded(8), { x: 0.5, y: 62, z, drive: (friend, tick) => {
+            friend.air = friend.health = 20;
+            friend.arrived = tick > 900;
+        } }, { start: { y: 62, z: 6.5 }, each: ({ air }) => { least = Math.min(least, air); } });
+        assert.ok(least > 40, `${least} of its air were left with them at ${z}`);
     }
 });
 
@@ -321,6 +348,28 @@ test('moveAway does not walk into who stands there, and finds the gap between th
     body.on_tick = () => { least = Math.min(least, ...ring.map(one => flat(body.player.pos, one))); };
     await runOn(body, seen, { distance: 12 });
     assert.ok(least > 1.8, `${least.toFixed(1)} from one of the ring`);
+});
+
+test('moveAway turns its back on a creeper before that goes off', async () => {
+    const wrong = [];
+    for (const from of [3, 5, 7]) for (const distance of [5, 10, 20]) {
+        const body = new SimCompany(new SimWorld());
+        const creeper = { id: 300, type: 'creeper', x: 0.5, y: 64, z: 0.5 + from, height: 1.7 };
+        let fuse = 0, blast = Infinity; // how far off it goes off. That reaches 6 blocks
+        body.on_tick = () => {
+            const off = flat(creeper, body.player.pos);
+            fuse = Math.max(0, off < 3 || fuse && off < 7 ? fuse + 1 : fuse - 1);
+            if (fuse === 30) blast = Math.min(blast, off);
+            if (off > 1 && !fuse) for (const axis of ['x', 'z']) creeper[axis] += (body.player.pos[axis] - creeper[axis]) / off * 0.13;
+            if (body.ticks % 4 === 0) body.memory.learn({ world: 'sim', dimension: 'overworld', types: [], cells: [], entities: [{ ...creeper }] });
+        };
+        const { failed, message } = await runOn(body, async (ctx, params) => {
+            for (let i = 0; i < 5; i++) await ctx.nextState();
+            await moveAway(ctx, params);
+        }, { distance });
+        if (failed || blast < 6.2) wrong.push(`${from} off, going ${distance}: it went off ${blast.toFixed(1)} blocks away. ${message}`);
+    }
+    assert.deepEqual(wrong, []);
 });
 
 test('a throw is worked out as the game does it', () => {

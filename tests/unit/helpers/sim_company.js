@@ -35,6 +35,7 @@ export class SimCompany extends SimBody {
         this.tag = friend?.tag ?? null; // (friend, body) => the text on their name tag, or null while the game draws none
         this.others = friend?.others ?? []; // more tags: {id, text, x, y, z of the tag, player}
         this.late = friend?.late ?? 0; // ticks until what they do is seen, as in the game over a connection
+        this.smooth = friend?.smooth; // as another client shows them: every second tick it hears where they are, and goes there in three
         this.was = []; // where they were in the last ticks
         this.random = random;
         this.own = Array.from({ length: 36 }, (_, slot) => ({ ...items.find(item => item.slot === slot) ?? EMPTY }));
@@ -56,7 +57,15 @@ export class SimCompany extends SimBody {
             this.drive?.(friend, this.ticks, this);
             friend.tick();
             const { x, y, z } = friend.pos;
-            this.was.push({ x, y, z });
+            if (this.smooth) {
+                const shown = this.was.at(-1) ?? { x, y, z };
+                if (this.ticks % 2 === 0) this.heard = { x, y, z, left: 3 };
+                const { heard } = this;
+                const part = heard?.left ? 1 / heard.left-- : 0;
+                this.was.push(part ? { x: shown.x + (heard.x - shown.x) * part, y: shown.y + (heard.y - shown.y) * part, z: shown.z + (heard.z - shown.z) * part } : shown);
+            } else {
+                this.was.push({ x, y, z });
+            }
             if (this.was.length > this.late + 1) this.was.shift();
         }
         this._fly();
