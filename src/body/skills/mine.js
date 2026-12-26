@@ -1,7 +1,7 @@
 import { getAllBlocks } from '../../utils/mcdata.js';
 import { distance, flatDistance, glanceAt, settle, yawTo } from './look.js';
 import { Lookout } from './look_around.js';
-import { isHidden, isOpaque, lineOver } from './ground.js';
+import { HURTS, isHidden, isOpaque, lineOver } from './ground.js';
 import { apart, bestView, leanTo } from './line.js';
 import { travel } from './travel.js';
 import { travelTo } from './walk.js';
@@ -15,7 +15,7 @@ const HEIGHT = [0, 25]; // of the view when it looks around
 const FAR_RANGE = 128; // with see-all, when there is none in that
 const IN_FRONT = 1.5; // from the middle of a block to that of the one beside it, where no wall is in between
 const LONGEST = 1200; // ticks. What takes longer is not worth standing there for
-const NOTHING_CAME = 8; // blocks broken in a row with nothing to show for it
+const NOTHING_CAME = 14; // blocks broken in a row with nothing to show for it. More than AT_ONCE, or one batch out of reach would be the end
 const MAX_SKIPPED = 12;
 const MAX_TRIES = 40; // with see-all, which knows of many in caves with no way in. It takes about a second to find that out of a vein
 const SEARCH = 12; // blocks walked to find a way to one block or drop. There are others, and a longer search looks lost
@@ -24,6 +24,7 @@ const BESIDE = 1.05; // from the middle of a block to that of the one in front o
 const WAY_CLEARED = 12; // leaves taken out of one way
 const MAX_CLEARED = 5; // things taken away to get at one block, one behind the other
 const FALL_STATES = 14; // until a drop has come down two blocks
+const LEAVES_WITHIN = 8; // blocks
 const VEIN = 3; // blocks. Where one cannot be got to, those this near cannot either
 const AT_ONCE = 10; // blocks dug before their drops are fetched
 const LEANS_BEFORE = 8; // ticks before a block breaks, in which the view begins to go to the next
@@ -33,6 +34,8 @@ export const FALLS = /^(sand|red_sand|suspicious_sand|gravel|suspicious_gravel|d
 export const SOFT = /_leaves$|^(short_grass|tall_grass|fern|large_fern|dead_bush|bush|short_dry_grass|tall_dry_grass|leaf_litter|vine|snow|glow_lichen|hanging_roots|cobweb)$/;
 
 const key = (at) => at.join();
+/** Whether two blocks touch, also at a corner, as the logs of a bent tree do. */
+const touch = (a, b) => a.every((v, axis) => Math.abs(v - b[axis]) <= 1);
 /** How long an item falls. From overhead it takes longer than one that lies there needs to be picked up. */
 const fallMs = (height) => Math.sqrt(50 * Math.max(0, height)) * 50; // it gets faster by 0.04 blocks a tick in every tick
 
@@ -46,8 +49,8 @@ export class CannotDig extends Error {
 
 // ---- safety ----
 
-/** Whether a body standing there is over or under this block. */
-const inOwnColumn = (state, [x, , z]) => Math.abs(x + 0.5 - state.x) < 0.5 + HALF_WIDTH && Math.abs(z + 0.5 - state.z) < 0.5 + HALF_WIDTH;
+/** Whether a body standing there is over or under this block. One that stands right against it only touches it, by a hair. */
+const inOwnColumn = (state, [x, , z]) => [x + 0.5 - state.x, z + 0.5 - state.z].every(off => Math.abs(off) < 0.5 + HALF_WIDTH - 0.005);
 
 /**
  * Why a block must not be dug from where the player stands, or null.
@@ -124,7 +127,7 @@ async function tooledUp(ctx, at, any_tool) {
  * @param {{yaw, pitch}} [options.view] - that has the crosshair on it. Without one it goes to a part of it that is seen.
  * @param {function(Object): Object | null} [options.next] - the view for the block after it. The crosshair goes there as far as
  *   it can stay on this one.
- * @returns {Promise<boolean>} false for sand and the like that fell out of its place before it broke.
+ * @returns {Promise<boolean>} false for one that was gone before it broke, such as sand that fell out of its place.
  */
 async function digOne(ctx, { at, name }, { cleared = 0, any_tool = false, view = null, next = null } = {}) {
     const { body } = ctx;
@@ -153,6 +156,10 @@ async function digOne(ctx, { at, name }, { cleared = 0, any_tool = false, view =
     }
     const seen = new Map((await body.blocksAt(around(at))).map(block => [key([block.x, block.y, block.z]), block]));
     ctx.check();
+    // what is above one's head is often out of view from there, but was seen when one came
+    const [x, y, z] = at;
+    const above = body.memory.get(x, y + 1, z);
+    if (above && !seen.has(key([x, y + 1, z]))) seen.set(key([x, y + 1, z]), above);
     const problem = digProblem(state, name, at, (...where) => seen.get(key(where)));
     if (problem) throw new CannotDig(problem);
     const ban = body.notes.banOn(at, name);
@@ -166,7 +173,8 @@ async function digOne(ctx, { at, name }, { cleared = 0, any_tool = false, view =
     let on = 0;
     let off = 0;
     let aims = 0;
-    const broke = () => !FALLS.test(name) || on >= Math.floor(ticks / 2);
+    // on: the states with the crosshair on it. One that never was under the crosshair was gone already, unless it breaks before that can be told
+    const broke = () => on ? !FALLS.test(name) || on >= Math.floor(ticks / 2) : ticks <= 2;
     for (let left = ticks * 1.5 + 60; left > 0; left--) {
         state = await ctx.nextState();
         if (sameBlock(state.target?.block, at)) {
@@ -194,7 +202,15 @@ async function digOne(ctx, { at, name }, { cleared = 0, any_tool = false, view =
             return digOne(ctx, { at, name }, { cleared: cleared + 1, any_tool });
         }
         if (++aims > 5) throw new CannotDig('something keeps getting in between', true);
-        if (part.x !== undefined) await aim(ctx, part);
+        if (part.x === undefined) continue;
+        // the button is down, and what is quick to dig breaks before the view has settled
+        const count = ({ target }) => { if (sameBlock(target?.block, at)) on++; };
+        body.on('state', count);
+        try {
+            await aim(ctx, part);
+        } finally {
+            body.off('state', count);
+        }
     }
     throw new CannotDig('it does not break');
 }
@@ -206,7 +222,7 @@ async function digOne(ctx, { at, name }, { cleared = 0, any_tool = false, view =
  * @param {function(Object): Promise<Array<{at, name}>>} ask - which are still to go, by what is seen now. It gets the player's
  *   state, and is asked again after each block, for one that was hidden may not be safe to dig.
  * @param {function({at, name}): void} [options.broke] - told of each.
- * @param {function({at, name}): void} [options.fell] - told of sand and the like that fell out of its place instead.
+ * @param {function({at, name}): void} [options.fell] - told instead of one that was gone before it broke, such as sand that fell.
  * @param {boolean} [options.any_tool] - the blocks only have to go, and may give nothing.
  * @param {boolean} [options.hold_on] - leaves the button down at the end, for who digs on in a moment. That one lets go.
  */
@@ -284,12 +300,14 @@ class Collecting {
         this.gone = new Map(); // when one that was remembered turned out to be gone, by key
         this.skipped = new Map(); // key: why
         this.hidden = new Map(); // of those, what may show once other blocks are gone: key: how many were broken then
+        this.trees = []; // that it began: {last, logs}, the log dug last and the places of all
         this.peeked = new Set(); // places looked at for more, by key
         this.broken = 0;
+        this.without = 0; // broken since something last arrived
         this.open = []; // blocks broken whose drops were not fetched yet: {at, name, when}
         this.lost = []; // the same, when nothing of them came, with problem and seen: whether there was a drop
         this.drops = new Set(); // the items seen to come out of the blocks
-        this.tried = new Set(); // ids of drops that were gone to
+        this.tried = new Map(); // where drops that were gone to lay then, by id
         this.gains = {}; // items that arrived, by name
     }
 
@@ -462,11 +480,24 @@ class Collecting {
         }
     }
 
-    /** Leaves hide the upper part of a trunk: looks up where it goes on, from below if need be. */
-    async lookUpTrunk() {
-        const { ctx, last } = this;
+    /** Looks up the trunks it dug from, the last one first, until something shows. Where trees touch it went from one to another. */
+    async lookUpTrunks() {
+        const { ctx } = this;
+        const { last } = this;
+        if (last && isLog(last.name)) await this.lookUpTrunk(last);
+        for (let left = this.trees.map(tree => tree.last).filter(log => log !== last); ;) {
+            const state = ctx.body.state;
+            left = left.filter(({ at }) => flatDistance(middleOf(at), state) <= LEAVES_WITHIN); // one further off touches none of these
+            if (!left.length || this.best(state)) return;
+            left.sort((a, b) => flatDistance(middleOf(b.at), state) - flatDistance(middleOf(a.at), state));
+            await this.lookUpTrunk(left.pop());
+        }
+    }
+
+    /** Leaves hide the upper part of a trunk: looks up where it goes on, from below if need be. last: the log dug from it last. */
+    async lookUpTrunk(last) {
+        const { ctx } = this;
         const { memory } = ctx.body;
-        if (!last || !isLog(last.name)) return;
         const [x, , z] = last.at;
         let y = last.at[1] + 1;
         const dug = this.gone.get(key(last.at));
@@ -502,6 +533,13 @@ class Collecting {
         this.recallNear(await ctx.nextState());
     }
 
+    /** Adds a log that was dug to its tree. The logs of one touch each other, and it can have begun it at two ends. */
+    toTree(log) {
+        const own = this.trees.filter(({ logs }) => logs.some(at => touch(at, log.at)));
+        this.trees = this.trees.filter(tree => !own.includes(tree));
+        this.trees.push({ last: log, logs: [...own.flatMap(({ logs }) => logs), log.at] });
+    }
+
     /** A vein can go on round the corner of the last block dug, out of view from here: goes up to it and looks. */
     async lookRound() {
         const { ctx, last } = this;
@@ -526,6 +564,21 @@ class Collecting {
         if (!unknown(hidden)) return;
         await glanceAt(ctx, middleOf(hidden));
         this.recallNear(await ctx.nextState());
+    }
+
+    /** Steps off one that it stands on, such as sand it climbed for a drop. That one is not dug while the feet are on it. @returns whether there is one to dig now. */
+    async stepOff() {
+        const { ctx } = this;
+        const { state } = ctx.body;
+        const under = this.choices(state).find(({ at }) => at[1] < state.y - 0.01 && at[1] >= state.y - 2 && inOwnColumn(state, at));
+        if (!under || this.peeked.has(`off ${key(under.at)}`)) return false;
+        this.peeked.add(`off ${key(under.at)}`);
+        const beside = this.besides(under.at, state);
+        if (!beside) return false;
+        await this.goFor(beside, 0.5, Infinity);
+        await ctx.body.hold([]);
+        this.recallNear(await ctx.nextState());
+        return !!this.best(ctx.body.state);
     }
 
     /** One that is within reach but behind something from here, such as round the corner of a tunnel: goes to where it is open. */
@@ -572,7 +625,8 @@ class Collecting {
         this.recallNear(state);
         if (this.best(state)) return this.best(state);
         if (ctx.body.sees_all) return this.findAnywhere();
-        await this.lookUpTrunk();
+        if (await this.stepOff()) return this.best(ctx.body.state);
+        await this.lookUpTrunks();
         await this.lookRound();
         await this.stepBeside();
         state = await ctx.nextState();
@@ -588,7 +642,10 @@ class Collecting {
             this.add(at, name);
             return this.wanted(name) && !this.skipped.has(key(at)) ? { point: middleOf(at) } : null;
         };
-        const eyes = new Lookout(ctx, { names: memory.names.filter(this.wanted), block: noticed }, RANGE);
+        // all of the kind, and not only those seen before: the mod looks first where these are, and the first tree of its kind
+        // would cross the screen unnoticed
+        const names = getAllBlocks().map(({ name }) => name).filter(this.wanted);
+        const eyes = new Lookout(ctx, { names, block: noticed }, RANGE);
         try {
             await eyes.glance();
             state = await ctx.nextState();
@@ -646,6 +703,7 @@ class Collecting {
         const broke = (block) => {
             this.forget(block.at);
             this.last = { at: block.at, name: block.name };
+            if (isLog(block.name)) this.toTree(this.last);
             this.open.push({ ...this.last, when: Date.now() });
             this.broken++;
             first = null;
@@ -665,13 +723,14 @@ class Collecting {
 
     /** How many more to break before their drops are fetched. */
     get room() {
-        return Math.max(0, Math.min(this.num - this.arrived - this.open.length, AT_ONCE - this.open.length));
+        return Math.max(0, Math.min(this.num - this.arrived, AT_ONCE, NOTHING_CAME - this.without) - this.open.length);
     }
 
     /** What can be dug from here, the best first. */
     within(state) {
         const { sees_all, memory } = this.ctx.body;
-        return this.choices(state).filter(({ at, cost }) => cost < 100 && distance(middleOf(at), { ...state, y: state.eye }) <= REACH && !(sees_all && isHidden(memory, state, at)));
+        const isThere = (at) => this.wanted(memory.get(...at)?.name ?? this.known.get(key(at)).name);
+        return this.choices(state).filter(({ at, cost }) => cost < 100 && isThere(at) && distance(middleOf(at), { ...state, y: state.eye }) <= REACH && !(sees_all && isHidden(memory, state, at)));
     }
 
     /** The drops seen near the blocks broken lately, the nearest first. One that was gone to is not in it. */
@@ -681,7 +740,12 @@ class Collecting {
         const items = memory.entities.filter(e => e.type === 'item' && e.item && e.seen_at > began &&
             this.open.some(({ at }) => flatDistance(e, middleOf(at)) < 3.5 && e.y < at[1] + 1.5));
         items.forEach(({ item }) => this.drops.add(item));
-        return items.filter(({ id }) => !this.tried.has(id)).sort((a, b) => flatDistance(a, state) - flatDistance(b, state));
+        // one that was in the air then can have come down elsewhere
+        const isTried = (drop) => {
+            const then = this.tried.get(drop.id);
+            return then && flatDistance(then, drop) <= 0.5 && Math.abs(then.y - this.landing(drop).height) <= 0.5;
+        };
+        return items.filter(drop => !isTried(drop)).sort((a, b) => flatDistance(a, state) - flatDistance(b, state));
     }
 
     /**
@@ -775,6 +839,18 @@ class Collecting {
         // that one takes it that there is ground under the player, seen or not
         const feet = Math.floor(state.y + 0.01);
         if (![feet, feet - 1, feet - 2].some(y => memory.get(Math.floor(spot.x), y, Math.floor(spot.z))?.top !== undefined)) return;
+        // nothing stops it where the block was dug, and lava can have run in, or lie in the one beyond
+        const way = flatDistance(place, state) || 1;
+        const lava = (along) => {
+            const [x, z] = [state.x + (place.x - state.x) * along / way, state.z + (place.z - state.z) * along / way].map(Math.floor);
+            for (let y = feet + 1; y > feet - 4; y--) {
+                const block = memory.get(x, y, z);
+                if (HURTS.has(block?.name)) return true;
+                if (block?.top !== undefined && y <= feet) return false;
+            }
+            return false;
+        };
+        if ([way, way + 1].some(lava)) return;
         await ctx.body.aimAlong(yawTo(state, place), Math.max(0, Math.min(35, state.pitch)));
         await settle(ctx);
         await ctx.body.hold(['forward']);
@@ -857,8 +933,7 @@ class Collecting {
             if (items.length) {
                 const [item, passed] = this.alongDrops(items, state);
                 const last = before + passed.length;
-                passed.forEach(({ id }) => this.tried.add(id));
-                this.tried.add(item.id);
+                for (const { id, x, z, ...drop } of [item, ...passed]) this.tried.set(id, { x, y: this.landing({ x, z, ...drop }).height, z });
                 // on the edge of a hole one stands right over a drop and does not reach it: step into the hole
                 const [x, z] = [Math.floor(item.x), Math.floor(item.z)];
                 let { height, unseen } = this.landing(item);
@@ -947,7 +1022,6 @@ export async function collectBlocks(ctx, { type, num = 1 }) {
     if (gamemode !== 'survival') return ctx.fail(`You are in ${gamemode} mode, where broken blocks give nothing to collect.`);
     const run = new Collecting(ctx, type, num);
     await run.start();
-    let without = 0; // broken since something last arrived
     let returned = 0;
     let failed = 0; // tries. With see-all one can be the end of a whole vein
     let tried_again = -1; // how many were broken when it did. Each one more can open the way to a drop
@@ -955,16 +1029,16 @@ export async function collectBlocks(ctx, { type, num = 1 }) {
     while (!why && (run.arrived < num || run.open.length)) {
         // first all that is at hand, then their drops together, as one would
         if (run.open.length) await run.settleOpen();
-        const enough = run.arrived + run.open.length >= num || run.open.length >= AT_ONCE;
+        const enough = run.arrived + run.open.length >= num || !run.room;
         let next = enough ? null : await run.atHand() ?? run.beyond();
         if (!next && run.open.length) {
             const { came, spots } = await run.gather();
-            without = came ? 0 : without + spots.length;
+            run.without = came ? 0 : run.without + spots.length;
             for (const { at, name } of came ? [] : spots) {
                 if (!FALLS.test(name) && (await blockAt(ctx, at))?.name === name) returned++;
             }
             if (returned >= 2) why = 'The blocks come back after you break them. This place may be protected.';
-            else if (without >= NOTHING_CAME) why = `You stopped, because the last ${without} blocks gave you nothing.`;
+            else if (run.without >= NOTHING_CAME) why = `You stopped, because the last ${run.without} blocks gave you nothing.`;
             continue;
         }
         next ??= await run.find();

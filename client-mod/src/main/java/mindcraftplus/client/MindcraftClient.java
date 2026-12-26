@@ -28,6 +28,7 @@ import mindcraftplus.client.reader.Hurt;
 import mindcraftplus.client.reader.Reader;
 import mindcraftplus.client.reader.Seen;
 import mindcraftplus.client.reader.Sight;
+import mindcraftplus.client.reader.Wanted;
 import mindcraftplus.client.reader.Work;
 import mindcraftplus.client.screen.Screens;
 import net.fabricmc.api.ClientModInitializer;
@@ -67,6 +68,7 @@ public final class MindcraftClient implements ClientModInitializer {
     private static final Screens screens = new Screens(MindcraftClient::reply);
     private static final Map<Integer, Work> looks = new LinkedHashMap<>();
     private static final Set<Integer> botLooks = new HashSet<>(); // those of them that nobody waits for once the bot has no control
+    private static Wanted lookedFor;
     private static final Vision vision = new Vision();
     private static final Seen seen = new Seen(vision);
     private static final Hurt hurt = new Hurt();
@@ -297,6 +299,7 @@ public final class MindcraftClient implements ClientModInitializer {
     private static void endTick(Minecraft minecraft) {
         if (minecraft.player == null || minecraft.level == null) {
             looks.clear();
+            lookedFor = null;
             return;
         }
         if (!link.connected()) return;
@@ -407,7 +410,7 @@ public final class MindcraftClient implements ClientModInitializer {
             case "view" -> {
                 double range = request.get("range").getAsDouble();
                 looks.put(id, vision.seesAll() ? new Everything.Look(Math.clamp(range, 1, 512), names(request), request.has("open") && request.get("open").getAsBoolean(), seen)
-                    : new Sight.Sweep(Math.clamp(range, 1, 128), seen));
+                    : new Sight.Sweep(Math.clamp(range, 1, 128), wanted(names(request), Math.clamp(range, 1, 128)), seen));
                 if (botHasControl && request.has("while_bot")) botLooks.add(id);
                 return null; // answered when it is done
             }
@@ -492,6 +495,13 @@ public final class MindcraftClient implements ClientModInitializer {
     }
 
     /** The names of blocks that are asked for, or null when it is all of them. */
+    /** What is looked for, or null. The same one as before when the search goes on. */
+    private static Wanted wanted(Set<String> names, double range) {
+        if (names == null || names.isEmpty()) lookedFor = null;
+        else if (lookedFor == null || !lookedFor.fits(names, range)) lookedFor = new Wanted(names, range);
+        return lookedFor;
+    }
+
     private static Set<String> names(JsonObject request) {
         if (!request.has("only")) return null;
         Set<String> names = new HashSet<>();

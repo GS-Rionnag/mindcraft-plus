@@ -30,7 +30,7 @@ import org.lwjgl.opengl.GL11;
  */
 public final class Drawing {
     public static final boolean WINDOWLESS = "1".equals(System.getenv("MINDCRAFT_DEV_WINDOWLESS"));
-    /** No screen and no window system either, as on a server: everything is drawn by the processor. */
+    /** No screen and no window system either, as on a server: everything is drawn by the processor, and by the graphics card while somebody watches a video. */
     public static final boolean NO_DISPLAY = WINDOWLESS && "1".equals(System.getenv("MINDCRAFT_DEV_NO_DISPLAY"));
 
     private static final long SECOND = 1_000_000_000L;
@@ -85,6 +85,18 @@ public final class Drawing {
 
     // ---- each frame ----
 
+    private static int drawn;
+
+    /** How many frames were drawn since this was last asked. They cost time, so a test that was watched ran less evenly. */
+    static int count() {
+        int count = drawn;
+        drawn = 0;
+        return count;
+    }
+    /** What drawing takes of the game's own thread, and fetching the pictures of a video. */
+    static final Pace draw_pace = new Pace();
+    static final Pace fetch_pace = new Pace();
+
     private static boolean drawing = true;
     private static boolean shaping = true;
     private static boolean active;
@@ -99,11 +111,22 @@ public final class Drawing {
 
     /** A frame begins: decides whether it is drawn. */
     public static void frame() {
+        Video.settle();
+        Change.step();
         long now = System.nanoTime();
+        boolean film = Film.due();
+        boolean video = Video.due();
         if (!WINDOWLESS) return;
         drawing = shaping = false;
+        if (Film.on()) { // the chunks are shaped in every frame, and pictures may take what time they need
+            lastNeeded = now;
+            active = warm = shaping = true;
+            drawing = film || video || !waiting.isEmpty();
+            began = 0;
+            return;
+        }
         boolean viewed = now - asked < ASKED;
-        if (viewed || !waiting.isEmpty()) lastNeeded = now;
+        if (viewed || !waiting.isEmpty() || Video.on() || Video.waits()) lastNeeded = now;
         if (now - lastNeeded > ASKED) {
             active = warm = false;
             return;
@@ -114,6 +137,12 @@ public final class Drawing {
             settled = 0;
         }
         if (!warm && (Minecraft.getInstance().level == null || settled >= SETTLED || now - activeSince > WARM_UP)) warm = true;
+        if (Video.on() || Video.waits()) {
+            shaping = true; // also while the graphics card gets ready, or the first pictures would have holes
+            drawing = video || !waiting.isEmpty();
+            began = 0;
+            return;
+        }
         long every = !warm ? WARM_UP_STEP : !waiting.isEmpty() ? 0 : viewed ? (long) (SECOND / fps) : Long.MAX_VALUE;
         // half a frame early is as near to its time as it can get
         if (waiting.isEmpty()) every = Math.max(every - SECOND / 120, (long) (cost / SHARE));
@@ -128,6 +157,11 @@ public final class Drawing {
         }
     }
 
+    /** Waits for the next frame, if somebody watches a video. */
+    public static boolean paced(int limit) {
+        return Video.pace(limit);
+    }
+
     /** Whether this frame is drawn. */
     public static boolean on() {
         return drawing;
@@ -140,7 +174,8 @@ public final class Drawing {
 
     /** Whether anyone looks, so that what moves in the pictures of blocks has to move. */
     public static boolean active() {
-        return !WINDOWLESS || active;
+        // while the game changes to the card they would be copied again and again. One that began there does not change, and may be filmed
+        return !WINDOWLESS || active && (Change.BEGAN_THERE || !Video.waits() && !Change.busy());
     }
 
     /**
@@ -149,7 +184,8 @@ public final class Drawing {
      */
     public static void size(WindowRenderState window) {
         if (!WINDOWLESS || !drawing) return;
-        int times = NO_DISPLAY || !warm || !waiting.isEmpty() ? 1 : Math.ceilDiv(width, window.width);
+        // a film and a video keep one size, or each picture for something else would change it twice
+        int times = NO_DISPLAY && !Change.onCard() || !waiting.isEmpty() ? 1 : Video.on() ? Math.ceilDiv(Video.width(), window.width) : warm && !Film.on() ? Math.ceilDiv(width, window.width) : 1;
         window.width *= times;
         window.height *= times;
         window.guiScale *= times;
@@ -166,8 +202,14 @@ public final class Drawing {
     public static void drawn() {
         Minecraft minecraft = Minecraft.getInstance();
         long now = System.nanoTime();
+        drawn++;
+        Film.drawn(minecraft.getMainRenderTarget());
+        Video.drawn(minecraft.getMainRenderTarget());
         if (WINDOWLESS) {
-            if (began != 0) cost += (now - began - cost) / 4;
+            if (began != 0) {
+                cost += (now - began - cost) / 4;
+                draw_pace.add(now - began);
+            }
             settled = minecraft.level != null && minecraft.levelRenderer.hasRenderedAllSections() ? settled + 1 : 0;
             if (!warm) return;
             if (!waiting.isEmpty()) {
@@ -179,6 +221,10 @@ public final class Drawing {
                 } finally {
                     telling = false;
                 }
+            }
+            if (Film.on() || Video.on()) {
+                if (now - asked >= ASKED || now - lastDrawn < (long) (SECOND / fps) - SECOND / 120) return;
+                lastDrawn = now;
             }
             if (now - asked < ASKED) copy(minecraft.getMainRenderTarget());
         } else if (now - asked < ASKED && now - lastDrawn >= (long) (SECOND / fps) - SECOND / 120) {

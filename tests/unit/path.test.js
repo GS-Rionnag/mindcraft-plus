@@ -140,6 +140,31 @@ test('climbs ladders and vines, up and down', () => {
     }
 });
 
+test('finds a way from the very edge of a block with a vine over it', () => {
+    // in a treetop: two hundredths of a block of its foot are on the leaves, and its middle is over a drop
+    const { world } = draw(['#####', '##   ', '#v   ', '#v   '], { v: 'vine' });
+    const from = { x: 2.28, y: 2, z: 0.5 };
+    const { status, moves } = plan({ world, from, goal: { x: 4.5, y: 1, z: 0.5, radius: 0.4 } });
+    assert.equal(status, 'found');
+    // nothing carries it to the far side: straight down here, or back over the leaves
+    assert.deepEqual([moves[0].to[0], moves[0].to[2]], [2, 0]);
+    // over a drop that hurts there is only the way back, and never a jump or a step on from where its middle is
+    const deep = draw(['######', '##   #', '#v   #', '#v   #', '#    #', '#    #', '#    #'], { v: 'vine' });
+    const first = plan({ world: deep.world, from: { ...from, y: 5 }, goal: { x: 4.5, y: 1, z: 0.5, radius: 0.4 } }).moves[0];
+    assert.ok(!first || first.to[0] === 1 && first.to[2] === 0, `goes to ${first?.to} first`);
+});
+
+test('goes down a ladder of which it saw only the top, and not to look elsewhere', () => {
+    // an old mine: the goal is below, and the way back out of the tunnel is not seen to its end either
+    const unseen = '???????????|???????????|???????????';
+    const shaft = draw([...Array(6).fill(unseen), '###########|#########l#|###########', '###########|?   S     #|###########', '###########|?         #|###########', '###########|###########|###########'],
+        { l: 'ladder[facing=west]' });
+    const { status, moves, look } = plan({ ...shaft, goal: { x: 7.5, y: 1, z: 1.5, radius: 1 } });
+    assert.equal(status, 'partial');
+    assert.deepEqual(moves.at(-1).to, [9, 6, 1]);
+    assert.deepEqual([look.x, look.y, look.z], [9.5, 5.5, 1.5]);
+});
+
 test('climbs out through an open trapdoor over a ladder, not a shut one', () => {
     const hatch = (state) => draw(['####', 'Sl##', ' l##', ' t##', '   G'], { l: 'ladder[facing=west]', t: `oak_trapdoor[facing=west,half=bottom,open=${state}]` });
     found(hatch(true));
@@ -296,6 +321,53 @@ test('exploring ends when there is no way', () => {
 });
 
 // ---- found in review ----
+
+test('jumps into a doorway one block up, and knows no way into one two blocks up', () => {
+    const doors = (open) => ({ D: `oak_door[half=lower,facing=east,open=${open}]`, d: `oak_door[half=upper,facing=east,open=${open}]`, F: `oak_fence_gate[facing=east,open=${open}]`,
+        I: `iron_door[half=lower,facing=east,open=${open}]`, i: `iron_door[half=upper,facing=east,open=${open}]` });
+    const house = (low, high, open) => draw(['#####', 'S ###', `  ${low} G`, `  ${high}  `, '  #  '], doors(open));
+    for (const [low, high] of ['Dd', 'F ']) {
+        found(house(low, high, false), 'walk door walk walk');
+        found(house(low, high, true), 'walk step walk walk');
+    }
+    none(house('I', 'i', false));
+    none(draw(['#####', 'S ###', '  ###', '  D G', '  d  ', '  #  '], doors(false)));
+});
+
+test('steps up one block from a dirt path or farmland, in whose block the feet are', () => {
+    const legend = { p: 'dirt_path', f: 'farmland', s: 'stone_slab', u: 'oak_stairs[facing=east,half=bottom]', c: 'white_carpet',
+        D: 'oak_door[half=lower,facing=east,open=false]', d: 'oak_door[half=upper,facing=east,open=false]', F: 'oak_fence_gate[facing=east,open=false]', I: 'iron_door[half=lower,facing=east,open=false]' };
+    // the feet of who starts on it are in its block, which is not in the drawing
+    const from = (low, layers, y = 1 + 15 / 16) => ({ ...draw(['#####', `${low}${low}###`, ...layers], legend), from: { x: 0.5, y, z: 0.5 } });
+    for (const low of 'pf') {
+        found(from(low, ['  # G']), 'walk step drop walk');
+        found(from(low, ['  ###', '    G']), 'walk step walk walk');
+        found({ ...from(low, ['  ppp']), goal: { x: 4.5, y: 2 + 15 / 16, z: 0.5, radius: 0.4 } }, 'walk step walk walk');
+        found(from(low, ['  ###', '  c G']), 'walk step walk walk');
+        for (const [lower, upper] of ['Dd', 'F ']) found(from(low, ['  ###', `  ${lower} G`, `  ${upper}  `, '  #  ']), 'walk door walk walk');
+        found(from(low, ['  s##', '    G']), 'walk walk walk walk');
+        found(from(low, ['  u##', '    G']));
+        none(from(low, ['  ###', '  I G', '  d  ', '  #  ']));
+        none(from(low, ['  ###', '  ###', '    G']));
+        none(from(low, ['  ###', '  s G']));
+        none(from(low, ['  ###', '    G', '  #  ']));
+        none(from(low, ['  ###', '    G', ' #   ']));
+    }
+    // the block behind the path, at the height of the path, does not show
+    const drawn = from('p', ['  ###', '    G']);
+    drawn.world.hide(2, 1, 0);
+    found(drawn, 'walk step walk walk');
+});
+
+test('from a doorway onto a carpet behind the door, and not up a block there', () => {
+    const legend = { c: 'white_carpet', D: 'oak_door[half=lower,facing=east,open=false]', d: 'oak_door[half=upper,facing=east,open=false]', F: 'oak_fence_gate[facing=east,open=false]' };
+    for (const [low, high] of ['Dd', 'F ']) {
+        found(draw(['#####', `S ${low}cG`, `  ${high}  `, '  #  '], legend), 'walk door walk walk');
+        found(draw(['#####', `Gc${low} S`, `  ${high}  `, '  #  '], legend), 'walk door walk walk');
+        found(draw(['#####', 'S ###', `  ${low}cG`, `  ${high}  `, '  #  '], legend), 'walk door walk walk');
+        none(draw(['#####', `S ${low}##`, `  ${high} G`, '  #  '], legend));
+    }
+});
 
 test('does not go from something low into a doorway where the head hits the lintel', () => {
     const doors = { D: 'oak_door[half=lower,facing=east,open=false]', d: 'oak_door[half=upper,facing=east,open=false]',

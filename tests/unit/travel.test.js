@@ -112,6 +112,23 @@ test('through water and out of it', async () => {
     near(await go(world, [0, 64, 18]), [0, 64, 18]);
 });
 
+test('thrown past the bank as it comes out of the water, it walks to its place and does not hop round it', async () => {
+    for (const [x, z] of [[0, 0.7], [0.6, 0.6], [-0.7, 0.3], [0.5, -0.2]]) {
+        const world = new SimWorld();
+        world.fill(-20, 60, 2, 20, 63, 6, 'water');
+        let thrown = false, hops = 0;
+        const result = await go(world, [0, 64, 7], { states: 300, on_tick({ player, keys }) {
+            if (thrown && player.onGround && keys.includes('jump')) hops++;
+            if (thrown || player.pos.z < 6.9 || player.isInWater) return;
+            thrown = true;
+            Object.assign(player.vel, { x, y: 0.35, z });
+        } });
+        assert.ok(thrown);
+        assert.equal(hops, 0);
+        near(result, [0, 64, 7]);
+    }
+});
+
 test('up a ladder and down again', async () => {
     const world = new SimWorld();
     world.fill(-1, 64, 6, 1, 69, 9, 'stone');
@@ -120,6 +137,100 @@ test('up a ladder and down again', async () => {
     near(up, [0, 70, 8]);
     assert.ok(longestHalt(up.trace) <= 10, `halted for ${longestHalt(up.trace)}`);
     near(await go(world, [0, 64, 0], { start: { y: 70, z: 8.5, yaw: 180 } }), [0, 64, 0]);
+});
+
+/** A house with its floor at a height and its door at z 5, on the side it comes from. */
+function house(world, floor, { name = 'oak_door', facing, hinge, open, double }) {
+    world.fill(-4, 63, 5, 4, floor - 1, 13, 'cobblestone');
+    world.fill(-4, floor, 5, 4, floor + 3, 13, 'oak_planks');
+    world.fill(-3, floor, 6, 3, floor + 2, 12, 'air');
+    const door = (x, side) => {
+        world.set(x, floor, 5, `${name} facing=${facing} open=${open} hinge=${side}` + (name === 'oak_door' ? ' half=lower' : ''));
+        world.set(x, floor + 1, 5, name === 'oak_door' ? `oak_door facing=${facing} open=${open} hinge=${side} half=upper` : 'air');
+    };
+    door(0, hinge);
+    if (double) door(1, hinge === 'left' ? 'right' : 'left');
+}
+
+test('into a house whose floor is a block higher than the ground at its door, and out again', async () => {
+    for (const facing of ['north', 'south']) for (const hinge of ['left', 'right']) for (const kind of [{ open: false }, { open: true }, { open: false, double: true }, { open: false, name: 'oak_fence_gate' }]) {
+        const world = new SimWorld();
+        house(world, 65, { facing, hinge, ...kind });
+        const text = JSON.stringify({ facing, hinge, ...kind });
+        const { reason, end, trace } = await go(world, [1, 65, 10], { start: { z: -4.5 }, radius: 1 });
+        assert.equal(reason, null, text);
+        assert.equal(end.y, 65);
+        assert.ok(trace.length < 200, `${trace.length} ticks: ${text}`);
+        assert.equal(trace.filter(({ keys }, i) => keys.includes('use') && !trace[i - 1]?.keys.includes('use')).length, kind.open ? 0 : 1, text);
+        near(await go(world, [1, 64, -4], { start: { x: 1.5, y: 65, z: 10.5, yaw: 180 } }), [1, 64, -4]);
+    }
+});
+
+test('in and out at a door with a dirt path or farmland before it, or a carpet behind it', async () => {
+    for (const floor of [64, 65]) for (const facing of ['north', 'south']) for (const open of [false, true]) for (const odd of ['dirt_path', 'farmland', 'white_carpet']) {
+        const world = new SimWorld();
+        house(world, floor, { facing, hinge: 'left', open });
+        if (odd === 'white_carpet') world.fill(-1, floor, 6, 1, floor, 7, odd);
+        else world.fill(-1, 63, -3, 1, 63, 4, odd);
+        const text = JSON.stringify({ floor, facing, open, odd });
+        // unlike the game, the physics here do not get up the last 1/16 from a path into a doorway: they hit the lintel
+        if (floor === 65 || odd === 'white_carpet') assert.equal((await go(world, [1, floor, 10], { start: { z: -4.5 }, radius: 1, states: 200 })).reason, null, text);
+        assert.equal((await go(world, [1, 64, -5], { start: { x: 1.5, y: floor, z: 10.5, yaw: 180 }, states: 200 })).reason, null, text);
+    }
+});
+
+test('up a step of one block from a dirt path or farmland', async () => {
+    for (const low of ['dirt_path', 'farmland']) {
+        const world = new SimWorld();
+        world.fill(-40, 63, -6, 40, 63, 4, low);
+        world.fill(-40, 64, 5, 40, 64, 9, 'stone');
+        near(await go(world, [0, 65, 8], { start: { y: 63.9375 }, states: 100 }), [0, 65, 8]);
+    }
+});
+
+test('stays on a narrow doorstep over a drop while it gets past the leaf of an open door, with keys that come late', async () => {
+    for (const [z, off] of [[-2.5, -0.18], [1.5, 0.18]]) for (const hinge of ['left', 'right']) for (const facing of ['north', 'south']) {
+        const world = new SimWorld((x, z) => z > -4 && z < 5 && x !== 0 ? 50 : 63);
+        house(world, 65, { facing, hinge, open: true });
+        const late = (body) => { // what is asked for counts two states later
+            const act = body._act.bind(body), tick = body.tick.bind(body), waiting = [];
+            let now = 0;
+            body._act = (what) => {
+                waiting.push([now + 3, what]);
+                return Promise.resolve();
+            };
+            body.tick = () => {
+                now++;
+                while (waiting[0]?.[0] <= now) act(waiting.shift()[1]);
+                tick();
+            };
+        };
+        const { reason, trace } = await go(world, [0, 65, 10], { start: { x: 0.5 + off, z }, states: 300, before: late });
+        assert.equal(reason, null);
+        assert.ok(Math.min(...trace.map(({ y }) => y)) > 63, JSON.stringify({ z, off, hinge, facing }));
+    }
+});
+
+test('hangs on the leaf of the door only for a few jumps, on whichever side that is', async () => {
+    for (const [facing, hinge] of [['south', 'left'], ['south', 'right'], ['north', 'left'], ['north', 'right']]) for (const off of [-0.08, -0.04, 0.04, 0.08]) {
+        const world = new SimWorld();
+        house(world, 65, { facing, hinge, open: true });
+        const { reason, trace } = await go(world, [0, 65, 10], { start: { x: 0.5 + off, z: 0.5 }, states: 300 });
+        const jumps = trace.filter((state, i) => i && trace[i - 1].on_ground && !state.on_ground && state.y > trace[i - 1].y).length;
+        assert.equal(reason, null, `${facing} ${hinge} ${off}`);
+        assert.ok(jumps <= 6, `${jumps} jumps: ${facing} ${hinge} ${off}`);
+    }
+});
+
+test('past the leaf of an open door, which leaves little more room than it is wide', async () => {
+    // a hair beside the middle it pressed on against the leaf, and gave the door up
+    for (const [facing, hinge] of [['south', 'left'], ['south', 'right'], ['north', 'left'], ['north', 'right']]) for (const off of [-0.02, 0.014, 0.05]) {
+        const world = new SimWorld();
+        house(world, 64, { facing, hinge, open: true });
+        const { reason, trace } = await go(world, [1, 64, 10], { start: { x: 0.5 + off, z: -3.5 }, radius: 1, states: 400 });
+        assert.equal(reason, null, `${facing} ${hinge} ${off}`);
+        assert.ok(trace.length < 130, `${trace.length} ticks: ${facing} ${hinge} ${off}`);
+    }
 });
 
 test('through a door', async () => {
@@ -782,6 +893,50 @@ test('out of a pool by the ladder at its side, without sneaking down beside it',
         const { trace, reason } = await go(world, [0, top, 12], { start: { x, y, z, yaw }, radius: 1, before: ({ memory }) => learnAll(memory, world, [-6, 56, -2], [6, 71, 15]) });
         assert.equal(reason, null);
         assert.ok(trace.length < 400 && trace.at(-1).health === 20, `${trace.length} states, begun at ${x} ${y} ${z}`);
+    }
+});
+
+test('from the edge of leaves with a vine over them it goes back onto them, and not into the drop or the lava below', async () => {
+    for (const lava of [false, true]) for (const [yaw, z] of [[-90, 0.5], [-90, 0.2], [0, 0.2], [90, 0.5]]) for (const x of [1.04, 1.16, 1.28]) {
+        const world = new SimWorld(() => lava ? 60 : 40);
+        if (lava) world.fill(-8, 61, -8, 8, 61, 8, 'lava');
+        world.fill(-6, 63, -1, 0, 63, 1, 'oak_leaves');
+        world.set(0, 64, 0, 'vine');
+        world.set(0, 63, 1, 'air');
+        world.set(0, 63, -1, 'air');
+        const before = ({ memory }) => learnAll(memory, world, [-10, 38, -10], [10, 70, 10]);
+        let lowest = 64;
+        // it moved to the middle of its column first, where nothing is under it
+        const { reason } = await go(world, [-5, 64, 0], { start: { x, z, yaw, pitch: 40 }, states: 300, before, on_tick: ({ player }) => { lowest = Math.min(lowest, player.pos.y); } });
+        assert.ok(lowest > 63.9, `came down to ${lowest}, begun at ${x} ${z}, lava: ${lava}`);
+        assert.equal(reason, null);
+    }
+});
+
+test('off the last rung of a ladder over lava into a tunnel at its side', async () => {
+    for (const yaw of [0, -120]) {
+        const world = new SimWorld();
+        world.fill(4, 54, 4, 4, 63, 4, 'ladder facing=north');
+        world.set(4, 53, 4, 'lava');
+        world.fill(5, 54, 4, 9, 55, 4, 'air');
+        // that it finds no way is fine, sliding off the ladder while it thinks or turns is not
+        let lowest = 64;
+        await go(world, [9, 54, 4], { start: { yaw, pitch: 20 }, states: 1200, on_tick: ({ player }) => { lowest = Math.min(lowest, player.pos.y); } }).catch(() => {});
+        assert.ok(lowest > 53.95, `came down to ${lowest}`);
+    }
+});
+
+test('stops at the end of a ladder that hangs over lava', async () => {
+    for (const rungs of [2, 3, 5]) {
+        const world = new SimWorld(), floor = 63 - rungs - 4;
+        world.fill(-2, floor, -2, 2, 62 - rungs, 2, 'air');
+        world.fill(0, floor, 0, 0, 63, 0, 'air');
+        world.fill(-2, floor - 1, -2, 2, floor - 1, 2, 'lava');
+        for (let i = 0; i < rungs; i++) world.set(0, 63 - i, 0, 'ladder facing=south');
+        let lowest = 64;
+        // that it says there is no way, or still looks for one, is both fine
+        await go(world, [1, floor, 1], { start: { x: -3.5 }, states: 500, on_tick: ({ player }) => { lowest = Math.min(lowest, player.pos.y); } }).catch(() => {});
+        assert.ok(lowest > 63 - rungs - 0.1, `came down to ${lowest}, below ${rungs} rungs`);
     }
 });
 

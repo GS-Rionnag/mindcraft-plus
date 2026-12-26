@@ -28,11 +28,12 @@ const BLOCK_SAID = {
 };
 const PLACE_SAID = { type: 'object', properties: { name: { type: 'string', description: 'The name, in the owner\'s own words, such as "home".' } }, required: ['name'], additionalProperties: false };
 const LONG = ` If it takes longer than ${WAIT_MS / 1000} seconds you are told that it is still running: call wait for its result.`;
+const LASTS = ` If it goes on for longer than ${WAIT_MS / 1000} seconds you are told so, and it goes on by itself. Call wait only when you gave it a time and want its end.`;
 const reads = { readOnlyHint: true };
 
-const task_tools = Object.entries(TASKS).map(([name, { description, params, optional }]) => ({
+const task_tools = Object.entries(TASKS).map(([name, { description, params, optional, lasts }]) => ({
     name,
-    description: description + LONG,
+    description: description + (lasts ? LASTS : LONG),
     inputSchema: { type: 'object', properties: params, required: Object.keys(params).filter(param => !optional.includes(param)), additionalProperties: false },
 }));
 

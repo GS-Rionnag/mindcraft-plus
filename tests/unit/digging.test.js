@@ -28,6 +28,7 @@ async function play(build, name, params, { start = {}, seed = 17, watch = () => 
 const collect = (build, type, num, options) => play(build, 'collectBlocks', { type, num }, options);
 const middle = (list) => list.toSorted((a, b) => a - b)[list.length >> 1];
 const rock = w => w.fill(-6, 64, 3, 8, 70, 14, 'stone');
+const walked = ({ trace }) => trace.reduce((sum, s, i) => sum + (i ? Math.hypot(s.x - trace[i - 1].x, s.z - trace[i - 1].z) : 0), 0);
 const names = (body) => new Set(body.broken.map(text => text.split(',')[3]));
 
 /** What line.js needs of a memory: everything in these places, and air around them. */
@@ -175,4 +176,124 @@ test('a tunnel that was filled up again since is dug to its end, though the way 
         body.stop();
     }
     assert.deepEqual(results.map(({ status }) => status), ['done', 'done', 'done'], results.at(-1).message);
+});
+
+test('ten blocks whose drops fall into a deep cave do not end it when there are others', async () => {
+    const build = w => {
+        w.fill(-2, 50, 1, 2, 62, 2, 'air');
+        w.fill(-2, 63, 1, 2, 63, 2, 'stone'); // the roof of it
+        w.fill(-3, 64, 7, 3, 65, 9, 'stone');
+    };
+    for (const seed of [1, 2, 3]) {
+        const { status, message } = await collect(build, 'cobblestone', 10, { seed });
+        assert.equal(status, 'done', message);
+    }
+});
+
+test('ore that somebody else took is not dug at and does not count', async () => {
+    const build = w => {
+        rock(w);
+        w.fill(-1, 64, 3, 1, 66, 3, 'iron_ore');
+    };
+    for (const seed of [1, 2]) {
+        let taken = 0;
+        const watch = (body, world) => {
+            if (body.broken.length < 2 || taken) return;
+            for (const x of [-1, 0, 1]) if (world.kind(x, 66, 3).seen.name === 'iron_ore') taken++, world.set(x, 66, 3, 'air');
+        };
+        const { message, body } = await collect(build, 'iron_ore', 9, { seed, watch });
+        assert.ok(taken);
+        assert.equal(body.broken.length, 9 - taken, message);
+        assert.match(message, new RegExp(`broke ${9 - taken} blocks`));
+        assert.doesNotMatch(message, /Drops lie/);
+    }
+});
+
+test('a drop that came down elsewhere than where it was last seen in the air is fetched when it shows', async () => {
+    const build = w => {
+        w.fill(0, 64, 3, 0, 69, 3, 'oak_log');
+        w.fill(-1, 64, 3, -1, 64, 4, 'stone');
+    };
+    // of 48, those where it turned all the way round before it went for one that lay in view
+    let turned = 0;
+    for (const seed of [13, 32, 42, 44]) {
+        const { status, message, body } = await collect(build, 'oak_log', 6, { seed, watch: body => body.tool = 2 });
+        assert.equal(status, 'done', message);
+        turned += body.turned;
+    }
+    assert.ok(turned < 4000, `turned ${turned}`);
+});
+
+test('where trees touch it goes back to a trunk that it began', async () => {
+    const oak = (w, x, z, logs) => {
+        w.fill(x - 2, logs + 61, z - 2, x + 2, logs + 62, z + 2, 'oak_leaves');
+        w.fill(x - 1, logs + 63, z - 1, x + 1, logs + 64, z + 1, 'oak_leaves');
+        w.fill(x, 64, z, x, logs + 63, z, 'oak_log');
+    };
+    const build = w => {
+        oak(w, 4, 6, 4);
+        oak(w, 8, 7, 5);
+    };
+    for (const seed of [1, 6, 13, 24]) {
+        const { status, message } = await collect(build, 'wood', 9, { seed });
+        assert.equal(status, 'done', `seed ${seed}: ${message}`);
+    }
+});
+
+test('a bent tree is one tree: it does not look up each of its columns again', async () => {
+    const acacia = (w, x, z) => {
+        w.fill(x, 64, z, x, 66, z, 'acacia_log');
+        for (const [dx, y] of [[1, 67], [2, 68], [2, 69], [-1, 66], [-2, 67]]) w.set(x + dx, y, z, 'acacia_log');
+        w.fill(x, 70, z - 2, x + 4, 70, z + 2, 'acacia_leaves');
+        w.fill(x + 1, 71, z - 1, x + 3, 71, z + 1, 'acacia_leaves');
+        w.fill(x - 4, 68, z - 1, x - 1, 68, z + 1, 'acacia_leaves');
+    };
+    for (const seed of [1, 2, 3, 4]) {
+        let nodded = 0;
+        let before = null;
+        const { status, message } = await collect(w => {
+            for (const [x, z] of [[2, 6], [2, 17], [13, 6]]) acacia(w, x, z);
+        }, 'wood', 16, { seed, watch: ({ pitch }) => {
+            nodded += Math.abs(pitch - (before ?? pitch));
+            before = pitch;
+        } });
+        assert.equal(status, 'done', message);
+        assert.ok(nodded < 1100, `seed ${seed}: up and down ${nodded.toFixed(0)}`);
+    }
+});
+
+test('a block that breaks fast counts also when the view was still on its way to it', async () => {
+    // the first look at these is a little off, and it breaks during the second
+    for (const [x, z] of [[-3, 6], [6, 5], [0, 6], [2, 4], [5, 4], [0, 7], [-5, 3], [-4, 8]]) {
+        const { status, message, body } = await collect(w => {
+            w.fill(x, 64, z, x, 66, z, 'stone');
+            w.set(x, 67, z, 'iron_ore');
+        }, 'iron_ore', 1, { watch: body => body.tool = 4.5 });
+        assert.equal(status, 'done', `${x} ${z}: ${message}`);
+        assert.equal(body.broken.length, 1);
+    }
+});
+
+test('sand that it stands on when all else is fetched is dug from beside it', async () => {
+    // with answers a tick late it climbs on the last one for a drop, in 4 of these
+    for (let seed = 1; seed <= 12; seed++) {
+        const world = new SimWorld();
+        world.fill(0, 64, 4, 0, 66, 4, 'sand');
+        let next = seed;
+        const body = new SimMiner(world, { x: 0.5 + (seed % 4) * 0.2 }, () => (next = (next * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+        for (const name of ['partOf', 'blocksAt']) {
+            const ask = body[name].bind(body);
+            body[name] = async (...params) => {
+                const answer = await ask(...params);
+                await body.nextState();
+                return answer;
+            };
+        }
+        try {
+            const { status, message } = await new TaskRunner(body, TASKS).run('collectBlocks', { type: 'sand', num: 3 });
+            assert.equal(status, 'done', `seed ${seed}: ${message}`);
+        } finally {
+            body.stop();
+        }
+    }
 });

@@ -1,6 +1,6 @@
 import { Planning } from '../path/plan.js';
 import { distance, flatDistance, yawTo } from './look.js';
-import { isHidden, lineOver, swimOver } from './ground.js';
+import { HURTS, isHidden, lineOver, swimOver } from './ground.js';
 import { AirSearch, SWIM_STATES, isDeep, swimLength, wayToLand, wayUp } from './air.js';
 
 // Gets the body along a planned way. The planner gives moves from block to block. A person does not walk from middle to
@@ -63,14 +63,16 @@ class OutOfAir extends Error {}
 
 class Traveller {
     /** @param {function(): {x, y, z, radius}} goal - asked again and again, since what is walked to can move. */
-    constructor(ctx, goal, max_search) {
+    constructor(ctx, goal, max_search, stray) {
         this.max_search = max_search;
+        this.stray = stray;
         this.ctx = ctx;
         this.body = ctx.body;
         this.memory = ctx.body.memory;
         this.goal = goal;
         this.ignore = []; // points where looking taught nothing
         this.blocked = new Map(); // blocks a move to failed, and how often
+        this.hung = 0; // states on the leaf of an open door
         this.failures = 0;
         this.feet_looks = 0;
         this.held = '';
@@ -491,10 +493,16 @@ class Traveller {
             this.hold([]);
             return NO_WAY;
         }
+        // no way that is known leads there, and this one goes off to see what is behind ground far from it
+        if (plan.status === 'partial' && this.stray !== undefined && distance(plan.look, goal) > this.whole + this.stray) {
+            this.hold([]);
+            return NO_WAY;
+        }
         // from the edge of a block the first move may not be free, though it is from the middle
         const own = blockOf(this._foothold());
         this.start = own; // not where the last move of the old plan ended
-        if (state.on_ground && this.moves.length && !this._clearTo(this.moves[0]) && flatDistance(middle(own), state) > 0.2 && !same(this.moves[0].to, own))
+        if (state.on_ground && this.moves.length && !this._clearTo(this.moves[0]) && flatDistance(middle(own), state) > 0.2 && !same(this.moves[0].to, own)
+            && this._holdsUp({ ...middle(own), y: state.y }, 0.6)) // its middle may be over a drop, or off the doorstep it just got onto
             this.moves = [{ type: 'walk', to: own }, ...this.moves];
         return undefined;
     }
@@ -829,6 +837,7 @@ class Traveller {
         this.sure = this.index;
         this.phase = null;
         this.leg = null;
+        this.hung = 0;
     }
 
     _clearTo(move) {
@@ -883,7 +892,8 @@ class Traveller {
             const keys = off < 90 ? this.held_running ?? ['forward'] : [];
             const beside = this._missing(keys);
             if (beside) return this._steerInAir(beside);
-            return this.hold(keys);
+            const aside = keys.includes('forward') && this._besideLeaf();
+            return this.hold(aside ? [...keys, aside] : keys);
         }
         this.airborne_to = null;
         if (off > 100) return this.hold(this._brake(to)); // turning around on the spot
@@ -902,7 +912,29 @@ class Traveller {
         if (sprint) keys.push('sprint');
         this.held_running = [...keys];
         if (jump || state.in_water) keys.push('jump');
+        const aside = this._besideLeaf();
+        if (aside && keys.includes('forward')) keys.push(aside);
         this.hold(keys);
+    }
+
+    /**
+     * The key to the side when it hangs on the leaf of an open door. That leaves only 0.2 blocks more than it is wide, and
+     * the mod does not tell on which side it is. So it goes to the middle of what one side leaves free, also from one jump
+     * to the next into a doorway a block up, and when it hangs there still, to that of the other.
+     */
+    _besideLeaf() {
+        const { state, velocity } = this;
+        const yaw = Math.round(state.yaw / 90) * Math.PI / 2;
+        const ahead = { x: -Math.sin(yaw), z: Math.cos(yaw) };
+        const [x, z] = [Math.floor(state.x + ahead.x * 0.7), Math.floor(state.z + ahead.z * 0.7)];
+        const isDoor = (y) => /_door$/.test(this.world.get(x, y, z)?.name);
+        const feet = Math.floor(state.y + 0.01);
+        if (isDoor(feet) && Math.hypot(velocity.x, velocity.z) < (state.on_ground ? 0.05 : 0.01)) this.hung++;
+        if (this.hung < 3 || !isDoor(feet) && !isDoor(feet + 1)) return null;
+        const side = Math.floor((this.hung - 3) / 8) % 2 ? 1 : -1; // 1 is to the right
+        // by where it slides to: keys come late, and it slid past the middle and off a narrow doorstep into lava
+        const off = -(state.x + velocity.x * 3 - x - 0.5) * ahead.z + (state.z + velocity.z * 3 - z - 0.5) * ahead.x - side * 0.09;
+        return Math.abs(off) < 0.04 ? null : off < 0 ? 'right' : 'left';
     }
 
     /** It drifted off the straight line to a move further on: back to the nearest ones it had left out for that. */
@@ -959,7 +991,9 @@ class Traveller {
     _holdsUp({ x, y, z }, below) {
         return [-0.2, 0.2].some(dx => [-0.2, 0.2].some(dz => {
             for (let at = Math.floor(y + 0.01); at >= y - below - 1; at--) {
-                const top = this.world.get(Math.floor(x + dx), at, Math.floor(z + dz))?.top;
+                const block = this.world.get(Math.floor(x + dx), at, Math.floor(z + dz));
+                if (HURTS.has(block?.name)) return false;
+                const top = block?.top;
                 if (top !== undefined && at + top <= y + 0.1 && at + top >= y - below) return true;
             }
             return false;
@@ -1115,12 +1149,14 @@ class Traveller {
         const to = middle(move.to);
         const left = flatDistance(to, state);
         const wet = this.world.get(...move.to)?.liquid;
-        if (left < 0.45 && (wet ? Math.abs(state.y - move.to[1]) < 1 : state.on_ground && Math.abs(state.y - move.to[1]) < 0.7)) return this._done(move);
+        if (left < 0.45 && (wet ? Math.abs(state.y - move.to[1]) < 1 : state.on_ground && state.y > move.to[1] - 0.7 && state.y < move.to[1] + 0.97)) return this._done(move); // on farmland it is 0.94 higher
         const yaw = left > 0.4 || !this.aimed ? yawTo(state, to) : this.aimed.yaw;
         this.aim(yaw, this.keep([-5, 25]), left < 1.5 ? 8 : 2.5);
         const keys = left > 0.2 ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : [];
         const surface = !this.world.get(move.to[0], move.to[1] + 1, move.to[2])?.liquid;
-        if (!wet || state.y < move.to[1] + (surface ? 0.55 : 0.2)) keys.push('jump');
+        // out of the water it jumps only up to where it goes: jumping on beside it, where a blow had thrown it, it went round
+        // the place in the air and never came down on it
+        if (wet ? state.y < move.to[1] + (surface ? 0.55 : 0.2) : state.in_water || state.y < move.to[1] - 0.1) keys.push('jump');
         else if (state.y > move.to[1] + 1 && state.in_water) keys.push('sneak');
         this.hold(keys);
     }
@@ -1182,7 +1218,17 @@ class Traveller {
             return this.hold([...left > 0.2 ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : [], ...move.to[1] > from[1] ? ['jump'] : []]);
         }
         const up = move.to[1] > from[1];
-        if (up ? state.y >= move.to[1] - 0.05 : state.y <= move.to[1] + 0.25) return this._done(move);
+        if (up ? state.y >= move.to[1] - 0.05 : state.y <= move.to[1] + 0.25) {
+            // to the side from here: it must not slide on while it turns, as below may be nothing or lava
+            const next = this.moves[this.index + 1]?.to;
+            if (!up && !(next && next[0] === move.to[0] && next[2] === move.to[2])) this.hold(['sneak']);
+            return this._done(move);
+        }
+        if (!up && this.index === this.moves.length - 1 && state.climbing && state.y <= move.to[1] + 0.7 && !this._goesOnBelow(move.to)) {
+            // sliding, it would be off the end before a key works
+            this.hold(['sneak']);
+            return Math.abs(this.velocity.y) < 0.02 ? this._done(move) : undefined;
+        }
         const yaw = wall ?? this.aimed?.yaw ?? state.yaw;
         this.aim(yaw, this.keep(up ? [-45, -5] : [30, 60]), 3);
         if (up) {
@@ -1194,6 +1240,16 @@ class Traveller {
         }
         // sliding down by itself, and back to the middle when it drifts out
         this.hold(left > 0.3 ? [...keysTowards(state, { x: to.x - state.x, z: to.z - state.z }), ...state.on_ground ? [] : ['sneak']] : []);
+    }
+
+    /** Whether it saw that one can go on down from the last rung of a ladder: more of it, water, or ground that is not far. */
+    _goesOnBelow([x, y, z]) {
+        for (let at = y - 1; at >= y - 4; at--) {
+            const block = this.world.get(x, at, z);
+            if (!block || HURTS.has(block.name)) return false;
+            if (block.climbable || block.liquid || block.top !== undefined) return true;
+        }
+        return false;
     }
 
     /** The yaw towards what a ladder hangs on. */
@@ -1272,8 +1328,8 @@ class Traveller {
  * @returns {Promise<{reason: string | null, water?: 'land' | 'afloat' | 'no air'}>} reason: why it did not get there, in
  *   words, or null when it did. water: where it ended when that was in deep water at first.
  */
-export async function travel(ctx, goal, { stay = false, search } = {}) {
-    const traveller = new Traveller(ctx, goal, search);
+export async function travel(ctx, goal, { stay = false, search, stray } = {}) {
+    const traveller = new Traveller(ctx, goal, search, stray);
     const reason = await traveller.run(stay);
     const { water } = traveller;
     await ctx.body.hold(water === 'afloat' || water === 'no air' ? ['jump'] : []);

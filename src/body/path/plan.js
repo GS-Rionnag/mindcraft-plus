@@ -347,7 +347,9 @@ class Search {
             this.guess = { heap: [], done: new Set(), count: 0 };
             for (const edge of this.edges.values()) {
                 const [x, y, z] = edge.at;
-                const at = this.cell(x, y + 1, z)?.free ? [x, y + 1, z] : edge.at; // unseen ground is most likely ground
+                // unseen ground is most likely ground. Under a ladder is more of the ladder, and the block over it leads nowhere new
+                const over = this.cell(x, y + 1, z);
+                const at = over?.free && !over.climb ? [x, y + 1, z] : edge.at;
                 this.push(edge.cost + this.left(...at) * UNSEEN, { at, g: edge.cost, edge }, this.guess.heap);
             }
             return false;
@@ -433,6 +435,11 @@ class Search {
 
     expand(node) {
         const { place } = node;
+        if (place.edge) { // its middle is over a drop: only back onto what holds it, or straight down
+            for (let d = 0; d < 4; d++) if (place.edge.has(d)) this.beside(node, d);
+            this.upAndDown(node);
+            return;
+        }
         const level = []; // per direction: can one walk or step on that way, so that there is no need to jump
         for (let d = 0; d < 4; d++) {
             if (place.door && place.axis !== d % 2) continue;
@@ -466,6 +473,12 @@ class Search {
         const { x, y, z, height } = place;
         const [dx, dz] = DIRECTIONS[d];
         const nx = x + dx, nz = z + dz;
+        if (place.stand && height + JUMP_UP >= y + 2 && this.cell(nx, y + 1, nz)?.solid) {
+            // on a dirt path or farmland the feet are in the block of that, and a step up of one block is two higher
+            const over = this.place(nx, y + 2, nz);
+            if (over?.unknown) this.unseen(node, over.unknown, 2);
+            else if (over && this.across(node, over, d)) return over;
+        }
         const next = this.place(nx, y, nz);
         if (next?.unknown) {
             this.unseen(node, next.unknown);
@@ -514,10 +527,11 @@ class Search {
         const height = place.stand ? place.height : Math.max(place.height, Math.min(to.height, place.y + 1));
         const rise = to.height - height;
         if (rise > (place.stand ? JUMP_UP : 0.1) || rise > STEP_UP && (place.floor.holds_back || to.narrow && to.narrow < 0.1)) return false;
-        if (to.door && (to.axis !== d % 2 || Math.abs(rise) > STEP_UP)) return false;
+        // a house often stands a block higher than the ground at its door: it is opened from below, and a jump gets in under the lintel
+        if (to.door && (to.axis !== d % 2 || rise < -STEP_UP)) return false;
         if (to.height > place.height && !this.headroom(node, to.height)) return false;
         // coming down on it from a jump takes a little more room than standing there
-        if (rise > STEP_UP && place.stand && (this.clear(to.x, to.z, to.height, to.height + HEIGHT + 0.2) === false ||
+        if (rise > STEP_UP && place.stand && (!to.door && this.clear(to.x, to.z, to.height, to.height + HEIGHT + 0.2) === false ||
             this.burnsOver(place.x, place.z, height) || this.burnsOver(to.x, to.z, height))) return false;
         // into a doorway from something low, the head may be over the door
         if (rise < 0 && !this.roomFor(node, to.x, to.z, to.door ? to.y + 2 : to.height, height + HEIGHT)) return false;
@@ -526,11 +540,11 @@ class Search {
         if (rise < -STEP_UP) return this.down(node, to);
         if (to.door && to.shut) {
             if (!place.stand) return false; // hands and feet are busy
-            this.offer(node, to, 'door', 1);
+            this.offer(node, to, 'door', rise > STEP_UP ? 2 : 1);
         } else if (to.climb) this.offer(node, to, 'climb', rise > STEP_UP ? 3 : 2);
         else if (place.climb) this.offer(node, to, to.swim ? 'swim' : 'climb', 2);
         else if (to.swim || place.swim) this.offer(node, to, 'swim', 2);
-        else if (rise > STEP_UP && !(to.floor.stairs && to.floor.facing === d && !place.narrow)) this.offer(node, to, 'step', 2);
+        else if (rise > STEP_UP && !(to.floor.stairs && to.floor.facing === d && !place.narrow && rise <= 0.5 + STEP_UP)) this.offer(node, to, 'step', 2);
         else this.offer(node, to, 'walk', 1 + Math.max(0, rise) * 0.5);
         return true;
     }
@@ -545,7 +559,9 @@ class Search {
     /** Whether there is room over the head to rise to a height. A jump can bump into what is over that, which is harmless. */
     headroom(node, height) {
         const { place } = node;
-        return this.roomFor(node, place.x, place.z, place.height + HEIGHT, height + HEIGHT, 2);
+        // the upper half of the door it stands in is beside it and not over it
+        const low = place.door ? Math.max(place.y + 2, place.height + HEIGHT) : place.height + HEIGHT;
+        return this.roomFor(node, place.x, place.z, low, height + HEIGHT, 2);
     }
 
     /** Whether the head touches something harmful at the top of a jump from this height. */
@@ -581,8 +597,9 @@ class Search {
     }
 
     upAndDown(node) {
-        const { x, y, z, climb } = node.place;
-        this.climbUp(node);
+        const { x, y, z, edge } = node.place;
+        const climb = node.place.climb || !!edge; // it is over the column already, and can let itself fall
+        if (!edge) this.climbUp(node);
         for (let low = y - 1; low >= y - SAFE_FALL - 1; low--) {
             const below = this.place(x, low, z);
             if (below?.unknown) {
@@ -730,8 +747,15 @@ function startPlace(search, from) {
     const own = search.place(x, y, z);
     if (own && !own.unknown) return own;
     const near = [];
+    const holders = new Set(); // the directions of the blocks beside that hold up a part of it
+    let middle = false; // whether the block under its middle does
     for (const ox of [-0.3, 0.3]) for (const oz of [-0.3, 0.3]) {
         const nx = Math.floor(from.x + ox), nz = Math.floor(from.z + oz);
+        const under = search.cell(nx, y - 1, nz);
+        if (under?.solid && Math.abs(y - 1 + under.top - height) < 0.1) {
+            if (nx === x && nz === z) middle = true;
+            else holders.add(DIRECTIONS.findIndex(([dx, dz]) => nx - x === dx && nz - z === dz)); // -1 for one over the corner
+        }
         for (const ny of [y, y - 1]) {
             const place = search.place(nx, ny, nz);
             if (place?.stand && !place.door && Math.abs(place.height - height) < 0.1) near.push(place);
@@ -739,12 +763,14 @@ function startPlace(search, from) {
     }
     const off = (place) => Math.hypot(place.x + 0.5 - from.x, place.z + 0.5 - from.z);
     if (near.length) return near.sort((a, b) => off(a) - off(b))[0];
-    // in something that hurts or holds: any way out is a good one
+    // in something that hurts or holds: any way out is a good one. And on the very edge of a block that is no
+    // place to stand itself, such as leaves with a vine over them, it can get off
     const cell = search.cell(x, y, z);
-    if (!cell.hurts) return null;
+    if (!cell.hurts && !((middle || holders.size) && cell.free)) return null;
     const place = {
         x, y, z, key: search.key(x, y, z), height, stand: true, swim: false, climb: false, door: false, narrow: 0,
-        floor: { ...floorOf(1), holds_back: true }, under: false, cost: 0,
+        floor: { ...floorOf(1), holds_back: cell.hurts }, under: false, cost: 0,
+        edge: cell.hurts || middle ? undefined : holders,
     };
     search.places.set(place.key, place);
     return place;

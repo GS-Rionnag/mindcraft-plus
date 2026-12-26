@@ -11,7 +11,7 @@
 </head>
 <body>
 <header>
-    <nav><a href="/film">Films</a><a href="/" aria-current="page">Live tests</a></nav>
+    <nav><a href="/film">Films and the big run</a><a href="/live" aria-current="page">Live tests</a><a href="/asked">What you asked for</a></nav>
     <h1 id="summary">Looking for tests</h1>
     <p id="trouble" role="status"></p>
     <form id="sieve" aria-label="Sort and filter">
@@ -44,6 +44,8 @@
         <div>
             <h2 id="big_about"></h2>
             <p id="big_who"></p>
+            <div id="big_version" class="version"></div>
+            <p id="big_trouble" role="status"></p>
         </div>
         <button id="big_close" type="button">Close</button>
     </div>
@@ -51,22 +53,14 @@
         <div class="big_left">
             <figure>
                 <img id="big_picture" alt="What the bot sees">
+                <canvas id="big_video" hidden></canvas>
                 <p id="big_no_picture"></p>
                 <figcaption id="big_doing"></figcaption>
             </figure>
-            <div id="past">
-                <div id="strip"></div>
-                <div class="scrub">
-                    <input id="time" type="range" min="0" max="0" value="0" aria-label="Go back in time">
-                    <output id="time_text"></output>
-                    <button id="live" type="button">Back to now</button>
-                </div>
-            </div>
             <form id="note">
                 <label for="note_text">What should the agent know?</label>
                 <textarea id="note_text" rows="2" maxlength="20000" placeholder="For example: it turns its head for no reason here"></textarea>
                 <div class="note_row">
-                    <button id="wrong" type="button">This looks wrong</button>
                     <button id="send" type="submit">Send</button>
                     <p id="note_state" role="status"></p>
                 </div>

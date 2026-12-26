@@ -52,6 +52,7 @@ test('what is not safe to dig is left alone', () => {
     assert.match(problem([0, 63, 2], { '1,63,2': 'water' }), /water/);
     assert.match(problem([0, 66, 0], { '0,66,0': 'stone', '0,67,0': 'gravel' }), /gravel would fall/);
     assert.match(problem([0, 66, 0], { '0,66,0': 'sand' }), /fall on you/);
+    assert.equal(problem([1, 65, 0], { '1,65,0': 'stone', '1,66,0': null }, { ...START, x: 0.7000001 }), null, 'one that the body stands against is not over the head');
     assert.match(problem([0, 66, 0], { '0,66,0': 'stone', '0,67,0': null }), /cannot see what is above/);
     assert.equal(problem([0, 66, 0], { '0,66,0': 'oak_log', '0,67,0': null }), null, 'a tree');
     assert.equal(problem([0, 64, 2], { '0,64,2': 'sand', '0,65,2': 'sand' }), null, 'sand that falls beside one');
@@ -259,6 +260,21 @@ test('three ores apart from each other in a wall are all picked up', async () =>
     }
 });
 
+test('the mod is told all kinds of tree to look for, also when none was seen yet', async () => {
+    const asked = [];
+    const watch = (sim, body) => {
+        const { view } = body;
+        body.view = (range, names) => {
+            asked.push(names);
+            return view.call(body, range, names);
+        };
+    };
+    const { status, message } = await collectIn(sim => sim.fill(-1, 64, -8, -1, 65, -8, 'oak_log'), 'wood', 1, 1, {}, watch);
+    assert.equal(status, 'done', message);
+    assert.ok(asked[0].includes('oak_log') && asked[0].includes('birch_log'), `${asked[0]}`);
+    assert.ok(!asked[0].includes('stone'));
+});
+
 test('a log on a ledge two blocks up is picked up from under it', async () => {
     const build = sim => { sim.fill(-1, 64, 4, 1, 65, 4, 'stone'); sim.set(0, 66, 4, 'oak_log'); };
     for (const { status, message, states } of await Promise.all([1, 3].map(n => collectIn(build, 'wood', 1, n * 7919 + 17, 'anywhere')))) {
@@ -358,7 +374,7 @@ test('drops that cannot be picked up are not counted', async () => {
 
 test('blocks that give nothing end it after a while', async () => {
     const blocks = {};
-    for (let x = -6; x < 7; x++) blocks[`${x},64,3`] = 'glass';
+    for (let x = -6; x < 7; x++) for (const y of [64, 65]) blocks[`${x},${y},3`] = 'glass';
     await withBody({ blocks }, async (body, runner) => {
         assert.match((await collect(runner, 'glass', 5)).message, /last \d+ blocks gave you nothing/);
     });
