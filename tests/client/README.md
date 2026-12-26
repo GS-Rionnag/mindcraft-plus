@@ -1,0 +1,48 @@
+# The test client
+
+A real Minecraft client with the mod of `client-mod/` and a second one, `client-mod/src/dev`, that plays the owner and serves the tests.
+What the tests are: [tests/README.md](../README.md).
+
+## Without a window
+
+The game has no window, unless `CLIENT_TEST_WINDOW=1` asks for one. It is the same game: only what nobody would see is left out.
+
+| | |
+| --- | --- |
+| As always | Ticks, 60 frames a second, the mouse curve of each frame, keys and clicks through the game's own callbacks, screens and their layout, what the crosshair is on, chunks, entities, the world's server |
+| Left out | Drawing the world and the screens, the meshes of chunks, moving textures, showing the frame. Sound goes nowhere |
+| Different | A frame takes less work, so a game that would be too slow for 60 frames with a window may reach them without. Whether a chunk "is drawn yet", which the game asks before it lets you walk after joining or changing worlds, is answered by whether it and its neighbours are loaded |
+
+On a machine with a desktop it is a hidden window that never gets the focus. On Linux without a screen there is no window system at all, and
+pictures are drawn by the processor.
+
+**Needs a window**, and so a desktop:
+
+- `real_focus`: the computer's real focus, Alt-Tab, clicking into the game
+- the last part of `background`: a minimized window. It is skipped without one
+- anything about how it looks while it moves, how fast it draws, or a graphics driver
+- the real mouse and keyboard. The tests call the window's callbacks, with a window or without, so no test ever covers the way from the
+  hardware to there. Only the owner's playing does
+
+## Pictures
+
+A picture is drawn only when somebody asks for it, through `driver` in `lib/game.js`:
+
+- `screenshot` as before, a file in the game folder.
+- `view` with `width` and `fps` gives the latest picture as JPEG with the number of the game tick it shows. The game draws up to `fps` times a
+  second while it is asked again and again, and stops soon after nobody asks. Drawing gets at most a fifth of the time, so that watching a test
+  does not change it: 1280 wide that is about 12 pictures a second.
+
+## Speed
+
+`pace` tells how long ticks and frames took. The runners print it at the end. A tick should take 50 ms: when 95% of them are not within
+about 60, the machine was too busy, and a failure may say nothing about the code.
+
+The game is built once for each state of `client-mod/` and then started directly, without Gradle. Where the time goes is in the line
+`started ... in`.
+
+`node tests/client/crowd.js 1 2 4` plays the same in that many games at once and says how they ran. Each game needs a `CLIENT_TEST_SLOT` of its
+own, which gives it a game folder and ports.
+
+A higher tick rate does not make the tests quicker. The client never does more than 20 ticks a second, so only the world would run ahead of
+it. And much of the bot goes by the clock and not by ticks: the mouse curve, timeouts, how long it looks for a way, how old a memory is.
