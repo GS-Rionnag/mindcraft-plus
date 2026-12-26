@@ -19,11 +19,9 @@ const NEAR = 4; // blocks from the eye, within reach of any part of it that is s
 export async function knowsOf(ctx, names, range = 32) {
     const skip = (name, at) => ctx.body.notes.banOn(at, name) !== null;
     if (ctx.body.sees_all) return (await searchAll(ctx, names, range, [], skip, false)).length > 0;
-    const { blocks } = await ctx.body.view(range);
-    ctx.check();
-    const state = await ctx.nextState();
-    const inView = (name) => blocks[name]?.nearest.some(at => distance(middleOf(at), { ...state, y: state.eye }) <= range && !skip(name, at));
-    return names.some(inView) || remembered(ctx, state, names, range, skip) !== null;
+    // A look over the whole view takes up to half a second, in which it stood still in front of the table it had just used
+    if (remembered(ctx, await ctx.nextState(), names, range, skip)) return true;
+    return (await search(ctx, names, range, [], undefined, false)).length > 0;
 }
 
 /**

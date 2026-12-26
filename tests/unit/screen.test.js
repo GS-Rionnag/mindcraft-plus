@@ -114,6 +114,21 @@ test('the owner can stop at any click from logs to the pickaxe with nothing lost
     }
 });
 
+test('it does not look over the whole view for a table that it remembers', async () => {
+    await withBody({ items: [{ slot: 0, name: 'oak_planks', count: 3 }, { slot: 1, name: 'stick', count: 2 }], blocks: { [NEAR]: 'crafting_table' } }, async (body, run) => {
+        const { view } = body;
+        const asked = [];
+        body.view = (range, only) => {
+            asked.push(only);
+            return view.call(body, range, only);
+        };
+        body.memory.nearest = (name) => name === 'crafting_table' ? { x: 0, y: 64, z: 2, name } : undefined;
+        const { success, message } = await run('craftRecipe', { recipe_name: 'wooden_pickaxe' });
+        assert.ok(success, message);
+        assert.deepEqual(asked, [['crafting_table']], 'only the glance that finds where it is');
+    });
+});
+
 test('a known table that is gone is not looked for: it takes its own', async () => {
     await withBody({ items: [{ slot: 0, name: 'oak_log', count: 10 }] }, async (body, run) => {
         body.memory.nearest = (name) => name === 'crafting_table' ? { x: 3, y: 64, z: 5, name } : undefined;
