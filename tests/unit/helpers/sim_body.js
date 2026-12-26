@@ -5,6 +5,7 @@ import prismarine_physics from 'prismarine-physics';
 import { Vec3 } from 'vec3';
 import { useVersion } from '../../../src/utils/mcdata.js';
 import { WorldMemory } from '../../../src/body/memory.js';
+import { WayOut } from '../../../src/body/outside.js';
 import { Notebook } from '../../../src/body/remember/notebook.js';
 import { GameClock } from './game_clock.js';
 
@@ -19,7 +20,7 @@ const THIN = 3 / 16;
 
 /** The boxes of a block, as [x1, y1, z1, x2, y2, z2]. */
 function shapes({ name, facing, open, half, hinge }) {
-    if (/^(air|water|lava|(soul_)?fire|short_grass|vine|snow|(wall_)?torch)$/.test(name)) return [];
+    if (/^(air|water|lava|(soul_)?fire|short_grass|vine|rail|snow|(wall_)?torch)$/.test(name)) return [];
     if (/^(farmland|dirt_path)$/.test(name)) return [[0, 0, 0, 1, 15 / 16, 1]];
     if (/^(mud|soul_sand)$/.test(name)) return [[0, 0, 0, 1, 14 / 16, 1]];
     if (name.endsWith('_slab')) return [half === 'top' ? [0, 0.5, 0, 1, 1, 1] : [0, 0, 0, 1, 0.5, 1]];
@@ -121,6 +122,7 @@ export class SimBody extends EventEmitter {
         };
         this.wide = 1.24; // how far to the side it sees, for each block ahead. In a narrow window it is 0.4
         this.memory = new WorldMemory();
+        this.way_out = new WayOut();
         this.memory.enter('sim', 'overworld');
         this.notes = notes;
         notes.block = (...at) => this.memory.get(...at);
@@ -181,6 +183,7 @@ export class SimBody extends EventEmitter {
         this._breathe();
         this._look();
         this.state = this._state();
+        this.way_out.note(this.state, this.memory);
         this.trace.push({ ...this.state, keys: this.keys.join(), moved: Math.hypot(player.pos.x - before.x, player.pos.y - before.y, player.pos.z - before.z) });
         this.on_tick?.(this);
         this.emit('state', this.state);
@@ -204,8 +207,26 @@ export class SimBody extends EventEmitter {
         return {
             x, y, z, eye: y + 1.62, yaw: this.yaw, pitch: this.pitch, on_ground: this.player.onGround, in_water: this.player.isInWater,
             climbing: this.climbs(...[x, y, z].map(Math.floor)), air: this.air, health: this.health, food: 20,
-            world: 'sim', dimension: 'overworld', aimed: this.aimed, half_view: 51, target,
+            world: 'sim', dimension: 'overworld', aimed: this.aimed, half_view: 51, target, ...this._light(),
         };
+    }
+
+    /** Daylight that is full under the sky and lost by one a block beside it, and by day no other light but torches. */
+    _light() {
+        const [x, y, z] = [this.player.pos.x, this.player.pos.y + 1.62, this.player.pos.z].map(Math.floor);
+        const open = (cx, cz) => { for (let up = y; up < y + 40; up++) if (this.world.kind(cx, up, cz).opaque) return false; return true; };
+        let sky = 0;
+        for (let dx = -6; dx <= 6; dx++) for (let dz = -6; dz <= 6; dz++) {
+            const away = Math.abs(dx) + Math.abs(dz);
+            if (15 - away > sky && open(x + dx, z + dz)) sky = 15 - away;
+        }
+        let light = sky;
+        for (const [key, text] of this.world.blocks) {
+            if (!text.includes('torch')) continue;
+            const at = key.split(',').map(Number);
+            light = Math.max(light, 14 - Math.abs(at[0] - x) - Math.abs(at[1] - y) - Math.abs(at[2] - z));
+        }
+        return { sky, light };
     }
 
     climbs(x, y, z) { const k = this.world.kind(x, y, z).seen; if (/ladder|vine/.test(k.name)) return true; const b = this.world.kind(x, y - 1, z).seen; return k.name.endsWith('_trapdoor') && k.open === true && b.name === 'ladder' && b.facing === k.facing; }

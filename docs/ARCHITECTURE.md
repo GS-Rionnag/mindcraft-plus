@@ -218,6 +218,13 @@ OutsideAgents ─────┘                  src/body/skills/              
   what is still to go, for lava can show behind the last one. `skills/line.js` finds the view that goes through the most of
   them one behind the other, and how far the view may lean to the next while this one still cracks. The game waits 5 ticks
   after each block, and the view moves in those. `node tests/client/digging.js` measures the ticks from a break to the next crack.
+- `skills/stair.js` digs down and gets up to the surface, always by a stair: never what the player stands on, and each block
+  comes into view before the next step. What it may dig is the list `NATURAL`; anything else may be somebody's build.
+  What it may not dig is also a block that holds a torch, a door or the like (`heldBy`). `skills/place_block.js` places one block
+  against a side of another, for other skills to use. When lava or water comes in it stops for good: from a stair down it
+  climbs out, and above a stair up it closes the hole, since lava runs down after one. Its report says which of them worked.
+- `outside.js` tells whether the player is out in the open, from `sky` in the state (the daylight where its eyes are) and what
+  was seen around it. `skills/pit.js` tells the foot of a pit or ravine from that. `body.way_out` is where it last was so, which is the way out of a cave or mine it went into.
 - `skills/screen.js` is the hands in an inventory screen. `Work` compares every click with what the game's rules make of it
   (`afterClick`), and after a misclick puts down what is on the cursor and looks again. `inScreen` closes the screen
   whatever happens. `container.js` gets to a chest, table or furnace and opens it, `items.js` equips, discards and uses

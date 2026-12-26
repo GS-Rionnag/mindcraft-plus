@@ -172,6 +172,7 @@ public final class Sight {
             return false;
         }
         AABB box = shape.bounds().move(pos);
+        if (box.contains(eye)) return true; // none of its sides faces who stands in it, as in tall grass
         for (Direction side : Direction.values()) {
             Vec3 normal = new Vec3(side.getStepX(), side.getStepY(), side.getStepZ());
             Vec3 half = new Vec3(box.getXsize() / 2, box.getYsize() / 2, box.getZsize() / 2);

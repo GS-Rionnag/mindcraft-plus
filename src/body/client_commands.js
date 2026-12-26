@@ -208,6 +208,14 @@ export function clientActions() {
             params: { ...from(actionsList, '!collectBlocks').params, type: { type: 'string', description: TASKS.collectBlocks.params.type.description } },
             perform: (agent, type, num) => agent.runTask('collectBlocks', { type, num }),
         }),
+        rebuilt(actionsList, '!digDown', {
+            description: TASKS.digDown.description,
+            perform: (agent, distance) => agent.runTask('digDown', { distance }),
+        }),
+        rebuilt(actionsList, '!goToSurface', {
+            description: TASKS.goToSurface.description,
+            perform: (agent) => agent.runTask('goToSurface', {}),
+        }),
         rebuilt(actionsList, '!consume', {
             description: TASKS.consume.description,
             params: { item_name: { type: 'string', description: TASKS.consume.params.item_name.description } },
