@@ -15,12 +15,12 @@ const IN_WATER = {
     'no air': ' You are UNDER WATER WITHOUT AIR and will drown: dig a way up, or ask for help at once.',
 };
 
-/** Task: go to something in sight, or seen before. Params: target, closeness, range. */
-export async function goTo(ctx, { target, closeness = 3, range = 64 }) {
+/** Task: go to something in sight, or seen before. Params: target, closeness, range, change. */
+export async function goTo(ctx, { target, closeness = 3, range = 64, change = 'dig' }) {
     const found = await find(ctx, target, range, true);
     if (!found) return;
     const before = await ctx.nextState();
-    const { reason, water } = await journey(ctx, found, closeness, { search: target.block_loc ? undefined : BY_TYPE });
+    const { reason, water, dug } = await journey(ctx, found, closeness, { search: target.block_loc ? undefined : BY_TYPE, change });
     let state = await ctx.nextState();
     for (let i = 0; i < 10; i++) { // comes to a stand
         const next = await ctx.nextState();
@@ -31,6 +31,7 @@ export async function goTo(ctx, { target, closeness = 3, range = 64 }) {
     const left = distance(groundOf(ctx, found), state).toFixed(1);
     const here = `(${[state.x, state.y, state.z].map(n => n.toFixed(1)).join(', ')})`;
     const name = found.known && found.name !== 'air' ? found.name : `(${found.block.join(', ')})`;
+    if (dug?.length) ctx.log(`On the way you took out ${dug.map(({ at, name: what }) => `${what} at (${at.join(', ')})`).join(', ')}.`);
     if (reason) {
         const stayed = distance(before, state) < 1;
         ctx.fail(`You could not get to ${name}: ${reason}. You are ${stayed ? 'still' : 'now'} at ${here}, ${left} blocks from it.${IN_WATER[water] ?? ''}`);
@@ -90,7 +91,7 @@ export async function travelTo(ctx, target, near, search) {
 }
 
 /** The same, with more of what came of it: {reason, water}, as travel has it. stay: it may end in deep water. */
-async function journey(ctx, target, near, { stay = false, search }) {
+async function journey(ctx, target, near, { stay = false, search, change }) {
     const { sees_all } = ctx.body;
     if (search === BY_TYPE && sees_all) {
         // following a player who walks on takes longer than getting to what stays where it is
@@ -104,7 +105,7 @@ async function journey(ctx, target, near, { stay = false, search }) {
     if (search === BY_TYPE) search = undefined;
     // far down is not sent without asking, and without a search all of the way has to be known
     if (sees_all) await learnAhead(ctx, groundOf(ctx, target), search === undefined ? AHEAD : 6);
-    return travel(ctx, goalAt(ctx, target, near), { stay, search });
+    return travel(ctx, goalAt(ctx, target, near), { stay, search, change });
 }
 
 function goalAt(ctx, target, near) {

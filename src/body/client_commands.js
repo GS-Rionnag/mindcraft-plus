@@ -103,7 +103,8 @@ export function clientActions() {
         },
         rebuilt(actionsList, '!goTo', {
             description: TASKS.goTo.description,
-            perform: (agent, target, closeness, range) => agent.runTask('goTo', { target, closeness, range }),
+            params: { ...from(actionsList, '!goTo').params, change: { ...TASKS.goTo.params.change, optional: true, default: 'dig' } },
+            perform: (agent, target, closeness, range, change) => agent.runTask('goTo', { target, closeness, range, change }),
         }),
         rebuilt(actionsList, '!lookAt', {
             description: TASKS.lookAt.description,
