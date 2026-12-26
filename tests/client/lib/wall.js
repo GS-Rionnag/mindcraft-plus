@@ -25,8 +25,16 @@ const KEPT_CHECKS = 200;
 const KEPT_MESSAGES = 40;
 const FRESH_MS = 250; // a state of the game the test asked for itself is not asked for again
 
+/** The commit of this folder, if it was made for one, as each run on another computer has one. Of any other the page finds it itself. */
+function ownCommit() {
+    try {
+        const git = readFileSync(path.join(root, '.git'), 'utf8').match(/^gitdir: (.+)/)[1].trim();
+        return readFileSync(path.join(path.resolve(root, git), 'HEAD'), 'utf8').match(/^[0-9a-f]{40}/)?.[0] ?? null;
+    } catch { return null; }
+}
+
 const test = {
-    pid: process.pid, run: process.env.CLIENT_TEST_RUN ?? null, sent_by: process.env.TEST_RUN_ID || null, slot: process.env.CLIENT_TEST_SLOT ?? null, root, args: process.argv.slice(1),
+    pid: process.pid, run: process.env.CLIENT_TEST_RUN ?? null, sent_by: process.env.TEST_RUN_ID || null, slot: process.env.CLIENT_TEST_SLOT ?? null, root, commit: ownCommit(), args: process.argv.slice(1),
     by: process.env.TEST_RUN_BY || process.env.ORCA_AGENT_SESSION_ID || null, for: process.env.TEST_RUN_FOR || null, why: process.env.TEST_RUN_WHY || null,
     began: Date.now(), ended: null, code: null, port: null, token, video: false,
     about: null, part: null, section: null, doing: null, passed: 0, failed: 0, checks: [],
@@ -77,11 +85,12 @@ export function about(text, { tool = null } = {}) {
 
 /**
  * Which part of the test begins. All but n and of can be left out.
- * @param {{n, of, name, about, attempt}} part - n counts from 1. about is a plain sentence. attempt, when several ways to do the
+ * @param {{n, of, name, about, attempt, commit}} part - n counts from 1. about is a plain sentence. attempt, when several ways to do the
  *   same thing are tried: {name, by, score, best}, which says which way this is, whose, and how it stands against the best.
+ *   commit is the version of the bot that plays, when it is not the one of this folder.
  */
-export function part({ n, of, name = null, about: text = null, attempt = null }) {
-    test.part = { n, of, name: name && short(name, 80), about: text && short(text), attempt, began: Date.now() };
+export function part({ n, of, name = null, about: text = null, attempt = null, commit = null }) {
+    test.part = { n, of, name: name && short(name, 80), about: text && short(text), attempt, commit, began: Date.now() };
     test.section = null;
     test.doing = null;
     changed();

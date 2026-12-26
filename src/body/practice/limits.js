@@ -19,6 +19,11 @@ const LIMITS = {
     look_height_drift: [0, 20],
     look_off_middle_percent: [0, 80],
     look_off_middle_varies_percent: [0, 20],
+    run_view_up: [-10, 10],
+    run_view_down: [5, 35],
+    run_view_slope: [5, 35],
+    run_view_slope_blocks: [0, 100],
+    run_view_glimpse_ms: [0, 10000],
 };
 
 /** @returns {{person: Object}} Throws with what is wrong with the file. */
@@ -33,4 +38,17 @@ export function readLimits(file = process.env.MINDCRAFT_LIMITS || FILE) {
         }
     }
     return { person: sets.person };
+}
+
+let good = null;
+
+/** The numbers of the person as they are now. The owner changes them while the bot plays, and a slip in the file must not stop it. */
+export function person() {
+    try {
+        good = readLimits().person;
+    } catch (error) {
+        if (!good) throw new Error(`human_limits.json cannot be used: ${error.message}`, { cause: error });
+        console.error(`human_limits.json cannot be used, so the numbers before still hold: ${error.message}`);
+    }
+    return good;
 }

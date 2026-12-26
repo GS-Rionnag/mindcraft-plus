@@ -62,6 +62,7 @@ net/minecraft/client/KeyMapping.isDown
 net/minecraft/client/KeyMapping.isUnbound
 net/minecraft/client/KeyMapping.matches
 net/minecraft/client/Minecraft.font
+net/minecraft/client/Minecraft.gameDirectory
 net/minecraft/client/Minecraft.gameMode
 net/minecraft/client/Minecraft.gameRenderer
 net/minecraft/client/Minecraft.getCurrentServer
@@ -161,10 +162,13 @@ net/minecraft/core/DefaultedRegistry.getKey
 net/minecraft/core/NonNullList.get
 net/minecraft/core/NonNullList.iterator
 net/minecraft/core/NonNullList.size
+net/minecraft/core/Holder.getRegisteredName
 net/minecraft/core/Registry.getKey
 net/minecraft/core/component/DataComponentPatch.isEmpty
 net/minecraft/core/component/DataComponents.CONSUMABLE
+net/minecraft/core/component/DataComponents.ENCHANTMENTS
 net/minecraft/core/component/DataComponents.FOOD
+net/minecraft/core/component/DataComponents.STORED_ENCHANTMENTS
 net/minecraft/core/registries/BuiltInRegistries.BLOCK
 net/minecraft/core/registries/BuiltInRegistries.ENTITY_TYPE
 net/minecraft/core/registries/BuiltInRegistries.ITEM
@@ -212,6 +216,7 @@ net/minecraft/world/entity/LivingEntity.getTicksUsingItem
 net/minecraft/world/entity/LivingEntity.hurtTime
 net/minecraft/world/entity/LivingEntity.isBaby
 net/minecraft/world/entity/LivingEntity.isDeadOrDying
+net/minecraft/world/entity/LivingEntity.isSleeping
 net/minecraft/world/entity/LivingEntity.isUsingItem
 net/minecraft/world/entity/Mob.isAggressive
 net/minecraft/world/entity/Mob.isLeashed
@@ -232,6 +237,7 @@ net/minecraft/world/inventory/AbstractContainerMenu.getType
 net/minecraft/world/inventory/AbstractContainerMenu.slots
 net/minecraft/world/inventory/AbstractFurnaceMenu.getBurnProgress
 net/minecraft/world/inventory/AbstractFurnaceMenu.isLit
+net/minecraft/world/inventory/MerchantMenu.getOffers
 net/minecraft/world/inventory/Slot.container
 net/minecraft/world/inventory/Slot.getContainerSlot
 net/minecraft/world/inventory/Slot.getItem
@@ -259,6 +265,14 @@ net/minecraft/world/item/ItemStack.isCorrectToolForDrops
 net/minecraft/world/item/ItemStack.isDamageableItem
 net/minecraft/world/item/ItemStack.isEmpty
 net/minecraft/world/item/ItemStack.isSameItemSameComponents
+net/minecraft/world/item/enchantment/ItemEnchantments.getLevel
+net/minecraft/world/item/enchantment/ItemEnchantments.keySet
+net/minecraft/world/item/trading/MerchantOffer.getCostA
+net/minecraft/world/item/trading/MerchantOffer.getCostB
+net/minecraft/world/item/trading/MerchantOffer.getResult
+net/minecraft/world/item/trading/MerchantOffer.isOutOfStock
+net/minecraft/world/item/trading/MerchantOffers.get
+net/minecraft/world/item/trading/MerchantOffers.size
 net/minecraft/world/level/BlockGetter.traverseBlocks
 net/minecraft/world/level/GameType.getName
 net/minecraft/world/level/block/Blocks.END_GATEWAY
@@ -276,6 +290,7 @@ net/minecraft/world/level/block/state/BlockState.is
 net/minecraft/world/level/block/state/BlockState.isAir
 net/minecraft/world/level/block/state/BlockState.isSolidRender
 net/minecraft/world/level/block/state/BlockState.requiresCorrectToolForDrops
+net/minecraft/world/level/block/state/properties/BlockStateProperties.CHEST_TYPE
 net/minecraft/world/level/block/state/properties/BlockStateProperties.DOUBLE_BLOCK_HALF
 net/minecraft/world/level/block/state/properties/BlockStateProperties.HALF
 net/minecraft/world/level/block/state/properties/BlockStateProperties.HORIZONTAL_FACING
@@ -287,6 +302,7 @@ net/minecraft/world/level/chunk/LevelChunkSection.maybeHas
 net/minecraft/world/level/chunk/status/ChunkStatus.FULL
 net/minecraft/world/level/material/FluidState.is
 net/minecraft/world/level/material/FluidState.isEmpty
+net/minecraft/world/level/material/FluidState.isSource
 net/minecraft/world/level/storage/LevelResource.ROOT
 net/minecraft/world/phys/BlockHitResult.getBlockPos
 net/minecraft/world/phys/BlockHitResult.getDirection
@@ -322,6 +338,7 @@ inject net/minecraft/client/gui/components/ChatComponent.logChatMessage # keeps 
 inject net/minecraft/client/gui/screens/ChatScreen.<init>(Ljava/lang/String;ZZ)V # these three only watch who wrote the line in the chat field
 inject net/minecraft/client/gui/screens/ChatScreen.insertText
 inject net/minecraft/client/gui/screens/ChatScreen.onEdited
+inject net/minecraft/client/player/LocalPlayer.respawn # only watches, to tell where the player died
 invoke net/minecraft/client/KeyboardHandler.keyPress
 invoke net/minecraft/client/MouseHandler.onButton
 invoke net/minecraft/client/MouseHandler.onMove

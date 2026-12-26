@@ -1,7 +1,9 @@
-import { settle } from './look.js';
+import { distance, settle } from './look.js';
 import { lookAround } from './look_around.js';
-import { HOTBAR, itemCounts, placeText, plain, selectSlot } from './hands.js';
-import { atBlock, given, search } from './container.js';
+import { HOTBAR, itemCounts, middleOf, placeText, plain, selectSlot } from './hands.js';
+import { NEAR, roughly, when } from '../remember/notebook.js';
+import { BY_TYPE, travelTo } from './walk.js';
+import { atBlock, given, goBack, search } from './container.js';
 import { Misclick, OUTSIDE, PLAYER, REFUSED, inInventory, roomIn, settleMoved } from './screen.js';
 
 // Items in the player's own inventory and in chests.
@@ -9,9 +11,13 @@ import { Misclick, OUTSIDE, PLAYER, REFUSED, inInventory, roomIn, settleMoved } 
 export const CHESTS = ['chest', 'trapped_chest', 'barrel'];
 const CHEST_SCREENS = [/^generic_9x\d$/];
 const MAX_CHESTS = 6; // looked into for one request
+const FAR = 3 * NEAR; // blocks from itself to a chest that is near where it was asked: looking for a way to another can lead it far off
+const AWAY = 5; // blocks from where it was asked. From there it looks around once more, since a house it went into hides what is outside
+const MAX_FAILED = 4; // chests that did not open. One it found no way to counts as two, since that takes far longer
 export const PICKED_UP_AFTER = 50; // states. What was thrown can be picked up again after 40 ticks
 const THROW = 4.5; // blocks. With something nearer in front, what is thrown bounces back or lands at the feet
 const ROOM = 12; // degrees to keep from the edge of an opening, or half of it when it is narrower
+const BESIDE = 1.5; // blocks from where it was asked, when it goes back there
 const SLIT = 4; // degrees. Narrower than this nothing gets through
 const BEHIND = 140; // degrees to each side of straight behind: all that is not on the screen
 const WORN = { helmet: 5, chestplate: 6, elytra: 6, leggings: 7, boots: 8, shield: 45 }; // slots of the inventory screen
@@ -22,6 +28,28 @@ const quoted = (label) => `, named ${JSON.stringify(label)} by someone`;
 export const listed = (counts) => Object.entries(counts).filter(([, count]) => count).map(([name, count]) => `${count} ${name}`).join(', ');
 
 // ---- equip ----
+
+/**
+ * Moves an item to the hotbar, in the open inventory.
+ * @param {boolean} [ordinary] - one without a name or the like, if there is one. For what gets placed, which can lose its name.
+ * @returns {Promise<number | null>} the slot of the hotbar, or null when it is gone.
+ */
+export function toHotbar(work, name, selected, ordinary = false) {
+    return work.retry(async () => {
+        const [from, there] = [['inventory', 'offhand', 'armor'], ['hotbar']].map(parts => {
+            const stacks = work.stacks(parts, name);
+            return ordinary && stacks.find(stack => stack.plain) || stacks[0];
+        });
+        if (!from || ordinary && there?.plain) return there ? there.index - HELD : null;
+        const hotbar = work.screen.slots.filter(({ container }) => container === 'hotbar');
+        // a bundle would swallow what it is swapped with
+        const to = hotbar.find(({ count }) => !count) ?? [hotbar[selected], ...hotbar].find(({ name: held }) => !held.endsWith('bundle')) ?? hotbar[selected];
+        await work.click(from.index);
+        await work.click(to.index);
+        if (work.carried) await work.click(from.index);
+        return to.index - HELD;
+    });
+}
 
 /** Has an item from the inventory in the hotbar and selects it. @returns {Promise<string | null>} why not. */
 export async function takeInHand(ctx, name) {
@@ -34,29 +62,17 @@ export async function takeInHand(ctx, name) {
         await selectSlot(ctx, ready.slot);
         return null;
     }
-    const slot = await inInventory(ctx, work => work.retry(async () => {
-        const parts = ['inventory', 'offhand', 'armor'];
-        const from = work.stacks(parts, name)[0];
-        const there = work.stacks(['hotbar'], name)[0];
-        if (!from) return there ? there.index - HELD : null;
-        const hotbar = work.screen.slots.filter(({ container }) => container === 'hotbar');
-        // a bundle would swallow what it is swapped with
-        const to = hotbar.find(({ count }) => !count) ?? [hotbar[selected], ...hotbar].find(({ name: held }) => !held.endsWith('bundle')) ?? hotbar[selected];
-        await work.click(from.index);
-        await work.click(to.index);
-        if (work.carried) await work.click(from.index);
-        return to.index - HELD;
-    }));
+    const slot = await inInventory(ctx, work => toHotbar(work, name, selected));
     if (slot === null) return `The ${name} is not where it was.`;
     await selectSlot(ctx, slot);
     return null;
 }
 
-async function emptyHand(ctx) {
+/** Has nothing in hand. @returns {Promise<string | null>} why not. */
+export async function freeHand(ctx) {
     const { items, selected } = await ctx.body.inventory();
     ctx.check();
-    const held = items.find(item => item.slot === selected);
-    if (!held) return ctx.log('Your hand is empty already.');
+    if (!items.some(item => item.slot === selected)) return null;
     const free = Array.from({ length: HOTBAR }, (_, slot) => slot).find(slot => !items.some(item => item.slot === slot));
     if (free !== undefined) {
         await selectSlot(ctx, free);
@@ -66,15 +82,18 @@ async function emptyHand(ctx) {
             const to = from.count && work.place(['inventory'], from);
             if (to) await work.move(from.index, to.index, Math.min(from.count, roomIn(to, from)));
         }));
-        if ((await ctx.body.inventory()).items.some(item => item.slot === selected)) return ctx.fail('Your hand cannot be emptied: the inventory is full.');
+        if ((await ctx.body.inventory()).items.some(item => item.slot === selected)) return 'Your hand cannot be emptied: the inventory is full.';
     }
-    ctx.log('You hold nothing now.');
+    return null;
 }
 
 /** Task: wear armour, or take something in hand. Params: item_name. */
 export async function equip(ctx, { item_name }) {
     const name = plain(item_name);
-    if (name === 'hand') return emptyHand(ctx);
+    if (name === 'hand') {
+        const problem = await freeHand(ctx);
+        return problem ? ctx.fail(problem) : ctx.log('You hold nothing now.');
+    }
     const { items } = await ctx.body.inventory();
     ctx.check();
     if (!items.some(item => item.name === name)) return ctx.fail(`You have no ${name} to equip.`);
@@ -210,15 +229,54 @@ function airySide(memory, { x, z, eye, yaw }) {
 const turn = (to, from) => ((to - from + 180) % 360 + 360) % 360 - 180;
 
 /**
+ * What went out of the inventory, counted press by press by what left the cursor. The whole inventory before and after does not
+ * tell it: with 3 more picked up while the screen was open, somebody who was to get 5 got 8.
+ */
+export class Thrown {
+    constructor() {
+        this.counts = {};
+        this.pressing = null; // the press that is going on: {name, carried, had}
+    }
+
+    of(name) {
+        return this.counts[name] ?? 0;
+    }
+
+    /** Presses beside the window with something on the cursor. */
+    async press(work, options) {
+        const { name, count } = work.carried;
+        const held = () => work.carried?.name === name ? work.carried.count : 0;
+        this.pressing = { name, carried: count, had: work.count(PLAYER, name) + count };
+        await work.press(OUTSIDE, options);
+        this.pressing = null;
+        // by the cursor alone: as many could be picked up in the same moment. The mod presses only with it beside the slots
+        this._add(name, count - held());
+    }
+
+    /** Counts a press whose end was not seen, since the owner took over in it. @param {Object} has - what there is after it, as {name: count} */
+    settle(has) {
+        if (!this.pressing) return;
+        const { name, carried, had } = this.pressing;
+        this.pressing = null;
+        this._add(name, Math.min(carried, had - (has[name] ?? 0)));
+    }
+
+    _add(name, count) {
+        this.counts[name] = this.of(name) + Math.max(0, count);
+    }
+}
+
+/**
  * Throws items out of the inventory, to where the player looks.
  * @param {Array} some - as [[name, count], ...], no more than there are.
  * @param {function(): boolean} [go_on] - asked before each stack. The rest is kept once it says no.
+ * @param {Thrown} [thrown] - where what goes out is counted.
  */
-export async function throwOut(ctx, some, go_on = () => true) {
+export async function throwOut(ctx, some, go_on = () => true, thrown = new Thrown()) {
     await inInventory(ctx, async work => {
         for (const [name, count] of some) {
-            const start = work.count(PLAYER, name);
-            const left = () => count - (start - work.count(PLAYER, name) - (work.carried?.name === name ? work.carried.count : 0));
+            const start = thrown.of(name);
+            const left = () => count - (thrown.of(name) - start);
             for (let i = 0; left() > 0 && go_on() && i < 50; i++) {
                 await work.retry(async () => {
                     const from = work.stacks(PLAYER, name).sort((a, b) => b.plain - a.plain || a.count - b.count)[0];
@@ -228,8 +286,8 @@ export async function throwOut(ctx, some, go_on = () => true) {
                     await work.click(from.index);
                     if (keep && keep < out) await work.click(from.index, 'right', keep);
                     // only as many as are to go, however the clicks went
-                    if (keep >= out && keep) await work.press(OUTSIDE, { button: 'right', times: out });
-                    else if (work.carried?.count === out) await work.press(OUTSIDE);
+                    if (keep >= out && keep) await thrown.press(work, { button: 'right', times: out });
+                    else if (work.carried?.count === out) await thrown.press(work);
                     if (work.carried) await work.click(from.index);
                 });
             }
@@ -266,45 +324,121 @@ async function chests(ctx, chest) {
         if (problem) ctx.fail(problem);
         return place ? [place] : [];
     }
-    const found = await search(ctx, CHESTS, 32);
-    if (!found.length) ctx.fail('You looked all around and see no chest or barrel.');
-    return found.slice(0, MAX_CHESTS);
+    const found = await search(ctx, CHESTS, NEAR);
+    if (!found.length) ctx.fail([NO_CHEST, ...ctx.body.notes.shutNear(ctx.body.state)].join('\n'));
+    return found;
 }
 
+const NO_CHEST = 'You looked all around and see no chest or barrel.';
+
+/**
+ * All chests near a place, one after the other: those in view, then those around, and when it was led away from there, those
+ * around that place too.
+ * @param {{x, y, z}} start - where it was asked.
+ * @param {function(string, number[]): boolean} [leave] - says which of them not to give.
+ */
+async function* near(ctx, start, leave = () => false) {
+    const known = [];
+    for (let back = false; ;) {
+        const found = await search(ctx, CHESTS, FAR, known, (name, at) => !isNear(start, at) || leave(name, at));
+        known.push(...found);
+        yield* found;
+        if (found.length) continue;
+        if (back || distance(start, ctx.body.state) < AWAY) return;
+        back = true;
+        await travelTo(ctx, { point: start }, BESIDE, BY_TYPE);
+        await ctx.body.hold([]);
+    }
+}
+
+/** The chests to put something into: the one given, or those near where it was asked. */
+async function* open(ctx, chest, start) {
+    if (chest) return yield* await chests(ctx, chest);
+    let any = false;
+    for await (const place of near(ctx, start)) {
+        any = true;
+        yield place;
+    }
+    if (!any) ctx.fail([NO_CHEST, ...ctx.body.notes.shutNear(ctx.body.state)].join('\n'));
+}
+
+/**
+ * The chests to look into for some items, one after the other: those that had them when it last looked, then those it never
+ * looked into, and at last those where it was so long ago that they may be there by now.
+ * @param {function(): string[]} wanted - the items still to be found.
+ * @param {{x, y, z}} start - where it was asked. All are near there, or it would go from one to the next and end far away.
+ */
+async function* likely(ctx, wanted, start) {
+    const { notes } = ctx.body;
+    const gone_to = new Set();
+    const next = (fits) => notes.near(ctx.body.state).find(note => isNear(start, note.at) && !gone_to.has(note.at.join()) && !notes.banOn(note.at, note.name) && fits(note));
+    async function* again(fits) {
+        for (let note = next(fits); note; note = next(fits)) {
+            gone_to.add(note.at.join());
+            const place = await goBack(ctx, note.name, note.at);
+            if (place) yield place;
+        }
+    }
+    yield* again(({ items }) => wanted().some(name => items[name]));
+    yield* near(ctx, start, (name, at) => notes.chest(at) !== null);
+    yield* again(note => !notes.isFresh(note));
+}
+
+/** Writes down what is in an open chest. */
+function note({ body }, place, work) {
+    // nothing that was found with see-all is kept
+    if (!body.sees_all) body.notes.noteChest(place, work.owned(['container']), work.screen.type === 'generic_9x6');
+}
+
+const isNear = ({ x, y, z }, at) => distance({ x, y, z }, middleOf(at)) <= NEAR;
 const beside = (a, b) => a[1] === b[1] && Math.abs(a[0] - b[0]) + Math.abs(a[2] - b[2]) === 1;
 
 /**
  * Opens one chest after the other until the work is done.
+ * @param {Object[] | AsyncIterable<Object>} places
  * @param {function(Work, Object): Promise<boolean>} fn - returns whether that was all.
- * @param {boolean} [others] - whether to look for other chests, one after the other, when these were not enough.
+ * @returns {Promise<Object[]>} the chests that did not open, {place, problem}, when others did. When none did it says so itself.
  */
-async function eachChest(ctx, places, fn, others = false) {
-    let opened = 0;
+async function eachChest(ctx, places, fn) {
+    let opened = 0, failed = 0, gone = 0;
+    const { notes } = ctx.body;
     const done = [];
-    const problems = [];
-    const queue = [...places];
-    for (let place = queue.shift(); place; place = queue.shift() ?? (others && opened + problems.length < MAX_CHESTS ? await more() : undefined)) {
+    const not_opened = []; // {place, problem}, a double chest once
+    let gave_up = null;
+    for await (const place of places) {
         // the other half of a double chest that was looked into
-        if (done.some(other => other.big && other.name === place.name && beside(other.block, place.block))) continue;
-        const { problem, result } = await atBlock(ctx, place, CHEST_SCREENS, async work => {
-            done.push({ ...place, big: work.screen.type === 'generic_9x6' });
-            return { finished: await fn(work, place) };
+        if (done.some(({ big, name, block, half }) => big && name === place.name && (half ? half.join() === place.block.join() : beside(block, place.block)))) continue;
+        const { problem, no_way, in_the_way, gone: is_gone, result } = await atBlock(ctx, place, CHEST_SCREENS, async work => {
+            done.push({ ...place, big: work.screen.type === 'generic_9x6', half: notes.halfOf(place.block, place.name) });
+            try {
+                return { finished: await fn(work, place) };
+            } finally {
+                note(ctx, place, work); // also when it is cut off, as it saw what there is
+            }
         });
-        if (problem) {
-            problems.push(problem);
+        if (is_gone) { // no chest that would not open
+            gone++;
+            ctx.log(problem);
             continue;
         }
+        if (problem) {
+            const half = notes.halfOf(place.block, place.name);
+            // what is before one half need not be before the other
+            if (half && !in_the_way) done.push({ ...place, big: true, half });
+            if (half && not_opened.some(other => other.place.block.join() === half.join())) continue;
+            not_opened.push({ place, problem });
+            failed += no_way ? 2 : 1;
+            if (failed < MAX_FAILED) continue;
+            gave_up = `You did not try any others, after ${not_opened.length} chests that you could not open.`;
+            break;
+        }
         opened++;
-        if (result.finished) break;
+        if (result.finished || opened >= MAX_CHESTS) break;
     }
-
-    async function more() {
-        const found = (await search(ctx, CHESTS, 32, places)).slice(0, MAX_CHESTS - opened);
-        places.push(...found);
-        queue.push(...found);
-        return queue.shift();
-    }
-    if (!opened) problems.forEach(problem => ctx.fail(problem));
+    if (!opened) not_opened.forEach(({ problem }) => ctx.fail(problem));
+    if (!opened && !not_opened.length && gone) ctx.fail('You found no other chest or barrel to open.');
+    if (gave_up) ctx.log(gave_up);
+    return opened ? not_opened : [];
 }
 
 /** What went from one side to the other, in all chests of a task. */
@@ -382,8 +516,23 @@ export async function takeFromChest(ctx, { items, chest }) {
     const seen = {};
     let full = false;
     const refused = new Set();
-    const places = await chests(ctx, chest);
-    await got.during(() => eachChest(ctx, places, async (work) => {
+    const { notes } = ctx.body;
+    const { x, y, z } = ctx.body.state;
+    const start = { x, y, z };
+    let not_opened = [];
+    let tried = false; // a chest that did not open is told by eachChest
+    async function* each() {
+        for await (const place of chest ? await chests(ctx, chest) : likely(ctx, () => names.filter(name => got.of(name) < wanted.get(name)), start)) {
+            tried = true;
+            yield place;
+        }
+    }
+    await got.during(async () => { not_opened = await eachChest(ctx, each(), async (work, place) => {
+        const thought = notes.chest(place.block);
+        for (const name of names) {
+            if (thought?.items[name] && !work.count(['container'], name))
+                ctx.log(`There is no ${name} in the ${place.name} at ${placeText(place.block)} any more. You saw ${roughly(thought.items[name])} there ${when(thought.seen_at)}.`);
+        }
         const taken = {};
         const before = work.owned();
         const gained = (name) => work.count(PLAYER, name) - (before[name] ?? 0);
@@ -402,8 +551,16 @@ export async function takeFromChest(ctx, { items, chest }) {
         got.add(taken);
         for (const name of names) seen[name] = (seen[name] ?? 0) + work.count(['container'], name);
         return full || refused.size > 0 || [...wanted].every(([name, count]) => got.of(name) >= count);
-    }, !chest));
-    if (!got.chests) return;
+    }); });
+    const lacking = names.filter(name => got.of(name) < wanted.get(name));
+    // what else it knows of, which the driver may want to go to or ask about
+    const known = () => chest || full || refused.size || !lacking.length ? [] : [...notes.shutNear(ctx.body.state), notes.farther(lacking, ctx.body.state, start)].filter(text => text);
+    if (!got.chests) {
+        const looked = notes.near(start, NEAR).filter(note => notes.isFresh(note) && !notes.banOn(note.at, note.name));
+        if (!tried && !chest) ctx.fail(looked.length ? `There is no ${lacking.join(' or ')} in the ${looked.length === 1 ? 'chest' : `${looked.length} chests`} near here that you looked into a few minutes ago, and you see no others.` : NO_CHEST);
+        known().forEach(text => ctx.log(text));
+        return;
+    }
     const where = got.chests > 1 ? `the ${got.chests} chests you looked into` : 'the chest';
     got.report();
     for (const [name, count] of wanted) {
@@ -413,6 +570,11 @@ export async function takeFromChest(ctx, { items, chest }) {
         else if (full && seen[name]) ctx.fail(`Your inventory is full: ${seen[name]} ${name} stayed in ${where}.`);
         else ctx.fail(has ? `There were only ${has} of the ${count} ${name} in ${where}.` : `There is no ${name} in ${where}.`);
     }
+    for (const { place, problem } of not_opened) {
+        const held = lacking.filter(name => notes.chest(place.block)?.items[name]);
+        if (held.length) ctx.log(`You remember ${held.join(' and ')} in one that you did not get open. ${problem}`);
+    }
+    known().forEach(text => ctx.log(text));
 }
 
 /** Task: put items into a chest. Params: items, chest. */
@@ -429,8 +591,8 @@ export async function putInChest(ctx, { items, chest }) {
     let left = {};
     let full = false;
     const refused = new Set();
-    const places = await chests(ctx, chest);
-    await put.during(() => eachChest(ctx, places, async (work) => {
+    const { x, y, z } = ctx.body.state;
+    await put.during(() => eachChest(ctx, open(ctx, chest, { x, y, z }), async (work) => {
         const moved = {};
         const before = work.owned();
         const inside = Object.fromEntries(names.map(name => [name, work.count(['container'], name)]));
@@ -456,7 +618,7 @@ export async function putInChest(ctx, { items, chest }) {
         const done = put.of(name);
         if (done >= count) continue;
         if (refused.has(name)) ctx.fail(`${REFUSED} You still have ${left[name]} ${name}.`);
-        else if (left[name] && full) ctx.fail(`${put.chests > 1 ? 'The chests in view are' : 'The chest is'} full: you still have ${left[name]} ${name}.`);
+        else if (left[name] && full) ctx.fail(`${put.chests > 1 ? `The ${put.chests} chests you opened are` : 'The chest is'} full: you still have ${left[name]} ${name}.`);
         else ctx.fail(`You had only ${done} of the ${count} ${name}.`);
     }
 }

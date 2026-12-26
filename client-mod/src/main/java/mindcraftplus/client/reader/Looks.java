@@ -40,6 +40,7 @@ final class Looks {
         json.addProperty("living", true);
         json.addProperty("width", Reader.round(entity.getBbWidth()));
         if (entity instanceof Enemy) json.addProperty("enemy", true);
+        if (living.isSleeping()) json.addProperty("sleeping", true); // lies in a bed
         if (living.isBaby()) json.addProperty("baby", true);
         if (entity instanceof TamableAnimal pet && pet.isTame() || entity instanceof AbstractHorse horse && horse.isTamed()) json.addProperty("tame", true);
         if (entity instanceof Mob mob && mob.isLeashed()) json.addProperty("leashed", true);

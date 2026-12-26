@@ -6,6 +6,9 @@ import { check, section, sleep, until } from '../lib/checks.js';
 import { FRIEND, friendJoins } from '../lib/friend.js';
 import { KEY, driver, focus, server, status, tap } from '../lib/game.js';
 import { connectApp, first } from '../lib/outside.js';
+import { doing } from '../lib/wall.js';
+
+export const about = 'The bot follows a friend without touching them, keeps out of their way, and throws them just what it was asked to give';
 
 const times = Number(process.env.PLAYERS_TIMES ?? 1);
 const only = process.env.PLAYERS_SCENES?.split(',');
@@ -267,6 +270,7 @@ export async function run() {
             const took = [];
             for (let i = 0; i < times; i++) {
                 await build(commands);
+                doing(`${name}, time ${i + 1} of ${times}`);
                 const from = Date.now();
                 const wrong = await play().catch(error => error.message);
                 // the real mouse or keyboard was used in the window, which says nothing about the bot

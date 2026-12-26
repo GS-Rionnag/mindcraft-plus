@@ -278,7 +278,7 @@ export function checkMoves(world, from, moves) {
                 const a = middle(at);
                 const body = new Body(world, a.x, height, a.z);
                 if (!body.fits(body.x, body.y, body.z)) fail('no room to start');
-                if (type === 'step') steer(body, to, b => ({ jump: b.y < (restingHeight(world, to) ?? to[1]) - 0.01 }));
+                if (type === 'step' || type === 'door' && to[1] > at[1]) steer(body, to, b => ({ jump: b.y < (restingHeight(world, to) ?? to[1]) - 0.01 }));
                 else if (type === 'walk' || type === 'drop' || type === 'door') steer(body, to);
                 else fail('no such move');
             }

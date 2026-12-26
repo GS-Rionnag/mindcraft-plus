@@ -64,6 +64,7 @@ final class Happenings {
         JsonObject made = new JsonObject();
         made.addProperty("kind", kind);
         made.addProperty("tick", where.level().getGameTime());
+        made.addProperty("wall", System.currentTimeMillis());
         return made;
     }
 

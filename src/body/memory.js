@@ -173,7 +173,7 @@ export class WorldMemory extends EventEmitter {
         return [...new Set(this.kinds.flatMap(kind => kind ? [kind.name] : []))];
     }
 
-    /** The nearest remembered block of a type to a point, or undefined. */
+    /** The nearest remembered block of a type to a point, or undefined. allowed: gets [x, y, z], and says whether that one will do. */
     nearest(name, from, range = Infinity, allowed = () => true) {
         const ids = new Set(this.kinds.flatMap((kind, id) => kind?.name === name ? [id] : []));
         let best, best_distance = range;

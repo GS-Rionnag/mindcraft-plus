@@ -147,7 +147,7 @@ fall on it, and it leaves stone alone when it has no pickaxe.
 | --- | --- |
 | `/bot put on the iron helmet` | Wears armour, or takes something in hand and into the hotbar |
 | `/bot throw away the dirt` | Discards items in front of it |
-| `/bot craft a wooden pickaxe` | Crafts from what it carries, at a crafting table it sees if the recipe needs one |
+| `/bot craft a wooden pickaxe` | Crafts from what it carries, and makes the planks, sticks and crafting table that takes. It uses a table it knows of, or else places one and leaves it there |
 | `/bot what is in the chest?` | Looks into a chest or barrel. It also takes items out and puts them in |
 | `/bot smelt the iron` | Uses a furnace it sees, waits and takes out what is done |
 
@@ -170,6 +170,16 @@ need the option Use Item/Place Block set to Hold, as it is by default.
 | `/bot give Alex 3 bread` | Goes to them, waits until they stand still and throws it to their feet. It says whether it still lies there |
 
 It knows where somebody is only while it sees them, and it says nothing in the server's chat.
+
+## Tools on creatures and blocks, and villagers
+
+| | |
+| --- | --- |
+| `/bot shear the sheep` | Clicks once with something in hand: shears, a bucket on water or a cow, bone meal on a crop, a hoe on dirt, the bare hand on a lever. It tells what it saw come of it |
+| `/bot what does that villager sell?` | Opens its screen and reads the list, with the prices |
+| `/bot buy 12 bread from the villager` | Trades, one trade at a time, and stops when the villager is sold out or it has not enough |
+
+It does not use on a player what can hurt them. What a screen or your inventory holds is safe when you stop it in the middle.
 
 ## Fighting
 
@@ -199,8 +209,47 @@ stays afloat otherwise. With nothing left to do there it keeps the controls so t
 "Keeping you afloat". Any key or mouse movement gives them to you as always, and **you sink then**, since it lets go of every key.
 Under water with no way up it says so and goes on trying to rise. It does not dig itself out.
 
-It remembers what it saw until mindcraft is closed, for each world and dimension by itself. On a server it forgets when you
+It remembers the blocks it saw until mindcraft is closed, for each world and dimension by itself. On a server it forgets them when you
 leave and come back, because it cannot tell whether that is the same world.
+
+## What it remembers for good
+
+| | |
+| --- | --- |
+| `/bot get me iron` | It looks into chests until it finds some, and remembers what was in each. The next time, also after a restart, it goes straight to the right one |
+| `/bot where did we have coal?` | It answers from memory, without moving |
+| `/bot never take from my barrel` | That barrel stays shut, whoever asks, and it is not dug either. It reads your words back to you with the place, so check that it is the right one |
+| `/bot you can use my barrel again` | It asks whether it may open that one, and does so from then on when you say yes, or `ok`, `sure`, `open it`. After anything else it stays shut. One yes is for all that it asked about |
+| `/bot this is home` | Stand there and say it. It remembers the place, and the doors, beds, chests and furnaces that it has seen within 16 blocks. When one is gone the next time it sees the spot, it tells you once |
+| `/bot go home` | It goes there, also after a restart |
+| `/bot forget home` | It forgets the place. To move it, say "this is home" somewhere else in the same dimension. Each dimension can have a home of its own |
+| `/bot where did I die?` | It knows the last three places in this world, also those in the Nether when you are back |
+| `/bot this is Tom's server` | Say it once for each server. When you join it again, the bot says "I take this to be Tom's server" and uses what it noted there. Until a server has a name, it forgets its notes of it when you leave |
+
+- A ban is for one block at one place. If it knows of other chests, barrels or furnaces near there, it says which ones are still allowed.
+  It holds for every bot in that world, whichever profile you start, and so does lifting it. When the
+  block is gone from its place, it tells you once: a barrel that you moved needs a new ban.
+- A copy of a world, also one put back from a backup, counts as a new one. It says so once if there were bans in the first.
+- On a server the bans of every name that you gave to that address go on, and so do those from before it had a name. Only you
+  lift them.
+- When a chest is gone, or no longer holds what it remembered, it says so once and corrects its notes.
+- It notices a change only when the spot comes into view, and never goes to check. What it saw happen it does not tell you. A
+  door that is open or shut is no change. Something new is learned without a word.
+- After three things in ten minutes it only says that more has changed. Ask it what, and it says what it has seen.
+  It can still tell you after a restart, for a week.
+- Only your own words to the bot name a place. An agent that you connected can do it too: the bot then tells you, and the place is
+  marked as told by that agent. It cannot move or forget one that you named.
+- It knows where you died only when mindcraft was running then.
+- Everything is in the folder `memories`, on this PC only. `yours.txt` there has what you told it to leave alone. You may edit
+  it: a line that you take out no longer holds. The rest only the program writes.
+  When the file with your places was damaged, it takes the copy and tells you which places are in it.
+- When two chests are not where it noted them on that server, and nothing else is, it says once that this does not look like Tom's
+  server, and leaves those notes as they are. When it then sees something where it was, it takes them up again. Things gone from
+  your home do not count for that: it waits until it sees one that is still there, and then tells you what is gone. It does the same when you name the wrong one. If it is right after all, say it again.
+- The address of a server is not kept and does not leave the game. The mod makes a mark from it with a random key, which is in
+  `mindcraft-client.key` beside the game's `options.txt`. Do not give that file away. Without it you have to name your servers
+  again. Give a server a name, not its address.
+- It cannot see what you do in a chest yourself. If you were at one, it says that its note may be old.
 
 ## How it looks around
 
@@ -214,7 +263,7 @@ wrong, mindcraft says what in its window and goes on with the numbers from befor
 
 ## What it cannot do yet
 
-Dig or build its way, or use an anvil, enchanting table or villager. If you die you have to press Respawn. It fights when you ask for it, and does not
+Dig or build its way, or use an anvil or enchanting table. If you die you have to press Respawn. It fights when you ask for it, and does not
 defend itself.
 
 ## For developers

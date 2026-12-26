@@ -76,6 +76,102 @@ export function missing(recipe, have, times = 1) {
     });
 }
 
+// ---- the parts of a craft ----
+
+const PLANKS = new Map(Object.keys(data.crafting).filter(name => name.endsWith('_planks')).map(name => [name, recipesFor(name)[0]]));
+const STICK = recipesFor('stick').find(({ cells }) => cells[0].options.some(name => PLANKS.has(name)));
+const TABLE = recipesFor('crafting_table')[0];
+const LOGS_GIVE = 4; // planks. A block of bamboo gives 2
+
+/**
+ * How to craft a recipe a number of times with what there is, where planks, sticks and a crafting table may be made on the
+ * way, out of logs and planks. Nothing else is: what plan() would smelt, or take a block of iron apart for, is missing here.
+ * @param {Object} have - {item: count}
+ * @param {boolean} [table] - whether a table to craft at has to be made too.
+ * @returns {{steps: [{item, recipe, times, keep}], missing: [{words, count}]}} the steps before the craft itself. keep: what
+ *     has to be left for those after it, as {item: count}, such as the oak for an oak door when any planks do for the table.
+ */
+export function withParts(recipe, times, have, table = false) {
+    const stock = { ...have };
+    const lacks = new Map();
+    const steps = new Map();
+    const lack = (words, count) => { if (count) lacks.set(words, (lacks.get(words) ?? 0) + count); };
+    const uses = {}; // of the craft itself
+    const add = (to, some) => { for (const [name, count] of Object.entries(some)) to[name] = (to[name] ?? 0) + count; };
+    const step = (item, of, more, used) => {
+        if (!steps.has(item)) steps.set(item, { item, recipe: of, times: 0, uses: {} });
+        steps.get(item).times += more;
+        add(steps.get(item).uses, used);
+    };
+    /** Takes from the stock, first what there is most of. @returns {{left, used}} */
+    const use = (fits, need) => {
+        const used = {};
+        for (const name of fits.toSorted((a, b) => (stock[b] ?? 0) - (stock[a] ?? 0))) {
+            const some = Math.min(need, stock[name] ?? 0);
+            if (!some) continue;
+            stock[name] -= some;
+            need -= some;
+            used[name] = some;
+        }
+        return { left: need, used };
+    };
+    /** Takes planks, and makes what is not there. @returns {Object} which, as {name: count}. */
+    const planks = (fits, words, need) => {
+        const { left, used } = use(fits, need);
+        need = left;
+        while (need > 0) {
+            const logs = (name) => PLANKS.get(name).cells[0].options.reduce((sum, log) => sum + (stock[log] ?? 0), 0);
+            const [kind] = fits.filter(name => PLANKS.has(name) && logs(name)).sort((a, b) => logs(b) * PLANKS.get(b).count - logs(a) * PLANKS.get(a).count);
+            if (!kind) break;
+            const of = PLANKS.get(kind);
+            const crafts = Math.min(Math.ceil(need / of.count), logs(kind));
+            step(kind, of, crafts, use(of.cells[0].options, crafts).used);
+            stock[kind] = (stock[kind] ?? 0) + crafts * of.count;
+            const own = use([kind], need);
+            add(used, own.used);
+            need = own.left;
+        }
+        lack(words, need);
+        return used;
+    };
+    const any = STICK.cells[0];
+
+    // what is there goes first, for all of them, so that no log the recipe itself takes is made into planks
+    const open = groups(recipe).map(group => {
+        const { left, used } = use(group.options, group.cells.length * times);
+        add(uses, used);
+        return { ...group, left };
+    }).filter(({ left }) => left);
+    const kinds = { planks: [], stick: [], crafting_table: [], other: [] };
+    for (const group of open) kinds[group.options.some(name => PLANKS.has(name)) ? 'planks' : group.options.find(name => name === 'stick' || name === 'crafting_table') ?? 'other'].push(group);
+    for (const { words, left } of kinds.other) lack(words, left);
+    // one kind of planks before those of any
+    for (const { options: fits, words, left } of kinds.planks) add(uses, planks(fits, words, left));
+    for (const { left } of kinds.stick) {
+        const crafts = Math.ceil(left / STICK.count);
+        step('stick', STICK, crafts, planks(any.options, any.words, crafts * STICK.cells.length));
+    }
+    const tables = kinds.crafting_table.reduce((sum, { left }) => sum + left, 0) + (table ? 1 : 0);
+    if (tables) step('crafting_table', TABLE, tables, planks(any.options, any.words, tables * TABLE.cells.length));
+
+    const order = ({ item }) => ['stick', 'crafting_table'].indexOf(item);
+    const sorted = [...steps.values()].sort((a, b) => order(a) - order(b));
+    return {
+        steps: sorted.map(({ item, recipe: of, times: crafts }, i) => {
+            const keep = { ...uses };
+            for (const later of sorted.slice(i + 1)) add(keep, later.uses);
+            return { item, recipe: of, times: crafts, keep };
+        }),
+        missing: [...lacks].map(([words, count]) => ({ words, count })),
+    };
+}
+
+/** What is missing, in words: "3 cobblestone and 5 planks of any kind (2 logs make them)". */
+export const lacking = (lacks) => lacks.map(({ words, count }) => {
+    const logs = Math.ceil(count / LOGS_GIVE);
+    return `${count} ${words}${/planks/.test(words) ? ` (${logs} log${logs > 1 ? 's make' : ' makes'} them)` : ''}`;
+}).join(' and ');
+
 // ---- plans ----
 
 // got from the world, though there is also a recipe for them, such as from the block of nine

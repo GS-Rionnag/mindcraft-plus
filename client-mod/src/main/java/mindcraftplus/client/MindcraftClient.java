@@ -45,6 +45,7 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonInfo;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -52,7 +53,9 @@ import net.minecraft.world.phys.Vec3;
 
 /** Puts the parts together: who has control, what Node asks for, and what the owner sees. Runs on the game's thread. */
 public final class MindcraftClient implements ClientModInitializer {
-    private static final int PROTOCOL = 11;
+    private static final int PROTOCOL = 22;
+    private static JsonObject lastState; // as Node was told it
+    private static LocalPlayer died; // the one that asked for a new life, until there is a new one
     private static final int PRESS = 1; // as GLFW has it
     private static final double AIM_ROOM = 0.1; // blocks
     private static final int MAX_POSITIONS = 512;
@@ -300,6 +303,7 @@ public final class MindcraftClient implements ClientModInitializer {
         if (minecraft.player == null || minecraft.level == null) {
             looks.clear();
             lookedFor = null;
+            lastState = null;
             return;
         }
         if (!link.connected()) return;
@@ -319,6 +323,8 @@ public final class MindcraftClient implements ClientModInitializer {
         state.addProperty("event", "state");
         state.addProperty("world", seen.world(minecraft));
         state.addProperty("bot", botHasControl);
+        if (minecraft.player == died) state.addProperty("dead", true); // its health may come a tick later than its death
+        else died = null;
         state.addProperty("aimed", motor.aimed());
         state.addProperty("half_view", Math.round(Sight.now().halfWidth()));
         state.addProperty("strikes", motor.strikes());
@@ -330,7 +336,21 @@ public final class MindcraftClient implements ClientModInitializer {
         if (waitingFor != null) state.addProperty("waiting_for", waitingFor);
         if (botHasControl && screens.owns(minecraft)) state.addProperty("screen", true);
         link.sendLatest(state);
+        lastState = state;
         timing.add(System.nanoTime() - began);
+    }
+
+    /** The player asks for a new life. With the rule immediate_respawn that comes before a tick has told that they died. */
+    public static void asksForLife() {
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (player == null || lastState == null || !link.connected()) return;
+        died = player;
+        if (lastState.get("dead").getAsBoolean()) return;
+        lastState.addProperty("dead", true);
+        lastState.addProperty("x", player.getX());
+        lastState.addProperty("y", player.getY());
+        lastState.addProperty("z", player.getZ());
+        link.send(lastState);
     }
 
     private static void receive(Minecraft minecraft) {
@@ -469,6 +489,9 @@ public final class MindcraftClient implements ClientModInitializer {
             case "click" -> {
                 return screens.click(minecraft, id, request.get("slot").getAsInt(), request.get("button").getAsString(),
                     request.get("shift").getAsBoolean(), request.get("times").getAsInt());
+            }
+            case "click_offer" -> {
+                return screens.clickOffer(minecraft, id, request.get("offer").getAsInt());
             }
             case "close_screen" -> {
                 return screens.close(minecraft);
