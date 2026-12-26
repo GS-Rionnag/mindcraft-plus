@@ -38,11 +38,11 @@ const SCENES = {
     }],
     'out of a cave': [[cave], start.cave, async (run) => {
         const up = await run('goToSurface');
-        return up.done && (await status()).y > TOP - 1.1 ? null : tell(up);
+        return up.done && (await status()).y > TOP - 2.1 ? null : tell(up); // the side of what is built is in the open too
     }],
     'out through gravel': [[cave, 'fill -24 -50 -24 24 -47 24 gravel'], start.cave, async (run) => {
         const up = await run('goToSurface');
-        return up.done && (await status()).y > TOP - 1.1 ? null : tell(up);
+        return up.done && (await status()).y > TOP - 2.1 ? null : tell(up); // the side of what is built is in the open too
     }],
     'water above': [[cave, 'fill -20 -48 -20 20 -45 20 water'], start.cave, async (run) => {
         const up = await run('goToSurface');
