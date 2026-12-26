@@ -14,6 +14,7 @@ const REST_MS = 35; // and while it stands and waits for the plan, where nothing
 // Any pitch in here shows the ground ahead. How low the eyes rest on the way is in run_view.js
 const WALKING = [5, 35];
 const EYES_ON = 80; // degrees between the way and whom it goes to, within which it walks with its eyes on them
+const EYES_UP = -20; // degrees up at most, meanwhile
 const DOWN_FAR = 8; // blocks ahead in which a step down is a reason to look down
 const NEAR_GOAL = 8; // blocks
 const NEAR_LOW = 37; // degrees. Lower than that, too little of the way is in view
@@ -961,10 +962,13 @@ class Traveller {
         // what comes after the straight line needs a slow and exact start
         const care = following && !ON_FOOT.has(following.type) && following.type !== 'swim';
         // in a jump or a fall one keeps looking where one goes
-        const eyes = line && !falling && !care && !(line.rises[0] < 1.2) && left > 0.8 ? this._eyes() : null;
-        const looks = eyes && Math.abs(wrap(eyes.yaw - yaw)) < EYES_ON; // to the side it goes with the feet, and not with the view
-        if (looks) this.aim(eyes.yaw, this._pitch(yaw, line), 5);
-        else if (!this.airborne || left > 1.5 || falling) this.aim(yaw, this._pitch(yaw, line), left < 1.5 ? 8 : 2.5); // close to it, a small step turns the way to it a lot
+        const eyes = line && !falling && !care && left > 0.8 ? this._eyes() : null;
+        // for a jump it has to face the step more or less
+        const looks = eyes && Math.abs(wrap(eyes.yaw - yaw)) < (line.rises[0] < 1.2 ? 25 : EYES_ON); // to the side it goes with the feet, and not with the view
+        // up to one that stands higher, as far as the ground ahead stays in the picture
+        const pitch = this._pitch(yaw, line);
+        if (looks) this.aim(eyes.yaw, Math.max(Math.min(pitch, eyes.pitch + 6), Math.min(pitch, EYES_UP)), 5);
+        else if (!this.airborne || left > 1.5 || falling) this.aim(yaw, pitch, left < 1.5 ? 8 : 2.5); // close to it, a small step turns the way to it a lot
 
         if (!state.on_ground && !state.in_water) {
             if (falling || this.airborne_to) return this._steerInAir(this.airborne_to ?? to);
