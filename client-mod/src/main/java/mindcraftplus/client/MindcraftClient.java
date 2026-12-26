@@ -303,7 +303,9 @@ public final class MindcraftClient implements ClientModInitializer {
 
     private static void endTick(Minecraft minecraft) {
         if (minecraft.player == null || minecraft.level == null) {
+            for (int id : looks.keySet()) reply(id, error("The game is not in a world."));
             looks.clear();
+            botLooks.clear();
             lookedFor = null;
             lastState = null;
             return;

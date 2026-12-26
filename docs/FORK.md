@@ -77,8 +77,10 @@ whoever resolves the next sync knows what to keep.
   in `README.md` follows from this.
 - Custom client, setting `body: "client"` (default `mineflayer`, unchanged). New and only ours: `client-mod/`, `src/body/`,
   `tests/client/`, `tests/remote/`, `tests/unit/client_body.test.js`, `tests/unit/travel_*.test.js`, `tests/unit/run_view.test.js`, `tests/unit/mining.test.js`, `tests/unit/digging.test.js`, `tests/unit/game_clock.test.js`, `tests/unit/stair.test.js`, `tests/unit/screen.test.js`, `tests/unit/look_around.test.js`, `tests/unit/fight.test.js`, `tests/unit/fight_hard.test.js`, `tests/unit/fight_critical.test.js`, `tests/unit/gaze.test.js`, `tests/unit/reflexes.test.js`,
+  `tests/unit/orders.test.js`, `tests/unit/orders_asked.test.js`, `tests/unit/meetings.test.js`, `tests/unit/question.test.js`,
+  `tests/make_fight_facts.js`, `src/models/claude_open.js`,
   `tests/unit/recipes.test.js`, `tests/make_recipes.js`, `tests/unit/outside_agents.test.js`, `tests/unit/see_all.test.js`,
-  `tests/wall/`, `tests/unit/wall.test.js`, `tests/unit/client_courses.test.js`, `tests/unit/company.test.js`, `tests/unit/use_and_trade.test.js`,
+  `tests/wall/`, `tests/unit/wall.test.js`, `tests/unit/public_page.test.js`, `tests/unit/client_courses.test.js`, `tests/unit/company.test.js`, `tests/unit/name_tags.test.js`, `tests/unit/tag_numbers.js`, `tests/unit/use_and_trade.test.js`,
   `tests/unit/remember.test.js`, `tests/unit/get_iron.test.js`, `tests/unit/home.test.js`,
   `tests/unit/recording.test.js`, `tests/unit/film_room.test.js`, `tests/unit/big_*.test.js`,
   `tests/unit/path*`, `tests/unit/helpers/`,
@@ -86,12 +88,15 @@ whoever resolves the next sync knows what to keep.
   - `src/agent/agent.js`: `start` ends by calling `startBody`, which holds everything that needs mineflayer.
   - `src/process/init_agent.js`: picks `ClientAgent` or `Agent`.
   - `src/agent/commands/index.js`: `replaceCommands`, and `exampleBlock` so that the docs never show a missing command.
+  - `src/agent/self_prompter.js`: a goal that was stopped while the model answered says nothing more about ending itself.
   - `src/agent/mindserver_proxy.js`: uses the agent's own `getFullState` if it has one, passes on `switch-to-sight`, and
     `sendOutputToServer` has a third param, `logged`.
   - `src/mindcraft/mindserver.js`: `switch-to-sight`, and `bot-output` that is not to be logged. `sessions.js`: `syncDir` leaves out
     `see_all` folders, and `restoreSession` keeps `not_in_sight.json`. `public/index.html`: the vision mode on an agent's card.
   - `src/mindcraft/mindcraft.js`: no server lookup with `client`.
-  - `settings.js` and `settings_spec.json`: the `body` and `client_walk` settings. `client_walk` is `walker`, `calm` or the name of a style in `src/body/calm/styles/`. `package.json`: `ws`, `test:client`, `wall`, and the
+  - `src/models/prompter.js`: `promptBeside`, a question beside the conversation, and `quick_model`. `src/utils/mcdata.js`: `isCreature`.
+  - `settings.js` and `settings_spec.json`: the settings `body`, `client_walk`, `show_creature_choices` and `creature_questions_per_hour`. `client_walk` is
+    `walker`, `calm` or the name of a style in `src/body/calm/styles/`. `package.json`: `ws`, `test:client`, `wall`, `wall:public`, and the
     MCP SDK (`@modelcontextprotocol/server`, and `client` for tests).
   - `src/models/claude_code.js`: keeps what is wrong, for the owner, in `problem`, knows an expired sign-in, and tells the model
     in one plain sentence what the CLI adds of its computer and account. E-mail addresses go out of every answer. Its prompt files

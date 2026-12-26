@@ -1,0 +1,13 @@
+plugins {
+    id 'java'
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation gradleApi()
+    implementation 'org.ow2.asm:asm-tree:9.10.1' // reads Java 25 class files
+    implementation 'org.ow2.asm:asm-analysis:9.10.1'
+}

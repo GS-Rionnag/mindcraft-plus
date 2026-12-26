@@ -18,6 +18,8 @@ import { Films, sendFilm } from './films.js';
 import { Far, Here } from './machines.js';
 import { LiveVideo } from './video.js';
 import { workspaces } from './orca.js';
+import { cleanJpeg } from './public_films.js';
+import { PublicSwitch } from './public_switch.js';
 import { Recordings } from './recordings.js';
 import { Wishes, commitAt } from './wishes.js';
 import { commandWords, keyWords, withoutGame, momentWords, outcome, partWords } from './words.js';
@@ -29,11 +31,12 @@ const MAIL_MS = 15000;
 const LEFT_OPEN_MS = 20000; // a page that is loaded again finds everything still there
 const TILE = { fps: 1, now_ms: 1000 };
 const BIG = { fps: 12, now_ms: 250 };
+const SMALL = { width: 640, ms: 950 }; // for the public page, whatever the owner looks at
 const MOST_TILES = 1000;
 const SLOW_LINK = 512 * 1024; // bytes on the way to a page, above which it gets no more pictures
 const FILES = { '/live': ['index.html', 'text/html'], '/page.js': ['page.js', 'text/javascript'], '/page.css': ['page.css', 'text/css'],
     '/film': ['film.html', 'text/html'], '/film.js': ['film.js', 'text/javascript'], '/film.css': ['film.css', 'text/css'], '/make.js': ['make.js', 'text/javascript'], '/video.js': ['video.js', 'text/javascript'], '/seen.js': ['seen.js', 'text/javascript'], '/notes.js': ['notes.js', 'text/javascript'],
-    '/asked': ['asked.html', 'text/html'], '/asked.js': ['asked.js', 'text/javascript'] };
+    '/asked': ['asked.html', 'text/html'], '/asked.js': ['asked.js', 'text/javascript'], '/public.js': ['public.js', 'text/javascript'] };
 // workspaces that build tools: what they run is a check of those, whatever the bot does in it
 const TOOL_MAKERS = (process.env.TEST_WALL_TOOLS ?? 'test-wall,test-client').split(',');
 const MOST_BODY = 4 * 1024 * 1024; // words, with the one picture they are about
@@ -70,13 +73,14 @@ function whatWasSeen({ at, old, doing, keys, part, jpeg }) {
 }
 
 export class Wall {
-    constructor({ machines = [new Here()], feedback = new Feedback(), who = workspaces, films = new Films(), recordings = new Recordings(), wishes = new Wishes() } = {}) {
+    constructor({ machines = [new Here()], feedback = new Feedback(), who = workspaces, films = new Films(), recordings = new Recordings(), wishes = new Wishes(), for_all = null } = {}) {
         this.machines = machines;
         this.feedback = feedback;
         this.who = who;
         this.films = films;
         this.recordings = recordings;
         this.wishes = wishes;
+        this.for_all = for_all; // what of it the public page may show. Only the program itself gives it, so that no test writes into the owner's settings
         this.mail_at = 0;
         this.video = new LiveVideo(this);
         this.runs = new Map(); // key: {machine, run, now, view, watched}
@@ -113,6 +117,7 @@ export class Wall {
         };
         every(WHO_MS, async () => {
             this.places = await this.who();
+            this.for_all?.places(this.places);
             const local = this.machines[0].source;
             if (local) local.root_of = whose => this.places.find(({ path: at }) => whoseName(path.basename(at)) === whose)?.path ?? null;
         });
@@ -218,6 +223,8 @@ export class Wall {
             tool: run.test?.tool ?? (!!tool || TOOL_MAKERS.some(name => whose.whose === name.replaceAll(/[_-]+/g, ' '))),
             queued: run.queued, started: run.started, first: run.kind === 0, last: run.kind === 3, passed: told?.passed ?? 0, failed: told?.failed ?? 0,
             game: run.game ?? !withoutGame(run.command), sees: run.live || machine.windows && !elsewhere ? 'live' : run.shot_at ? 'shot' : null, told: !!(run.test || run.log?.lines.length), video: givesVideo(machine, run), version, ...ended,
+            // for the public page: whether the queue started it, and whether about is said by the test or its command, not by the agent
+            by_queue: run.placed === true || /^\d{13}-\d+$/.test(run.id), about_told: !!run.test?.about || !vague,
         };
     }
 
@@ -346,7 +353,13 @@ export class Wall {
             const size = Buffer.alloc(4);
             size.writeUInt32BE(head.length);
             entry.last = Buffer.concat([size, head, body]);
-            for (const [socket, { tiles }] of this.pages) if (tiles[entry.key] && socket.readyState === 1 && socket.bufferedAmount < SLOW_LINK) socket.send(entry.last);
+            for (const [socket, page] of this.pages) if (page.tiles[entry.key] && !page.small && socket.readyState === 1 && socket.bufferedAmount < SLOW_LINK) socket.send(entry.last);
+            if ([...this.pages.values()].some(page => page.small && page.tiles[entry.key]) && Date.now() - (entry.small_at ?? 0) >= SMALL.ms) {
+                entry.small_at = Date.now();
+                // by what came and not by what was asked for: a game draws one width for all, also for another page that looks at it
+                const picture = !(cleanJpeg(body)?.width <= SMALL.width) ? Buffer.concat([size, head, await small(body, SMALL.width)]) : entry.last;
+                for (const [socket, page] of this.pages) if (page.small && page.tiles[entry.key] && socket.readyState === 1 && socket.bufferedAmount < SLOW_LINK) socket.send(picture);
+            }
             // without the small pictures of the game, each costs it a whole one
             return got.type === 'image/jpeg' ? rest : Math.max(rest, 500);
         });
@@ -365,7 +378,7 @@ export class Wall {
             // whatever comes must not end the server
             try {
                 const { look } = JSON.parse(data.toString()) ?? {};
-                if (look) this._pageLooks(socket, page, { tiles: look.tiles ?? {}, big: look.big ?? null });
+                if (look) this._pageLooks(socket, page, { tiles: look.tiles ?? {}, big: look.big ?? null, small: look.small });
             } catch (error) { if (process.env.TEST_WALL_DEBUG) console.error(error); }
         });
         socket.on('close', () => {
@@ -375,14 +388,15 @@ export class Wall {
         socket.on('error', () => {});
     }
 
-    /** @param {{tiles: Object<string, number>, big}} look - the runs in view with the width of their pictures, and the open one. */
-    _pageLooks(socket, page, { tiles, big }) {
+    /** @param {{tiles: Object<string, number>, big, small}} look - the runs in view with the width of their pictures, and the open one. small: one a second is enough. */
+    _pageLooks(socket, page, { tiles = {}, big = null, small: only_small = false }) {
         const before = page.tiles;
+        page.small = only_small === true;
         page.tiles = {};
         // also those that are not known yet: a page says it once, and another computer may answer later than that
         for (const [key, width] of Object.entries(tiles).slice(0, MOST_TILES)) page.tiles[key] = Math.min(1920, Math.max(160, Math.round(width) || 320));
         // the last picture, so that nothing is black for a second
-        for (const key of Object.keys(page.tiles)) if (!before[key] && this.runs.get(key)?.last && socket.readyState === 1) socket.send(this.runs.get(key).last);
+        for (const key of Object.keys(page.tiles)) if (!before[key] && !page.small && this.runs.get(key)?.last && socket.readyState === 1) socket.send(this.runs.get(key).last);
         if (page.big !== big) {
             page.big = big;
             page.big_told = null;
@@ -413,7 +427,7 @@ export class Wall {
                 const { view, run, now } = known;
                 const { port, token, ...told } = run;
                 entry = this.feedback.keep({
-                    ...note, test: { key, about: view.about, part: moment?.part ?? view.part, whose: view.whose, session: view.session, why: view.why, machine: view.machine, command: (run.command ?? []).join(' ') },
+                    ...note, test: { key, about: view.about, about_told: view.about_told, by_queue: view.by_queue, part: moment?.part ?? view.part, whose: view.whose, session: view.session, why: view.why, machine: view.machine, command: (run.command ?? []).join(' ') },
                     more: { key, run: told, now },
                 });
             } else {
@@ -576,6 +590,9 @@ export function serve(wall, port) {
         return JSON.parse(Buffer.concat(parts).toString());
     }
 
+    /** What / shows. */
+    const mainPage = () => wall.hasBigRun() ? '/film' : '/live';
+
     async function answer(req, res) {
         const { pathname } = new URL(req.url, 'http://127.0.0.1');
         const json = (value) => res.writeHead(200, { ...HEADERS, 'content-type': 'application/json' }).end(JSON.stringify(value));
@@ -585,16 +602,20 @@ export function serve(wall, port) {
             return json({ id, state, problem });
         }
         const [, what, one, two, three, name] = pathname.split('/').map(decodeURIComponent);
+        if (pathname === '/public' && wall.for_all) {
+            if (req.method === 'POST') await wall.for_all.change(await said(req, MOST_BODY), wall);
+            return json({ ...wall.for_all.told(wall), main: mainPage() });
+        }
         if (req.method === 'POST' && what === 'films') return json(await wall.noteFilm(one, two, await said(req, MOST_NOTE)));
         if (req.method !== 'GET') return res.writeHead(405).end();
         const jpeg = (body) => body ? res.writeHead(200, { ...HEADERS, 'content-type': 'image/jpeg' }).end(body) : res.writeHead(404, HEADERS).end();
-        const page = pathname === '/' ? wall.hasBigRun() ? '/film' : '/live' : pathname;
+        const page = pathname === '/' ? mainPage() : pathname;
         if (FILES[page]) {
             const [file, type] = FILES[page];
             return res.writeHead(200, { ...HEADERS, 'content-type': `${type}; charset=utf-8` }).end(readFileSync(path.join(here, 'page', file)));
         }
         if (pathname === '/wishes') return json(wall.wishes.groups());
-        if (what === 'changed') return json(wall.recordings.changed());
+        if (what === 'changed') return json(wall.recordings.changed({ all: one === 'all' }));
         if (what === 'films') {
             if (!one) return json(wall.filmList());
             if (two === 'video') {
@@ -629,7 +650,7 @@ export function serve(wall, port) {
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
     const port = Number(process.env.TEST_WALL_PORT ?? 8600);
     const far = (process.env.TEST_WALL_FAR ?? 'nzxt').split(',').filter(name => name);
-    serve(new Wall({ machines: [new Here(), ...far.map(name => new Far(name))] }), port).then(
+    serve(new Wall({ machines: [new Here(), ...far.map(name => new Far(name))], for_all: new PublicSwitch() }), port).then(
         () => console.log(`Films of the bot: http://127.0.0.1:${port}   Running tests: http://127.0.0.1:${port}/live`),
         error => {
             console.error(error.code === 'EADDRINUSE' ? `The page runs already: http://127.0.0.1:${port}` : error.message);

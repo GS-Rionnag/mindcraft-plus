@@ -1,0 +1,45 @@
+{
+  "id": "green-shore",
+  "title": "Something from the green shore",
+  "text": "In the desert village lives an old friend of yours who grew up among trees. It has been years, and nothing green grows here.\n\nFar to the south-west, over the water, past the red hills and over the water again, lies the shore with the grass and the trees. Take a flower or a sapling from there, or whatever you think will please, and bring it home. The miners' old tunnel through the red hill is still open, and their fires still smoke.\n\nYour friend has waited a long time already, so go as gently as you please.",
+  "seed": 11,
+  "start": { "at": [200, 40], "facing": "west" },
+  "minutes": 10,
+  "hidden": {
+    "looks_at": ["leaving a village and finding it again", "sand and open land", "swimming over a channel", "steep red hills", "a tunnel one wide with stairs in it", "a grove", "the same way a second time"],
+    "places": [
+      { "name": "outside the village", "at": [200, 40], "build": [
+        "setblock ~4 ~ ~ hay_block", "setblock ~4 ~1 ~ campfire[signal_fire=true]"] },
+      { "name": "channel, near side", "at": [148, 57] },
+      { "name": "red hill, north door", "at": [135, 203], "build": [
+        "setblock ~3 ~ ~ hay_block", "setblock ~3 ~1 ~ campfire[signal_fire=true]",
+        "fill 134 84 210 136 87 240 terracotta outline", "fill 134 70 255 136 73 262 terracotta outline",
+        "fill 134 83 241 136 88 241 terracotta", "setblock 135 84 241 sandstone_stairs[facing=north]", "fill 135 85 241 135 87 241 air",
+        "fill 134 82 242 136 87 242 terracotta", "setblock 135 83 242 sandstone_stairs[facing=north]", "fill 135 84 242 135 86 242 air",
+        "fill 134 81 243 136 86 243 terracotta", "setblock 135 82 243 sandstone_stairs[facing=north]", "fill 135 83 243 135 85 243 air",
+        "fill 134 80 244 136 85 244 terracotta", "setblock 135 81 244 sandstone_stairs[facing=north]", "fill 135 82 244 135 84 244 air",
+        "fill 134 79 245 136 84 245 terracotta", "setblock 135 80 245 sandstone_stairs[facing=north]", "fill 135 81 245 135 83 245 air",
+        "fill 134 78 246 136 83 246 terracotta", "setblock 135 79 246 sandstone_stairs[facing=north]", "fill 135 80 246 135 82 246 air",
+        "fill 134 77 247 136 82 247 terracotta", "setblock 135 78 247 sandstone_stairs[facing=north]", "fill 135 79 247 135 81 247 air",
+        "fill 134 76 248 136 81 248 terracotta", "setblock 135 77 248 sandstone_stairs[facing=north]", "fill 135 78 248 135 80 248 air",
+        "fill 134 75 249 136 80 249 terracotta", "setblock 135 76 249 sandstone_stairs[facing=north]", "fill 135 77 249 135 79 249 air",
+        "fill 134 74 250 136 79 250 terracotta", "setblock 135 75 250 sandstone_stairs[facing=north]", "fill 135 76 250 135 78 250 air",
+        "fill 134 73 251 136 78 251 terracotta", "setblock 135 74 251 sandstone_stairs[facing=north]", "fill 135 75 251 135 77 251 air",
+        "fill 134 72 252 136 77 252 terracotta", "setblock 135 73 252 sandstone_stairs[facing=north]", "fill 135 74 252 135 76 252 air",
+        "fill 134 71 253 136 76 253 terracotta", "setblock 135 72 253 sandstone_stairs[facing=north]", "fill 135 73 253 135 75 253 air",
+        "fill 134 70 254 136 75 254 terracotta", "setblock 135 71 254 sandstone_stairs[facing=north]", "fill 135 72 254 135 74 254 air",
+        "fill 134 84 206 134 86 206 spruce_log", "fill 136 84 206 136 86 206 spruce_log", "fill 134 87 206 136 87 206 spruce_planks", "setblock 135 88 206 lantern",
+        "fill 134 70 263 134 72 263 spruce_log", "fill 136 70 263 136 72 263 spruce_log", "fill 134 73 263 136 73 263 spruce_planks", "setblock 135 74 263 lantern",
+        "fill 135 85 205 135 86 241 air", "fill 135 71 254 135 72 263 air",
+        "fill 134 69 264 136 69 264 terracotta", "setblock 135 70 264 sandstone_stairs[facing=north]", "setblock 135 69 265 sandstone_stairs[facing=north]", "fill 135 71 264 135 73 264 air", "fill 135 70 265 135 72 265 air",
+        "setblock 135 84 220 glowstone", "setblock 135 84 233 glowstone", "setblock 135 70 256 glowstone"] },
+      { "name": "in the tunnel", "at": [135, 230], "y": 85 },
+      { "name": "red hill, south door", "at": [135, 268], "build": [
+        "setblock ~2 ~ ~ hay_block", "setblock ~2 ~1 ~ campfire[signal_fire=true]"] },
+      { "name": "green shore", "at": [30, 310], "build": [
+        "setblock ~3 ~ ~ hay_block", "setblock ~3 ~1 ~ campfire[signal_fire=true]", "setblock ~-3 ~ ~2 poppy", "setblock ~-4 ~ ~1 cornflower", "setblock ~-2 ~ ~4 dandelion"] },
+      { "name": "village", "at": [240, -16], "build": [
+        "place structure minecraft:village_desert"] }
+    ]
+  }
+}

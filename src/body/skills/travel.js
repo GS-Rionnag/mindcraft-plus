@@ -1551,7 +1551,8 @@ class Traveller {
             Math.abs(wrap(yawTo(state, look) - yaw)) < 40 && !this.memory.get(...blockOf(look)) && (downhill && look.y < state.y || !this._behindKnown(blockOf(look)));
         let [low, high] = this._towardsBelow(runView(this.view, line?.rises[0] < 4 || this.came < this.up_to, this._staysLow(), this.came < this.deep_to));
         // a way to something high up, such as a ladder, shows only with the head up
-        const up = goal.y - state.y > 2 && flatDistance(goal, state) < 20 ? Math.atan2(goal.y - state.eye, flatDistance(goal, state)) * 180 / Math.PI : -90;
+        const high_up = goal.y - state.y > 2 && flatDistance(goal, state) < 20 ? goal : this.goal().shows;
+        const up = high_up ? Math.atan2(high_up.y - state.eye, flatDistance(high_up, state)) * 180 / Math.PI : -90;
         // on a slope one step hides the next, so there the eyes stay as they are. Up on the way and down again at a step is a nod
         if (this.moves.slice(this.index).some(({ to }) => to[1] < state.y - 0.6 && flatDistance(middle(to), state) < STEEP)) {
             this.steep_to = this.came + STEEP;
@@ -1930,7 +1931,7 @@ class Traveller {
 /**
  * Goes to a point by what was seen on the way, looking further where that is needed. It does not stay in deep water, where
  * it would sink: it ends on land, or afloat, with jump held, when no land is near.
- * @param {function(): {x, y, z, radius}} goal
+ * @param {function(): {x, y, z, radius, shows}} goal - shows: a point the head is not lowered out of view of, if there is one.
  * @param {Object} [options]
  * @param {boolean} [options.stay] - when it got there it may end in water, since the caller goes on from there.
  * @param {boolean} [options.going] - it was on its way already, so it does not look at the ground before it goes.

@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="/page.css">
 <link rel="stylesheet" href="/film.css">
 <script type="module" src="/film.js"></script>
+<script type="module" src="/public.js"></script>
 </head>
 <body>
 <header>
@@ -48,6 +49,7 @@
         <canvas id="near" aria-label="The frames around this one. Drag to mark a stretch"></canvas>
         <p id="hint">Drag over the frames to mark a stretch, or press <kbd>I</kbd> where it begins and <kbd>O</kbd> where it ends. <kbd>N</kbd> stops the film, marks the last 3 seconds and lets you write.</p>
         <section id="chapters_box" hidden><h2>Chapters</h2><ol id="chapters"></ol></section>
+        <div id="public_film"></div>
     </section>
     <aside>
         <form id="note">

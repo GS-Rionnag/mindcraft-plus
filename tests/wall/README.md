@@ -68,6 +68,93 @@ do, and keep as many notes as you like; "Send" mails the new ones together to th
   the old one then stays in the list among the older versions, and the letter names the copy. A note has frames counted from 0 and seconds, lines from 0 to 1 across the picture, and the pictures drawn on.
 - A key frame every second or two (`-g 20` in ffmpeg for a film with a frame a tick) keeps going backwards quick in a long film.
 
+## The public page
+
+```
+npm run wall:public   then open http://127.0.0.1:8610
+```
+
+The same films, running tests, prompts and wishes for everyone, to look at only. `public.js` is a program of its own, and the only one that
+may be reached from the internet; the owner's page on 8600 never is. `start.mjs public`, which this runs, starts it with `public_copies.js` beside it. Everything that comes through a tunnel looks as if it came from
+this PC, so neither program ever decides by a visitor's address what they may see.
+
+**What keeps it safe**
+
+- It answers GET and HEAD for a fixed list of addresses, and 404 to everything else. It loads no code that writes notes, sends mail or
+  gives orders to a game. It reads the owner's page as a browser on this PC does. Nothing a visitor sends is passed on or used as a path.
+- `public_view.js` names each field that goes out and its kind. A new field inside does not show until it is written there.
+- Films, pictures and letters have made-up names. The copies of films lose their sound, chapters and other data, and pictures all that is not the picture.
+- **Nothing the owner wrote and no film goes out before they said yes**, on their own page. A yes holds for what they saw: the words, and the
+  whole file of a film. A new answer or a film made again waits for a new yes, and what was allowed stays as it was. `public_yes.js`
+  has the rules; the public program checks them itself, and does not even copy a film without a yes. A yes to a text that stays off does not count any more once that text would be shown.
+- **Live test games wait for one yes for all of them**, "Show live tests publicly", since they show the chat in the game. It is off until the owner clicks it.
+- **The page is on only when the owner pressed "Turn on" themselves**: `on` and `sure` are both true. A new `settings.json` has neither, and no other change to it, such as a first name in `names`, turns the page on.
+  While `names` is empty nothing holds their own name back. The list on their page says so, above "Turn on".
+- If somebody took it over all the same, node (`--permission`, `public_start.js`) lets it read only `tests/wall`, the public folder and the docs of this
+  repository, write only `state.json`, and start no program. It is not told the rest of the environment it is started from, in which there may be
+  keys. The copies of films need ffmpeg, so `public_copies.js` makes them: it goes by the owner's settings, and the public program cannot tell it
+  anything. Node has no such limit for the network here, so other programs that listen on this PC could still be reached from it.
+- Besides that, texts go through `public_words.js`. One with a path, file, mail or web address, telephone number, key, commit or a name on the
+  list stays off even with a yes, and the owner is told why. Names are found with dashes, spaces or nothing between their parts: the user and
+  the computers, all workspaces and projects of Orca, and `names` in the settings. A name that is an ordinary word of our own docs, such as
+  `mining`, or a workspace of this project written as normal words, is only marked in the owner's list.
+- Only the day of a note or film goes out, never the time.
+- A live picture is only of a game that the queue started, and so is the picture kept with a note. What a test was about shows only if the test said it.
+- **What stands in a picture or film is not checked.** The chat and the names in the game show as they are.
+
+**The owner's side** is on the pages on 8600. The owner wants the live picture there and little else, so while the page is off there is only a small line at the end
+of the main page (what `/` shows): "Public page: off. Set up". While it is on, a short row at the top of each page says how many watch, with "Turn off", which works within half a second and cuts off
+films under way. "Set up" or "Open the list" opens the rest: "Turn on", the live tests, the names that are missing, and what waits, with "Show all of these publicly" above it, which asks a second time.
+While it is on, each note and film also has a box "Show publicly"; notes that were sent together go together. It writes `%LOCALAPPDATA%\mindcraft-plus-tests\public\settings.json`
+(`TEST_PUBLIC_DIR`): `on`, `sure`, `live`, `shown`, `places`, `own`, and by hand `names`, more words that must never show, and `address`, where the link leads. If the file
+cannot be read, the page is off.
+
+**Many visitors** (`public_limits.js`): one picture a second of each game for all, 640 pixels wide, and none when nobody looks. A test that a visitor
+opens shows the same pictures. The smooth video at `/video` is only for the owner's page, since it takes the graphics card: there is no address for it here, and
+`public_owner.js` never asks for it. One visitor gets 15 answers a second after a first 90, all together 900. Live and still pictures get 3 MB a second,
+films 3 MB a second and 48 at once, all other answers 1 MB a second and 40 KB for one visitor. A film ends after 5 minutes, or when its visitor takes less
+than 50 KB a second for 30 s; the browser asks for the rest. The visitor is the address in `CF-Connecting-IP`, of IPv6 its first 56 bits; without it all count
+as one. Who is over it gets an empty 503, and at `/` "Many people are watching, try again in a minute" while there are bytes for it.
+
+**Try it**
+
+- `node tests/wall/public_search.js [port]` gets everything the page has, and searches it for the users, computers, workspaces, branches, commits, agents,
+  commands and ids of this PC, for numbers like a telephone's, times of the day and tags in films. It prints all texts that go out: whether one is
+  private in ordinary words only a person can tell.
+- `node tests/wall/public_crowd.js [visitors] [seconds] [--flood]` sends many visitors; `--flood` adds 20 who ask as fast as they can.
+- `node tests/wall/measure.js 2 --crowd`, through the queue, does so while a bot walks. Live tests have to be shown publicly for it, best in a `TEST_PUBLIC_DIR` of its own:
+
+  | page (2026-12-26, a game on this PC that visitors see) | walks that arrived | seconds a walk | ticks of the game: mean, 1 of 100, longest | ticks of the world took: the same |
+  | --- | --- | --- | --- | --- |
+  | nobody | 4 of 4 | 11.59 | 50.02, 52.2, 62.7 ms | 2.27, 5.3, 41.8 ms |
+  | 200 visitors | 4 of 4 | 11.42 | 50.01, 52.0, 53.7 ms | 2.07, 4.7, 7.5 ms |
+
+  The program took 7% of one core and 118 MB. The owner's page answered in 1.3 ms, 1 of 20 in 36 ms, longest 51 ms. The visitors came without Cloudflare,
+  which would give most of them its copies: here half of the live pictures were over the limit of 3 MB a second, and a visitor got the next one.
+- It runs at a lower priority than all else, so when other work fills every core, visitors wait and nothing else does. With its core taken by one other
+  busy program it gave 42 answers in 12 s, some after 9 s, and 1,080 without that.
+
+**After a restart of the PC** `node tests/wall/start.mjs` brings up both pages and brings back one that ends. Nothing registers it. It has to be started from a
+terminal of Orca for the owner's page to send mail. Its logs are beside the settings.
+
+**Before it goes on the internet**
+
+- The tunnel may lead to `http://127.0.0.1:8610` and nothing else. The page answers only to the hosts in `TEST_PUBLIC_HOSTS` (`mindcraft.rionnag.net`) and
+  to this PC.
+- Cloudflare keeps `.mp4` and `.jpg` by itself, for as long as the page says: 5 minutes, and a live picture one. It must not keep `/`, `/page.json` or
+  `/now.json`. So no rule may set a time of its own ("Ignore cache-control header"), since that also takes away that it has to ask again. Try it once: with the
+  page switched off, a film that was watched before has to be gone after 5 minutes.
+- "Always Online" stays off. It hands the pages to the Internet Archive and shows them from there.
+- Without a paid service for it, Cloudflare's terms do not allow films on its network, and it may slow or stop them. The owner decides: accept that, or put the copies of the films in R2.
+- "Always Use HTTPS" is on. The name leads to the tunnel only, with no address of this PC beside it, and the last rule of the tunnel is `http_status:404`.
+- cloudflared runs from a Windows user of its own, without rights, and its token stands in no file of this repository.
+- `names` in the settings holds the owner's own name and the name they play under, and `places` those of all workspaces, before anything is allowed.
+- Cloudflare needs a rate limiting rule for each address, for example 200 requests in 10 s (each live game is one a second, and the free plan counts over 10 s only). A refusal of this program is small, but only Cloudflare keeps
+  thousands of them a second off this PC and its line.
+- What the owner takes back is gone here at once, at Cloudflare after 5 minutes, and in a browser that has it after an hour. Shown again it has
+  new addresses. A visitor may have saved it.
+- Cloudflare must not add scripts of its own (Web Analytics, Rocket Loader, email obfuscation, the JavaScript of Bot Fight Mode): the content policy refuses them.
+
 ## What a test has to do
 
 Nothing: the library in `tests/client/lib` tells sections, checks, tasks and reports by itself. To say more, use `lib/wall.js`:

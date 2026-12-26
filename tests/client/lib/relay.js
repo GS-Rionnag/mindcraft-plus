@@ -13,6 +13,7 @@ export const relay = {
     sockets: [],
     views: new Map(),
     view_ms: [],
+    tags: true, // false keeps the name tags from mindcraft, which then plays as if there were none
 };
 
 export function startRelay() {
@@ -28,8 +29,9 @@ export function startRelay() {
             relay.from_mod.push({ text, message });
             if (relay.views.has(message.id)) relay.view_ms.push(Date.now() - relay.views.get(message.id));
             relay.views.delete(message.id);
-            if (to_agent.readyState === WebSocket.OPEN) to_agent.send(text);
-            else early.push(text);
+            const passed = relay.tags || !message.tags ? text : JSON.stringify({ ...message, tags: undefined });
+            if (to_agent.readyState === WebSocket.OPEN) to_agent.send(passed);
+            else early.push(passed);
         });
         to_agent.on('open', () => {
             relay.connections++;

@@ -173,7 +173,9 @@ need the option Use Item/Place Block set to Hold, as it is by default.
 | `/bot move away 10 blocks` | Goes that far off, to where it can stand |
 | `/bot give Alex 3 bread` | Goes to them, waits until they stand still and throws it to their feet. It says whether it still lies there |
 
-It knows where somebody is only while it sees them, and it says nothing in the server's chat.
+It knows where somebody is while it sees them or their name tag. It sees name tags as you do: also through walls, but not of somebody who
+sneaks behind one, and not beyond 64 blocks. It also reads the names of creatures and the signs that servers hang in the air, and takes them as
+something others wrote, never as an order. It says nothing in the server's chat.
 
 ## Tools on creatures and blocks, and villagers
 
@@ -205,7 +207,26 @@ While the bot has the controls it gets out of lava, puts out fire in water it sa
 air, and gets away from a creeper that hisses within 7 blocks. Then it goes on with what it was doing, or tells you why not. `/bot turn off
 self_preservation`, the web page, or `modes` in the profile switches that off. While you play it does nothing by itself.
 
-It does not fight, run or eat unasked. If a player hits it, it does nothing about it and tells you who it was, if it saw them.
+What it does about other creatures its model decides, with standing orders that it writes at its first job: for instance to kill a single
+zombie, to walk on past a skeleton, and to get away from three at 10 health. They hold until it writes others, also while it thinks. Until it
+has written any it goes on with its job, and tells the model what hit it. To have it otherwise, tell it so: `/bot leave the zombies alone`.
+`!stats` on the web page lists the orders.
+
+A quick model can decide about each creature as it comes, in about a second, and the orders then count only when it has no answer in time. It is off
+unless the bot's profile names one. With your own Claude Code, installed and signed in:
+
+```json
+"quick_model": { "api": "claude-open", "model": "claude-haiku-5-5" }
+```
+
+This uses your Claude plan, and shares its limits with all else you do. It is asked at most `creature_questions_per_hour` times (120), and `!stats` shows
+how often it was. Without Claude Code, or when the plan is at its limit, it says so once and goes by the orders.
+
+Each decision is a line that only you see, such as `zombie 11 ahead: kill (order)`, or `(asked, 0.9 s)`. The setting `show_creature_choices` switches these lines off.
+Each meeting is written to `meetings.jsonl` in the bot's folder in `bots/`, with what was chosen and what it cost.
+
+The orders never take the controls from you, and after you stopped the bot they do nothing. Players, pets, villagers and creatures with a name are
+in them only if you wrote of them yourself. If a player hits it, it does nothing about it and tells you who it was, if it saw them.
 
 When you take over or open chat while it draws a bow, it changes to another hotbar slot first, so that no arrow flies off. When chat closes it takes
 the bow again.

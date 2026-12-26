@@ -1,0 +1,7 @@
+{
+    "required": true,
+    "package": "mindcraftplus.trainer.mixin",
+    "compatibilityLevel": "JAVA_25",
+    "client": ["ContainerScreenReader", "GameModeMixin", "GuiMixin", "KeyboardHandlerMixin", "MouseHandlerMixin", "MouseHandlerReader"],
+    "injectors": { "defaultRequire": 1 }
+}

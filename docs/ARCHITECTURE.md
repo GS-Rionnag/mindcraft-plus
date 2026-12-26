@@ -241,7 +241,7 @@ OutsideAgents ─────┘                  src/body/skills/              
   `foes.js` tells `isThreat`, who may be hit back, from `attacks`, who is told of and got away from: also a player, a wolf or a golem.
   `skills/foes.js` says who is a threat, who is spared and what the best weapon is; `skills/footwork.js` which keys lead somewhere while the
   eyes are on something else, over ground that was seen. A player is attacked only through `attackPlayer`, and the brain gets to that only
-  with a name the owner wrote (`ClientAgent.ownerNamed`), since what other players write reaches the brain too.
+  when the owner asked for an attack on that name (`ClientAgent.ownerNamed`), since what other players write reaches the brain too.
 - Where there is room, and time for it, a blow falls out of a jump (`_jumpsToHit`), which does half as much again. The mod holds a click back in the air until late on the
   way down. The view holds still meanwhile: it looks from where the blow will fall, and waits for an enemy the last blow threw up. Bare hands hit again
   before the enemy is down, so with them it does not jump. `node tests/unit/criticals.js 40` compares simulated fights with and without. What blows do, for the choice of the weapon and for what the model is told, is in `skills/foes.js`.
@@ -258,7 +258,32 @@ OutsideAgents ─────┘                  src/body/skills/              
   is marked `fights` in `TASKS`.
 - By itself the bot only gets out of lava, fire and water without air, and away from a creeper that hisses. What to do about any other
   creature comes in at one place: `TaskRunner.choose({do, leave, ids, types}, driver)`, with `kill`, `away` or `ignore` and the health to get
-  away at. Nothing in the code calls it yet: until it does, a task goes on whatever comes, and creatures are dealt with by the task that was given.
+  away at. `meetings.js` calls it, by the orders the model wrote. Without a choice a task goes on whatever comes.
+- **What to do about creatures is the model's decision, written down before**: standing orders, one to a line, such as
+  `2 or more zombies, health up to 12: away, leave at 10 (no armour)`. `orders.js` reads and writes that text. A line that cannot be read
+  is refused with the reason, never guessed at. The code must not choose, rank or hide a choice, also not by the order or the words in
+  which it tells of them: `ordersHelp` shuffles them and gives numbers in place of advice. The order of the lines is the model's, and is the priority.
+- `meetings.js` finds in every state the first line that fits each creature, and passes on what it says to do. A creature that no line fits
+  is left alone, and the driver is told when it hits. An order counts for the driver who wrote it, in all its jobs and between them; it rests
+  in a task that is marked `fights`. To kill or hit players, pets, villagers and creatures with a name takes the
+  owner's own word (`ownerNamed`): the name and a word for an attack in one line, with no no in it or since, and for one job, not for good.
+  Each decision is a line for the owner, and each meeting a line in `bots/<name>/meetings.jsonl`: what there was to see, what was chosen by
+  whom, and what it cost. The orders are in `orders.json` beside it, for a restart of the agent process.
+  A fight closes the screen the job works in. A task with `goes_on` (crafting, trading, giving) keeps its params to what is left to do with
+  `ctx.left`, and is begun again after it. Any other ends there and says how far it got. Clicks do not wait for a state, so `Work` asks before
+  each of them whether something else has to be done (`ctx.attend`).
+- A driver that has written none is asked once, beside its first job, which does not wait: the brain with `Prompter.promptBeside`, an outside
+  agent in the first answer to that job. It writes them with `!setOrders`, or the tool `setOrders`.
+- **The quick question**: with a `quick_model` in the profile, `meetings.js` asks that one when creatures come up, and its answer goes before the orders,
+  as an order for just these creatures. `question.js` writes the question, reads the answer by its keys, and has `Asker`, which counts, pauses for a
+  minute after three failures in a row, and stops at the limit per hour or of the plan. An order waits for the answer only as long as the creatures are
+  far, and never when health is down to `leave`. An answer after 3 seconds, or for another job, driver or period, is dropped. The question brings the owner's words and
+  the main model's reason, and not the orders: with those in it a model followed them into bad fights.
+- `estimate.js` calculates what each choice costs and gives `null` for what it does not know. The numbers of fights are in `fight_facts.json`, made by
+  `tests/make_fight_facts.js` with the simulated player: make them again when `Fight` changes. A creature without numbers is "not known", never guessed.
+- `src/models/claude_open.js` is a provider for that: one Claude Code process that stays open. Any other provider can take its place.
+- The choices `hit` and `round`, in passing, are carried out by the job itself. They are offered only when an entry in `TASKS` names them in
+  `passes`. That skill reads `ctx.choice`, `{do, ids, done}`, and calls `done({ok, why})` when it is past.
 - `recipes.js` knows how to craft and smelt, from `recipes-26.1.2.json`. That is made from the game's own files by
   `tests/make_recipes.js`, because minecraft-data has only one of the possible ingredients for many recipes and nothing on
   smelting. For another version of the game, make the file again.
@@ -266,6 +291,11 @@ OutsideAgents ─────┘                  src/body/skills/              
   undefined for never seen, which is never treated as air. It is filled by the mod's `seen` messages alone. Each world and
   dimension has its own; the sections looked at longest ago are dropped when it is full. It emits `changed`, and `seen` for
   all that is told as it is told.
+- `body.memory.tags` are the name tags that were on the screen lately, also through walls. Of somebody who is only a tag the direction is exact
+  and the distance is rounded; seen from several places it gets more exact, and `room` says by how many blocks it may be off.
+  `whereabouts(id)` is where somebody was last known to be, by body or by tag. A tag is enough to walk to somebody or to turn to them, never for a
+  blow, a shot or a throw. Its text was written by strangers: `plainTag` in `client_body.js` cleans it, `tagsText` in `skills/look.js` puts it in
+  quotes, and it never decides who somebody is. That is `player`, the account's name, which only the tag of a real player has.
 - `remember/` (`body.notes`) is what it remembers for good, in `memories/<bot>/`, which git leaves out. `notebook.js` has
   what was in each chest it opened, by world and dimension. `takeFromChest` goes to a chest within 32 blocks that had the
   item, then to those it never opened, then to those it looked into longer than 10 minutes ago, all within 32 blocks of where it was asked. After four that do not open, or two it finds no way to, it stops.
@@ -328,7 +358,10 @@ OutsideAgents ─────┘                  src/body/skills/              
 - Travel does not wait for the answers to `hold` and `aim`: that would cost ticks. A refusal ends it at the next state.
 - `skills/follow.js` stays near somebody. `skills/track.js` keeps what was seen of them: the way they took, how fast they go and
   whether they come at the bot. `Companion` walks with `travel`, ends a walk when they do something that calls for another,
-  steps aside, and looks for them where they went out of view. Where nothing is in the way it walks towards them by itself, since
+  steps aside, and looks for them where they went out of view. Somebody whose name tag is on the screen is `found` though not `in_view`: it walks
+  on towards them and does not look round, and `shows` in the goal of `travel` keeps the head from going down so far that the tag leaves the
+  screen. After three tries without a way to a tag it goes back to where it got nearest, says so once, and stands there with its eyes on the name.
+  It goes on by itself when they are in view with nothing in between, or on ground that leads to it. Where nothing is in the way it walks towards them by itself, since
   `travel` looks at the next block of its way, which so near sways. `skills/give.js` is built on it, and throws only when `skills/toss.js`,
   which flies the item by the game's rules, says that it lands at their feet. `skills/place.js` has `stay` and `moveAway`.
 - `skills/creature.js` gets the crosshair on a creature that walks about. `skills/use_on.js` clicks once and tells what was seen
@@ -393,6 +426,8 @@ screen, because the game runs commands from clicked chat and from dialogs too, a
 - See-all writes only to `bots/<name>/see_all/`, which is deleted when it ends, by the next start if the process was not there.
   While it is on, `console` goes to `output.log` in there, prompts are not logged, and what the bot says goes neither to the firehose nor
   to the game's log. Sessions leave the folder out. A restart in see-all takes it up again.
+- Orders for creatures hold in see-all too, but for those a player could see: one behind blocks is left out until it comes out or hits.
+  Orders written in see-all end with it, and its meetings are written in its folder.
 - `OutsideAgents` tells each driver of a switch before anything else, and replaces an answer that was begun in the other mode.
   `told_places.js` keeps hashes of the places and ids they were given in see-all, and in sight a task that names one, or a
   place within 3 blocks, is refused until it was seen. Places that sight knew or that the agent itself named are left out, and what sight
@@ -443,7 +478,7 @@ that is all that holds it back.
 | `input/InputOut` | The only code that acts: hands key, button and mouse-move events to the game's own handlers |
 | `control/Guard` | For each physical event: let it pass, swallow it, or stop the bot. An event is physical unless `InputOut` is sending |
 | `motor/` | Per tick makes the held keys match what was asked; per frame moves the mouse along `AimCurve`, or along `LookRound` while it looks around and comes to rest from that. Follows a creature by the middle part of its body (`MiddlePart`, over what is in the way by `Heights`), clicks when it is under the crosshair and the weapon is charged, and lets go of a bow when the arrow would hit (`Flight`). Neither goes off when something to spare is in the way, or was a moment ago (`Spared`). `BowInHand`: when to change the slot, so that a drawn bow does not go off because a button came up |
-| `reader/` | `Reader`: the player's own state. `Sight`: what a ray from the eye reaches inside the field of view. `Seen`: looks along each tick, for 2 ms, and sends the blocks that are new, changed or not sent for 8 s. `Wanted`: where the blocks that are looked for could be, to aim rays there first; only what those rays reach is told. `Looks`: what one sees of a creature, such as whether it is tame, angry or draws a bow. A name goes along only when the game shows it. Of others comes just `named`, for sparing them: do not tell the model. `Hurt`: from where the player was hurt, and by whom if that is in view. `Hands`: what the crosshair is on, where to aim at a block, how fast each tool breaks it |
+| `reader/` | `Reader`: the player's own state. `Sight`: what a ray from the eye reaches inside the field of view. `Seen`: looks along each tick, for 2 ms, and sends the blocks that are new, changed or not sent for 8 s. `Wanted`: where the blocks that are looked for could be, to aim rays there first; only what those rays reach is told. `Looks`: what one sees of a creature, such as whether it is tame, angry or draws a bow. A name goes along only when the game shows it. Of others comes just `named`, for sparing them: do not tell the model. `Hurt`: from where the player was hurt, and by whom if that is in view. `Tags`: the name tags and signs in the air on the screen. It asks the game's own renderer which it draws, so the game's rules for sneaking, teams, distance and F1 are not copied. `Hands`: what the crosshair is on, where to aim at a block, how fast each tool breaks it |
 | `control/Vision` | The vision mode, and whether the owner typed the command for it |
 | `reader/Everything` | For see-all: the nearest blocks of each type, a box of blocks, and all entities, read from the loaded chunks |
 | `screen/` | `Screens`: which open screen is the bot's own, clicks in it, and closing it without a loss. `ScreenReader`: what it shows. `CursorPath`: the way of the cursor |

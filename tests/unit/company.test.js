@@ -208,27 +208,28 @@ test('it steps aside for somebody who walks at it', async () => {
     assert.equal(body.pushed, 0);
 });
 
-test('it is out of the way in time, also when both walk at each other', async () => {
+// their name tag is no reason to keep the head up when they come
+for (const tag of [null, () => 'Friend']) test(`it is out of the way in time, also when both walk at each other${tag ? ', with a name tag' : ''}`, async () => {
     // From further away than it keeps, so that it sets out towards them, and at once, when it has not seen the ground beside its feet.
     // What they do is seen late, as in the game. Who runs at it from less than 8 blocks as it begins, or from 4 later, still touches
     // it: that is over in a second.
     const wrong = [];
     const ways = [6.5, 7.5, 9.5].flatMap(z => [1, 4, 8, 12, 16].map(begins => [['forward'], z, begins]));
     for (const [keys, z, begins] of [...ways, [['forward', 'sprint'], 9.5, 1], [['forward', 'sprint'], 9.5, 4]]) {
-        const { body, gaps } = await followed(new SimWorld(), { x: 0.5, z, late: 4, drive: route([begins, [0, -8]], keys) }, { after: 20 });
+        const { body, gaps } = await followed(new SimWorld(), { x: 0.5, z, late: 4, tag, drive: route([begins, [0, -8]], keys) }, { after: 20 });
         if (body.pushed) wrong.push(`${keys.at(-1)} from ${z} after ${begins}: ${Math.min(...gaps).toFixed(2)}`);
     }
     assert.deepEqual(wrong, []);
 });
 
-test('in a passage one wide it backs off for them', async () => {
+for (const tag of [null, () => 'Friend']) test(`in a passage one wide it backs off for them${tag ? ', with a name tag' : ''}`, async () => {
     const world = new SimWorld();
     for (const x of [-1, 1]) world.fill(x, 64, -14, x, 66, 14, 'stone');
-    const { body } = await followed(world, { x: 0.5, z: 9.5, drive: route([40, [0, 0]]) }, { after: 40 });
+    const { body } = await followed(world, { x: 0.5, z: 9.5, tag, drive: route([40, [0, 0]]) }, { after: 40 });
     assert.ok(body.pushed <= 2, `${body.pushed} ticks in each other`);
 });
 
-test('it does not get into the way of somebody who comes through a passage', async () => {
+for (const tag of [null, () => 'Friend']) test(`it does not get into the way of somebody who comes through a passage${tag ? ', with a name tag' : ''}`, async () => {
     // It may not have seen the ground behind it. Or it has, steps round the end of the wall, and does not see them from there.
     const wrong = [];
     for (const knows of ['little', 'some', 'all']) for (const begins of [1, 6, 12, 20]) for (const end of [0, 1]) for (const smooth of [false, true]) {
@@ -236,7 +237,7 @@ test('it does not get into the way of somebody who comes through a passage', asy
         for (const x of [-1, 1]) world.fill(x, 64, end, x, 66, 12, 'stone');
         let from = Infinity;
         const walks = route([begins, [0, -6]]);
-        const body = new SimCompany(world, { friend: { x: 0.5, z: 9.5, late: 4, smooth, drive: (friend, tick) => { if (tick > from) walks(friend); } } });
+        const body = new SimCompany(world, { friend: { x: 0.5, z: 9.5, late: 4, smooth, tag, drive: (friend, tick) => { if (tick > from) walks(friend); } } });
         body.on_tick = () => { if (body.friend.arrived) body.ctx.interrupted = true; };
         await runOn(body, async (ctx, params) => {
             if (knows === 'all') {
@@ -270,10 +271,10 @@ test('it does not wait long for somebody who came nearer and is gone', async () 
     }
 });
 
-test('behind somebody who walks it goes at their pace, without standing still in between', async () => {
+for (const tag of [null, () => 'Friend']) test(`behind somebody who walks it goes at their pace, without standing still in between${tag ? ', with a name tag' : ''}`, async () => {
     for (const to of [[0.5, 200], [-60, 150]]) {
         let stops = 0, moved = true;
-        const { gap } = await followed(new SimWorld(), { x: 0.5, z: 4.5, late: 3, smooth: true, drive: (friend, tick) => {
+        const { gap } = await followed(new SimWorld(), { x: 0.5, z: 4.5, late: 3, smooth: true, tag, drive: (friend, tick) => {
             Object.assign(friend, { yaw: Math.atan2(0.5 - to[0], to[1] - 4.5) * 180 / Math.PI, keys: ['forward'], arrived: tick > 400 });
         } }, { after: 1, each: ({ ticks, player }) => {
             const moves = Math.hypot(player.vel.x, player.vel.z) > 0.02;
@@ -404,12 +405,12 @@ const shows = (body, creature) => {
         body.memory.learn({ world: 'sim', dimension: 'overworld', types: [], cells: [], entities: [{ ...creature }] });
 };
 
-test('it goes round a creature that they went round', async () => {
+for (const tag of [null, () => 'Friend']) test(`it goes round a creature that they went round${tag ? ', with a name tag' : ''}`, async () => {
     const wrong = [];
     for (const z of [10, 12, 14]) for (const side of [-2, 2]) for (const keys of [['forward'], ['forward', 'sprint']]) {
         const cow = { id: 500, type: 'cow', x: 0.5, y: 64, z: z + 0.5, height: 1.4 };
         let inside = 0;
-        await followed(new SimWorld(), { x: 0.5, z: 4.5, late: 3, smooth: true, drive: route([[0, z - 4], [side, z], [0, z + 4], [0, z + 16]], keys) }, { after: 20, each: (body) => {
+        await followed(new SimWorld(), { x: 0.5, z: 4.5, late: 3, smooth: true, tag, drive: route([[0, z - 4], [side, z], [0, z + 4], [0, z + 16]], keys) }, { after: 20, each: (body) => {
             shows(body, cow);
             if (Math.abs(body.player.pos.x - cow.x) < 0.7 && Math.abs(body.player.pos.z - cow.z) < 0.7) inside++;
         } });
@@ -418,10 +419,10 @@ test('it goes round a creature that they went round', async () => {
     assert.deepEqual(wrong, []);
 });
 
-test('it is not in the way of somebody who turns round', async () => {
+for (const tag of [null, () => 'Friend']) test(`it is not in the way of somebody who turns round${tag ? ', with a name tag' : ''}`, async () => {
     const wrong = [];
     for (const [x, z] of [[0, 22], [0, 27], [10, 20]]) for (const wait of [0, 30]) for (const keys of [['forward'], ['forward', 'sprint']]) {
-        const { body } = await followed(new SimWorld(), { x: 0.5, z: 4.5, late: 3, smooth: true, drive: route([[x, z], wait, [-x, -12]], keys) }, { after: 10 });
+        const { body } = await followed(new SimWorld(), { x: 0.5, z: 4.5, late: 3, smooth: true, tag, drive: route([[x, z], wait, [-x, -12]], keys) }, { after: 10 });
         if (body.pushed) wrong.push(`${keys.at(-1)} to ${x}, ${z}, stands ${wait}: ${body.pushed} states`);
     }
     assert.deepEqual(wrong, []);
@@ -833,12 +834,12 @@ test('givePlayer tells what it gave when the owner takes over, and does not give
     }
 });
 
-test('givePlayer soon gives up on somebody it cannot get to, and says why', async () => {
+for (const tag of [null, () => 'Friend']) test(`givePlayer soon gives up on somebody it cannot get to, and says why${tag ? ', with a name tag' : ''}`, async () => {
     const pen = (world) => { for (const [x1, z1, x2, z2] of [[-4, 8, 4, 8], [-4, 16, 4, 16], [-4, 8, -4, 16], [4, 8, 4, 16]]) world.fill(x1, 64, z1, x2, 64, z2, 'oak_fence'); };
     for (const [build, y] of [[pen, 64], [world => world.fill(0, 64, 12, 0, 68, 12, 'stone'), 69]]) {
         const world = new SimWorld();
         build(world);
-        const body = new SimCompany(world, { friend: { x: 0.5, y, z: 12.5 }, items: BREAD });
+        const body = new SimCompany(world, { friend: { tag, x: 0.5, y, z: 12.5 }, items: BREAD });
         let far = 0;
         body.on_tick = () => { if (body.ctx) far = Math.max(far, flat(body.player.pos, body.friend.pos)); };
         const { failed, message } = await runOn(body, givePlayer, { player_name: 'Friend', items: { bread: 5 } });
@@ -849,14 +850,14 @@ test('givePlayer soon gives up on somebody it cannot get to, and says why', asyn
     }
 });
 
-test('givePlayer throws over a fence or up a ledge from where it can, and does not look for a way in', async () => {
+for (const tag of [null, () => 'Friend']) test(`givePlayer throws over a fence or up a ledge from where it can, and does not look for a way in${tag ? ', with a name tag' : ''}`, async () => {
     const pen = (world) => { for (const [x1, z1, x2, z2] of [[-3, 8, 3, 8], [-3, 14, 3, 14], [-3, 8, -3, 14], [3, 8, 3, 14]]) world.fill(x1, 64, z1, x2, 64, z2, 'oak_fence'); };
     const ledge = (world) => world.fill(-9, 64, 8, 9, 65, 16, 'stone');
     const fars = []; // in front of the ledge a step decides whether it can throw or goes round once more, so there the mean counts
     for (const [build, y, z] of [[pen, 64, 9.5], [pen, 64, 10.5], [ledge, 66, 9.2]]) for (const x of build === ledge ? [-6, -4, -2, 0.5, 2.5, 5] : [0.5, -4]) {
         const world = new SimWorld();
         build(world);
-        const body = new SimCompany(world, { x, friend: { x: 0.5, y, z, late: 3 }, items: BREAD });
+        const body = new SimCompany(world, { x, friend: { tag, x: 0.5, y, z, late: 3 }, items: BREAD });
         let far = 0;
         body.on_tick = () => { far = Math.max(far, flat(body.player.pos, body.friend.pos)); };
         const { message } = await runOn(body, givePlayer, { player_name: 'Friend', items: { bread: 5 } });

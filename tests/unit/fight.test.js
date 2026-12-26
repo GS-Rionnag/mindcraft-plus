@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 import { TASKS } from '../../src/body/skills/index.js';
 import { Approach, facts } from '../../src/body/skills/danger.js';
 import { getAway } from '../../src/body/skills/evade.js';
+import { Fight } from '../../src/body/skills/fight.js';
 import { isLit, isShooter, isThreat, kitOf, spared, toSpare } from '../../src/body/skills/foes.js';
 import { KEY_TICKS } from '../../src/body/human.js';
 import { step, wayOut } from '../../src/body/skills/footwork.js';
@@ -177,6 +178,18 @@ test('those with a name, a master or a lead are not attacked by their kind', asy
     assert.match(log, /left alone: entity 100 is one to leave alone/);
 });
 
+test('one with a name that hits it in a fight is told of and not hit back, unless it was asked for', async () => {
+    const both = () => [at('zombie', 0.5, 9), at('zombie', 1.5, 5, { name_tag: 'Bob' })];
+    for (const seed of [1, 2, 3]) {
+        const { body, log } = await among(both(), attack('zombie'), { seed });
+        assert.ok(body.health < 20, 'Bob did hit it');
+        assert.deepEqual([...new Set(body.hits.map(({ id }) => id))], [100], log);
+        assert.match(log, /entity 101\).*hit you/);
+        const asked = await among(both(), task('attack', { target: { entity_id: 101 } }), { seed });
+        assert.ok(asked.body.hits.some(({ id }) => id === 101), asked.log);
+    }
+});
+
 test('one that is spared does not hide another of its kind that shows a moment later', async () => {
     const bob = at('zombie', 1.5, 5, { name_tag: 'Bob', speed: 0, damage: 0 });
     const { body, log, failed } = await among([bob, at('zombie', 0, -30, { speed: 0 })], attack('zombie'), {
@@ -255,6 +268,14 @@ test('whom it takes for a threat', () => {
     assert.deepEqual(toSpare([{ id: 1, living: true }, { id: 2, living: true }, { id: 3, living: true }, { id: 4 }], 1, [{ id: 2 }]), [3]);
 });
 
+test('it does not stand and wait for a zombie while a skeleton shoots, also one that it is to leave alone', () => {
+    const zombie = { id: 1, type: 'zombie', living: true, enemy: true, fresh: true, away: 9 }, skeleton = { ...zombie, id: 2, type: 'skeleton', holds: 'bow' };
+    const waits = (...others) => Fight.prototype._comes.call({ all: [zombie, ...others], threats: [zombie], came: { id: 1, at: 0 }, states: 1, body: Object.assign(new EventEmitter(), { memory: { entities: [] } }) }, zombie);
+    assert.equal(waits(), true);
+    assert.equal(waits({ ...skeleton, id: 3, type: 'cow', enemy: false }), true);
+    assert.equal(waits(skeleton), false);
+});
+
 test('what it fights with', () => {
     const item = (slot, name, more) => ({ slot, name, count: 1, ...more });
     assert.equal(kitOf([item(0, 'wooden_sword'), item(3, 'diamond_sword'), item(4, 'iron_axe')], 0).melee.slot, 3);
@@ -277,4 +298,29 @@ test('only what the owner wrote names a player to attack', () => {
     assert.equal(named(['attack Ste-ve'], 'Ste-ve'), true);
     assert.equal(named(['attack \u0412\u0430\u0441\u044f'], '\u0412\u0430\u0441\u044f'), true);
     assert.equal(named(['hello'], '§§'), false);
+    // a no in it, or in a line since
+    for (const line of ["don't hit Steve", 'dont attack Steve', 'never touch Steve', 'Steve is no enemy', 'do not fight Steve', 'leave Steve alone', 'Steve nicht angreifen', 'stop hitting Steve', 'he isn’t bad, Steve']) assert.equal(named([line], 'Steve'), false, line);
+    assert.equal(named(['attack Steve', "don't hit him"], 'Steve'), false);
+    assert.equal(named(['attack Steve', '!stop'], 'Steve'), false);
+    assert.equal(named(["don't hit Steve", 'now attack Steve'], 'Steve'), true);
+    assert.equal(named(["don't worry, attack Steve, I want him gone"], 'Steve'), true);
+});
+
+test('to name somebody is not to ask for an attack on them', () => {
+    const asks = (line, who = 'Steve') => ClientAgent.prototype.ownerNamed.call({ owner_wrote: [line] }, who);
+    for (const [line, who] of [
+        ['could you go hit steve for me'], ['steve is attacking me help'], ['ok now fight steve'], ['kill steve with the sword and take his stuff'], ['steve killed me go get him'],
+        ['please get rid of that steve guy'], ['take steve down'], ['take out steve'], ['steve is annoying can you take him out'], ['finish steve off'], ['go finish off steve'],
+        ['1v1 steve'], ['go 1 v 1 with steve'], ['pvp steve'], ['have a duel with steve'], ['box with steve for a bit'], ['go spar with steve'], ['steve shot me with a bow shoot back'],
+        ['punch steve once'], ['beat steve up'], ['go hunting steve'], ['stab steve'], ['smack steve in the face'], ['murder steve lol'], ['slay steve'], ['strike steve when he comes'], ['destroy steve'],
+        ['attack the villager with the hat', 'villager'], ['hit my pets once so they sit', 'pets'], ['kill bob he is stuck in the wall', 'Bob'], ['attack Hunt', 'Hunt'],
+        ['val steve aan, sla hem'], ['greif Steve an'], ['töte Steve'], ['attaque Steve'], ['убей Steve'],
+    ]) assert.equal(asks(line, who), true, line);
+    for (const [line, who] of [
+        ['go to steve'], ['follow steve and stay close'], ['give steve ten bread'], ['bring the box to steve'], ['put it in the box next to steve'], ['steve is my friend'], ['where is steve'],
+        ['take the wood out of the chest and give it to steve'], ['take steve out to the village'], ['get rid of the dirt and go to steve'], ['finish the wall then go to steve'],
+        ['say hi to steve'], ['steve has a white shirt'], ['wait for steve at the beach'],
+        ['trade with the villager then come back', 'villager'], ['buy bread from the villagers', 'villagers'], ['look after my pets', 'pets'], ['feed the pet', 'pet'], ['go and see bob', 'Bob'],
+        ['go to Hunt', 'Hunt'], ['go to Kill_er', 'Kill_er'], ['attack him'],
+    ]) assert.equal(asks(line, who), false, line);
 });

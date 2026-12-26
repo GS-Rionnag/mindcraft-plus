@@ -60,6 +60,7 @@ export class SelfPrompter {
             if (!used_command) {
                 no_command_count++;
                 if (no_command_count >= MAX_NO_COMMAND) {
+                    if (this.state === STOPPED) break; // it was stopped while the model answered, and has nothing more to say
                     let out = `Agent did not use command in the last ${MAX_NO_COMMAND} auto-prompts. Stopping auto-prompting.`;
                     this.agent.openChat(out);
                     console.warn(out);

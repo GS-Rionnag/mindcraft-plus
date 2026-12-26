@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, rmdirSync, writeFileSync } 
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
+import { setImmediate } from 'node:timers';
 import { buildCommand } from '../../src/agent/commands/index.js'; // from the list the client has put in place
 import { FAR, NEAR, brainAgent, sleep, until, use, withOutside } from './helpers/drivers.js';
 
@@ -231,6 +232,20 @@ test('a stop while the answer of the model is being written down also ends it', 
         await sleep(60);
         assert.equal(agent.self_prompter.isActive(), false);
         assert.deepEqual([agent.asked.length, agent.said], [2, []]);
+    });
+});
+
+test('a goal that was stopped says nothing more, also when its third answer without a command comes late', async () => {
+    await withOutside(async (t) => {
+        const agent = t.agent = brainAgent(t);
+        agent.setGoal('gold');
+        for (const nth of [1, 2]) (await thinking(t, nth)).answer('Hello.');
+        const late = await thinking(t, 3);
+        agent.stopByOwner();
+        const said = [...agent.said];
+        late.answer('Hello.');
+        await sleep(20);
+        assert.deepEqual(agent.said, said);
     });
 });
 
@@ -623,13 +638,19 @@ async function playRandomly(seed, steps) {
             await add(...line);
             writing--;
         };
+        // Each goal has a SelfPrompter of its own, which waits 2 seconds between two turns. Those ran out at any moment, also while it was
+        // looked at what an old answer did, and then the prompt for the goal of now was taken for its doing.
+        let prompter = agent.self_prompter;
+        Object.defineProperty(agent, 'self_prompter', { get: () => prompter, set: other => { prompter = Object.assign(other, { cooldown: 0 }); } });
+        const letsGo = () => !runner.driver && !runner.current && body.has_control; // when it has seen the player stand
+        /** Waits until all that was begun has had its effect. A task that goes on is not waited for. */
         const settled = async () => {
-            const began = Date.now();
             let quiet = 0;
-            while (quiet < 2) {
+            for (let rounds = 0; quiet < 2; rounds++) {
                 await sleep(5);
-                quiet = writing || agent.actions.waiting || agent.player_message_timer || runner.current?.interrupted ? 0 : quiet + 1;
-                assert.ok(Date.now() - began < 5000, 'something does not end');
+                await new Promise(setImmediate); // by then every timer that was due has run, also on a busy computer
+                quiet = writing || agent.actions.waiting || agent.player_message_timer || runner.current?.interrupted || letsGo() ? 0 : quiet + 1;
+                assert.ok(rounds < 1000, 'something does not end'); // and not after some seconds, in which a busy computer does next to nothing
             }
         };
         const doings = () => ({ asked: agent.asked.length, said: agent.said.length, timers: agent.timers.length, goal: agent.self_prompter.isActive(), brain_tasks });
@@ -651,8 +672,14 @@ async function playRandomly(seed, steps) {
             const what = pick(Object.keys(ANSWERS));
             events_so_far.push(`    with ${what}`);
             const before = doings();
+            const { tick } = body;
+            // a task of now stands still, or it could come to its end meanwhile and have the model asked
+            if (late) body.tick = () => { if (!runner.current) tick.call(body); };
             pick(prompts).answer(ANSWERS[what]());
-            if (late) return () => assert.deepEqual(doings(), before, 'an answer from before a stop did something');
+            if (late) return () => {
+                body.tick = tick;
+                assert.deepEqual(doings(), before, 'an answer from before a stop did something');
+            };
         };
         const stop = (how) => { may.brain = may.claude = false; period++; how({ body, agent }); };
         const notByOwner = (reason) => () => {
@@ -720,7 +747,7 @@ async function playRandomly(seed, steps) {
         while (runner.current || agent.actions.waiting) await sleep(5);
     };
     try {
-        await withOutside(play);
+        await withOutside(play, { hold_ms: 600_000 }); // or Claude lets go by itself after a while
     } catch (error) {
         throw new Error(`seed ${seed}: ${error.message}\nafter:\n${events_so_far.slice(-25).join('\n')}`, { cause: error });
     }
