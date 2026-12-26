@@ -57,6 +57,7 @@ const middle = ([x, y, z]) => ({ x: x + 0.5, y: y + 0.5, z: z + 0.5 });
 const mapOf = (place, { kind = 'chest' }) => place[`${kind}s`]; // notes of chests have no kind
 const keysOf = (note) => note.kind === 'spot' ? [plainPlace(note.name)] : note.kind === 'death' ? [String(note.seen_at)] : halves(note).map(at => at.join());
 const near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) <= AROUND;
+const savedAll = (files) => Promise.all(files.map(file => file.saved()));
 const singular = (word) => word.replace(/s$/, '');
 
 /** How many, as a person remembers it. */
@@ -228,7 +229,7 @@ export class Notebook {
         Object.assign(this.servers, { visit: this.visit, mark, current, said: false, owner: false, matched: false, proven: false, aside: [], given: [] });
         if (current) this.news.push(`I take this to be "${names[current]}".`);
         // only then is it no longer needed where it was
-        this.forgetting = Promise.all(written.map(({ file }) => file.saved())).then(() => {
+        this.forgetting = Promise.all(written.map(({ files }) => savedAll(files))).then(() => {
             this._saveServers();
             this._forgetVisits();
         }).catch(err => console.error('Could not end the visit before:', err.code ?? err.message));
@@ -385,7 +386,7 @@ export class Notebook {
             this._save(to);
             written.push(to);
             // later, so that it is on disk at every moment. The folder of a visit that has ended is deleted as a whole
-            if (visit === this.visit) to.file.saved().then(() => this._save(from)).catch(() => {});
+            if (visit === this.visit) savedAll(to.files).then(() => this._save(from)).catch(() => {});
         }
         return written;
     }
@@ -401,16 +402,22 @@ export class Notebook {
 
     // ---- the notes of a dimension ----
 
-    _empty(file = null) {
+    /**
+     * seen.txt has the chests, and places.txt all the rest: a version that knows only chests takes every line of seen.txt for one.
+     * @param {string | null} [folder]
+     */
+    _empty(folder = null) {
+        const files = ['seen.txt', 'places.txt'].map(name => new KeptFile(folder && path.join(folder, name)));
         // chests and things: by the place of each half. columns: where some of those are. spots: the places with a name, by that
-        return { file: new KeptFile(file), chests: new Map(), things: new Map(), spots: new Map(), deaths: new Map(), columns: new Set() };
+        return { files, chests: new Map(), things: new Map(), spots: new Map(), deaths: new Map(), columns: new Set() };
     }
 
     _placeOf(key, dimension) {
         const name = `${key}/${dimension}`;
         if (!this.places.has(name)) {
-            const place = this._empty(this.folder && path.join(this.folder, key, dimension, 'seen.txt'));
-            for (const line of (place.file.read() ?? '').split('\n')) {
+            const place = this._empty(this.folder && path.join(this.folder, key, dimension));
+            place.texts = place.files.map(file => file.read()); // as they are on disk
+            for (const line of place.texts.flatMap(text => (text ?? '').split('\n'))) {
                 const note = line && this._parse(line);
                 if (note) this._add(place, note);
             }
@@ -424,7 +431,12 @@ export class Notebook {
     }
 
     _save(place) {
-        place.file.save(this._all(place).map(note => JSON.stringify(note)).join('\n'));
+        const notes = this._all(place);
+        for (const [i, some] of [notes.filter(note => !note.kind), notes.filter(note => note.kind)].entries()) {
+            const text = some.map(note => JSON.stringify(note)).join('\n');
+            if (text !== place.texts?.[i]) place.files[i].save(text);
+            (place.texts ??= [])[i] = text;
+        }
     }
 
     _add(place, note) {
@@ -966,6 +978,6 @@ export class Notebook {
     /** Resolves when all is on disk. */
     async saved() {
         await this.forgetting;
-        await Promise.all([this.server_file, this.moved_file, this.yours.copy, ...[...this.places.values()].map(({ file }) => file)].map(file => file.saved()));
+        await Promise.all([this.server_file, this.moved_file, this.yours.copy, ...[...this.places.values()].flatMap(({ files }) => files)].map(file => file.saved()));
     }
 }

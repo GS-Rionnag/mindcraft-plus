@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { cpSync, mkdtempSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import test from 'node:test';
 import { ClientBody } from '../../src/body/client_body.js';
 import { Notebook } from '../../src/body/remember/notebook.js';
+import { KeptFile } from '../../src/body/remember/store.js';
 import { TASKS } from '../../src/body/skills/index.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
 import { brainAgent, until, use, withOutside } from './helpers/drivers.js';
@@ -162,6 +163,23 @@ test('a name moves with the owner\'s word, is known the next day, and can be for
     for (const name of ['', '!?', '"', 'play.example.com']) assert.equal(notes.namePlace(name, HOME).done, false, name);
     for (let i = 0; i < 40; i++) notes.namePlace(`farm ${i}`, [i * 40, 64, 0]);
     assert.match(notes.namePlace('one more', HOME).text, /as many places/);
+});
+
+test('the places are in a file of their own, since a version that knows only chests reads the other', async t => {
+    const dir = await known(t);
+    const { notes, body } = start(t, dir);
+    body.memory.learn({ world: OWN, dimension: 'overworld', types: [{ name: 'barrel' }], cells: [0, 7, 64, 7] });
+    notes.noteChest({ name: 'barrel', block: [7, 64, 7] }, { iron_ingot: 9 }, false);
+    notes.noteDeath([1, 64, 1]);
+    await notes.saved();
+    const [world] = readdirSync(dir, { withFileTypes: true }).filter(entry => entry.isDirectory());
+    const linesOf = (name) => new KeptFile(path.join(dir, world.name, 'overworld', name)).read().split('\n').map(line => JSON.parse(line));
+    assert.deepEqual(linesOf('seen.txt').map(({ kind, items }) => [kind, items]), [[undefined, { iron_ingot: 9 }]]);
+    assert.deepEqual(new Set(linesOf('places.txt').map(({ kind }) => kind)), new Set(['thing', 'spot', 'death']));
+    const next = start(t, dir);
+    assert.ok(next.notes.chest([7, 64, 7]));
+    assert.match(next.recall('home'), /"home"/);
+    assert.match(next.recall('died'), /You died at \(1, 64, 1\)/);
 });
 
 test('it knows when the player was last there', t => {
