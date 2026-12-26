@@ -1,5 +1,6 @@
 import { actionsList } from '../agent/commands/actions.js';
 import { queryList } from '../agent/commands/queries.js';
+import { targetParam } from '../agent/commands/target.js';
 import { TASKS } from './skills/index.js';
 import { craftingPlan } from './skills/craft.js';
 import { entitiesText, inventoryText, viewText, whereSeen } from './skills/look.js';
@@ -23,6 +24,26 @@ const needsWorld = (fn) => async (agent, ...args) => {
         return pad(error.message);
     }
 };
+
+const NO_PLAYERS = ' It does not attack players.';
+const BY_NAME = 'A player is attacked only when the owner asked for it by the player\'s name.';
+const FOUGHT = targetParam({ accepts: ['entity_type', 'entity_id'], bare: ['entity_type'], description: 'What to attack.' });
+const AVOIDED = targetParam({ accepts: ['entity_type', 'entity_id', 'player'], optional: true, bare: ['entity_type'], description: 'Whom to keep away from.' });
+const NUM = { type: 'int', domain: [1, 64, '[]'], optional: true };
+const SECONDS = { type: 'int', domain: [1, 60, '[]'], optional: true };
+const MIN_HEALTH = { type: 'int', domain: [0, 19, '[]'], description: TASKS.attack.params.min_health.description };
+const playerOf = (agent, target) => target.player ?? (target.entity_id !== undefined ? agent.body.memory.entity(target.entity_id)?.player : undefined);
+
+/** A command mineflayer has no like of: a task by its own name. The descriptions are the task's. */
+function task(name, params) {
+    const names = Object.keys(params);
+    return {
+        name: `!${name}`,
+        description: TASKS[name].description,
+        params: Object.fromEntries(names.map(param => [param, { ...params[param], description: TASKS[name].params[param].description ?? params[param].description }])),
+        perform: (agent, ...args) => agent.runTask(name, Object.fromEntries(names.map((param, i) => [param, args[i]]))),
+    };
+}
 
 /** The commands, which do nothing for a turn of the model that a stop has ended. Its answer can come long after that. */
 export const endedByStop = (commands) => commands.map(command => ({
@@ -165,5 +186,20 @@ export function clientActions() {
             description: TASKS.tradeWithVillager.description,
             perform: (agent, villager, index, num) => agent.runTask('tradeWithVillager', { villager, index, num }),
         }),
+        rebuilt(actionsList, '!attack', {
+            description: `${TASKS.attack.description.replace(NO_PLAYERS, '')} ${BY_NAME}`,
+            params: { target: from(actionsList, '!attack').params.target, num: { ...NUM, description: TASKS.attack.params.num.description }, min_health: MIN_HEALTH },
+            perform: (agent, target, num, min_health) => {
+                const player = playerOf(agent, target);
+                if (player === undefined) return agent.runTask('attack', { target, num, min_health });
+                if (!agent.ownerNamed(player)) return `You attack a player only when the owner asks for it and writes the name. The owner has not written "${player}".`;
+                return agent.runTask('attackPlayer', { player_name: player, min_health });
+            },
+        }),
+        task('hitOnce', { target: FOUGHT, min_health: MIN_HEALTH }),
+        task('shoot', { target: FOUGHT, num: NUM, min_health: MIN_HEALTH, when_near: { type: 'string', optional: true } }),
+        task('raiseShield', { min_health: MIN_HEALTH, seconds: SECONDS }),
+        task('keepAway', { target: AVOIDED, distance: { type: 'float', domain: [2, 24, '[]'], optional: true }, seconds: SECONDS }),
+        task('flee', { target: AVOIDED, distance: { type: 'float', domain: [6, 48, '[]'], optional: true } }),
     ];
 }

@@ -5,6 +5,9 @@ import process from 'node:process';
 import { check, section, sleep, until } from '../lib/checks.js';
 import { driver, focus, home, server, status } from '../lib/game.js';
 import { connectApp, first } from '../lib/outside.js';
+import { doing } from '../lib/wall.js';
+
+export const about = 'The bot uses tools on animals and blocks, and buys from a villager without a trade too many';
 
 const times = Number(process.env.USE_TIMES ?? 1);
 const only = process.env.USE_SCENES?.split(',');
@@ -119,6 +122,7 @@ export async function run() {
         const took = [];
         for (let i = 0; i < times; i++) {
             await build(commands);
+            doing(`${name}, time ${i + 1} of ${times}`);
             const from = Date.now();
             const wrong = await play().catch(error => error.message);
             // the real mouse or keyboard was used in the window, which says nothing about the bot

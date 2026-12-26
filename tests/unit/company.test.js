@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { follow } from '../../src/body/skills/follow.js';
 import { givePlayer } from '../../src/body/skills/give.js';
+import { Thrown } from '../../src/body/skills/items.js';
 import { landing, planToss } from '../../src/body/skills/toss.js';
 import { Track } from '../../src/body/skills/track.js';
 import { moveAway, stay } from '../../src/body/skills/place.js';
@@ -212,6 +213,92 @@ test('in a passage one wide it backs off for them', async () => {
     assert.ok(body.pushed <= 2, `${body.pushed} ticks in each other`);
 });
 
+test('it does not get into the way of somebody who comes through a passage', async () => {
+    // It may not have seen the ground behind it. Or it has, steps round the end of the wall, and does not see them from there.
+    const wrong = [];
+    for (const knows of ['little', 'some', 'all']) for (const begins of [1, 6, 12, 20]) for (const end of [0, 1]) for (const smooth of [false, true]) {
+        const world = new SimWorld();
+        for (const x of [-1, 1]) world.fill(x, 64, end, x, 66, 12, 'stone');
+        let from = Infinity;
+        const walks = route([begins, [0, -6]]);
+        const body = new SimCompany(world, { friend: { x: 0.5, z: 9.5, late: 4, smooth, drive: (friend, tick) => { if (tick > from) walks(friend); } } });
+        body.on_tick = () => { if (body.friend.arrived) body.ctx.interrupted = true; };
+        await runOn(body, async (ctx, params) => {
+            if (knows === 'all') {
+                const types = [], cells = [];
+                for (let x = -5; x <= 5; x++) for (let y = 62; y <= 67; y++) for (let z = -9; z <= 14; z++) cells.push(types.push(world.kind(x, y, z).seen) - 1, x, y, z);
+                body.memory.learn({ world: 'sim', dimension: 'overworld', types, cells });
+            }
+            if (knows === 'some') for (const yaw of [120, 240, 0]) {
+                await ctx.body.aimAlong(yaw, 30);
+                for (let i = 0; i < 20; i++) await ctx.nextState();
+            }
+            from = body.ticks;
+            await follow(ctx, params);
+        }, { target: FRIEND });
+        if (body.pushed > 2) wrong.push(`knows ${knows}, after ${begins}, wall from ${end}${smooth ? ', smoothed' : ''}: ${body.pushed} ticks in each other`);
+    }
+    assert.deepEqual(wrong, []);
+});
+
+test('it does not wait long for somebody who came nearer and is gone', async () => {
+    for (const keys of [['forward'], ['forward', 'sneak']]) {
+        const gone = 12;
+        const body = new SimCompany(new SimWorld(), { friend: { x: 0.5, z: 9.8, late: 3, smooth: true, drive: (friend, tick) => {
+            Object.assign(friend, { yaw: 180, keys });
+            if (tick > gone) Object.assign(friend.player.pos, { y: 400 });
+        } } });
+        let went = null; // when it set out to look for them
+        body.on_tick = () => { if (body.ticks > gone + 25 && body.keys.includes('forward')) went ??= body.ticks; };
+        await runOn(body, follow, { target: FRIEND });
+        assert.ok(went && went - gone < 80, `${keys.at(-1)}: it went to look ${went - gone} states after`);
+    }
+});
+
+test('behind somebody who walks it goes at their pace, without standing still in between', async () => {
+    for (const to of [[0.5, 200], [-60, 150]]) {
+        let stops = 0, moved = true;
+        const { gap } = await followed(new SimWorld(), { x: 0.5, z: 4.5, late: 3, smooth: true, drive: (friend, tick) => {
+            Object.assign(friend, { yaw: Math.atan2(0.5 - to[0], to[1] - 4.5) * 180 / Math.PI, keys: ['forward'], arrived: tick > 400 });
+        } }, { after: 1, each: ({ ticks, player }) => {
+            const moves = Math.hypot(player.vel.x, player.vel.z) > 0.02;
+            if (ticks > 60 && moved && !moves) stops++;
+            moved = moves;
+        } });
+        assert.equal(stops, 0);
+        assert.ok(gap < 7, `${gap.toFixed(1)} off`);
+    }
+});
+
+/** A creature that the body sees where it is: call it in every tick. */
+const shows = (body, creature) => {
+    if (body.ticks % 4 === 0 && (body.ticks < 8 || body._seen(creature.x, creature.y, creature.z, creature.height)))
+        body.memory.learn({ world: 'sim', dimension: 'overworld', types: [], cells: [], entities: [{ ...creature }] });
+};
+
+test('it goes round a creature that they went round', async () => {
+    const wrong = [];
+    for (const z of [10, 12, 14]) for (const side of [-2, 2]) for (const keys of [['forward'], ['forward', 'sprint']]) {
+        const cow = { id: 500, type: 'cow', x: 0.5, y: 64, z: z + 0.5, height: 1.4 };
+        let inside = 0;
+        await followed(new SimWorld(), { x: 0.5, z: 4.5, late: 3, smooth: true, drive: route([[0, z - 4], [side, z], [0, z + 4], [0, z + 16]], keys) }, { after: 20, each: (body) => {
+            shows(body, cow);
+            if (Math.abs(body.player.pos.x - cow.x) < 0.7 && Math.abs(body.player.pos.z - cow.z) < 0.7) inside++;
+        } });
+        if (inside) wrong.push(`${keys.at(-1)}, at ${z}, by ${side}: ${inside} states`);
+    }
+    assert.deepEqual(wrong, []);
+});
+
+test('it is not in the way of somebody who turns round', async () => {
+    const wrong = [];
+    for (const [x, z] of [[0, 22], [0, 27], [10, 20]]) for (const wait of [0, 30]) for (const keys of [['forward'], ['forward', 'sprint']]) {
+        const { body } = await followed(new SimWorld(), { x: 0.5, z: 4.5, late: 3, smooth: true, drive: route([[x, z], wait, [-x, -12]], keys) }, { after: 10 });
+        if (body.pushed) wrong.push(`${keys.at(-1)} to ${x}, ${z}, stands ${wait}: ${body.pushed} states`);
+    }
+    assert.deepEqual(wrong, []);
+});
+
 test('it follows round corners and over a gap by its own way', async () => {
     const world = new SimWorld();
     world.fill(-20, 64, 10, 3, 67, 10, 'stone');
@@ -340,7 +427,7 @@ test('moveAway does not walk into who stands there, and finds the gap between th
         assert.ok(!failed, message);
         assert.ok(least > Math.min(z - 0.5, 3) - 0.6, `${least.toFixed(1)} from somebody at ${z}, going ${distance}`);
     }
-    const ring = Array.from({ length: 6 }, (_, i) => ({ id: 200 + i, type: 'zombie', x: 0.5 + 5 * Math.sin(i / 3 * Math.PI), y: 64, z: 0.5 + 5 * Math.cos(i / 3 * Math.PI), height: 1.95 }));
+    const ring = Array.from({ length: 6 }, (_, i) => ({ id: 200 + i, type: 'zombie', enemy: true, x: 0.5 + 5 * Math.sin(i / 3 * Math.PI), y: 64, z: 0.5 + 5 * Math.cos(i / 3 * Math.PI), height: 1.95 }));
     const body = new SimCompany(new SimWorld());
     body.memory.learn({ world: 'sim', dimension: 'overworld', types: [], cells: [], entities: ring });
     let least = Infinity;
@@ -353,7 +440,7 @@ test('moveAway turns its back on a creeper before that goes off', async () => {
     const wrong = [];
     for (const from of [3, 5, 7]) for (const distance of [5, 10, 20]) {
         const body = new SimCompany(new SimWorld());
-        const creeper = { id: 300, type: 'creeper', x: 0.5, y: 64, z: 0.5 + from, height: 1.7 };
+        const creeper = { id: 300, type: 'creeper', enemy: true, x: 0.5, y: 64, z: 0.5 + from, height: 1.7 };
         let fuse = 0, blast = Infinity; // how far off it goes off. That reaches 6 blocks
         body.on_tick = () => {
             const off = flat(creeper, body.player.pos);
@@ -367,6 +454,47 @@ test('moveAway turns its back on a creeper before that goes off', async () => {
             await moveAway(ctx, params);
         }, { distance });
         if (failed || blast < 6.2) wrong.push(`${from} off, going ${distance}: it went off ${blast.toFixed(1)} blocks away. ${message}`);
+    }
+    assert.deepEqual(wrong, []);
+});
+
+/** moveAway with something hostile that comes, and then some states of standing there. */
+function flees(world, creature, distance, each) {
+    const body = new SimCompany(world);
+    body.on_tick = () => {
+        const off = flat(creature, body.player.pos);
+        if (each(body, off) !== 'stands' && off > 1) for (const axis of ['x', 'z']) creature[axis] += (body.player.pos[axis] - creature[axis]) / off * 0.12;
+        shows(body, creature);
+    };
+    return runOn(body, async (ctx) => {
+        for (let i = 0; i < 5; i++) await ctx.nextState();
+        await moveAway(ctx, { distance });
+        for (let i = 0; i < 80; i++) await ctx.nextState();
+    }, {});
+}
+
+test('moveAway does not go towards a creeper that is still some way off', async () => {
+    const wrong = [];
+    for (const from of [9, 11, 13, 15]) for (const x of [0.5, 2.5]) for (const distance of [10, 15, 20]) {
+        let fuse = 0, blast = Infinity;
+        await flees(new SimWorld(), { id: 300, type: 'creeper', enemy: true, x, y: 64, z: 0.5 + from, height: 1.7 }, distance, (_, off) => {
+            fuse = Math.max(0, off < 3 || fuse && off < 7 ? fuse + 1 : fuse - 1);
+            if (fuse === 30) blast = Math.min(blast, off);
+            return fuse ? 'stands' : null;
+        });
+        if (blast < 4) wrong.push(`${from} off, going ${distance}: it went off ${blast.toFixed(1)} blocks away`);
+    }
+    assert.deepEqual(wrong, []);
+});
+
+test('moveAway does not stay at an edge with a zombie at its back', async () => {
+    const wrong = [];
+    for (const behind of [2, 3, 6]) for (const deep of [5, 23]) for (const distance of [6, 10, 20]) {
+        let at_edge = 0;
+        const { failed, message, body } = await flees(new SimWorld((x, z) => z < -behind ? 63 - deep : 63), { id: 300, type: 'zombie', enemy: true, x: 0.5, y: 64, z: 5.5, height: 1.9 }, distance, ({ player }, off) => {
+            if (player.pos.z < 0.8 - behind && off < 1.6 && flat(player.pos, { x: 0.5, z: 0.5 }) < distance) at_edge++;
+        });
+        if (failed || at_edge > 5 || body.player.pos.y < 63.9) wrong.push(`${behind} behind, ${deep} deep, going ${distance}: ${at_edge} states. ${message}`);
     }
     assert.deepEqual(wrong, []);
 });
@@ -448,6 +576,29 @@ test('givePlayer gives what was asked, also when it picks up the same on the way
     }
 });
 
+test('givePlayer gives what was asked, also when the same comes in while it throws', async () => {
+    for (const [asked, more, after] of [[5, 3, 0], [5, 3, 3], [5, 3, 8], [5, 3, 13], [2, 3, 8], [10, 3, 8]]) {
+        const body = new SimCompany(new SimWorld(), { friend: { x: 0.5, z: 3.5 }, items: BREAD });
+        let open = 0;
+        body.on_tick = () => { if (body.open && open++ === after) body._gain('bread', more); };
+        const { failed, message } = await runOn(body, givePlayer, { player_name: 'Friend', items: { bread: asked } });
+        assert.ok(!failed, message);
+        assert.deepEqual([body.friend.got.bread, body.has('bread')], [asked, 10 - asked + more], `${asked} asked, ${after} ticks after: ${message}`);
+        assert.match(message, new RegExp(`You threw ${asked} bread to Friend.* 3 bread came into your inventory. You have ${10 - asked + more} bread left`));
+    }
+});
+
+test('a throw that the owner cut short in the middle of the press is counted', async () => {
+    const thrown = new Thrown();
+    const work = { carried: { name: 'bread', count: 5 }, count: () => 5, press: () => Promise.reject(new Error('The owner has control.')) };
+    await assert.rejects(thrown.press(work));
+    thrown.settle({ bread: 5 });
+    assert.equal(thrown.of('bread'), 5, 'it went out');
+    await assert.rejects(thrown.press(work));
+    thrown.settle({ bread: 10 });
+    assert.equal(thrown.of('bread'), 5, 'it came back from the cursor');
+});
+
 test('givePlayer tells what it gave when the owner takes over, and does not give it again after that', async () => {
     const given = (body) => (body.friend.got.bread ?? 0) + body.lying.reduce((sum, { count }) => sum + count, 0);
     for (const states of [1, 5, 20, 45, 70]) {
@@ -485,7 +636,23 @@ test('givePlayer soon gives up on somebody it cannot get to, and says why', asyn
         const { failed, message } = await runOn(body, givePlayer, { player_name: 'Friend', items: { bread: 5 } });
         assert.ok(failed);
         assert.match(message, /You gave Friend nothing, and still have it all: there is no place from which you can throw/);
-        assert.ok(body.ticks < 700 && far < 25, `${body.ticks} states, ${far.toFixed(0)} blocks away`);
+        // travel() looks for a way for 20 blocks from up to 12 off, and by its processor time, so not the same way each time
+        assert.ok(body.ticks < 700 && far < 33, `${body.ticks} states, ${far.toFixed(0)} blocks away`);
+    }
+});
+
+test('givePlayer throws over a fence or up a ledge from where it can, and does not look for a way in', async () => {
+    const pen = (world) => { for (const [x1, z1, x2, z2] of [[-3, 8, 3, 8], [-3, 14, 3, 14], [-3, 8, -3, 14], [3, 8, 3, 14]]) world.fill(x1, 64, z1, x2, 64, z2, 'oak_fence'); };
+    const ledge = (world) => world.fill(-9, 64, 8, 9, 65, 16, 'stone');
+    for (const [build, y, z] of [[pen, 64, 9.5], [pen, 64, 10.5], [ledge, 66, 9.2]]) for (const x of [0.5, -4]) {
+        const world = new SimWorld();
+        build(world);
+        const body = new SimCompany(world, { x, friend: { x: 0.5, y, z, late: 3 }, items: BREAD });
+        let far = 0;
+        body.on_tick = () => { far = Math.max(far, flat(body.player.pos, body.friend.pos)); };
+        const { message } = await runOn(body, givePlayer, { player_name: 'Friend', items: { bread: 5 } });
+        assert.equal(body.friend.got.bread, 5, message);
+        assert.ok(far < 18, `it went ${far.toFixed(0)} blocks away`);
     }
 });
 

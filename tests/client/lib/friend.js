@@ -9,10 +9,10 @@ export const FRIEND = 'Friend';
 const VERSION = '26.1'; // as mineflayer calls the protocol of 26.1.2
 const LIMIT = 30; // seconds for a walk
 
-/** Lets the friend in: {bot, position, go, stop, has, hurt, leave}. */
-export async function friendJoins() {
+/** Lets the friend in, or another of that name: {bot, position, go, stop, has, hurt, leave}. */
+export async function friendJoins(name = FRIEND) {
     await driver('open', { port: WORLD_PORT });
-    const bot = mineflayer.createBot({ host: '127.0.0.1', port: WORLD_PORT, username: FRIEND, version: VERSION, auth: 'offline' });
+    const bot = mineflayer.createBot({ host: '127.0.0.1', port: WORLD_PORT, username: name, version: VERSION, auth: 'offline' });
     let gone = null;
     bot.on('kicked', reason => { gone = JSON.stringify(reason); });
     bot.on('error', error => { gone = error.message; });

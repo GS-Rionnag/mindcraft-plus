@@ -16,6 +16,12 @@ const DEEP = 24; // blocks to look for the ground under somebody who is in the a
 /** How many states without a sighting mean that they are out of view. */
 export const OUT_OF_VIEW = 9;
 
+const LATELY = 10000; // ms since somebody was seen, after which they no longer count
+const NO_BODY = /^(item|experience_orb|arrow|spectral_arrow|item_frame|glow_item_frame|painting|leash_knot|marker|.*_display)$/;
+
+/** The creatures and people that were seen lately, where they were last. */
+export const bodiesNear = (memory) => memory.entities.filter(({ type, seen_at }) => !NO_BODY.test(type) && Date.now() - seen_at < LATELY);
+
 /** The height of the ground that was seen in a column where a body can stand, nearest to y, or null. */
 export function groundAt({ get }, x, y, z) {
     [x, y, z] = [x, y + 0.01, z].map(Math.floor);
@@ -26,6 +32,29 @@ export function groundAt({ get }, x, y, z) {
         if (ground?.top === 1 && open(own) && open(get(x, feet + 1, z))) return feet;
     }
     return null;
+}
+
+/**
+ * The columns one can get to on foot by the ground that was seen, stepping up one block and down three: a Set of "x,z".
+ * @param {{x, z}} around - looks no further than most from there.
+ */
+export function onFoot(world, from, around, most) {
+    const start = [Math.floor(from.x), groundAt(world, from.x, from.y, from.z), Math.floor(from.z)];
+    const found = new Set();
+    if (start[1] === null) return found;
+    found.add(`${start[0]},${start[2]}`);
+    for (const queue = [start]; queue.length;) {
+        const [x, y, z] = queue.pop();
+        for (const [nx, nz] of [[x + 1, z], [x - 1, z], [x, z + 1], [x, z - 1]]) {
+            const key = `${nx},${nz}`;
+            if (found.has(key) || Math.abs(nx - around.x) > most || Math.abs(nz - around.z) > most) continue;
+            const ny = groundAt(world, nx, y, nz);
+            if (ny === null || ny > y + 1 || ny < y - 3) continue;
+            found.add(key);
+            queue.push([nx, ny, nz]);
+        }
+    }
+    return found;
 }
 
 export class Track {
@@ -74,11 +103,20 @@ export class Track {
         this.unseen = 0;
         this.samples.push({ x: seen.x, z: seen.z, state: this.states });
         if (this.samples.length > SAMPLES) this.samples.shift();
+        // Who turns round is noticed by the second sighting. By the mean of all it took twice as long, and one was walked into
+        if (this._turned()) this.samples = this.samples.slice(-3);
         // seen for a moment only, they would else be taken to stand there
         const first = this.samples.length === 1 && before || this.samples[0];
         const took = this.states - first.state;
         this.velocity = took ? { x: (seen.x - first.x) / took, z: (seen.z - first.z) / took } : { x: 0, z: 0 };
         this._keepTrail();
+    }
+
+    /** Whether the last two steps both went against the ones before. */
+    _turned() {
+        if (this.samples.length < 4) return false;
+        const [first, second, third] = this.samples.slice(1).map(({ x, z }, i) => ({ x: x - this.samples[i].x, z: z - this.samples[i].z }));
+        return [second, third].every(step => step.x * first.x + step.z * first.z < 0);
     }
 
     _lookUp() {
@@ -134,6 +172,12 @@ export class Track {
     /** The last point of their way that is so far from where they are now, or null. */
     behind(away) {
         return this.trail.findLast(point => distance(point, this.ground) >= away) ?? null;
+    }
+
+    /** Whether they were getting nearer to a point when they were seen last, also if they will pass beside it. */
+    nears(point, within) {
+        const off = { x: point.x - this.at.x, z: point.z - this.at.z }, away = Math.hypot(off.x, off.z);
+        return this.moving && away < within && off.x * this.velocity.x + off.z * this.velocity.z > away * this.speed * 0.7;
     }
 
     /**

@@ -1,7 +1,7 @@
 import { distance, findSomebody, flatDistance, settle, yawTo } from './look.js';
 import { Companion } from './follow.js';
-import { PICKED_UP_AFTER, entries, listed, throwOut } from './items.js';
-import { groundAt } from './track.js';
+import { PICKED_UP_AFTER, Thrown, entries, listed, throwOut } from './items.js';
+import { groundAt, onFoot } from './track.js';
 import { OUT_OF_REACH, planToss } from './toss.js';
 
 // Giving things to another player: throwing them so that they land at their feet.
@@ -13,6 +13,8 @@ const TRIES = 6;
 const PATIENCE = 60000; // ms for them to stand still
 const FAR = 64;
 const ROUND = 8; // places around them to throw from
+const ABOUT = 16; // blocks around them to look for a way in
+const AIMING = 30; // states out of view, after which who stood may still be taken to stand there: the arc over a fence begins far up
 const LIES = 3; // blocks from where they stood. What lies further off is something else
 const POCKETS = 36; // slots of the hotbar and the inventory. After them come the armour and the off hand
 const COMES_BACK = 10; // states
@@ -54,7 +56,6 @@ class Giver extends Companion {
             if (spot) {
                 barred.push(spot);
                 ({ reason = null } = await this.walk(() => ({ ...spot, radius: 0.5 }), () => track.moving && track.in_view, 20));
-                if (reason && this._isBlocked()) break; // no way to them, and none to where one could throw from
                 continue;
             }
             await this.body.aimAlong(plan.yaw, plan.pitch);
@@ -85,7 +86,8 @@ class Giver extends Companion {
     /** Whether what it throws now gets there. */
     _ready(state) {
         const { track } = this;
-        return track.in_view && !track.moving && !!this._plan(state);
+        const plan = !track.moving && track.unseen < AIMING ? this._plan(state) : null;
+        return !!plan && (track.in_view || plan.sure);
     }
 
     /** Goes after them until they are near and stand. */
@@ -102,10 +104,16 @@ class Giver extends Companion {
                 await this.stepAside(state);
                 continue;
             }
-            if (distance(state, track.ground) > NEAR + 1 && !this._isBlocked()) {
+            // from outside of a pen, or from below a ledge, it need not get to them
+            const reaches = (now) => track.in_view && !track.moving && now.on_ground && !!this._plan(now)?.sure;
+            if (distance(state, track.ground) > NEAR + 1 && !this._isBlocked() && !reaches(state)) {
                 still = 0;
+                if (track.in_view && !track.moving && this._isCutOff(state)) {
+                    this.blocked_at = track.ground;
+                    continue;
+                }
                 const { reason } = await this.walk(() => ({ ...track.ground, radius: track.in_view ? NEAR : 1 }),
-                    now => Date.now() > until || track.in_view && !!track.comesAt(now, 2.5), 60);
+                    now => Date.now() > until || track.in_view && !!track.comesAt(now, 2.5) || distance(now, track.ground) > NEAR + 1 && reaches(now), 60);
                 this.blocked_at = reason ? track.ground : null; // it may still throw something there from here
                 continue;
             }
@@ -119,6 +127,17 @@ class Giver extends Companion {
             still = track.moving ? 0 : still + 1;
         }
         return true;
+    }
+
+    /** Whether by the ground it has seen it cannot get to them, but to a place from which it can throw. To look for a way led far off. */
+    _isCutOff(state) {
+        const { ground } = this.track;
+        if (onFoot(this.world, state, ground, ABOUT).has(`${Math.floor(ground.x)},${Math.floor(ground.z)}`)) return false;
+        const before = this.blocked_at;
+        this.blocked_at = ground;
+        const spot = this._spot(state, [], true);
+        this.blocked_at = before;
+        return !!spot;
     }
 
     /** Whether it found no way to them, and they are still there. */
@@ -153,13 +172,15 @@ class Giver extends Companion {
     /** The nearest place around them from which a throw would reach them, by what was seen, and one where that is sure before others. */
     _spot(state, barred, only_sure) {
         const { at } = this.track;
+        // with no way to them, half of the places are on their side of the fence too
+        const on_foot = this._isBlocked() ? onFoot(this.world, state, at, ABOUT) : null;
         const spots = [];
         for (let i = 0; i < ROUND; i++) {
-            for (const away of [2.7, 2.1]) {
+            for (const away of on_foot ? [2.7, 2.1, 3.6] : [2.7, 2.1]) {
                 const angle = i / ROUND * 2 * Math.PI;
                 const [x, z] = [at.x + Math.cos(angle) * away, at.z + Math.sin(angle) * away].map(v => Math.floor(v) + 0.5);
                 const y = groundAt(this.world, x, at.y, z);
-                if (y === null || Math.abs(y - at.y) > 3 || flatDistance({ x, z }, at) < NEAREST || barred.some(spot => flatDistance(spot, { x, z }) < 0.9)) continue;
+                if (y === null || on_foot && !on_foot.has(`${Math.floor(x)},${Math.floor(z)}`) || Math.abs(y - at.y) > 3 || flatDistance({ x, z }, at) < NEAREST || barred.some(spot => flatDistance(spot, { x, z }) < 0.9)) continue;
                 const plan = planToss(this.world, { x, y, z, eye: y + 1.62 }, at);
                 if (plan && (plan.sure || !only_sure)) spots.push({ x, y, z, sure: plan.sure });
             }
@@ -183,15 +204,21 @@ function sorted({ items }) {
     return { has, worn };
 }
 
-/** Counts what goes out, throw by throw: what it picks up on the way to them would else hide some of it. */
+/** What is to go, what went, and what came in meanwhile. */
 class Gift {
     constructor(ctx, player_name, some) {
         this.ctx = ctx;
         this.player_name = player_name;
         this.some = some; // [{name, count}]
-        this.thrown = {};
-        this.start = null; // what it had before the throw that is going on
+        this.tally = new Thrown();
+        this.came = {}; // what it got while it threw: picked up, or not let go by the server
+        this.start = null; // what it had before the throw that is going on, and what had gone by then
         this.has = null; // what it had when that was last looked at
+    }
+
+    /** What went out, as {name: count}. */
+    get thrown() {
+        return this.tally.counts;
     }
 
     /** What is still to go, as [[name, count], ...]. */
@@ -200,17 +227,21 @@ class Gift {
     }
 
     async begin() {
-        this.start = sorted(await this.ctx.body.inventory()).has;
+        this.start = { has: sorted(await this.ctx.body.inventory()).has, thrown: { ...this.thrown } };
         this.ctx.check();
     }
 
-    /** Takes in what is gone since begin(). It has to be told even when the task was stopped, so nothing here ends it. */
+    /** Takes in how the throw since begin() ended. It has to be told even when the task was stopped, so nothing here ends it. */
     async add() {
         const { start } = this;
         if (!start) return;
         this.has = sorted(await this.ctx.body.inventory()).has;
         this.start = null;
-        for (const { name } of this.some) this.thrown[name] = (this.thrown[name] ?? 0) + Math.max(0, (start[name] ?? 0) - (this.has[name] ?? 0));
+        this.tally.settle(this.has);
+        for (const { name } of this.some) {
+            const out = this.tally.of(name) - (start.thrown[name] ?? 0);
+            this.came[name] = (this.came[name] ?? 0) + Math.max(0, (this.has[name] ?? 0) + out - (start.has[name] ?? 0));
+        }
         this.ctx.left({ player_name: this.player_name, items: Object.fromEntries(this.left) }); // or /bot resume gives it all again
     }
 }
@@ -242,7 +273,7 @@ export async function givePlayer(ctx, { player_name, items }) {
             const stood = await giver.ctx.nextState();
             giver.thrown_to = giver.track.at;
             await gift.begin();
-            await throwOut(giver.ctx, gift.left, () => giver._ready(stood));
+            await throwOut(giver.ctx, gift.left, () => giver._ready(stood), gift.tally);
             await gift.add();
             ctx.check();
         }
@@ -283,5 +314,5 @@ async function report(ctx, giver, { gift, others }) {
     }
     const what = lie.length ? `They lie at (${[lie[0].x, lie[0].y, lie[0].z].map(Math.floor).join(', ')}), ${flatDistance(lie[0], track.at).toFixed(1)} blocks from them, and are not picked up yet`
         : seen ? 'They are gone from the ground, so they were most likely picked up' : 'You did not see where they landed';
-    ctx.log(`You threw ${listed(Object.fromEntries(names.map(name => [name, (thrown[name] ?? 0) - back[name]])))} to ${track.name}. ${what}. You have ${rest} left.`);
+    ctx.log(`You threw ${listed(Object.fromEntries(names.map(name => [name, (thrown[name] ?? 0) - back[name]])))} to ${track.name}. ${what}.${listed(gift.came) ? ` While you threw, ${listed(gift.came)} came into your inventory.` : ''} You have ${rest} left.`);
 }

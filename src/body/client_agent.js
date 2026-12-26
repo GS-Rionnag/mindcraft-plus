@@ -29,7 +29,7 @@ const VIEW_MS = 1500; // how long a look at the surroundings serves, so that a p
 const ABOUT_BODY = `You play through the owner's own Minecraft client, with their keyboard and mouse: the character you move is theirs.
 Messages come from the owner, and your replies are shown only to them. They can take the controls back at any time, and then you stop until they ask for something.
 $VISION_MODE
-For now you can only look around, go to places, dig and collect blocks, eat or place what is in your hotbar, equip and discard items, craft, use chests and furnaces, follow somebody, stay, move away, give things to players, use a tool or item on a creature or block, and trade with villagers. If asked for more, say that you cannot do it yet.
+For now you can only look around, go to places, dig and collect blocks, eat or place what is in your hotbar, equip and discard items, craft, use chests and furnaces, follow somebody, stay, move away, give things to players, use a tool or item on a creature or block, trade with villagers, and fight. If asked for more, say that you cannot do it yet.
 `;
 
 const VISION_MODES = {
@@ -37,6 +37,8 @@ const VISION_MODES = {
     see_all: 'The owner has switched on see-all: you know every block and creature that is loaded around you, also behind walls and under the ground. Where something is said to be "in view" it means all of that. ' +
         'You still cannot see what is in a chest, and you still go everywhere on foot.',
 };
+
+const OWNER_LINES = 10; // of what the owner wrote last, in which a player to attack has to be named
 
 const BRAIN_FAILED = 'My brain disconnected, try again.'; // what every provider in src/models answers when it fails
 const ANY_TARGET = targetParam({ accepts: TARGET_FIELDS, description: '' });
@@ -514,11 +516,23 @@ export class ClientAgent extends Agent {
         if (!message) return;
         this.shut_up = false;
         console.log(this.name, 'received message from', from, ':', message);
+        this.owner_wrote = [...this.owner_wrote ?? [], message].slice(-OWNER_LINES);
         if (containsLegacyCommand(message) === '!stop') {
             this.runUserCommand(from, { commandName: '!stop' }).catch(err => console.error('Error stopping:', err));
             return;
         }
         Promise.resolve(this.begun.run(this._open(), () => this.gatherMessage(from, message))).catch(err => console.error('Error handling message:', err));
+    }
+
+    /**
+     * Whether the owner wrote a player's name lately. The model alone does not decide to attack somebody: what it reads from other
+     * players could talk it into that.
+     */
+    ownerNamed(player) {
+        // the whole name and as it is written: Steve is another than .Steve, and not every name has Latin letters
+        if (!/[\p{L}\p{N}]/u.test(player)) return false;
+        const name = new RegExp(`(?<![\\p{L}\\p{N}_.-])${player.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')}(?![\\p{L}\\p{N}_])`, 'iu');
+        return (this.owner_wrote ?? []).some(line => name.test(line));
     }
 
     handleMessage(source, message, max_responses = null) {
