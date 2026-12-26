@@ -302,6 +302,18 @@ test('on a hill the eyes stay near the horizon, and it runs down without a stop'
     }
 });
 
+test('down a steep slope it does not look down anew for every few steps', async () => {
+    // seven or fourteen blocks down on so many. The way down needs one look
+    const nods = await Promise.all([[7, 9], [7, 11], [7, 13], [14, 20], [14, 22], [14, 27]].map(async ([drop, length]) => {
+        const level = (z) => 90 - Math.trunc(Math.min(Math.max(z - 10, 0), length) * drop / length);
+        const end = length + 30;
+        const result = await go(new SimWorld((_, z) => level(z)), [0, 91 - drop, end], { start: { y: 91, pitch: 10 } });
+        near(result, [0, 91 - drop, end]);
+        return count(result.trace.map(({ pitch }) => pitch));
+    }));
+    assert.ok(nods.every(n => n <= 1), `nods: ${nods}`);
+});
+
 test('only the strip behind a step down of one block is taken for ground without having been seen', () => {
     const AIR = { name: 'air' }, STONE = { name: 'stone', bottom: 0, top: 1 }, WATER = { name: 'water', liquid: true }, LAVA = { name: 'lava', liquid: true }, CACTUS = { name: 'cactus', bottom: 0, top: 1 };
     // the edge is at x -1, the strip at x 0, and the ground beyond at x 1, one block lower

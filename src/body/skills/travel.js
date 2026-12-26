@@ -16,6 +16,7 @@ const WALKING = [5, 35];
 const DOWN_FAR = 8; // blocks ahead in which a step down is a reason to look down
 const NEAR_GOAL = 8; // blocks
 const NEAR_LOW = 37; // degrees. Lower than that, too little of the way is in view
+const STEEP = 12; // blocks for which the eyes stay low after they had to look down under the sky: where one step hides the next, more come
 const UP_FAR = 8; // blocks for which the head may stay up after a look up, as the next steps of a staircase need another
 const DEEP_FAR = 15; // blocks for which it stays as low as a look at the ground took it
 const FIRST_LOOK = 3; // blocks from where the walk begins
@@ -94,6 +95,7 @@ class Traveller {
         this.roof = false; // whether there is one over it
         this.up_to = 0; // how far it has come when the view goes down again after a look up
         this.deep_to = 0; // how far it has come when a view lower than that comes up to it
+        this.steep_to = 0; // the same under the sky, after a look down
         this.low_to = 0; // how far it has come when the view goes up again
         this.ignore = []; // points where looking taught nothing
         this.blocked = new Map(); // blocks a move to failed, and how often
@@ -1140,16 +1142,20 @@ class Traveller {
         if (pitch <= this.view.run_view_down) return;
         if (pitch > this.view.run_view_slope + 2) this.deep_to = this.came + DEEP_FAR;
         if (this.came < FIRST_LOOK) this.low_until = this.states + this.view.run_view_glimpse_ms / 50;
-        else this.low_to = this.came + this.view.run_view_slope_blocks;
+        else {
+            this.low_to = this.came + this.view.run_view_slope_blocks;
+            this.steep_to = this.came + STEEP;
+        }
     }
 
     /**
      * Whether the way goes down in a tunnel, or did a few steps ago, or it had to look down there. The view rests lower for the whole of it
-     * and does not go down at every step. Under the sky there is no need: what a step down hides is known by behindStep.
+     * and does not go down at every step. Under the sky what a step down hides is mostly known by behindStep. Where it is not, on a steep
+     * slope, it stays low for a few blocks after each look.
      */
     _staysLow() {
         const { state, moves } = this;
-        if (!this._underRoof()) return false;
+        if (!this._underRoof()) return this.came < this.steep_to;
         const far = this.came < this.low_to ? 2 * DOWN_FAR : DOWN_FAR; // up again only for a longer stretch
         for (let i = this.index; i < moves.length; i++) {
             if (flatDistance(middle(moves[i].to), state) > far) break;
