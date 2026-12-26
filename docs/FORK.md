@@ -93,7 +93,7 @@ whoever resolves the next sync knows what to keep.
   - `settings.js` and `settings_spec.json`: the `body` setting. `package.json`: `ws`, `test:client`, `wall`, and the
     MCP SDK (`@modelcontextprotocol/server`, and `client` for tests).
   - `src/models/claude_code.js`: keeps what is wrong, for the owner, in `problem`, knows an expired sign-in, and tells the model
-    in one plain sentence what the CLI adds of its computer and account. Its prompt files
+    in one plain sentence what the CLI adds of its computer and account. E-mail addresses go out of every answer. Its prompt files
     are deleted also when the process ends during an answer, and those of killed processes at the next start
     (`tests/unit/claude_code.test.js`).
   - `eslint.config.js`: leaves out `client-mod/`, and the code in `tests/client/courses/candidates/` and `ideas/`.

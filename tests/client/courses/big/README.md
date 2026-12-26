@@ -82,8 +82,8 @@ minute has failed. Its event is by `nobody` and says why, and nothing is decided
 ends, with the reason as its result.
 
 **What Claude is told of the owner:** the bot's prompt has nothing of them. But Claude Code itself adds the e-mail address of its account to what it sends to
-Claude, and there is no documented way to leave it out. The bot's class asks the model not to use it. If it does all the same, `withoutOwner` in `claude.js`
-takes addresses, home folders and the names of that machine's user out of an answer before the bot, the film, the log or the page get it. What stands before the
+Claude, and there is no documented way to leave it out. The bot's class asks the model not to use it. If it does all the same, that class takes
+addresses out of every answer, and `withoutOwner` in `claude.js` home folders and the names of that machine's user, before the bot, the film, the log or the page get it. What stands before the
 @ is known only after the whole address was said once, so said alone it can still show on the page while the day plays. `claude_day.js` takes it out of
 the results that came back, and says so. Read the answers of a day before its film is shown.
 

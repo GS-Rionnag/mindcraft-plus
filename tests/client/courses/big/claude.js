@@ -4,7 +4,7 @@
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
-import { ClaudeCode } from '../../../../src/models/claude_code.js';
+import { ClaudeCode, nameFinder, withoutAddresses } from '../../../../src/models/claude_code.js';
 
 export const MODEL = 'claude-haiku-5-5';
 export const MOST_QUESTIONS = 60;
@@ -38,46 +38,19 @@ export class Claude extends ClaudeCode {
     }
 }
 
-// ---- what is the owner's, out of all that Claude says ----
-// Claude Code itself tells the model the address of its account. The class asks the model not to use it, and this is for when it does.
+// ---- what is the owner's, out of all that Claude says. Addresses go out in the bot's own class ----
 
-const NO = '\\s@<>"\'`(),;:!?\\\\\\[\\]{}%'; // is in no address that is written as one
-const WORD = '[a-z0-9][\\w+-]*';
-const DOT = '(?:\\.|\\s*[\\[({<]\\s*dot\\s*[\\])}>]\\s*|\\s+dot\\s+)';
-const NAME = `${WORD}(?:${DOT}${WORD})*`;
-const ENDINGS = '(?:com|org|net|edu|gov|io|ai|dev|app|me|co|uk|de|nl|fr|eu|ch|at|se|no|dk|fi|es|it|pl|ca|au|nz|in|jp|us|info|gg|xyz)';
-const ADDRESSES = [
-    new RegExp(`([^${NO}]+)(?:@|%40|\\\\u0040|&#64;|\uff20)[^${NO}]*[^${NO}.]`, 'gi'),
-    new RegExp(`(${NAME})(?:\\s*@\\s*|\\s*[\\[({<]\\s*at\\s*[\\])}>]\\s*)${WORD}(?:${DOT}${WORD})*${DOT}[a-z]{2,}\\b`, 'gi'),
-    // "at" is a common word, so here the end has to look like that of an address
-    new RegExp(`(${NAME})\\s+at\\s+${WORD}(?:${DOT}${WORD})*(?:\\.${ENDINGS}|\\s*[\\[({<]\\s*dot\\s*[\\])}>]\\s*[a-z]{2,}|\\s+dot\\s+[a-z]{2,})\\b`, 'gi'),
-];
 const FOLDERS = /((?:\\?\/)(?:home|Users)\\?\/|\b[a-z]:[\\/]+Users[\\/]+)[^\\/\s:"'`]+/gi;
-const SHORTEST = 4; // letters of a name that is cut out wherever it stands. Shorter ones are parts of common words
-
-/** Finds a name in any capitals, and however its parts are put together. */
-function finder(name) {
-    const parts = name.split(/[^\p{L}\p{N}]+/u).filter(part => part);
-    if (parts.join('').length < SHORTEST) return null;
-    return new RegExp(parts.join('(?:[\\s._+-]*|\\s+dot\\s+)'), 'giu');
-}
-
-const names = new Set(); // what stood before the @ of an address that was said: from then on it goes out alone too
+const LOGIN = /(?<![\w.+-])[\w.+-]+@[\w-]+(?![\w-]|\.\w)/g; // of a machine. With a dot after it, it is an address
 
 /**
- * Without home folders, e-mail addresses in any way of writing them, and names of the owner that are known.
+ * Without home folders, addresses and names of the owner that are known.
  * @param {string[]} known - names. there.mjs gives those of the user of that machine, which are no secret there.
  */
 export function withoutOwner(text, known = (process.env.MINDCRAFT_CLAUDE_NAMES ?? '').split('\n')) {
-    let clean = text.replace(FOLDERS, '~');
-    for (const address of ADDRESSES) {
-        clean = clean.replace(address, (_, name) => {
-            names.add(name.replace(/\s*[[({<]?\bdot\b[\])}>]?\s*/gi, '.'));
-            return '(an address)';
-        });
-    }
-    for (const name of [...known, ...names]) {
-        const found = finder(name);
+    let clean = withoutAddresses(text.replace(FOLDERS, '~').replace(LOGIN, '(an address)'));
+    for (const name of known) {
+        const found = nameFinder(name);
         if (found) clean = clean.replace(found, '(a name)');
     }
     return clean;
@@ -91,7 +64,7 @@ export function cleanResults(dir, known) {
     return readdirSync(dir, { recursive: true }).filter(name => /\.(json|jsonl|log|txt)$/.test(name)).filter(name => {
         const file = path.join(dir, name);
         const text = readFileSync(file, 'utf8');
-        const clean = known.map(finder).filter(found => found).reduce((text, found) => text.replace(found, '(a name)'), text);
+        const clean = known.map(nameFinder).filter(found => found).reduce((text, found) => text.replace(found, '(a name)'), text);
         if (clean !== text) writeFileSync(file, clean);
         return clean !== text;
     });
