@@ -88,7 +88,8 @@ this PC, so neither program ever decides by a visitor's address what they may se
   whole file of a film. A new answer or a film made again waits for a new yes, and what was allowed stays as it was. `public_yes.js`
   has the rules; the public program checks them itself, and does not even copy a film without a yes. A yes to a text that stays off does not count any more once that text would be shown.
 - **Live test games wait for one yes for all of them**, "Show live tests publicly", since they show the chat in the game. It is off until the owner clicks it.
-- **While `names` in the settings is empty the page stays off** until the owner turns it on themselves: nothing would hold their own name back. Their page says so beside the switch.
+- **The page is on only when the owner pressed "Turn on" themselves**: `on` and `sure` are both true. A new `settings.json` has neither, and no other change to it, such as a first name in `names`, turns the page on.
+  While `names` is empty nothing holds their own name back. The list on their page says so, above "Turn on".
 - If somebody took it over all the same, node (`--permission`, `public_start.js`) lets it read only `tests/wall`, the public folder and the docs of this
   repository, write only `state.json`, and start no program. It is not told the rest of the environment it is started from, in which there may be
   keys. The copies of films need ffmpeg, so `public_copies.js` makes them: it goes by the owner's settings, and the public program cannot tell it
@@ -101,9 +102,10 @@ this PC, so neither program ever decides by a visitor's address what they may se
 - A live picture is only of a game that the queue started, and so is the picture kept with a note. What a test was about shows only if the test said it.
 - **What stands in a picture or film is not checked.** The chat and the names in the game show as they are.
 
-**The owner's side** is on the pages on 8600: whether it is on, how many watch, and a switch that turns it off within half a second and cuts off
-films under way. "New, not public yet" opens the list of what waits, with "Show all of these publicly" above it, which asks a second time. Each note and film also has a
-box "Show publicly"; notes that were sent together go together. It writes `%LOCALAPPDATA%\mindcraft-plus-tests\public\settings.json`
+**The owner's side** is on the pages on 8600. The owner wants the live picture there and little else, so while the page is off there is only a small line at the end
+of the main page (what `/` shows): "Public page: off. Set up". While it is on, a short row at the top of each page says how many watch, with "Turn off", which works within half a second and cuts off
+films under way. "Set up" or "Open the list" opens the rest: "Turn on", the live tests, the names that are missing, and what waits, with "Show all of these publicly" above it, which asks a second time.
+While it is on, each note and film also has a box "Show publicly"; notes that were sent together go together. It writes `%LOCALAPPDATA%\mindcraft-plus-tests\public\settings.json`
 (`TEST_PUBLIC_DIR`): `on`, `sure`, `live`, `shown`, `places`, `own`, and by hand `names`, more words that must never show, and `address`, where the link leads. If the file
 cannot be read, the page is off.
 

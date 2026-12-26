@@ -1,6 +1,8 @@
 // The owner's side of the page for everyone (README.md): whether it is on, who watches, and what of the notes, films and wishes is
-// shown there. Nothing is before the owner said so. An element with data-public="<id of an item>", such as "ask 2026-..." or
-// "film ...", gets the check box, whatever page draws it.
+// shown there. Nothing is before the owner said so. The owner wants the live picture and little else, so while it is off there is only
+// one small line of it, at the end of the main page, and while it is on one short row at the top; all else is in the list they open.
+// While it is on, an element with data-public="<id of an item>", such as "ask 2026-..." or "film ...", gets the check box, whatever
+// page draws it.
 
 import { make, put } from '/make.js';
 
@@ -9,6 +11,7 @@ const SURE_MS = 1000;
 const KINDS = { ask: 'What you wrote', film: 'A film', wish: 'A wish' };
 let told = null;
 let drawn = '';
+let laid_out = '';
 let asked = null; // what "Yes, show these" is for
 
 const act = (text, does) => {
@@ -17,7 +20,11 @@ const act = (text, does) => {
     button.addEventListener('click', () => {
         button.disabled = true;
         put(problem, '');
-        does().catch(error => put(problem, error.message)).finally(() => { button.disabled = false; });
+        does().catch(error => {
+            panel.hidden = false; // the words for it are in there
+            draw();
+            put(problem, error.message);
+        }).finally(() => { button.disabled = false; });
     });
     return button;
 };
@@ -26,18 +33,30 @@ line.id = 'public';
 line.hidden = true;
 link.target = '_blank';
 link.rel = 'noopener';
-const turn = act('Turn off', () => ask({ on: !told.on }));
-const open = act('', () => { panel.hidden = !panel.hidden; draw(); return Promise.resolve(); });
+const turn_on = act('Turn on', async () => {
+    await ask({ on: true });
+    line.scrollIntoView({ block: 'nearest' }); // it has gone to the top, with the list
+});
+const turn_off = act('Turn off', async () => {
+    await ask({ on: false });
+    panel.hidden = true;
+    draw();
+});
+const open = act('', () => {
+    panel.hidden = !panel.hidden;
+    draw();
+    if (!panel.hidden) panel.scrollIntoView({ block: 'nearest' });
+    return Promise.resolve();
+});
 const live = make('input'), live_label = make('label', '', live, ' Show live tests publicly. They show the chat in the game, so also all that the bot says'), unnamed = make('p', 'look');
 live.type = 'checkbox';
 live.addEventListener('change', () => {
     ask({ live: live.checked }).catch(error => {
         live.checked = told.live;
-        put(unnamed, error.message);
+        put(problem, error.message);
     });
 });
-line.append(words, link, turn, make('small', '', 'A visitor may have saved what they saw.'), open, live_label, unnamed);
-document.querySelector('header').append(line);
+line.append(words, turn_off, open);
 
 const panel = make('section'), problem = make('p', 'bad'), all = act('', () => {
     // asked a second time, for those the owner had before them. What arrives now waits, and a double click does not say yes
@@ -58,8 +77,7 @@ const panel = make('section'), problem = make('p', 'bad'), all = act('', () => {
 panel.id = 'public_list';
 panel.hidden = true;
 problem.setAttribute('role', 'status');
-panel.append(make('p', '', 'Nothing you write and no film is on the public page before you say so here. What changes later, such as a new answer, waits for you again.'), all, sure, not_now, problem, lists);
-document.querySelector('header').after(panel);
+panel.append(unnamed, make('p', 'does_all', turn_on, link), make('p', '', 'Nothing you write and no film is on the public page before you say so here. What changes later, such as a new answer, waits for you again. A visitor may have saved what they saw.'), live_label, make('p', 'does_all', all, sure, not_now), problem, lists);
 
 const fresh = () => told.items.filter(({ stand }) => stand === 'new' || stand === 'more');
 
@@ -103,17 +121,20 @@ function row(item) {
 
 function draw() {
     if (!told) return;
-    const { on, running, watching, address, items } = told;
-    line.hidden = false;
-    put(words, `Public page: ${!on ? 'off' : running ? `on, ${watching} watching` : 'not started'}`);
+    const { on, running, watching, address, items, main } = told;
+    place(on);
+    line.hidden = !on && !['/', main].includes(location.pathname);
+    if (line.hidden) panel.hidden = true;
+    put(words, `Public page: ${!on ? 'off.' : running ? `on, ${watching} watching` : 'on, not started'}`);
     link.hidden = !address || !on || !running;
     if (address) link.href = address;
-    put(turn, on ? 'Turn off' : 'Turn on');
+    turn_off.hidden = !on;
+    turn_on.hidden = on;
     const many = fresh().length;
-    open.className = many ? 'waits' : '';
-    put(open, panel.hidden ? many ? `${many} new, not public yet` : 'What is public' : 'Close the list');
+    put(open, !panel.hidden ? 'Close the list' : on ? 'Open the list' : 'Set up');
+    open.setAttribute('aria-expanded', !panel.hidden);
     live.checked = told.live;
-    put(unnamed, told.unnamed ? `Your own name and the name you play under are not on the list of names that never show.${on ? '' : ' So the page stays off until you turn it on yourself.'} They belong into "names" in ${told.unnamed}` : '');
+    put(unnamed, told.unnamed ? `Your own name and the name you play under are not on the list of names that never show, so nothing holds them back. They belong into "names" in ${told.unnamed}` : '');
     all.hidden = !many || !!asked;
     sure.hidden = not_now.hidden = !asked;
     put(sure, `Yes, show these ${asked?.length}`);
@@ -132,13 +153,27 @@ function draw() {
         lists.replaceChildren(make('ul', '', ...fresh().map(row)), ...group('yes', 'Public now'), ...group('no', 'Kept private'));
     }
     document.querySelectorAll('[data-public]').forEach(drawAt);
+    const room = `${on} ${panel.hidden}`;
+    if (room !== laid_out) dispatchEvent(new Event('resize')); // the pictures take what is left of the window
+    laid_out = room;
+}
+
+/** Puts the line and the list to the top while the page is on, else to the end. */
+function place(on) {
+    const where = on ? 'top' : 'end';
+    if (line.dataset.at === where) return;
+    line.dataset.at = where;
+    if (on) {
+        document.querySelector('header').append(line);
+        document.querySelector('header').after(panel);
+    } else document.body.append(line, panel);
 }
 
 function drawAt(element) {
     const { public: id, together } = element.dataset;
     const item = told?.items.find(one => one.id === id);
     let box = element.querySelector(':scope > .public');
-    if (!item) return box?.remove();
+    if (!item || !told.on) return box?.remove();
     if (!box) {
         const check = make('input'), label = make('label', '', check, make('span'));
         check.type = 'checkbox';

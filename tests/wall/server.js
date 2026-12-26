@@ -590,6 +590,9 @@ export function serve(wall, port) {
         return JSON.parse(Buffer.concat(parts).toString());
     }
 
+    /** What / shows. */
+    const mainPage = () => wall.hasBigRun() ? '/film' : '/live';
+
     async function answer(req, res) {
         const { pathname } = new URL(req.url, 'http://127.0.0.1');
         const json = (value) => res.writeHead(200, { ...HEADERS, 'content-type': 'application/json' }).end(JSON.stringify(value));
@@ -601,12 +604,12 @@ export function serve(wall, port) {
         const [, what, one, two, three, name] = pathname.split('/').map(decodeURIComponent);
         if (pathname === '/public' && wall.for_all) {
             if (req.method === 'POST') await wall.for_all.change(await said(req, MOST_BODY), wall);
-            return json(await wall.for_all.told(wall));
+            return json({ ...wall.for_all.told(wall), main: mainPage() });
         }
         if (req.method === 'POST' && what === 'films') return json(await wall.noteFilm(one, two, await said(req, MOST_NOTE)));
         if (req.method !== 'GET') return res.writeHead(405).end();
         const jpeg = (body) => body ? res.writeHead(200, { ...HEADERS, 'content-type': 'image/jpeg' }).end(body) : res.writeHead(404, HEADERS).end();
-        const page = pathname === '/' ? wall.hasBigRun() ? '/film' : '/live' : pathname;
+        const page = pathname === '/' ? mainPage() : pathname;
         if (FILES[page]) {
             const [file, type] = FILES[page];
             return res.writeHead(200, { ...HEADERS, 'content-type': `${type}; charset=utf-8` }).end(readFileSync(path.join(here, 'page', file)));

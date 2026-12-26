@@ -23,6 +23,7 @@
 #whole { height: 34px; cursor: pointer; }
 #near { height: 74px; cursor: col-resize; }
 #hint { color: var(--quiet); font-size: .84rem; }
+#public_film:empty { display: none; }
 kbd { font: inherit; font-size: .8rem; border: 1px solid var(--edge); border-radius: 4px; padding: 0 5px; background: var(--card); color: var(--ink); }
 aside { display: grid; gap: 20px; min-width: 0; }
 aside #note label { margin-top: 4px; }
@@ -50,7 +51,7 @@ dd { margin: 0; }
 #notices_box { color: var(--warm); font-size: .9rem; min-width: 0; }
 #notices { padding: 2px 0 0 1.2em; list-style: none; display: grid; gap: 2px; }
 /* the picture in the whole window */
-.large header, .large #told, .large #version, .large aside, .large #older, .large #near, .large #hint, .large #chapters_box { display: none; }
+.large header, .large #told, .large #version, .large aside, .large #older, .large #near, .large #hint, .large #chapters_box, .large #public_film, .large #public, .large #public_list { display: none; }
 .large #film { grid-template-columns: minmax(0, 1fr); padding: 6px 10px; }
 #skipped { position: absolute; left: 12px; bottom: 12px; background: #0c100ed9; color: #e9efeb; border-radius: 6px; padding: 6px 12px; font-size: 1.05rem; }
 #full_label input { accent-color: var(--good); vertical-align: -1px; }
