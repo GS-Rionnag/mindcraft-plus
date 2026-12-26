@@ -147,6 +147,17 @@ test('finds a way from the very edge of a block with a vine over it', () => {
     assert.equal(status, 'found');
 });
 
+test('goes down a ladder of which it saw only the top, and not to look elsewhere', () => {
+    // an old mine: the goal is below, and the way back out of the tunnel is not seen to its end either
+    const unseen = '???????????|???????????|???????????';
+    const shaft = draw([...Array(6).fill(unseen), '###########|#########l#|###########', '###########|?   S     #|###########', '###########|?         #|###########', '###########|###########|###########'],
+        { l: 'ladder[facing=west]' });
+    const { status, moves, look } = plan({ ...shaft, goal: { x: 7.5, y: 1, z: 1.5, radius: 1 } });
+    assert.equal(status, 'partial');
+    assert.deepEqual(moves.at(-1).to, [9, 6, 1]);
+    assert.deepEqual([look.x, look.y, look.z], [9.5, 5.5, 1.5]);
+});
+
 test('climbs out through an open trapdoor over a ladder, not a shut one', () => {
     const hatch = (state) => draw(['####', 'Sl##', ' l##', ' t##', '   G'], { l: 'ladder[facing=west]', t: `oak_trapdoor[facing=west,half=bottom,open=${state}]` });
     found(hatch(true));
