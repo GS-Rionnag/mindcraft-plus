@@ -4,7 +4,7 @@ import { Planning } from '../../src/body/path/plan.js';
 import { SimWorld } from './helpers/sim_body.js';
 import { random } from './helpers/flooded.js';
 import { pits } from './helpers/pits.js';
-import { deepestFall, go, learnAll, near } from './helpers/travel.js';
+import { deepestFall, go, learnAll, longestHalt, near } from './helpers/travel.js';
 
 test('up steps, down steps and off a ledge', async () => {
     const world = new SimWorld();
@@ -219,3 +219,37 @@ for (const [name, bottom, below] of [['a pit', 52, 'air'], ['lava', 62, 'lava']]
         }
     });
 }
+
+test('goes into a house from the side, through a door that was shut', async () => {
+    // [side of the door, door along the wall, x, z, yaw]. The open door leaves only 0.8 blocks, so it has to go to the middle
+    for (const [facing, along, x, z, yaw] of [['east', 0, -0.76, 12.37, 90], ['north', -2, 9.3, 11.2, 30], ['north', 1, -10.4, 7.8, 200], ['south', 2, -9.6, -10.1, 0], ['west', -1, 6.1, 13.2, 170]]) {
+        const world = new SimWorld();
+        world.fill(-5, 64, -5, 5, 67, 5, 'oak_planks');
+        world.fill(-4, 64, -4, 4, 66, 4, 'air');
+        const at = { north: [along, 5], south: [along, -5], west: [5, along], east: [-5, along] }[facing];
+        for (const [y, half] of [[64, 'lower'], [65, 'upper']]) world.set(at[0], y, at[1], `oak_door half=${half} facing=${facing} open=false`);
+        const { reason, trace } = await go(world, [-2, 64, -1], { start: { x, z, yaw }, radius: 1 });
+        assert.equal(reason, null, `from ${x} ${z}`);
+        assert.ok(longestHalt(trace) < 40, `stood ${longestHalt(trace)} ticks, from ${x} ${z}`);
+    }
+});
+
+test('begun beside open stairs, held by the lower half of one', async () => {
+    const world = new SimWorld();
+    for (let i = 0; i < 10; i++) world.set(0, 64 + i, i, 'oak_stairs half=bottom facing=south');
+    world.fill(-1, 73, 10, 1, 73, 13, 'stone');
+    const before = ({ memory }) => learnAll(memory, world, [-4, 62, -6], [4, 77, 16]);
+    for (const x of [-0.16, 1.24]) for (const [yaw, to] of [[90, [0, 74, 12]], [0, [0, 64, -5]]]) {
+        const { trace, reason } = await go(world, to, { start: { x, y: 70.5, z: 6.12, yaw }, radius: 1, before });
+        assert.equal(reason, null);
+        assert.ok(deepestFall(trace) < 2, `fell from ${x}`);
+        assert.ok(trace.filter(({ keys }) => keys.includes('sneak')).length < 30);
+    }
+});
+
+test('walks off a block that burns, begun in the middle of it', async () => {
+    const world = new SimWorld();
+    world.set(0, 63, 0, 'magma_block');
+    const before = ({ memory }) => learnAll(memory, world, [-1, 62, -1], [1, 65, 1]);
+    for (const x of [0.5, 0.9]) near(await go(world, [8, 64, 5], { start: { x }, before }), [8, 64, 5]);
+});

@@ -1,6 +1,6 @@
 import { Planning } from '../path/plan.js';
 import { distance, flatDistance, yawTo } from './look.js';
-import { HURTS, isHidden, lineOver, swimOver, underSnow } from './ground.js';
+import { HURTS, isHidden, lineOver, swimOver, withInferred } from './ground.js';
 import { AT_ONCE, LEAST, chooseHeading } from './heading.js';
 import { AirSearch, SWIM_STATES, isDeep, swimLength, wayToLand, wayUp } from './air.js';
 
@@ -78,7 +78,7 @@ class Traveller {
         this.max_search = max_search;
         this.ctx = ctx;
         this.body = ctx.body;
-        this.memory = underSnow(ctx.body.memory);
+        this.memory = withInferred(ctx.body.memory);
         this.goal = goal;
         this.ignore = []; // points where looking taught nothing
         this.blocked = new Map(); // blocks a move to failed, and how often
@@ -109,7 +109,8 @@ class Traveller {
 
     hold(keys, on) {
         // it cannot tell which block holds it. Sneaking it does not go over the edge of that
-        if (this.guess && keys.some(key => WALK_KEYS.has(key))) keys = [...keys.filter(key => WALK_KEYS.has(key)), 'sneak'];
+        // A jump would be lost with that, and in water there is nothing to fall off
+        if (this.guess && !this.state?.in_water && !keys.includes('jump') && !this._amidGround() && keys.some(key => WALK_KEYS.has(key))) keys = [...keys.filter(key => WALK_KEYS.has(key)), 'sneak'];
         // let go of on an edge it would slide over, also when it seems to stand still: the edge holds it, not its speed
         if (!keys.length && this.held.includes('sneak') && this.state?.on_ground && (this.speed > 0.01 || this.guess || this._overDrop())) keys = ['sneak'];
         const text = keys.join() + (on ?? '');
@@ -332,7 +333,7 @@ class Traveller {
             let plan = planning.advance({ ms: this.speed < 0.02 && !walk_on ? REST_MS : THINK_MS });
             // a person does not stand for seconds to be sure of the best way, but goes and looks
             this.thinking.states++;
-            if (!plan && this.thinking.states > LONG_THOUGHT) plan = planning.soFar(this.thinking.states > 2 * LONG_THOUGHT);
+            if (!plan && !this.body.sees_all && this.thinking.states > LONG_THOUGHT) plan = planning.soFar(this.thinking.states > 2 * LONG_THOUGHT);
             if (plan) {
                 const end = this._follow(plan);
                 if (end !== undefined) return end;
@@ -970,14 +971,15 @@ class Traveller {
         const care = following && !ON_FOOT.has(following.type) && following.type !== 'swim';
         // in a jump or a fall one keeps looking where one goes
         // close to it, a small step turns the way to it a lot. There it looks to where the way goes on, and gets to it with the keys
-        const passing = left < 1.5 && state.on_ground && following && !care && !falling && !line?.rises.length && move.to[1] === following.to[1] ? moves.slice(this.index + 1).find(({ type, to }) => ON_FOOT.has(type) && flatDistance(middle(to), state) > 1.5) : null;
+        const open = left < 3 && (!!running || this._open(to));
+        const passing = left < 1.5 && line && state.on_ground && open && following && !care && !falling && !line?.rises.length && move.to[1] === following.to[1] ? moves.slice(this.index + 1).find(({ type, to }) => ON_FOOT.has(type) && flatDistance(middle(to), state) > 1.5) : null;
         const ahead = passing ? yawTo(state, middle(passing.to)) : yaw;
-        const calm = !running && line && !falling && !(care && left < 3) ? this._calmly(to) : null;
+        const calm = !running && line && !falling && !(care && left < 3) && (left >= 3 || open) ? this._calmly(to) : null;
         const side = calm || running?.aside ? this._sideKeys(to) : null;
         if (side) off = Math.abs(wrap(yaw - state.yaw - side.turn));
-        const beside = !running && !falling && left < NEAR && state.on_ground && this.aimed && Math.abs(wrap(yaw - this.aimed.yaw)) < 100;
+        const beside = !running && !falling && open && left < NEAR && state.on_ground && this.aimed && Math.abs(wrap(yaw - this.aimed.yaw)) < 100;
         const look = running ? running.yaw : calm ? calm.yaw : beside ? this.aimed.yaw : passing && Math.abs(wrap(ahead - yaw)) < 100 ? ahead : yaw;
-        if (!this.airborne || left > 1.5 || falling) this.aim(look, this._pitch(look, line), left < 3 ? 8 : 2.5);
+        if (!this.airborne || left > 1.5 || falling) this.aim(look, this._pitch(look, line), open ? 8 : 2.5);
 
         if (!state.on_ground && !state.in_water) {
             if (falling || this.airborne_to) return this._steerInAir(this.airborne_to ?? to);
@@ -1131,12 +1133,24 @@ class Traveller {
         return true;
     }
 
+    /** Whether it saw that one can go on down from the last rung of a ladder: more of it, water, or ground that is not far. */
+    _goesOnBelow([x, y, z]) {
+        for (let at = y - 1; at >= y - 4; at--) {
+            const block = this.world.get(x, at, z);
+            if (!block || HURTS.has(block.name)) return false;
+            if (block.climbable || block.liquid || block.top !== undefined) return true;
+        }
+        return false;
+    }
+
     /** Whether it saw that there is a fall that hurts under its middle, or lava. What it did not see there may well hold it. */
     _overDrop() {
         const [x, y, z] = blockOf(this.state);
         for (let at = y; at >= y - 4; at--) {
             const block = this.world.get(x, at, z);
-            if (!block || HURTS.has(block.name)) return !!block;
+            if (!block) return false;
+            // what it stands in or on hurts all over: its middle is no better than its edge, and it goes on out of that
+            if (HURTS.has(block.name)) return at < y && !(at === y - 1 && block.top !== undefined);
             if (block.top !== undefined || block.liquid) return false;
         }
         return true;
@@ -1185,14 +1199,36 @@ class Traveller {
         const { state } = this;
         const feet = Math.floor(state.y + 0.01);
         const holds = ([x, z]) => [feet, feet - 1].some(y => {
-            const top = this.world.get(x, y, z)?.top;
-            return top !== undefined && Math.abs(y + top - state.y) < 0.06;
+            const block = this.world.get(x, y, z);
+            if (block?.top === undefined) return false;
+            const above = y + block.top - state.y;
+            // of stairs it knows only the highest point, and it may be on the lower half
+            return Math.abs(above) < 0.06 || block.name.endsWith('_stairs') && Math.abs(above - 0.5) < 0.06;
         });
         const [mx, , mz] = blockOf(state);
         if (holds([mx, mz]) || !this._overDrop()) return null;
         const near = this._under().filter(holds);
         const away = ([x, z]) => Math.hypot(x + 0.5 - state.x, z + 0.5 - state.z);
         return near.sort((a, b) => away(a) - away(b))[0] ?? null;
+    }
+
+    /** Whether it knows ground around the block under its middle and no fall, so that there is hardly a hole in just that. */
+    _amidGround() {
+        const [x, y, z] = blockOf(this.state);
+        let holds = 0;
+        for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+            const at = { x: x + dx + 0.5, y: this.state.y, z: z + dz + 0.5 };
+            if (this._holdsUp(at, 1.1, 0)) holds++;
+            else if ((dx || dz) && this.world.get(x + dx, y - 1, z + dz)) return false;
+        }
+        return holds >= 4;
+    }
+
+    /** Whether a point is neither in a gap, such as a doorway, nor beside a drop. There it goes to the middle itself. */
+    _open({ x, y, z }) {
+        const wall = (dx, dz) => this._inTheWay(x + dx, y, z + dz);
+        if (this.world.get(Math.floor(x), y, Math.floor(z))?.top !== undefined || wall(0.6, 0) && wall(-0.6, 0) || wall(0, 0.6) && wall(0, -0.6)) return false;
+        return [-0.9, 0.9].every(dx => [-0.9, 0.9].every(dz => wall(dx, dz) || this._holdsUp({ x: x + dx, y, z: z + dz }, 1.1)));
     }
 
     /** It drifted off the straight line to a move further on: back to the nearest ones it had left out for that. */
@@ -1521,6 +1557,11 @@ class Traveller {
         }
         const up = move.to[1] > from[1];
         if (up ? state.y >= move.to[1] - 0.05 : state.y <= move.to[1] + 0.25) return this._done(move);
+        if (!up && this.index === this.moves.length - 1 && state.climbing && state.y <= move.to[1] + 0.7 && !this._goesOnBelow(move.to)) {
+            // sliding, it would be off the end before a key works
+            this.hold(['sneak']);
+            return Math.abs(this.velocity.y) < 0.02 ? this._done(move) : undefined;
+        }
         const yaw = wall ?? this.aimed?.yaw ?? state.yaw;
         this.aim(yaw, this.keep(up ? [-45, -5] : [30, 60]), 3);
         if (up) {
