@@ -14,7 +14,6 @@ import { createCanvas, loadImage } from 'canvas';
 import { WebSocketServer } from 'ws';
 import { Feedback } from './feedback.js';
 import { Films, sendFilm } from './films.js';
-import { History } from './history.js';
 import { Far, Here } from './machines.js';
 import { LiveVideo } from './video.js';
 import { workspaces } from './orca.js';
@@ -35,8 +34,7 @@ const FILES = { '/live': ['index.html', 'text/html'], '/page.js': ['page.js', 't
     '/asked': ['asked.html', 'text/html'], '/asked.js': ['asked.js', 'text/javascript'] };
 // workspaces that build tools: what they run is a check of those, whatever the bot does in it
 const TOOL_MAKERS = (process.env.TEST_WALL_TOOLS ?? 'test-wall,test-client').split(',');
-const MOST_BODY = 100000;
-const MOST_PICTURE = 3 * 1024 * 1024;
+const MOST_BODY = 4 * 1024 * 1024; // words, with the one picture they are about
 const MOST_NOTE = 24 * 1024 * 1024; // with the pictures that were drawn on
 const HEADERS = { 'content-security-policy': "default-src 'self'; img-src 'self' blob: data:; frame-ancestors 'none'", 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' };
 
@@ -53,11 +51,21 @@ async function small(body, width) {
     return new Promise((resolve, reject) => { canvas.toBuffer((error, data) => error ? reject(error) : resolve(data), 'image/jpeg', { quality: 0.75 }); });
 }
 
+/** What a page had on the screen when the owner began to write: {at, old, doing, keys, part, body}, the picture in body if it is one. */
+function whatWasSeen({ at, old, doing, keys, part, jpeg }) {
+    const words = (text, most = 400) => typeof text === 'string' ? text.slice(0, most) : null;
+    const body = Buffer.from(typeof jpeg === 'string' ? jpeg : '', 'base64');
+    return {
+        at: Number(at) || Date.now(), old: !!old, doing: words(doing), keys: Array.isArray(keys) ? keys.slice(0, 20).map(key => words(String(key), 40)) : null,
+        part: part ? { n: Number(part.n) || null, of: Number(part.of) || null, name: words(part.name), about: words(part.about) } : null,
+        ...body[0] === 0xff && body[1] === 0xd8 && { body },
+    };
+}
+
 export class Wall {
-    constructor({ machines = [new Here()], feedback = new Feedback(), history = new History(), who = workspaces, films = new Films(), recordings = new Recordings(), wishes = new Wishes() } = {}) {
+    constructor({ machines = [new Here()], feedback = new Feedback(), who = workspaces, films = new Films(), recordings = new Recordings(), wishes = new Wishes() } = {}) {
         this.machines = machines;
         this.feedback = feedback;
-        this.history = history;
         this.who = who;
         this.films = films;
         this.recordings = recordings;
@@ -130,6 +138,7 @@ export class Wall {
                 const key = `${machine.name}/${run.id}`;
                 if (!this.runs.has(key)) this.runs.set(key, { key, machine, now: null, looking: false });
                 Object.assign(this.runs.get(key), { run });
+                if (run.state === 'ended') this.runs.get(key).last = null;
             }
         }
         for (const entry of this.runs.values()) {
@@ -238,7 +247,7 @@ export class Wall {
         let wanted = null;
         for (const { tiles, big } of this.pages.values()) {
             if (!tiles[key]) continue;
-            // while the video comes, single pictures are only for going back in time
+            // while the video comes, single pictures are only there for when it breaks off
             const { fps, now_ms } = big === key && !this.video.comes(key) ? BIG : TILE;
             wanted = { width: Math.max(tiles[key], wanted?.width ?? 0), fps: Math.max(fps, wanted?.fps ?? 0), now_ms: Math.min(now_ms, wanted?.now_ms ?? Infinity) };
         }
@@ -290,22 +299,10 @@ export class Wall {
         for (const [socket, page] of this.pages) if (page.big === entry.key) this._tellBig(socket, page);
     }
 
-    /** Keeps the picture the owner stopped the video at, as sharp as they saw it. */
-    keepMoment(key, at, body) {
-        const entry = this.runs.get(key);
-        if (!entry || !(at > 0) || body.readUInt16BE(0) !== 0xffd8) throw new Error('This is no picture of a test that is known.');
-        const near = this.history.at(key, at);
-        const { doing, keys, health, food, at_place } = near && Math.abs(near.at - at) < 700 ? near : this._moment(entry);
-        const moment = { at, doing, keys, health, food, at_place, part: entry.view.part, old: false };
-        this.history.put(key, { ...moment, body });
-        return moment;
-    }
-
     _moment({ view, now }) {
         const { status } = now ?? {};
         const keys = status ? keyWords(status.down) : null; // null is not known
-        const at = status?.x === undefined ? null : [status.x, status.y, status.z].map(value => Math.round(value * 10) / 10);
-        return { doing: view.doing, keys, bot: status?.bot ?? null, health: status?.health ?? null, food: status?.food ?? null, at_place: at };
+        return { doing: view.doing, keys, bot: status?.bot ?? null, health: status?.health ?? null, food: status?.food ?? null };
     }
 
     _watchPicture(entry) {
@@ -316,11 +313,7 @@ export class Wall {
             if (!got) return entry.run.live ? Math.max(rest, 60) : 1500;
             entry.have = got.n;
             const body = got.type === 'image/jpeg' ? got.body : await small(got.body, width);
-            const { doing, keys, health, food, at_place } = this._moment(entry);
-            const { part } = entry.view;
-            const moment = { at: got.at, doing, keys, health, food, at_place, part, old: !!got.old };
-            const kept = this.history.add(entry.key, { ...moment, body });
-            const head = Buffer.from(JSON.stringify({ key: entry.key, at: got.at, old: !!got.old, kept: kept && moment }));
+            const head = Buffer.from(JSON.stringify({ key: entry.key, at: got.at, old: !!got.old }));
             const size = Buffer.alloc(4);
             size.writeUInt32BE(head.length);
             entry.last = Buffer.concat([size, head, body]);
@@ -360,44 +353,43 @@ export class Wall {
         if (page.big !== big) {
             page.big = big;
             page.big_told = null;
-            if (big) this._send(socket, { history: { key: big, moments: this.history.list(big) } });
             this._tellBig(socket, page);
         }
         this._look();
     }
 
-    /** Keeps a moment of a test for the owner, and sends it if asked to. */
-    async say({ key, at, text = null, send = true, id = null, ...told_test }) {
+    /**
+     * Keeps what the owner wrote to a test, with the picture they saw, and mails it. With the id of one that did not go out, that one is sent again.
+     * @param {Object} seen - what was on the screen when they began to write, with the picture as `jpeg`, or null
+     */
+    async say({ id = null, key, text, seen = null, ...told_test }) {
         let entry = id ? this.feedback.entries.find(kept => kept.id === id) : null;
-        // more words to one that is on its way already are a new one
-        const anew = !entry || !this.feedback.isUnsent(id) && !!text?.trim() && text.trim() !== entry.text;
-        const known = this.runs.get(key);
-        const when = Number(at) || Date.now();
-        if (anew && !known) {
-            // the test is gone from the list, and what was written to it is not
-            if (!text?.trim()) throw new Error('This test is not known any more.');
-            // which one it was the page still knows, or the moment that was marked before
-            const words = (name) => told_test[name] ? String(told_test[name]).slice(0, 400) : null;
-            const test = entry?.test ?? { about: words('about') ?? 'A test that is gone from the page', part: null, whose: words('whose'), session: words('session'), why: words('why'), machine: words('machine'), command: '' };
-            entry = this.feedback.keep({ at: when, text: String(text), test: { ...test, key: String(key ?? '').slice(0, 400) || test.key }, more: { key } });
-        } else if (anew) {
-            const { view, run, now } = known;
-            const moment = this.history.at(key, when);
-            const { port, token, ...told } = run;
-            entry = this.feedback.keep({
-                at: when, text: String(text ?? ''), moment, before: this.history.before(key, moment?.at ?? when, 5),
-                test: { key, about: view.about, part: moment?.part ?? view.part, whose: view.whose, session: view.session, why: view.why, machine: view.machine, command: (run.command ?? []).join(' ') },
-                more: { key, run: told, now },
-            });
+        if (id && !entry) throw new Error('This note is not known any more.');
+        if (!entry) {
+            if (!String(text ?? '').trim()) throw new Error('There are no words to send.');
+            const known = this.runs.get(key);
+            const moment = seen && whatWasSeen(seen);
+            const note = { at: moment?.at ?? Date.now(), text: String(text), moment };
+            if (known?.view) {
+                const { view, run, now } = known;
+                const { port, token, ...told } = run;
+                entry = this.feedback.keep({
+                    ...note, test: { key, about: view.about, part: moment?.part ?? view.part, whose: view.whose, session: view.session, why: view.why, machine: view.machine, command: (run.command ?? []).join(' ') },
+                    more: { key, run: told, now },
+                });
+            } else {
+                // the test is gone from the list, and what was written to it is not. Which one it was the page still knows
+                const words = (name) => told_test[name] ? String(told_test[name]).slice(0, 400) : null;
+                entry = this.feedback.keep({
+                    ...note, test: { key: String(key ?? '').slice(0, 400), about: words('about') ?? 'A test that is gone from the page', part: moment?.part ?? null, whose: words('whose'), session: words('session'), why: words('why'), machine: words('machine'), command: '' },
+                    more: { key },
+                });
+            }
         }
-        if (!entry) throw new Error('This moment is not known any more.');
+        const sending = this.feedback.send(entry.id);
         this._tellFeedback();
-        if (send) {
-            const sending = this.feedback.send(entry.id, anew ? null : text);
-            this._tellFeedback();
-            await sending;
-            this._tellFeedback();
-        }
+        await sending;
+        this._tellFeedback();
         return entry;
     }
 
@@ -527,10 +519,6 @@ export function serve(wall, port) {
         }
         const [, what, one, two, three, name] = pathname.split('/').map(decodeURIComponent);
         if (req.method === 'POST' && what === 'films') return json(await wall.noteFilm(one, two, await said(req, MOST_NOTE)));
-        if (req.method === 'POST' && what === 'moment') {
-            const { jpeg: picture } = await said(req, MOST_PICTURE);
-            return json(wall.keepMoment(`${one}/${two}`, Number(three), Buffer.from(String(picture), 'base64')));
-        }
         if (req.method !== 'GET') return res.writeHead(405).end();
         const jpeg = (body) => body ? res.writeHead(200, { ...HEADERS, 'content-type': 'image/jpeg' }).end(body) : res.writeHead(404, HEADERS).end();
         if (FILES[pathname]) {
@@ -554,13 +542,13 @@ export function serve(wall, port) {
                 if (film) return json(film);
             }
         }
-        if (what === 'moment') return jpeg(wall.history.at(`${one}/${two}`, Number(three))?.body);
         if (what === 'kept' && wall.feedback.entries.some(({ id, picture }) => id === one && picture)) return jpeg(readFileSync(path.join(wall.feedback.dir, one, 'picture.jpg')));
         return res.writeHead(404, HEADERS).end();
     }
 
     const sockets = new WebSocketServer({ noServer: true, maxPayload: 100000, perMessageDeflate: false });
     server.on('upgrade', (req, socket, head) => {
+        socket.on('error', () => {}); // whoever is refused may be gone before the answer
         const connect = { '/live': page => wall.connect(page), '/video': page => wall.video.connect(page) }[req.url];
         if (!connect || !ours(req, true)) return socket.end(`HTTP/1.1 ${connect ? '401 Unauthorized' : '404 Not Found'}\r\n\r\n`);
         sockets.handleUpgrade(req, socket, head, connect);

@@ -12,7 +12,7 @@ const video = new Video($('big_video'), () => drawBig());
 let connected = false;
 
 const tiles = new Map(); // key: {box, ...its parts}
-const pictures = new Map(); // key: {url, at, old}, the newest
+const pictures = new Map(); // key: {url, blob, at, old}, the newest
 const nows = new Map(); // key: {doing, keys, health, food, ...}
 const in_view = new Set();
 
@@ -68,12 +68,12 @@ function newTile(key) {
     const box = make('button', 'tile');
     box.type = 'button';
     box.dataset.key = key;
-    const tile = { box, image: make('img'), none: make('p', 'none'), time: make('span', 'mark time'), machine: make('span', 'mark'), age: make('span', 'mark'), older: make('span', 'mark', 'Older version'), doing: make('p', 'doing'),
+    const tile = { box, image: make('img'), none: make('p', 'none'), time: make('span', 'mark time'), machine: make('span', 'mark'), age: make('span', 'mark'), smooth: make('span', 'mark', 'Smooth video'), older: make('span', 'mark', 'Older version'), doing: make('p', 'doing'),
         about: make('p', 'about'), part: make('p', 'part'), bar: make('i'), who: make('p', 'who') };
     tile.image.alt = '';
     tile.image.hidden = true;
     tile.track = make('div', 'bar', tile.bar);
-    box.append(make('div', 'view', tile.image, tile.none, tile.time, make('div', 'marks', tile.machine, tile.age, tile.older), tile.doing), make('div', 'words', tile.about, tile.part, tile.track, tile.who));
+    box.append(make('div', 'view', tile.image, tile.none, tile.time, make('div', 'marks', tile.smooth, tile.machine, tile.age, tile.older), tile.doing), make('div', 'words', tile.about, tile.part, tile.track, tile.who));
     box.addEventListener('click', () => { location.hash = encodeURIComponent(key); });
     watcher.observe(box);
     tiles.set(key, tile);
@@ -84,7 +84,7 @@ const waits_since = new Map(); // since when a running test is on the page witho
 
 /** Why there is no picture, in words: a tile that is only black tells the owner nothing. */
 function noPicture(run) {
-    if (run.state === 'ended') return 'No picture of it was kept';
+    if (run.state === 'ended') return 'It is over. There is a picture only while a test runs';
     if (!run.sees) return 'This one cannot show a picture yet';
     if (!waits_since.has(run.key)) waits_since.set(run.key, Date.now());
     const waited = Date.now() - waits_since.get(run.key);
@@ -104,6 +104,8 @@ function drawTile(key) {
     put(tile.none, picture ? '' : noPicture(run));
     put(tile.machine, run.machine);
     tile.machine.hidden = !several();
+    tile.smooth.hidden = !run.video;
+    tile.smooth.title = 'Open it to see it move smoothly';
     tile.older.hidden = !run.version?.older;
     const attempt = attemptText(run.part);
     const text = attempt || partText(run.part && { ...run.part, about: run.part.about ? '' : null });
@@ -132,6 +134,14 @@ const SORTS = {
     whose: (a, b) => (a.whose ?? '').localeCompare(b.whose ?? '') || b.started - a.started,
 };
 const sifted = (run) => ($('tools').checked || !run.tool) && (!$('whose').value || run.whose === $('whose').value) && (!$('where').value || run.machine === $('where').value);
+
+/** How the open test is shown, in plain words. */
+function howShown(run) {
+    if (run.state !== 'runs' || !hasPicture(run)) return '';
+    if (!run.video) return 'This one has no smooth video, only single pictures';
+    if (!video.can) return 'This browser cannot play the smooth video, so there are only single pictures';
+    return video.shows ? 'Smooth video, a few seconds behind' : video.reason ? `The smooth video stopped: ${video.reason}` : 'The smooth video starts in a moment';
+}
 
 /** Whether there is, or will be, something to see. */
 const hasPicture = ({ game, sees }) => game && !!sees;
@@ -245,13 +255,13 @@ const plain = (text, does) => {
 
 /** What was begun to other tests than the one that is open, also when they are gone from the page. */
 function begunRows() {
-    return allBegun('live-').filter(([key, { text }]) => key !== `live-${big.key}` && !on_way.has(key.slice(5)) && text?.trim()).map(([key, { text, at, typed_at, note }]) => {
+    return allBegun('live-').filter(([key, { text }]) => key !== `live-${big.key}` && !on_way.has(key.slice(5)) && text?.trim()).map(([key, { text }]) => {
         const test = key.slice(5);
         const { about } = testOf(test);
         const row = make('div', '', make('b', '', text), make('p', '', `${about ? `${about}. ` : ''}You began this and did not send it`), not_sent.has(test) ? make('p', 'bad', `It could not be sent: ${not_sent.get(test)}`) : null,
             runs.has(test) ? plain('Go on writing', () => { location.hash = encodeURIComponent(test); }) : null, ' ',
-            plain('Send', () => { deliver(test, text, typed_at ?? at, note).catch(() => { /* it stands in the list */ }); }), ' ',
-            plain('Delete', () => { setBegun(key, null); not_sent.delete(test); drawNotes(); }));
+            plain('Send', () => { deliver(test, text).catch(() => { /* it stands in the list */ }); }), ' ',
+            plain('Delete', () => { setBegun(key, null); forgetSeen(test); not_sent.delete(test); drawNotes(); }));
         return make('li', '', row);
     });
 }
@@ -259,7 +269,7 @@ function begunRows() {
 function drawNotes() {
     const rows = begunRows();
     $('said').replaceChildren(...rows, ...notes.map(note => {
-        const words = make('div', '', make('b', '', note.text || 'This looks wrong'), make('p', '', `${note.test.about}${note.test.part ? `. ${partText(note.test.part)}` : ''}. ${new Date(note.at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}`));
+        const words = make('div', '', make('b', '', note.text || 'A note without words'), make('p', '', `${note.test.about}${note.test.part ? `. ${partText(note.test.part)}` : ''}. ${new Date(note.at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}`));
         if (note.answers.length) for (const { text } of note.answers) words.append(make('blockquote', '', text));
         else words.append(make('p', note.state === 'failed' ? 'bad' : '', `${STATES[note.state]}${note.problem ? `: ${note.problem}` : ''}`));
         // those to a film are sent from there, where they can still be changed
@@ -267,12 +277,12 @@ function drawNotes() {
         const picture = note.picture ? make('img') : null;
         if (picture) {
             picture.src = `/kept/${encodeURIComponent(note.id)}`;
-            picture.alt = 'The moment you marked';
+            picture.alt = 'What you saw when you wrote it';
             picture.loading = 'lazy';
         }
         return make('li', '', picture, words);
     }));
-    if (!notes.length && !rows.length) $('said').append(make('li', 'empty', 'Open a test and tell what looks wrong. The answers come here.'));
+    if (!notes.length && !rows.length) $('said').append(make('li', 'empty', 'Open a test and say what the agent should know. The answers come here.'));
 }
 
 /** What goes with the time. */
@@ -297,7 +307,7 @@ function showIn(tile, { url }) {
 
 // ---- one test, big ----
 
-const big = { key: null, moments: [], at: null, more: null, note: null, typed_at: null, strip: '' };
+const big = { key: null, more: null, test: null };
 
 function openBig(key) {
     if (big.key === key) return;
@@ -308,7 +318,7 @@ function openBig(key) {
         return look();
     }
     const words = begun(`live-${key}`);
-    Object.assign(big, { key, moments: [], at: null, more: null, note: words?.note ?? null, typed_at: words?.typed_at ?? null, strip: '', test: null });
+    Object.assign(big, { key, more: null, test: null });
     $('note_text').value = words?.text ?? '';
     put($('note_state'), on_way.has(key) ? 'Being sent' : words?.text ? 'You began this and did not send it.' : '');
     // a test that is gone from the list has nothing else to show, and what stood here was about another one
@@ -317,17 +327,12 @@ function openBig(key) {
     put($('big_who'), facts(whose, machine && `on ${machine}`));
     put($('big_doing'), '');
     $('big_picture').hidden = true;
-    for (const id of ['past', 'big_part_box', 'body_box']) $(id).hidden = true;
+    for (const id of ['big_part_box', 'body_box']) $(id).hidden = true;
     drawNotes();
-    $('strip').replaceChildren();
     if (!$('big').open) $('big').showModal();
     $('big').scrollTop = 0;
     look();
     drawBig();
-}
-
-function timeText(moment) {
-    return `${clock(moment.at)}, ${ago(Date.now() - moment.at)} ago`;
 }
 
 const KEYS = [['W'], ['A'], ['S'], ['D'], ['Shift'], ['Ctrl'], ['Space', 'wide'], ['Left button', 'wide'], ['Right button', 'wide']];
@@ -359,43 +364,32 @@ function drawBig() {
     }
     big.test = testOf(big.key);
     $('send').disabled = on_way.has(big.key);
-    const past = big.at !== null ? big.moments.find(({ at }) => at === big.at) : null;
-    const shown = past ?? nows.get(big.key);
-    const live = pictures.get(big.key);
+    const now = nows.get(big.key);
+    const picture = pictures.get(big.key);
     put($('big_about'), run.about);
     const time = run.state === 'ended' ? `${WORDS[run.how]}. ${run.reason}` : run.started ? `runs for ${length(Date.now() - run.started)}` : 'waits for its turn';
-    put($('big_who'), facts(whoText(run), `on ${run.machine}`, time));
+    put($('big_who'), facts(whoText(run), `on ${run.machine}`, time, picture?.old && !video.shows && `picture of ${ago(Date.now() - picture.at)} ago`, howShown(run)));
     drawVersion($('big_version'), run.version);
-    const newest = big.moments.at(-1);
-    const from_past = past ?? (run.state === 'ended' ? newest : null);
-    const url = from_past ? `/moment/${big.key.split('/').map(encodeURIComponent).join('/')}/${from_past.at}` : live?.url;
     const image = $('big_picture');
-    // the video is on top while it comes and the owner has not gone back
-    const moves = video.shows && !from_past;
+    // the video is on top while it comes
+    const moves = video.shows;
     $('big_video').hidden = !moves;
-    image.hidden = !url || moves;
-    if (url && image.getAttribute('src') !== url) image.src = url;
-    put($('big_no_picture'), url || moves ? '' : noPicture(run));
-    put($('big_doing'), (shown?.doing ?? run.doing ?? (run.state === 'ended' ? newest?.doing : '')) || '');
+    image.hidden = !picture || moves;
+    if (picture && image.src !== picture.url) image.src = picture.url;
+    put($('big_no_picture'), picture || moves ? '' : noPicture(run));
+    put($('big_doing'), now?.doing ?? run.doing ?? '');
 
-    $('past').hidden = !big.moments.length;
-    $('time').max = Math.max(0, big.moments.length - 1);
-    if (!past) $('time').value = $('time').max;
-    put($('time_text'), from_past ? timeText(from_past) : live?.old && !moves ? `Picture of ${clock(live.at)}` : 'Now');
-    $('live').hidden = !past || run.state === 'ended';
-    drawStrip();
-
-    const part = past?.part ?? run.part;
+    const { part } = run;
     $('big_part_box').hidden = !part;
     if (part) {
         put($('big_part_n'), part.of > 1 ? `Part ${part.n} of ${part.of}` : 'What it is about');
         put($('big_part'), [part.about ?? capital(part.name ?? ''), attemptText(part)].filter(text => text).join('. '));
         $('big_bar').style.width = `${100 * (run.state === 'ended' ? part.n : part.n - 1) / (part.of || 1)}%`;
     }
-    $('body_box').hidden = !(shown ?? from_past)?.keys;
-    drawKeys((shown ?? from_past)?.keys ?? []);
-    gauge('health', (shown ?? from_past)?.health);
-    gauge('food', (shown ?? from_past)?.food);
+    $('body_box').hidden = !now?.keys;
+    drawKeys(now?.keys ?? []);
+    gauge('health', now?.health);
+    gauge('food', now?.food);
     drawMore(run);
 }
 
@@ -414,39 +408,6 @@ function drawMore(run) {
     put($('lines'), more.lines.join('\n'));
 }
 
-/** A few pictures from all of the time that is kept, to find a moment by. */
-function drawStrip() {
-    const count = Math.min(10, big.moments.length);
-    const chosen = Array.from({ length: count }, (_, i) => big.moments[Math.round(i * (big.moments.length - 1) / Math.max(1, count - 1))]);
-    // not anew each second
-    const text = big.moments.length < 20 ? String(big.moments.length) : String(Math.floor(big.moments.at(-1)?.at / 10000));
-    if (big.strip === text) return;
-    big.strip = text;
-    $('strip').replaceChildren(...chosen.map(({ at }) => {
-        const button = make('button');
-        const image = make('img');
-        image.src = `/moment/${big.key.split('/').map(encodeURIComponent).join('/')}/${at}`;
-        image.alt = clock(at);
-        button.type = 'button';
-        button.title = clock(at);
-        button.append(image);
-        button.addEventListener('click', () => goTo(at));
-        return button;
-    }));
-}
-
-function goTo(at) {
-    big.at = at;
-    if (at !== null) $('time').value = big.moments.findIndex(moment => moment.at === at);
-    drawBig();
-}
-
-$('time').addEventListener('input', () => {
-    const i = Number($('time').value);
-    const last = i >= big.moments.length - 1;
-    goTo(last && runs.get(big.key)?.state === 'runs' ? null : big.moments[i]?.at ?? null);
-});
-$('live').addEventListener('click', () => goTo(null));
 $('big_close').addEventListener('click', () => { location.hash = ''; });
 // Esc leaves the text first, as on the page with films
 $('big').addEventListener('cancel', event => {
@@ -473,7 +434,7 @@ function testOf(key) {
 /** Every word goes to the browser's storage as it is written: Esc, Close and a reload must not cost one. */
 function remember() {
     const text = $('note_text').value;
-    setBegun(`live-${big.key}`, text.trim() ? { text, note: big.note, typed_at: big.typed_at, ...testOf(big.key), at: Date.now() } : null);
+    setBegun(`live-${big.key}`, text.trim() ? { text, ...testOf(big.key), at: Date.now() } : null);
 }
 
 async function say(what) {
@@ -483,23 +444,22 @@ async function say(what) {
 }
 
 /** Sends what was written to a test, from the open test or from the list. Only what was sent goes: the owner may write on meanwhile. */
-async function deliver(key, written, at, id) {
+async function deliver(key, written) {
     if (on_way.has(key)) throw new Error('It is being sent already.');
     const test = testOf(key);
     on_way.add(key);
     not_sent.delete(key);
     drawNotes();
     try {
-        const kept = await say({ key, at, text: written.trim(), id, ...test });
-        const words = begun(`live-${key}`);
-        if (words) setBegun(`live-${key}`, words.text === written ? null : { ...words, note: null });
+        const kept = await say({ key, text: written.trim(), seen: await (taking.get(key) ?? begun(`seen-${key}`)), ...test });
+        // what was written since then is still about the same picture
+        if ((begun(`live-${key}`)?.text ?? written) === written) {
+            setBegun(`live-${key}`, null);
+            forgetSeen(key);
+        }
         if (big.key === key) {
-            big.note = null;
             const more = $('note_text').value !== written && $('note_text').value.trim() ? ' What you wrote since then is not sent yet.' : '';
-            if (!more) {
-                $('note_text').value = '';
-                big.typed_at = null;
-            }
+            if (!more) $('note_text').value = '';
             put($('note_state'), kept.state === 'sent' ? `Sent to mindcraft+. The answer comes under "What you said".${more}` : `It is kept, but was not sent: ${kept.problem}. You can send it again under "What you said".`);
         }
     } catch (error) {
@@ -513,57 +473,40 @@ async function deliver(key, written, at, id) {
     }
 }
 
-/** The moment the owner sees now. */
-const seenAt = () => big.at ?? (video.shows ? Math.round(video.at) : null) ?? pictures.get(big.key)?.at ?? big.moments.at(-1)?.at ?? Date.now();
+// what was on the screen when words were begun, while the browser still makes text of the picture
+const taking = new Map();
 
-/** The video stands still at this picture: it is kept as sharp as it is, since the moments kept by themselves are a second apart. */
-async function keepSeen() {
-    const { key } = big;
-    const seen = big.at === null && await video.take();
-    if (!seen) return;
-    const jpeg = await new Promise(resolve => {
+function forgetSeen(key) {
+    taking.delete(key);
+    setBegun(`seen-${key}`, null);
+}
+
+/** Puts the picture that is on the screen now beside the words, with what goes on in it. Only this one is kept, and only until they are sent or deleted. */
+function keepSeen(key) {
+    const moves = key === big.key && video.shows;
+    const { blob, at, old } = moves ? { blob: video.take(), at: Math.round(video.at) } : pictures.get(key) ?? {};
+    const run = runs.get(key), now = nows.get(key);
+    const seen = { at: at ?? Date.now(), old: !!old, doing: now?.doing ?? run?.doing, keys: now?.keys, part: run?.part };
+    setBegun(`seen-${key}`, seen);
+    if (!blob) return;
+    const taken = Promise.resolve(blob).then(body => new Promise(resolve => {
         const reader = new FileReader();
-        reader.onload = () => resolve(reader.result.split(',')[1]);
-        reader.readAsDataURL(seen.body);
-    });
-    const answer = await fetch(`/moment/${key.split('/').map(encodeURIComponent).join('/')}/${seen.at}`, { method: 'POST', body: JSON.stringify({ jpeg }) }).catch(() => null);
-    if (!answer?.ok || big.key !== key) return;
-    const moment = await answer.json();
-    big.moments = [...big.moments.filter(({ at }) => at !== moment.at), moment].sort((a, b) => a.at - b.at);
+        reader.onload = () => resolve({ ...seen, jpeg: reader.result.split(',')[1] });
+        reader.onerror = () => resolve(seen);
+        reader.readAsDataURL(body);
+    })).catch(() => seen);
+    taking.set(key, taken);
+    taken.then(whole => {
+        if (taking.get(key) !== taken) return;
+        taking.delete(key);
+        setBegun(`seen-${key}`, whole);
+    }).catch(() => {});
 }
-
-function hold(at) {
-    if (big.moments.length) goTo(big.moments.reduce((best, moment) => Math.abs(moment.at - at) < Math.abs(best.at - at) ? moment : best).at);
-}
-
-$('wrong').addEventListener('click', async () => {
-    const { key } = big;
-    const at = seenAt();
-    await keepSeen();
-    hold(at);
-    $('wrong').disabled = true;
-    try {
-        const { id } = await say({ key, at, text: $('note_text').value, send: false, ...testOf(key) });
-        const words = begun(`live-${key}`);
-        if (words) setBegun(`live-${key}`, { ...words, note: id });
-        if (big.key !== key) return;
-        big.note = id;
-        put($('note_state'), `The moment of ${clock(at)} is kept. Say what is wrong, or send it as it is.`);
-        $('note_text').focus();
-    } catch (error) {
-        if (big.key === key) put($('note_state'), `It could not be kept: ${wrongWords(error)}`);
-    } finally {
-        $('wrong').disabled = false;
-    }
-});
 
 // who begins to write means what is on the screen then, not when they are done
 $('note_text').addEventListener('input', () => {
-    if (!$('note_text').value) big.typed_at = null;
-    else if (!big.typed_at) {
-        big.typed_at = seenAt();
-        keepSeen().catch(() => {}); // else the note has the picture of the nearest second
-    }
+    if (!$('note_text').value.trim()) forgetSeen(big.key);
+    else if (!begun(`live-${big.key}`)) keepSeen(big.key);
     remember();
 });
 
@@ -572,13 +515,13 @@ $('note').addEventListener('submit', event => {
     const { key } = big;
     const written = $('note_text').value;
     if (on_way.has(key)) return;
-    if (!written.trim() && !big.note) {
-        put($('note_state'), 'Write something first, or press "This looks wrong".');
+    if (!written.trim()) {
+        put($('note_state'), 'Write something first.');
         return;
     }
     $('send').disabled = true;
     put($('note_state'), 'Being sent');
-    deliver(key, written, big.typed_at ?? seenAt(), big.note).catch(() => { /* it is said beside the button */ });
+    deliver(key, written).catch(() => { /* it is said beside the button */ });
 });
 
 // ---- the server ----
@@ -605,15 +548,13 @@ function look() {
 
 function gotPicture(data) {
     const size = new DataView(data).getUint32(0);
-    const { key, at, old, kept } = JSON.parse(new TextDecoder().decode(new Uint8Array(data, 4, size)));
+    const { key, at, old } = JSON.parse(new TextDecoder().decode(new Uint8Array(data, 4, size)));
     const before = pictures.get(key);
-    const picture = { url: URL.createObjectURL(new Blob([new Uint8Array(data, 4 + size)], { type: 'image/jpeg' })), at, old };
+    const blob = new Blob([new Uint8Array(data, 4 + size)], { type: 'image/jpeg' });
+    const picture = { url: URL.createObjectURL(blob), blob, at, old };
     pictures.set(key, picture);
     if (before) setTimeout(() => URL.revokeObjectURL(before.url), 2000);
-    if (key === big.key) {
-        if (kept && kept.at > (big.moments.at(-1)?.at ?? 0)) big.moments.push(kept);
-        drawBig();
-    }
+    if (key === big.key) drawBig();
     if (tiles.has(key)) showIn(tiles.get(key), picture);
 }
 
@@ -647,10 +588,6 @@ function got(message) {
     }
     if (message.big?.key === big.key) {
         big.more = message.big;
-        drawBig();
-    }
-    if (message.history?.key === big.key) {
-        big.moments = message.history.moments;
         drawBig();
     }
     if (message.feedback) {

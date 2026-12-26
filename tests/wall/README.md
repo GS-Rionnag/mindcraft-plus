@@ -9,13 +9,13 @@ npm run wall          then open http://127.0.0.1:8600
 ```
 
 For whoever watches the client tests rather than reads their output. `/live` shows each test that runs, who waits, what ended and why,
-and one test big, with the keys the bot holds, its messages, the checks so far and the last minutes to go back to. It follows the
-system's dark or light theme. It is for testing only: nothing of it is in the mod or the bot, and it cannot act in a game.
+and one test big and live, with the keys the bot holds, its messages and the checks so far. It follows the system's dark or light theme.
+It is for testing only: nothing of it is in the mod or the bot, and it cannot act in a game.
 
-**What looks wrong.** "This looks wrong" keeps the moment on the screen, and "Send" mails it, with what was written, to the Home chat
-of the bot mindcraft+, which passes it on. The answer shows under "What you said". Each moment is a folder in
-`%LOCALAPPDATA%\mindcraft-plus-tests\feedback`, with the picture, up to five from the seconds before, and what was known of the test.
-They stay until someone deletes them. Words that are begun and not sent stay in the browser, by test, film and note, until they are sent
+**What the agent should know.** "Send" mails what was written to an open test to the Home chat of the bot mindcraft+, which passes it on.
+With it goes the one picture that was on the screen when the writing began, with its time and the part of the test. The answer shows under
+"What you said". Each note is a folder in `%LOCALAPPDATA%\mindcraft-plus-tests\feedback`, with that picture and what was known of the test.
+They stay until someone deletes them. Words that are begun and not sent stay in the browser, by test, film and note, those to a test with their picture, until they are sent
 or deleted by hand. Orca takes mail only from one of its own terminals, so the page uses the terminal it was started
 in, or makes one named "Test wall (mail)". Close that one only if you no longer wait for an answer.
 
@@ -89,7 +89,7 @@ agent works on.
 - `source.mjs` reads both, and the queue's tickets and slots. It also asks a running test for its picture and state, on a port of
   127.0.0.1 that only answers to the token in the test's file.
 - `server.js` asks only for what a page has on the screen: a tile once a second, the open test up to 12 times. With no page open it
-  does nothing. Pictures to go back to are in memory only, 30 MB a test and 240 MB in all, and gone when it ends.
+  does nothing. It keeps no pictures of a test but the newest, and that one only while the test runs.
 - **Pictures** come from the window of the game, if it has one: `window.ps1` has Windows draw it into a picture (`PrintWindow`), read only,
   without focus and also when it is covered. It takes a window only if its game was started by the build of the mod, is connected to a process
   of the run, and that run's process is not a younger one with the same number. So every branch shows, and the owner's own game never does. A game without a window gives them by the op `view` of the test mod, or, where that is missing, as screenshots.
@@ -97,7 +97,7 @@ agent works on.
   ssh connection of its own. `page/video.js` decodes it with WebCodecs and holds each picture back for 1.3 to 3 seconds, so that they
   come evenly also when the line does not: the owner prefers that to a short delay. The page says ten times a second what has arrived, and the
   game leaves pictures out before it encodes them when more than 1.5 seconds are on their way. There is one video at a time, `video.js` shares it between pages. It stops when the test is closed or the tab
-  is out of sight. Other tiles, and games without a video, have single pictures. What the owner stops at is kept as sharp as it was seen.
+  is out of sight. Other tiles, and games without a video, have single pictures. A note takes the picture of the video that was on the screen, as sharp as it was seen.
   How well it goes is in `data-video` of the canvas. `pretend_video.mjs` is a made-up test with a video of numbered pictures.
 - **Whose a run is** comes from Orca, also from that of paired computers: by the name of the workspace, else by the agent that started it. A
   copy of the code that Orca does not know is called by its folder.

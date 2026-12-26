@@ -1,6 +1,6 @@
 // The opened test as a video: H.264 packets from the server, decoded by the browser and drawn on a canvas.
 //
-// The owner wants it even, and does not mind a delay (2026-12-25). so each picture waits more than a second, and longer on an uneven line:
+// The owner wants it even, and does not mind a delay (2026-12-25). So each picture waits more than a second, and longer on an uneven line:
 // a hiccup of the line is over before the pictures run out. All are shown at the pace they were drawn in.
 
 const LEAST_MS = 1300; // that a picture waits, more than the quickest one, so that the next ones come evenly
@@ -49,6 +49,8 @@ export class Video {
         this.changed = changed;
         this.key = null;
         this.shows = false;
+        this.can = 'VideoDecoder' in globalThis;
+        this.reason = null; // why none comes, if that is known
     }
 
     /** Shows this run, or nothing if key is null. */
@@ -56,7 +58,8 @@ export class Video {
         if (key === this.key) return;
         this._stop();
         this.key = key;
-        if (key && 'VideoDecoder' in globalThis) this._start();
+        this.reason = null;
+        if (key && this.can) this._start();
     }
 
     _start() {
@@ -159,6 +162,7 @@ export class Video {
                     this._closeDecoder();
                     this._askForKey();
                     if (++this.faults > 5) { // this browser cannot, and the single pictures go on
+                        this.can = false;
                         this._stop();
                     }
                 },
@@ -211,14 +215,10 @@ export class Video {
         this.drawn++;
         picture.close();
         this.since ??= performance.now();
+        this.reason = null;
         this._shown(true);
     }
 
-    /** The picture on the screen as a sharp JPEG: {at, body}. null when none shows. */
-    async take() {
-        if (!this.shows) return null;
-        const { at } = this;
-        const body = await new Promise(resolve => { this.canvas.toBlob(resolve, 'image/jpeg', 0.92); });
-        return body && { at: Math.round(at), body };
-    }
+    /** The picture that is on the screen at the call, as a sharp JPEG. */
+    take() { return new Promise(resolve => { this.canvas.toBlob(resolve, 'image/jpeg', 0.92); }); }
 }
