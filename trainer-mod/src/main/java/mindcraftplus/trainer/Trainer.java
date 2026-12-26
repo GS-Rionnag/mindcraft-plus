@@ -208,7 +208,8 @@ public final class Trainer implements ClientModInitializer {
             int right = graphics.guiWidth() - 4, width = minecraft.font.width(time);
             graphics.nextStratum();
             graphics.fill(right - width - 18, 3, right, 17, BACK);
-            graphics.fill(right - width - 14, 7, right - width - 8, 13, RED);
+            graphics.fill(right - width - 13, 7, right - width - 9, 13, RED); // a round dot
+            graphics.fill(right - width - 14, 8, right - width - 8, 12, RED);
             graphics.text(minecraft.font, time, right - width - 3, 6, WHITE);
             if (task != null && minecraft.screen == null && minecraft.options.keyPlayerList.isDown()) panel(graphics, minecraft, task.title(), task.text(), keyName() + " ends the recording.");
         } else if (!title.isEmpty() && minecraft.screen == null) {

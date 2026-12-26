@@ -18,9 +18,9 @@ import org.lwjgl.glfw.GLFW;
  */
 public final class Load implements ClientModInitializer {
     private static final int W = 87, D = 68;
-    private final double[] pictures = new double[200_000]; // milliseconds from one to the next
+    private final double[] pictures = new double[2_000_000]; // milliseconds from one to the next
     private int measured;
-    private long last, sent, ticks;
+    private long last, sent, ticks, handling, handled;
     private double owed, x, y;
     private int each, asked = -1, keys;
     private boolean down;
@@ -57,6 +57,7 @@ public final class Load implements ClientModInitializer {
         var callback = GLFW.glfwSetCursorPosCallback(window, null);
         GLFW.glfwSetCursorPosCallback(window, callback);
         // not all of them after a halt: a mouse would not have waited either
+        long before = System.nanoTime(), first = sent;
         for (owed = Math.min(owed + each * ms / 1000, each / 4.0); owed >= 1; owed--) {
             // the test knows this row, so it sees when one is missing or changed
             sent++;
@@ -64,6 +65,9 @@ public final class Load implements ClientModInitializer {
             y += sent * 104729 % 7 - 3;
             callback.invoke(window, x, y);
         }
+        handling += System.nanoTime() - before;
+        handled += sent - first;
+        last = System.nanoTime(); // the time of a picture is told without its movements, which are told by themselves
     }
 
     private void talk(Path game) {
@@ -79,10 +83,11 @@ public final class Load implements ClientModInitializer {
             Arrays.sort(sorted);
             System.gc();
             long used = Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory();
-            Files.writeString(game.resolve("load-says.txt"), String.format("{\"answers\":%d,\"pictures\":%d,\"mean\":%.4f,\"half\":%.4f,\"p95\":%.4f,\"p99\":%.4f,\"memory\":%d,\"sent\":%d,\"keys\":%d}",
-                asked, measured, Arrays.stream(sorted).average().orElse(0), at(sorted, 0.5), at(sorted, 0.95), at(sorted, 0.99), used, sent, keys));
+            Files.writeString(game.resolve("load-says.txt"), String.format("{\"answers\":%d,\"pictures\":%d,\"mean\":%.4f,\"half\":%.4f,\"p95\":%.4f,\"p99\":%.4f,\"movement\":%.3f,\"memory\":%d,\"sent\":%d,\"keys\":%d}",
+                asked, measured, Arrays.stream(sorted).average().orElse(0), at(sorted, 0.5), at(sorted, 0.95), at(sorted, 0.99), handled == 0 ? 0 : handling / 1000.0 / handled, used, sent, keys));
             asked = ask;
             measured = 0;
+            handling = handled = 0;
             last = System.nanoTime();
         } catch (IOException | NumberFormatException later) {
             // the test is just writing it

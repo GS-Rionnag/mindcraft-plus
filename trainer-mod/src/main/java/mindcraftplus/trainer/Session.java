@@ -153,7 +153,7 @@ final class Session {
     private int depth;
     private double beforeX, beforeY, gatheredX, gatheredY;
     private double cursorX = Double.NaN, cursorY = Double.NaN; // where the reader of the file takes the mouse to be
-    private boolean moving; // the event handled now is a movement
+    private boolean unseen = true; // the game has gathered movements for the next picture that are not in the recording: from before it began, or from a menu
 
     private void begins(boolean recorded) {
         if (depth == handled.length) handled = Arrays.copyOf(handled, 2 * depth);
@@ -180,7 +180,10 @@ final class Session {
         screen();
         boolean records = !shown.equals(OTHER);
         begins(records);
-        if (!records) return;
+        if (!records) {
+            unseen = true;
+            return;
+        }
         MouseHandlerReader reader = (MouseHandlerReader) minecraft.mouseHandler;
         beforeX = minecraft.mouseHandler.xpos();
         beforeY = minecraft.mouseHandler.ypos();
@@ -358,7 +361,10 @@ final class Session {
         ignoreRest();
         LocalPlayer player = minecraft.player;
         if (player != null && !shown.equals(OTHER)) {
-            if (!minecraft.isWindowActive() || !minecraft.mouseHandler.isMouseGrabbed()) {
+            if (unseen) { // so where the view is now cannot come out of what is written
+                timed(FREE);
+                view();
+            } else if (!minecraft.isWindowActive() || !minecraft.mouseHandler.isMouseGrabbed()) {
                 timed(FREE);
             } else if (player.getYRot() == yaw && player.getXRot() == pitch) {
                 timed(PICTURE);
@@ -370,6 +376,7 @@ final class Session {
                 disk.f32(pitch);
             }
         }
+        if (minecraft.screen == null || !shown.equals(OTHER)) unseen = false;
         long now = System.nanoTime() / 1000;
         if (now - handedOver < HAND_OVER) return;
         handedOver = now;
