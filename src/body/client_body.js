@@ -44,6 +44,7 @@ export class ClientBody extends EventEmitter {
         // what see-all shows is never noted, and corrects no note
         notes.block = (x, y, z) => this.sight_memory.get(x, y, z);
         notes.nearest = (...args) => this.sight_memory.nearest(...args);
+        this.early = []; // what was seen, told before the state that says the player is there. The notes would miss it
         this.left_at = null; // the block the bot had the crosshair on when it was done, until the owner looks at something else
         this.sight_memory.on('seen', seen => notes.see(seen));
         link.on('connected', hello => {
@@ -62,6 +63,7 @@ export class ClientBody extends EventEmitter {
                 this.memory.enter(event.world, event.dimension);
                 this.sight_memory.enter(event.world, event.dimension); // the notes go by it, also while see-all is on
                 this.notes.enter(event.world, event.dimension);
+                for (const seen of this.early.splice(0)) if (seen.world === event.world && seen.dimension === event.dimension) notes.see(seen);
                 this._doubt(event);
                 // its own death, seen to happen. With the program started while dead it does not know when that was
                 if (!event.dead) this.notes.stand(event);
@@ -69,6 +71,7 @@ export class ClientBody extends EventEmitter {
                 this.state = event.creature ? { ...event, creature: named(event.creature) } : event;
                 this.emit('state', this.state);
             } else if (event.event === 'seen') {
+                if (!this.sees_all && (event.world !== this.state?.world || event.dimension !== this.state.dimension)) this.early.push(event);
                 this.memory.learn({ ...event, entities: event.entities?.map(named) });
             } else if (event.event === 'vision') {
                 this._vision(event);

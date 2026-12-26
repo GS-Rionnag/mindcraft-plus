@@ -86,6 +86,30 @@ test('a door that went while it was away is told once, and what is still there i
     assert.deepEqual(next.notes.news, []);
 });
 
+test('what came into view before the mod said which world this is counts too', async t => {
+    const dir = await known(t);
+    /** The game connects, and the first glance is told before the state. */
+    const connect = (blocks, vision = {}) => {
+        const link = Object.assign(new EventEmitter(), { giveUp() {} }), notes = new Notebook(dir);
+        opened.push(notes);
+        new ClientBody(link, notes);
+        link.emit('connected', { player: 'Me', ...vision });
+        const list = Object.entries(blocks);
+        link.emit('event', { event: 'seen', world: OWN, dimension: 'overworld', types: list.map(([, text]) => kindOf(text)), cells: list.flatMap(([at], i) => [i, ...at.split(',').map(Number)]) });
+        for (let i = 0; i < 2; i++) link.emit('event', { event: 'state', world: OWN, dimension: 'overworld', x: 0.5, y: 64, z: 0.5, dead: false, bot: false, target: null });
+        return notes;
+    };
+    const day = async (...how) => {
+        const notes = connect(...how);
+        await notes.saved();
+        return notes.news.map(text => text.replace(/ at \(.*/, ''));
+    };
+    assert.deepEqual(await day(gone(DOOR), { see_all: true, vision_id: 1 }), [], 'nothing of see-all');
+    assert.deepEqual(await day(gone(DOOR)), ['At "home" the oak_door']);
+    assert.deepEqual(await day(DOOR), [], 'somebody put in another, which it learns');
+    assert.deepEqual(await day(gone(DOOR)), ['At "home" the oak_door']);
+});
+
 test('each thing is told once, whichever half is seen first, and one that is another kind now is told as that', async t => {
     const dir = await known(t);
     const { notes, see } = start(t, dir);
