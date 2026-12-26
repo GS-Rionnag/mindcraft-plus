@@ -151,3 +151,23 @@ export function isHidden(world, state, [x, y, z]) {
         return false;
     });
 }
+
+/**
+ * The strip of ground right behind a step down. The edge hides it until it is nearly underfoot, and by then it is under the picture of
+ * whoever looks ahead. A person walks on over it: they see the edge, the air over the strip and the ground right beyond it, and come down
+ * there. Only when all of that was seen, for a step of one block and a strip one block wide, is it taken for ground like that beyond. Never for air.
+ * If there is a hole after all, it goes over it: it leaves the edge at a walk and is down only beyond. From two blocks up it would not, since it
+ * is careful there and drops right beside the edge.
+ * @returns {Object | null} the block as it has to be, with guessed: true.
+ */
+export function behindStep(world, x, y, z) {
+    const air = (ax, ay, az) => { const block = world.get(ax, ay, az); return !!block && block.top === undefined && !block.liquid && !HURTS.has(block.name); };
+    const ground = (block) => isOpaque(block) && !block.liquid && !HURTS.has(block.name);
+    if (!air(x, y + 1, z) || !air(x, y + 2, z)) return null;
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        if (!air(x + dx, y + 1, z + dz)) continue;
+        const beyond = world.get(x + dx, y, z + dz);
+        if (ground(beyond) && ground(world.get(x - dx, y + 1, z - dz)) && air(x - dx, y + 2, z - dz)) return { ...beyond, x, y, z, guessed: true };
+    }
+    return null;
+}

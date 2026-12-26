@@ -242,11 +242,31 @@ test('the view rests at one height for a whole slope, tunnel or staircase, and d
     }
 });
 
-test('the eyes go down before a step down, so that it runs down a slope without a stop', async () => {
-    const result = await go(new SimWorld((x, z) => 90 - Math.max(0, Math.floor((z - 20) / 3))), [0, 80, 55], { start: { y: 91 } });
-    near(result, [0, 80, 55]);
-    const at_edge = result.trace.find(state => state.z > 22.7); // the first step down is at 23
-    assert.ok(at_edge.pitch > 20, `it looks ${at_edge.pitch} degrees down at the first edge`);
+test('on a hill the eyes stay near the horizon, and it runs down without a stop', async () => {
+    for (const every of [3, 5, 9]) {
+        const world = new SimWorld((x, z) => 90 - Math.max(0, Math.floor(z / every))), y = 91 - Math.floor(50 / every);
+        const result = await go(world, [0, y, 50], { start: { y: 91 } });
+        near(result, [0, y, 50]);
+        const walk = result.trace.slice(45).map(state => state.pitch);
+        const mean = walk.reduce((sum, pitch) => sum + pitch, 0) / walk.length;
+        assert.ok(mean < 15, `a step every ${every} blocks: it looks ${mean.toFixed(0)} degrees down`);
+        assert.ok(result.trace.length < 280, `a step every ${every} blocks: ${result.trace.length} states`);
+    }
+});
+
+test('it does not fall into a hole that a step down hides', async () => {
+    // a trench one block wide and 12 deep right behind each step, which shows only from the edge
+    for (const drop of [1, 2]) for (const x of [0, 9]) {
+        const level = (z) => 110 - drop * Math.max(0, Math.floor((z - 3) / 6));
+        const world = new SimWorld((_, z) => z > 1 && level(z) !== level(z - 1) ? level(z) - 12 : level(z));
+        const body = new SimBody(world, { y: 111 });
+        let left = 300;
+        const ctx = { body, check() {}, nextState: () => left-- > 0 ? body.nextState() : Promise.reject(new Error('enough')) };
+        await body.takeControl();
+        await travel(ctx, () => ({ x: x + 0.5, y: level(29) + 1, z: 29.5, radius: 1 })).catch(error => { if (error.message !== 'enough') throw error; });
+        body.stop();
+        for (const state of body.trace) assert.ok(state.y > level(Math.floor(state.z)) - 1, `it fell in at ${state.z.toFixed(1)}, steps of ${drop}`);
+    }
 });
 
 test('past the corner of a flight of steps is no straight line up it', () => {

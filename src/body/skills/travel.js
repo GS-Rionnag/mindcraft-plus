@@ -1,6 +1,6 @@
 import { Planning } from '../path/plan.js';
 import { distance, flatDistance, yawTo } from './look.js';
-import { HURTS, isHidden, lineOver, swimOver } from './ground.js';
+import { HURTS, behindStep, isHidden, isOpaque, lineOver, swimOver } from './ground.js';
 import { AirSearch, SWIM_STATES, isDeep, swimLength, wayToLand, wayUp } from './air.js';
 import { runView } from './run_view.js';
 import { person } from '../practice/limits.js';
@@ -80,6 +80,7 @@ class Traveller {
         this.states = 0; // since it set out
         this.low_until = 0; // the state up to which the first look goes on
         this.came = 0; // blocks since it set out
+        this.roof = false; // whether there is one over it
         this.up_to = 0; // how far it has come when the view goes down again after a look up
         this.deep_to = 0; // how far it has come when a view lower than that comes up to it
         this.low_to = 0; // how far it has come when the view goes up again
@@ -99,11 +100,13 @@ class Traveller {
         // for finding air. A way that failed on foot may still do
         this.waters = { get: (x, y, z) => { const key = `${x},${y},${z}`; return this.felt.get(key) ?? this.memory.get(x, y, z) ?? this.been.get(key); } };
         this.own = new Map(); // what must be where the body is, seen or not. It counts more than an old look
+        // what it saw, and what it would have to have seen
+        const seen = { get: (x, y, z) => this.own.get(`${x},${y},${z}`) ?? this.memory.get(x, y, z) };
         this.world = {
             get: (x, y, z) => {
                 const key = `${x},${y},${z}`;
                 // a way that failed twice is not tried a third time
-                return this.blocked.get(key) >= 2 ? { x, y, z, name: 'barrier', bottom: 0, top: 1 } : this.own.get(key) ?? this.memory.get(x, y, z);
+                return this.blocked.get(key) >= 2 ? { x, y, z, name: 'barrier', bottom: 0, top: 1 } : seen.get(x, y, z) ?? behindStep(seen, x, y, z);
             },
         };
     }
@@ -1031,9 +1034,10 @@ class Traveller {
         this.states++;
         this.came += this.speed;
         const { look } = plan;
+        // what an edge hides comes into view by walking on, not by looking down
         const unseen = plan.status === 'partial' && !this.body.sees_all && flatDistance(look, state) < 12 &&
-            Math.abs(wrap(yawTo(state, look) - yaw)) < 40 && !this.memory.get(...blockOf(look));
-        let [low, high] = this._towardsBelow(runView(this.view, line?.rises[0] < 4 || this.came < this.up_to, this._goesDown(), this.came < this.deep_to));
+            Math.abs(wrap(yawTo(state, look) - yaw)) < 40 && !this.memory.get(...blockOf(look)) && !this._behindKnown(blockOf(look));
+        let [low, high] = this._towardsBelow(runView(this.view, line?.rises[0] < 4 || this.came < this.up_to, this._staysLow(), this.came < this.deep_to));
         // a way to something high up, such as a ladder, shows only with the head up
         const up = goal.y - state.y > 2 && flatDistance(goal, state) < 20 ? Math.atan2(goal.y - state.eye, flatDistance(goal, state)) * 180 / Math.PI : -90;
         const most = Math.max(IN_VIEW - up, -15);
@@ -1065,9 +1069,13 @@ class Traveller {
         else this.low_to = this.came + this.view.run_view_slope_blocks;
     }
 
-    /** Whether the way goes down, or did a few steps ago. The view rests lower for the whole slope, and does not go down at every step. */
-    _goesDown() {
+    /**
+     * Whether the way goes down in a tunnel, or did a few steps ago, or it had to look down there. The view rests lower for the whole of it
+     * and does not go down at every step. Under the sky there is no need: what a step down hides is known by behindStep.
+     */
+    _staysLow() {
         const { state, moves } = this;
+        if (!this._underRoof()) return false;
         const far = this.came < this.low_to ? 2 * DOWN_FAR : DOWN_FAR; // up again only for a longer stretch
         for (let i = this.index; i < moves.length; i++) {
             if (flatDistance(middle(moves[i].to), state) > far) break;
@@ -1077,6 +1085,16 @@ class Traveller {
             }
         }
         return this.came < this.low_to || this.states < this.low_until;
+    }
+
+    /** In a tunnel there is nothing to see further on, and round each bend is more ground not seen yet. */
+    _underRoof() {
+        const [x, y, z] = blockOf(this.state);
+        const over = [2, 3, 4].map(up => this.memory.get(x, y + up, z));
+        // what is over it at a bend is often not seen yet, and then it is as it was a step before
+        if (over.some(isOpaque)) this.roof = true;
+        else if (over.every(block => block)) this.roof = false;
+        return this.roof;
     }
 
     /** In the air: forwards, back or sideways, whatever brings it down on a point. */
