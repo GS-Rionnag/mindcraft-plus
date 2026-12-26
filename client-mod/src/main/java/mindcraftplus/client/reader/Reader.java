@@ -59,6 +59,7 @@ public final class Reader {
             item.addProperty("slot", slot);
             item.addProperty("name", Sight.name(BuiltInRegistries.ITEM.getKey(stack.getItem())));
             item.addProperty("count", stack.getCount());
+            if (stack.getComponentsPatch().isEmpty()) item.addProperty("plain", true); // no name, enchantment or wear
             if (stack.getItem() instanceof BlockItem) item.addProperty("block", true);
             if (stack.has(DataComponents.CONSUMABLE)) item.addProperty("food", true);
             FoodProperties fills = stack.get(DataComponents.FOOD);

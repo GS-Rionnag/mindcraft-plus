@@ -53,7 +53,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** Puts the parts together: who has control, what Node asks for, and what the owner sees. Runs on the game's thread. */
 public final class MindcraftClient implements ClientModInitializer {
-    private static final int PROTOCOL = 19;
+    private static final int PROTOCOL = 23;
     private static JsonObject lastState; // as Node was told it
     private static LocalPlayer died; // the one that asked for a new life, until there is a new one
     private static final int PRESS = 1; // as GLFW has it
@@ -489,6 +489,9 @@ public final class MindcraftClient implements ClientModInitializer {
             case "click" -> {
                 return screens.click(minecraft, id, request.get("slot").getAsInt(), request.get("button").getAsString(),
                     request.get("shift").getAsBoolean(), request.get("times").getAsInt());
+            }
+            case "click_offer" -> {
+                return screens.clickOffer(minecraft, id, request.get("offer").getAsInt());
             }
             case "close_screen" -> {
                 return screens.close(minecraft);

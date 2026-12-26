@@ -477,6 +477,93 @@ test('a carrot is eaten where there are blocks all around', async () => {
     }
 });
 
+/** placeHere with real sight lines, beside water with only some ground: {status, message, placed, aims}. blocks: what stands there. */
+async function placing(ground, blocks, { off: [ox, oy, oz] = [0, 0, 0], state } = {}) {
+    const sim = new SimWorld(() => 63 + oy);
+    if (ground) {
+        sim.fill(ox - 5, oy + 62, oz - 5, ox + 5, oy + 63, oz + 5, 'water');
+        for (const [x, z] of [[-1, 0], [0, 0], ...ground]) sim.set(ox + x, oy + 63, oz + z, 'stone');
+    }
+    for (const [at, name] of Object.entries(blocks)) sim.set(...at.split(',').map((v, i) => Number(v) + [ox, oy, oz][i]), name);
+    const body = new SimMiner(sim, { x: ox - 0.1, y: oy + 64, z: oz + 0.3 });
+    body.items = { cobblestone: 16 };
+    state?.(body);
+    const points = new Set();
+    for (const name of ['aimAt', 'aimAlong']) {
+        const real = body[name].bind(body);
+        body[name] = (...to) => {
+            points.add(JSON.stringify(to));
+            return real(...to);
+        };
+    }
+    try {
+        for (let i = 0; i < 20; i++) await body.nextState(); // it has looked at what is in front
+        const { status, message } = await new TaskRunner(body, TASKS).run('placeHere', { type: 'cobblestone' });
+        return { status, message, placed: body.placed, aims: points.size };
+    } finally {
+        body.stop();
+    }
+}
+
+test('placeHere names the block that is in the way of the only free ground', async () => {
+    // its own stone, right in front, hides the ground behind it
+    const { status, message, placed } = await placing([[0, 1], [0, 2]], { '0,64,1': 'cobblestone' });
+    assert.equal(status, 'failed', message);
+    assert.match(message, /The only free ground within 3 blocks is \(0, 64, 2\), where the cobblestone at \(0, 64, 1\) is in the way/);
+    assert.deepEqual(placed, []);
+    assert.doesNotMatch(message, /tried/);
+    assert.match((await placing([], {})).message, /there is no free, level ground/);
+    // where that happened on the first filmed day, when it said that it had tried four places
+    const day = { off: [-179, -1, 82] };
+    assert.match((await placing([[0, 1], [0, 2]], { '0,64,1': 'cobblestone' }, day)).message, /only free ground .* \(-179, 63, 84\), where the cobblestone at \(-179, 63, 83\) is in the way/);
+    assert.deepEqual((await placing([[0, 1], [0, 2], [2, 0]], { '0,64,1': 'cobblestone' }, day)).placed, ['-177,63,82,cobblestone']);
+});
+
+test('placeHere takes another place when a stone hides the first, wherever that is', async () => {
+    for (const other of [[2, 0], [-3, 0], [-1, -2], [1, -2]]) {
+        const { status, message, placed, aims } = await placing([[0, 1], [0, 2], other], { '0,64,1': 'cobblestone' });
+        assert.equal(status, 'done', `${other}: ${message}`);
+        assert.deepEqual(placed, [`${other[0]},64,${other[1]},cobblestone`]);
+        assert.match(message, /^You placed cobblestone on the ground at \(-?\d, 64, -?\d\), level with your feet\. You have 15 cobblestone left\.$/m);
+        assert.ok(aims <= 5, `${other}: ${aims} moves of the head`);
+    }
+});
+
+test('placeHere looks round before it says that there is no place, for what it remembers can have changed', async () => {
+    const cells = [];
+    for (let x = -5; x <= 5; x++) for (let z = -5; z <= 5; z++) cells.push(0, x, 63, z, 1, x, 64, z);
+    const water = (body) => body.memory.learn({ world: 'sim', dimension: 'overworld', types: [{ name: 'water', liquid: 1 }, { name: 'air' }], cells });
+    const { status, message, placed } = await placing([[0, 1], [0, 2], [-2, -1]], { '0,64,1': 'cobblestone' }, { state: water });
+    assert.equal(status, 'done', message);
+    assert.deepEqual(placed, ['-2,64,-1,cobblestone']);
+});
+
+test('placeHere places one block though more of it is picked up meanwhile', async () => {
+    const { status, message, placed } = await placing(null, {}, { state: (body) => {
+        const { _use } = body;
+        body._use = () => {
+            const before = body.placed.length;
+            _use.call(body);
+            body.items.cobblestone += body.placed.length - before;
+        };
+    } });
+    assert.equal(status, 'done', message);
+    assert.equal(placed.length, 1, placed.join(' and '));
+    assert.match(message, /You have 16 cobblestone left/);
+});
+
+test('placeHere on open ground moves the head no more than it has to, and goes on elsewhere when nothing stays', async () => {
+    const open = await placing(null, {});
+    assert.equal(open.status, 'done', open.message);
+    assert.ok(open.aims <= 2, `${open.aims} moves of the head`);
+    // a server that takes each back
+    const places = new Set();
+    const { status, message } = await placing(null, {}, { state: (body) => { body._use = () => { if (body.state.target) places.add(body.state.target.block.join()); }; } });
+    assert.equal(status, 'failed');
+    assert.equal(places.size, 5, 'five different places');
+    assert.match(message, /you clicked on the ground at (\(.*?\) and ){4}\(.*?\), and it did not stay there/);
+});
+
 test('placeHere places one block on free ground, and not on a chest', async () => {
     await withBody({ items: [{ slot: 1, name: 'dirt', count: 5, block: true }], blocks: { '0,63,2': 'chest' } }, async (body, runner) => {
         const result = await runner.run('placeHere', { type: 'dirt' });

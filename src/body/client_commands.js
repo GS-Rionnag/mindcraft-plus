@@ -267,6 +267,18 @@ export function clientActions() {
             description: TASKS.givePlayer.description,
             perform: (agent, player_name, items) => agent.runTask('givePlayer', { player_name, items }),
         }),
+        rebuilt(actionsList, '!useOn', {
+            description: TASKS.useOn.description,
+            perform: (agent, tool_name, target) => agent.runTask('useOn', { tool_name, target }),
+        }),
+        rebuilt(actionsList, '!showVillagerTrades', {
+            description: TASKS.showVillagerTrades.description,
+            perform: (agent, villager) => agent.runTask('showVillagerTrades', { villager }),
+        }),
+        rebuilt(actionsList, '!tradeWithVillager', {
+            description: TASKS.tradeWithVillager.description,
+            perform: (agent, villager, index, num) => agent.runTask('tradeWithVillager', { villager, index, num }),
+        }),
         rebuilt(actionsList, '!attack', {
             description: `${TASKS.attack.description.replace(NO_PLAYERS, '')} ${BY_NAME}`,
             params: { target: from(actionsList, '!attack').params.target, num: { ...NUM, description: TASKS.attack.params.num.description }, min_health: MIN_HEALTH },
