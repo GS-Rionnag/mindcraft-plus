@@ -2,6 +2,7 @@
 
 import { WebSocket, WebSocketServer } from 'ws';
 import { AGENT_PORT, RELAY_PORT } from './places.js';
+import { said } from './wall.js';
 
 export const relay = {
     port: AGENT_PORT, // where the mindcraft is that the mod talks to
@@ -37,7 +38,10 @@ export function startRelay() {
         to_agent.on('message', data => {
             const { id, op, text } = JSON.parse(data.toString());
             if (['aim', 'hold'].includes(op)) relay.asked.push({ after: relay.from_mod.length, message: JSON.parse(data.toString()) });
-            if (op === 'say') relay.said.push(text);
+            if (op === 'say') {
+                relay.said.push(text);
+                said('bot', text.replace(/^\[\w+\] /, '')); // without its name
+            }
             if (op === 'view') relay.views.set(id, Date.now());
             from_mod.send(data.toString());
         });

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { test } from 'node:test';
-import { voxelize } from '../challenges/lib/cell.js';
+import { seeded, voxelize } from '../challenges/lib/cell.js';
 import { courses } from '../client/courses/basic/index.js';
 import { Candidate } from '../client/courses/lib/candidate.js';
 import { readIdea, unlikeHands } from '../client/courses/lib/code.js';
@@ -18,6 +18,7 @@ import { roundText } from '../client/courses/lib/record.js';
 import { company, next, plan } from '../client/courses/lib/schedule.js';
 import { compareScores } from '../client/courses/lib/stats.js';
 import { freshSeeds, suiteOf } from '../client/courses/lib/suites.js';
+import { countLuck, drawRace } from '../client/courses/luck.js';
 import { lossesOf, numbersOf, say, tableOf } from '../client/courses/lib/numbers.js';
 import { KEY, STATE, arrivedAt, readHappenings, readTicks } from '../client/courses/lib/ticks.js';
 import { steadiness } from '../client/courses/lib/view.js';
@@ -213,7 +214,7 @@ test('the basic courses are whole', () => {
 
 // ---- races ----
 
-const run_of = (rows, more = {}) => ({ when: '2026-12-25T00:00:00Z', suite: 'round', courses: [...new Set(rows.map(({ course }) => course))], candidates: [...new Set(rows.map(({ candidate }) => candidate))].map(name => ({ name, from: name, src: 's', mod: 'm' })),
+const run_of = (rows, more = {}) => ({ when: '2026-12-25T00:00:00Z', suite: 'round', courses: [...new Set(rows.map(({ course }) => course))], candidates: [...new Set(rows.map(({ candidate }) => candidate))].map(name => ({ name, from: name, src: name, mod: 'm' })),
     options: { tick_rate: 20, patience: 5, games: 1, limits: { turn_speed: 400, presses_per_second: 7 } }, minutes: 1, rows, ...more });
 const result = (candidate, repeat, more = {}) => ({ candidate, course: 'flat', repeat, success: true, score: 99, time: 5 + repeat / 100, progress: 1, deaths: 0, damage: 0, still: 0, note: '', error: null,
     turned: 80, nods: 0, jitter: 0, jerks: 0, backs: 0, let_go: 0, turn_speed: 200, presses: 1, ...more });
@@ -287,6 +288,23 @@ test('one unlucky run settles nothing, and two are worse', () => {
     assert.match(unlucky(2).verdict, /not better: it fails, dies or is hurt more on x/);
     assert.match(over({ x: [usual, i => ({ deaths: i ? 0 : 1 })], y: [usual, usual] }).verdict, /not settled: one run went wrong on x \(died 1 times/);
     for (const count of [1, 2]) assert.deepEqual(winners([unlucky(count)]), []);
+});
+
+test('the same code twice is never better, whatever the runs say', () => {
+    const run = run_of(Array.from({ length: 8 }, (_, i) => [result('a', i, { time: 9 }), result('b', i, { time: 3 })]).flat());
+    const with_code = (...srcs) => compareAll({ ...run, candidates: srcs.map((src, i) => ({ name: 'ab'[i], src, mod: 'm', rest: 'r' })) })[0];
+    assert.equal(with_code('one', 'two').kind, 'better');
+    assert.equal(with_code('one', 'one').kind, 'same');
+    assert.match(with_code('one', 'one').verdict, /the same code as a.*luck/);
+});
+
+test('races drawn from runs of the same code use each run once, and hardly ever find a better side', () => {
+    const run = run_of(['flat', 'far'].flatMap(course => Array.from({ length: 32 }, (_, i) => result('ab'[i % 2], i >> 1, { course, time: 5 + (i * 7 % 32) / 50 }))));
+    const { rows } = drawRace(run, 4, seeded(1));
+    assert.equal(rows.length, 16);
+    assert.equal(new Set(rows.map(({ course, time }) => `${course} ${time}`)).size, 16);
+    const { better = 0, worse = 0 } = countLuck(run, 4, 20);
+    assert.ok(better + worse <= 4, `${better} better and ${worse} worse of 20`);
 });
 
 test('a race that was stopped has no verdict until the rest is played', () => {

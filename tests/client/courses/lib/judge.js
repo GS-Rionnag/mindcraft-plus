@@ -211,7 +211,13 @@ export function compareAll(run) {
     const missing = missingOf(run);
     if (missing.length) return others.map(name => ({ name, kind: 'none', verdict: `**no verdict: the race was not finished**, ${missing.length} of ${run.plan.length} runs were not played` }));
     const limit = 0.05 / Math.max(1, others.length); // the more that are tried, the sooner one of them is lucky
-    return others.map(name => compare(rows, courses, first, name, options.limits, limit));
+    const code = (name) => JSON.stringify(['src', 'mod', 'rest'].map(part => candidates.find(one => one.name === name)[part]));
+    return others.map(name => {
+        const told = compare(rows, courses, first, name, options.limits, limit);
+        // a folder that was meant to hold another version was once the same one, and was called better
+        if (code(name) !== code(first) || !candidates.find(one => one.name === name).src) return told;
+        return { ...told, kind: 'same', verdict: `**the same code as ${first}**, so whatever differs is luck. By luck it would be called: ${told.verdict.replaceAll('**', '')}` };
+    });
 }
 
 /** The names of those that are better, the best first. */

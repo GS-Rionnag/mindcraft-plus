@@ -1,5 +1,5 @@
 // Plays the big run once, as a process of its own: one game, one bot with the stand-in for its model, and one recording.
-// days.js starts it, with what to do as JSON in BIG_DAY: {world, recordings, film, commit, branch, command}. It tells how it went with process.send.
+// days.js starts it, with what to do as JSON in BIG_DAY: {world, day, days, recordings, film, commit, branch, command}. It tells how it went with process.send.
 
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -10,6 +10,7 @@ import { kill, killAll, sleep, start, until } from '../../lib/checks.js';
 import { driver, endGame, focus, gameRuns, removeWorld, startGame, status, type } from '../../lib/game.js';
 import { AGENT_PORT, MINDSERVER_PORT, removeTemp, root, tempFile, token } from '../../lib/places.js';
 import { relay, relayOpen, startRelay } from '../../lib/relay.js';
+import { about as aboutTest, doing, part, said, task } from '../../lib/wall.js';
 import { GAME_OPTIONS } from '../lib/one_game.js';
 import { serve } from './brain.js';
 import { GOAL, chaptersOf, isHome } from './index.js';
@@ -23,7 +24,7 @@ const LOOK_S = 1;
 const NAME = `day${process.env.CLIENT_TEST_SLOT ?? ''}`; // of the bot, whose folder is its own in each game
 
 const FILM = { width: 960, height: 540, per_tick: 2 }; // with 3 a sixth of them came too late on nzxt, beside other games
-const { world, recordings, film, ...about } = JSON.parse(process.env.BIG_DAY);
+const { world, recordings, film, day, days, ...about } = JSON.parse(process.env.BIG_DAY);
 
 let bot = null;
 /** The bot as its owner would have it, but for who thinks for it. */
@@ -46,10 +47,19 @@ async function happened(events) {
 function listen(events, state) {
     return ({ kind, wall, text, data }) => {
         events.push({ wall, kind, text, data });
+        // and for the page that shows all tests
+        if (kind === 'question') {
+            task(null);
+            doing('The bot thinks about what to do next');
+        }
+        if (kind === 'report') said('report', text);
         if (kind !== 'answer') return;
+        doing(null);
+        said('bot', text.replace(/\s*\{"name".*\}\s*$/s, ''));
         const command = text.match(/(\{"name".*\})\s*$/)?.[1];
         if (!command) return;
         const { name, params } = JSON.parse(command);
+        task(name, params ?? {});
         events.push({ wall: wall + 1, kind: 'task', text: `${name}${params ? ` ${JSON.stringify(params)}` : ''}`, data: { name, params: params ?? {} } });
         if (name === 'endGoal') state.ended = true;
     };
@@ -73,6 +83,7 @@ async function watch(events, state, describes) {
             deaths = died;
             events.push({ wall: Date.now(), kind: 'died', text: '', data: { deaths } });
             if (deaths > 1) return 'died twice';
+            doing('The bot died and starts again from home');
             await sleep(1500); // a person sees first where they are
             await type('/bot resume');
         }
@@ -103,6 +114,9 @@ async function main() {
     const orders = tempFile('orders.jsonl', '');
     writeFileSync(orders, '');
     startRelay();
+    aboutTest('A whole day: the bot is told only to get ready for its first night, and finds out the rest by itself');
+    part({ n: day, of: days, name: 'The big run', about: 'From an old house over a stream to the trees, into an old mine for iron, and home before dark' });
+    doing('The world is being opened');
     await startGame({ options: GAME_OPTIONS, film: !!film });
     const describes = await open(world);
     const brain = await serve(listen(events, state));

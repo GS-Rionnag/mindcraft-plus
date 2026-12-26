@@ -7,12 +7,14 @@ import path from 'node:path';
 import process from 'node:process';
 import { createInterface } from 'node:readline';
 import { buildClient } from './build.js';
+import { giveRoomBack, roomForFilm } from './card.js';
 import { kill, sleep, start, until } from './checks.js';
 import { DRIVER_PORT, RELAY_PORT, game, no_display, tempFile, token, windowless } from './places.js';
+import { said, showGame } from './wall.js';
 
 export { buildClient, windowless };
 
-export const KEY = { A: 65, W: 87, T: 84, BACKSPACE: 259, TAB: 258, ENTER: 257, ESCAPE: 256, SLASH: 47, LEFT_ALT: 342, LEFT_WINDOWS: 343 };
+export const KEY = { ONE: 49, A: 65, W: 87, T: 84, BACKSPACE: 259, TAB: 258, ENTER: 257, ESCAPE: 256, SLASH: 47, LEFT_ALT: 342, LEFT_WINDOWS: 343 };
 export const ALT = 4;
 
 let send = null; // null until the game has connected
@@ -20,6 +22,7 @@ let client = null;
 let world = null;
 let server_socket = null;
 let listening = false;
+const last = { at: 0, answer: null }; // the newest state of the game
 // A game keeps about 300 MB. What it took while it started is given back, since many games run beside each other
 const JVM = ['-Xms64m', '-Xmx1200m', '-XX:MaxHeapFreeRatio=25', '-XX:MinHeapFreeRatio=10', '-XX:G1PeriodicGCInterval=15000',
     ...(process.env.CLIENT_TEST_JVM?.split(' ').filter(option => option) ?? [])]; // more options for java, to try them
@@ -46,10 +49,11 @@ function listen() {
             for (const settle of waiting.values()) settle({ error: why });
             waiting.clear();
         });
-        send = (op, params) => new Promise((resolve, reject) => {
+        send = (op, params, { patient = false } = {}) => new Promise((resolve, reject) => {
             if (socket.destroyed) return reject(new Error(`${op}: ${why}`));
-            // a game that hangs keeps its connection open, and would hold the test and its place in the queue for good
-            const hung = setTimeout(() => {
+            // a game that hangs keeps its connection open, and would hold the test and its place in the queue for good. Whoever
+            // only looks on (patient) does not end it
+            const hung = patient ? null : setTimeout(() => {
                 why = `the game hung, with no answer for ${ANSWER_S} s`;
                 socket.destroy(); // which tells all who wait
                 kill(client);
@@ -67,7 +71,14 @@ function listen() {
 
 /** Asks the second mod in the client for something. The ops are in client-mod/src/dev, DevDriver.java. */
 export function driver(op, params = {}) {
-    return send ? send(op, params) : Promise.reject(new Error(`${op}: the game is not running`));
+    return ask(op, params);
+}
+
+async function ask(op, params, options) {
+    if (!send) throw new Error(`${op}: the game is not running`);
+    const answer = await send(op, params, options);
+    if (op === 'status') Object.assign(last, { at: Date.now(), answer });
+    return answer;
 }
 
 /** What the game is told by its surroundings when it has no window. */
@@ -83,7 +94,7 @@ function drawing(film) {
     // sound goes nowhere, by the sound library's own way for that
     const env = { MINDCRAFT_DEV_WINDOWLESS: '1', ALSOFT_DRIVERS: 'null' };
     if (!no_display) return env;
-    // only for films, for which the processor is too slow. The game takes about 200 MB of the card
+    // only for films, for which the processor is too slow. The game takes about 185 MB of the card, see card.js
     if (film) return { ...env, MINDCRAFT_DEV_NO_DISPLAY: '1', __EGL_VENDOR_LIBRARY_FILENAMES: CARD };
     // the processor does what is left to draw, even if the machine has a graphics card: that may be busy with something else
     return { ...env, MINDCRAFT_DEV_NO_DISPLAY: '1', LIBGL_ALWAYS_SOFTWARE: '1', GALLIUM_DRIVER: 'llvmpipe', LP_NUM_THREADS: '2', EGL_PLATFORM: 'surfaceless',
@@ -98,12 +109,15 @@ export const took = {};
  * @param {string[]} options - lines for options.txt, over the usual ones.
  * @param {string[]} args - for gradlew, before the task.
  * @param {Object} built - what buildClient gave, if it is built already.
+ * @param {boolean} film - whether the op "tape" will be asked for a film. Without it a machine that has no screen draws too slowly for one.
  */
-/** @param {boolean} film - whether the op "tape" will be asked for a film. Without it a machine that has no screen draws too slowly for one */
 export async function startGame({ options = [], args = [], built, film = false } = {}) {
     if (film && no_display && !existsSync(CARD)) throw new Error('No film can be made here: there is neither a screen nor an NVIDIA graphics card.');
     if (film && spawnSync('ffmpeg', ['-version']).status !== 0) throw new Error('No film can be made here: ffmpeg is not installed.');
+    if (film && no_display) await roomForFilm();
     listen();
+    const look = (op, params) => ask(op, params, { patient: true });
+    showGame({ status: () => look('status', {}), last, look, screenshots: path.join(game, 'screenshots') });
     mkdirSync(game, { recursive: true });
     // quiet, no welcome screens, and pausing when unfocused as in a normal game
     writeFileSync(path.join(game, 'options.txt'), ['onboardAccessibility:false', 'pauseOnLostFocus:true', 'soundCategory_master:0.0',
@@ -132,6 +146,7 @@ export async function stopGame() {
     server_socket?.destroy(); // the second mod closes the game when the test is gone
     send = null;
     await until('the game to close', () => !client || client.gone, 30).catch(() => kill(client));
+    giveRoomBack();
     removeWorld();
 }
 
@@ -183,6 +198,7 @@ export const tap = async (key) => { await press(key); await release(key); };
 
 /** Types a command in the game, as the owner would. */
 export async function type(text) {
+    said('owner', text);
     await tap(KEY.SLASH);
     await until('the chat screen', async () => (await status()).screen === 'ChatScreen');
     await driver('type', { text: text.substring(1) });

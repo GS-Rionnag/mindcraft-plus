@@ -26,6 +26,11 @@ pictures are drawn by the processor.
 
 ## Pictures
 
+**Films.** `startGame({ film: true })` and then the op `tape` with `film: { width, height, per_tick }` film a game beside its rows, two
+pictures a tick at 960x540 without a cost that shows in the ticks (`node tests/client/film.js` measures it). On a machine without a screen
+only these games use the graphics card, about 185 MB each, and `lib/card.js` lets seven at once, so all together stay below 1.5 GB. An
+eighth waits.
+
 A picture is drawn only when somebody asks for it, through `driver` in `lib/game.js`:
 
 - `screenshot` as before, a file in the game folder.

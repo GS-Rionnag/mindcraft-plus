@@ -6,15 +6,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.ArrayDeque;
 import java.util.Random;
 import mindcraftplus.client.motor.AimCurve;
+import mindcraftplus.client.motor.Human;
 import org.junit.jupiter.api.Test;
 
 class AimCurveTest {
     private static final double DEGREES_PER_PIXEL = 0.15;
+    private static final Human HUMAN = Human.of(220, new double[] {240, 400}, new double[] {9, 13}, 7); // as in src/body/human.js
     private static final double SIZE = 1.4; // a tenth of a block, four blocks away
 
     /** Turns to the target and returns {seconds taken, top speed, furthest past the target}. */
     private static double[] turn(long seed, double from, double to, double frame) {
-        AimCurve curve = new AimCurve(new Random(seed));
+        AimCurve curve = new AimCurve(new Random(seed), HUMAN);
         double yaw = from;
         double pitch = 30;
         double top = 0;
@@ -56,7 +58,7 @@ class AimCurveTest {
 
     @Test
     void takesTheShortWayRound() {
-        assertTrue(new AimCurve(new Random(1)).frame(170, 0, -170, 0, 0.05, DEGREES_PER_PIXEL, SIZE)[0] > 0);
+        assertTrue(new AimCurve(new Random(1), HUMAN).frame(170, 0, -170, 0, 0.05, DEGREES_PER_PIXEL, SIZE)[0] > 0);
         assertEquals(-20, AimCurve.wrap(340), 1e-9);
     }
 
@@ -67,7 +69,7 @@ class AimCurveTest {
 
     /** What the mouse did from one time to another: {moves, changes of direction, furthest off the target}. */
     private static double[] watch(long seed, Target target, double from, double to, int fps, double degreesPerPixel, int late, double size) {
-        AimCurve curve = new AimCurve(new Random(seed));
+        AimCurve curve = new AimCurve(new Random(seed), HUMAN);
         ArrayDeque<int[]> onTheWay = new ArrayDeque<>();
         double yaw = 0;
         double pitch = 30;
@@ -147,7 +149,7 @@ class AimCurveTest {
         for (double up : new double[] {3, -1.6, 5}) {
             for (double behind = 0.05; behind < 0.36; behind += 0.1) {
                 for (long seed = 1; seed <= 20; seed++) {
-                    AimCurve curve = new AimCurve(new Random(seed));
+                    AimCurve curve = new AimCurve(new Random(seed), HUMAN);
                     double size = Math.toDegrees(Math.atan(0.5 / Math.abs(up)));
                     double yaw = 0;
                     double pitch = 10;
@@ -172,7 +174,7 @@ class AimCurveTest {
 
     @Test
     void turnsForWhatIsBesideThePoleWhenItMustBeExact() {
-        AimCurve curve = new AimCurve(new Random(1));
+        AimCurve curve = new AimCurve(new Random(1), HUMAN);
         double yaw = 0;
         double pitch = 0;
         for (int frame = 0; frame < 300; frame++) {

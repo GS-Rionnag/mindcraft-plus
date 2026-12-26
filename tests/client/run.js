@@ -10,6 +10,8 @@
 // account and no LLM, and gives no input to the operating system.
 //
 // To add a test, add a file to topics/. It exports run(), and if it needs them:
+//   about    what the bot tries to do in one plain sentence, for the page that shows running tests (tests/wall/README.md)
+//   tool     true if it checks a tool or the owner taking over, and not how the bot plays. The page leaves it out until asked
 //   rules    what the mock model answers, see src/models/mock.js. Every topic's rules are in one list, so match words no
 //            other topic uses
 //   scene    commands that build what it needs, after the world was put back to lib/scene.js
@@ -31,6 +33,7 @@ import { closeApps } from './lib/outside.js';
 import { game, removeTemp } from './lib/places.js';
 import { relay, startRelay } from './lib/relay.js';
 import { SCENE_RULES, resetScene } from './lib/scene.js';
+import { about, part } from './lib/wall.js';
 
 const folder = path.join(path.dirname(fileURLToPath(import.meta.url)), 'topics');
 
@@ -64,6 +67,7 @@ function failed(error) {
 }
 
 async function main(chosen) {
+    about(chosen.length === 1 ? chosen[0].about : `The bot plays in the real game, on ${chosen.length} subjects one after the other`);
     startRelay();
     startAgent([...chosen.flatMap(topic => topic.rules), ...SCENE_RULES]);
     await startGame();
@@ -74,7 +78,8 @@ async function main(chosen) {
     console.log(`      started ${windowless ? 'without a window' : 'with a window'} in ${seconds()} s: ${Object.entries(took).map(([what, time]) => `${what} ${time.toFixed(1)}`).join(', ')}`);
     const leaks = [];
     let from = 0;
-    for (const topic of chosen) {
+    for (const [i, topic] of chosen.entries()) {
+        part({ n: i + 1, of: chosen.length, name: topic.name.replaceAll('_', ' '), about: topic.about });
         await resetScene(topic.scene);
         from ??= relay.from_mod.length; // the ore is behind its wall again
         const began = Date.now();

@@ -52,7 +52,9 @@ before it if you like. The others are compared with the first. There can be 16 i
   that was hurt less, and only between two that are alike in this the faster, to the tick. Failures and deaths are also counted by themselves, over all
   runs and course by course: a candidate with two or more of them more is not better, however much it gains elsewhere. A single one where the first had none is `not settled`:
   play more runs. Harm is compared course by course as well: more than luck gives, or a heart a run, is not better. A course that got worse in any way is
-  named in the verdict. The verdict comes from a permutation test on these places, within each course.
+  named in the verdict.
+- The same code on both sides is named as that and is never better. `luck.js` takes such a race and tells how often the judge would call one side
+  better or worse by luck alone, with races drawn from its runs. The start of the file says how to use it. The verdict comes from a permutation test on these places, within each course.
   `better` and `worse` mean that luck alone gives such a difference in fewer than 1 of 20 comparisons, or fewer still with several
   candidates. `too few runs` means that no result could have shown anything: one course needs at least 4 runs of each candidate.
 - What no person could do is not better: more presses of a key in a second, or faster turns, than `human_limits.json` of the first

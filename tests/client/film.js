@@ -14,6 +14,7 @@ import { check, count, killAll, sleep } from './lib/checks.js';
 import { driver, endGame, newWorld, pace, removeWorld, server, startGame } from './lib/game.js';
 import { game } from './lib/places.js';
 import { startRelay } from './lib/relay.js';
+import { about, doing } from './lib/wall.js';
 
 const given = (name, otherwise) => process.argv.includes(`--${name}`) ? process.argv[process.argv.indexOf(`--${name}`) + 1] : otherwise;
 const pers = given('per', '0,2').split(',').map(Number);
@@ -46,6 +47,7 @@ function look(folder, told, per) {
 }
 
 async function main() {
+    about('Checks that a film of the game is whole and does not slow the game down', { tool: true });
     process.env.MINDCRAFT_DEV_FILM_NUMBERS = '1';
     startRelay();
     await startGame({ film: true });
@@ -54,6 +56,7 @@ async function main() {
     await server('gamemode creative @a');
     for (const per of pers) {
         console.log(`\n-- ${per} pictures a tick`);
+        doing(per ? `The game is filmed while it walks, with ${per * 20} pictures a second` : 'The same walk without a film, to compare');
         const folder = path.join(game, 'films', String(per));
         rmSync(folder, { recursive: true, force: true });
         await server('execute as @p at @s run spreadplayers 0 0 0 4 false @s');

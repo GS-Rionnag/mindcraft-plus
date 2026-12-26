@@ -73,6 +73,16 @@ function freeFolder(folder) {
     return free;
 }
 
+/** How a candidate stands so far, for the page that shows the tests: its mean score, and the best of all. */
+function standing(rows, candidate, candidates) {
+    const score = ({ name }) => {
+        const valid = rows.filter(row => row.candidate === name && !row.error);
+        return valid.length ? Math.round(valid.reduce((sum, row) => sum + row.score, 0) / valid.length) : null;
+    };
+    const scores = candidates.map(score).filter(value => value !== null);
+    return { name: candidate.name, by: candidate.origin.by ?? null, score: score(candidate), best: scores.length ? Math.max(...scores) : null };
+}
+
 /** Copies the code of all candidates and has their mods built, so that nothing of them changes from here on. */
 async function freeze(specs) {
     const candidates = specs.map(copyCode);
@@ -130,7 +140,11 @@ async function race({ suite, courses, candidates, limits, repeats, out, seeds, a
         writeFileSync(path.join(out, 'summary.md'), summarize(run, null));
     };
     let done = 0;
-    await games.play(jobs, { name: suite.name, seeds }, (job, { row, trace, reports, ...recorded }, last) => {
+    const about = candidates.length > 1 ? `${candidates.length} versions of the bot play the same ${courses.length} practice courses, to see which is better`
+        : courses.length === 1 ? `Practice course: ${courses[0].about}` : `The bot plays ${courses.length} practice courses, and gets a score for each`;
+    // every game is a process of its own, and tells the page itself
+    const tell = ({ candidate }) => ({ about, n: done + 1, of: jobs.length, attempt: candidates.length > 1 ? standing(run.rows, candidate, candidates) : null });
+    await games.play(jobs, { name: suite.name, seeds, tell }, (job, { row, trace, reports, ...recorded }, last) => {
         if (last) done++;
         run.rows.push(row);
         console.log(`[${done}/${jobs.length}] ${row.candidate.padEnd(10)} ${row.course.padEnd(16)} ${describe(row)}${last ? '' : ', once more'}`);
