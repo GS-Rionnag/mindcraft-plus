@@ -1,8 +1,9 @@
 // Works in inventory screens in a real client, with the skills but no agent, and counts every item on the server.
 //
-// Usage: node tests/client/screens.js [--times 5] [--window 4] [--trace] [scene ...]
+// Usage: node tests/client/screens.js [--times 5] [--from 6] [--window 4] [--trace] [scene ...]
 //
-// Each scene is repeated that many times, going round the WINDOWS below, or in one of them, counted from 1. After each one the items the server has, wherever they are, must add up to what they were before.
+// Each scene is repeated that many times, going round the WINDOWS below, or in one of them, counted from 1. --from is the first round,
+// so that a long series can be shared by several games. After each one the items the server has, wherever they are, must add up to what they were before.
 
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -21,6 +22,7 @@ import { about, checked, part, watchRunner } from './lib/wall.js';
 const args = process.argv.slice(2);
 const tracing = args.includes('--trace') && args.splice(args.indexOf('--trace'), 1).length > 0;
 const times = args.includes('--times') ? Number(args.splice(args.indexOf('--times'), 2)[1]) : 1;
+const first_round = args.includes('--from') ? Number(args.splice(args.indexOf('--from'), 2)[1]) - 1 : 0;
 const only_window = args.includes('--window') ? Number(args.splice(args.indexOf('--window'), 2)[1]) : 0;
 
 const WINDOWS = [
@@ -161,11 +163,15 @@ async function watched(act, look = () => {}) {
     }
     const { frames } = await driver('motion'); // ms, yaw and pitch of each
     let turned = 0, first = 0;
+    const swings = []; // to one side each, to the right above 0
     for (let i = 3; i < frames.length; i += 3) {
-        turned += Math.abs(((frames[i + 1] - frames[i - 2] + 180) % 360 + 360) % 360 - 180);
+        const step = ((frames[i + 1] - frames[i - 2] + 180) % 360 + 360) % 360 - 180;
+        turned += Math.abs(step);
+        if (step && Math.sign(step) === Math.sign(swings.at(-1))) swings[swings.length - 1] += step;
+        else if (step) swings.push(step);
         if ((frames[i] - frames[0]) / 1000 <= moved) first = turned;
     }
-    return { state: body.state, moved, text: `stood ${moved.toFixed(2)} s, turned ${first.toFixed(0)} degrees by then and ${turned.toFixed(0)} in all, screen open after ${opened_after?.toFixed(2)} s` };
+    return { state: body.state, moved, text: `${moved === Infinity ? 'did not walk' : `stood ${moved.toFixed(2)} s, turned ${first.toFixed(0)} degrees by then`}, turned ${turned.toFixed(0)} in all (${swings.filter(swing => Math.abs(swing) >= 5).map(Math.round).join(' ')}), screen open after ${opened_after?.toFixed(2)} s` };
 }
 
 /** Each throws when something is not as it should be. round counts from 0. */
@@ -739,7 +745,7 @@ async function main() {
         let went_well = 0;
         const took = [];
         let disturbed = 0;
-        for (let round = 0; round < times; round++) {
+        for (let round = first_round; round < first_round + times; round++) {
             const focus_changes = (await status()).outside_focus.length;
             const window = WINDOWS[only_window ? only_window - 1 : round % WINDOWS.length];
             let began = Date.now();
