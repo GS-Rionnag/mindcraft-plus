@@ -149,6 +149,17 @@ test('into a house whose floor is a block higher than the ground at its door, an
     }
 });
 
+test('hangs on the leaf of the door only for a few jumps, on whichever side that is', async () => {
+    for (const [facing, hinge] of [['south', 'left'], ['south', 'right'], ['north', 'left'], ['north', 'right']]) for (const off of [-0.08, -0.04, 0.04, 0.08]) {
+        const world = new SimWorld();
+        house(world, 65, { facing, hinge, open: true });
+        const { reason, trace } = await go(world, [0, 65, 10], { start: { x: 0.5 + off, z: 0.5 }, states: 300 });
+        const jumps = trace.filter((state, i) => i && trace[i - 1].on_ground && !state.on_ground && state.y > trace[i - 1].y).length;
+        assert.equal(reason, null, `${facing} ${hinge} ${off}`);
+        assert.ok(jumps <= 6, `${jumps} jumps: ${facing} ${hinge} ${off}`);
+    }
+});
+
 test('past the leaf of an open door, which leaves little more room than it is wide', async () => {
     // a hair beside the middle it pressed on against the leaf, and gave the door up
     for (const [facing, hinge] of [['south', 'left'], ['south', 'right'], ['north', 'left'], ['north', 'right']]) for (const off of [-0.02, 0.014, 0.05]) {

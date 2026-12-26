@@ -72,6 +72,7 @@ class Traveller {
         this.goal = goal;
         this.ignore = []; // points where looking taught nothing
         this.blocked = new Map(); // blocks a move to failed, and how often
+        this.hung = 0; // states on the leaf of an open door
         this.failures = 0;
         this.feet_looks = 0;
         this.held = '';
@@ -836,6 +837,7 @@ class Traveller {
         this.sure = this.index;
         this.phase = null;
         this.leg = null;
+        this.hung = 0;
     }
 
     _clearTo(move) {
@@ -890,7 +892,8 @@ class Traveller {
             const keys = off < 90 ? this.held_running ?? ['forward'] : [];
             const beside = this._missing(keys);
             if (beside) return this._steerInAir(beside);
-            return this.hold(keys);
+            const aside = keys.includes('forward') && this._besideLeaf();
+            return this.hold(aside ? [...keys, aside] : keys);
         }
         this.airborne_to = null;
         if (off > 100) return this.hold(this._brake(to)); // turning around on the spot
@@ -916,15 +919,21 @@ class Traveller {
 
     /**
      * The key to the side when it hangs on the leaf of an open door. That leaves only 0.2 blocks more than it is wide, and
-     * the mod does not tell on which side it is: first one way, and then the other.
+     * the mod does not tell on which side it is. So it goes to the middle of what one side leaves free, also from one jump
+     * to the next into a doorway a block up, and when it hangs there still, to that of the other.
      */
     _besideLeaf() {
-        const { state, mark } = this;
-        if (!state.on_ground || mark.states < 5 || Math.hypot(this.velocity.x, this.velocity.z) > 0.05) return null;
-        const yaw = state.yaw * Math.PI / 180;
-        const x = Math.floor(state.x - Math.sin(yaw) * 0.7), z = Math.floor(state.z + Math.cos(yaw) * 0.7);
-        const door = /_door$/.test(this.world.get(x, Math.floor(state.y + 0.01), z)?.name);
-        return door ? mark.states < 13 ? 'left' : 'right' : null;
+        const { state, velocity } = this;
+        const yaw = Math.round(state.yaw / 90) * Math.PI / 2;
+        const ahead = { x: -Math.sin(yaw), z: Math.cos(yaw) };
+        const [x, z] = [Math.floor(state.x + ahead.x * 0.7), Math.floor(state.z + ahead.z * 0.7)];
+        const isDoor = (y) => /_door$/.test(this.world.get(x, y, z)?.name);
+        const feet = Math.floor(state.y + 0.01);
+        if (isDoor(feet) && Math.hypot(velocity.x, velocity.z) < (state.on_ground ? 0.05 : 0.01)) this.hung++;
+        if (this.hung < 3 || !isDoor(feet) && !isDoor(feet + 1)) return null;
+        const side = Math.floor((this.hung - 3) / 8) % 2 ? 1 : -1; // 1 is to the right
+        const off = -(state.x - x - 0.5) * ahead.z + (state.z - z - 0.5) * ahead.x - side * 0.09;
+        return Math.abs(off) < 0.04 ? null : off < 0 ? 'right' : 'left';
     }
 
     /** It drifted off the straight line to a move further on: back to the nearest ones it had left out for that. */
