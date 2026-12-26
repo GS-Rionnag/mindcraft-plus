@@ -1,6 +1,8 @@
 import { writeFileSync, readFileSync, mkdirSync, existsSync } from 'fs';
 import settings from './settings.js';
 
+const PART_TO_SUMMARIZE = 0.75; // of the turns, at once: that asks the model less often, and makes the summary better
+const FAILED = /^My brain disconnected/; // what every provider in src/models answers when it fails
 
 export class History {
     constructor(agent) {
@@ -16,17 +18,16 @@ export class History {
         // Natural language memory as a summary of recent messages + previous memory
         this.memory = '';
 
-        // Maximum number of messages to keep in context before saving chunk to memory
-        this.max_messages = settings.max_messages;
-
         // Length the model is asked to keep its memory summary under
         this.max_memory_chars = settings.max_memory_chars ?? 4000;
 
-        // Number of messages to remove from current history and save into memory
-        const percent_to_compact = 0.75;
-        this.summary_chunk_size = Math.floor(this.max_messages * percent_to_compact); 
-        // chunking reduces expensive calls to promptMemSaving and appendFullHistory
-        // and improves the quality of the memory summary
+        this.retry_at = 0; // how many turns there have to be for another try, after a summary that did not come
+        this.goal_began = undefined; // {goal, at, dimension}, see src/body/now.js
+    }
+
+    /** How many turns the model gets before the older ones become a summary. A profile can have its own number, as models differ. */
+    get max_messages() {
+        return this.agent.prompter?.profile?.max_messages ?? settings.max_messages;
     }
 
     // a turn is kept with the time it was added, for the records. The model gets its role and content only
@@ -34,12 +35,14 @@ export class History {
         return this.turns.map(({ role, content }) => JSON.parse(JSON.stringify({ role, content })));
     }
 
-    async summarizeMemories(turns) {
+    /** @param {function(): boolean} [wanted] - asked when the summary has come. @returns {Promise<boolean>} whether there is a new memory. */
+    async summarizeMemories(turns, wanted = () => true) {
         console.log("Storing memories...");
         const new_memory = await this.agent.prompter.promptMemSaving(turns);
-        if (!new_memory || new_memory.trim().length === 0) {
-            console.warn('Memory summary came back empty, keeping the old memory.');
-            return;
+        if (!wanted()) return false;
+        if (!new_memory || new_memory.trim().length === 0 || FAILED.test(new_memory)) {
+            console.warn('No memory summary came back, keeping the old memory.');
+            return false;
         }
         this.memory = new_memory;
 
@@ -52,6 +55,7 @@ export class History {
         }
 
         console.log("Memory updated to: ", this.memory);
+        return true;
     }
 
     async appendFullHistory(to_store) {
@@ -84,16 +88,29 @@ export class History {
         // one compaction at a time: not every caller waits for add, and two at once summarized from the same old
         // memory, so the later one to finish threw the other's away
         this.compacting = (this.compacting ?? Promise.resolve()).then(() => this.compact()).catch(err => console.error('Error compacting history:', err));
-        await this.compacting;
+        // in the owner's client the game goes on meanwhile. Waiting for it, the bot stood still for 4 s each time
+        if (settings.body !== 'client') await this.compacting;
     }
 
+    /** Has the oldest turns summarized. They stay until that has come, so that a question asked meanwhile lacks nothing. */
     async compact() {
-        if (this.turns.length < this.max_messages) return;
-        let chunk = this.turns.splice(0, this.summary_chunk_size);
-        while (this.turns.length > 0 && this.turns[0].role === 'assistant')
-            chunk.push(this.turns.shift()); // remove until turns starts with system/user message
+        const { max_messages, turns } = this;
+        if (turns.length < Math.max(max_messages, this.retry_at)) return;
+        let size = Math.floor(max_messages * PART_TO_SUMMARIZE);
+        while (turns[size]?.role === 'assistant') size++; // what is left starts with a system/user message
+        const chunk = turns.slice(0, size);
+        const there = () => this.turns[0] === chunk[0]; // they are gone when the chat was cleared
 
-        await this.summarizeMemories(chunk.map(({ role, content }) => ({ role, content })));
+        const done = await this.summarizeMemories(chunk.map(({ role, content }) => ({ role, content })), there)
+            .catch(err => console.error('Error summarizing the history:', err));
+        if (!there()) return;
+        // beside the game they can wait for another try, but not for ever
+        if (!done && settings.body === 'client' && this.turns.length < 2 * max_messages) {
+            this.retry_at = this.turns.length + Math.ceil(max_messages / 4);
+            return;
+        }
+        this.retry_at = 0;
+        this.turns.splice(0, chunk.length);
         await this.appendFullHistory(chunk);
     }
 
@@ -102,6 +119,7 @@ export class History {
             const data = {
                 memory: this.memory,
                 turns: this.turns,
+                goal_began: this.goal_began,
                 self_prompting_state: this.agent.self_prompter.state,
                 self_prompt: this.agent.self_prompter.isStopped() ? null : this.agent.self_prompter.prompt,
                 // the timers that are running, with the time each was set at, so that a restart can start them again
@@ -124,6 +142,7 @@ export class History {
             const data = JSON.parse(readFileSync(this.memory_fp, 'utf8'));
             this.memory = data.memory || '';
             this.turns = data.turns || [];
+            this.goal_began = data.goal_began;
             console.log('Loaded memory:', this.memory);
             return data;
         } catch (error) {

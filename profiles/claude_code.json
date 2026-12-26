@@ -1,5 +1,8 @@
 {
     "name": "claude_code",
 
-    "model": "claude-code/sonnet"
+    "model": "claude-code/sonnet",
+
+    "cooldown": 0,
+    "max_messages": 80
 }
