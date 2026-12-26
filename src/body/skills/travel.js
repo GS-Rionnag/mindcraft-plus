@@ -23,7 +23,6 @@ const MAX_FEET_LOOKS = 5;
 const MAX_HOVER = 40; // states in the air at one height
 const MAX_FALL = 600; // states in the air at all, which slow falling can make long
 export const MAX_SEARCH = 150; // blocks walked, on top of twice the way there, without getting nearer than before, unless told otherwise
-const LONG_THOUGHT = 8; // states, after which the way chosen so far is good enough
 const JUMP_SPEED = 0.42; // up, in the first state of a jump
 const JUMP_SLIDE = 6.5; // how much further a speed carries in a jump up a block than in one state
 const GROUND_SLIDE = 2.2; // how much further a speed carries on the ground, with a state to spare
@@ -331,10 +330,7 @@ class Traveller {
         }
         if (this.thinking && this._settled()) {
             const { planning, walk_on } = this.thinking;
-            let plan = planning.advance({ ms: this.speed < 0.02 && !walk_on ? REST_MS : THINK_MS });
-            // a person does not stand for seconds to be sure of the best way, but goes and looks
-            this.thinking.states++;
-            if (!plan && !this.body.sees_all && this.thinking.states > LONG_THOUGHT) plan = planning.soFar(this.thinking.states > 2 * LONG_THOUGHT);
+            const plan = planning.advance({ ms: this.speed < 0.02 && !walk_on ? REST_MS : THINK_MS });
             if (plan) {
                 const end = this._follow(plan);
                 if (end !== undefined) return end;
@@ -519,7 +515,7 @@ class Traveller {
         const yaw = (this.aimed?.yaw ?? state.yaw) * Math.PI / 180;
         const running = this.speed > 0.1 && state.on_ground ? { x: -Math.sin(yaw), z: Math.cos(yaw) } : undefined;
         const planning = new Planning(this.world, from, goal, { previous: this.plan?.look, ignore: this.ignore, running, breath: clamp(Math.floor(state.air / 15), 3, 20) });
-        this.thinking = { planning, goal, learned: this.memory.learned, walk_on: this.plan?.status === 'partial' && this._careless(), states: 0 };
+        this.thinking = { planning, goal, learned: this.memory.learned, walk_on: this.plan?.status === 'partial' && this._careless() };
         this.replan = false;
     }
 
@@ -1556,9 +1552,15 @@ class Traveller {
                 return this.hold(Math.hypot(velocity.x, velocity.z) > 0.03 ? back : [...back, 'sneak']);
             }
             this.aim(yawTo(state, to), this.keep([-20, 25]));
-            return this.hold([...left > 0.2 ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : [], ...move.to[1] > from[1] ? ['jump'] : []]);
+            // from the water it would sink under it otherwise, and under what is beneath it
+            const sinks = state.in_water && state.y < move.to[1] + 0.2;
+            return this.hold([...left > 0.2 ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : [], ...move.to[1] > from[1] || sinks ? ['jump'] : []]);
         }
         const up = move.to[1] > from[1];
+        if (left > 0.9 && !state.climbing && this._settled()) { // it came off the ladder, and no key would bring it back
+            this._failed();
+            return this.rest();
+        }
         if (up ? state.y >= move.to[1] - 0.05 : state.y <= move.to[1] + 0.25) return this._done(move);
         if (!up && this.index === this.moves.length - 1 && state.climbing && state.y <= move.to[1] + 0.7 && !this._goesOnBelow(move.to)) {
             // sliding, it would be off the end before a key works
@@ -1567,6 +1569,10 @@ class Traveller {
         }
         const yaw = wall ?? this.aimed?.yaw ?? state.yaw;
         this.aim(yaw, this.keep(up ? [-45, -5] : [30, 60]), 3);
+        if (up && wall === undefined && state.climbing) {
+            // a vine that hangs free: jump alone goes up there, and forwards would lead off it
+            return this.hold([...left > 0.15 ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : [], 'jump']);
+        }
         if (up) {
             const facing = Math.abs(wrap(yaw - state.yaw)) < 30;
             if (!facing) return state.on_ground ? void this._stepOnto(to, 0.2) : this.hold(['sneak']);
