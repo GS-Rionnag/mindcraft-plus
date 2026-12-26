@@ -1,0 +1,10 @@
+{
+    "name": "guests-of-the-public-page",
+    "private": true,
+    "type": "module",
+    "description": "What the program for invited guests needs, by itself: neither the bot nor any other page gets these packages. Install with: npm ci --ignore-scripts",
+    "engines": { "node": ">=22" },
+    "dependencies": {
+        "@simplewebauthn/server": "14.2.1"
+    }
+}

@@ -3,7 +3,7 @@
 //
 // settings.json, by the owner's page: {on, sure: the owner turned it on themselves, without which on does not count, live: whether tests that run are shown, shown: what the owner allowed (public_yes.js), names: [never shown], places: [workspaces and
 //   projects], own: [those of them of this project], address}
-// state.json, by the public page: {pid, port, watching}
+// state.json, by the public page: {pid, port, watching, live: {<public name of a test that runs>: its key}}, so that the owner's page knows what a guest writes about
 
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, userInfo } from 'node:os';
@@ -97,12 +97,12 @@ export class PublicState {
 
     tell(state) { this._write('state.json', state); }
 
-    /** {pid, port, watching} of the public page, or null when it does not run. */
+    /** {pid, port, watching, live} of the public page, or null when it does not run. */
     told() {
         try {
-            const { pid, port, watching } = JSON.parse(readFileSync(this._file('state.json'), 'utf8'));
+            const { pid, port, watching, live = {} } = JSON.parse(readFileSync(this._file('state.json'), 'utf8'));
             process.kill(pid, 0);
-            return { pid, port, watching };
+            return { pid, port, watching, live };
         } catch { return null; }
     }
 }

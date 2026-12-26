@@ -39,7 +39,7 @@ export const PAGE = {
         summary: text, notices: [text], chapters: [{ title: text, from: number, to: number, result: text, against: text }], pauses: [{ from: number, to: number, text }],
         notes: [{ from: number, to: number, text, ask: name }],
     }],
-    asks: [{ id: name, day, about: text, film: name, picture: name, quotes: [{ text, from_s: number, to_s: number }], answers: [{ text }], pairs: [{ before: STRETCH, now: STRETCH, place: how }] }],
+    asks: [{ id: name, guest: yes, day, about: text, film: name, picture: name, quotes: [{ text, from_s: number, to_s: number }], answers: [{ text }], pairs: [{ before: STRETCH, now: STRETCH, place: how }] }],
     wishes: { there: WISH, checked: WISH, built: WISH },
 };
 
@@ -112,7 +112,7 @@ export function askForAll({ id, entry, answers = [], film = null, picture = null
     const quotes = quotesOf(entry);
     if (!isAsk(entry) || !quotes.length || quotes.some(quote => secretIn(quote.text, names))) return null;
     // one that is held back leaves no gap, as the owner is told on their page
-    return { id, day: dayOf(entry.at), about: aboutOfLetter(entry), film, picture: hasPicture(entry) ? picture : null, quotes, answers: answers.filter(answer => !secretIn(answer.text, names)), pairs };
+    return { id, guest: !!entry.guest, day: dayOf(entry.at), about: aboutOfLetter(entry), film, picture: hasPicture(entry) ? picture : null, quotes, answers: answers.filter(answer => !secretIn(answer.text, names)), pairs };
 }
 
 /** When each frame shows, in short: the seconds of a frame if all are as long. */

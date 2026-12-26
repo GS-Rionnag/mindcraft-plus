@@ -1,0 +1,31 @@
+/* What the page for guests has more than that for everyone. */
+textarea { font: inherit; color: inherit; width: 100%; background: var(--ground); border: 1px solid var(--edge); border-radius: 7px; padding: 8px 11px; resize: vertical; }
+main > #guest { margin-top: 12px; }
+#guest .way_in:has(h2), #guest .room { background: var(--card); border: 1px solid var(--edge); border-radius: 12px; padding: clamp(14px, 1.8vw, 24px); }
+#guest .way_in { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; }
+#guest .way_in:has(h2) { display: grid; gap: 10px; }
+#guest .way_in p { max-width: 62ch; }
+#guest .room { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px clamp(18px, 2.6vw, 44px); align-items: start; }
+.top_row { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 16px; }
+.write .state { color: var(--good); }
+.write .state.wrong, #guest .wrong { color: var(--warm); }
+.who { font-weight: 600; }
+.write { display: grid; gap: 8px; }
+.write label { font-weight: 600; }
+.write .state:empty, #guest .wrong:empty { display: none; }
+.write .where { color: var(--quiet); font-size: .92rem; }
+.acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.left { color: var(--quiet); font-size: .9rem; }
+.main_act, .acts.small button, .way_in > button:not(.link) { border: 1px solid var(--edge); border-radius: 7px; padding: 8px 16px; background: var(--card); cursor: pointer; }
+.main_act { background: var(--act); color: var(--act_ink); border-color: var(--act); font-weight: 600; min-height: 44px; }
+.acts.small { gap: 6px; }
+.acts.small button { padding: 6px 11px; }
+.acts.small button[aria-pressed=true] { border-color: var(--mark); box-shadow: inset 0 0 0 1px var(--mark); }
+button:disabled { opacity: .6; }
+.mine ol { max-height: 26em; overflow: auto; margin-top: 4px; }
+.mine li { border-top: 1px solid var(--edge); padding: 10px 0; display: grid; gap: 4px; }
+.mine blockquote, .mine .answer { white-space: pre-wrap; overflow-wrap: anywhere; }
+.mine .answer { border-left: 3px solid var(--good); padding-left: 11px; }
+#draw_on { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+#draw_on.on { pointer-events: auto; cursor: crosshair; touch-action: none; }
+@media (max-width: 900px) { #guest .room { grid-template-columns: minmax(0, 1fr); } }

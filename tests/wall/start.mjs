@@ -5,23 +5,27 @@
 // Nothing starts it by itself. A page that runs already is left alone, also when somebody else started it.
 
 import { spawn } from 'node:child_process';
-import { closeSync, mkdirSync, openSync, statSync, renameSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, statSync, renameSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { publicEnv, publicFlags } from './public_start.js';
+import { guestEnv, guestFlags, guest_folder, publicEnv, publicFlags } from './public_start.js';
 import { PublicState, public_folder } from './public_state.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 mkdirSync(public_folder, { recursive: true }); // before node is told that it may be read
 new PublicState().begin(); // which the public page may not write itself
+mkdirSync(path.join(guest_folder, 'box', 'notes'), { recursive: true });
 const env = publicEnv(process.env);
 const owner = { script: 'server.js', port: Number(process.env.TEST_WALL_PORT ?? 8600), env: process.env };
 const everyone = { script: 'public.js', port: Number(process.env.TEST_PUBLIC_PORT ?? 8610), env, flags: publicFlags() };
 // only beside a public page that was started here: another one has its own
 const copies = { script: 'public_copies.js', env, beside: everyone };
-const PAGES = process.argv[2] === 'public' ? [everyone, copies] : [owner, everyone, copies];
+// for invited people. Its packages are its own, and where nobody has installed them nobody is invited
+const guests = existsSync(path.join(here, 'guests', 'node_modules')) ? [{ script: 'guests/guest.js', port: Number(process.env.TEST_GUEST_PORT ?? 8611), env: guestEnv(process.env), flags: guestFlags() }] : [];
+if (!guests.length) console.log('No page for guests: npm ci --ignore-scripts in tests/wall/guests makes it ready.');
+const PAGES = process.argv[2] === 'public' ? [everyone, copies, ...guests] : [owner, everyone, copies, ...guests];
 const LOOK_MS = 10000, LONGEST_MS = 5 * 60000, MOST_LOG = 5 * 1024 * 1024;
 
 const answers = (port) => new Promise(resolve => {
@@ -33,7 +37,7 @@ const answers = (port) => new Promise(resolve => {
 });
 
 function start(page) {
-    const log = path.join(public_folder, `${page.script}.log`);
+    const log = path.join(public_folder, `${path.basename(page.script)}.log`);
     try { if (statSync(log).size > MOST_LOG) renameSync(log, `${log}.old`); } catch { /* the first */ }
     const out = openSync(log, 'a');
     page.child = spawn(process.execPath, [...page.flags ?? [], path.join(here, page.script)], { cwd: path.join(here, '../..'), env: page.env, stdio: ['ignore', out, out], windowsHide: true });

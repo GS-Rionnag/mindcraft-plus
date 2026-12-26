@@ -58,15 +58,15 @@ export class PublicSwitch {
         const { feedback, films, recordings, wishes } = wall;
         const names = this.state.names();
         const items = [];
-        const add = (item, held) => items.push({ ...item, held, seen: seenIn([item.title ?? '', ...item.texts, ...item.answers], names) });
+        const add = (item, held, more = {}) => items.push({ ...item, ...more, held, seen: seenIn([item.title ?? '', ...item.texts, ...item.answers], names) });
         for (const entry of [...feedback.entries].filter(isAsk).sort((a, b) => b.at - a.at)) {
             const quotes = quotesOf(entry).map(({ text }) => text);
             if (!quotes.length) continue;
             const notes = entry.film?.run ? recordings.notes(entry.film.id) : [];
             const answers = answersOf(entry, notes);
-            add(itemOf('ask', entry.id, { title: aboutOfLetter(entry), texts: quotes, answers: answers.map(({ text }) => text), picture: hasPicture(entry),
+            add(itemOf('ask', entry.id, { title: entry.guest ? `From your guest ${entry.guest.name}` : aboutOfLetter(entry), texts: quotes, answers: answers.map(({ text }) => text), picture: hasPicture(entry),
                 parts: { what: askHash(entry), off: askOff(entry, answers, names), answers: answers.map(answer => answerHash(entry, answer)) } }),
-            heldBack(entry, notes, names).map(({ what, why, found }) => `Stays off the public page: ${what} holds ${why} ("${found}").`));
+            heldBack(entry, notes, names).map(({ what, why, found }) => `Stays off the public page: ${what} holds ${why} ("${found}").`), { guest: !!entry.guest });
         }
         const look = (what, texts) => texts.flatMap(text => { const secret = secretIn(text, names); return secret ? [`Stays off the public page: ${what} "${text}" holds ${secret.why} ("${secret.found}").`] : []; });
         for (const listed of wall.filmList()) {

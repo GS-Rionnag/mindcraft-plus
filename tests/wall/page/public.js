@@ -9,7 +9,7 @@ import { make, put } from '/make.js';
 const REST_MS = 5000;
 const SURE_MS = 1000;
 const STILL_MS = 600;
-const KINDS = { ask: 'What you wrote', film: 'A film', wish: 'A wish' };
+const KINDS = { ask: 'What you wrote', guest: 'What a guest wrote', film: 'A film', wish: 'A wish' };
 let told = null;
 let drawn = '';
 let laid_out = '';
@@ -60,6 +60,11 @@ live.addEventListener('change', () => {
     });
 });
 line.append(words, turn_off, open);
+/** For the guests, who are in the list as well. */
+const showList = () => {
+    panel.hidden = false;
+    draw();
+};
 
 const panel = make('section'), problem = make('p', 'bad'), all = act('', () => {
     // asked a second time, for those the owner had before them. What arrives now waits, and a double click does not say yes
@@ -81,6 +86,7 @@ panel.id = 'public_list';
 panel.hidden = true;
 problem.setAttribute('role', 'status');
 panel.append(unnamed, make('p', 'does_all', turn_on, link), make('p', '', 'Nothing you write and no film is on the public page before you say so here. What changes later, such as a new answer, waits for you again. A visitor may have saved what they saw.'), live_label, make('p', 'does_all', all, sure, not_now), problem, lists);
+export { line, panel, showList };
 
 const fresh = () => told.items.filter(({ stand }) => stand === 'new' || stand === 'more');
 
@@ -97,9 +103,9 @@ const show = ({ id, see }) => ask({ show: [{ id, see }] });
 const hide = ({ id }) => ask({ hide: [id] });
 
 function row(item) {
-    const { id, kind, title, texts, answers, picture, held, seen, stand } = item;
+    const { id, kind, title, texts, answers, picture, held, seen, stand, guest } = item;
     const inner = id.slice(kind.length + 1);
-    const what = make('div', 'what', make('b', '', `${KINDS[kind]}${stand === 'more' ? ', changed since you allowed it' : ''}`));
+    const what = make('div', 'what', make('b', '', `${KINDS[kind === 'ask' && guest ? 'guest' : kind]}${stand === 'more' ? ', changed since you allowed it' : ''}`));
     if (title) what.append(make('p', '', title));
     if (picture) {
         const image = make('img');

@@ -270,7 +270,7 @@ $('next').addEventListener('click', () => stepBy(1));
 $('speed').addEventListener('change', () => { video.playbackRate = Number($('speed').value); });
 $('time').addEventListener('input', () => { stretch = null; goTo(Number($('time').value)); });
 $('player').addEventListener('keydown', event => {
-    if (event.target.matches('select, input') || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.target.matches('select, input, textarea') || event.ctrlKey || event.metaKey || event.altKey) return;
     const does = { ArrowLeft: () => stepBy(event.shiftKey ? -20 : -1), ArrowRight: () => stepBy(event.shiftKey ? 20 : 1), ' ': event.target.matches('button') ? null : toggle }[event.key];
     if (!does) return;
     event.preventDefault();
@@ -322,7 +322,7 @@ function foldable(element, text) {
 function askItem(ask) {
     const { id, about, quotes, answers, picture, pairs } = ask;
     const shown = page.films.find(one => one.id === ask.film);
-    const said = make('div', 'said', make('h3', '', `${dayWords(ask.day)}, ${shown ? 'about a film' : 'about a live test'}`));
+    const said = make('div', 'said', make('h3', '', `${dayWords(ask.day)}, ${ask.guest ? 'from a guest' : shown ? 'about a film' : 'about a live test'}`));
     if (picture) said.append(pictureIn('', picture, 'What was on the screen at that moment'));
     if (about) said.append(make('p', 'none', about));
     for (const quote of quotes) said.append(...foldable(make('blockquote', '', quote.text), quote.text));
@@ -444,3 +444,6 @@ new IntersectionObserver(([{ isIntersecting }]) => {
     else $('first_video').pause();
 }).observe($('first'));
 $('first').addEventListener('click', () => { location.hash = `film-${$('first').dataset.film}`; });
+
+// for the page of invited guests, which is this one and more
+export { $, make, put, button, length, video, film, game, frameNow, goTo, timeOf };
