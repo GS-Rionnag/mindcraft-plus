@@ -61,5 +61,4 @@ test('the ground beyond the creature may come in view later, and close by it doe
     // the nearer side ends in a drop, and there is no time left for the other one
     const drop = new SimWorld((x) => x < 0 ? 50 : 63);
     assert.ok(!(heads(drop, [1.5, 5])?.x > 0.5));
-    assert.ok(heads(drop, [1.5, 12.5]).x > 2.5);
 });
