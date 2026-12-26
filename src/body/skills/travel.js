@@ -1,5 +1,6 @@
 import { Planning } from '../path/plan.js';
 import { calmWalk, notByFoot } from '../calm/calm_walk.js';
+import { Works, mayWork } from '../works/works.js';
 import { distance, flatDistance, yawTo } from './look.js';
 import { HURTS, isHidden, lineOver, swimOver } from './ground.js';
 import { AirSearch, SWIM_STATES, isDeep, swimLength, wayToLand, wayUp } from './air.js';
@@ -1295,20 +1296,27 @@ class Traveller {
  * @param {Object} [options]
  * @param {boolean} [options.stay] - when it got there it may end in water, since the caller goes on from there.
  * @param {number} [options.search] - how many blocks to walk without getting nearer before it gives up. Far when not given.
- * @returns {Promise<{reason: string | null, water?: 'land' | 'afloat' | 'no air'}>} reason: why it did not get there, in
- *   words, or null when it did. water: where it ended when that was in deep water at first.
+ * @param {string} [options.change] - 'dig': it may take natural ground out of the way where that is clearly quicker.
+ * @returns {Promise<{reason: string | null, water?: 'land' | 'afloat' | 'no air', dug?: Array<{at, name}>}>} reason: why it did
+ *   not get there, in words, or null when it did. water: where it ended when that was in deep water at first.
  */
-export async function travel(ctx, goal, { stay = false, search } = {}) {
-    if (ctx.body.calm) await goCalmly(ctx, goal);
-    return walk(ctx, goal, { stay, search });
+export async function travel(ctx, goal, { stay = false, search, change = 'nothing' } = {}) {
+    if (!ctx.body.calm) return walk(ctx, goal, { stay, search });
+    const works = change === 'dig' && mayWork(ctx) ? new Works(ctx, goal) : null;
+    try {
+        await goCalmly(ctx, goal, works ? () => works.walk() : () => calmWalk(ctx, goal));
+    } finally {
+        works?.end();
+    }
+    return { ...await walk(ctx, goal, { stay, search }), dug: works?.dug ?? [] };
 }
 
 class BackOnLand extends Error {}
 
 /** As far as the calm planner brings it, with the walker for what that cannot do. Off unless body.calm is set. */
-async function goCalmly(ctx, goal) {
+async function goCalmly(ctx, goal, go) {
     for (let turn = 0; turn < MAX_TURNS; turn++) {
-        const { there, stuck, why, thinking } = await calmWalk(ctx, goal);
+        const { there, stuck, why, thinking } = await go();
         ctx.body.emit('calm', { there, why, thinking });
         if (there || stuck) return;
         // the walker has it until it has been on dry ground for a while

@@ -332,6 +332,7 @@ export class SimMiner extends SimBody {
     hold(keys, on) {
         return this._act(() => {
             this.keys = keys;
+            this.steps = null;
             this.only = on && (on.length && !Array.isArray(on[0]) ? [on] : on);
         });
     }
