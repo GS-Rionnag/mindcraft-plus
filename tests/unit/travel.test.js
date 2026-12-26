@@ -238,6 +238,14 @@ test('it looks well ahead on level ground, whatever it looked at before, and dow
     assert.ok(nod(result.trace.map(state => state.pitch)) < 45);
 });
 
+test('eyes that are low after digging come up only as far as the near thing it goes to, and all the way for a longer walk', async () => {
+    const [near_by, far] = await Promise.all([5, 30].map(z => go(new SimWorld(), [0, 64, z], { start: { pitch: 60 } })));
+    const pitches = ({ trace }) => trace.map(({ pitch }) => pitch);
+    assert.ok(Math.min(...pitches(near_by)) > 14, `up to ${Math.min(...pitches(near_by)).toFixed(0)}`);
+    assert.ok(pitches(near_by).every((pitch, i, all) => i === 0 || pitch <= all[i - 1] + 0.5), 'and not down again');
+    assert.ok(Math.abs(pitches(far).at(-20) - 10) < 2.6, `${pitches(far).at(-20).toFixed(0)} on the longer walk`);
+});
+
 test('with see-all the eyes rest at the same height', async () => {
     const world = new SimWorld(), body = new SimBody(world, { pitch: 60 });
     body.sees_all = true;

@@ -14,6 +14,8 @@ const REST_MS = 35; // and while it stands and waits for the plan, where nothing
 // Any pitch in here shows the ground ahead. How low the eyes rest on the way is in run_view.js
 const WALKING = [5, 35];
 const DOWN_FAR = 8; // blocks ahead in which a step down is a reason to look down
+const NEAR_GOAL = 8; // blocks
+const NEAR_LOW = 37; // degrees. Lower than that, too little of the way is in view
 const UP_FAR = 8; // blocks for which the head may stay up after a look up, as the next steps of a staircase need another
 const DEEP_FAR = 15; // blocks for which it stays as low as a look at the ground took it
 const FIRST_LOOK = 3; // blocks from where the walk begins
@@ -1055,6 +1057,8 @@ class Traveller {
         const up = goal.y - state.y > 2 && flatDistance(goal, state) < 20 ? Math.atan2(goal.y - state.eye, flatDistance(goal, state)) * 180 / Math.PI : -90;
         const most = Math.max(IN_VIEW - up, -15);
         [low, high] = [Math.min(low, most), Math.min(high, most)];
+        // eyes that are low, as after digging, do not come up past the near thing it goes to, only to go down to it again a moment later
+        if (flatDistance(goal, state) < NEAR_GOAL) high = Math.max(high, Math.min(this._down(goal), NEAR_LOW));
         if (!unseen) return this.keep([low, high]);
         const down = this._down(look);
         // it stays low as long as the higher view would not show what comes next
