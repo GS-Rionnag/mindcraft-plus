@@ -11,6 +11,7 @@ import { GROUND } from '../calm/ground_way.js';
 import { kindOf } from '../calm/kinds.js';
 import { check } from './check.js';
 import { stuffOf } from './may_dig.js';
+import { priceTable } from './prices.js';
 import { WorksWay, keyOf, knownBlocks } from './search.js';
 
 const MOST = 40000; // floors to go over. A number and not a time, so that a busy machine finds the same
@@ -96,6 +97,21 @@ function work() {
     }
 }
 
+/** The first searches of a new thread take more than twice as long as later ones, so it makes some for nobody. */
+function warmUp() {
+    const size = { width: 48, height: 16, length: 48 }, cells = new Uint8Array(size.width * size.height * size.length), stuff = new Uint8Array(cells.length);
+    const kinds = [{ name: 'air' }, { name: 'stone', top: 1 }].map(block => [kindOf(block), stuffOf(block)]);
+    for (let y = 0, i = 0; y < size.height; y++) for (let z = 0; z < size.length; z++) for (let x = 0; x < size.width; x++, i++)
+        [cells[i], stuff[i]] = kinds[y < 4 || y < 7 + x % 3 && z >= 20 && z <= 21 + x % 2 ? 1 : 0];
+    const goal = { x: 24.5, y: 4, z: 40.5 }, start = { x: 24.5, y: 4, z: 6.5 };
+    for (let i = 0; i < 6; i++) {
+        const blocks = knownBlocks(size, cells, stuff), way = new WorksWay(blocks, goal, { ...GROUND, table: priceTable(['iron_pickaxe']), idle: true });
+        way.again(start);
+        check(blocks.stuffAt, way.best(start)?.jobs ?? [], { planned: true });
+    }
+}
+
+warmUp();
 parentPort.on('message', message => {
     queue.push(message);
     if (waiting) return;

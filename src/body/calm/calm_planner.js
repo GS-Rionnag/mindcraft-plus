@@ -36,7 +36,8 @@ export const EASY = {
     eyes_to: 10,
     astray: true, // whether a try with slips starts from where slips may have brought it already
     stops: true, // whether a plan has to end where it can stop
-    first: 8, // ticks it looks before it goes, from the first thing it sees
+    first: 8, // ticks it looks before it goes, from the first thing it sees. None where the way straight ahead was seen
+    drop: 5, // and so many more before it lets itself down where it cannot get up again
     eyes: 0.05, // ticks for a degree by which the view, at the end of a plan, misses something near that it has to see
 };
 const LOOKS = 40, NEAR = 5; // degrees to the side that are surely in view, and blocks
@@ -124,13 +125,21 @@ export class CalmPlanner extends Planner {
         return super.ahead(count).map(one => ({ ...one, down: 0 }));
     }
 
+    /** Ticks that it looks before its first step. */
+    _looks(now) {
+        const { way, settings } = this, from = way.floorUnder(now);
+        if (way.straight(now, from) >= 0) return 0;
+        for (let node = from; node?.to && Math.hypot(node.x - now.x, node.z - now.z) < NEAR; node = node.to) if (node.y - node.to.y > LEVEL) return settings.first + settings.drop;
+        return settings.first;
+    }
+
     _prepare(t) {
         const { way, now, settings, wrist } = this, felt = this.seen[t - this.delay] ?? this.course.start;
         this._feel(felt);
         this._guess(felt);
         if (way.job || t % settings.again === 0) way.plan(now, settings.most);
         if (t % 40 === 0 && !way.floorUnder(now)) way.askAgain();
-        if (this.first !== undefined && t > this.first + settings.first) this.waits = false;
+        if (this.waits && this.first !== undefined && t > this.first + this._looks(now)) this.waits = false;
         const to = way.next(now), way_on = Math.atan2(now.x - to.x, to.z - now.z) * 180 / Math.PI;
         this.along = Math.hypot(to.x - now.x, to.z - now.z) < 0.5 ? undefined : wrist.yaw + wrap(way_on - wrist.yaw);
         const asked = way.question(now, NEAR);
