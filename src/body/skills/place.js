@@ -64,8 +64,9 @@ export async function moveAway(ctx, { distance }) {
         tried.push(yaw);
         const to = { x: start.x - Math.sin(yaw * Math.PI / 180) * (distance + PAST), z: start.z + Math.cos(yaw * Math.PI / 180) * (distance + PAST) };
         const goal = () => ({ ...to, y: groundAt(world, to.x, state.y, to.z) ?? state.y, radius: 1 });
-        // What is behind it, it sees only now. To look for a way down there would be to stand at the edge with a zombie at its back
-        const watch = (now) => there(now) ? 'there' : tried.length < TRIES && now.on_ground && isDeep(world, lineOver(world, now, to)) ? 'edge' : null;
+        // What is behind it, it sees only now. To look for a way down there would be to stand at the edge with a zombie at its back, and
+        // out of a lake it swam back to that zombie, since it is there only on dry ground
+        const watch = (now) => there(now) ? 'there' : tried.length < TRIES && now.on_ground && isShut(world, lineOver(world, now, to)) ? 'edge' : null;
         const result = await travelUntil(ctx, goal, watch, { search: SEARCH + 2 * distance });
         reason = result.reason ?? reason;
         state = await ctx.nextState();
@@ -76,6 +77,9 @@ export async function moveAway(ctx, { distance }) {
     if (away() >= distance - 0.1) ctx.log(`You are ${text}.`);
     else ctx.fail(`You could not get ${distance} blocks away${reason ? `: ${reason}` : ''}. You are ${text}.`);
 }
+
+/** Whether a line ends at the edge of a drop or of water, where one does not get away to. */
+const isShut = (world, line) => /^water/.test(line.problem ?? '') || isDeep(world, line);
 
 /** Whether a line ends at a drop that was seen, and is too deep to go down, as far as is known. It does not lean out to look. */
 function isDeep({ get }, { problem, at: end }) {
@@ -116,9 +120,12 @@ function freeDirection(world, bodies, state, start, distance, tried) {
         if (tried.some(other => Math.abs(wrap(yaw - other)) < APART)) continue;
         const to = { x: start.x - Math.sin(yaw * Math.PI / 180) * distance, z: start.z + Math.cos(yaw * Math.PI / 180) * distance };
         const line = lineOver(world, state, to);
+        // it goes on a little further than that, see moveAway
+        const beyond = { x: start.x - Math.sin(yaw * Math.PI / 180) * (distance + PAST), z: start.z + Math.cos(yaw * Math.PI / 180) * (distance + PAST) };
+        const shut = isShut(world, lineOver(world, state, beyond)) ? 1 : 0;
         // what was not seen may be open or not
         const free = line.length + (line.unseen ? (flatDistance(state, to) - line.length) / 2 : 0);
-        const score = Math.min(free, distance) - (meets(bodies, state, to) + towards(bodies, state, to)) * Math.max(distance, 4 * TURNING) - Math.abs(wrap(yawTo(state, to) - state.yaw)) / 180 * TURNING;
+        const score = Math.min(free, distance) - (meets(bodies, state, to) + towards(bodies, state, to) + shut) * Math.max(distance, 4 * TURNING) - Math.abs(wrap(yawTo(state, to) - state.yaw)) / 180 * TURNING;
         if (!best || score > best.score) best = { yaw, score };
     }
     return best?.yaw ?? null;

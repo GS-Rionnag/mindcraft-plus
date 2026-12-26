@@ -35,6 +35,7 @@ const WALKS_ON = 4; // blocks beyond where somebody was last, to look round a co
 const WAIT = 100; // states before it tries again to get to somebody it found no way to
 const GIVES_UP = 600; // states of that
 const CIRCLE = 300; // degrees. The view is some 100 wide
+const AHEAD_OF = 10; // states. That long it takes to turn to somebody, who is seen late as well
 const LOOK_STATES = 6; // for the mod to tell what is in view now
 
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
@@ -182,9 +183,19 @@ export class Companion {
             turned += Math.abs(wrap(state.yaw - yaw));
         }
         if (!this.track.in_view) return this._seenAfterTurn();
-        await this.body.aimAlong(yawTo(state, this.track.at), pitchFor(state, this.track.at, pitch));
         // the ground over there too, or travel() goes back the way it knows
-        for (let i = 0, after = 0; i < 45 && after < LOOK_STATES; i++) if ((await this.ctx.nextState()).aimed) after++;
+        for (let i = 0, after = 0, aimed = null; i < 45 && after < LOOK_STATES; i++) {
+            // who goes by is somewhere else by the time that it has turned to them
+            const { at: { x, y, z }, velocity } = this.track;
+            const there = { x: x + velocity.x * AHEAD_OF, y, z: z + velocity.z * AHEAD_OF };
+            const yaw = yawTo(state, there);
+            if (aimed === null || Math.abs(wrap(yaw - aimed)) > 15) {
+                await this.body.aimAlong(yaw, pitchFor(state, there, pitch));
+                aimed = yaw;
+            }
+            state = await this.ctx.nextState();
+            if (state.aimed) after++;
+        }
         return this.track.in_view;
     }
 
@@ -193,7 +204,7 @@ export class Companion {
      * walking it goes on a little the way they went before that, since a corner can hide them from where they were.
      * @returns {Promise<boolean>} whether they are in view again.
      */
-    async regain(over = () => null) {
+    async regain(over = () => null, tries = 1) {
         const { track } = this;
         const { ground, velocity, moving } = track;
         let state = await this.ctx.nextState();
@@ -206,6 +217,14 @@ export class Companion {
         }
         if (await this._letCome(over)) return true;
         if (over(state)) return false;
+        // They are not where one could see them, so they went by, as when they turned round while it looked down in front of its feet.
+        // It walked to where they had come from before it looked behind it, and was 16 blocks off by then
+        if (this._isOpen(state)) {
+            const { at } = track;
+            if (await this.lookAround(1)) return true;
+            // it caught a glimpse of them. What it knew before that no longer counts
+            if (track.at !== at && tries < 3) return this.regain(over, tries + 1);
+        }
         // in one go: to where they were, and on without a stop
         let on = null;
         const watch = (now) => {
@@ -235,11 +254,19 @@ export class Companion {
         const { track } = this;
         let state = await this.ctx.nextState();
         if (!track.nears(state, COMING)) return track.in_view;
-        for (let left = Math.min(flatDistance(state, track.at) / track.speed + LATE, LETS_COME); left > 0 && !track.in_view && !over(state); left--) {
+        const takes = flatDistance(state, track.at) / track.speed + LATE;
+        // with nothing to hide them they would be here by now
+        for (let left = Math.min(this._isOpen(state) ? takes - track.unseen : takes, LETS_COME); left > 0 && !track.in_view && !over(state); left--) {
             await this.rest(state);
             state = await this.ctx.nextState();
         }
         return track.in_view;
+    }
+
+    /** Whether nothing that was seen can hide them from here, where they were and a little further the way they went. */
+    _isOpen(state) {
+        const { at: { x, z }, velocity } = this.track;
+        return [0, 15].every(states => !lineOver(this.body.memory, state, { x: x + velocity.x * states, z: z + velocity.z * states }).problem);
     }
 
     /** A place a little further the way they went, by the ground that was seen there, or null. */
@@ -505,7 +532,7 @@ class Follower extends Companion {
             const left = watch(state);
             const gap = this.gap(state);
             // they turned and it cut the corner. To leave here would be to stand until they are some way off, and to run after them
-            if (!left && gap <= this.keep - SLIDES && track.moving && track.in_view && !state.in_water && !track.nears(state, COMING)) {
+            if (!left && gap <= this.keep - SLIDES && track.moving && track.in_view && state.on_ground && !track.nears(state, COMING)) {
                 await this.hold([]);
                 await this.keepInView(state);
                 aimed = from = null;
