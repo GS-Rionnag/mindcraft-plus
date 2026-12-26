@@ -3,7 +3,7 @@
 // checked here as if the guests' program had not done it: that one could be in the wrong hands.
 
 import { createHash, randomBytes } from 'node:crypto';
-import { lstatSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { LIMITS, writeWhole } from './guests/box.js';
@@ -25,6 +25,8 @@ export const A_DAY = { guest: 10, all: 30 }; // notes that go to the bot
 const MOST_FILE = 128 * 1024, MOST_PEOPLE = 4 * 1024 * 1024;
 const MOST_LOOK = LIMITS.all + 200; // files in the box: more were not put there by our program
 const MOST_GUESTS = 100, MOST_ANSWER = 4000, KEPT = 2000, TOLD = 50;
+const HELD_MS = 60000, HOLD_MS = 10000; // how long the mark of an owner's page counts, and how often it is made new
+const BUSY = ['EBUSY', 'EPERM', 'EACCES']; // Windows, while somebody else has the file open
 const ADDRESS = 'https://mindcraft.rionnag.net';
 
 const hashOf = (text) => createHash('sha256').update(text).digest('hex');
@@ -32,12 +34,15 @@ const newId = () => randomBytes(8).toString('hex');
 const minutes = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const share = (value) => `${Math.round(value * 100)}%`;
 
-/** What a file says that the guests' program wrote, or null. It may be anything. */
+/** What a file says that the guests' program wrote, or null. It may be anything. Throws when it cannot be read just now. */
 function readBox(file, most) {
     try {
         const about = lstatSync(file);
         return about.isFile() && about.size <= most ? JSON.parse(readFileSync(file, 'utf8')) : null;
-    } catch { return null; }
+    } catch (error) {
+        if (BUSY.includes(error.code)) throw error;
+        return null;
+    }
 }
 
 /** Where the lines of a drawing are, in words. The numbers are in the data. */
@@ -61,16 +66,93 @@ export class GuestBox {
         this.live = new Map(); // the public name of a test: what it is about. It may end while the guest still writes
         this.checked = { names: null, texts: new Map() };
         this.problem = null;
-        mkdirSync(path.join(dir, 'box', 'notes'), { recursive: true });
-        try { this.own = JSON.parse(readFileSync(path.join(dir, 'own.json'), 'utf8')); } catch (error) {
-            if (error.code !== 'ENOENT') throw new Error(`${path.join(dir, 'own.json')} cannot be read, so nothing of the guests works.`);
-            this.own = { on: false, trusts: true, guests: [], notes: [], went: [] }; // went: {guest, at} for each note that went out, also when it is deleted later
+        this.people = {};
+        this.by = randomBytes(8).toString('hex');
+        this.own = { on: false, trusts: true, guests: [], notes: [], went: [] }; // went: {guest, at} for each note that went out, also when it is deleted later
+        this.closed = 'The page has just been started.'; // why it does nothing with the guests, or null
+    }
+
+    /** Takes the folder and reads what is in it. When that cannot be, closed says why, and nothing is ever written there. */
+    open() {
+        const file = path.join(this.dir, 'own.json');
+        try {
+            mkdirSync(path.join(this.dir, 'box', 'notes'), { recursive: true });
+            this._hold();
+            let own = this.own;
+            try { own = JSON.parse(readFileSync(file, 'utf8')); } catch (error) {
+                // written over, all invites and notes would be gone
+                if (error.code !== 'ENOENT') throw new Error(`${file} cannot be read. Put it right, or take it away to begin without any guest. Then start this page again.`, { cause: error });
+            }
+            if (![own?.guests, own?.notes, own?.went].every(Array.isArray)) throw new Error(`${file} is not what this page wrote. Put it right, or take it away to begin without any guest. Then start this page again.`);
+            this.own = own;
+            this.closed = null;
+        } catch (error) {
+            this._release();
+            this.closed = error.message;
+            return this;
         }
-        // it may have arrived. The owner decides whether it goes again
-        for (const note of this.own.notes) if (note.state === 'sending') Object.assign(note, { state: 'waiting', tries: TRIES, problem: 'The page was closed while it was being sent. It may have arrived' });
+        const cut_off = this.own.notes.filter(({ state }) => state === 'sending');
+        for (const note of cut_off) this._maybe(note, 'The page was closed while it was being sent. It may have arrived');
+        if (cut_off.length) this._save();
+        return this;
+    }
+
+    // ---- one owner's page for one folder ----
+    // Two would each write their own old list over that of the other. That takes away guests and their passkeys, and mails notes twice.
+
+    get _mark() { return path.join(this.dir, 'owner.json'); }
+
+    _hold() {
+        const mark = () => writeFileSync(this._mark, JSON.stringify({ pid: process.pid, by: this.by }), { flag: 'wx' }); // fails when there is one
+        try { mark(); } catch (error) {
+            if (error.code !== 'EEXIST') throw error;
+            if (this._isHeld()) throw new Error("Another owner's page on this computer looks after the guests, so this one does not.", { cause: error });
+            rmSync(this._mark, { force: true });
+            mark();
+        }
+        this.held_at = Date.now();
+    }
+
+    /** Whether the page that made the mark still runs. The time is looked at too, since the number of an ended program is given to another one. */
+    _isHeld() {
+        try {
+            if (Date.now() - lstatSync(this._mark).mtimeMs > HELD_MS) return false;
+            process.kill(JSON.parse(readFileSync(this._mark, 'utf8')).pid, 0);
+            return true;
+        } catch (error) { return !['ENOENT', 'ESRCH'].includes(error.code); } // one that is just being made is somebody's
+    }
+
+    _isMine() {
+        try { return JSON.parse(readFileSync(this._mark, 'utf8')).by === this.by; } catch (error) {
+            if (BUSY.includes(error.code)) throw error; // nobody knows just now
+            return false;
+        }
+    }
+
+    _release() {
+        try { if (this._isMine()) rmSync(this._mark, { force: true }); } catch { /* it ends by itself in a minute */ }
+    }
+
+    /** Before each word to the folder: after a long stop, such as a debugger, another page may have taken it. */
+    _own() {
+        if (!this.closed && !this._isMine()) this.closed = "Another owner's page has taken over the guests. Start this one again when that has ended.";
+        if (this.closed) throw new Error(this.closed);
+        if (Date.now() - this.held_at < HOLD_MS) return;
+        this.held_at = Date.now();
+        utimesSync(this._mark, new Date(), new Date());
+    }
+
+    _write(name, value) {
+        this._own();
+        writeWhole(path.join(this.dir, name), value, true);
     }
 
     start() {
+        this.open();
+        if (this.closed) {
+            console.error(`Guests: ${this.closed}`);
+            return this;
+        }
         const work = () => { try { this.tick(); } catch (error) { this.problem = error.message; } };
         work();
         this.timer = setInterval(work, TICK_MS);
@@ -78,15 +160,28 @@ export class GuestBox {
         return this;
     }
 
-    stop() { clearInterval(this.timer); }
+    stop() {
+        clearInterval(this.timer);
+        this._release();
+        this.closed = 'The page has ended.';
+    }
 
-    get on() { return this.own.on && this.state.settings().on; }
+    get on() { return !this.closed && this.own.on && this.state.settings().on; }
 
-    _save() { writeWhole(path.join(this.dir, 'own.json'), this.own); }
+    _save() { this._write('own.json', this.own); }
     _guest(id) { return this.own.guests.find(guest => guest.id === id) ?? null; }
-    _people() { return readBox(path.join(this.dir, 'box', 'people.json'), MOST_PEOPLE) ?? {}; }
+    _people() {
+        const file = path.join(this.dir, 'box', 'people.json');
+        try {
+            const people = readBox(file, MOST_PEOPLE);
+            this.damaged = !people && !!lstatSync(file, { throwIfNoEntry: false });
+            this.people = people ?? {};
+        } catch { /* it is being written: what it said before */ }
+        return this.people;
+    }
 
     tick() {
+        this._own();
         this._seeLive();
         this._take();
         this._learnAnswers();
@@ -114,8 +209,10 @@ export class GuestBox {
             const file = path.join(folder, name), id = name.match(/^([0-9a-f]{24})\.json$/)?.[1];
             if (!id && Date.now() - (lstatSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0) < 60000) continue; // it is being written
             let note = null;
-            // one that is odd in a way nobody thought of may not keep the others from being taken
-            try { note = id && !this.own.notes.some(kept => kept.id === id) ? this._read(file) : null; } catch (error) { this.odd = error; }
+            try { note = id && !this.own.notes.some(kept => kept.id === id) ? this._read(file) : null; } catch (error) {
+                if (BUSY.includes(error.code)) continue; // the next time
+                this.odd = error; // in a way nobody thought of: it may not keep the others from being taken
+            }
             if (note) this.own.notes.push({ id, ...note });
             taken.push({ file, note });
         }
@@ -173,6 +270,15 @@ export class GuestBox {
         }
     }
 
+    /** Counts a note for the day. */
+    _went({ guest, tried }) { this.own.went = [...this.own.went.filter(({ at }) => this.clock() - at < DAY), { guest, at: tried ?? this.clock() }]; }
+
+    /** One of which nobody knows whether it arrived: it counts as if it had, and only the owner sends it again. */
+    _maybe(note, problem) {
+        this._went(note);
+        Object.assign(note, { state: 'waiting', tries: TRIES, problem });
+    }
+
     /** One mail with these notes of one guest. */
     async _send(notes, by_owner) {
         const [{ guest, name }] = notes, { feedback } = this.wall, now = this.clock();
@@ -183,8 +289,9 @@ export class GuestBox {
         this._save();
         this._tell();
         await this.wall._mailOut(entry.id).catch(() => {}); // it stands in the entry
-        if (entry.state === 'sent') this.own.went = [...this.own.went.filter(({ at }) => now - at < DAY), ...notes.map(() => ({ guest, at: now }))];
-        for (const note of notes) Object.assign(note, entry.state === 'sent' ? { state: 'sent', sent: now } : { state: 'waiting', tries: note.tries + 1, problem: entry.problem ?? 'It could not be sent' });
+        for (const note of notes) if (entry.state === 'sent') this._went(note);
+        for (const note of notes) if (entry.may_be_there && entry.state !== 'sent') this._maybe(note, entry.problem);
+        else Object.assign(note, entry.state === 'sent' ? { state: 'sent', sent: now } : { state: 'waiting', tries: note.tries + 1, problem: entry.problem ?? 'It could not be sent' });
         this._save();
         this._tell();
     }
@@ -233,7 +340,7 @@ export class GuestBox {
         const out = { on, guests, waiting: waiting.length, notes }, text = JSON.stringify(out);
         if (text === this.told_text && Math.abs(this.clock() - this.told_at) < TELL_MS) return;
         const at = this.clock();
-        writeWhole(path.join(this.dir, 'out.json'), { at, ...out });
+        this._write('out.json', { at, ...out });
         [this.told_text, this.told_at] = [text, at];
         this.problem = null;
     }
@@ -242,16 +349,18 @@ export class GuestBox {
 
     /** What the owner's page draws. */
     told() {
+        if (this.closed) return { closed: this.closed, on: false, open: false, guests: [], notes: [] };
         const people = this._people(), now = this.clock();
         return {
-            on: this.own.on, open: this.on, trusts: this.own.trusts, problem: this.problem, limits: A_DAY, today: this._today(),
+            closed: null, on: this.own.on, open: this.on, trusts: this.own.trusts,
+            problem: this.damaged ? `No guest can sign in: ${path.join(this.dir, 'box', 'people.json')} is damaged. Put it right, or take it away and make a new link for each guest.` : this.problem, limits: A_DAY, today: this._today(),
             guests: this.own.guests.map(({ id, name, made, paused, trusted, invite, keys_from }) => {
                 const person = Object.hasOwn(people, id) ? people[id] : null;
                 const signed = Array.isArray(person?.keys) && person.keys.some(key => key?.made > (keys_from ?? 0));
                 const used = Array.isArray(person?.used) && person.used.includes(invite?.hash);
                 return { id, name, made, paused, trusted, signed, seen: Number(person?.seen) || null, notes: this.own.notes.filter(({ guest }) => guest === id).length, invited_until: invite && !used && invite.ends > now ? invite.ends : null };
             }),
-            notes: [...this.own.notes].sort((a, b) => b.at - a.at).slice(0, 200).map(note => {
+            notes: [...this.own.notes].sort((a, b) => b.at - a.at).filter((note, i) => i < 200 || ['waiting', 'sending'].includes(note.state)).map(note => {
                 const { open, held } = this._answers(note);
                 return { id: note.id, guest: note.guest, name: note.name, at: note.at, text: note.text, place: note.place, film: note.film ?? null, state: note.state, letter: note.state === 'sent' ? note.letter : null, problem: note.problem,
                     waits_for: note.state === 'waiting' ? this._waitsFor(note) : null, own: !!note.answer, answers: open, held: held.map(({ text, secret }) => ({ text, why: `${secret.why} ("${secret.found}")` })) };
@@ -273,6 +382,7 @@ export class GuestBox {
      * @returns {{link}} for an invite
      */
     async change(what) {
+        this._own();
         const [[act, value] = []] = Object.entries(what ?? {});
         const guest = ['again', 'pause', 'trust', 'out', 'remove'].includes(act) ? this._guest(value) : null;
         const note = ['pass', 'answer', 'drop'].includes(act) ? this.own.notes.find(({ id }) => id === value) : null;

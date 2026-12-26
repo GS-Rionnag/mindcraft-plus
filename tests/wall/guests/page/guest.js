@@ -7,7 +7,7 @@ const { $, make, put, button, length } = watch;
 const NOTES_MS = 8000, MOST_TEXT = 1000, MOST_LINES = 40, MOST_POINTS = 1500;
 const NO_LINK = 'The page cannot be reached. Try again in a moment.';
 const SAID = {
-    waiting: 'Goes to the bot in a moment', limit: 'Enough notes went to the bot today. The owner passes this one on', owner: 'Waits for the owner to pass it on', failed: 'Waits for the owner to pass it on',
+    waiting: 'Goes to the bot in a moment', limit: 'Enough notes went to the bot today. This one goes when there is room again', owner: 'Waits for the owner to pass it on', failed: 'Waits for the owner to pass it on',
     sent: 'Sent to the bot. No answer yet', answered: '',
 };
 // kept here and not in the address: opening a film changes that
@@ -68,7 +68,7 @@ const press = (name, text, does) => {
         put(trouble, '');
         does().catch(error => {
             put(trouble, error.message);
-            if (error.status) drawAll();
+            if ([401, 503].includes(error.status)) look().catch(() => {}); // not signed in any more, or writing is off
         }).finally(() => { element.disabled = false; });
     });
     return element;
@@ -90,7 +90,12 @@ function drawIn(name = null, problem = null) {
         ] : [
             p('This window cannot sign in. Open the link in Safari or Chrome. It still works there.'),
             make('div', 'acts', press('main_act', 'Copy the link', async () => {
-                await navigator.clipboard.writeText(location.href).catch(() => { throw new Error('It could not be copied. Hold your finger on the address, or take "Open in browser" in the menu.'); });
+                // not what stands in the address by now: a film that was opened changes that
+                const link = `${location.origin}${location.pathname}#${invite}`;
+                await navigator.clipboard.writeText(link).catch(() => {
+                    history.replaceState(null, '', link);
+                    throw new Error('It could not be copied. Hold your finger on the address, or take "Open in browser" in the menu.');
+                });
                 put(trouble, 'Copied. Paste it into Safari or Chrome.');
             })),
         ],
@@ -115,10 +120,11 @@ function form(label, hint, noteOf, then = () => {}) {
         state.classList.remove('wrong');
         put(state, 'Is being sent');
         try {
-            await ask('write', { note: noteOf(text.value) });
-            text.value = '';
+            const words = text.value, note = noteOf(words);
+            await ask('write', { note });
+            if (text.value === words) text.value = ''; // not what is written at another film meanwhile
             put(left, '');
-            then();
+            then(note);
             put(state, 'Sent. The answer shows up under "What you wrote".');
             await learn();
         } catch (error) {
@@ -165,7 +171,9 @@ function drawAll() {
 }
 
 async function learn() {
-    ({ notes } = await ask('notes'));
+    let paused;
+    ({ notes, paused } = await ask('notes'));
+    if (me) me.paused = paused;
     drawAll();
 }
 
@@ -189,23 +197,27 @@ async function look() {
 const video = $('video'), canvas = make('canvas'), stage = $('stage');
 canvas.id = 'draw_on';
 stage.append(canvas);
-let draft = { film: null, from: null, to: null, lines: [] };
+const none_yet = () => ({ film: null, from: null, to: null, lines: [] });
+let draft = none_yet();
+let at_film = null; // the one the words in the form are for
+const begun = new Map(); // film: {words, draft} of those that were left with something in the form
 let pen = null, draws = false;
 
 const now = () => watch.frameNow();
 /** A note is about where the film stood when it was begun. */
 function begin() {
     video.pause();
-    if (draft.film !== watch.film?.id) draft = { film: watch.film?.id ?? null, from: null, to: null, lines: [] };
-    if (draft.from === null) draft.from = draft.to = now();
+    if (draft.from === null) Object.assign(draft, { film: at_film, from: now(), to: now() });
     drawFilm();
 }
 const where = p('', 'where');
 const film_form = form('Write about this film', 'What should be different here?', text => {
     begin();
     return { kind: 'film', film: draft.film, from: draft.from, to: draft.to, lines: draft.lines, text };
-}, () => {
-    draft = { film: null, from: null, to: null, lines: [] };
+}, ({ film }) => {
+    begun.delete(film);
+    if (film !== at_film) return;
+    draft = none_yet();
     drawing(false);
     drawFilm();
 });
@@ -216,6 +228,21 @@ const undo = button('', 'Take the line back', () => { draft.lines.pop(); drawFil
 film_form.element.querySelector('label').after(make('div', 'acts small', from_here, to_here, pencil, undo), where);
 film_form.text.addEventListener('focus', begin);
 document.querySelector('#player .facts').prepend(film_form.element);
+
+/** Another film has another note. */
+function changeFilm() {
+    const id = watch.film?.id ?? null;
+    if (id === at_film) return;
+    if (at_film && (film_form.text.value || draft.lines.length)) begun.set(at_film, { words: film_form.text.value, draft });
+    else begun.delete(at_film);
+    at_film = id;
+    const kept = begun.get(id);
+    film_form.text.value = kept?.words ?? '';
+    draft = kept?.draft ?? none_yet();
+    film_form.text.dispatchEvent(new Event('input')); // the letters left, and what was said of the note before
+    drawFilm();
+}
+video.addEventListener('loadstart', changeFilm);
 
 /** A line belongs to a frame of the stretch. */
 function keepLines() {

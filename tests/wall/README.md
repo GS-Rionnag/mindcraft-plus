@@ -173,7 +173,7 @@ cd tests/wall/guests && npm ci --ignore-scripts   once; then start.mjs starts th
 | `guest_box.js`, `page/guests.js` | the owner's side: invites, limits, mail to the bot, answers |
 
 **What becomes of a note.** It goes to the bot without waiting for the owner, together with all that guest wrote within two minutes. At most 10 notes of a guest and
-30 of all guests go in 24 hours; the rest waits for "Pass on", and the guest is told. The owner can switch "without asking me" off for one guest or
+30 of all guests go in 24 hours; the rest goes when there is room again, or earlier with "Pass on", and the guest is told. The owner can switch "without asking me" off for one guest or
 for all, and pause or remove a guest, which works within a second. A guest can write 20 notes an hour and have 100 waiting, all together 1000. The note stands
 under "From your guests" with its answer. It is on the public page only when the owner says "Show publicly", like their own.
 
@@ -192,6 +192,12 @@ under "From your guests" with its answer. It is on the public page only when the
   a program, or reach the owner's page, Orca or the internet: node forbids files and programs (`guestFlags`), and `lock.js` takes the network away from
   JavaScript. `tests/unit/guests.test.js` tries it. A fault in node itself would get past both; node says of `--permission` too that it is no wall against that.
 
+- One owner's page looks after the guests of a folder. A second one, on another port, says so on its page and writes nothing there.
+- **Nobody has tried to get in from outside yet.** The code was reviewed by reading it and running its tests, and no fault was found in the sign-in, the separation or the marking of the text. That is less than
+  an attack. Somebody has to try one before this goes on the internet.
+
+**When a mail may have arrived**, because Orca did not answer in time or the page was closed meanwhile, the note counts for the day and waits for the owner: only they send it again. An answer to that first mail is not found.
+
 **Its packages** are only in `guests/node_modules`, so the bot gets none of them. `@simplewebauthn/server` 14.2.1, pinned, checks the passkeys. It brings 10 of its own:
 `@hexagon/base64`, `@levischuck/tiny-cbor` (the format keys come in), `reflect-metadata`, and `@peculiar/x509` and six `@peculiar/asn1-*` (certificates of devices, which we do not ask
 for). Below those are 14 more, such as `asn1js`, `pvtsutils`, `tslib` and `tsyringe`. None has an install script, and the lock file holds the hash of each.
@@ -199,7 +205,7 @@ for). Below those are 14 more, such as `asn1js`, `pvtsutils`, `tslib` and `tsyri
 **To try it** on this PC, start the programs with `TEST_PUBLIC_HOSTS=localhost:8620` and a `TEST_PUBLIC_DIR` of your own, then `node tests/wall/guests/router.js` and
 http://localhost:8620/guest/. The router does what the tunnel will do. Passkeys do not work at 127.0.0.1. `TEST_GUEST_ADDRESS=http://localhost:8620` makes the links lead there.
 
-**Before it goes on the internet**, besides the list above: the tunnel has a rule more, before the one for all else, for the path `^/guest/` to `http://127.0.0.1:8611`. Cloudflare must keep
+**Before it goes on the internet**, besides the list above: somebody who knows how tries to get in, with these programs on a computer without anything private. The tunnel has a rule more, before the one for all else, for the path `^/guest/` to `http://127.0.0.1:8611`. Cloudflare must keep
 nothing under `/guest/` except by the time the page gives. Try the link inside Discord on an iPhone and an Android phone: where the window there has no
 passkeys, the page says to open it in Safari or Chrome before the link is used up. A passkey belongs to the name of the page, so another name means new links for all.
 

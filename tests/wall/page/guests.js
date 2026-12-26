@@ -6,7 +6,7 @@ import { line, panel, showList } from '/public.js';
 
 const REST_MS = 4000;
 const STATES = { sending: 'Is being sent to the bot', sent: 'Sent to the bot', answered: 'Answered by you' };
-const WAITS = { off: 'Waits for you: nothing of this guest goes by itself', limit: 'Waits for you: enough notes went to the bot by themselves today', failed: 'Waits for you: it could not be sent' };
+const WAITS = { off: 'Waits for you: nothing of this guest goes by itself', limit: 'Enough notes went to the bot today. It goes by itself when there is room again, or now with "Pass on"', failed: 'Waits for you: it could not be sent' };
 let told = null;
 let fresh_link = null; // {name, link}: it is known only now
 
@@ -64,7 +64,8 @@ invite.addEventListener('submit', event => {
     send.disabled = true;
     withLink({ invite: name.value }, name.value).then(() => { name.value = ''; }, error => { put(problem, error.message); }).finally(() => { send.disabled = false; });
 });
-section.append(make('h2', '', 'Guests'), on.label, trusts.label, state, invite, ready, problem, people, notes_title, notes);
+const closed = make('p', 'look'), rest = make('div', 'rest', on.label, trusts.label, state, invite, ready, problem, people, notes_title, notes);
+section.append(make('h2', '', 'Guests'), closed, rest);
 panel.append(section);
 const short = make('button');
 short.type = 'button';
@@ -143,7 +144,7 @@ function noteRow({ id, name: whose, at, text, place, film, state: is, problem: w
         what.append(make('p', 'does_all', see, look));
     }
     const stands = is === 'waiting' ? waits_for ? WAITS[waits_for] : told.open ? 'Goes to the bot in a moment' : 'Goes to the bot when invited people may write again' : `${STATES[is]}${is === 'sent' && !answers.length && !held.length ? '. No answer yet' : ''}`;
-    what.append(make('p', waits_for ? 'look' : 'answer', `${stands}${wrong && is === 'waiting' ? `. ${wrong}` : ''}`));
+    what.append(make('p', waits_for && waits_for !== 'limit' ? 'look' : 'answer', `${stands}${wrong && is === 'waiting' ? `. ${wrong}` : ''}`));
     what.append(...answers.map(words => make('p', '', `Answer: ${words}`)), ...held.flatMap(({ text: words, why }) => [make('p', '', `Answer: ${words}`), make('p', 'look', `The guest does not see this answer, only that it is on its way: it holds ${why}. ${answered ? 'They have yours.' : 'Write them one of your own.'}`)]));
     const words = make('textarea'), own = make('div', 'own', words, make('div', 'does_all', act('Send to the guest', async () => {
         await ask({ answer: id, text: words.value });
@@ -162,10 +163,13 @@ function noteRow({ id, name: whose, at, text, place, film, state: is, problem: w
 }
 
 function draw() {
-    const waits = told.notes.filter(({ waits_for }) => waits_for).length, held = told.notes.filter(note => note.held.length && !note.own).length;
-    short.hidden = !told.open;
-    put(short, `Guests${waits + held ? ` (${waits + held} for you)` : ''}`);
+    const waits = told.notes.filter(({ waits_for }) => waits_for && waits_for !== 'limit').length, held = told.notes.filter(note => note.held.length && !note.own).length;
+    short.hidden = !told.open && !told.closed;
+    put(short, told.closed ? 'Guests: not here' : `Guests${waits + held ? ` (${waits + held} for you)` : ''}`);
     if (panel.hidden) return;
+    put(closed, told.closed ? `Not here: ${told.closed}` : '');
+    rest.hidden = !!told.closed;
+    if (told.closed) return;
     on.box.checked = told.on;
     trusts.box.checked = told.trusts;
     put(state, told.problem ? `Something is wrong: ${told.problem}` : !told.on ? '' : !told.open ? 'The public page is off, so nobody can write.' : `In the last 24 hours ${told.today} of their notes went to the bot. At most ${told.limits.guest} of one guest and ${told.limits.all} of all go in a day.`);

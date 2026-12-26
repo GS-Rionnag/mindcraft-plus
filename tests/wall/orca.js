@@ -23,7 +23,7 @@ export function orca(args) {
             let answer = null;
             try { answer = JSON.parse(out); } catch { /* not even that */ }
             if (answer?.ok) resolve(answer.result);
-            else if (error?.killed) reject(new Error('Orca did not answer in time. It may have arrived all the same'));
+            else if (error?.killed) reject(Object.assign(new Error('Orca did not answer in time. It may have arrived all the same'), { may_be_there: true }));
             else reject(new Error(answer?.error?.message ?? (error?.code === 'ENOENT' ? 'Orca is not installed here' : error?.message ?? 'Orca gave no answer')));
         });
     });

@@ -55,7 +55,7 @@ const only = (value, fields) => !!value && typeof value === 'object' && !Array.i
 /** What a page may ask for: the fields it may send, and what is done with them. Nothing else is understood. */
 export const ASKS = {
     '/guest/me': { fields: [], does: ({ who }) => who ? { name: who.name, paused: who.paused } : { name: null } },
-    '/guest/notes': { fields: [], signed: true, does: ({ box, who }) => ({ notes: box.notes(who.id).slice(0, 100).map(({ id, at, text, place, state, answers, coming }) => ({ id, at, text, place, state, answers, coming })) }) },
+    '/guest/notes': { fields: [], signed: true, does: ({ box, who }) => ({ paused: who.paused, notes: box.notes(who.id).slice(0, 100).map(({ id, at, text, place, state, answers, coming }) => ({ id, at, text, place, state, answers, coming })) }) },
     '/guest/look': { fields: ['invite'], does: ({ sign, said }) => ({ name: sign.invited(said.invite).guest.name }) },
     '/guest/join': { fields: ['invite'], does: ({ sign, said, at }) => sign.join(said.invite, at) },
     '/guest/joined': { fields: ['invite', 'answer'], cookie: true, does: ({ sign, said, at }) => sign.joined(said.invite, said.answer, at) },

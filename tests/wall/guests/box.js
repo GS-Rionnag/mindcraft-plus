@@ -4,10 +4,11 @@
 //   at, kind, text, place, state, answers: [text], coming}]}. All of it may be known to whoever takes the guests' program over.
 // box/people.json, by the guests' program: {<guest>: {keys, sessions, used: [hashes of invites], seen}}
 // box/notes/<id>.json, by the guests' program: a note, until the owner's page has taken it.
+// owner.json, by the owner's page: {pid, by}, which of them this folder belongs to. A second one does not touch it (guest_box.js).
 // own.json, by and for the owner's page alone (guest_box.js). The guests' program cannot read it.
 
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { checkedNote } from './notes.js';
 
@@ -17,10 +18,17 @@ const HOUR = 3600 * 1000;
 export class Told extends Error {}
 export const LIMITS = { hour: 20, waiting: 100, all: 1000 };
 
-/** Writes a file as a whole or not at all. While the other side reads it, Windows refuses for a moment. */
-export function writeWhole(file, value) {
+/**
+ * Writes a file as a whole or not at all. While the other side reads it, Windows refuses for a moment.
+ * @param {boolean} flush - also when the power goes. Only for the owner's page: node does not let a program with --permission do it.
+ */
+export function writeWhole(file, value, flush = false) {
     const fresh = `${file}.new`;
-    writeFileSync(fresh, JSON.stringify(value));
+    const open = openSync(fresh, 'w');
+    try {
+        writeFileSync(open, JSON.stringify(value));
+        if (flush) fsyncSync(open);
+    } finally { closeSync(open); }
     for (let tries = 0; ; tries++) {
         try { return renameSync(fresh, file); } catch (error) { if (tries >= 20 || !['EPERM', 'EACCES', 'EBUSY'].includes(error.code)) throw error; }
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);

@@ -119,7 +119,7 @@ export class Feedback {
             }
         } catch { /* none yet */ }
         this.entries = this.entries.filter(({ state }) => state !== 'replaced');
-        for (const entry of this.entries) if (entry.state === 'sending') Object.assign(entry, { state: 'failed', problem: 'the page was closed while it was being sent. It may have arrived' });
+        for (const entry of this.entries) if (entry.state === 'sending') Object.assign(entry, { state: 'failed', problem: 'the page was closed while it was being sent. It may have arrived', may_be_there: true });
         this._forgetOld();
         this.mailbox = mailbox ?? new Mailbox(path.join(dir, 'mailbox.json'));
         // a sender of its own for guests, so that nobody has to go by the words to know whose a letter is
@@ -198,7 +198,7 @@ export class Feedback {
             entry.message = await mailbox.send(BOT, subject, file);
             Object.assign(entry, { state: 'sent', sent: Date.now(), problem: null, mailbox: mailbox.handle ?? null });
         } catch (error) {
-            Object.assign(entry, { state: 'failed', problem: error.message });
+            Object.assign(entry, { state: 'failed', problem: error.message, may_be_there: !!error.may_be_there });
         }
         this._save(entry);
         return entry;

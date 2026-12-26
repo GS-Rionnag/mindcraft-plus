@@ -267,7 +267,7 @@ export class Wall {
     }
 
     _tellFeedback(only = null) {
-        for (const socket of only ? [only] : this.pages.keys()) this._send(socket, { feedback: this.feedback.entries.filter(({ guest }) => !guest).reverse() });
+        for (const socket of only ? [only] : this.pages.keys()) this._send(socket, { feedback: [...this.feedback.entries].reverse() });
     }
 
     _send(socket, message) {
@@ -660,7 +660,8 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
     wall.guests = new GuestBox(wall);
     serve(wall, port).then(
         () => {
-            wall.guests.start(); // only the one that has the port
+            // only the one that has the port. Whatever is wrong with the guests, it says so and the rest of the page goes on
+            wall.guests.start();
             console.log(`Films of the bot: http://127.0.0.1:${port}   Running tests: http://127.0.0.1:${port}/live`);
         },
         error => {

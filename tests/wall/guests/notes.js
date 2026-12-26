@@ -44,9 +44,9 @@ export function checkedNote(note) {
     if (text.length > MOST.text) return null;
     if (kind === 'film') {
         const lines = checkedLines(note.lines ?? []);
-        if (!lines || !/^[0-9a-f]{32}$/.test(note.film) || !frame(note.from) || !frame(note.to) || note.to < note.from || !text && !lines.length) return null;
+        if (!lines || typeof note.film !== 'string' || !/^[0-9a-f]{32}$/.test(note.film) || !frame(note.from) || !frame(note.to) || note.to < note.from || !text && !lines.length) return null;
         return { kind, film: note.film, from: note.from, to: note.to, lines, text };
     }
     if (!text) return null;
-    return kind === 'live' ? /^[0-9a-f]{16}$/.test(note.live) ? { kind, live: note.live, text } : null : { kind, text };
+    return kind === 'live' ? typeof note.live === 'string' && /^[0-9a-f]{16}$/.test(note.live) ? { kind, live: note.live, text } : null : { kind, text };
 }

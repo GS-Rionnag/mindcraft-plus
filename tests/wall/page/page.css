@@ -150,8 +150,8 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .75rem/1.4 "Cascadia
 #public_list .does { display: flex; flex-direction: column; gap: 6px; flex: none; }
 @media (max-width: 600px) { #public_list li { flex-direction: column; } }
 #guests { border-top: 1px solid var(--edge); padding-top: 12px; scroll-margin-top: 0; }
-#guests > * { margin-bottom: 8px; }
-#guests > :empty { display: none; }
+#guests > *, #guests .rest > * { margin-bottom: 8px; }
+#guests > :empty, #guests .rest > :empty { display: none; }
 #guests label { display: block; }
 #guests input[type=text], #guests textarea { background: var(--ground); border: 1px solid var(--edge); border-radius: 6px; padding: 5px 9px; }
 #guests .link { flex: 1 1 24em; min-width: 0; max-width: 46em; }
