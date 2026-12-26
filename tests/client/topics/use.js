@@ -33,13 +33,14 @@ const isBlock = async (at, block) => (await driver('console', { command: `execut
 
 /** The id of the only creature of a type in view. On a busy computer it takes a while until one that was just made is there. */
 async function idOf(type) {
-    let id = null;
+    let id = null, saw = '';
     await until(`a ${type} in view`, async () => {
-        id = (await app.call('view')).text.match(new RegExp(`${type}, id (\\d+)`))?.[1];
+        saw = (await app.call('view')).text;
+        id = saw.match(new RegExp(`${type}, id (\\d+)`))?.[1];
         return id !== undefined;
     }, 10).catch(async (error) => {
         const { text } = await driver('console', { command: `data get entity @e[type=${type},limit=1] Pos` });
-        throw new Error(`${error.message}. The server says: ${text}`);
+        throw new Error(`${error.message}. The server says: ${text}. The bot, looking ${Math.round((await status()).yaw)}, saw: ${flat(saw)}`);
     });
     return Number(id);
 }
