@@ -173,6 +173,14 @@ const SCENES = {
         const one = await fight('zombie', 1, { may_flee: true });
         return one || await left('skeleton') && fight('skeleton', 1, { may_flee: true }); // it may have been dealt with already
     },
+    /** From the side, over ground that was never in view, where who does not turn round knows no way out when it lights. */
+    async creeper_beside() {
+        await reset({});
+        const side = Math.random() < 0.5 ? -1 : 1;
+        await summon('creeper', side * near(6, 8), near(-3, 3));
+        const said = await fight('creeper', 1, { may_flee: true });
+        return said && body.state.health >= 18 && !await left('creeper') ? `it kept away, and the creeper blew up. Health ${Math.round(body.state.health)}` : said;
+    },
     async zombie_creeper() {
         await reset({});
         await summon('zombie', ...around());
@@ -705,6 +713,7 @@ const MAIN = Object.keys(SCENES).filter(name => !/:(axe|shield|bow|crossbow|mine
 const ABOUT = {
     three_zombies: 'Three zombies come at the bot at once',
     zombie_skeleton: 'A zombie comes, and a skeleton shoots at the bot meanwhile',
+    creeper_beside: 'A creeper comes from the side, where the bot has not looked yet',
     zombie_creeper: 'A zombie and a creeper come at once',
     flee: 'With little health and bare hands the bot has to run from four, and live',
     hit_once: 'The bot gives one blow, and no more',
