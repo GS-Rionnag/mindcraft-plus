@@ -130,12 +130,12 @@ function judge(name, rows) {
 /** Both ways side by side, each with its clock. When one is there its picture and its clock stand, and the other goes on four times as quick. */
 function makeFilm(name, takes) {
     const long = (row) => (row.ticks + row.stands.task) / 20 + 0.5, ends = takes.map(({ row }) => long(row)), [first, last] = [Math.min(...ends), Math.max(...ends)];
-    const text = (line, y) => `drawtext=text='${line}':x=20:y=h-${y}:fontsize=26:fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=8`;
+    const text = (line, y) => `drawtext=text='${line}':x=20:y=${y}:fontsize=26:fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=8`;
     const each = takes.map(({ row }, i) => {
         const says = row.change === 'nothing' ? 'before\\: walks round' : `now\\: may dig where that is quicker`, clock = `%{eif\\:min(t\\,${ends[i]})\\:d}.%{eif\\:mod(min(t\\,${ends[i]})*10\\,10)\\:d} s`;
-        return `[${i}]fps=40,trim=end=${ends[i]},setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=${last - ends[i] + 2},${text(says, 90)},${text(clock, 46)}[v${i}]`;
+        return `[${i}]fps=40,trim=end=${ends[i]},setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=${last - ends[i] + 2},${text(says, 20)},${text(clock, 64)}[v${i}]`;
     });
-    const speed = `setpts='if(lt(T,${first + 1}),PTS,(${first + 1}+(T-${first + 1})/4)/TB)',fps=40,drawtext=text='4 times as quick':enable='gt(t,${first + 1})':x=(w-tw)/2:y=20:fontsize=26:fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=8`;
+    const speed = `setpts='if(lt(T,${first + 1}),PTS,(${first + 1}+(T-${first + 1})/4)/TB)',fps=40,drawtext=text='4 times as quick':enable='gt(t,${first + 1})':x=(w-tw)/2:y=h-150:fontsize=26:fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=8`;
     mkdirSync(film, { recursive: true });
     const made = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', ...takes.flatMap(({ folder }) => ['-i', path.join(folder, 'film.mkv')]), '-filter_complex',
         `${each.join(';')};${takes.map((_, i) => `[v${i}]`).join('')}hstack=inputs=${takes.length},${speed},tpad=stop_mode=clone:stop_duration=1.5[out]`, '-map', '[out]', '-c:v', 'libx264', '-g', '40', '-pix_fmt', 'yuv420p', '-crf', '24', path.join(film, `${name}.mp4`)], { encoding: 'utf8' });
@@ -161,7 +161,7 @@ async function main() {
     await newWorld();
     await connected();
     await focus();
-    for (const line of ['time set noon', 'gamerule advance_time false', 'gamerule spawn_mobs false', 'gamerule random_tick_speed 0', 'difficulty peaceful']) await server(line);
+    for (const line of ['time set noon', 'gamerule advance_time false', 'gamerule spawn_mobs false', 'gamerule random_tick_speed 0', 'gamerule send_command_feedback false', 'difficulty peaceful']) await server(line);
     const app = await connectApp();
     for (const [n, name] of wanted.entries()) {
         const takes = [];
