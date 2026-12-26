@@ -1,6 +1,7 @@
 // Walks 100 blocks over natural terrain in a real client, from place to place it has never seen, and says how it went.
 //
 // Usage: node tests/client/terrain.js [walks] [seed]        5 walks if not given. One takes about half a minute.
+//        node tests/client/terrain.js 1 7 493,70,759 574,64,824     one way again that went wrong, from and to where the feet are
 // With SEE_ALL=1 in the environment it is in see-all, and digs coal afterwards. Either way it says what the mod costs the game.
 
 import { writeFileSync } from 'node:fs';
@@ -19,9 +20,10 @@ import { goThere, movement } from './topics/travel.js';
 const walks = Number(process.argv[2] ?? 5);
 const seed = Number(process.argv[3] ?? 7);
 const LENGTH = 100;
+const way = process.argv.slice(4, 6).map(place => place.split(',').map(Number));
 const see_all = process.env.SEE_ALL === '1';
 
-/** On the ground at x, z or close by, looking at the sky, so that nothing there is seen before the walk. Null in a lake. */
+/** On the ground at x, z or close by, looking at the sky, so that nothing there is seen before the walk. Null in a lake or a wood. */
 async function drop(x, z) {
     await server('execute as @a at @s run tp @s ~ ~ ~ 0 -90');
     // the game refuses a place that is all water or trees
@@ -34,15 +36,30 @@ async function drop(x, z) {
         if (!came) continue;
         await server('execute as @a at @s run tp @s ~ ~ ~ 0 -90');
         let last = await status();
-        return until('the player to stand', async () => {
+        const stood = await until('the player to stand', async () => {
             await sleep(200);
             const now = await status();
             const still = Math.abs(now.y - last.y) < 0.001;
             last = now;
             return still && now;
         });
+        // on top of a tree, where nobody can walk to. The server does not say what is there, but it can lift the player
+        await server('execute as @a at @s if block ~ ~-1 ~ #minecraft:leaves run tp @s ~ ~3 ~');
+        await sleep(150);
+        if ((await status()).y > stood.y + 1) continue;
+        return stood;
     }
     return null;
+}
+
+/** At a place given, looking at the sky too. */
+async function putAt([x, y, z]) {
+    // the ground there comes to the client some time after the player
+    await server(`forceload add ${x} ${z}`);
+    await sleep(700);
+    await server(`tp @a ${x + 0.5} ${y} ${z + 0.5} 0 -90`);
+    await sleep(3000);
+    return status();
 }
 
 /** Does something, and says what a tick of the mod took meanwhile and how many frames there were. */
@@ -85,8 +102,8 @@ async function main() {
         if (place > walks * 6) throw new Error('This world is mostly water. Take another seed.');
         const angle = place * 2.4, out = 90 * Math.sqrt(place); // every way, from places spread evenly around there
         const x = Math.round(spawn.x + out * Math.cos(angle)), z = Math.round(spawn.z + out * Math.sin(angle));
-        const goal = await drop(Math.round(x + LENGTH * Math.cos(angle)), Math.round(z + LENGTH * Math.sin(angle)));
-        const start = goal && await drop(x, z);
+        const goal = way.length === 2 ? { x: way[1][0] + 0.5, y: way[1][1], z: way[1][2] + 0.5 } : await drop(Math.round(x + LENGTH * Math.cos(angle)), Math.round(z + LENGTH * Math.sin(angle)));
+        const start = goal && await (way.length === 2 ? putAt(way[0]) : drop(x, z));
         if (!start) continue;
         i++;
         part({ n: i, of: walks, name: `walk ${i}` });
@@ -100,7 +117,7 @@ async function main() {
         check(`walk ${i}, ${Math.hypot(goal.x - start.x, goal.z - start.z).toFixed(0)} blocks`, there && how.longest <= 0.5 && how.shakes < 4,
             `${there ? 'got there' : 'did not get there'} in ${how.seconds.toFixed(1)} s, halted ${how.halted.toFixed(1)} s, at once ${how.longest.toFixed(1)}, turned at most ${how.fastest.toFixed(0)}/s, ` +
             `${how.shakes} shakes, nodded ${nod(states.map(({ message }) => message.pitch)).toFixed(0)}, health ${how.health}${there ? '' : `: ${answer.text.replaceAll('\n', ' ').slice(0, 400)}`}`);
-        writeFileSync(path.join(game, `terrain-${i}.json`), JSON.stringify({ to, answer, states: states.map(({ message }) => message), first: from }));
+        writeFileSync(path.join(game, `terrain-${i}.json`), JSON.stringify({ to, answer, states: states.map(({ message }) => message), first: from, seen: relay.from_mod.slice(from).filter(({ message }) => message?.event === 'seen').map(({ message }) => message) }));
     }
     if (see_all) {
         await server('give @a iron_pickaxe 1');

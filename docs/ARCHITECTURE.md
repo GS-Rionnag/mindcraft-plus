@@ -186,7 +186,7 @@ OutsideAgents ─────┘                  src/body/skills/              
 - `ClientAgent` extends `Agent` and replaces `startBody`, chat output and the event handlers. `init_agent.js` picks it by
   the `body` setting. mineflayer is still imported, through the shared command files, but no mineflayer bot is made, and
   `mindcraft.js` does not look for a server. `agent.bot` is a small record for what shared code keeps there (`output`,
-  `interrupt_code`, an empty `modes`).
+  `interrupt_code`, `modes`).
 - `client_commands.js` is the whole command list in this mode, put in place by `replaceCommands`. Names and params are
   those of the mineflayer commands.
 - `TaskRunner` runs one task at a time: takes control, runs the skill, reports `{status, message}`. It knows drivers only as
@@ -242,6 +242,23 @@ OutsideAgents ─────┘                  src/body/skills/              
   `skills/foes.js` says who is a threat, who is spared and what the best weapon is; `skills/footwork.js` which keys lead somewhere while the
   eyes are on something else, over ground that was seen. A player is attacked only through `attackPlayer`, and the brain gets to that only
   with a name the owner wrote (`ClientAgent.ownerNamed`), since what other players write reaches the brain too.
+- Where there is room, and time for it, a blow falls out of a jump (`_jumpsToHit`), which does half as much again. The mod holds a click back in the air until late on the
+  way down. The view holds still meanwhile: it looks from where the blow will fall, and waits for an enemy the last blow threw up. Bare hands hit again
+  before the enemy is down, so with them it does not jump. `node tests/unit/criticals.js 40` compares simulated fights with and without. What blows do, for the choice of the weapon and for what the model is told, is in `skills/foes.js`.
+- An enemy that comes over ground without a straight line, such as down a slope, is waited for with the eyes on it (`Fight._comes`). On the way to one
+  that does not come, `eyes_on` keeps the view on it wherever the path allows. `tests/client/lib/gaze.js` measures that in every fight of `fights.js`:
+  the share of the time with the enemy within 15 degrees of the middle, and the turns away without a reason.
+- `reflexes.js` is what the bot does without being asked, and `ClientModes` the modes that switch it, with the interface of the ones in
+  `modes.js`. `react(state, above, fights)` says what to do about a state, and `TaskRunner` asks it whenever a skill waits for the next
+  one (`TaskContext.nextState`), and between two tasks of a driver. It is done while the skill waits; then the view and slot are as
+  the skill had them, and it goes on. It does not walk on by itself, since it stands elsewhere now: a skill that remembers which keys it holds
+  looks at `ctx.disturbed`, as `Stance` and `Traveller` do. A skill must judge by the state it gets, not by the one before it. What a skill sees to
+  itself is in `ctx.sees_to`: a walk finds its own way to air and out of flames, and no reflex comes in for those. In mid-jump only lava does.
+  Only something that matters more interrupts a reflex. It never takes control: without it nobody is asked. A task that fights itself
+  is marked `fights` in `TASKS`.
+- By itself the bot only gets out of lava, fire and water without air, and away from a creeper that hisses. What to do about any other
+  creature comes in at one place: `TaskRunner.choose({do, leave, ids, types}, driver)`, with `kill`, `away` or `ignore` and the health to get
+  away at. Nothing in the code calls it yet: until it does, a task goes on whatever comes, and creatures are dealt with by the task that was given.
 - `recipes.js` knows how to craft and smelt, from `recipes-26.1.2.json`. That is made from the game's own files by
   `tests/make_recipes.js`, because minecraft-data has only one of the possible ingredients for many recipes and nothing on
   smelting. For another version of the game, make the file again.
@@ -303,7 +320,7 @@ OutsideAgents ─────┘                  src/body/skills/              
   step has to show, and stay there until the slope ends. What a single edge hides it does not look down for: it comes into view by
   walking on. Going about in search of a way it looks at the ground near it. In a tunnel they rest lower, for all of it, since each bend has more ground
   not seen yet: up and down again at every bend is a nod. After a look up, as on a staircase, they stay up for a few blocks.
-  While no way is known to a goal far below, they go down to it, or it runs past the hole or the water that leads there, less far when it is only a few steps down in the open. `tests/unit/run_view.test.js` and `travel.test.js` hold it to that.
+  While no way is known to a goal far below, they go down to it, or it runs past the hole or the water that leads there, less far when it is only a few steps down in the open. `tests/unit/run_view.test.js` and `travel_view.test.js` hold it to that.
   Eyes that are low after digging come up only as far as the near thing it goes to next. At a door they stay where they are if that
   is on the door. Its lower half is under the picture then, so a door is open or shut as whichever half was seen last.
 - `practice/limits.js` reads `human_limits.json`, which says what a person's hands and eyes can do. Nothing else holds such numbers.
@@ -328,12 +345,18 @@ OutsideAgents ─────┘                  src/body/skills/              
 - After a task `TaskRunner` lets go of all keys, except in deep water, where it holds jump. After a stop it never does.
 - On an edge with a drop that hurts, `travel` turns while it sneaks, and does not jump while it still slides to the side. In
   the air it works out where it comes down with the keys it holds, and steers back to the way when that is beside it.
+- A plan begins at the middle of a block, and the player may hang half over its edge, or have moved on while it thought. With
+  a drop or lava under its middle it first sneaks to the block that holds it (`_homeFirst`). When it did not see what holds
+  it (`guess`), it only sneaks until it did. What a block over a drop hides is looked at from the edge, on the way there.
+- Close to the next block of a way, `travel` looks to where the way goes on and gets there with the keys, or its view would
+  swing at every block.
 - Onto a ladder from above it sneaks to the edge, taps forward once from a standstill, brakes, and goes on once it hangs
   there still.
 - `skills/ground.js` judges a straight walk by the blocks seen. Unseen is a problem of its own, never air.
 - `path/plan.js` plans a way over the blocks that were seen, with `Planning`, which the caller holds and gives a little
   time in every state until it has an answer. It knows no body: it gets the blocks through `get(x, y, z)` and gives moves,
   or the point to look at when the way is not known. What each move means is in the comment on `Planning`.
+  Where nothing was seen it takes ground to be there, and under a ladder more ladder.
   `path/blocks.js` says what a block is for a body, by name where its heights do not say enough: a new odd block goes there.
 
 ### Vision modes

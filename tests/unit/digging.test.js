@@ -126,7 +126,8 @@ test('lava that shows behind a block is not dug up to', async () => {
     };
     const { status, body } = await collect(build, 'coal_ore', 4);
     assert.equal(status, 'failed');
-    assert.deepEqual(body.broken, ['0,65,3,coal_ore', '0,65,4,coal_ore'].slice(0, body.broken.length));
+    // the lava touches only the third one, and shows when that is gone. How many it gets to hangs on where its walks end
+    assert.deepEqual(body.broken, ['0,65,3,coal_ore', '0,65,4,coal_ore', '0,65,5,coal_ore'].slice(0, body.broken.length));
     assert.deepEqual(body.keys, []);
 });
 

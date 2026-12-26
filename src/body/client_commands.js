@@ -129,6 +129,7 @@ export function clientQueries() {
             description: 'Get the players and entities in view, with the id of each.',
             perform: needsWorld(async (agent, range) => `${heading(agent, 'ENTITIES')}${entitiesText(await agent.recentView(), agent.body.state, range)}`),
         }),
+        from(queryList, '!modes'),
         {
             name: '!recall',
             description: REMEMBERING.recall,
@@ -143,7 +144,7 @@ export function clientQueries() {
 
 export function clientActions() {
     const stop = from(actionsList, '!stop'); // looked up now: later the list has the one below in its place
-    const same = ['!stfu', '!restart', '!clearChat', '!setTimer'].map(name => from(actionsList, name));
+    const same = ['!stfu', '!restart', '!clearChat', '!setTimer', '!setMode'].map(name => from(actionsList, name));
     return [
         rebuilt(actionsList, '!stop', {
             // for the model, and so only for what it does itself. The owner's own !stop does not come here

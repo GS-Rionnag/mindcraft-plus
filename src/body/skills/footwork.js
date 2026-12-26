@@ -3,7 +3,8 @@ import { lineOver } from './ground.js';
 // Steps while the eyes are on something else, as in a fight. The keys give eight directions around the view, and the best of
 // them that is known to be safe is taken. What was not seen is not stepped on, so one does not back off over an edge.
 
-const KEYS = [['forward'], ['forward', 'right'], ['right'], ['back', 'right'], ['back'], ['back', 'left'], ['left'], ['forward', 'left']];
+/** By eighths of a turn to the right. */
+export const KEYS = [['forward'], ['forward', 'right'], ['right'], ['back', 'right'], ['back'], ['back', 'left'], ['left'], ['forward', 'left']];
 const LOOK = 1.6; // blocks a step is judged ahead
 const RISE = 0.7; // blocks before a step up at which to jump
 
@@ -85,7 +86,7 @@ export function step(memory, now, wish, { last = [], least = 0.3, look = LOOK, w
 /**
  * Which way to run: the heading of sixteen that leads away from all of these the furthest over safe ground.
  * @param {{x, z}[]} from
- * @returns {{yaw, room} | null} room is how many blocks of it are known to be free.
+ * @returns {{yaw, room, ends} | null} room is how many blocks of it are known to be free, and ends says that something was seen there to stop it.
  */
 export function wayOut(memory, now, from, heading, far = 6) {
     const { world, state } = inWater(memory, now);
@@ -101,7 +102,7 @@ export function wayOut(memory, now, from, heading, far = 6) {
         const nearest = Math.min(...from.map(at => Math.min(Math.hypot(end.x - at.x, end.z - at.z), Math.hypot(state.x + way.x * 1.5 - at.x, state.z + way.z * 1.5 - at.z) * 1.6)));
         const turn = heading === undefined ? 0 : Math.abs(((yaw - heading + 540) % 360 + 360) % 360 - 180);
         const worth = nearest + room * 0.3 - turn * 0.012;
-        if (!best || worth > best.worth) best = { yaw, room, worth };
+        if (!best || worth > best.worth) best = { yaw, room, worth, ends: !!line.problem && !line.unseen };
     }
     return best;
 }

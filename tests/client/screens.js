@@ -1,8 +1,9 @@
 // Works in inventory screens in a real client, with the skills but no agent, and counts every item on the server.
 //
-// Usage: node tests/client/screens.js [--times 5] [--window 4] [--trace] [scene ...]
+// Usage: node tests/client/screens.js [--times 5] [--from 6] [--window 4] [--trace] [scene ...]
 //
-// Each scene is repeated that many times, going round the WINDOWS below, or in one of them, counted from 1. After each one the items the server has, wherever they are, must add up to what they were before.
+// Each scene is repeated that many times, going round the WINDOWS below, or in one of them, counted from 1. --from is the first round,
+// so that a long series can be shared by several games. After each one the items the server has, wherever they are, must add up to what they were before.
 
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -21,6 +22,7 @@ import { about, checked, part, watchRunner } from './lib/wall.js';
 const args = process.argv.slice(2);
 const tracing = args.includes('--trace') && args.splice(args.indexOf('--trace'), 1).length > 0;
 const times = args.includes('--times') ? Number(args.splice(args.indexOf('--times'), 2)[1]) : 1;
+const first_round = args.includes('--from') ? Number(args.splice(args.indexOf('--from'), 2)[1]) - 1 : 0;
 const only_window = args.includes('--window') ? Number(args.splice(args.indexOf('--window'), 2)[1]) : 0;
 
 const WINDOWS = [
@@ -141,6 +143,36 @@ async function stopAt(click, hand, params, before) {
 }
 
 const TABLE = 'setblock 0 -60 3 crafting_table';
+
+/** Does something, and tells how long the player stood before that and how far the head turned. */
+async function watched(act, look = () => {}) {
+    const began = Date.now(), { x, z } = body.state;
+    let moved = Infinity, opened_after = null;
+    const watch = (state) => {
+        const now = (Date.now() - began) / 1000;
+        if (moved === Infinity && Math.hypot(state.x - x, state.z - z) > 0.05) moved = now;
+        if (state.screen) opened_after ??= now;
+        look(state);
+    };
+    await driver('motion');
+    body.on('state', watch);
+    try {
+        await act();
+    } finally {
+        body.off('state', watch);
+    }
+    const { frames } = await driver('motion'); // ms, yaw and pitch of each
+    let turned = 0, first = 0;
+    const swings = []; // to one side each, to the right above 0
+    for (let i = 3; i < frames.length; i += 3) {
+        const step = ((frames[i + 1] - frames[i - 2] + 180) % 360 + 360) % 360 - 180;
+        turned += Math.abs(step);
+        if (step && Math.sign(step) === Math.sign(swings.at(-1))) swings[swings.length - 1] += step;
+        else if (step) swings.push(step);
+        if ((frames[i] - frames[0]) / 1000 <= moved) first = turned;
+    }
+    return { state: body.state, moved, text: `${moved === Infinity ? 'did not walk' : `stood ${moved.toFixed(2)} s, turned ${first.toFixed(0)} degrees by then`}, turned ${turned.toFixed(0)} in all (${swings.filter(swing => Math.abs(swing) >= 5).map(Math.round).join(' ')}), screen open after ${opened_after?.toFixed(2)} s` };
+}
 
 /** Each throws when something is not as it should be. round counts from 0. */
 const SCENES = {
@@ -378,6 +410,51 @@ const SCENES = {
                 await server('gamerule immediate_respawn false');
             }
         });
+    },
+    /**
+     * It has seen the chest, and then the wall before it. It sets off at once, and does not stop first to look for the
+     * chest there. When it did, it never went before 1.45 s. Now it is mostly 0.8, and more in one of 40, when it finds no way at first.
+     * Which way it faces and how far the chest is are different each round.
+     */
+    async behind_wall(round) {
+        const far = [10, 20, 30][round % 3], yaw = [-90, 90, 180, -135, 135][round % 5];
+        try {
+            await server('fill -10 -60 4 6 -57 4 stone');
+            await server(`setblock 0 -60 ${far} chest[facing=north]`);
+            await server(`item replace block 0 -60 ${far} container.4 with iron_ingot 20`);
+            await restartBot(null);
+            await server(`tp @a 0.5 -60 ${far - 3.5} 0 10`);
+            await until('the chest in view', () => body.memory.get(0, -60, far)?.name === 'chest', 10);
+            await server('tp @a 0.5 -60 5.5 0 10'); // and the ground on the way
+            await sleep(500);
+            await server('tp @a 0.5 -60 0.5 0 0');
+            await until('the wall in view', () => body.memory.get(0, -59, 4)?.name === 'stone', 10);
+            await server(`tp @a 0.5 -60 0.5 ${yaw} 0`);
+            await sleep(1000);
+            const { state: end, moved, text: told } = await watched(() => good('takeFromChest', { items: { iron_ingot: 5 } }));
+            console.log(`      behind the wall, ${far} blocks, facing ${yaw}: ${told}`);
+            expect('with the player', (await all()).own, { iron_ingot: 5 });
+            if (Math.hypot(end.x - 0.5, end.z - far - 0.5) > 5) throw new Error('it is not at the chest');
+            if (moved > 1.3) throw new Error(`it stood for ${moved.toFixed(2)} s`);
+        } finally {
+            await server('fill -10 -60 4 6 -57 4 air');
+            await server(`setblock 0 -60 ${far} air`);
+        }
+    },
+    /** In a small room it throws out of the doorway behind it, which it has never seen. */
+    async doorway(round) {
+        await server('fill -3 -60 -3 3 -57 3 stone');
+        await server('fill -2 -60 -2 2 -58 2 air');
+        await server('fill 0 -60 -3 0 -59 -3 air');
+        await server(`tp @a 0.5 -60 0.5 ${round % 2 ? 5 : -5} 0`);
+        await give('cobblestone 64');
+        await restartBot(null);
+        await sleep(1500);
+        let free = null;
+        const { text: told } = await watched(() => good('discard', { items: { cobblestone: 64 } }), state => { if (state.screen) free ??= !state.target; });
+        console.log(`      the doorway: ${told}, ${free ? 'free' : 'NOT free'} before it`);
+        expect('on the ground', (await all()).ground, { cobblestone: 64 });
+        if (!free) throw new Error('it threw at a wall');
     },
     /** Three double chests side by side: the game tells which halves belong together, so each has one note. */
     async row() {
@@ -634,6 +711,8 @@ const ABOUT = {
     chest: 'Takes things out of a chest and puts others in',
     iron: 'Looks for iron in chests, and after a restart goes straight to the right one',
     house: 'Finds its way in to a chest it knows inside a house',
+    behind_wall: 'Goes straight to a chest it knows behind a wall',
+    doorway: 'Throws out of the doorway behind it',
     row: 'Tells three double chests in a row apart',
     barrel: 'Leaves the barrel of the owner shut',
     deaths: 'Dies ten times and lives again at once, and knows where each time',
@@ -669,7 +748,7 @@ async function main() {
         let went_well = 0;
         const took = [];
         let disturbed = 0;
-        for (let round = 0; round < times; round++) {
+        for (let round = first_round; round < first_round + times; round++) {
             const focus_changes = (await status()).outside_focus.length;
             const window = WINDOWS[only_window ? only_window - 1 : round % WINDOWS.length];
             let began = Date.now();

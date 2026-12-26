@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -11,14 +12,31 @@ import { WebSocket } from 'ws';
 import { modelProblem } from '../../src/body/client_agent.js';
 import { ClientBody } from '../../src/body/client_body.js';
 import { ClientLink } from '../../src/body/client_link.js';
-import { gameData } from '../../src/body/outside_agents.js';
+import { OutsideAgents, gameData } from '../../src/body/outside_agents.js';
 import { TASKS } from '../../src/body/skills/index.js';
 import { TOOLS } from '../../src/body/tools.js';
 import { ClaudeCode } from '../../src/models/claude_code.js';
-import { EventEmitter } from 'node:events';
 import { BRAIN, FAR, NEAR, brainAgent, sleep, until, withOutside } from './helpers/drivers.js';
 
 // ---- the tools ----
+
+test('what the bot did by itself between two tasks is told with the next answer, once', async () => {
+    const runner = Object.assign(new EventEmitter(), { body: Object.assign(new EventEmitter(), { state: null, sees_all: false }), driver: null, current: null });
+    const outside = new OutsideAgents(runner);
+    outside.connect(new EventEmitter());
+    const [driver] = outside.drivers;
+    outside._status = () => ({ text: 'All is well.', error: false });
+    const status = async () => (await outside.call(driver, 'status', {})).text;
+    runner.emit('reflex', 'You fell into lava and got out.', driver);
+    runner.emit('reflex', 'Of another.', { name: 'other' });
+    const text = await status();
+    assert.match(text, /<game_data[^]*You fell into lava and got out\.\n<\/game_data>\nAll is well\./);
+    assert.doesNotMatch(text, /Of another/);
+    assert.equal(await status(), 'All is well.');
+    runner.emit('reflex', 'Seen in see-all.', driver);
+    runner.body.emit('vision', {});
+    assert.equal(await status(), 'All is well.');
+});
 
 test('every task is a tool, and there is none for keys, the mouse or the vision mode', () => {
     const names = TOOLS.map(tool => tool.name);

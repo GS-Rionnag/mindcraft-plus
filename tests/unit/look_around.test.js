@@ -131,32 +131,20 @@ test('what is remembered is gone to at once, without looking around', async t =>
     assert.ok(body.aimed);
 });
 
-/** A chest behind a wall that is too long to see around, so many blocks to the south. The player has seen both and faces east. */
+/** A chest behind a wall that is too long to see around, so many blocks to the south. The player has seen both and faces
+ * east, where the wall ends sooner. */
 const behindWall = (far, chest = 'chest') => {
     const world = new SimWorld();
-    world.fill(-6, 64, 4, 6, 67, 4, 'stone');
+    world.fill(-10, 64, 4, 6, 67, 4, 'stone');
     world.set(0, 64, far, chest);
     const cells = [0, 0, 64, far];
-    for (let x = -6; x <= 6; x++) for (let y = 64; y <= 67; y++) cells.push(1, x, y, 4);
-    return { world, start: { yaw: -90 }, prepare: body => {
-        body.memory.learn({ world: 'sim', dimension: 'overworld', types: [{ name: 'chest', bottom: 0, top: 1 }, { name: 'stone', bottom: 0, top: 1 }], cells });
+    // and the ground on this side, which one crosses to see all that
+    for (let x = -14; x <= 10; x++) for (let z = -3; z <= 6; z++) for (let y = 63; y <= 67; y++) cells.push(y < 64 ? 2 : z === 4 && x >= -10 && x <= 6 ? 1 : 3, x, y, z);
+    return { world, start: { yaw: -90, view_ticks: 20 }, prepare: body => {
+        body.memory.learn({ world: 'sim', dimension: 'overworld', types: [{ name: 'chest', bottom: 0, top: 1 }, { name: 'stone', bottom: 0, top: 1 }, { name: 'grass_block', bottom: 0, top: 1 }, { name: 'air' }], cells });
         body.lookRound = () => assert.fail('it looked around');
-        // as the mod, which tells only what is in view. The simulated body gives what it remembers
-        body.blocksAt = positions => Promise.resolve(positions.filter(at => inView(body, at)).map(at => body.memory.get(...at)).filter(block => block));
     } };
 };
-
-function inView(body, at) {
-    const { x, z, eye, yaw, pitch } = body.state;
-    const way = [at[0] + 0.5 - x, at[1] + 0.5 - eye, at[2] + 0.5 - z], away = Math.hypot(...way);
-    if (Math.abs(wrap(Math.atan2(-way[0], way[2]) * 180 / Math.PI - yaw)) > 51 || Math.abs(-Math.asin(way[1] / away) * 180 / Math.PI - pitch) > 35) return false;
-    let seen = false;
-    body._ray(way.map(v => v / away), away, (cell, kind, hit) => {
-        seen = cell.every((n, i) => n === at[i]);
-        return seen || hit;
-    });
-    return seen;
-}
 
 test('to a chest behind a wall it sets off at once, and does not turn to it first', async t => {
     for (const far of [10, 20, 30]) {
@@ -167,7 +155,7 @@ test('to a chest behind a wall it sets off at once, and does not turn to it firs
             const sets_off = trace.findIndex(({ moved }) => moved > 0.05);
             assert.ok(sets_off < 25, `it stood for ${sets_off} ticks`);
             const before = trace.slice(0, sets_off + 1);
-            assert.ok(before.every((state, i) => !i || state.yaw >= -91 && Math.abs(wrap(state.yaw)) > 15), 'it looked at the wall');
+            assert.ok(before.every(({ yaw }) => yaw >= -91 && Math.abs(yaw) > 30), `it looked at the wall: ${before.map(({ yaw }) => yaw.toFixed(0)).join(' ')}`);
             assert.ok(Math.hypot(trace.at(-1).x - 0.5, trace.at(-1).z - far - 0.5) < 3.2);
         }
     }
@@ -382,6 +370,22 @@ test('to place a block it looks down in front first, and does not turn', async t
     assert.match(end.message, /You placed dirt/);
     assert.ok(trace.at(-1).pitch > 20);
     assert.ok(turned < 60, `turned ${turned.toFixed(0)}`);
+});
+
+test('a doorway that was told only after the head had gone by is turned to all the same', async t => {
+    const world = new SimWorld();
+    world.fill(-3, 64, -3, 3, 67, 3, 'stone');
+    world.fill(-2, 64, -2, 2, 66, 2, 'air');
+    world.fill(0, 64, -3, 0, 65, -3, 'air');
+    const { body } = await look(t, faceOpenSpace, { world, prepare: body => {
+        const { memory } = body, learn = memory.learn.bind(memory), late = [];
+        memory.learn = seen => { late.push(seen); };
+        body.on('state', () => { if (!body.round) late.splice(0).forEach(learn); });
+        const { player } = body;
+        player.pos.z = 1.5; // near the wall ahead
+    } });
+    assert.equal(body.state.target, null);
+    assert.ok(Math.abs(wrap(body.yaw)) > 160, `it looks along ${wrap(body.yaw).toFixed(0)}`);
 });
 
 test('of a wide opening behind it takes the end that is nearer', () => {
