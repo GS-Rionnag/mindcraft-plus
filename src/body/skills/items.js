@@ -29,6 +29,28 @@ export const listed = (counts) => Object.entries(counts).filter(([, count]) => c
 
 // ---- equip ----
 
+/**
+ * Moves an item to the hotbar, in the open inventory.
+ * @param {boolean} [ordinary] - one without a name or the like, if there is one. For what gets placed, which can lose its name.
+ * @returns {Promise<number | null>} the slot of the hotbar, or null when it is gone.
+ */
+export function toHotbar(work, name, selected, ordinary = false) {
+    return work.retry(async () => {
+        const [from, there] = [['inventory', 'offhand', 'armor'], ['hotbar']].map(parts => {
+            const stacks = work.stacks(parts, name);
+            return ordinary && stacks.find(stack => stack.plain) || stacks[0];
+        });
+        if (!from || ordinary && there?.plain) return there ? there.index - HELD : null;
+        const hotbar = work.screen.slots.filter(({ container }) => container === 'hotbar');
+        // a bundle would swallow what it is swapped with
+        const to = hotbar.find(({ count }) => !count) ?? [hotbar[selected], ...hotbar].find(({ name: held }) => !held.endsWith('bundle')) ?? hotbar[selected];
+        await work.click(from.index);
+        await work.click(to.index);
+        if (work.carried) await work.click(from.index);
+        return to.index - HELD;
+    });
+}
+
 /** Has an item from the inventory in the hotbar and selects it. @returns {Promise<string | null>} why not. */
 export async function takeInHand(ctx, name) {
     const { items, selected } = await ctx.body.inventory();
@@ -40,29 +62,17 @@ export async function takeInHand(ctx, name) {
         await selectSlot(ctx, ready.slot);
         return null;
     }
-    const slot = await inInventory(ctx, work => work.retry(async () => {
-        const parts = ['inventory', 'offhand', 'armor'];
-        const from = work.stacks(parts, name)[0];
-        const there = work.stacks(['hotbar'], name)[0];
-        if (!from) return there ? there.index - HELD : null;
-        const hotbar = work.screen.slots.filter(({ container }) => container === 'hotbar');
-        // a bundle would swallow what it is swapped with
-        const to = hotbar.find(({ count }) => !count) ?? [hotbar[selected], ...hotbar].find(({ name: held }) => !held.endsWith('bundle')) ?? hotbar[selected];
-        await work.click(from.index);
-        await work.click(to.index);
-        if (work.carried) await work.click(from.index);
-        return to.index - HELD;
-    }));
+    const slot = await inInventory(ctx, work => toHotbar(work, name, selected));
     if (slot === null) return `The ${name} is not where it was.`;
     await selectSlot(ctx, slot);
     return null;
 }
 
-async function emptyHand(ctx) {
+/** Has nothing in hand. @returns {Promise<string | null>} why not. */
+export async function freeHand(ctx) {
     const { items, selected } = await ctx.body.inventory();
     ctx.check();
-    const held = items.find(item => item.slot === selected);
-    if (!held) return ctx.log('Your hand is empty already.');
+    if (!items.some(item => item.slot === selected)) return null;
     const free = Array.from({ length: HOTBAR }, (_, slot) => slot).find(slot => !items.some(item => item.slot === slot));
     if (free !== undefined) {
         await selectSlot(ctx, free);
@@ -72,15 +82,18 @@ async function emptyHand(ctx) {
             const to = from.count && work.place(['inventory'], from);
             if (to) await work.move(from.index, to.index, Math.min(from.count, roomIn(to, from)));
         }));
-        if ((await ctx.body.inventory()).items.some(item => item.slot === selected)) return ctx.fail('Your hand cannot be emptied: the inventory is full.');
+        if ((await ctx.body.inventory()).items.some(item => item.slot === selected)) return 'Your hand cannot be emptied: the inventory is full.';
     }
-    ctx.log('You hold nothing now.');
+    return null;
 }
 
 /** Task: wear armour, or take something in hand. Params: item_name. */
 export async function equip(ctx, { item_name }) {
     const name = plain(item_name);
-    if (name === 'hand') return emptyHand(ctx);
+    if (name === 'hand') {
+        const problem = await freeHand(ctx);
+        return problem ? ctx.fail(problem) : ctx.log('You hold nothing now.');
+    }
     const { items } = await ctx.body.inventory();
     ctx.check();
     if (!items.some(item => item.name === name)) return ctx.fail(`You have no ${name} to equip.`);
@@ -131,9 +144,10 @@ export async function faceOpenSpace(ctx) {
         return !state.target;
     };
     if (await look(openWay(body.memory, state, state.yaw) ?? state.yaw)) return; // mostly it was only the ground
+    // the way one came in by is mostly out of view, and remembered
+    const known = () => openWay(body.memory, state, state.yaw, tried) ?? openWay(body.memory, { ...state, yaw: state.yaw + 180, half_view: BEHIND }, state.yaw, tried, true);
     for (let i = 0; i < 2; i++) {
-        // the way one came in by is mostly out of view, and remembered
-        const yaw = openWay(body.memory, state, state.yaw, tried) ?? openWay(body.memory, { ...state, yaw: state.yaw + 180, half_view: BEHIND }, state.yaw, tried, true);
+        const yaw = known();
         if (yaw === null) break;
         if (await look(yaw)) return;
     }
@@ -141,7 +155,11 @@ export async function faceOpenSpace(ctx) {
         const yaw = openWay(body.memory, now, rests_at, tried);
         return yaw === null ? null : { yaw, pitch: 0 };
     };
-    if (await lookAround(ctx, { notice, height: [0, 0], way: airySide(body.memory, state) })) await settle(ctx);
+    if (await lookAround(ctx, { notice, height: [0, 0], way: airySide(body.memory, state) })) return settle(ctx);
+    // a narrow doorway can be told only when it is off the screen again
+    state = await ctx.nextState();
+    const missed = known();
+    if (missed !== null) await look(missed);
 }
 
 /**
@@ -211,15 +229,54 @@ function airySide(memory, { x, z, eye, yaw }) {
 const turn = (to, from) => ((to - from + 180) % 360 + 360) % 360 - 180;
 
 /**
+ * What went out of the inventory, counted press by press by what left the cursor. The whole inventory before and after does not
+ * tell it: with 3 more picked up while the screen was open, somebody who was to get 5 got 8.
+ */
+export class Thrown {
+    constructor() {
+        this.counts = {};
+        this.pressing = null; // the press that is going on: {name, carried, had}
+    }
+
+    of(name) {
+        return this.counts[name] ?? 0;
+    }
+
+    /** Presses beside the window with something on the cursor. */
+    async press(work, options) {
+        const { name, count } = work.carried;
+        const held = () => work.carried?.name === name ? work.carried.count : 0;
+        this.pressing = { name, carried: count, had: work.count(PLAYER, name) + count };
+        await work.press(OUTSIDE, options);
+        this.pressing = null;
+        // by the cursor alone: as many could be picked up in the same moment. The mod presses only with it beside the slots
+        this._add(name, count - held());
+    }
+
+    /** Counts a press whose end was not seen, since the owner took over in it. @param {Object} has - what there is after it, as {name: count} */
+    settle(has) {
+        if (!this.pressing) return;
+        const { name, carried, had } = this.pressing;
+        this.pressing = null;
+        this._add(name, Math.min(carried, had - (has[name] ?? 0)));
+    }
+
+    _add(name, count) {
+        this.counts[name] = this.of(name) + Math.max(0, count);
+    }
+}
+
+/**
  * Throws items out of the inventory, to where the player looks.
  * @param {Array} some - as [[name, count], ...], no more than there are.
  * @param {function(): boolean} [go_on] - asked before each stack. The rest is kept once it says no.
+ * @param {Thrown} [thrown] - where what goes out is counted.
  */
-export async function throwOut(ctx, some, go_on = () => true) {
+export async function throwOut(ctx, some, go_on = () => true, thrown = new Thrown()) {
     await inInventory(ctx, async work => {
         for (const [name, count] of some) {
-            const start = work.count(PLAYER, name);
-            const left = () => count - (start - work.count(PLAYER, name) - (work.carried?.name === name ? work.carried.count : 0));
+            const start = thrown.of(name);
+            const left = () => count - (thrown.of(name) - start);
             for (let i = 0; left() > 0 && go_on() && i < 50; i++) {
                 await work.retry(async () => {
                     const from = work.stacks(PLAYER, name).sort((a, b) => b.plain - a.plain || a.count - b.count)[0];
@@ -229,8 +286,8 @@ export async function throwOut(ctx, some, go_on = () => true) {
                     await work.click(from.index);
                     if (keep && keep < out) await work.click(from.index, 'right', keep);
                     // only as many as are to go, however the clicks went
-                    if (keep >= out && keep) await work.press(OUTSIDE, { button: 'right', times: out });
-                    else if (work.carried?.count === out) await work.press(OUTSIDE);
+                    if (keep >= out && keep) await thrown.press(work, { button: 'right', times: out });
+                    else if (work.carried?.count === out) await thrown.press(work);
                     if (work.carried) await work.click(from.index);
                 });
             }

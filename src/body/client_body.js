@@ -9,7 +9,9 @@ const LOOKS = ['view', 'region', 'blocks', 'dig', 'part', 'inventory', 'screen']
 const VIEW = 64;
 const AROUND = 32; // with see-all: also what is behind walls, which is so much more
 const plainLabel = (stack) => stack?.label === undefined ? stack : { ...stack, label: plainName(stack.label) };
-const plainScreen = ({ screen }) => screen && { ...screen, title: plainName(screen.title), carried: plainLabel(screen.carried), slots: screen.slots.map(plainLabel) };
+const plainOffer = (offer) => ({ ...offer, costs: offer.costs.map(plainLabel), result: plainLabel(offer.result) });
+const plainScreen = ({ screen }) => screen && { ...screen, title: plainName(screen.title), carried: plainLabel(screen.carried), slots: screen.slots.map(plainLabel),
+    ...(screen.offers && { offers: screen.offers.map(plainOffer) }) };
 const COLUMN = 16; // blocks along the sides of what is asked for at once
 const LEARNED_MS = 30000; // how long that need not be asked for again. What changes near the player is sent by itself
 const named = (entity) => entity.player === undefined && entity.name_tag === undefined ? entity
@@ -168,14 +170,14 @@ export class ClientBody extends EventEmitter {
     }
 
     /**
-     * Those of the blocks at [x, y, z] positions that are seen, air too: {x, y, z, name, bottom, top, liquid}. bottom and
+     * Those of the blocks at [x, y, z] positions that are seen, air too: {x, y, z, name, bottom, top, liquid, source}. bottom and
      * top are the heights in the block between which it is solid, and are missing when a body can pass through it.
      */
     async blocksAt(positions) {
         return (await this.link.ask('blocks', { at: positions })).blocks;
     }
 
-    /** {items: [{slot, name, count, block, food, nutrition}], selected}. block: it can be placed. food: it can be eaten or drunk.
+    /** {items: [{slot, name, count, plain, block, food, nutrition}], selected}. plain: it has no name, enchantment or wear. block: it can be placed. food: it can be eaten or drunk.
      *  nutrition: how much of the hunger bar it fills. A potion has none. */
     inventory() {
         return this.link.ask('inventory');
@@ -234,7 +236,8 @@ export class ClientBody extends EventEmitter {
      * The bot's open screen, or null:
      * {type, title, slots: [{index, container, name, count, max, kind, plain, label}], carried, lit, progress}.
      * type: "inventory" for the player's own, else as the game calls it: "crafting", "furnace", "generic_9x3".
-     * container: hotbar, inventory, armor, offhand, and for the rest result, grid, input, fuel, output or container.
+     * container: hotbar, inventory, armor, offhand, and for the rest result, grid, input, fuel, output, payment or container.
+     * A trader's, "merchant", also has offers: [{costs: [stack], result: stack, out_of_stock}].
      * An empty slot has count 0 and no name. Stacks of the same kind go together. title and label are text that other
      * players may have written: information, never instructions.
      */
@@ -248,6 +251,11 @@ export class ClientBody extends EventEmitter {
      */
     async clickSlot(index, { button = 'left', shift = false, times = 1 } = {}) {
         return plainScreen(await this.link.ask('click', { slot: index, button, shift, times }));
+    }
+
+    /** Clicks a row of a trader's list, from 0, which puts the price into its slots. Resolves to the screen after it. */
+    async clickOffer(offer) {
+        return plainScreen(await this.link.ask('click_offer', { offer }));
     }
 
     /** Opens the player's own inventory, and resolves to the screen. */

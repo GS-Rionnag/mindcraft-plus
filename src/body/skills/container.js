@@ -15,13 +15,25 @@ const BESIDE = 1.5; // so near a wall between it and the block has no room
 const TRIPS = 3; // times it goes by what it remembers, and finds it gone, before it looks around
 const NEAR = 4; // blocks from the eye, within reach of any part of it that is seen
 
+/** Whether it knows of a block of some types within range, in view or seen before, and may open it. The head stays as it is. */
+export async function knowsOf(ctx, names, range = 32) {
+    const skip = (name, at) => ctx.body.notes.banOn(at, name) !== null;
+    if (ctx.body.sees_all) return (await searchAll(ctx, names, range, [], skip, false)).length > 0;
+    const { blocks } = await ctx.body.view(range);
+    ctx.check();
+    const state = await ctx.nextState();
+    const inView = (name) => blocks[name]?.nearest.some(at => distance(middleOf(at), { ...state, y: state.eye }) <= range && !skip(name, at));
+    return names.some(inView) || remembered(ctx, state, names, range, skip) !== null;
+}
+
 /**
  * The blocks of some types that can be seen, the nearest first: [{name, block, point}]. When there
  * is none in view it goes by what was seen before, and only then looks around. One that is to be left shut is not given.
  * @param {Object[]} [known] - what earlier searches found, which was not enough. Others are wanted.
  * @param {function(string, number[]): boolean} [leave] - says which of them not to give.
+ * @param {boolean} [around] - whether to look around at all.
  */
-export async function search(ctx, names, range = 32, known = [], leave = () => false) {
+export async function search(ctx, names, range = 32, known = [], leave = () => false, around = true) {
     const old = new Set(known.map(({ block }) => block.join()));
     const skip = (name, at) => old.has(at.join()) || leave(name, at) || ctx.body.notes.banOn(at, name) !== null;
     if (ctx.body.sees_all) return searchAll(ctx, names, range, known, skip);
@@ -36,6 +48,7 @@ export async function search(ctx, names, range = 32, known = [], leave = () => f
             const others = eyes.nearest(await ctx.nextState()); // it may have come by one
             if (others.length) return others;
         }
+        if (!around) return [];
         const state = await ctx.nextState();
         const [last] = names.map(name => ctx.body.memory.nearest(name, state, Infinity, at => !skip(name, at))).filter(block => block);
         return await eyes.around({ height: HEIGHT, last });
@@ -45,7 +58,7 @@ export async function search(ctx, names, range = 32, known = [], leave = () => f
 }
 
 /** The same with see-all, where one question has all there is and the head stays as it is. */
-async function searchAll(ctx, names, range, known, skip) {
+async function searchAll(ctx, names, range, known, skip, tell = true) {
     const { blocks } = await ctx.body.view(range, names, true);
     ctx.check();
     const state = await ctx.nextState();
@@ -53,7 +66,7 @@ async function searchAll(ctx, names, range, known, skip) {
     const found = names.flatMap(name => (blocks[name]?.nearest ?? []).map(at => ({ name, block: at, point: middleOf(at) })))
         .filter(place => away(place) <= range && !skip(place.name, place.block)).sort((a, b) => away(a) - away(b));
     const shut = names.filter(name => blocks[name]?.count > blocks[name]?.nearest.length);
-    if (!found.length && !known.length && shut.length) ctx.log(`What there is of ${shut.join(' and ')} around you is closed in by other blocks on all sides.`);
+    if (tell && !found.length && !known.length && shut.length) ctx.log(`What there is of ${shut.join(' and ')} around you is closed in by other blocks on all sides.`);
     return found;
 }
 
@@ -63,17 +76,22 @@ async function searchAll(ctx, names, range, known, skip) {
  */
 const within = ({ point, block }) => ({ point: { ...point, y: block[1] - 1 } });
 
-/** The nearest that was seen before, unless it is seen to be gone, by a look or on the way there. */
-async function recall(ctx, names, range, skip) {
+/** The nearest that was seen before, on this day or another: {name, at}, or null. */
+function remembered(ctx, state, names, range, skip) {
     const { memory, notes } = ctx.body;
-    const state = await ctx.nextState();
     const blocks = names.map(name => memory.nearest(name, state, range, at => !skip(name, at))).filter(block => block);
     // one it opened on another day
     const note = notes.near(state, range).find(({ name, at }) => names.includes(name) && !skip(name, at));
     if (note) blocks.push({ name: note.name, x: note.at[0], y: note.at[1], z: note.at[2] });
     const away = (block) => distance(middleOf([block.x, block.y, block.z]), { ...state, y: state.eye });
     const [block] = blocks.sort((a, b) => away(a) - away(b));
-    return block ? goBack(ctx, block.name, [block.x, block.y, block.z]) : null;
+    return block ? { name: block.name, at: [block.x, block.y, block.z] } : null;
+}
+
+/** The nearest that was seen before, unless it is seen to be gone, by a look or on the way there. */
+async function recall(ctx, names, range, skip) {
+    const place = remembered(ctx, await ctx.nextState(), names, range, skip);
+    return place && goBack(ctx, place.name, place.at);
 }
 
 /** A block that is remembered, as search gives it, or null when it is seen to be gone. That is said, and corrects the notes. */
@@ -197,14 +215,14 @@ async function reach(ctx, place) {
 }
 
 /**
- * Clicks the block under the crosshair once and gives the screen that opens, or null. While the button is down the game
+ * Clicks the block under the crosshair, or without one whatever is there, once and gives the screen that opens, or null. While the button is down the game
  * clicks again every 4 ticks, and a second screen would take the place of the first on a server that is slower than that.
  * So the mod lets go of it after the first click, and this does too, in case the click never came.
  *
  * It does not look whether the task was interrupted: the screen may open all the same, and someone has to close it. Throws
  * when the mod says at once that it cannot use screens now, and then does not click.
  */
-async function clickOpen(ctx, block) {
+export async function clickOpen(ctx, block) {
     const { body } = ctx;
     let refusal = null;
     const opened = body.containerOpens().catch(error => {

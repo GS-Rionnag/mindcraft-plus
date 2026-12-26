@@ -147,7 +147,7 @@ fall on it, and it leaves stone alone when it has no pickaxe.
 | --- | --- |
 | `/bot put on the iron helmet` | Wears armour, or takes something in hand and into the hotbar |
 | `/bot throw away the dirt` | Discards items in front of it |
-| `/bot craft a wooden pickaxe` | Crafts from what it carries, at a crafting table it sees if the recipe needs one |
+| `/bot craft a wooden pickaxe` | Crafts from what it carries, and makes the planks, sticks and crafting table that takes. It uses a table it knows of, or else places one and leaves it there |
 | `/bot what is in the chest?` | Looks into a chest or barrel. It also takes items out and puts them in |
 | `/bot smelt the iron` | Uses a furnace it sees, waits and takes out what is done |
 
@@ -170,6 +170,16 @@ need the option Use Item/Place Block set to Hold, as it is by default.
 | `/bot give Alex 3 bread` | Goes to them, waits until they stand still and throws it to their feet. It says whether it still lies there |
 
 It knows where somebody is only while it sees them, and it says nothing in the server's chat.
+
+## Tools on creatures and blocks, and villagers
+
+| | |
+| --- | --- |
+| `/bot shear the sheep` | Clicks once with something in hand: shears, a bucket on water or a cow, bone meal on a crop, a hoe on dirt, the bare hand on a lever. It tells what it saw come of it |
+| `/bot what does that villager sell?` | Opens its screen and reads the list, with the prices |
+| `/bot buy 12 bread from the villager` | Trades, one trade at a time, and stops when the villager is sold out or it has not enough |
+
+It does not use on a player what can hurt them. What a screen or your inventory holds is safe when you stop it in the middle.
 
 ## Fighting
 
@@ -253,7 +263,7 @@ wrong, mindcraft says what in its window and goes on with the numbers from befor
 
 ## What it cannot do yet
 
-Dig or build its way, or use an anvil, enchanting table or villager. If you die you have to press Respawn. It fights when you ask for it, and does not
+Dig or build its way, or use an anvil or enchanting table. If you die you have to press Respawn. It fights when you ask for it, and does not
 defend itself.
 
 ## For developers

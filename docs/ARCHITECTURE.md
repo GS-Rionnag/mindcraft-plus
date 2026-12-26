@@ -289,8 +289,17 @@ OutsideAgents ─────┘                  src/body/skills/              
 - `skills/walk.js` has `goTo` and `travelTo(ctx, target, near)`, which other skills use to get somewhere. `skills/travel.js`
   does the work: it asks the planner in `path/` for moves over the memory, heads for the furthest block of them that a
   straight line leads to (`skills/ground.js`), and does jumps over gaps, swimming, ladders and doors one at a time. It plans
-  again when a block on the way is not what it was, when it is off the way or stuck, and when a way that ended at the edge of
+  again when a block on the way is not what it was, when it is off the way or stuck, on a way round or through water when it has seen more, and when a way that ended at the edge of
   what was seen can go on.
+- On the way the eyes rest near the horizon, where a person looks: `runView` in `skills/run_view.js`, the one place that says how
+  high, for every skill that walks. On a slope down one step hides the next. There they come down once, where the ground behind a
+  step has to show, and stay there until the slope ends. What a single edge hides it does not look down for: it comes into view by
+  walking on. Going about in search of a way it looks at the ground near it. In a tunnel they rest lower, for all of it, since each bend has more ground
+  not seen yet: up and down again at every bend is a nod. After a look up, as on a staircase, they stay up for a few blocks.
+  While no way is known to a goal far below, they go down to it, or it runs past the hole or the water that leads there, less far when it is only a few steps down in the open. `tests/unit/run_view.test.js` and `travel.test.js` hold it to that.
+  Eyes that are low after digging come up only as far as the near thing it goes to next. At a door they stay where they are if that
+  is on the door. Its lower half is under the picture then, so a door is open or shut as whichever half was seen last.
+- `practice/limits.js` reads `human_limits.json`, which says what a person's hands and eyes can do. Nothing else holds such numbers.
 - A long plan is spread over several states with `Planning`, while it walks on along the old one.
 - Travel does not wait for the answers to `hold` and `aim`: that would cost ticks. A refusal ends it at the next state.
 - `skills/follow.js` stays near somebody. `skills/track.js` keeps what was seen of them: the way they took, how fast they go and
@@ -298,6 +307,9 @@ OutsideAgents ─────┘                  src/body/skills/              
   steps aside, and looks for them where they went out of view. Where nothing is in the way it walks towards them by itself, since
   `travel` looks at the next block of its way, which so near sways. `skills/give.js` is built on it, and throws only when `skills/toss.js`,
   which flies the item by the game's rules, says that it lands at their feet. `skills/place.js` has `stay` and `moveAway`.
+- `skills/creature.js` gets the crosshair on a creature that walks about. `skills/use_on.js` clicks once and tells what was seen
+  to come of it: in the inventory, in the blocks around, and on the ground. `skills/trade.js` clicks a row of a trader's list
+  (`clickOffer`) and takes one result at a time, so that it makes no trade more than asked.
 - `travel` watches the air in every state under water. It keeps the way it swam in by, and when the air left is only just
   enough for the way to air, it drops everything and swims there. Only when the way it came by gets long does it search for a
   shorter one (`AirSearch` in `skills/air.js`), a few milliseconds in a state and no further than the air reaches. A search
@@ -309,12 +321,18 @@ OutsideAgents ─────┘                  src/body/skills/              
 - After a task `TaskRunner` lets go of all keys, except in deep water, where it holds jump. After a stop it never does.
 - On an edge with a drop that hurts, `travel` turns while it sneaks, and does not jump while it still slides to the side. In
   the air it works out where it comes down with the keys it holds, and steers back to the way when that is beside it.
+- A plan begins at the middle of a block, and the player may hang half over its edge, or have moved on while it thought. With
+  a drop or lava under its middle it first sneaks to the block that holds it (`_homeFirst`). When it did not see what holds
+  it (`guess`), it only sneaks until it did. What a block over a drop hides is looked at from the edge, on the way there.
+- Close to the next block of a way, `travel` looks to where the way goes on and gets there with the keys, or its view would
+  swing at every block.
 - Onto a ladder from above it sneaks to the edge, taps forward once from a standstill, brakes, and goes on once it hangs
   there still.
 - `skills/ground.js` judges a straight walk by the blocks seen. Unseen is a problem of its own, never air.
 - `path/plan.js` plans a way over the blocks that were seen, with `Planning`, which the caller holds and gives a little
   time in every state until it has an answer. It knows no body: it gets the blocks through `get(x, y, z)` and gives moves,
   or the point to look at when the way is not known. What each move means is in the comment on `Planning`.
+  Where nothing was seen it takes ground to be there, and under a ladder more ladder.
   `path/blocks.js` says what a block is for a body, by name where its heights do not say enough: a new odd block goes there.
 
 ### Vision modes

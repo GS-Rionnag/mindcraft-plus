@@ -643,7 +643,8 @@ async function comeHome(t, dir, world, [x, z], expected = 'done') {
 
 test('10 of 10 changes are told, once, and 20 visits with none are silent', { timeout: 1200000 }, async t => {
     const base = folder(t);
-    const { notes: first } = await comeHome(t, base, houseWorld(), FROM[0]);
+    // from the first place the barrel next to the door stays just off the screen
+    const { notes: first } = await comeHome(t, base, houseWorld(), FROM[1]);
     assert.match(first.namePlace('home', HOUSE).text, /I know 5/);
     await first.saved();
 

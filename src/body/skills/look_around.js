@@ -1,5 +1,5 @@
 import { setImmediate } from 'node:timers';
-import { readLimits } from '../practice/limits.js';
+import { person as limits } from '../practice/limits.js';
 
 // Looking around for something, in one movement of the head. Whatever looks for a thing or a place uses this and has no
 // loop of its own.
@@ -290,19 +290,6 @@ export class Lookout {
             round = false;
         }
     }
-}
-
-let good = null;
-
-/** The numbers of the person. The owner changes them while the bot plays, and a slip in the file must not stop it. */
-function limits() {
-    try {
-        good = readLimits().person;
-    } catch (error) {
-        if (!good) throw new Error(`human_limits.json cannot be used: ${error.message}`, { cause: error });
-        console.error(`human_limits.json cannot be used, so the numbers before still hold: ${error.message}`);
-    }
-    return good;
 }
 
 /**
