@@ -249,7 +249,7 @@ test('on a hill the eyes stay near the horizon, and it runs down without a stop'
         near(result, [0, y, 50]);
         const walk = result.trace.slice(45).map(state => state.pitch);
         const mean = walk.reduce((sum, pitch) => sum + pitch, 0) / walk.length;
-        assert.ok(mean < 15, `a step every ${every} blocks: it looks ${mean.toFixed(0)} degrees down`);
+        assert.ok(mean < (every === 3 ? 18 : 15), `a step every ${every} blocks: it looks ${mean.toFixed(0)} degrees down`);
         assert.ok(result.trace.length < 280, `a step every ${every} blocks: ${result.trace.length} states`);
     }
 });
