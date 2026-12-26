@@ -1,6 +1,7 @@
 import { isLeaves } from './skills/names.js';
 
-// Whether the player is out in the open. The mod tells how much daylight falls on it, and the rest is what was seen.
+// Whether the player is out in the open. The mod tells whether the daylight on it is full, some or little, and the rest
+// is what was seen.
 
 const FULL = 15; // the light right under the sky, by night too
 const UNDER_LEAVES = 9;

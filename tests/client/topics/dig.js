@@ -39,6 +39,30 @@ const SCENES = {
         const down = await run('digDown', { distance: 16 });
         return !down.done && down.text.includes('because of a drop') && (await status()).y > -39 ? null : tell(down);
     }],
+    ...Object.fromEntries(['sand', 'gravel'].map(what => [`down and back through ${what}`, [[`fill -24 -40 -24 24 ${TOP - 1} 24 ${what}`], start.grass, async (run) => {
+        // ten blocks of it, and four of the stone below
+        const down = await run('digDown', { distance: 14 });
+        if (!down.done || Math.round((await status()).y) !== TOP - 14) return tell(down);
+        if (down.nodded > 300) return `it nodded ${down.nodded} degrees on the way down`;
+        const up = await run('goToSurface');
+        return up.done && (await status()).y > TOP - 1.1 ? null : tell(up);
+    }]])),
+    'out through sand': [[cave, 'fill -24 -50 -24 24 -47 24 sand'], start.cave, async (run) => {
+        const up = await run('goToSurface');
+        return up.done && (await status()).y > TOP - 2.1 ? null : tell(up);
+    }],
+    'gravel on its head': [['fill 0 -55 0 0 -48 0 air', 'fill 0 -53 0 0 -50 0 gravel'], start.cave, async (run) => {
+        const up = await run('goToSurface');
+        return up.done && (await status()).y > TOP - 2.1 ? null : tell(up);
+    }],
+    'the foot of a pit': [[`fill -2 -50 -2 2 ${TOP} 2 air`], 'tp @a 0.5 -50 0.5 0 0', async (run) => {
+        const up = await run('goToSurface');
+        return !up.done && up.text.includes('but in a pit') && up.turned < 400 ? null : tell(up);
+    }],
+    'the foot of a ravine': [[`fill -3 -50 -24 3 ${TOP} 24 air`], 'tp @a 0.5 -50 0.5 0 0', async (run) => {
+        const up = await run('goToSurface');
+        return !up.done && up.text.includes('but between high walls') && up.turned < 400 ? null : tell(up);
+    }],
     'out of a cave': [[cave], start.cave, async (run) => {
         const up = await run('goToSurface');
         return up.done && (await status()).y > TOP - 2.1 ? null : tell(up); // the side of what is built is in the open too

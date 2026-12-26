@@ -25,6 +25,11 @@ public final class Reader {
         return Math.round(value * 1000) / 1000.0;
     }
 
+    /** The highest of these levels of light that is reached, or 0. */
+    private static int step(int light, int some, int full) {
+        return light >= full ? full : light >= some ? some : 0;
+    }
+
     public static JsonObject self(Minecraft minecraft) {
         LocalPlayer player = minecraft.player;
         JsonObject state = new JsonObject();
@@ -46,10 +51,11 @@ public final class Reader {
         state.addProperty("food", player.getFoodData().getFoodLevel());
         state.addProperty("dead", player.isDeadOrDying());
         state.addProperty("dimension", Sight.name(minecraft.level.dimension().identifier()));
-        // how bright it is where the eyes are, as anyone there sees: with the night in it, and what daylight there is by day
+        // how bright it is where the eyes are: with the night in it, and what daylight there is by day. As a person tells it, so not the
+        // exact number: dark, dim or bright, and under the sky, under trees or away from both
         BlockPos eyes = BlockPos.containing(player.getEyePosition());
-        state.addProperty("light", minecraft.level.getMaxLocalRawBrightness(eyes));
-        state.addProperty("sky", minecraft.level.getBrightness(LightLayer.SKY, eyes));
+        state.addProperty("light", step(minecraft.level.getMaxLocalRawBrightness(eyes), 4, 10));
+        state.addProperty("sky", step(minecraft.level.getBrightness(LightLayer.SKY, eyes), 9, 15));
         state.addProperty("gamemode", minecraft.gameMode.getPlayerMode().getName());
         return state;
     }

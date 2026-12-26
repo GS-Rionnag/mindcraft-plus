@@ -117,8 +117,10 @@ async function tooledUp(ctx, at, any_tool) {
     let { ticks } = digging;
     if (tool.slot !== selected) {
         await selectSlot(ctx, tool.slot);
-        ({ ticks } = await body.digging(at));
+        const now = await body.digging(at);
         ctx.check();
+        if (!now.tools) throw new CannotDig('it is out of view', true);
+        ({ ticks } = now);
     }
     if (ticks === undefined) throw new CannotDig('it cannot be broken');
     if (ticks > LONGEST) throw new CannotDig(`breaking it would take ${Math.round(ticks / 20)} seconds`);
@@ -183,6 +185,7 @@ async function digOne(ctx, { at, name }, { cleared = 0, any_tool = false, view =
     const broke = () => on ? !FALLS.test(name) || on >= Math.floor(ticks / 2) : ticks <= 2;
     for (let left = ticks * 1.5 + 60; left > 0; left--) {
         state = await ctx.nextState();
+        if (inOwnColumn(state, at) && at[1] < state.y - 0.5) throw new CannotDig('you stand on it', true); // a blow can push one there
         if (sameBlock(state.target?.block, at)) {
             off = 0;
             if (++on === Math.max(2, ticks - LEANS_BEFORE)) {

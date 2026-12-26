@@ -3,6 +3,7 @@ import { isOutside } from '../outside.js';
 import { HOTBAR, aim, placeText, wholeOf } from './hands.js';
 import { distance, flatDistance, settle, yawTo } from './look.js';
 import { CannotDig, FALLS, SOFT, digAll, isUnderSand } from './mine.js';
+import { pitText } from './pit.js';
 import { placeAgainst } from './place_block.js';
 import { travelTo } from './walk.js';
 
@@ -19,6 +20,7 @@ const MOST_FALLING = 24; // times that sand or gravel comes down into one step
 const FALLING = 18; // states until sand has come down three blocks
 const MOST_AGAIN = 2; // times that a block which does not fall is dug in one place. A server can put it back
 const HANGS_WITHIN = 5; // blocks over the feet
+const COMES_MS = 500; // from the block under it breaking until sand is on its way
 const LANDS = 20; // states until one who is just stepping down stands
 const PLUGS = 2;
 const MOST_TRIES = 2;
@@ -100,6 +102,7 @@ class Stair {
         if (state.in_water) return 'You are in water, which would run into what you dig. Get on dry ground first.';
         if (!state.on_ground) return 'You are not standing on the ground.';
         if (state.gamemode === 'creative') this.any_tool = true;
+        await this.freeHead();
         try {
             this.at = await this.standsOn(state);
             await this.walk(this.at);
@@ -182,10 +185,14 @@ class Stair {
     /** Sand or gravel over the own head, with nothing under it. It comes down when what is beside it is dug, or falls. */
     hangsOver() {
         const [x, y, z] = this.at;
+        // what was seen there before something under it was dug has come down since
+        const dug = Math.max(...[0, 1, 2].map(up => this.dug_at?.get([x, y + up, z].join()) ?? -Infinity));
         for (let up = 2; up <= HANGS_WITHIN; up++) {
             const block = this.memory.get(x, y + up, z);
             if (!block) return null;
-            if (!isFree(block)) return FALLS.test(block.name) ? block : null;
+            if (isFree(block)) continue;
+            if (!FALLS.test(block.name)) return null;
+            if (block.seen_at > dug + COMES_MS) return block;
         }
         return null;
     }
@@ -347,7 +354,10 @@ class Stair {
             }, fell: block => { last = { ...block, hidden: isUnderSand(this.memory, block.at) }; } });
         } catch (error) {
             // sand that came down a moment ago hides it: that goes first
-            if (error instanceof CannotDig && !FALLS.test(error.block.name) && isUnderSand(this.memory, error.block.at) && tries < MOST_TRIES) return this.openAll(cells, tries + 1);
+            if (error instanceof CannotDig && !FALLS.test(error.block.name) && tries < MOST_TRIES) {
+                for (let i = 0; i < 2; i++) await ctx.nextState(); // it may have landed just now, and not be known yet
+                if (isUnderSand(this.memory, error.block.at)) return this.openAll(cells, tries + 1);
+            }
             if (error instanceof CannotDig) throw new Blocked(`${error.block.name} at ${placeText(error.block.at)}: ${error.message}`);
             throw error;
         }
@@ -412,6 +422,7 @@ class Stair {
         }
         let held = '';
         let there = false;
+        let { disturbed } = ctx;
         try {
             for (let i = 0; i < 60; i++) {
                 const speed = flatDistance(state, before);
@@ -428,6 +439,8 @@ class Stair {
                 }
                 before = state;
                 state = await ctx.nextState();
+                if (ctx.disturbed !== disturbed) held = '?'; // a reflex came in between, and no key is held now
+                ({ disturbed } = ctx);
                 if (this.fellInto([to, [to[0], to[1] + 1, to[2]]]) || this.isBuried(state)) break;
                 // what breaks on the way can have lava behind it
                 if (careful) for (const at of [...dig ?? [], to, [to[0], to[1] + 1, to[2]]]) this.checkLiquid(at);
@@ -755,7 +768,11 @@ export async function digDown(ctx, { distance: blocks = 10 }) {
     if (cannot) return ctx.fail(cannot);
     const top = stair.at;
     let why = null;
-    while (!why && top[1] - stair.at[1] < blocks) why = await stair.advance('down', top[1] - stair.at[1] < blocks - 1);
+    try {
+        while (!why && top[1] - stair.at[1] < blocks) why = await stair.advance('down', top[1] - stair.at[1] < blocks - 1);
+    } finally {
+        ctx.left({ distance: Math.max(1, blocks - (top[1] - stair.at[1])) }); // or /bot resume digs all of it again
+    }
     await stair.letGo();
     if (!why) why = await stair.letIn();
     const down = top[1] - stair.at[1];
@@ -799,19 +816,30 @@ export async function goToSurface(ctx) {
     let state = await ctx.nextState();
     if (state.sky === undefined) return ctx.fail('The mod in the client is too old for this. The owner has to update it.');
     if (/nether|the_end/.test(state.dimension)) return ctx.fail(`There is no surface to go to in ${state.dimension}.`);
-    if (isOutside(state, body.memory)) return ctx.log(`You are in the open already, at ${await here(ctx)}.`);
+    const inPit = () => pitText(ctx, ({ name }) => NATURAL.test(name));
+    /** That it is out in the open, and what it does not help with. */
+    const open = async () => {
+        const pit = await inPit();
+        return `in the open, at ${await here(ctx)}.${pit ? ` But that is ${pit}` : ''}`;
+    };
+    if (isOutside(state, body.memory)) {
+        const pit = await inPit();
+        if (pit) return ctx.fail(`You are under the open sky already, at ${await here(ctx)}, but ${pit}`);
+        return ctx.log(`You are in the open already, at ${await here(ctx)}.`);
+    }
 
+    const stair = new Stair(ctx, true);
+    await stair.freeHead(); // with sand in the face it chokes while it looks for a way
     const known = body.way_out.from(state);
     let why_not = '';
     if (known && distance(known, state) < KNOWN_WAY) {
         const problem = await travelTo(ctx, { name: 'the way out', point: known }, 1, SEARCH_OUT);
         await body.hold([]);
         state = await ctx.nextState();
-        if (!problem || isOutside(state, body.memory)) return ctx.log(`You went back out the way you know and are in the open, at ${await here(ctx)}.`);
+        if (!problem || isOutside(state, body.memory)) return ctx.log(`You went back out the way you know and are ${await open()}`);
         why_not = ` The way you came in by did not work: ${problem}.`;
     }
 
-    const stair = new Stair(ctx, true);
     const cannot = await stair.start();
     if (cannot) return ctx.fail(cannot + why_not);
     const tried = [];
@@ -820,7 +848,12 @@ export async function goToSurface(ctx) {
     let why = null;
     for (let steps = 0; steps < MOST_STEPS && !why && !isOutside(await ctx.nextState(), body.memory); steps++) {
         // to jump up there has to be room over the head
-        const over = await stair.see([stair.at[0], stair.at[1] + 2, stair.at[2]]);
+        await stair.freeHead();
+        const over = await stair.see([stair.at[0], stair.at[1] + 2, stair.at[2]]).catch(error => {
+            if (!(error instanceof Blocked)) throw error;
+            why = error.message;
+        });
+        if (!over) break;
         const problem = isFree(over) ? await stair.advance('up') : 'a low roof';
         if (!problem) {
             level = walked = 0;
@@ -855,6 +888,6 @@ export async function goToSurface(ctx) {
     for (let i = 0; i < 2 && !why && stair.isOpenUp(); i++) if (await stair.advance('up', false)) break;
     state = await ctx.nextState();
     const up = Math.round(state.y) - stair.began[1];
-    if (isOutside(state, body.memory)) ctx.log(`You are in the open, at ${await here(ctx)}. You came up ${blocksText(up)} by a stair that begins at ${placeText(stair.began)}. ${stair.done()}${why_not}`);
+    if (isOutside(state, body.memory)) ctx.log(`You are ${await open()} You came up ${blocksText(up)} by a stair that begins at ${placeText(stair.began)}. ${stair.done()}${why_not}`);
     else ctx.fail(`You did not get into the open${why ? `, because of ${why}` : ''}.${safe} You are at ${await here(ctx)}, ${blocksText(up)} further up than before. ${stair.done()}${why_not}`);
 }

@@ -6,7 +6,7 @@ import { SimWorld } from './helpers/sim_body.js';
 import { SimMiner } from './helpers/sim_miner.js';
 
 /** Runs tasks one after another in a small world: [[name, params], ...]. */
-async function play(build, tasks, { start = {}, items = {}, gives_back = null, flows = false, tool = 1, watch = () => {}, prepare = () => {} } = {}) {
+async function play(build, tasks, { start = {}, items = {}, gives_back = null, flows = false, tool = 1, watch = () => {}, prepare = () => {}, reflexes = null } = {}) {
     const world = new SimWorld();
     build(world);
     let seed = 17;
@@ -16,8 +16,12 @@ async function play(build, tasks, { start = {}, items = {}, gives_back = null, f
     prepare(body);
     let fell = 0;
     let top = body.state?.y ?? 64;
-    const runner = new TaskRunner(body, TASKS);
+    const runner = new TaskRunner(body, TASKS, reflexes);
+    let pitch = null;
+    body.nodded = 0; // degrees up and down
     body.on('state', state => {
+        body.nodded += Math.abs(state.pitch - (pitch ?? state.pitch));
+        ({ pitch } = state);
         top = state.on_ground ? state.y : Math.max(top, state.y);
         fell = Math.max(fell, top - state.y);
         watch(body);
@@ -27,7 +31,7 @@ async function play(build, tasks, { start = {}, items = {}, gives_back = null, f
     });
     const results = [];
     try {
-        for (const [name, params = {}] of tasks) results.push({ ...await runner.run(name, params), y: body.state.y, turned: body.turned });
+        for (const [name, params = {}] of tasks) results.push({ ...await (name === 'resume' ? runner.resume() : runner.run(name, params)), y: body.state.y, turned: body.turned, nodded: body.nodded });
     } finally {
         body.stop();
     }
@@ -298,4 +302,194 @@ test('digDown does not step on sand that has nothing under it', async () => {
     const { results: [result], fell } = await play(w => { w.fill(-9, 40, -9, 9, 59, 9, 'air'); w.fill(-9, 60, -9, 9, 60, 9, 'gravel'); }, [down(6)]);
     assert.equal(result.status, 'failed');
     assert.ok(fell < 1.1, `fell ${fell}`);
+});
+
+/** The owner takes the controls once, when that is so. */
+const ownerStops = (when) => {
+    let done = false;
+    return (body) => {
+        if (done || !when(body)) return;
+        done = true;
+        body.has_control = false;
+        body.keys = [];
+        body.emit('control', { bot: false, reason: 'input' });
+    };
+};
+
+test('sand or gravel in the face is dug away before it looks for a way', async () => {
+    for (const what of ['sand', 'gravel']) for (const high of [2, 3, 5]) for (const task of [UP, down(3)]) {
+        const { results: [result], body } = await play(w => {
+            w.fill(0, 54, 0, 0, 60, 0, 'air');
+            w.fill(0, 54, 0, 0, 53 + high, 0, what);
+        }, [task], { start: { y: 54 } });
+        // with sand about its feet it sees no floor to step down to, and says so
+        if (task === UP) assert.equal(result.status, 'done', `${high} ${what}: ${result.message}`);
+        assert.ok(body.buried < 40 * high, `${high} ${what}, ${task[0]}: ${body.buried} ticks with it in the face`);
+    }
+});
+
+test('in sand and gravel the head does not nod at each step', async () => {
+    for (const [what, thick] of [['sand', 5], ['gravel', 7], ['sand', 12]]) for (const yaw of [0, 90]) {
+        const { results: [result] } = await play(w => {
+            w.fill(-14, 63 - thick, -14, 14, 63, 14, what);
+            w.fill(-14, 40, -14, 14, 62 - thick, 14, 'sandstone');
+        }, [down(10)], { start: { yaw } });
+        assert.equal(result.status, 'done', result.message);
+        assert.ok(result.nodded < 300, `${thick} ${what}: ${result.nodded.toFixed(0)} degrees up and down for 10 steps`);
+    }
+});
+
+test('after a stop it digs on for the rest only', async () => {
+    const { results: [cut, on] } = await play(() => {}, [down(10), ['resume']], { watch: ownerStops(body => body.state?.y < 56.5) });
+    assert.equal(cut.status, 'interrupted');
+    assert.equal(on.status, 'done', on.message);
+    assert.ok(Math.abs(on.y - 54) < 1.1, `it ended ${(64 - on.y).toFixed(0)} down`);
+});
+
+test('at the foot of a pit or a ravine goToSurface says that it does not climb out of that', async () => {
+    const holes = {
+        'a pit 3 wide': w => w.fill(-1, 44, -1, 1, 63, 1, 'air'),
+        'a pit 5 wide': w => w.fill(-2, 44, -2, 2, 63, 2, 'air'),
+        'a pit 9 wide': w => w.fill(-4, 44, -4, 4, 63, 4, 'air'),
+        'a ravine': w => w.fill(-3, 44, -30, 3, 63, 30, 'air'),
+        'a ravine the other way': w => w.fill(-30, 44, -2, 30, 63, 2, 'air'),
+        'a ravine with a ledge': w => { w.fill(-4, 44, -30, 4, 63, 30, 'air'); w.fill(-4, 44, -30, -3, 45, 30, 'stone'); },
+    };
+    for (const [name, dig] of Object.entries(holes)) for (const yaw of [0, 60, 180]) {
+        const { results: [result], body } = await play(w => { w.fill(-40, 30, -40, 40, 62, 40, 'stone'); dig(w); }, [UP], { start: { y: 44, yaw } });
+        assert.equal(result.status, 'failed', `${name}, ${yaw}: ${result.message}`);
+        assert.match(result.message, /^You are under the open sky already, at .* but (in a pit|between high walls).*Go to a place higher up/, name);
+        assert.deepEqual(body.broken, []);
+        assert.ok(result.turned < 400, `${name}, ${yaw}: turned ${result.turned.toFixed(0)}`);
+    }
+});
+
+test('a wide valley, a village and a street are the open', async () => {
+    const slope = (w, from, steps) => { for (let i = 0; i < steps; i++) for (const side of [1, -1]) w.fill(side * (from + i), 64, -40, side * (from + i), 64 + i, 40, 'grass_block'); };
+    const lands = {
+        'level ground': () => {},
+        'a valley between slopes': w => slope(w, 3, 12),
+        'a wide valley between cliffs': w => { w.fill(-20, 64, -40, -12, 84, 40, 'stone'); w.fill(12, 64, -40, 20, 84, 40, 'stone'); },
+        'a village between two hills': w => {
+            slope(w, 9, 12);
+            for (const z of [-6, 2]) for (const x of [-7, 3]) w.fill(x, 64, z, x + 4, 68, z + 4, 'oak_planks');
+        },
+        'a street of sandstone houses': w => { for (const z of [-14, -7, 0, 7]) for (const x of [-8, 3]) w.fill(x, 64, z, x + 5, 69, z + 5, 'sandstone'); },
+        'a hollow with one side open': w => { w.fill(-12, 64, -4, 12, 70, 12, 'stone'); w.fill(-3, 64, -12, 3, 70, 5, 'air'); },
+        'behind a wall': w => w.fill(-20, 64, 3, 20, 80, 6, 'stone'),
+    };
+    for (const [name, build] of Object.entries(lands)) for (const yaw of [0, 60, 180]) {
+        const { results: [result] } = await play(build, [UP], { start: { yaw } });
+        assert.equal(result.status, 'done', `${name}, ${yaw}: ${result.message}`);
+        assert.match(result.message, /^You are in the open already, at \S+ \S+ \S+\.$/, name);
+        assert.ok(result.turned < 400, `${name}, ${yaw}: turned ${result.turned.toFixed(0)}`);
+    }
+});
+
+test('a reflex on the way to the next step does not end the stair', async () => {
+    let since = 0;
+    let count = 0;
+    let walks = () => false;
+    const reflexes = { choose: () => {}, note: () => null, react: ({ z }) => {
+        const along = z - Math.floor(z);
+        if (since || count >= 5 || !walks() || along < 0.7) return null;
+        since++; // until it is on the next block
+        count++;
+        return { name: 'waits', level: 1, run: async (ctx) => { for (let i = 0; i < 12; i++) await ctx.nextState(); return {}; } };
+    } };
+    const watch = (body) => {
+        walks = () => body.keys.includes('forward');
+        if (body.state.z % 1 < 0.6 && body.state.z % 1 > 0.4) since = 0;
+    };
+    const { results: [result] } = await play(() => {}, [down(8)], { reflexes, watch });
+    assert.ok(count >= 3, `only ${count} reflexes`);
+    assert.equal(result.status, 'done', result.message);
+});
+
+test('pushed onto the block it is digging, it stops digging that', async () => {
+    let pushed = null;
+    const { body } = await play(() => {}, [down(4)], { watch: sim => {
+        const under = sim.state?.target?.block;
+        const feet = Math.round(sim.player.pos.y);
+        if (pushed || sim.broken.length < 4 || !sim.keys.includes('attack') || under?.[1] !== feet - 1 || sim.progress > 0.3) return;
+        if ([0, 1].some(up => sim.world.kind(under[0], feet + up, under[2]).boxes.length)) return;
+        pushed = { at: under.join(), broken: sim.broken.length };
+        Object.assign(sim.player.pos, { x: under[0] + 0.5, y: feet, z: under[2] + 0.5 });
+    } });
+    assert.ok(pushed, 'it was never pushed');
+    assert.ok(!body.broken.slice(pushed.broken).some(text => text.startsWith(pushed.at + ',')), `it dug ${pushed.at} under its feet`);
+});
+
+test('sand that lands in front of a block while it takes the tool for it does not make that unbreakable', async () => {
+    let landed = 0;
+    const { results: [result], body } = await play(w => w.fill(-14, 40, -14, 14, 60, 14, 'sandstone'), [down(6)], { prepare: body => {
+        const { digging } = body;
+        body.digging = async function (at) {
+            const { name } = this.world.kind(...at).seen;
+            const slot = name === 'sandstone' ? 1 : 0;
+            const over = [at[0], at[1] + 1, at[2]];
+            if (this.selected !== slot) this.changes = true;
+            else if (this.changes && slot === 1 && landed < 2 && !this.world.kind(...over).boxes.length) {
+                this.changes = false;
+                landed++;
+                this.world.set(...over, 'sand');
+                return {};
+            } else this.changes = false;
+            const answer = await digging.call(this, at);
+            return { ...answer, tools: answer.tools.map(tool => ({ ...tool, speed: tool.slot === slot ? 5 : 1 })) };
+        };
+    } });
+    assert.ok(landed, 'no sand came down');
+    assert.equal(result.status, 'done', result.message);
+    assert.ok(Math.abs(body.state.x - 0.5) < 0.3, 'it took another way for that');
+    // and one that is out of view is not said to be unbreakable
+    const { results: [hidden] } = await play(() => {}, [down(3)], { prepare: sim => {
+        const { digging } = sim;
+        sim.digging = async function (at) {
+            if (this.selected) {
+                this.selected = 0;
+                return {};
+            }
+            const answer = await digging.call(this, at);
+            return { ...answer, tools: answer.tools.map(tool => ({ ...tool, speed: tool.slot === 1 ? 5 : 1 })) };
+        };
+    } });
+    assert.equal(hidden.status, 'failed');
+    assert.match(hidden.message, /it is out of view/);
+});
+
+test('lava that comes in beside the next block while it walks there stops it on the way', async () => {
+    for (const x of [-1, 1]) for (const tool of [1, 6]) {
+        let furthest = null;
+        const { results: [result] } = await play(() => {}, [down(8)], { tool, watch: sim => {
+            const { z } = sim.state;
+            // it steps from the second block to the third
+            if (furthest === null && z > 2.7 && z < 3 && sim.keys.includes('forward')) {
+                sim.world.set(x, 61, 3, 'lava');
+                furthest = z;
+            }
+            if (furthest !== null) furthest = Math.max(furthest, z);
+        } });
+        assert.equal(result.status, 'failed', result.message);
+        assert.match(result.message, /because of lava.*You went back up from it/);
+        assert.ok(furthest < 3.75, `it walked on to ${furthest}`);
+    }
+});
+
+test('it waits for a floor of sand to come down before it steps there, also when the server is slow', async () => {
+    for (const what of ['sand', 'gravel']) for (const late of [2, 8, 14]) {
+        const { results: [result], fell } = await play(w => {
+            w.fill(-9, 40, -9, 9, 59, 9, 'air');
+            w.fill(-9, 60, -9, 9, 60, 9, what);
+        }, [down(6)], { prepare: body => {
+            const { _fall } = body;
+            body._fall = function () {
+                // it hears of it late
+                this.falling = this.falling.map(([x, y, z, when = this.trace.length + late]) => [x, y, z, when]);
+                _fall.call(this);
+            };
+        } });
+        assert.equal(result.status, 'failed');
+        assert.ok(fell < 1.1, `${what}, ${late} ticks: fell ${fell}`);
+    }
 });
