@@ -18,6 +18,8 @@ const THIN = 3 / 16;
 function shapes({ name, facing, open, half }) {
     if (/^(air|water|lava|short_grass|vine|rail|(wall_)?torch)$/.test(name)) return [];
     if (name === 'chest') return [[1 / 16, 0, 1 / 16, 15 / 16, 14 / 16, 15 / 16]];
+    if (/^(farmland|dirt_path)$/.test(name)) return [[0, 0, 0, 1, 15 / 16, 1]];
+    if (/^(mud|soul_sand)$/.test(name)) return [[0, 0, 0, 1, 14 / 16, 1]];
     if (name.endsWith('_slab')) return [half === 'top' ? [0, 0.5, 0, 1, 1, 1] : [0, 0, 0, 1, 0.5, 1]];
     if (name.endsWith('_fence')) return [[0.375, 0, 0.375, 0.625, 1.5, 0.625]];
     if (name.endsWith('_stairs')) {

@@ -1124,12 +1124,14 @@ class Traveller {
         const to = middle(move.to);
         const left = flatDistance(to, state);
         const wet = this.world.get(...move.to)?.liquid;
-        if (left < 0.45 && (wet ? Math.abs(state.y - move.to[1]) < 1 : state.on_ground && Math.abs(state.y - move.to[1]) < 0.7)) return this._done(move);
+        if (left < 0.45 && (wet ? Math.abs(state.y - move.to[1]) < 1 : state.on_ground && state.y > move.to[1] - 0.7 && state.y < move.to[1] + 0.97)) return this._done(move); // on farmland it is 0.94 higher
         const yaw = left > 0.4 || !this.aimed ? yawTo(state, to) : this.aimed.yaw;
         this.aim(yaw, this.keep([-5, 25]), left < 1.5 ? 8 : 2.5);
         const keys = left > 0.2 ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : [];
         const surface = !this.world.get(move.to[0], move.to[1] + 1, move.to[2])?.liquid;
-        if (!wet || state.y < move.to[1] + (surface ? 0.55 : 0.2)) keys.push('jump');
+        // out of the water it jumps only up to where it goes: jumping on beside it, where a blow had thrown it, it went round
+        // the place in the air and never came down on it
+        if (wet ? state.y < move.to[1] + (surface ? 0.55 : 0.2) : state.in_water || state.y < move.to[1] - 0.1) keys.push('jump');
         else if (state.y > move.to[1] + 1 && state.in_water) keys.push('sneak');
         this.hold(keys);
     }
