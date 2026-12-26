@@ -317,6 +317,7 @@ class Traveller {
         if (left < (this.nearest ?? Infinity) - 1) {
             this.nearest = left;
             this.walked = 0;
+            this.failures = 0; // at places that are behind it
         }
         this.whole ??= left;
         if (this.walked > (this.max_search ?? MAX_SEARCH + 2 * this.whole) && this._settled())
@@ -345,6 +346,12 @@ class Traveller {
             this.held_back = (this.held_back ?? 0) + 1;
             if (this.held_back > 5 && this.feet_looks < MAX_FEET_LOOKS) return this._learnFeet();
         } else this.held_back = 0;
+        if (this.thinking && this.index >= this.moves.length) {
+            // the old way ended before there is a new one. Bobbing in water it came by here each time it was in the air, and
+            // took that for being stuck, or looked for what it knew by now, until it gave up
+            this.rest();
+            return undefined;
+        }
         if (this._stuck()) {
             if (this.failures > MAX_FAILURES) return `you could not get past ${placeText(state)}`;
             await this._backOff();
