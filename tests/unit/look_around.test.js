@@ -174,9 +174,9 @@ test('to a chest behind a wall it sets off at once, and does not turn to it firs
 
 test('a chest that is gone is seen to be gone on the way, said once, and not gone to again', async t => {
     const how = behindWall(20, 'air');
-    how.world.set(6, 64, 12, 'chest');
+    for (const x of [6, -6]) how.world.set(x, 64, 12, 'chest'); // the way is as long on both sides of the wall, and each shows one of them
     const { result, end, trace } = await look(t, async ctx => (await search(ctx, ['chest']))[0], how);
-    assert.deepEqual(result.block, [6, 64, 12]);
+    assert.ok([6, -6].includes(result.block[0]) && result.block[2] === 12, String(result.block));
     assert.equal(end.message.match(/is gone/g).length, 1);
     assert.match(end.message, /The chest at \(0, 64, 20\) is gone/);
     assert.ok(trace.at(-1).z < 17, 'it went all the way');
