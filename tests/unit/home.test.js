@@ -459,12 +459,46 @@ test('where it died comes from its own death, and is known in the next dimension
         first.be({ x: x + 0.7, y: 31.2, z: -4.5, dead: true });
         await new Promise(resolve => { setTimeout(resolve, 2); });
     }
-    assert.match(first.lines('hello'), /- You died at \(40, 31, -5\), \d+ blocks away, just now\. What you dropped there lasts 5 minutes/);
+    assert.match(first.lines('hello'), /- You died at \(40, 31, -5\), \d+ blocks away, just now\. If you dropped things there, they last 5 minutes/, 'they may have kept them');
     await first.notes.saved();
     const next = start(t, dir);
     assert.match(next.lines('hello'), /You died at \(40, 31, -5\), in the_nether/);
     assert.equal(next.recall('where did I die?').match(/You died/g).length, 3, 'the last three');
     assert.equal(start(t, dir, { world: 'single:Other#5' }).lines('died'), '');
+});
+
+test('of a death in the void it does not say that things lie there', t => {
+    for (const [dimension, y, in_void] of [['overworld', -70, true], ['overworld', -60, false], ['the_nether', -5, true], ['the_end', -5, true], ['the_end', 5, false]]) {
+        const { be, lines, recall } = start(t, null, { dimension });
+        be({ y });
+        be({ y, dead: true });
+        for (const text of [lines(), recall('died')]) {
+            assert.equal(/in the void, where nothing can be fetched/.test(text), in_void, `${dimension} ${y}: ${text}`);
+            assert.equal(/they last 5 minutes/.test(text), !in_void);
+        }
+    }
+});
+
+test('asked for home in the Nether it says in which dimension that is', async t => {
+    const dir = folder(t);
+    const first = await visit(t, dir, 1);
+    first.notes.namePlace('home', HOME);
+    first.notes.namePlace('farm', [50, 64, 0], 'Claude');
+    first.be({ dimension: 'the_nether' });
+    const told = /- "home" \(0, 64, 0\) is in overworld, another dimension than this\./;
+    assert.match(first.lines('owner: go home'), told);
+    assert.match(first.recall('home'), told);
+    assert.match(first.recall('farm'), /in overworld, another dimension than this, as Claude told you/);
+    assert.doesNotMatch(first.lines('hello'), /"home"/);
+    const next = await visit(t, dir, 2, { dimension: 'the_nether' }); // when the server is a guess
+    assert.match(next.lines('go home'), told);
+    assert.match(next.notes.namePlace('home', [7, 64, 7]).text, /The one in overworld stays too/);
+    assert.match(next.lines('go home'), /- "home" \(7, 64, 7\), [^]*- "home" \(0, 64, 0\) is in overworld/);
+    next.be();
+    assert.match(next.lines('go home'), /- "home" \(0, 64, 0\), 1 blocks away/);
+    assert.ok(next.notes.forgetPlace('home').done);
+    next.be({ dimension: 'the_nether' });
+    assert.doesNotMatch(next.lines('go home'), told, 'it was forgotten there');
 });
 
 test('a bot that is started while the player is dead does not know when or where that was', t => {

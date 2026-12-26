@@ -212,7 +212,7 @@ leave and come back, because it cannot tell whether that is the same world.
 | `/bot you can use my barrel again` | It asks whether it may open that one, and does so from then on when you say yes, or `ok`, `sure`, `open it`. After anything else it stays shut. One yes is for all that it asked about |
 | `/bot this is home` | Stand there and say it. It remembers the place, and the doors, beds, chests and furnaces that it has seen within 16 blocks. When one is gone the next time it sees the spot, it tells you once |
 | `/bot go home` | It goes there, also after a restart |
-| `/bot forget home` | It forgets the place. To move it, say "this is home" somewhere else |
+| `/bot forget home` | It forgets the place. To move it, say "this is home" somewhere else in the same dimension. Each dimension can have a home of its own |
 | `/bot where did I die?` | It knows the last three places in this world, also those in the Nether when you are back |
 | `/bot this is Tom's server` | Say it once for each server. When you join it again, the bot says "I take this to be Tom's server" and uses what it noted there. Until a server has a name, it forgets its notes of it when you leave |
 

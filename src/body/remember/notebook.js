@@ -648,9 +648,17 @@ export class Notebook {
     // ---- places with a name ----
 
     /** The places with a name: {name, at, by, last_at, before}. by: the outside agent that told it, or null for the owner. */
-    _spots() {
-        const here = this.place.spots, hidden = (key) => here.has(key) && [undefined, this.servers.current].includes(here.get(key).forgotten);
-        return [...[...here.values()].filter(({ forgotten }) => !forgotten), ...[...this.older?.spots ?? []].filter(([key]) => !hidden(key)).map(([, spot]) => spot)];
+    _spots(place = this.place, older = this.older) {
+        const here = place.spots, hidden = (key) => here.has(key) && [undefined, this.servers.current].includes(here.get(key).forgotten);
+        return [...[...here.values()].filter(({ forgotten }) => !forgotten), ...[...older?.spots ?? []].filter(([key]) => !hidden(key)).map(([, spot]) => spot)];
+    }
+
+    /** Those in the other dimensions of this world. */
+    _spotsElsewhere() {
+        const { current } = this.servers;
+        const dimensions = new Set([...this._dimensions(this.key), ...this.older ? this._dimensions(current) : []]);
+        dimensions.delete(this.dimension);
+        return [...dimensions].flatMap(dimension => this._spots(this._placeOf(this.key, dimension), this.older && this._placeOf(current, dimension)).map(spot => ({ ...spot, dimension })));
     }
 
     _spot(name) {
@@ -752,8 +760,10 @@ export class Notebook {
         const things = new Set([...this.place.things.values(), ...this.older?.things.values() ?? []]);
         const count = [...things].filter(thing => near(thing.at, at)).length;
         const moved = old && old.at.join() !== at.join() ? ` Before, that was ${placeText(old.at)}.` : '';
+        const others = this._spotsElsewhere().filter(spot => plainPlace(spot.name) === plainPlace(name)).map(({ dimension }) => dimension);
+        const stays = others.length ? ` The one in ${others.join(' and ')} stays too.` : '';
         const lost = this.visit && !this.servers.current ? ' It is forgotten when you leave, unless you tell me which server this is.' : '';
-        return { done: true, text: `"${name}" is here from now on, at ${placeText(at)}.${moved} Of the doors, beds, chests and furnaces within ${AROUND} blocks I know ${count}. When I see later that one is gone, I say so.${lost}` };
+        return { done: true, text: `"${name}" is here from now on, at ${placeText(at)}.${moved}${stays} Of the doors, beds, chests and furnaces within ${AROUND} blocks I know ${count}. When I see later that one is gone, I say so.${lost}` };
     }
 
     /** Forgets a place with a name, and the things there. */
@@ -951,25 +961,31 @@ export class Notebook {
         return `${by ? `Told by ${by}` : 'Owner'}${where}: "${words}" = ${name} ${placeText(at)}. It stays shut`;
     }
 
-    _spotText({ name, at, by, last_at, before }, from) {
+    _spotText({ name, at, by, last_at, before, dimension }, from) {
+        if (dimension) return `"${name}" ${placeText(at)} is in ${dimension}, another dimension than this${by ? `, as ${by} told you` : ''}.`;
         const away = awayFrom(from, at), last = away > AROUND ? last_at : before;
         return `"${name}" ${placeText(at)}, ${Math.round(away)} blocks away${by ? `, as ${by} told you` : ''}.${last ? ` Last here ${when(last)}.` : ''}`;
     }
 
     _deathText({ at, seen_at, dimension }, from) {
+        // the game does not say whether the player kept their things
+        const text = at[1] < (dimension === 'overworld' ? -64 : 0) ? ' That is in the void, where nothing can be fetched.'
+            : Date.now() - seen_at < DROPPED_MS ? ' If you dropped things there, they last 5 minutes.' : '';
         const where = dimension === this.dimension ? `${Math.round(awayFrom(from, at))} blocks away` : `in ${dimension}`;
-        return `You died at ${placeText(at)}, ${where}, ${when(seen_at)}.${Date.now() - seen_at < DROPPED_MS ? ' What you dropped there lasts 5 minutes.' : ''}`;
+        return `You died at ${placeText(at)}, ${where}, ${when(seen_at)}.${text}`;
     }
 
     /** The places and deaths that a prompt speaks of: where one is, what is spoken of, and a death just now. */
     _placeLines(from, about) {
         const spots = this._spots().sort((a, b) => awayFrom(from, a.at) - awayFrom(from, b.at));
+        const elsewhere = this._spotsElsewhere().filter(({ name }) => saysPlace(about, name));
         // "old home" has "home" in it too, and is the one that is meant
         const named = spots.filter(({ name }) => saysPlace(about, name)).sort((a, b) => plainPlace(b.name).length - plainPlace(a.name).length);
-        const some = [...new Set([...named, ...spots.slice(0, 1).filter(spot => awayFrom(from, spot.at) <= NEAR)])].slice(0, 2).map(spot => `- ${this._spotText(spot, from)}`);
+        const some = [...new Set([...named, ...spots.slice(0, 1).filter(spot => awayFrom(from, spot.at) <= NEAR), ...elsewhere])].slice(0, 2).map(spot => `- ${this._spotText(spot, from)}`);
         const deaths = this._deaths().filter(({ seen_at }, i) => !i && Date.now() - seen_at < 2 * FRESH_MS || DEATH.test(about));
         const last = deaths.slice(0, 1).map(death => `- ${this._deathText(death, from)}`);
-        return { named: named.length > 0, lines: named.length ? [...some, ...last] : [...last, ...some] };
+        const spoken = named.length + elsewhere.length > 0;
+        return { named: spoken, lines: spoken ? [...some, ...last] : [...last, ...some] };
     }
 
     /** What changed at places with a name in the last days, some of a kind together. */
@@ -1037,7 +1053,7 @@ export class Notebook {
         const notes = this.near(from).filter(({ items }) => all || Object.entries(items).some(([name, count]) => count && spoken(name)));
         const lines = this._bansToTell().map(ban => `- ${this._banText(ban)}.`);
         if (this.visit) lines.unshift(this._serverText());
-        const spots = this._spots().filter(({ name }) => all || saysPlace(about, name));
+        const spots = [...this._spots(), ...this._spotsElsewhere()].filter(({ name }) => all || saysPlace(about, name));
         const changed = all || spots.length || /chang|gone|miss|stol|steal|taken/i.test(about);
         const kept = new Set(this._everywhere('changes').filter(({ dimension }) => dimension === this.dimension).map(({ at }) => at.join()));
         const places = [

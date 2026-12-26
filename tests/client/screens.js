@@ -299,6 +299,29 @@ const SCENES = {
             await until('to live again', () => body.state?.dead === false, 10);
         });
     },
+    /** With the rule immediate_respawn the player lives again at once. Each death is known all the same, and once. */
+    async deaths(round) {
+        await withNotes(async () => {
+            await server('gamerule immediate_respawn true');
+            try {
+                const known = () => body.notes.recall(body.state, 'died').match(/You died at \(-?\d+/g)?.map(text => Number(text.split('(')[1])) ?? [];
+                const died = [];
+                for (let i = 0; i < 10; i++) {
+                    const x = 20 + 3 * i + round % 3;
+                    await server(`tp @a ${x}.5 -60 0.5 0 0`);
+                    await until('to be there', () => Math.floor(body.state?.x) === x && !body.state.dead, 10);
+                    await server('kill @a');
+                    died.unshift(x);
+                    await until(`the death at ${x}`, () => known()[0] === x, 5);
+                    await until('to live again', () => body.state?.dead === false && Math.floor(body.state.x) !== x, 10);
+                    await sleep(100 * (i % 4));
+                    if (known().join() !== died.slice(0, 3).join()) throw new Error(`died at ${died.slice(0, 3)}, and it knows ${known()}`);
+                }
+            } finally {
+                await server('gamerule immediate_respawn false');
+            }
+        });
+    },
     /** Three double chests side by side: the game tells which halves belong together, so each has one note. */
     async row() {
         for (const x of [-3, -1, 1]) for (const [at, type] of [[x, 'left'], [x + 1, 'right']]) await server(`setblock ${at} -60 5 chest[facing=north,type=${type}]`);
@@ -553,6 +576,7 @@ const ABOUT = {
     house: 'Finds its way in to a chest it knows inside a house',
     row: 'Tells three double chests in a row apart',
     barrel: 'Leaves the barrel of the owner shut',
+    deaths: 'Dies ten times and lives again at once, and knows where each time',
     home: 'Comes home, and tells of the one thing that is gone, or says nothing',
     full: 'Works in a chest with full pockets',
     smelt: 'Smelts in a furnace',

@@ -253,7 +253,8 @@ OutsideAgents ─────┘                  src/body/skills/              
   `ClientAgent` says to the owner without the model, and into the lines of the prompt, unless it was still seen there in the last 12 seconds: then the change was watched.
   What changed stays in the notes for a week (`change`), for `recall`.
   A name comes only from the owner: `rememberPlace` of the brain works in a turn that they began, with a word that is in what they said, and
-  takes the position they had then. Where the player died comes from `dead` in the mod's state turning true.
+  takes the position they had then. Where the player died comes from `dead` in the mod's state turning true. `LocalPlayerMixin`
+  has that told also when the game rule immediate_respawn gives a new life before the tick ends.
 - `remember/yours.js` has what the owner told it to leave alone, in their words, in `yours.txt`. The program only adds lines, and the
   owner may edit it. The model says which block is meant, but the ban holds in code: `atBlock` opens nothing that is under one, and `mine.js` does
   not dig it. The brain's commands take the words from the owner's own message, and work only in a turn that it began. Only `leaveAlone` also takes their latest words later,

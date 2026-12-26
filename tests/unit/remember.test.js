@@ -181,7 +181,7 @@ test('while the name is a guess nothing is dropped, and from the first chest tha
     assert.ok(last.chest([30, 64, 1]));
 });
 
-test('when two noted chests are not there and none was, the name is set aside for the visit, said once, and its notes stay', async t => {
+test('when two noted chests are not there and none was, the name is set aside, said once, until one is where it was', async t => {
     const dir = folder(t);
     await toms(dir);
     const world = visit();
@@ -190,7 +190,6 @@ test('when two noted chests are not there and none was, the name is set aside fo
     next.noteChest(chestAt(40, 64, 1), { dirt: 1 }, false);
     next.see(seen(IRON, 'air'));
     next.see(seen(COAL, 'stone'));
-    next.see(seen(GOLD, 'chest')); // too late
     assert.equal(next.news.length, 1);
     assert.match(next.news[0], /does not look like "Tom's server"/);
     assert.deepEqual([next.server, ...noted(next)], [null, false, false, false]);
@@ -202,6 +201,16 @@ test('when two noted chests are not there and none was, the name is set aside fo
     await restarted.saved();
     const last = open(dir, { world: visit() });
     assert.deepEqual([...noted(last), last.chest([40, 64, 1])], [true, true, true, null]);
+    last.see(seen(IRON, 'air'));
+    last.see(seen(COAL, 'stone'));
+    assert.equal(last.server, null);
+    last.news.length = 0;
+    last.see(seen(GOLD, 'chest'));
+    assert.match(last.news[0], /This is "Tom's server" after all/);
+    assert.equal(last.server, 'Tom\'s server');
+    assert.ok(noted(last).includes(true), 'the one that is there');
+    assert.ok(noted(last).includes(false), 'those that are gone');
+    await last.saved();
 });
 
 test('the owner may name the wrong server: it is set aside, and naming the right one brings everything back', async t => {
