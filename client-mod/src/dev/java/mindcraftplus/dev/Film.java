@@ -52,6 +52,7 @@ final class Film {
     private final Path folder;
     private final int width;
     private final int height;
+    private final Shrink small;
     private final long size;
     private final Process ffmpeg;
     private final Thread writer;
@@ -75,13 +76,13 @@ final class Film {
     private Film(Path folder, int to_width, int to_height, int per_tick) {
         this.per_tick = per_tick;
         this.folder = folder;
-        RenderTarget target = Minecraft.getInstance().getMainRenderTarget();
-        width = target.width;
-        height = target.height;
+        width = to_width;
+        height = to_height;
+        small = new Shrink(width, height);
         size = 4L * width * height;
         String fps = String.valueOf(20 * per_tick);
         List<String> command = new ArrayList<>(List.of("ffmpeg", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", width + "x" + height,
-            "-framerate", fps, "-i", "-", "-vf", width == to_width && height == to_height ? "vflip" : "vflip,scale=" + to_width + ":" + to_height));
+            "-framerate", fps, "-i", "-", "-vf", "vflip"));
         // a key frame a second, so that a player can jump, and no pictures that need a later one, so that a film cut off by a killed game plays
         command.addAll(List.of("-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-pix_fmt", "yuv420p", "-bf", "0", "-g", fps, "-threads", String.valueOf(THREADS),
             folder.resolve("film.mkv").toString()));
@@ -131,10 +132,10 @@ final class Film {
         long slot = due;
         due = -1;
         next = slot + 1;
-        if (broken != null || buffers.isEmpty() || target.width != width || target.height != height) return;
+        if (broken != null || buffers.isEmpty()) return;
         GpuBuffer buffer = buffers.poll();
         copying++;
-        RenderSystem.getDevice().createCommandEncoder().copyTextureToBuffer(target.getColorTexture(), buffer, 0L, () -> {
+        RenderSystem.getDevice().createCommandEncoder().copyTextureToBuffer(small.of(target), buffer, 0L, () -> {
             byte[] pixels = spare.poll();
             if (pixels != null) {
                 try (GpuBuffer.MappedView view = RenderSystem.getDevice().createCommandEncoder().mapBuffer(buffer, true, false)) {
@@ -186,7 +187,10 @@ final class Film {
             writer.join(TimeUnit.SECONDS.toMillis(PATIENCE));
             boolean closed = ffmpeg.waitFor(PATIENCE, TimeUnit.SECONDS);
             if (!closed) ffmpeg.destroyForcibly();
-            Minecraft.getInstance().execute(() -> buffers.forEach(GpuBuffer::close));
+            Minecraft.getInstance().execute(() -> {
+                buffers.forEach(GpuBuffer::close);
+                small.close();
+            });
             Path log = folder.resolve("ffmpeg.log");
             String complaint = Files.readString(log).strip();
             if (!closed || ffmpeg.exitValue() != 0 || broken != null) {

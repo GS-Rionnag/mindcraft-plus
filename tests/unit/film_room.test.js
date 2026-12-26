@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import process from 'node:process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { giveRoomBack, roomForFilm } from '../client/lib/card.js';
+import { giveCardBack, roomForFilm } from '../client/lib/card.js';
 
 const card = new URL('../client/lib/card.js', import.meta.url).href;
 const first = 20000 + process.pid % 5000;
@@ -17,13 +17,13 @@ test('a film waits until fewer than the most are made, also when another process
         await once(other.stdout, 'data');
         await assert.rejects(roomForFilm({ first, most: 1, wait: 0 }), /1 others are being made/);
         await roomForFilm({ first, most: 2, wait: 0 }); // there is a second place
-        giveRoomBack();
+        giveCardBack();
         const gone = once(other, 'exit');
         other.kill('SIGKILL');
         await gone;
         await roomForFilm({ first, most: 1, wait: 10 });
     } finally {
         other.kill('SIGKILL');
-        giveRoomBack();
+        giveCardBack();
     }
 });
