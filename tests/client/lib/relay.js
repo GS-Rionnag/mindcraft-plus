@@ -54,6 +54,9 @@ export function startRelay() {
     return server;
 }
 
+/** Tells mindcraft something as if it came from the mod. */
+export const tellAgent = (text) => relay.sockets[1].send(text);
+
 /** Whether the mod and mindcraft are connected now. */
 export const relayOpen = () => relay.sockets.length > 0 && relay.sockets.every(socket => socket.readyState === WebSocket.OPEN);
 

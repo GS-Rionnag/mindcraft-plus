@@ -16,6 +16,7 @@ What the owner watches and marks, and what an agent gets when they wrote a note.
 The world's tick can repeat or jump, so rows are counted from 0, and an event belongs to the last row before its `wall`.
 
 - `store.js` begins, finishes and reads a recording. One whose process is gone is packed by the next who reads it.
+- `live.js` reads the rows while the game still writes them.
 - `moment.js` finds the same moment in another run.
 - `tell.js` tells a stretch in lines. It says what was, and never guesses why.
 - `package.js` puts `note.md`, `ticks.tsv`, `clip.mp4` and pictures into the folder of a note.

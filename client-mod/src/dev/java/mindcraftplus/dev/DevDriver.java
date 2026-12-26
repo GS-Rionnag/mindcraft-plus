@@ -326,7 +326,11 @@ public final class DevDriver implements ClientModInitializer {
                     else if (op.equals("view")) Drawing.view(request, answer);
                     else if (op.equals("survey")) Survey.make(minecraft.getSingleplayerServer(), request, answer);
                     else if (op.equals("digest")) Survey.digest(minecraft.getSingleplayerServer(), request, answer);
-                    else if (op.equals("tape")) {
+                    else if (op.equals("save_world")) {
+                        // all of it, with the player, while it goes on
+                        MinecraftServer server = minecraft.getSingleplayerServer();
+                        server.submit(() -> server.saveEverything(true, true, true)).join();
+                    } else if (op.equals("tape")) {
                         tape(minecraft, request, answer, out);
                         if (!request.has("stop")) continue;
                     } else if (op.equals("screenshot") && Drawing.WINDOWLESS) {

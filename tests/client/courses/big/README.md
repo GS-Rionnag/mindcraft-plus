@@ -5,21 +5,50 @@ small courses check comes up by itself: a chest, a jump, felling, crafting, roug
 
 ```
 node tests/client/courses/run.js --suite big --courses day --repeats 4 --games 2
+node tests/client/courses/run.js --suite big --courses day --repeats 4 --games 2 --starts --name good
+node tests/client/courses/run.js --suite big --courses mine,home --repeats 5 --games 2
 ```
 
 Each day gives a recording in `results/<name>/recordings/` ([recording](../../recording/README.md)) and a line that says how it ended, how long it thought,
 which chapters came and what was odd. A day takes 10 to 12 minutes and is ended after 15, when the bot dies twice, or when it gained nothing for 90 seconds.
 
+`--film` films the days and puts them where the owner's page finds them. It shows the middle one of those that were played, never the luckiest.
+
+`--starts` saves the world, the player, what the bot remembered and what it had seen at the start of each chapter. Of the days that came home the one with the
+most chapters is kept in `results/land/worlds/starts/`, and its chapters can then be named in `--courses`. One ends when the next begins, and the last lines
+compare it with how it went in the whole day.
+
 | File | Does |
 | --- | --- |
 | `index.js` | the goal, and the chapters: found afterwards in what was written down. Another order, or one that never comes, is a result and no fault |
 | `brain.js` | decides in place of a model |
+| `claude.js`, `claude_day.js` | the real model in place of the stand-in, its limits, and the count of its days |
 | `day.js`, `days.js` | play one day in one game, and several at once |
+| `starts.js` | saves the starts of chapters, and gives the bot back what it knew |
+| `faults.js` | lists what went wrong in a set of days, by chapter and in how many of them, and the chapters that never came: `faults.js results/<name>/recordings` |
+| `best.js` | says whether a newer version plays better than the best until now, from the chapters alone and whole days that both have played |
 | `survey.js` | makes maps of natural lands: `--seeds 11,12` |
 | `search.js` | finds on them a house site, a stream, trees and a hill in a row, each in sight of the one before |
-| `land.js` | what people left there: the house, a footbridge with two planks missing, a rock with coal, the old mine |
+| `land.js` | what people left there: the house, a footbridge with two planks missing, a rock with coal, the old mine, and a path with lanterns to it |
 | `world.js` | makes the world, packs it, and opens a copy for each day |
 | `legs.js` | makes the world twice to see that it comes out the same, takes a picture of each place, and walks every leg |
+
+## The best version
+
+Play the same chapters and days with the best version until now and with the newer one, each from its own commit, and then compare. The chapters start from the
+same saved starts. A version is better when the chapters together say so, by the judge of the small courses, and whole days on no land are worse. How long
+it thought does not count.
+
+```
+node tests/client/courses/run.js --suite big --courses tree,hill,mine --repeats 8 --games 4 --name chapters-new
+node tests/client/courses/big/best.js --best results/chapters-old,results/days-old --new results/chapters-new,results/days-new --show
+```
+
+`hill` lasts one minute or six, by whether the bot finds a cow and sees the mine, and that hides small differences in the others. So each chapter is told by itself as
+well, with what speaks against a version even when its time does not. To compare single tasks instead, seconds for a block walked or dug, was tried on eight recorded days of
+the same code: in 2 of 6 ways to split them it called one half worse, so it is not here.
+
+`--show` names the film of the best for the page: the middle one of its clean days that came home. One that the owner picked stays.
 
 ## Who decides
 
@@ -27,6 +56,16 @@ which chapters came and what was odd. A day takes 10 to 12 minutes and is ended 
 requests, and writes its notes when the bot shortens the conversation. **It knows how the game is played and nothing about this land.** Every place it
 names is in the request, or 20 to 40 blocks away towards something that is; a unit test checks each answer. Do not teach it a place, a seed or a chapter to make
 a day go better. How long it thinks is made up, by a fixed list.
+
+**The real Claude** plays only filmed days: the owner allowed three on one day of the calendar, over all agents, and 60 questions in each.
+
+```
+node tests/client/courses/big/claude_day.js
+```
+
+That books the day in `claude_days.json` beside the recordings on this PC, refuses a fourth, plays on nzxt through the bot's own class for Claude Code, and writes
+down how many questions it took. Of all that runs there only the program `claude` gets the owner's home folder, for its sign-in. If it is not signed in, the
+day ends: ask the owner, and do not try another way. What Claude said, which model it was and how long it took are the `answer` events of the recording.
 
 ## The land
 

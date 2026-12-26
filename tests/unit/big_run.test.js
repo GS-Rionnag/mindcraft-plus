@@ -1,10 +1,15 @@
 // The stand-in for a model in the big run: tests/client/courses/big/brain.js. A made-up land in place of the game.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { decide, serve } from '../client/courses/big/brain.js';
+import { failureOf, faultsOf, neverCame } from '../client/courses/big/faults.js';
+import { Story, chaptersOf } from '../client/courses/big/index.js';
 import { build } from '../client/courses/big/land.js';
 import { Land as Survey, sites } from '../client/courses/big/search.js';
+import { LiveRows } from '../client/recording/live.js';
 import { strictFormat, stringifyTurns } from '../../src/utils/text.js';
 
 const GOAL = 'Get ready for your first night.';
@@ -117,6 +122,58 @@ test('the stand-in goes on without what fails three times, and still knows that 
     assert.ok(away(land.at, [100, 70, 100]) <= 6);
 });
 
+/** The commands it gave, without those in between that did something else. */
+const times = (land, name, item) => land.asked.filter(({ command: { name: one, params } }) => one === name && (params.recipe_name ?? params.type) === item).length;
+
+test('the stand-in goes closer to a table it cannot reach, and to other ground when there is no room', () => {
+    class Tight extends Land {
+        perform(command) {
+            const { name, params } = command;
+            const reached = this.things.some(one => one.name === 'crafting_table' && away(one.at, this.at) <= 2);
+            if (name === 'craftRecipe' && /pickaxe|sword|furnace/.test(params.recipe_name) && !reached) return 'You cannot click on the crafting_table: no side of it is in view and within reach.';
+            if (name === 'placeHere' && String(this.at) === (this.no_room ??= String(this.at))) return 'There is no free, level ground here.';
+            const said = super.perform(command);
+            if (name === 'placeHere') this.at = [this.at[0] + 5, this.at[1], this.at[2]];
+            return said;
+        }
+    }
+    const land = new Tight(GOOD).play();
+    assert.ok(land.ended, land.asked.map(({ said }) => said).join('\n'));
+    assert.equal(land.has.iron_sword, 1);
+    for (const tool of ['wooden_pickaxe', 'stone_pickaxe']) assert.ok(times(land, 'craftRecipe', tool) <= 2, tool);
+});
+
+test('the stand-in takes in hand what the bot asks for, and places it there', () => {
+    class Bag extends Land {
+        perform(command) {
+            if (command.name === 'equip') { this.held = command.params.item_name; return `You hold ${this.held}.`; }
+            if (command.name === 'placeHere' && this.held !== command.params.type) return `The ${command.params.type} is in your inventory and not in your hotbar. Take it in hand with equip first.`;
+            return super.perform(command);
+        }
+    }
+    const land = new Bag(GOOD, { commands: [...DOCS, 'equip'] }).play();
+    assert.equal(land.has.iron_sword, 1);
+    const names = land.asked.map(({ command }) => command.name);
+    for (const [i, name] of names.entries()) if (name === 'equip') assert.deepEqual([names[i - 1], names[i + 1]], ['placeHere', 'placeHere']);
+    assert.ok(names.includes('equip'));
+});
+
+test('the stand-in walks to no treetop or cliff while there is anything on the ground', () => {
+    const land = new Land([...NEAR_HOME, ['jungle_leaves', [160, 84, 100]], ['andesite', [100, 95, 155]], ['sand', [70, 69, 130]]]);
+    for (const { command, view } of land.play(12).asked) {
+        const spot = command.params?.target?.block_loc;
+        if (spot && view.some(({ name }) => name === 'sand')) assert.ok(Math.abs(spot[1] - 70) <= 3, String(spot));
+    }
+});
+
+test('the stand-in goes on without what cannot be made after three tries', () => {
+    class Never extends Land { perform(command) { return command.params?.recipe_name === 'stone_pickaxe' ? 'You cannot click on the crafting_table.' : super.perform(command); } }
+    const land = new Never(GOOD).play();
+    assert.ok(land.ended);
+    // one more when the conversation was shortened in between, as the count is not in its notes
+    assert.ok([3, 4].includes(times(land, 'craftRecipe', 'stone_pickaxe')));
+});
+
 test('the stand-in keeps nothing between requests, and uses only commands the bot has', () => {
     const { asked } = new Land(GOOD).play();
     for (const { messages, said } of asked.toReversed()) assert.equal(decide(messages), said);
@@ -145,6 +202,67 @@ test('the stand-in answers over HTTP as LM Studio does, and tells of each questi
     assert.equal(choice.finish_reason, 'stop');
     assert.deepEqual(told.map(({ kind }) => kind), ['question', 'answer']);
     assert.ok(told[1].data.made_up && told[1].wall >= told[0].wall);
+});
+
+const WAY = { site: { width: 6 }, hash: 'x', places: { start: [0, 70, 0], door: [3, 70, 0], gap: [20, 70, 0], over: [26, 70, 0], wood: [40, 70, 0], front: [90, 70, 0], room: [100, 60, 0], chest: [0, 70, 1] } };
+const HOME = 'goTo {"target":{"block_loc":[0,70,0]},"closeness":2}';
+/** A day that is walked along a line, a block a row. */
+function walked() {
+    const spots = [...Array(101).keys(), ...Array(101).keys().map(i => 100 - i)];
+    const rows = spots.map((x, i) => ({ n: i, wall: 1000 + 50 * i, at: [x, 70, 0], state: 0, keys: x === 40 ? 128 : 0, target: x === 40 ? { block: 'oak_log' } : null, screen: null }));
+    return { rows, events: [{ kind: 'task', n: 101, wall: rows[101].wall + 10, text: HOME }] };
+}
+
+test('the chapters of a day are found, and a chapter saved in it goes on to the same next one', () => {
+    const { rows, events } = walked();
+    const whole = chaptersOf(rows, events, WAY);
+    assert.deepEqual(whole.map(({ id }) => id), ['house', 'stream', 'tree', 'hill', 'mine', 'dusk', 'home']);
+    for (const [i, { id, from, to }] of whole.entries()) {
+        // what had begun is saved with its place
+        const story = new Story(WAY);
+        for (const row of rows.slice(0, from + 1)) story.next(row, events.find(({ n }) => n === row.n)?.text);
+        const saved = JSON.parse(JSON.stringify({ ...WAY, chapter: id, begun: story.begun }));
+        const alone = chaptersOf(rows.slice(from + 1), events.map(event => ({ ...event, n: event.n - from - 1 })), saved);
+        assert.deepEqual(alone.map(one => one.id), whole.slice(i).map(one => one.id));
+        assert.equal(alone[0].to + 1, to - from);
+        assert.equal(alone[0].edition, whole[i].edition);
+    }
+});
+
+test('faults are counted by chapter and by day, and a fault of every day comes before one of a single day', () => {
+    assert.equal(failureOf('SYSTEM: Action output: You crafted 4 stick, and have 4 now.'), null);
+    const refused = (at) => `SYSTEM: Action output: Crafting stone_pickaxe takes a crafting table. You cannot click on the crafting_table at (${at}): no side of it is in view.`;
+    assert.equal(failureOf(refused('-176, 63, 79')), failureOf(refused('4, 60, 1')));
+    const day = (id, reports) => {
+        const { rows, events } = walked();
+        const all = [...events, ...reports.map(([n, text]) => ({ kind: 'report', n, wall: rows[n].wall, text }))];
+        return { run: { id, result: 'home', chapters: chaptersOf(rows, all, WAY) }, rows, events: all };
+    };
+    const lost = 'You could not get to (1, 2, 3): there is no way.';
+    const days = [day('one', [[60, lost]]), day('two', [[61, lost], [95, refused('1, 2, 3')], [96, refused('1, 2, 3')]])];
+    const failed = faultsOf(days).filter(({ kind }) => kind === 'failed');
+    assert.deepEqual(failed.map(({ chapter, days, times }) => [chapter, days, times]), [['hill', 2, 2], ['mine', 1, 2]]);
+    assert.deepEqual(failed[0].example, { id: 'one', n: 60 });
+    assert.deepEqual(neverCame(days), ['deeper', 'furnace']);
+});
+
+test('the rows of a day are read while it goes on, with the task given in each', () => {
+    const { rows, events } = walked();
+    const dir = mkdtempSync(path.join(tmpdir(), 'live-'));
+    try {
+        const live = new LiveRows(dir);
+        assert.deepEqual(live.take([]), []);
+        const text = rows.map(row => `${JSON.stringify(row)}\n`).join('');
+        const got = [];
+        for (let i = 0; i < text.length; i += 5000) { // which cuts lines in two
+            appendFileSync(path.join(dir, 'ticks.jsonl'), text.slice(i, i + 5000));
+            got.push(...live.take(events));
+        }
+        assert.deepEqual(got.map(({ row }) => row), rows.slice(0, -1), 'all but the last, of which it is not known how long it lasts');
+        assert.deepEqual(got.filter(({ task }) => task).map(({ row, task }) => [row.n, task]), [[101, HOME]]);
+    } finally {
+        rmSync(dir, { recursive: true });
+    }
 });
 
 /** 140 by 140 blocks: a stream from north to south at x = 0, trees and then a hill to the east of it. */
@@ -200,7 +318,7 @@ test('the house, the bridge and the mine stand on the land, and their places can
     const all = [...blocks.values()];
     const count = (name) => all.filter(block => block.startsWith(name)).length;
     assert.equal(count('iron_ore'), 2);
-    assert.ok(count('coal_ore') >= 6 && count('ladder') >= 6 && count('lantern') === 1);
+    assert.ok(count('coal_ore') >= 6 && count('ladder') >= 6 && count('lantern') >= 4);
     assert.equal(count('cobblestone') + all.filter(block => /_log/.test(block)).length, 0, 'nothing a wish asks for');
     assert.ok(creatures.length >= 1);
 });

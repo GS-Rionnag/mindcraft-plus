@@ -140,6 +140,20 @@ test('climbs ladders and vines, up and down', () => {
     }
 });
 
+test('finds a way from the very edge of a block with a vine over it', () => {
+    // in a treetop: two hundredths of a block of its foot are on the leaves, and its middle is over a drop
+    const { world } = draw(['#####', '##   ', '#v   ', '#v   '], { v: 'vine' });
+    const from = { x: 2.28, y: 2, z: 0.5 };
+    const { status, moves } = plan({ world, from, goal: { x: 4.5, y: 1, z: 0.5, radius: 0.4 } });
+    assert.equal(status, 'found');
+    // nothing carries it to the far side: straight down here, or back over the leaves
+    assert.deepEqual([moves[0].to[0], moves[0].to[2]], [2, 0]);
+    // over a drop that hurts there is only the way back, and never a jump or a step on from where its middle is
+    const deep = draw(['######', '##   #', '#v   #', '#v   #', '#    #', '#    #', '#    #'], { v: 'vine' });
+    const first = plan({ world: deep.world, from: { ...from, y: 5 }, goal: { x: 4.5, y: 1, z: 0.5, radius: 0.4 } }).moves[0];
+    assert.ok(!first || first.to[0] === 1 && first.to[2] === 0, `goes to ${first?.to} first`);
+});
+
 test('goes down a ladder of which it saw only the top, and not to look elsewhere', () => {
     // an old mine: the goal is below, and the way back out of the tunnel is not seen to its end either
     const unseen = '???????????|???????????|???????????';

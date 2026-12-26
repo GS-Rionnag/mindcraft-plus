@@ -12,9 +12,9 @@ import { game } from '../../lib/places.js';
 import { box, build } from './land.js';
 import { Land } from './search.js';
 
-const results = path.join(path.dirname(fileURLToPath(import.meta.url)), '../results/land');
+export const results = path.join(path.dirname(fileURLToPath(import.meta.url)), '../results/land');
 const worlds = path.join(results, 'worlds');
-const saves = path.join(game, 'saves');
+export const saves = path.join(game, 'saves');
 
 // a quiet day on which nothing comes by itself
 const RULES = { spawn_mobs: false, advance_time: false, advance_weather: false, immediate_respawn: true, keep_inventory: true, spawn_phantoms: false,
@@ -70,7 +70,7 @@ export async function make(site) {
     return { site, places: made.places, area, hash, creatures, columns, bare };
 }
 
-const hashOf = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
+export const hashOf = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
 
 /** Saves the running world, leaves it and packs it under a name. */
 export async function pack(name, { columns: _, bare: __, ...about }) {
@@ -87,17 +87,17 @@ export async function pack(name, { columns: _, bare: __, ...about }) {
     rmSync(path.join(saves, folder), { recursive: true, force: true });
 }
 
-/** Unpacks a world and joins it. @returns what describes it. */
+/** Unpacks a world and joins it. @param {string} name - of one in the folder worlds, also starts/<world>/<chapter>. @returns what describes it, and the folder it is played in. */
 export async function open(name) {
     const about = JSON.parse(readFileSync(path.join(worlds, `${name}.json`), 'utf8'));
     if (hashOf(path.join(worlds, `${name}.tgz`)) !== about.file) throw new Error(`The world ${name} is not the one that was packed.`);
-    const folder = `big-${name}-${Date.now()}`;
+    const folder = `big-${path.basename(name)}-${Date.now()}`;
     const to = path.join(saves, folder);
     mkdirSync(to, { recursive: true });
-    const { status: code, stderr } = spawnSync('tar', ['-xzf', `${name}.tgz`, '-C', path.relative(worlds, to)], { cwd: worlds, encoding: 'utf8' });
+    const { status: code, stderr } = spawnSync('tar', ['-xzf', `${path.basename(name)}.tgz`, '-C', path.relative(path.dirname(path.join(worlds, name)), to)], { cwd: path.dirname(path.join(worlds, name)), encoding: 'utf8' });
     if (code) throw new Error(`The world was not unpacked: ${stderr}`);
     await oldWorld(folder);
-    return about;
+    return { ...about, folder };
 }
 
 /** For a run that makes its world where it is not packed yet. */

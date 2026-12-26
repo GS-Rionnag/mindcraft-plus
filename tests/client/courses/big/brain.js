@@ -7,10 +7,14 @@
 
 import { Buffer } from 'node:buffer';
 import { createServer } from 'node:http';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 const TRIES = 3; // of one wish, after which it goes on without
 const NEAR = 24; // blocks from where it was before, within which a place is not new
 const FAR = [20, 40]; // blocks to a point it walks to when it knows no place
+
+const ALOFT = /leaves|vine|cocoa|bee_nest/;
+const CLIMB = 10; // blocks up or down that it goes without a reason
 
 const LOGS = /^(?!stripped)(\w+)_log$/;
 const FOOD = ['cooked_beef', 'cooked_porkchop', 'cooked_mutton', 'cooked_chicken', 'bread', 'baked_potato', 'carrot', 'apple', 'beef', 'porkchop', 'mutton'];
@@ -19,6 +23,7 @@ const JUNK = ['dirt', 'gravel', 'andesite', 'diorite', 'granite', 'rotten_flesh'
 // what only people leave in a landscape, so that it is worth a look
 const LEFT = ['lantern', 'rail', 'ladder', 'oak_fence', 'spruce_fence', 'cobweb', 'cobblestone_wall'];
 const WORTH = new RegExp(`^(chest|crafting_table|furnace|coal_ore|iron_ore|${LEFT.join('|')})$`);
+const WORK = ['craftRecipe', 'placeHere', 'smeltItem'];
 const LOST = 'Lost'; // in its notes, wishes it gave up
 
 const away = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -68,6 +73,7 @@ function readTalk(text) {
     const patterns = [
         ['said', /I start at \((-?\d+), (-?\d+), (-?\d+)\)/g], ['command', /```command\s*(\{.*?\})\s*```/gs], ['wish', new RegExp(WISHES.map(({ says }) => says.replaceAll('.', '\\.')).join('|'), 'g')],
         ['seen', LISTED], ['seen', /You placed (\w+) at \((-?\d+), (-?\d+), (-?\d+)\)/g], ['seen', /I see an? (\w+) at \((-?\d+), (-?\d+), (-?\d+)\)/g],
+        ['hand', /The (\w+) is in your inventory and not in your hotbar\. Take it in hand with equip first/g],
         ['chest', /contains:((?:\n- \d+ \w+)+)/g],
     ];
     for (const [kind, pattern] of patterns) for (const found of text.matchAll(pattern)) events.push({ kind, index: found.index, found });
@@ -87,7 +93,7 @@ export function knowledge(system, turns) {
     const been = [...notes.been];
     const did = notes.did.map(name => ({ name, wish: null }));
     const tries = { ...notes.tries };
-    let [home, now, last, chest] = [notes.home, notes.now, null, {}];
+    let [home, now, last, chest, to_hand] = [notes.home, notes.now, null, {}, null];
     const kinds = new Set([...system.matchAll(/^- (\w+), id \d+, at \(/gm)].map(([, kind]) => kind));
     const see = (found) => {
         const spot = { name: found[1], at: numbers(...found.slice(2, 5)) };
@@ -98,10 +104,12 @@ export function knowledge(system, turns) {
         if (kind === 'said') home ??= numbers(...found.slice(1));
         else if (kind === 'wish') now = WISHES.find(({ says }) => says === found[0]).id;
         else if (kind === 'seen') see(found);
+        else if (kind === 'hand') to_hand = found[1];
         else if (kind === 'chest') chest = Object.fromEntries([...found[1].matchAll(/- (\d+) (\w+)/g)].map(([, much, name]) => [name, Number(much)]));
         else if (kind === 'command') {
             let command;
             try { command = JSON.parse(found[1]); } catch { continue; }
+            to_hand = null;
             const search = command.name === 'goTo' && now !== 'home';
             last = { ...command, wish: now, search };
             did.push(last);
@@ -116,7 +124,7 @@ export function knowledge(system, turns) {
     const known = [...seen.values()];
     const count = (name) => inventory[name] ?? 0;
     const k = {
-        at, inventory, seen: known, view, been, did, tries, home, now, last, lost: new Set(notes.lost), kinds, count,
+        at, inventory, seen: known, view, been, did, tries, home, now, last, to_hand, lost: new Set(notes.lost), kinds, count,
         fresh: view.filter(one => WORTH.test(one.name) && !told.has(`${one.name} ${one.at}`)),
         done: (name) => did.some(one => one.name === name),
         /** What it takes out of the chest it looked into, or null. */
@@ -132,6 +140,10 @@ export function knowledge(system, turns) {
         /** The usual word at first, and after a try that did not do, the name of a kind it has seen. */
         others: (usual, test) => (tries[now] ?? 0) > 0 ? known.filter(one => test(one.name)).sort((a, b) => away(a.at, at) - away(b.at, at))[(tries[now] - 1) % 2]?.name ?? usual : usual,
     };
+    /** How often it asked for exactly this in a wish. */
+    k.asked = (wish, { name, params }) => did.filter(one => one.wish === wish && one.name === name && JSON.stringify(one.params) === JSON.stringify(params)).length;
+    // what it made or placed would be there: asked for so often, it does not work
+    k.stuck = (wish) => did.some(one => one.wish === wish && WORK.includes(one.name) && k.asked(wish, one) >= TRIES);
     k.craft = (what, times = 1) => craft(k, what, times);
     k.smelt = () => smelt(k);
     return k;
@@ -168,13 +180,28 @@ function elsewhere(k, wish) {
     const left = !['wood', 'food'].includes(wish.id) && k.seen.filter(({ name, at }) => LEFT.includes(name) && known(at) >= (k.home && away(at, k.home) < NEAR ? NEAR : 6)).sort((a, b) => away(a.at, k.at) - away(b.at, k.at))[0];
     if (left) return { say: `Somebody left a ${left.name.replaceAll('_', ' ')} there. I go and see.`, name: 'goTo', params: { target: { block_loc: left.at }, closeness: 3 } };
     // with nothing new in view, on past what is least known, and not to and fro
-    const things = k.view.length ? k.view : k.seen;
+    const all = k.view.length ? k.view : k.seen;
+    // nobody walks to the top of a tree or up a cliff when there is anything else
+    const level = all.filter(({ name, at }) => !ALOFT.test(name) && Math.abs(at[1] - k.at[1]) <= CLIMB);
+    const things = level.length ? level : all;
     const [far] = things.some(({ at }) => fresh(at)) ? things.filter(({ at }) => fresh(at)).sort((a, b) => away(b.at, k.at) - away(a.at, k.at)) : things.toSorted((a, b) => known(b.at) - known(a.at));
     if (!far) return { say: 'I look around.', name: 'lookAt', params: { target: { block_loc: [k.at[0] - 30, k.at[1] + 1, k.at[2]] } } };
     const flat = Math.hypot(far.at[0] - k.at[0], far.at[2] - k.at[2]) || 1;
     const go = Math.min(FAR[1], Math.max(FAR[0], flat));
-    const point = [k.at[0] + Math.round((far.at[0] - k.at[0]) * go / flat), far.at[1] + 1, k.at[2] + Math.round((far.at[2] - k.at[2]) * go / flat)];
+    // on the way there the ground is about in between
+    const height = k.at[1] + Math.round((far.at[1] + 1 - k.at[1]) * Math.min(1, go / flat));
+    const point = [k.at[0] + Math.round((far.at[0] - k.at[0]) * go / flat), height, k.at[2] + Math.round((far.at[2] - k.at[2]) * go / flat)];
     return { say: 'I try somewhere else.', name: 'goTo', params: { target: { block_loc: point }, closeness: 4 } };
+}
+
+/** Where to stand for another try of what did not work: next to the table or the furnace, or on other ground. */
+function closer(k, wish, { name, params }) {
+    const station = name === 'smeltItem' ? 'furnace' : name === 'craftRecipe' && RECIPES[params.recipe_name] && !RECIPES[params.recipe_name].hand ? 'crafting_table' : null;
+    const spot = station && k.near(station, 16);
+    if (spot) return { say: `I go closer to the ${station.replace('_', ' ')}.`, name: 'goTo', params: { target: { block_loc: spot.at }, closeness: 2 } };
+    if (name !== 'placeHere') return null;
+    const [other] = k.view.filter(({ at }) => away(at, k.at) >= 6 && away(at, k.at) <= FAR[0]).sort((a, b) => away(a.at, k.at) - away(b.at, k.at));
+    return other ? { say: 'There is no room here.', name: 'goTo', params: { target: { block_loc: other.at }, closeness: 3 } } : elsewhere(k, wish);
 }
 
 const FOUND_OUTSIDE = ['wood', 'stone', 'food', 'light', 'iron'];
@@ -182,7 +209,7 @@ const FOUND_OUTSIDE = ['wood', 'stone', 'food', 'light', 'iron'];
 /** The first wish that is open, from the one it is at. */
 function wishOf(k) {
     const from = Math.max(0, ORDER.indexOf(k.now));
-    return WISHES.slice(from).find(wish => !k.lost.has(wish.id) && (k.tries[wish.id] ?? 0) < limitOf(wish.id) && !wish.is(k)) ?? null;
+    return WISHES.slice(from).find(wish => !k.lost.has(wish.id) && !k.stuck(wish.id) && (k.tries[wish.id] ?? 0) < limitOf(wish.id) && !wish.is(k)) ?? null;
 }
 // a thing to craft takes a step for each of its parts
 const limitOf = (id) => ['tools', 'better', 'torches', 'furnace', 'sword'].includes(id) ? 10 : id === 'eat' ? 5 : TRIES;
@@ -205,7 +232,10 @@ export function answer(system, turns) {
         const { say, ...command } = elsewhere(k, wish);
         return `${start}${wish.says} ${say} ${notes}${block(command)}`;
     }
-    return `${start}${wish.says} ${notes}${block(wish.next(k))}`;
+    if (k.to_hand && k.can('equip')) return `${start}${wish.says} ${notes}${block({ name: 'equip', params: { item_name: k.to_hand } })}`;
+    const next = wish.next(k);
+    const other = WORK.includes(next.name) && !last?.search && last?.name !== 'equip' && k.asked(wish.id, next) ? closer(k, wish, next) : null;
+    return other ? `${start}${wish.says} ${other.say} ${notes}${block({ name: other.name, params: other.params })}` : `${start}${wish.says} ${notes}${block(next)}`;
 }
 
 /** Its notes, when the bot asks for a shorter conversation. */
@@ -218,7 +248,7 @@ export function shorten(prompt) {
     // of each kind the last two: more would push out what matters
     for (const one of k.seen) if (WORTH.test(one.name)) nearest.set(one.name, [...nearest.get(one.name) ?? [], one].slice(-2));
     const tried = Object.entries(k.tries);
-    const lost = [...new Set([...k.lost, ...tried.filter(([id, count]) => count >= limitOf(id) && id !== k.now).map(([id]) => id)])];
+    const lost = [...new Set([...k.lost, ...ORDER.filter(k.stuck), ...tried.filter(([id, count]) => count >= limitOf(id) && id !== k.now).map(([id]) => id)])];
     const did = [...new Set(k.did.map(({ name }) => name).filter(name => ['viewChest', 'takeFromChest', 'putInChest', 'digDown', 'goToSurface'].includes(name)))];
     return [`${k.home ? `Home at ${spot(k.home)}. ` : ''}Now: ${k.now ?? 'nothing'}. ${LOST}: ${lost.join(', ') || 'nothing'}. Tried: ${tried.map(([id, count]) => `${id} ${count}`).join(', ') || 'nothing'}. Did: ${did.join(', ') || 'nothing'}.`,
         ...[...nearest.values()].flat().map(({ name, at }) => `- ${name} at ${spot(at)}`), ...k.been.slice(-6).map(at => `- was at ${spot(at)}`)].join('\n');
@@ -242,27 +272,28 @@ const PAUSES = [4.1, 3.2, 5.4, 3.7, 4.8, 3.0, 5.9, 4.4, 3.5, 5.1];
  * Answers on 127.0.0.1 as LM Studio would.
  * @param {(event: {kind, wall, text, data}) => void} tell - is told of every question and answer.
  * @param {number} [faster] - divides the pauses, for tests.
+ * @param {(messages: Object[]) => Promise<{text, by}>} [think] - the real model in place of the stand-in, see claude.js.
  * @returns {Promise<{url, close}>}
  */
-export async function serve(tell, { port = 0, faster = 1 } = {}) {
+export async function serve(tell, { port = 0, faster = 1, think = null } = {}) {
     let asked = 0;
     const server = createServer((request, response) => {
         const parts = [];
         request.on('data', part => parts.push(part));
-        request.on('end', () => {
+        request.on('end', async () => {
             const { messages, model } = JSON.parse(Buffer.concat(parts).toString());
             const kept = text(messages[0].content).includes('Update your memory by compacting');
-            const content = decide(messages);
             const pause = PAUSES[asked++ % PAUSES.length] / faster;
+            const n = asked;
             const began = Date.now();
             // how the last task ended, which is why it is asked
-            if (!kept && messages.length > 2) tell({ kind: 'report', wall: began, text: text(messages.at(-1).content), data: { n: asked } });
-            tell({ kind: 'question', wall: began, text: kept ? 'shorten the conversation' : 'what next', data: { n: asked, messages: messages.length } });
-            setTimeout(() => {
-                tell({ kind: 'answer', wall: Date.now(), text: content.replace(/```command\n([\s\S]*?)\n```/, '$1'), data: { n: asked, by: 'stand-in', made_up: true, seconds: pause } });
-                response.writeHead(200, { 'Content-Type': 'application/json' });
-                response.end(JSON.stringify({ id: String(asked), object: 'chat.completion', model, choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }] }));
-            }, pause * 1000);
+            if (!kept && messages.length > 2) tell({ kind: 'report', wall: began, text: text(messages.at(-1).content), data: { n } });
+            tell({ kind: 'question', wall: began, text: kept ? 'shorten the conversation' : 'what next', data: { n, messages: messages.length } });
+            const { text: content, by } = think ? await think(messages) : await sleep(pause * 1000, { text: decide(messages), by: 'stand-in' });
+            const now = Date.now();
+            tell({ kind: 'answer', wall: now, text: content.replace(/```command\n([\s\S]*?)\n```/, '$1'), data: { n, by, made_up: !think, seconds: think ? (now - began) / 1000 : pause } });
+            response.writeHead(200, { 'Content-Type': 'application/json' });
+            response.end(JSON.stringify({ id: String(n), object: 'chat.completion', model, choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }] }));
         });
     });
     await new Promise((resolve, reject) => {

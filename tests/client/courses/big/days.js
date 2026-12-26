@@ -1,13 +1,16 @@
 // The part of run.js for --suite big: plays whole days, several at once, and says how they went.
 
 import { fork, spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { root } from '../../lib/places.js';
 import { readRecording, recordings_folder, show } from '../../recording/store.js';
 import { findMoments, KINDS } from '../lib/moments.js';
+import { codeIn } from '../lib/code.js';
 import { slotsFor } from '../lib/games.js';
+import { keepStarts, starts_folder } from './starts.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const git = (...args) => spawnSync('git', args, { cwd: here, encoding: 'utf8' }).stdout?.trim() || null;
@@ -21,34 +24,50 @@ export function describeDay({ dir, result, seconds, chapters, questions }) {
     return `${result}, ${seconds} s, of these ${Math.round(thought)} s thinking over ${questions} questions; ${chapters.join(' > ')}; odd moments: ${Object.entries(counts).map(([kind, count]) => `${KINDS[kind].name} ${count}`).join(', ') || 'none'}`;
 }
 
-/** @param {{repeats: number, games: number, name: string, world: string, film: boolean}} how - filmed days go where the owner is shown them */
-export async function playDays({ repeats, games, name, world, film = false }) {
+/** @param {{repeats: number, games: number, name: string, world: string, film: boolean, starts: boolean, claude: boolean, chapters: string[]}} how - filmed days go where the owner is shown them. starts
+ * saves the start of every chapter, and chapters are then played alone from there */
+export async function playDays({ repeats, games, name, world, film = false, starts = false, claude = false, chapters = [null] }) {
     const out = path.join(here, '../results', name);
-    const recordings = film ? recordings_folder() : path.join(out, 'recordings');
+    // claude_day.js brings those of Claude to where they belong
+    const recordings = film && !claude ? recordings_folder() : path.join(out, 'recordings');
     mkdirSync(recordings, { recursive: true });
-    const about = { world, recordings, film, commit: git('rev-parse', 'HEAD'), branch: git('rev-parse', '--abbrev-ref', 'HEAD'), command: `node tests/client/courses/run.js ${process.argv.slice(2).join(' ')}` };
+    const about = { world, claude, recordings, film, code: codeIn(root), commit: git('rev-parse', 'HEAD'), branch: git('rev-parse', '--abbrev-ref', 'HEAD'), command: `node tests/client/courses/run.js ${process.argv.slice(2).join(' ')}` };
     const days = [];
+    const saved = (number) => path.join(out, 'starts', String(number));
+    const jobs = chapters.flatMap(chapter => Array.from({ length: repeats }, () => chapter));
     let next = 0;
     await Promise.all(slotsFor(games, Number(process.env.CLIENT_TEST_SLOT ?? 0)).map(async slot => {
-        while (next < repeats) {
+        while (next < jobs.length) {
             const number = next++;
             await new Promise(resolve => {
                 let day = null;
-                const child = fork(path.join(here, 'day.js'), [], { env: { ...process.env, CLIENT_TEST_SLOT: String(slot), BIG_DAY: JSON.stringify({ ...about, day: number + 1, days: repeats }) } });
+                const child = fork(path.join(here, 'day.js'), [], { env: { ...process.env, CLIENT_TEST_SLOT: String(slot), BIG_DAY: JSON.stringify({ ...about, chapter: jobs[number], starts: starts ? saved(number + 1) : null, day: number + 1 }) } });
                 child.on('message', message => { day = message.day; });
                 child.on('exit', () => {
-                    days.push(day ?? { result: 'was not played' });
-                    console.log(`day ${number + 1}: ${day ? describeDay(day) : 'was not played'}${day ? `\n  has ${day.carried.join(', ')}` : ''}`);
+                    days.push({ ...day ?? { result: 'was not played' }, day: number + 1, chapter: jobs[number] });
+                    console.log(`${jobs[number] ? `chapter ${jobs[number]}, ` : ''}day ${number + 1}: ${day ? describeDay(day) : 'was not played'}${day ? `\n  has ${day.carried.join(', ')}` : ''}`);
                     writeFileSync(path.join(out, 'days.json'), JSON.stringify(days, null, 1));
                     resolve();
                 });
             });
         }
     }));
+    if (chapters[0]) {
+        console.log('');
+        for (const chapter of chapters) {
+            const { ended, seconds } = JSON.parse(readFileSync(path.join(starts_folder(world), `${chapter}.json`), 'utf8'));
+            const of = days.filter(day => day.chapter === chapter);
+            console.log(`${chapter}: in the whole day ${ended} after ${seconds} s. Alone ${of.map(day => `${day.result}${day.seconds ? ` after ${day.seconds} s` : ''}`).join(', ')}`);
+        }
+        return days.filter(day => day.result !== 'was not played').length;
+    }
     const whole = days.filter(({ dir, chapters }) => dir && chapters.length).sort((a, b) => a.seconds - b.seconds);
     // the middle one, so that nobody is shown a lucky day
     if (film && whole.length) show(recordings, { latest: path.basename(whole[Math.floor((whole.length - 1) / 2)].dir) });
     const home = days.filter(({ result }) => result === 'home').length;
+    // chapters are played alone from the day that came home and had most of them
+    const [good] = starts ? days.filter(({ result }) => result === 'home').sort((a, b) => b.chapters.length - a.chapters.length || a.seconds - b.seconds) : [];
+    if (good) keepStarts(saved(good.day), world, good);
     console.log(`\n${home} of ${days.length} days ended at home. Recordings in ${recordings}`);
     return home;
 }

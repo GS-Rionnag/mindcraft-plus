@@ -61,6 +61,21 @@ export class Land {
         return (to) => best[this.index(to)] ?? Infinity;
     }
 
+    /** One of the shortest ways by walks(), as places from the first to the last. Empty if there is none. */
+    way(from, to, most) {
+        const walked = this.walks(from, most);
+        const way = [];
+        for (let at = to; walked(at) < Infinity; ) {
+            way.unshift(at);
+            if (walked(at) === 0) return way;
+            const beside = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]].map(([dx, dz]) => [at[0] + dx, at[1] + dz]).filter(next => this.has(next));
+            const next = beside.sort((a, b) => walked(a) + flat(a, at) - walked(b) - flat(b, at))[0];
+            if (!(walked(next) < walked(at))) return [];
+            at = next;
+        }
+        return [];
+    }
+
     /** Whether something, up blocks above the ground there, shows from where the bot stands. Leaves are not on the map, so a tree hides one block to each side of it too. */
     sees(from, to, up) {
         const steps = Math.ceil(flat(from, to));
