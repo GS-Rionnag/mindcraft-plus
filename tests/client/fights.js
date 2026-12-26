@@ -110,6 +110,7 @@ async function reset({ when = 'night', kit = 'sword', health = 20 }) {
     for (const { name } of modes.getList()) modes.setOn(name, true);
     told.length = 0;
     reflexes.players.clear(); // who hit it is told once in 10 seconds
+    reflexes.choose(null); // or the bot goes on with what the scene before chose
     for (const command of ['kill @e[type=!player]', 'clear @p', 'effect clear @p', `tp @p 0.5 ${G} 0.5 0 0`, `fill -30 ${G} -30 30 ${G + 7} 30 air`, `fill -30 ${G - 1} -30 30 ${G - 1} 30 grass_block`,
         `time set ${when === 'day' ? 'noon' : 'midnight'}`, 'effect give @p instant_health 1 20', 'effect give @p saturation 1 20', ...KIT[kit]]) {
         // a fill that is too large does nothing, and says so only here
