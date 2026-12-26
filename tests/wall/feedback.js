@@ -1,4 +1,4 @@
-// What the owner says about a moment of a test: kept in a folder of its own, and mailed to the Home chat of the bot that
+// What the owner says about a test or a film: kept in a folder of its own, and mailed to the Home chat of the bot that
 // looks after the project, which passes it to the agent whose test it is.
 
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
@@ -44,6 +44,7 @@ export function letter(entry, dir) {
     if (entry.film) return filmLetter(entry, dir);
     const { test, moment } = entry;
     const rows = [
+        // one that was marked with the page of before may have no words
         entry.text ? `The owner watched a test on the page with all tests and says:\n\n"${entry.text}"` : 'The owner watched a test on the page with all tests and marked a moment as wrong, without a word to it.',
         '',
         `Test: ${line(test.about)}`,
@@ -54,7 +55,7 @@ export function letter(entry, dir) {
         `Where: ${test.machine ?? 'not known'}${test.command ? `. Command: ${line(test.command).slice(0, 500)}` : ''}`,
         test.key && `The run: ${line(test.key)}`,
         '',
-        entry.picture ? `Pictures of the moment and the seconds before, and everything known about it: ${dir}` : `There is no picture of the moment. What is known about it: ${dir}`,
+        entry.picture ? `The picture that was on the screen when they began to write (picture.jpg), and what is known about the test: ${dir}` : `There is no picture to it. What is known about the test: ${dir}`,
         '',
         'Please pass this to the agent whose test it is. Reply to this message with what comes of it: the owner reads your reply on the page, so write it for them, in plain words.',
     ];
@@ -100,33 +101,30 @@ export class Feedback {
     }
 
     /**
-     * Keeps a moment.
+     * Keeps what the owner wrote.
      * @param {Object} test - what is known about the test
-     * @param {{at, body, doing, keys}} moment - what was on the screen, or null
-     * @param {Object[]} before - moments before it
+     * @param {{at, body, doing, keys}} moment - what was on the screen, with the picture in body if there was one, or null
      * @param {Object} film - instead of a moment: {id, file, frames, notes}, the notes to a film, with files to put beside them
      */
-    keep({ at, text = '', test, moment = null, before = [], more = {}, film = null, files = [] }) {
+    keep({ at, text = '', test, moment = null, more = {}, film = null, files = [] }) {
         const id = `${clock(Date.now()).replaceAll(/[: ]/g, '-')}-${Math.random().toString(36).slice(2, 6)}`;
         const dir = path.join(this.dir, id);
         mkdirSync(dir, { recursive: true });
-        if (moment) writeFileSync(path.join(dir, 'picture.jpg'), moment.body);
-        before.forEach(({ at: when, body }) => writeFileSync(path.join(dir, `before-${Math.round((at - when) / 1000)}s.jpg`), body));
+        if (moment?.body) writeFileSync(path.join(dir, 'picture.jpg'), moment.body);
         writeFileSync(path.join(dir, 'test.json'), JSON.stringify(more, null, 2));
         for (const { name, file } of files) copyFileSync(file, path.join(dir, name));
         const { body: _, ...known } = moment ?? {};
-        const entry = { id, at, text: text.trim().slice(0, MOST_TEXT), test, moment: moment && known, picture: !!moment, ...film && { film }, state: 'kept', problem: null, message: null, answers: [] };
+        const entry = { id, at, text: text.trim().slice(0, MOST_TEXT), test, moment: moment && known, picture: !!moment?.body, ...film && { film }, state: 'kept', problem: null, message: null, answers: [] };
         this._save(entry);
         this.entries.push(entry);
         this._forgetOld();
         return entry;
     }
 
-    /** Mails a kept moment. What goes wrong is in the entry, and it can be sent again. */
-    async send(id, text = null) {
+    /** Mails a kept note. What goes wrong is in the entry, and it can be sent again. */
+    async send(id) {
         const entry = this.entries.find(kept => kept.id === id);
         if (!entry || !UNSENT.includes(entry.state)) return entry ?? null;
-        if (text !== null) entry.text = String(text).trim().slice(0, MOST_TEXT);
         entry.state = 'sending';
         const dir = path.join(this.dir, id);
         const file = path.join(dir, 'message.md');

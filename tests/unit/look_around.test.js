@@ -5,12 +5,12 @@ import path from 'node:path';
 import test from 'node:test';
 import { readLimits } from '../../src/body/practice/limits.js';
 import { TASKS } from '../../src/body/skills/index.js';
-import { faceOpenSpace } from '../../src/body/skills/items.js';
+import { faceOpenSpace, openWay } from '../../src/body/skills/items.js';
 import { given, search } from '../../src/body/skills/container.js';
 import { find, glanceAt, settle } from '../../src/body/skills/look.js';
 import { lookAround, maySee, restingPlace, wayRound } from '../../src/body/skills/look_around.js';
+import { placeHere } from '../../src/body/skills/use.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
-import { gameClock } from './helpers/game_clock.js';
 import { SimBody, SimWorld } from './helpers/sim_body.js';
 
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
@@ -20,15 +20,13 @@ const secondsOf = (trace) => trace.length / 20;
 /** Runs a skill in a simulated world, and gives what it returned and how the head went. */
 async function look(t, skill, { world = new SimWorld(), start, prepare, stands = 0 } = {}) {
     const body = new SimBody(world, start);
-    const setClock = gameClock(body); // ways are planned for some ms of each tick, and on a busy machine it stood waiting for them
-    t.after(() => { setClock(); body.stop(); });
+    t.after(() => body.stop());
     prepare?.(body);
     for (let i = 0; i < stands; i++) await body.nextState();
     let result;
     const runner = new TaskRunner(body, { ...TASKS, look: { run: async ctx => { result = await skill(ctx); } } });
     const from = body.trace.length;
     const end = await runner.run('look');
-    setClock();
     const trace = body.trace.slice(from);
     const steps = trace.slice(1).map((state, i) => state.yaw - trace[i].yaw);
     return { result, end, body, trace, steps, turned: steps.reduce((sum, step) => sum + Math.abs(step), 0) };
@@ -292,6 +290,102 @@ for (const [name, build] of Object.entries(PLACES)) {
         }
     });
 }
+
+/** A tunnel that ends at z 1, walked into from behind, so that all of it is remembered. The bot has turned to a side wall there. */
+for (const [name, half] of [['1 wide', [0, 0]], ['2 wide', [0, 1]], ['3 wide', [-1, 1]]]) {
+    test(`to throw something away in a tunnel ${name} it turns back the short way to where it came in`, async t => {
+        for (const yaw of [-90, 90, -60, 60, 120, -120, 20]) {
+            const world = new SimWorld();
+            world.fill(-6, 64, -20, 6, 68, 6, 'stone');
+            world.fill(half[0], 64, -20, half[1], 65, 1, 'air');
+            const { end, body, turned } = await look(t, async ctx => {
+                await ctx.body.aimAlong(0, 0);
+                await settle(ctx);
+                await ctx.body.hold(['forward']);
+                for (let i = 0; i < 200 && ctx.body.state.z < 1.2; i++) await ctx.nextState();
+                await ctx.body.hold([]);
+                await ctx.body.aimAlong(yaw, 20);
+                await settle(ctx);
+                const before = ctx.body.trace.length;
+                await faceOpenSpace(ctx);
+                ctx.body.throws_from = before;
+            }, { world, start: { z: -9.5 } });
+            assert.equal(end.status, 'done');
+            assert.equal(body.state.target, null);
+            const trace = body.trace.slice(body.throws_from);
+            const around = trace.slice(1).reduce((sum, state, i) => sum + Math.abs(state.yaw - trace[i].yaw), 0);
+            assert.ok(around < 180 - Math.abs(yaw) + 35, `from ${yaw} it turned ${around.toFixed(0)}, ${turned.toFixed(0)} in all`);
+        }
+    });
+}
+
+test('a look round that something else ends does not go on to the end by itself', async t => {
+    for (const ticks of [8, 12, 16]) {
+        const body = new SimBody(new SimWorld());
+        t.after(() => body.stop());
+        const runner = new TaskRunner(body, TASKS);
+        const run = runner.run('lookAt', { target: { block_type: 'gold_block' } });
+        while (!body.round) await body.nextState();
+        for (let i = 0; i < ticks; i++) await body.nextState();
+        runner.interrupt();
+        const { yaw } = body;
+        assert.equal((await run).status, 'interrupted');
+        for (let i = 0; i < 60; i++) await body.nextState();
+        assert.ok(Math.abs(body.yaw - yaw) < 90, `it went on for ${Math.abs(body.yaw - yaw).toFixed(0)} degrees`);
+    }
+});
+
+test('what a wall hides since it was seen is not taken for seen', async t => {
+    const world = new SimWorld();
+    world.set(1, 64, 6, 'gold_block');
+    world.set(-3, 64, 9, 'gold_block');
+    const { result } = await look(t, async ctx => {
+        await ctx.body.aimAlong(180, 0);
+        await settle(ctx);
+        world.fill(0, 64, 4, 1, 66, 4, 'stone');
+        await ctx.body.aimAlong(0, 0);
+        await settle(ctx);
+        return find(ctx, { block_type: 'gold_block' }, 24, true);
+    }, { world, start: SLOW, stands: 40 });
+    assert.deepEqual(result.block, [-3, 64, 9]);
+});
+
+test('to place a block it looks down in front first, and does not turn', async t => {
+    const world = new SimWorld();
+    const { end, turned, trace } = await look(t, async ctx => {
+        const { body } = ctx;
+        let count = 1;
+        body.inventory = () => Promise.resolve({ items: count ? [{ slot: 0, name: 'dirt', count, block: true }] : [], selected: 0 });
+        const { hold } = body;
+        body.hold = (keys, ground) => {
+            if (keys.includes('use')) {
+                world.set(ground[0], ground[1] + 1, ground[2], 'dirt');
+                count = 0;
+            }
+            return hold.call(body, keys);
+        };
+        body.partOf = (at) => Promise.resolve({ x: at[0] + 0.5, y: at[1] + 1, z: at[2] + 0.5 });
+        await placeHere(ctx, { type: 'dirt' });
+    }, { world, start: { pitch: -60 } });
+    assert.match(end.message, /You placed dirt/);
+    assert.ok(trace.at(-1).pitch > 20);
+    assert.ok(turned < 60, `turned ${turned.toFixed(0)}`);
+});
+
+test('of a wide opening behind it takes the end that is nearer', () => {
+    const world = new SimWorld();
+    const state = { x: 0.5, eye: 65.62, z: 0.5, yaw: 0, half_view: 51 };
+    for (const side of [1, -1]) {
+        // walls all round but from 60 degrees on one side to 170 on the other
+        for (let x = -5; x <= 5; x++) for (let z = -5; z <= 5; z++) {
+            const off = Math.atan2(-(x || 0.01), z) * 180 / Math.PI * side;
+            world.set(x, 65, z, Math.max(Math.abs(x), Math.abs(z)) > 1 && !(off > 60 || off < -170) ? 'stone' : 'air');
+        }
+        const memory = { entities: [], get: (...at) => world.kind(...at).seen };
+        const way = openWay(memory, { ...state, yaw: 180, half_view: 140 }, 0, [], true);
+        assert.ok(wrap(way) * side > 50 && wrap(way) * side < 100, `${wrap(way) * side}`);
+    }
+});
 
 test('it does not throw at a cow that stands in front', async t => {
     const cow = { id: 7, type: 'cow', x: 0.5, y: 64, z: 2.5, height: 1.4 };

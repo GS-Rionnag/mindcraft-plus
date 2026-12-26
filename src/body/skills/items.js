@@ -9,16 +9,17 @@ import { Misclick, OUTSIDE, PLAYER, REFUSED, inInventory, roomIn, settleMoved } 
 export const CHESTS = ['chest', 'trapped_chest', 'barrel'];
 const CHEST_SCREENS = [/^generic_9x\d$/];
 const MAX_CHESTS = 6; // looked into for one request
-const PICKED_UP_AFTER = 50; // states. What was thrown can be picked up again after 40 ticks
+export const PICKED_UP_AFTER = 50; // states. What was thrown can be picked up again after 40 ticks
 const THROW = 4.5; // blocks. With something nearer in front, what is thrown bounces back or lands at the feet
 const ROOM = 12; // degrees to keep from the edge of an opening, or half of it when it is narrower
 const SLIT = 4; // degrees. Narrower than this nothing gets through
+const BEHIND = 140; // degrees to each side of straight behind: all that is not on the screen
 const WORN = { helmet: 5, chestplate: 6, elytra: 6, leggings: 7, boots: 8, shield: 45 }; // slots of the inventory screen
 const HELD = 36; // the first slot of the hotbar in the inventory screen
 
-const entries = (items) => Object.entries(items).map(([name, count]) => [plain(name), count]);
+export const entries = (items) => Object.entries(items).map(([name, count]) => [plain(name), count]);
 const quoted = (label) => `, named ${JSON.stringify(label)} by someone`;
-const listed = (counts) => Object.entries(counts).filter(([, count]) => count).map(([name, count]) => `${count} ${name}`).join(', ');
+export const listed = (counts) => Object.entries(counts).filter(([, count]) => count).map(([name, count]) => `${count} ${name}`).join(', ');
 
 // ---- equip ----
 
@@ -125,7 +126,8 @@ export async function faceOpenSpace(ctx) {
     };
     if (await look(openWay(body.memory, state, state.yaw) ?? state.yaw)) return; // mostly it was only the ground
     for (let i = 0; i < 2; i++) {
-        const yaw = openWay(body.memory, state, state.yaw, tried);
+        // the way one came in by is mostly out of view, and remembered
+        const yaw = openWay(body.memory, state, state.yaw, tried) ?? openWay(body.memory, { ...state, yaw: state.yaw + 180, half_view: BEHIND }, state.yaw, tried, true);
         if (yaw === null) break;
         if (await look(yaw)) return;
     }
@@ -133,15 +135,16 @@ export async function faceOpenSpace(ctx) {
         const yaw = openWay(body.memory, now, rests_at, tried);
         return yaw === null ? null : { yaw, pitch: 0 };
     };
-    if (await lookAround(ctx, { notice, height: [0, 0] })) await settle(ctx);
+    if (await lookAround(ctx, { notice, height: [0, 0], way: airySide(body.memory, state) })) await settle(ctx);
 }
 
 /**
  * The direction on the screen with free space in front of the eyes that is the least turning from another one, or null. By
  * what was seen there: what is not known is not free.
  * @param {number[]} [not] - directions that will not do.
+ * @param {boolean} [remembered] - an opening will do also when it is not known where it ends, as no more of it comes on the screen.
  */
-export function openWay(memory, state, from, not = []) {
+export function openWay(memory, state, from, not = [], remembered = false) {
     const { x, z, eye, yaw, half_view } = state;
     const near = memory.entities.filter(entity => Date.now() - entity.seen_at < 3000 && Math.hypot(entity.x - x, entity.z - z) < THROW && entity.y < eye && entity.y + entity.height > eye - 1);
     const FREE = 1, BLOCKED = 2, UNKNOWN = 3;
@@ -167,10 +170,12 @@ export function openWay(memory, state, from, not = []) {
         else if (begin) {
             const wide = side - begin.side;
             // one that is not whole on the screen may be the beginning of a wider one
-            if (wide >= 2 * ROOM || wide >= SLIT && begin.whole && what === BLOCKED) {
+            if (wide >= 2 * ROOM || wide >= SLIT && (remembered || begin.whole && what === BLOCKED)) {
                 const room = Math.min(ROOM, wide / 2);
-                const way = Math.min(Math.max(turn(from, yaw), begin.side + room - 0.5), side - room - 0.5);
-                if (best === null || Math.abs(turn(yaw + way, from)) < Math.abs(turn(best, from))) best = yaw + way;
+                const [first, last] = [begin.side + room - 0.5, side - room - 0.5];
+                // both ends too, for either can be the nearer one when all this is behind
+                for (const way of [Math.min(Math.max(turn(from, yaw), first), last), first, last])
+                    if (best === null || Math.abs(turn(yaw + way, from)) < Math.abs(turn(best, from))) best = yaw + way;
             }
             begin = null;
         }
@@ -179,22 +184,37 @@ export function openWay(memory, state, from, not = []) {
     return best;
 }
 
+/** The side on which more air is known near the eyes, as 1 or -1, or undefined. That is where an opening is, and not where nothing was seen yet. */
+function airySide(memory, { x, z, eye, yaw }) {
+    const known = (side) => {
+        let air = 0;
+        for (let off = 50; off < 180; off += 10) {
+            const way = (yaw + side * off) * Math.PI / 180;
+            for (let away = 1; away <= THROW; away += 0.5) {
+                const block = memory.get(Math.floor(x - Math.sin(way) * away), Math.floor(eye), Math.floor(z + Math.cos(way) * away));
+                if (!block || block.top !== undefined) break;
+                air++;
+            }
+        }
+        return air;
+    };
+    return Math.sign(known(1) - known(-1)) || undefined;
+}
+
 /** How many degrees it is to a yaw from another, the short way. */
 const turn = (to, from) => ((to - from + 180) % 360 + 360) % 360 - 180;
 
-/** Task: throw items away. Params: items, as {name: count}. */
-export async function discard(ctx, { items }) {
-    const before = await itemCounts(ctx);
-    const wanted = entries(items).map(([name, count]) => [name, Math.min(count, before[name] ?? 0), count]);
-    for (const [name, count] of wanted) if (!count) ctx.fail(`You have no ${name} to discard.`);
-    const some = wanted.filter(([, count]) => count);
-    if (!some.length) return;
-    await faceOpenSpace(ctx);
+/**
+ * Throws items out of the inventory, to where the player looks.
+ * @param {Array} some - as [[name, count], ...], no more than there are.
+ * @param {function(): boolean} [go_on] - asked before each stack. The rest is kept once it says no.
+ */
+export async function throwOut(ctx, some, go_on = () => true) {
     await inInventory(ctx, async work => {
         for (const [name, count] of some) {
             const start = work.count(PLAYER, name);
             const left = () => count - (start - work.count(PLAYER, name) - (work.carried?.name === name ? work.carried.count : 0));
-            for (let i = 0; left() > 0 && i < 50; i++) {
+            for (let i = 0; left() > 0 && go_on() && i < 50; i++) {
                 await work.retry(async () => {
                     const from = work.stacks(PLAYER, name).sort((a, b) => b.plain - a.plain || a.count - b.count)[0];
                     if (!from || left() <= 0) return;
@@ -210,6 +230,17 @@ export async function discard(ctx, { items }) {
             }
         }
     });
+}
+
+/** Task: throw items away. Params: items, as {name: count}. */
+export async function discard(ctx, { items }) {
+    const before = await itemCounts(ctx);
+    const wanted = entries(items).map(([name, count]) => [name, Math.min(count, before[name] ?? 0), count]);
+    for (const [name, count] of wanted) if (!count) ctx.fail(`You have no ${name} to discard.`);
+    const some = wanted.filter(([, count]) => count);
+    if (!some.length) return;
+    await faceOpenSpace(ctx);
+    await throwOut(ctx, some);
     for (let i = 0; i < PICKED_UP_AFTER; i++) await ctx.nextState();
     const after = await itemCounts(ctx);
     for (const [name, count, asked] of some) {

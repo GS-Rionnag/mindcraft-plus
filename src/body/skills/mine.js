@@ -600,7 +600,10 @@ class Collecting {
             this.add(at, name);
             return this.wanted(name) && !this.skipped.has(key(at)) ? { point: middleOf(at) } : null;
         };
-        const eyes = new Lookout(ctx, { names: memory.names.filter(this.wanted), block: noticed }, RANGE);
+        // all of the kind, and not only those seen before: the mod looks first where these are, and the first tree of its kind
+        // would cross the screen unnoticed
+        const names = getAllBlocks().map(({ name }) => name).filter(this.wanted);
+        const eyes = new Lookout(ctx, { names, block: noticed }, RANGE);
         try {
             await eyes.glance();
             state = await ctx.nextState();

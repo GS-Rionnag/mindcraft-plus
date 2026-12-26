@@ -76,9 +76,9 @@ whoever resolves the next sync knows what to keep.
   camera starts, so without it only the camera is missing. `vision_interpreter.js` tells the model so. The Node version
   in `README.md` follows from this.
 - Custom client, setting `body: "client"` (default `mineflayer`, unchanged). New and only ours: `client-mod/`, `src/body/`,
-  `tests/client/`, `tests/remote/`, `tests/unit/client_body.test.js`, `tests/unit/travel.test.js`, `tests/unit/mining.test.js`, `tests/unit/digging.test.js`, `tests/unit/screen.test.js`, `tests/unit/look_around.test.js`, `tests/unit/fight.test.js`, `tests/unit/fight_hard.test.js`,
+  `tests/client/`, `tests/remote/`, `tests/unit/client_body.test.js`, `tests/unit/travel.test.js`, `tests/unit/mining.test.js`, `tests/unit/digging.test.js`, `tests/unit/game_clock.test.js`, `tests/unit/screen.test.js`, `tests/unit/look_around.test.js`, `tests/unit/fight.test.js`, `tests/unit/fight_hard.test.js`,
   `tests/unit/recipes.test.js`, `tests/make_recipes.js`, `tests/unit/outside_agents.test.js`, `tests/unit/see_all.test.js`,
-  `tests/wall/`, `tests/unit/wall.test.js`, `tests/unit/client_courses.test.js`, `tests/unit/path*`, `tests/unit/helpers/`,
+  `tests/wall/`, `tests/unit/wall.test.js`, `tests/unit/client_courses.test.js`, `tests/unit/company.test.js`, `tests/unit/path*`, `tests/unit/helpers/`,
   `human_limits.json`, `profiles/outside_agents.json`. Hooks to keep in shared files:
   - `src/agent/agent.js`: `start` ends by calling `startBody`, which holds everything that needs mineflayer.
   - `src/process/init_agent.js`: picks `ClientAgent` or `Agent`.
@@ -93,6 +93,6 @@ whoever resolves the next sync knows what to keep.
   - `src/models/claude_code.js`: keeps what is wrong, for the owner, in `problem`, and knows an expired sign-in. Its prompt files
     are deleted also when the process ends during an answer, and those of killed processes at the next start
     (`tests/unit/claude_code.test.js`).
-  - `eslint.config.js`: leaves out `client-mod/`, and the copies of the code in `tests/client/courses/candidates/`.
+  - `eslint.config.js`: leaves out `client-mod/`, and the code in `tests/client/courses/candidates/` and `ideas/`.
   - `tests/challenges/` is as upstream has it, but `tests/client/courses/` uses `lib/cell.js`, `lib/job.js`, `lib/suite.js`
     and `lib/parts.js` of it. After a sync that changes these, run `node tests/client/courses/run.js`.

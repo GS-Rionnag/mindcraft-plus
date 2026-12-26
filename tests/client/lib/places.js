@@ -19,6 +19,7 @@ export const MINDSERVER_PORT = 8097 + SLOT;
 export const AGENT_PORT = 8796 + SLOT;
 export const RELAY_PORT = 8797 + SLOT;
 export const DRIVER_PORT = 8798 + SLOT;
+export const WORLD_PORT = 8799 + SLOT; // where the second player of the test comes in
 
 // no window system at all, as on a server
 export const no_display = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;

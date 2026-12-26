@@ -87,7 +87,7 @@ async function see(ctx, at, wanted) {
             const block = body.memory.get(...at);
             return !!block && block.seen_at > since && !wanted(block.name);
         };
-        problem = await travelTo(ctx, { point, block: at }, CLOSE, undefined, other);
+        problem = await travelTo(ctx, { point, block: at }, CLOSE, undefined, undefined, other);
         await body.hold([]);
     }
     const [now] = await body.blocksAt([at]);

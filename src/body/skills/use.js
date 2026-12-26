@@ -119,7 +119,13 @@ export async function placeHere(ctx, { type }) {
         const untried = async (state) => (await spots(ctx, state)).filter(({ spot }) => !tried.has(spot.join()));
         let state = await ctx.nextState();
         let free = await untried(state);
-        if (!free.length) { // the ground around is not known: look at it
+        if (!free.length && !looked) { // the ground around is not known: look down at it first
+            await body.aimAlong(state.yaw, 45);
+            await settle(ctx);
+            state = await ctx.nextState();
+            free = await untried(state);
+        }
+        if (!free.length) {
             if (looked) break;
             looked = true;
             await lookAround(ctx, { height: [45, 45], notice: async now => {

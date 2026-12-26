@@ -35,7 +35,18 @@ const clamp = (value, [least, most]) => Math.min(Math.max(value, least), most);
  * @param {function(): Promise} [how.look_well] - called at the end when nothing was found, before notice is asked once more.
  * @returns {Promise<Object|null>} what notice gave.
  */
-export async function lookAround(ctx, { notice, height, last, look_well, random = Math.random, way, again = false, exact = false }) {
+export async function lookAround(ctx, how) {
+    const round = { restsAt: null }; // where the head comes to rest, while nothing else would stop it
+    try {
+        return await turnRound(ctx, how, round);
+    } catch (error) {
+        // the mod goes on to the end of the circle, though what was looked for does not matter any more
+        if (round.restsAt && ctx.body.has_control) await ctx.body.aimAlong(...round.restsAt()).catch(() => {});
+        throw error;
+    }
+}
+
+async function turnRound(ctx, { notice, height, last, look_well, random = Math.random, way, again = false, exact = false }, round) {
     const { body } = ctx;
     const person = limits();
     let state = await ctx.nextState();
@@ -52,6 +63,7 @@ export async function lookAround(ctx, { notice, height, last, look_well, random 
         const speed = state.aimed || yaws.length < 2 ? 0 : wrap(yaws.at(-1) - yaws.at(-2)) / TICK_MS;
         return yaw + speed * (LAG_MS + RUN_ON * person.look_slow_down_ms);
     };
+    round.restsAt = () => [restsAt(), state.pitch];
     await goRound();
     for (let i = 0; i < SLOWEST; i++) {
         state = await ctx.nextState();
@@ -80,6 +92,7 @@ export async function lookAround(ctx, { notice, height, last, look_well, random 
         found = await notice(state, state.yaw);
         ctx.check();
     }
+    round.restsAt = null;
     if (found?.point && !exact) {
         const runs_on = { ...state, yaw: state.aimed ? state.yaw : restsAt() };
         // what the head ran past is on the screen already, or nearly, so it turns back only a little

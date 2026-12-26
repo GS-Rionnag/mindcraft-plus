@@ -157,6 +157,23 @@ export function clientActions() {
             description: TASKS.clearFurnace.description,
             perform: (agent, furnace) => agent.runTask('clearFurnace', { furnace }),
         }),
+        rebuilt(actionsList, '!follow', {
+            description: TASKS.follow.description,
+            perform: (agent, target, seconds, follow_dist) => agent.runTask('follow', { target, seconds, follow_dist }),
+        }),
+        rebuilt(actionsList, '!stay', {
+            description: TASKS.stay.description,
+            params: { ...from(actionsList, '!stay').params, strict: { ...from(actionsList, '!stay').params.strict, description: TASKS.stay.params.strict.description } },
+            perform: (agent, seconds, strict) => agent.runTask('stay', { seconds, strict }),
+        }),
+        rebuilt(actionsList, '!moveAway', {
+            description: TASKS.moveAway.description,
+            perform: (agent, distance) => agent.runTask('moveAway', { distance }),
+        }),
+        rebuilt(actionsList, '!givePlayer', {
+            description: TASKS.givePlayer.description,
+            perform: (agent, player_name, items) => agent.runTask('givePlayer', { player_name, items }),
+        }),
         rebuilt(actionsList, '!attack', {
             description: `${TASKS.attack.description.replace(NO_PLAYERS, '')} ${BY_NAME}`,
             params: { target: from(actionsList, '!attack').params.target, num: { ...NUM, description: TASKS.attack.params.num.description }, min_health: MIN_HEALTH },

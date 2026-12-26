@@ -347,7 +347,9 @@ class Search {
             this.guess = { heap: [], done: new Set(), count: 0 };
             for (const edge of this.edges.values()) {
                 const [x, y, z] = edge.at;
-                const at = this.cell(x, y + 1, z)?.free ? [x, y + 1, z] : edge.at; // unseen ground is most likely ground
+                // unseen ground is most likely ground. Under a ladder is more of the ladder, and the block over it leads nowhere new
+                const over = this.cell(x, y + 1, z);
+                const at = over?.free && !over.climb ? [x, y + 1, z] : edge.at;
                 this.push(edge.cost + this.left(...at) * UNSEEN, { at, g: edge.cost, edge }, this.guess.heap);
             }
             return false;
@@ -433,6 +435,11 @@ class Search {
 
     expand(node) {
         const { place } = node;
+        if (place.edge) { // its middle is over a drop: only back onto what holds it, or straight down
+            for (let d = 0; d < 4; d++) if (place.edge.has(d)) this.beside(node, d);
+            this.upAndDown(node);
+            return;
+        }
         const level = []; // per direction: can one walk or step on that way, so that there is no need to jump
         for (let d = 0; d < 4; d++) {
             if (place.door && place.axis !== d % 2) continue;
@@ -581,8 +588,9 @@ class Search {
     }
 
     upAndDown(node) {
-        const { x, y, z, climb } = node.place;
-        this.climbUp(node);
+        const { x, y, z, edge } = node.place;
+        const climb = node.place.climb || !!edge; // it is over the column already, and can let itself fall
+        if (!edge) this.climbUp(node);
         for (let low = y - 1; low >= y - SAFE_FALL - 1; low--) {
             const below = this.place(x, low, z);
             if (below?.unknown) {
@@ -730,8 +738,15 @@ function startPlace(search, from) {
     const own = search.place(x, y, z);
     if (own && !own.unknown) return own;
     const near = [];
+    const holders = new Set(); // the directions of the blocks beside that hold up a part of it
+    let middle = false; // whether the block under its middle does
     for (const ox of [-0.3, 0.3]) for (const oz of [-0.3, 0.3]) {
         const nx = Math.floor(from.x + ox), nz = Math.floor(from.z + oz);
+        const under = search.cell(nx, y - 1, nz);
+        if (under?.solid && Math.abs(y - 1 + under.top - height) < 0.1) {
+            if (nx === x && nz === z) middle = true;
+            else holders.add(DIRECTIONS.findIndex(([dx, dz]) => nx - x === dx && nz - z === dz)); // -1 for one over the corner
+        }
         for (const ny of [y, y - 1]) {
             const place = search.place(nx, ny, nz);
             if (place?.stand && !place.door && Math.abs(place.height - height) < 0.1) near.push(place);
@@ -739,12 +754,14 @@ function startPlace(search, from) {
     }
     const off = (place) => Math.hypot(place.x + 0.5 - from.x, place.z + 0.5 - from.z);
     if (near.length) return near.sort((a, b) => off(a) - off(b))[0];
-    // in something that hurts or holds: any way out is a good one
+    // in something that hurts or holds: any way out is a good one. And on the very edge of a block that is no
+    // place to stand itself, such as leaves with a vine over them, it can get off
     const cell = search.cell(x, y, z);
-    if (!cell.hurts) return null;
+    if (!cell.hurts && !((middle || holders.size) && cell.free)) return null;
     const place = {
         x, y, z, key: search.key(x, y, z), height, stand: true, swim: false, climb: false, door: false, narrow: 0,
-        floor: { ...floorOf(1), holds_back: true }, under: false, cost: 0,
+        floor: { ...floorOf(1), holds_back: cell.hurts }, under: false, cost: 0,
+        edge: cell.hurts || middle ? undefined : holders,
     };
     search.places.set(place.key, place);
     return place;

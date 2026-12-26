@@ -81,6 +81,7 @@ watchRunner(runner);
 
 // ---- how the head moved ----
 
+const GOES_ON = 10; // degrees. Less than that after a stand is the head that ran a little past its place, as a hand does
 const WINDOW = 50; // ms over which a speed is taken, since a frame moves by whole pixels
 
 /** What the head did between its first and its last movement. */
@@ -100,7 +101,8 @@ function movement({ frames }) {
         // turning back is over in a moment, and is no stop. Nor is coming to rest at the end
         if (speed < 20) slow_since ??= at[i].ms;
         else {
-            if (slow_since !== null && at[i].ms - slow_since > 60 && slow_since > at[first].ms + 100) stops++;
+            const goes_on = () => at.slice(i, last + 1).some(({ yaw, pitch }) => Math.hypot(yaw - at[from].yaw, pitch - at[from].pitch) > GOES_ON);
+            if (slow_since !== null && at[i].ms - slow_since > 60 && slow_since > at[first].ms + 100 && goes_on()) stops++;
             slow_since = null;
         }
     }
