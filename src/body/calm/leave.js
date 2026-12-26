@@ -13,7 +13,7 @@ const BEGUN = 0.08, SLOW = 0.05, HALTS = 2, ABOUT_TO = 5; // blocks a state from
 const SETTLES = 5; // states in which what it does is not yet from what it sees
 export const HALTED = 'it came to a halt', SETS_OFF = 'it sets off'; // two more reasons to leave it to the walker
 const SLIDES = 2.5, HURTS = 3; // states of its speed that it goes on when it lets go of the keys, and blocks that it may fall
-export const LETS_GO = 20; // states that it has to get to where it can stop
+export const LETS_GO = 100; // states that it has to get to where it can stop. After 20 it let go in the state in which it slid over a rim, and fell 21 blocks
 const PAST_HALT = 2.5, BRIEF = 40; // blocks from where it came to a halt to where it may go on. Twice as many each time it had gone on for no more states than these
 export const UNDER_WAY = 0.6; // and from where it set off
 
