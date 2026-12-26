@@ -10,6 +10,7 @@ import { search } from '../../src/body/skills/container.js';
 import { find, glanceAt, settle } from '../../src/body/skills/look.js';
 import { lookAround, restingPlace, wayRound } from '../../src/body/skills/look_around.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
+import { gameClock } from './helpers/game_clock.js';
 import { SimBody, SimWorld } from './helpers/sim_body.js';
 
 const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
@@ -19,13 +20,15 @@ const secondsOf = (trace) => trace.length / 20;
 /** Runs a skill in a simulated world, and gives what it returned and how the head went. */
 async function look(t, skill, { world = new SimWorld(), start, prepare, stands = 0 } = {}) {
     const body = new SimBody(world, start);
-    t.after(() => body.stop());
+    const setClock = gameClock(body); // ways are planned for some ms of each tick, and on a busy machine it stood waiting for them
+    t.after(() => { setClock(); body.stop(); });
     prepare?.(body);
     for (let i = 0; i < stands; i++) await body.nextState();
     let result;
     const runner = new TaskRunner(body, { ...TASKS, look: { run: async ctx => { result = await skill(ctx); } } });
     const from = body.trace.length;
     const end = await runner.run('look');
+    setClock();
     const trace = body.trace.slice(from);
     const steps = trace.slice(1).map((state, i) => state.yaw - trace[i].yaw);
     return { result, end, body, trace, steps, turned: steps.reduce((sum, step) => sum + Math.abs(step), 0) };
@@ -136,10 +139,13 @@ test('for another chest than those known it turns only until it sees one', async
     for (const [x, z] of [[-10, -4], [7, -6], [2, -5], [0, 4]]) world.set(x, 64, z, 'chest');
     const known = [{ block: [0, 64, 4] }];
     for (let i = 0; i < 3; i++) {
-        const { result, steps, turned } = await look(t, ctx => search(ctx, ['chest'], 32, known), { world });
+        const { result, trace, steps, turned } = await look(t, ctx => search(ctx, ['chest'], 32, known), { world });
         assert.ok(result.length && !result.some(({ block }) => known.some(other => other.block.join() === block.join())));
         assert.ok(stood(steps) <= 1);
-        assert.ok(turned < 275, `turned ${turned}`);
+        // which way round is by chance, and the long way to the one at (-10, -4) is 248 degrees
+        const way = Math.sign(trace.at(-1).yaw);
+        const least = Math.min(...result.map(({ point: { x, z } }) => (way * Math.atan2(0.5 - x, z - 0.5) * 180 / Math.PI + 360) % 360));
+        assert.ok(turned < least + 20, `turned ${turned} to what was ${least} away`);
         known.push(...result);
         if (known.length === 4) break;
     }
