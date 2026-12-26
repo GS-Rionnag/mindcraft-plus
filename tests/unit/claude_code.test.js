@@ -66,7 +66,7 @@ test('the prompt says in one sentence what the lines of the program are, and tha
 const command = (name, params) => `Here you are.\n\`\`\`command\n${JSON.stringify({ name, params })}\n\`\`\``;
 
 /** What the bot gets when the model answers so. */
-async function answered(t, text, { system = 'You are a player.', asked = 'What next?' } = {}) {
+function answered(t, text, { system = 'You are a player.', asked = 'What next?' } = {}) {
     t.mock.method(ClaudeCode.prototype, '_run', () => Promise.resolve(text));
     t.mock.method(console, 'log', () => {});
     return new ClaudeCode('').sendRequest([{ role: 'user', content: asked }], system);
