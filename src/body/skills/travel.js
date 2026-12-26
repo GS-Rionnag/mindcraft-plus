@@ -82,8 +82,9 @@ class OutOfAir extends Error {}
 
 class Traveller {
     /** @param {function(): {x, y, z, radius}} goal - asked again and again, since what is walked to can move. */
-    constructor(ctx, goal, max_search) {
+    constructor(ctx, goal, max_search, stray) {
         this.max_search = max_search;
+        this.stray = stray;
         this.ctx = ctx;
         this.body = ctx.body;
         this.memory = ctx.body.memory;
@@ -584,6 +585,11 @@ class Traveller {
         // with see-all what is between here and there is known, so a way that is not there would only be found far around.
         // Not when the goal itself is not known yet: a player walks out of what was asked for, and a tree can be farther than that
         if (plan.status === 'partial' && this.body.sees_all && this.max_search !== undefined && distance(state, goal) < KNOWN_AHEAD && this.memory.get(...blockOf(goal))) {
+            this.hold([]);
+            return NO_WAY;
+        }
+        // no way that is known leads there, and this one goes off to see what is behind ground far from it
+        if (plan.status === 'partial' && this.stray !== undefined && distance(plan.look, goal) > this.whole + this.stray) {
             this.hold([]);
             return NO_WAY;
         }
@@ -1453,8 +1459,8 @@ class Traveller {
  * @returns {Promise<{reason: string | null, water?: 'land' | 'afloat' | 'no air'}>} reason: why it did not get there, in
  *   words, or null when it did. water: where it ended when that was in deep water at first.
  */
-export async function travel(ctx, goal, { stay = false, search } = {}) {
-    const traveller = new Traveller(ctx, goal, search);
+export async function travel(ctx, goal, { stay = false, search, stray } = {}) {
+    const traveller = new Traveller(ctx, goal, search, stray);
     const reason = await traveller.run(stay);
     const { water } = traveller;
     await ctx.body.hold(water === 'afloat' || water === 'no air' ? ['jump'] : []);
