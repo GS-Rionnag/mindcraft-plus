@@ -173,6 +173,22 @@ test('iron is smelted, and the furnace emptied', async () => {
     }));
 });
 
+test('a crafting table that cannot be used does not keep one from using another', async () => {
+    const items = () => [{ slot: 0, name: 'oak_planks', count: 7 }, { slot: 20, name: 'stick', count: 9 }];
+    for (const [sees_all, other] of [[false, true], [true, true], [false, false]]) {
+        const blocks = { [NEAR]: 'crafting_table', ...(other && { '7,64,3': 'crafting_table' }) };
+        await withBody({ items: items(), blocks }, async (body, run) => {
+            Object.assign(body, { sees_all, learnRegion: () => Promise.resolve() });
+            const { partOf } = body;
+            body.partOf = (at) => at.join() === NEAR ? Promise.resolve({}) : partOf.call(body, at); // behind something
+            const { success, message } = await run('craftRecipe', { recipe_name: 'wooden_pickaxe' });
+            assert.equal(success, other, message);
+            if (!other) assert.match(message, /takes a crafting table\. You cannot click on the crafting_table at \(0, 64, 2\)/);
+            assert.equal(count(body, 'wooden_pickaxe'), other ? 1 : 0);
+        });
+    }
+});
+
 test('no fuel is told, with what would do', async () => {
     await withBody({ furnaces: { [NEAR]: [] }, blocks: { [NEAR]: 'furnace' }, items: [{ slot: 0, name: 'raw_iron', count: 12 }] }, async (body, run) => {
         assert.match((await run('smeltItem', { item_name: 'raw_iron', num: 12 })).message, /not enough fuel.*2 coal/);

@@ -84,7 +84,10 @@ export async function lookAround(ctx, { notice, height, last, heard, all = false
     }
     if (found?.point && !exact) {
         const runs_on = { ...state, yaw: state.aimed ? state.yaw : restsAt() };
-        const rest = restingPlace(runs_on, found.point, random);
+        // what the head ran past is on the screen already, or nearly, so it turns back only a little
+        const { x, z } = found.point, off = wrap(Math.atan2(state.x - x, z - state.z) * 180 / Math.PI - runs_on.yaw);
+        const passed = off * (runs_on.yaw - state.yaw) < 0;
+        const rest = restingPlace(runs_on, found.point, passed ? () => (1 + random()) / 2 : random);
         if (!state.aimed || rest !== runs_on) await body.aimAlong(rest.yaw, rest.pitch);
     } else if (found?.point) await body.aimAt(found.point);
     else if (found) await body.aimAlong(found.yaw, found.pitch);
@@ -175,7 +178,7 @@ export class Lookout {
 
     /** Looks over the whole view, which takes some ticks. */
     async _view() {
-        const { blocks, entities } = await this.ctx.body.view(this.range, true);
+        const { blocks, entities } = await this.ctx.body.view(this.range, undefined, undefined, true);
         if (this.wanted.block) for (const [name, { nearest }] of Object.entries(blocks)) for (const at of nearest) this._block(name, at);
         this._entities(entities);
     }
