@@ -144,7 +144,8 @@ const sifted = (run) => ($('tools').checked || !run.tool) && (!$('whose').value 
 function howShown(run) {
     if (video.shows) return 'Smooth video, a few seconds behind';
     if (run.state !== 'runs' || !hasPicture(run)) return '';
-    if (!run.video) return 'This one has no smooth video, only single pictures';
+    if (run.video === null) return 'This test was started by an older version and shows only single pictures';
+    if (!run.video) return 'This test gives no smooth video now, only single pictures';
     if (!video.can) return 'This browser cannot play the smooth video, so there are only single pictures';
     return video.reason ? `The smooth video stopped: ${video.reason}` : 'The smooth video starts in a moment';
 }
