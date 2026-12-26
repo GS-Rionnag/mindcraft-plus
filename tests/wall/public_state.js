@@ -13,6 +13,11 @@ import { fileURLToPath } from 'node:url';
 import { namesIn } from './public_words.js';
 
 export const public_folder = process.env.TEST_PUBLIC_DIR || path.join(process.env.LOCALAPPDATA || path.join(homedir(), '.local/share'), 'mindcraft-plus-tests', 'public');
+
+/** What the public program is told of the environment it is started from, in which there may be keys: only what it needs. */
+export function publicEnv(env) {
+    return Object.fromEntries(Object.entries(env).filter(([name]) => /^(?:SystemRoot|PATH|LOCALAPPDATA|USERPROFILE|USERNAME|TEMP|TEST_\w+)$/i.test(name)));
+}
 const FIRST = { on: true, shown: {}, names: [], places: [], own: [] };
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..');
 

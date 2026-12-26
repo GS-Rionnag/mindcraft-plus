@@ -10,10 +10,10 @@ import net from 'node:net';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { public_folder } from './public_state.js';
+import { publicEnv, public_folder } from './public_state.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const PAGES = [{ script: 'server.js', port: Number(process.env.TEST_WALL_PORT ?? 8600) }, { script: 'public.js', port: Number(process.env.TEST_PUBLIC_PORT ?? 8610) }];
+const PAGES = [{ script: 'server.js', port: Number(process.env.TEST_WALL_PORT ?? 8600) }, { script: 'public.js', port: Number(process.env.TEST_PUBLIC_PORT ?? 8610), env: publicEnv(process.env) }];
 const LOOK_MS = 10000, LONGEST_MS = 5 * 60000, MOST_LOG = 5 * 1024 * 1024;
 
 const answers = (port) => new Promise(resolve => {
@@ -28,7 +28,7 @@ function start(page) {
     const log = path.join(public_folder, `${page.script}.log`);
     try { if (statSync(log).size > MOST_LOG) renameSync(log, `${log}.old`); } catch { /* the first */ }
     const out = openSync(log, 'a');
-    page.child = spawn(process.execPath, [path.join(here, page.script)], { cwd: path.join(here, '../..'), stdio: ['ignore', out, out], windowsHide: true });
+    page.child = spawn(process.execPath, [path.join(here, page.script)], { cwd: path.join(here, '../..'), env: page.env ?? process.env, stdio: ['ignore', out, out], windowsHide: true });
     closeSync(out);
     page.began = Date.now();
     console.log(`${new Date().toLocaleString('sv-SE')} started ${page.script}`);

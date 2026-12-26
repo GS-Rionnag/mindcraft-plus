@@ -31,8 +31,8 @@ export class Measure {
 }
 
 /**
- * Who asks, by the address Cloudflare gives. With IPv6 one household has a whole network of addresses, so its first half counts.
- * Without that header it is somebody on this PC.
+ * Who asks, by the address Cloudflare gives. With IPv6 one household has a whole network of addresses, often a /56,
+ * so only its first 56 bits count. Without that header it is somebody on this PC.
  */
 export function visitorOf(headers) {
     const address = headers['cf-connecting-ip'];
@@ -41,16 +41,22 @@ export function visitorOf(headers) {
     if (kind !== 6 || address.includes('.')) return 'here';
     const [front, back] = address.toLowerCase().split('::');
     const parts = (text) => text ? text.split(':') : [];
-    const all = back === undefined ? parts(front) : [...parts(front), ...Array(8 - parts(front).length - parts(back).length).fill('0'), ...parts(back)];
-    return all.slice(0, 4).map(part => part.replace(/^0+(?=.)/, '')).join(':');
+    const all = back === undefined ? parts(front) : [...parts(front), ...Array(Math.max(0, 8 - parts(front).length - parts(back).length)).fill('0'), ...parts(back)];
+    const [a, b, c, d] = all.map(part => parseInt(part, 16) || 0);
+    return [a, b, c, d & 0xff00].map(part => part.toString(16)).join(':');
 }
 
 const LIMITS = {
     visitor: { per_s: 15, most: 90 }, // a page that is opened asks for some dozens at once
     all: { per_s: 900, most: 1800 },
-    films: { visitor: 8, all: 48 }, // that are sent at the same time. The first film, two side by side and an open one, each with a jump, are some
+    // that are sent at the same time. The first film, two side by side and an open one, each with a jump, are some.
+    // One ends after longest_ms, or when its visitor takes less than slow_per_s for slow_ms, so that nobody holds all places. A browser asks for the rest
+    films: { visitor: 8, all: 48, longest_ms: 5 * 60000, slow_ms: 30000, slow_per_s: 50000 },
     picture_bytes: { per_s: 3e6, most: 6e6 },
     film_bytes: { per_s: 3e6, most: 3e6 },
+    word_bytes: { per_s: 1e6, most: 3e6 }, // everything else, with its headers
+    visitor_words: { per_s: 40e3, most: 400e3 }, // of these for one visitor. The page and all that is on it are some 30 KB
+    refusal_bytes: { per_s: 50e3, most: 200e3 }, // the words for those who are refused. Their own, or refusals would use up the words of the others
     visitors: 20000, // that are remembered. All above share one measure
 };
 const FORGET_MS = 120000;
@@ -63,6 +69,8 @@ export class Limits {
         this.all = measure(this.limits.all);
         this.picture_bytes = measure(this.limits.picture_bytes);
         this.film_bytes = measure(this.limits.film_bytes);
+        this.word_bytes = measure(this.limits.word_bytes);
+        this.refusal_bytes = measure(this.limits.refusal_bytes);
         this.visitors = new Map(); // address: {measure, films, asked, looked}
         this.films = 0;
     }
@@ -72,13 +80,18 @@ export class Limits {
         let who = visitorOf(headers);
         if (!this.visitors.has(who)) {
             if (this.visitors.size >= this.limits.visitors) who = 'others';
-            const { per_s, most } = this.limits.visitor;
-            if (!this.visitors.has(who)) this.visitors.set(who, { measure: new Measure(per_s, most, this.clock), films: 0, seen: 0, looked: 0, asked: 0 });
+            const { visitor: { per_s, most }, visitor_words: words } = this.limits;
+            if (!this.visitors.has(who)) this.visitors.set(who, { measure: new Measure(per_s, most, this.clock), words: new Measure(words.per_s, words.most, this.clock), films: 0, seen: 0, looked: 0, asked: 0 });
         }
         const visitor = this.visitors.get(who);
         visitor.asked = this.clock();
         // what one visitor asks too much is not taken from the others
         return visitor.measure.take() && this.all.take() ? visitor : null;
+    }
+
+    /** Whether so many bytes that are no picture and no film may go to a visitor, or to one who is refused (null). */
+    words(visitor, many) {
+        return visitor ? visitor.words.take(many) && this.word_bytes.take(many) : this.refusal_bytes.take(many);
     }
 
     /** Begins to send a film. Returns what to call at its end, or null when too many are under way. */

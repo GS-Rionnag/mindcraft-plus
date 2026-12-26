@@ -33,6 +33,8 @@ const PICTURES_KEPT = 4; // of each game, for those whose line is slow
 const MOST_LIVE = 200 * 1024;
 const MOST_STILL = 1024 * 1024;
 const MOST_GAMES = 24;
+const LOOK_MS = 250; // between two looks at whether a film goes too slowly
+const HEAD_BYTES = 1000; // that the headers of an answer are
 const DAYS = 24 * 3600;
 
 const HEADERS = {
@@ -321,7 +323,7 @@ export class PublicPage {
     }
 }
 
-/** Sends a film, or the piece of it that was asked for, no faster than all films together may go. */
+/** Sends a film, or the piece of it that was asked for, no faster than all films together may go. It breaks off when it takes too long. */
 async function sendFilm(req, res, { film: { file, size }, name }, limits, visitor) {
     const etag = `"${name}"`;
     const headers = { ...HEADERS, ...a_while, 'content-type': 'video/mp4', 'accept-ranges': 'bytes', etag };
@@ -337,7 +339,15 @@ async function sendFilm(req, res, { film: { file, size }, name }, limits, visito
     }
     const over = req.method === 'HEAD' ? () => {} : limits.film(visitor);
     if (!over) return false;
-    let stream = null;
+    const { longest_ms, slow_ms, slow_per_s } = limits.limits.films;
+    const began = Date.now();
+    let stream = null, since = began, sent = 0, ours = false;
+    const watch = setInterval(() => {
+        const now = Date.now();
+        if (ours) since += LOOK_MS; // while it waits for its turn, the visitor is not slow
+        if (now - began > longest_ms || now - since >= slow_ms && sent < (now - since) / 1000 * slow_per_s) return res.destroy();
+        if (now - since >= slow_ms) [since, sent] = [now, 0];
+    }, LOOK_MS);
     try {
         res.writeHead(part ? 206 : 200, { ...headers, 'content-length': to - from + 1, ...part ? { 'content-range': `bytes ${from}-${to}/${size}` } : {} });
         if (req.method === 'HEAD') return res.end();
@@ -345,8 +355,11 @@ async function sendFilm(req, res, { film: { file, size }, name }, limits, visito
         res.once('close', () => stream.destroy());
         for await (const piece of stream) {
             const wait = limits.film_bytes.borrow(piece.length);
+            ours = true;
             if (wait > 0) await new Promise(resolve => { setTimeout(resolve, wait); });
+            ours = false;
             if (res.destroyed) return;
+            sent += piece.length;
             if (!res.write(piece)) await new Promise(resolve => { // until it has gone out, or the visitor has
                 const done = () => { res.off('drain', done); res.off('close', done); resolve(); };
                 res.on('drain', done);
@@ -357,6 +370,7 @@ async function sendFilm(req, res, { film: { file, size }, name }, limits, visito
     } catch {
         res.destroy(); // most break off films in the middle
     } finally {
+        clearInterval(watch);
         stream?.destroy();
         over();
     }
@@ -365,31 +379,41 @@ async function sendFilm(req, res, { film: { file, size }, name }, limits, visito
 export function servePublic(page, port, { hosts = (process.env.TEST_PUBLIC_HOSTS ?? 'mindcraft.rionnag.net').split(',') } = {}) {
     const { limits } = page;
 
-    function send(req, res, status, { plain, small, headers }, more = {}) {
-        if (status === 200 && req.headers['if-none-match'] === headers.etag) return res.writeHead(304, { ...HEADERS, ...headers }).end();
+    // what is not sent costs as little as can be: whoever harms asks for these thousands of times
+    const refuse = (res, seconds = 60) => {
+        res.sendDate = false;
+        res.writeHead(503, { 'retry-after': seconds, 'cache-control': 'no-store', 'content-length': 0 }).end();
+    };
+
+    /** Each answer goes out here but for films. visitor is null for one who has asked too much. */
+    function send(req, res, visitor, status, { plain, small, headers }, more = {}) {
+        const known = status === 200 && req.headers['if-none-match'] === headers.etag;
         const squeezed = small && /\bgzip\b/.test(req.headers['accept-encoding'] ?? '');
         const body = squeezed ? small : plain;
+        const picture = headers['content-type'] === 'image/jpeg', whole = !known && req.method !== 'HEAD';
+        if (!limits.words(visitor, HEAD_BYTES + (whole && !picture ? body.length : 0)) || whole && picture && !limits.picture_bytes.take(body.length)) return refuse(res);
+        if (known) return res.writeHead(304, { ...HEADERS, ...headers }).end();
         res.writeHead(status, { ...HEADERS, ...headers, ...squeezed && { 'content-encoding': 'gzip' }, ...small && { vary: 'accept-encoding' }, 'content-length': body.length, ...more });
         res.end(req.method === 'HEAD' ? undefined : body);
     }
 
-    const said = { nothing: ready('There is nothing here.', 'text/plain'), busy: ready('Many people are watching, try again in a minute.', 'text/plain'), off: ready('This page is resting.', 'text/plain') };
-    const nothing = (req, res) => send(req, res, 404, said.nothing);
-    const later = (req, res, why) => send(req, res, 503, req.url === '/' ? page.page_files[why] : said[why], { 'retry-after': why === 'busy' ? 60 : 600, 'cache-control': 'no-store' });
+    const said = { nothing: ready('There is nothing here.', 'text/plain'), off: ready('This page is resting.', 'text/plain') };
+    const nothing = (req, res, visitor = null) => send(req, res, visitor, 404, said.nothing);
+    const busy = (req, res) => req.url === '/' ? send(req, res, null, 503, page.page_files.busy, { 'retry-after': 60, 'cache-control': 'no-store' }) : refuse(res);
+    const off = (req, res, visitor) => send(req, res, visitor, 503, req.url === '/' ? page.page_files.off : said.off, { 'retry-after': 600, 'cache-control': 'no-store' });
 
     async function answer(req, res) {
         // nothing is read from what comes with a request
         if (req.headers['content-length'] > 0 || req.headers['transfer-encoding']) res.setHeader('connection', 'close');
         const visitor = limits.ask(req.headers);
-        if (!visitor) return later(req, res, 'busy');
-        if (!['GET', 'HEAD'].includes(req.method)) return nothing(req, res);
-        if (![...hosts, `127.0.0.1:${server.address()?.port}`, `localhost:${server.address()?.port}`].includes(req.headers.host)) return nothing(req, res);
-        if (!page.on) return /^\/(?:style|icon)-[0-9a-f]{12}\.(?:css|svg)$/.test(req.url) ? send(req, res, 200, page.page_files.files.get(req.url) ?? said.nothing) : later(req, res, 'off');
+        if (!visitor) return busy(req, res);
+        if (!['GET', 'HEAD'].includes(req.method)) return nothing(req, res, visitor);
+        if (![...hosts, `127.0.0.1:${server.address()?.port}`, `localhost:${server.address()?.port}`].includes(req.headers.host)) return nothing(req, res, visitor);
+        if (!page.on) return /^\/(?:style|icon)-[0-9a-f]{12}\.(?:css|svg)$/.test(req.url) ? send(req, res, visitor, 200, page.page_files.files.get(req.url) ?? said.nothing) : off(req, res, visitor);
         const found = page.find(req.url, visitor);
-        if (!found) return nothing(req, res);
-        if (found.film) return await sendFilm(req, res, found, limits, visitor) === false ? later(req, res, 'busy') : undefined;
-        if (found.headers['content-type'] === 'image/jpeg' && req.method === 'GET' && !limits.picture_bytes.take(found.plain.length)) return later(req, res, 'busy');
-        send(req, res, 200, found);
+        if (!found) return nothing(req, res, visitor);
+        if (!found.film) return send(req, res, visitor, 200, found);
+        if (!limits.words(visitor, HEAD_BYTES) || await sendFilm(req, res, found, limits, visitor) === false) refuse(res);
     }
 
     const server = http.createServer({ maxHeaderSize: 16 * 1024, headersTimeout: 5000, requestTimeout: 10000, keepAliveTimeout: 100000, connectionsCheckingInterval: 2000 }, (req, res) => {
@@ -403,7 +427,7 @@ export function servePublic(page, port, { hosts = (process.env.TEST_PUBLIC_HOSTS
     server.maxConnections = 1500; // through Cloudflare's tunnel there are some hundred at most
     server.setTimeout(120000, socket => socket.destroy());
     server.on('clientError', (error, socket) => socket.destroy());
-    server.on('checkExpectation', nothing);
+    server.on('checkExpectation', (req, res) => nothing(req, res));
     page.closeAll = () => server.closeAllConnections();
     return new Promise((resolve, reject) => {
         server.once('error', reject);

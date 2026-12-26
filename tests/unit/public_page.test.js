@@ -16,7 +16,7 @@ import { PublicPage, servePublic } from '../wall/public.js';
 import { OwnerPage } from '../wall/public_owner.js';
 import { PublicFilms, cleanJpeg } from '../wall/public_films.js';
 import { Limits, Measure, visitorOf } from '../wall/public_limits.js';
-import { PublicState } from '../wall/public_state.js';
+import { PublicState, publicEnv } from '../wall/public_state.js';
 import { PublicSwitch } from '../wall/public_switch.js';
 import { NOW, PAGE, gate, isShown, isSure, runForAll } from '../wall/public_view.js';
 import { namesIn, namesSeen, secretIn } from '../wall/public_words.js';
@@ -189,8 +189,30 @@ test('who asks is known by the address of Cloudflare, and a household with IPv6 
     const who = (address) => visitorOf({ 'cf-connecting-ip': address });
     assert.equal(who('9.8.7.6'), '9.8.7.6');
     assert.equal(who('2001:db8:1:2:aaaa::1'), who('2001:0db8:0001:0002:bbbb:cccc:dddd:eeee'));
-    assert.notEqual(who('2001:db8:1:3::1'), who('2001:db8:1:2::1'));
+    assert.equal(who('2001:db8:1:3::1'), who('2001:db8:1:2::1'), 'a /56 is one');
+    assert.equal(who('2001:db8:1:12ff::1'), who('2001:db8:1:1200::1'));
+    assert.notEqual(who('2001:db8:1:100::1'), who('2001:db8:1:2::1'));
+    assert.equal(who('::1'), '0:0:0:0');
+    for (const odd of ['1:2:3:4:5:6:7::', 'fe80::1%eth0', '1::%a:b:c:d:e:f:g:h:i']) assert.equal(typeof who(odd), 'string', odd);
     for (const odd of [undefined, '', 'x', '1.1.1.1, 2.2.2.2', '::ffff:1.2.3.4', ['1.1.1.1']]) assert.equal(who(odd), 'here');
+});
+
+test('words have a limit in bytes, for one visitor and for all', () => {
+    let now = 1e6;
+    const limits = new Limits({ word_bytes: { per_s: 100, most: 250 }, visitor_words: { per_s: 10, most: 100 }, refusal_bytes: { per_s: 1, most: 50 } }, () => now);
+    const [one, two, three] = [1, 2, 3].map(i => limits.ask({ 'cf-connecting-ip': `1.1.1.${i}` }));
+    assert.deepEqual([limits.words(one, 100), limits.words(one, 1)], [true, false], 'one has had enough');
+    assert.equal(limits.words(two, 100), true, 'which is not taken from another');
+    assert.equal(limits.words(three, 100), false, 'all have had enough');
+    assert.deepEqual([limits.words(null, 50), limits.words(null, 1)], [true, false], 'refusals have their own');
+    now += 5000;
+    assert.equal(limits.words(one, 50), true);
+});
+
+test('the public program is not told the keys of whoever starts it', () => {
+    const env = { SystemRoot: 'a', Path: 'b', LOCALAPPDATA: 'c', USERPROFILE: 'd', USERNAME: 'e', TEMP: 'f', TEST_PUBLIC_PORT: '1' };
+    assert.deepEqual(publicEnv({ ...env, OPENAI_API_KEY: 'x', GH_TOKEN: 'x', NODE_OPTIONS: '--inspect', PATHEXT: 'x', MY_TEST_KEY: 'x' }), env);
+    assert.match(readFileSync('tests/wall/start.mjs', 'utf8'), /script: 'public\.js'[^}]*env: publicEnv\(process\.env\)/);
 });
 
 // ---- the server ----
@@ -281,7 +303,16 @@ test('too many are told to come back, and the switch turns it off at once', asyn
         assert.match(busy, /retry-after: 60/);
         assert.match(busy, /Many people are watching/);
         assert.match(busy, /Try again in a minute/);
+        const bare = await get('/page.json', { 'cf-connecting-ip': '1.1.1.1' });
+        assert.equal(status(bare), 503);
+        assert.match(bare, /retry-after: 60/);
+        assert.ok(bare.length < 150, `a refusal is ${bare.length} bytes`);
+        page.limits.refusal_bytes.left = 0;
+        assert.ok((await from('1.1.1.1')).length < 150, 'also at / when too many are refused');
         assert.equal(status(await from('1.1.1.2')), 200, 'another visitor feels nothing of it');
+        page.limits.word_bytes.left = 0;
+        assert.ok((await from('1.1.1.5')).length < 150, 'words have a limit for all');
+        page.limits.word_bytes.left = 3e6;
         state.change({ on: false });
         await until('it is off', () => !page.on, 2000);
         for (const where of ['/', '/page.json', '/now.json', '/film/x.mp4']) {
@@ -348,6 +379,44 @@ test('the public page never asks for the smooth video of a test, only for a smal
     owner.look(['here/1798231387915-1']);
     // each word of it, so that nobody adds one without coming here
     assert.deepEqual(sent, [{ look: { tiles: { 'here/1798231387915-1': 640 }, big: null, small: true } }]);
+});
+
+test('a film ends when it takes too long or its visitor is too slow, and not when it only waits for its turn', async () => {
+    const name = 'a'.repeat(32), size = 30e6, film = path.join(folder(), 'film.mp4');
+    writeFileSync(film, Buffer.alloc(size));
+    /** Asks for the film, and takes it or not. How much came, and when it was over. */
+    const watch = (port, takes, range = '') => new Promise(resolve => {
+        const began = Date.now();
+        let got = 0;
+        const socket = net.connect(port, '127.0.0.1', () => socket.write(`GET /film/${name}.mp4 HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n${range}\r\n`));
+        socket.on('data', part => { got += part.length; if (!takes) socket.pause(); });
+        for (const what of ['close', 'error']) socket.on(what, () => resolve({ got, ms: Date.now() - began }));
+    });
+    const with_films = async (limits, use) => {
+        const { page, port, close } = await site({ limits: new Limits(limits) });
+        await page.reading; // which finds no films
+        page._tick = () => {};
+        page.shown_films = new Map([[name, { file: film, size }]]);
+        try { await use(page, port); } finally { await close(); }
+    };
+    await Promise.all([
+        with_films({ films: { visitor: 1, all: 1, longest_ms: 1e9, slow_ms: 600, slow_per_s: 50000 } }, async (page, port) => {
+            watch(port, false).catch(() => {});
+            await until('it has the only place', () => page.limits.films === 1);
+            assert.ok((await watch(port, true)).got < 200, 'no other gets a film');
+            await until('its place is free again', () => page.limits.films === 0, 4000);
+            assert.ok((await watch(port, true)).got > size, 'another gets it whole');
+        }),
+        with_films({ films: { visitor: 1, all: 1, longest_ms: 800, slow_ms: 1e9, slow_per_s: 1 }, film_bytes: { per_s: 2e5, most: 1000 } }, async (page, port) => {
+            const { got, ms } = await watch(port, true);
+            assert.ok(got < 1e6 && ms > 700 && ms < 4000, `${got} bytes in ${ms} ms`);
+            await until('its place is free again', () => page.limits.films === 0, 4000);
+        }),
+        with_films({ films: { visitor: 1, all: 1, longest_ms: 1e9, slow_ms: 600, slow_per_s: 1e6 }, film_bytes: { per_s: 2e5, most: 1000 } }, async (page, port) => {
+            const { got, ms } = await watch(port, true, 'Range: bytes=0-399999\r\n');
+            assert.ok(got > 4e5 && ms > 1200, `${got} bytes in ${ms} ms`);
+        }),
+    ]);
 });
 
 test('no nonsense from a visitor ends the server or gets through to a file', async () => {

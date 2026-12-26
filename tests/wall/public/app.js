@@ -47,7 +47,7 @@ function pictureIn(name, id, words = '') {
 
 async function get(where) {
     const answer = await fetch(where, { signal: AbortSignal.timeout(15000) });
-    if (!answer.ok) throw new Error(answer.status === 503 ? await answer.text() : 'The page cannot be reached. It tries again by itself.');
+    if (!answer.ok) throw new Error(answer.status === 503 ? await answer.text() || 'Many people are watching, try again in a minute.' : 'The page cannot be reached. It tries again by itself.');
     return answer.json();
 }
 
