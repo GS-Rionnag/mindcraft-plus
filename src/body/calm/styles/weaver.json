@@ -8,6 +8,7 @@
         "rest: ticks without a habit after one. ahead: blocks of level, open ground that a habit needs in front, wide: and to each side.",
         "spells: for how many ticks it is in the mood for habits, and for how many it is not and just runs.",
         "slower: the most time that a habit may cost, in percent against the quickest way it knows.",
+        "effort, if there is one: what turning (turn, start, back), jumping (jump) and keys (press, side, backwards) cost it, in ticks. Less means more of it. What is left out is as in EASY of calm_planner.js.",
         "moods: what each mood does to the chance, the degrees and the rest. Danger, a drop, a roof and little health switch habits off in every mood."
     ],
     "slower": 4,

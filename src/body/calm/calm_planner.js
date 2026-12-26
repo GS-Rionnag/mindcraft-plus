@@ -82,6 +82,9 @@ export class CalmPlanner extends Planner {
      * @param {{start: {x, y, z, yaw}, goal: {x, y, z}}} walk - in the box's own numbers
      */
     constructor(blocks, { start, goal }, { settings = EASY, allowed = SNEAKLESS, style = null, ...options } = {}) {
+        const own = style && readStyle(style.name);
+        // how much it turns and jumps is a matter of style too
+        if (own?.effort) settings = { ...settings, effort: { ...settings.effort, ...own.effort } };
         super({ blocks, start, goal: null }, new GroundWay(blocks, goal, settings), { settings, allowed, ...options });
         this._aimFor(goal);
         this.blocks = blocks;
@@ -97,7 +100,7 @@ export class CalmPlanner extends Planner {
         this.nodding = options.mouse ? random((options.seed ?? 1) + 31000) : null;
         this.turned = { way: 0, at: -100 }; // the last movement of the view, and when
         this.out.down = 0; // mouse steps down
-        this.style = style && new Style(readStyle(style.name), style.seed ?? options.seed ?? 1, style.mood);
+        this.style = own && new Style(own, style.seed ?? options.seed ?? 1, style.mood);
         this.diary = options.diary ? [] : null; // what it thought in each tick, for whoever asks why it stood
         this.wary = false; // whether something is on that leaves no room for habits, such as a fight. Whoever knows sets it
     }
