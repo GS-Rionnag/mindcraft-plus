@@ -244,7 +244,7 @@ function startVideo(res, params) {
         socket = from;
         socket.on('error', () => {});
         socket.on('close', () => mine.stop('The game gives no more pictures', true));
-        socket.on('data', packets((about, picture) => {
+        const take = packets((about, picture) => {
             if (video !== mine) return;
             const body = fresh;
             fresh = null;
@@ -252,7 +252,11 @@ function startVideo(res, params) {
             if (Date.now() - told < STATE_MS) return;
             told = Date.now();
             state().then(now => { fresh = now; }, () => {}); // the game is between two worlds
-        }));
+        });
+        socket.on('data', part => {
+            // whatever comes, the test must not notice
+            try { take(part); } catch { mine.stop('The game gives no more pictures', true); }
+        });
     });
     const mine = {
         got: n => socket?.write(`${n}\n`),

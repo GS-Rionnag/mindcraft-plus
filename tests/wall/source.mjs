@@ -466,7 +466,7 @@ export function openVideo({ port, token }, { width, height, fps }, each, ended) 
         res.on('data', part => packets.push(part));
         res.on('close', () => over('The video ended'));
     });
-    req.on('error', error => over(error.message));
+    req.on('error', () => over('The test gives no more pictures'));
     const post = (where) => {
         if (!open) return;
         const asks = http.request({ ...options, agent, method: 'POST', path: where, timeout: 3000 }, res => res.resume());
@@ -515,6 +515,7 @@ function serveVideo() {
         },
         ping: ping => put(0, saying({ ping, at: Date.now() })),
     };
+    put(0, saying({ ready: true }));
     const lines = createInterface({ input: process.stdin });
     lines.on('line', line => { for (const [op, params] of Object.entries(JSON.parse(line))) ops[op]?.(params); });
     lines.on('close', () => process.exit(0));

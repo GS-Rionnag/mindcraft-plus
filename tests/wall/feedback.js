@@ -44,7 +44,8 @@ export function letter(entry, dir) {
     if (entry.film) return filmLetter(entry, dir);
     const { test, moment } = entry;
     const rows = [
-        `The owner watched a test on the page with all tests and says:\n\n"${entry.text}"`,
+        // one that was marked with the page of before may have no words
+        entry.text ? `The owner watched a test on the page with all tests and says:\n\n"${entry.text}"` : 'The owner watched a test on the page with all tests and marked a moment as wrong, without a word to it.',
         '',
         `Test: ${line(test.about)}`,
         test.part && `Part: ${line([test.part.n && `${test.part.n} of ${test.part.of}`, test.part.name, test.part.about].filter(part => part).join(', '))}`,

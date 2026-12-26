@@ -60,7 +60,7 @@ export class LiveVideo {
         const now = { key, entry, handle: null, pages: new Map([[socket, { got: 0, whole: false }]]), told: 0, stated: 0 };
         this.now = now;
         const tell = () => { for (const page of now.pages.keys()) this._say(page, { offset: entry.machine.offset }); };
-        tell();
+        now.tell = tell;
         now.clock = setInterval(tell, CLOCK_MS);
         const size = { width: within(width, 320, WIDEST, 1280), height: within(height, 180, WIDEST, 720), fps: within(fps, 1, FASTEST, 60) };
         const handle = entry.machine.video(entry.run.id, size, packet => { if (this.now === now) this._packet(now, packet); }, why => { if (this.now === now) this._end(why, true); });
@@ -83,6 +83,7 @@ export class LiveVideo {
         const size = packet.readUInt32BE(4);
         const about = JSON.parse(packet.subarray(8, 8 + size).toString());
         if (about.end) return this._end(about.end, about.again ?? false);
+        if (!now.told) now.tell(); // by now the clocks are compared
         now.told = Date.now();
         if (about.state) {
             now.stated = now.told;

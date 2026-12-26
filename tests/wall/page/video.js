@@ -52,6 +52,7 @@ export class Video {
         this.shows = false;
         this.can = 'VideoDecoder' in globalThis;
         this.reason = null; // why none comes, if that is known
+        this.after = null; // what to do when all that has come is shown
     }
 
     /** Shows this run, or nothing if key is null. */
@@ -74,16 +75,20 @@ export class Video {
             if (typeof data !== 'string') return this._packet(data);
             const said = JSON.parse(data);
             if (said.offset !== undefined) this.offset = said.offset;
-            if (said.end) {
-                this.reason = said.end;
-                this._stop();
-                if (said.again) this._later();
+            if (said.end && !this.after) {
+                this._playOut(() => {
+                    this.reason = said.end;
+                    this._stop();
+                    if (said.again) this._later();
+                });
             }
         });
         socket.addEventListener('close', () => {
-            if (this.socket !== socket) return;
-            this._stop();
-            this._later();
+            if (this.socket !== socket || this.after) return;
+            this._playOut(() => {
+                this._stop();
+                this._later();
+            });
         });
         // by a clock and not with a packet: the last ones of a bunch must be told too, or the other side waits for them for ever
         let told = -1, told_at = 0;
@@ -101,6 +106,20 @@ export class Video {
         requestAnimationFrame(frame);
     }
 
+    /** The test is over. What has come of it is still shown: it is where the bot reaches its goal, or fails. */
+    finish() {
+        this._playOut(() => {
+            this._stop();
+            this.key = null;
+        });
+    }
+
+    _playOut(after) {
+        if (!this.shows) return after();
+        if (!this.after) this.out_at = Date.now() + MOST_MS + 1000; // whatever happens
+        this.after = after;
+    }
+
     _later() {
         const well = this.since && performance.now() - this.since > WELL_MS;
         this.again = setTimeout(() => { if (this.key) this._start(); }, well ? 500 : AGAIN_MS);
@@ -109,6 +128,7 @@ export class Video {
     _stop() {
         clearTimeout(this.again);
         clearInterval(this.telling);
+        this.after = null;
         const { socket } = this;
         this.socket = null;
         socket?.close();
@@ -209,7 +229,11 @@ export class Video {
         // one for each picture of the screen: two that are due at once show one after the other. A slower screen leaves some out
         while (this.pictures.length > 3) this.pictures.shift().close();
         const picture = this.pictures.shift();
-        if (!picture) return;
+        if (!picture) {
+            const all = !this.waiting.length && !this.decoder?.decodeQueueSize;
+            if (this.after && (all || Date.now() > this.out_at)) this.after();
+            return;
+        }
         const { displayWidth: width, displayHeight: height } = picture;
         if (this.canvas.width !== width || this.canvas.height !== height) Object.assign(this.canvas, { width, height });
         this.draw.drawImage(picture, 0, 0);

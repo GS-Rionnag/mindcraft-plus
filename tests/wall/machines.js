@@ -2,7 +2,8 @@
 
 import { Buffer } from 'node:buffer';
 import { spawn } from 'node:child_process';
-import { createReadStream } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { createReadStream, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +11,8 @@ import { Packets, Source, openVideo } from './source.mjs';
 import { Windows } from './windows.js';
 
 const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'source.mjs');
+// each version of the script has its own file there: more than one page may run, and an older one must not replace it under a newer
+const THERE = `wall/source-${createHash('sha256').update(readFileSync(script)).digest('hex').slice(0, 12)}.mjs`;
 const FOLDER = '~/mindcraft-tests'; // all there is of ours on another computer
 const SSH = ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'ServerAliveInterval=5', '-o', 'ServerAliveCountMax=3'];
 const AGAIN_MS = 15000;
@@ -77,7 +80,7 @@ export class Far {
 
     _start() {
         this.tried = Date.now();
-        const copy = spawn('ssh', [...SSH, this.name, `mkdir -p ${FOLDER}/wall && cat > ${FOLDER}/wall/source.mjs`], { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
+        const copy = spawn('ssh', [...SSH, this.name, `cd ${FOLDER} && mkdir -p wall && cat > ${THERE}.$$ && mv ${THERE}.$$ ${THERE} && find wall -name 'source-*.mjs*' -mtime +14 -delete`], { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
         this.child = copy;
         const wrong = this._listenForTrouble(copy);
         copy.on('exit', code => {
@@ -100,7 +103,7 @@ export class Far {
     }
 
     _run() {
-        const child = spawn('ssh', [...SSH, this.name, `cd ${FOLDER} && MINDCRAFT_TESTS_DIR=$HOME/mindcraft-tests/state/runs CLIENT_SLOT_DIR=$HOME/mindcraft-tests/state/slots exec nice -n 10 node wall/source.mjs --serve`],
+        const child = spawn('ssh', [...SSH, this.name, `cd ${FOLDER} && MINDCRAFT_TESTS_DIR=$HOME/mindcraft-tests/state/runs CLIENT_SLOT_DIR=$HOME/mindcraft-tests/state/slots exec nice -n 10 node ${THERE} --serve`],
             { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
         this.child = child;
         const wrong = this._listenForTrouble(child);
@@ -155,22 +158,25 @@ export class Far {
 }
 
 const PING_MS = 4000;
+const FIRST_PINGS = 5; // one after the other, before the first video: a wrong offset that is put right later is a jump in the video
 
 /** The line for videos, one at a time: a connection of its own, or a picture of some other test would hold them up. */
-class FarVideo {
-    constructor(alias) {
-        this.alias = alias;
+export class FarVideo {
+    /** @param {function} connect - starts the program there, and returns the process that leads to it */
+    constructor(alias, connect = command => spawn('ssh', [...SSH, alias, command], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] })) {
+        this.connect = connect;
+        this.asks = null; // what waits until the clocks are compared
         this.child = null;
         this.id = 0;
         this.now = null; // {id, each, ended}
         this.pings = [];
         this.offset = 0;
+        this.timer = null;
     }
 
     ready() {
         if (this.child) return;
-        const child = spawn('ssh', [...SSH, this.alias, `cd ${FOLDER} && MINDCRAFT_TESTS_DIR=$HOME/mindcraft-tests/state/runs CLIENT_SLOT_DIR=$HOME/mindcraft-tests/state/slots exec nice -n 10 node wall/source.mjs --video`],
-            { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+        const child = this.connect(`cd ${FOLDER} && MINDCRAFT_TESTS_DIR=$HOME/mindcraft-tests/state/runs CLIENT_SLOT_DIR=$HOME/mindcraft-tests/state/slots exec nice -n 10 node ${THERE} --video`);
         this.child = child;
         const packets = new Packets(packet => this._got(packet), 4);
         child.stdout.on('data', part => packets.push(part));
@@ -178,22 +184,24 @@ class FarVideo {
         child.on('error', () => {});
         child.on('close', () => {
             if (this.child !== child) return;
-            this.child = null;
-            clearInterval(this.timer);
+            this._gone();
             this._over('The connection broke');
         });
         this.pings = [];
-        const ping = () => this._say({ ping: Date.now() });
-        ping();
-        this.timer = setInterval(ping, PING_MS);
     }
 
     close() {
         const { child } = this;
-        this.child = null;
-        clearInterval(this.timer);
+        this._gone();
         child?.stdin.end();
         this._over('The page was closed');
+    }
+
+    _gone() {
+        this.child = null;
+        clearInterval(this.timer);
+        this.timer = null;
+        this.asks = null;
     }
 
     _say(what) { this.child?.stdin.write(JSON.stringify(what) + '\n'); }
@@ -212,21 +220,32 @@ class FarVideo {
             return;
         }
         // the clocks differ. The quickest answer of the last ones tells best by how much
-        const { ping, at } = JSON.parse(rest.subarray(8).toString());
+        const { ready, ping, at } = JSON.parse(rest.subarray(8).toString());
+        const next = () => this._say({ ping: Date.now() });
+        // not before: how long the program takes to start there says nothing about the clocks
+        if (ready) return next();
         const took = Date.now() - ping;
         this.pings.push({ took, offset: ping + took / 2 - at });
         if (this.pings.length > 15) this.pings.shift();
         this.offset = Math.round(this.pings.reduce((best, one) => one.took < best.took ? one : best).offset);
+        if (this.pings.length < FIRST_PINGS) return next();
+        if (this.pings.length > FIRST_PINGS || this.timer) return;
+        this.timer = setInterval(next, PING_MS);
+        if (this.asks) this._say(this.asks);
+        this.asks = null;
     }
 
     open(run, size, each, ended) {
         this.ready();
         const id = ++this.id;
         this.now = { id, each, ended };
-        this._say({ open: { id, run, ...size } });
+        const ask = { open: { id, run, ...size } };
+        if (this.timer) this._say(ask);
+        else this.asks = ask;
         const mine = (work) => (...args) => { if (this.now?.id === id) work(...args); };
         return { got: mine(got => this._say({ got })), key: mine(() => this._say({ key: true })), close: mine(() => {
             this.now = null;
+            this.asks = null;
             this._say({ close: true });
         }) };
     }
