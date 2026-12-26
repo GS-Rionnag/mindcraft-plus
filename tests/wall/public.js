@@ -26,6 +26,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const TICK_MS = 500;
 const NOW_MS = 400; // for which the answer to "what is live" is given again
 const READ_MS = 30000; // between two looks at films, notes and wishes
+const AGAIN_MS = 3000; // after which it tries again when the owner's page did not answer, as when both have just been started
 const LOOKS_MS = 8000; // after which one who has not asked again does not look at the live tests any more
 const STAYS_MS = 45000; // the same for the whole page
 const PICTURE_MS = 950;
@@ -95,6 +96,7 @@ export class PublicPage {
         this.inner = { listed: [], known: new Map(), changed: [], wishes: {} }; // the last that was read
         this.read_at = 0;
         this.reading = null;
+        this.has_read = false; // whether the last time went well
         this.watching = null;
         this.timer = null;
     }
@@ -151,6 +153,8 @@ export class PublicPage {
             try { this.state.tell({ pid: process.pid, port: this.port, watching }); } catch { /* the owner's page has the old number */ }
         }
         this.limits.forget();
+        // also when nobody looks, so that the first visitor finds everything there
+        if (this.on && !this.has_read && Date.now() - this.read_at > AGAIN_MS) this._read();
         if (!watching) {
             if (!this.reading) this.owner.close();
             return;
@@ -214,7 +218,10 @@ export class PublicPage {
     _read() {
         if (this.reading) return;
         this.read_at = Date.now();
-        this.reading = this._readAll().catch(error => this._odd(error)).then(() => {
+        this.reading = this._readAll().then(() => { this.has_read = true; }, error => {
+            this.has_read = false;
+            this._odd(error);
+        }).then(() => {
             this.reading = null;
             this._build();
         }).catch(error => this._odd(error));

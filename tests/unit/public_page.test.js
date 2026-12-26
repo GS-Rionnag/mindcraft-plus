@@ -554,6 +554,26 @@ test('nonsense from the owner\'s page does not end the public one', async () => 
     }
 });
 
+test('a page that was started before the owner\'s has everything soon after that is up, also when nobody looks', async () => {
+    const { page, close } = await site();
+    try {
+        page.owner.open = () => {};
+        page.owner.close = () => {};
+        page.owner.letters = [];
+        await page.reading;
+        assert.equal(page.has_read, false);
+        let reads = 0;
+        page.owner.films = () => { reads++; return Promise.resolve([]); };
+        page.owner.wishes = page.owner.changed = () => Promise.resolve([]);
+        await until('it reads again', () => page.has_read, 5000);
+        page.read_at = 0;
+        await wait(1200);
+        assert.equal(reads, 1, 'and then no more while nobody looks');
+    } finally {
+        await close();
+    }
+});
+
 test('the owner\'s page knows by the message that small pictures are enough', () => {
     const state = new PublicState(folder());
     state.begin();
