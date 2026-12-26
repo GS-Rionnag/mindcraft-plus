@@ -365,6 +365,22 @@ test('only the owner turns the page on, and is told then that their names are mi
     assert.throws(() => change({ live: 'yes' }), /Not known/);
 });
 
+test('the page of made-up tests has a public switch of its own, not the owner\'s', async () => {
+    const owners = folder(), server = net.createServer();
+    const port = await new Promise(resolve => { server.listen(0, '127.0.0.1', () => { const { port: free } = server.address(); server.close(() => resolve(free)); }); });
+    const env = { ...process.env, TEST_PUBLIC_DIR: owners, TEST_WALL_PORT: String(port), TEST_WALL_NOTES: folder(), TEST_WALL_FILMS: folder(), TEST_WALL_RECORDINGS: folder() };
+    const child = spawn(process.execPath, [path.join(wall_dir, 'pretend.js'), '0', '6'], { env, stdio: 'ignore' });
+    const over = new Promise(resolve => { child.on('exit', resolve); });
+    try {
+        const url = `http://127.0.0.1:${port}`;
+        const press = () => fetch(`${url}/public`, { method: 'POST', headers: { origin: url }, body: '{"on":true}' }).then(answer => answer.ok && answer.json(), () => null);
+        assert.equal((await until('it is turned on', press, 5000)).on, true);
+        assert.deepEqual(readdirSync(owners), [], 'nothing is written where the owner\'s would be');
+    } finally {
+        await over; // it ends by itself, and its page with it
+    }
+});
+
 // ---- the server ----
 
 /** A request as it is written, so that it can be an odd one. */

@@ -8,10 +8,12 @@ import { make, put } from '/make.js';
 
 const REST_MS = 5000;
 const SURE_MS = 1000;
+const STILL_MS = 600;
 const KINDS = { ask: 'What you wrote', film: 'A film', wish: 'A wish' };
 let told = null;
 let drawn = '';
 let laid_out = '';
+let still = 0;
 let asked = null; // what "Yes, show these" is for
 
 const act = (text, does) => {
@@ -51,6 +53,7 @@ const open = act('', () => {
 const live = make('input'), live_label = make('label', '', live, ' Show live tests publicly. They show the chat in the game, so also all that the bot says'), unnamed = make('p', 'look');
 live.type = 'checkbox';
 live.addEventListener('change', () => {
+    put(problem, '');
     ask({ live: live.checked }).catch(error => {
         live.checked = told.live;
         put(problem, error.message);
@@ -154,7 +157,14 @@ function draw() {
     }
     document.querySelectorAll('[data-public]').forEach(drawAt);
     const room = `${on} ${panel.hidden}`;
-    if (room !== laid_out) dispatchEvent(new Event('resize')); // the pictures take what is left of the window
+    if (room !== laid_out) {
+        dispatchEvent(new Event('resize')); // the pictures take what is left of the window
+        // the list has come or gone under the mouse, so the second press of a double click would say yes to whatever is there now
+        const inert = (is) => { for (const part of [panel, ...document.querySelectorAll('.public')]) part.inert = is; };
+        inert(true);
+        clearTimeout(still);
+        still = setTimeout(inert, STILL_MS, false);
+    }
     laid_out = room;
 }
 
@@ -198,7 +208,7 @@ new MutationObserver(changes => {
     document.querySelectorAll('[data-public]').forEach(element => { if (!element.querySelector(':scope > .public')) drawAt(element); });
 })
     .observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-public'] });
-const again = () => { if (!document.hidden) ask().catch(() => { line.hidden = true; }); };
+const again = () => { if (!document.hidden) ask().catch(() => { line.hidden = panel.hidden = true; }); };
 setInterval(again, REST_MS);
 document.addEventListener('visibilitychange', again);
 again();

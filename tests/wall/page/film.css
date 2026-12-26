@@ -1,4 +1,5 @@
 :root { --mark: light-dark(#b8690a, #f0b352); --mark_ground: light-dark(#b8690a40, #f0b35240); --kept: light-dark(#23744a, #62bd8b); }
+html { scrollbar-gutter: stable; } /* the picture goes by the size of the window, and a scroll bar that comes and goes made it jump in every frame */
 #which_label { color: var(--quiet); font-size: .9rem; }
 #which { max-width: min(34em, 60vw); }
 #film { display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 25vw, 440px); gap: 18px; padding: 4px 16px 24px; align-items: start; }
