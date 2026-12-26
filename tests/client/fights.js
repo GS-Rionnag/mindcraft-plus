@@ -325,10 +325,14 @@ const SCENES = {
         return message;
     },
     /** Cows that stand in the middle of a block of fence. One can be hit over the fence, or it says before long that none can. */
-    async fenced() {
+    async fenced(round) {
         await reset({ when: 'day' });
-        await server(`fill -2 ${G} 4 4 ${G} 10 oak_fence`);
-        for (let i = 0; i < 8; i++) await summon('cow', -0.5 + i % 4, 6 + 2 * Math.floor(i / 4));
+        // on ground it has not seen, or only the first round would show what it does at first sight
+        const east = 150 * (round + 1);
+        await server(`tp @p ${east + 0.5} ${G} 0.5 0 0`);
+        await sleep(3000);
+        await server(`fill ${east - 2} ${G} 4 ${east + 4} ${G} 10 oak_fence`);
+        for (let i = 0; i < 8; i++) await summon('cow', east - 0.5 + i % 4, 6 + 2 * Math.floor(i / 4));
         const began = Date.now();
         const { status: end, message } = await run('attack', { target: { entity_type: 'cow' } });
         const took = Math.round((Date.now() - began) / 1000);
