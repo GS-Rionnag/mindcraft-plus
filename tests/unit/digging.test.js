@@ -131,19 +131,25 @@ test('lava that shows behind a block is not dug up to', async () => {
 });
 
 test('the owner stops it between two blocks, and nothing breaks after that', async () => {
-    let at_stop = null;
-    const { status, body } = await play(() => {}, 'digDown', { distance: 8 }, {
-        watch: (it) => {
-            if (it.broken.length < 5 || !it.has_control) return;
-            at_stop ??= it.broken.length;
-            it.keys = [];
-            it.has_control = false;
-            it.emit('control', { bot: false, reason: 'input' });
-        },
-    });
-    assert.notEqual(status, 'done');
-    assert.equal(body.broken.length, at_stop);
-    assert.deepEqual(body.keys, []);
+    const wall = w => {
+        rock(w);
+        w.fill(-1, 64, 3, 1, 66, 4, 'iron_ore');
+    };
+    for (const task of [[wall, 'collectBlocks', { type: 'iron_ore', num: 18 }], [() => {}, 'digDown', { distance: 8 }]]) {
+        let at_stop = null;
+        const { status, body } = await play(...task, {
+            watch: (it) => {
+                if (it.broken.length < 5 || !it.has_control) return;
+                at_stop ??= it.broken.length;
+                it.keys = [];
+                it.has_control = false;
+                it.emit('control', { bot: false, reason: 'input' });
+            },
+        });
+        assert.notEqual(status, 'done');
+        assert.equal(body.broken.length, at_stop);
+        assert.deepEqual(body.keys, []);
+    }
 });
 
 test('sand and gravel that fall out of their place are not told as broken', async () => {
