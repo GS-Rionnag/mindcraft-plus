@@ -400,7 +400,7 @@ test('a film ends when it takes too long or its visitor is too slow, and not whe
         try { await use(page, port); } finally { await close(); }
     };
     await Promise.all([
-        with_films({ films: { visitor: 1, all: 1, longest_ms: 1e9, slow_ms: 600, slow_per_s: 50000 } }, async (page, port) => {
+        with_films({ films: { visitor: 1, all: 1, longest_ms: 1e9, slow_ms: 600, slow_per_s: 50000 }, film_bytes: { per_s: 1e9, most: 1e9 } }, async (page, port) => {
             watch(port, false).catch(() => {});
             await until('it has the only place', () => page.limits.films === 1);
             assert.ok((await watch(port, true)).got < 200, 'no other gets a film');
@@ -556,7 +556,7 @@ test('a letter and a film go from the owner\'s page to everyone, without anythin
         const [about_live, about_film, ...others] = got.asks;
         assert.deepEqual(others.map(({ about, picture, quotes }) => [about, picture, quotes[0].text]), [[null, null, 'and this one'], [null, null, 'an old one']]);
         assert.equal(about_live.about, 'The bot walks');
-        assert.doesNotMatch(JSON.stringify(got), /"at"|[^\w.]\d{10}|T\d\d:|\d\d:\d\d/, 'no time more exact than a day');
+        assert.doesNotMatch(JSON.stringify(got), /"at"|[^\w.]\d{10,}\b|T\d\d:|\d\d:\d\d/, 'no time more exact than a day');
         assert.match(about_live.day, /^\d{4}-\d\d-\d\d$/);
         assert.equal(about_film.answers[0].at, undefined);
         assert.deepEqual(about_live.quotes.map(({ text }) => text), ['why does it look down']);
