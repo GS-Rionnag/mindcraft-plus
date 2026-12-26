@@ -63,10 +63,34 @@ do, and keep as many notes as you like; "Send" mails the new ones together to th
   `%TEMP%\mindcraft-plus-tests\films`. Only MP4: its index tells when each frame shows, which a browser does not.
 - A small file beside a film, `film.json` for `film.mp4`, says what the page cannot know: `{"commit": "7caa8e10", "about": "walk", "older": true, "newer": "calm.mp4"}`,
   all of it optional. Without `commit` the page says "Version not known". `about` is needed when the film's name does not say what it shows. An `older` one at the end of the list, and says so above the picture with a link to the newer one.
+- What an agent found in a film goes into the same small file, see below.
 - Notes are in `%LOCALAPPDATA%\mindcraft-plus-tests\film-notes` (`TEST_WALL_NOTES`), by what is in the film, so that a copy or a new
   name keeps them. The first note also puts a copy of the film there (up to 300 MB), since films are often made again under the same name:
   the old one then stays in the list among the older versions, and the letter names the copy. A note has frames counted from 0 and seconds, lines from 0 to 1 across the picture, and the pictures drawn on.
 - A key frame every second or two (`-g 20` in ffmpeg for a film with a frame a tick) keeps going backwards quick in a long film.
+
+### What an agent found in a film
+
+`film.json` can also hold this, all of it optional, with times in seconds of the film:
+
+```json
+{
+  "chapters": [{ "title": "Down to the lakes", "from": 0, "to": 41.2 }],
+  "findings": [{ "from": 12.4, "to": 15.0, "title": "You look where you go next", "text": "Two or three plain sentences.",
+                 "draw": [{ "line": [[0.41, 0.52], [0.58, 0.47]] }, { "circle": [0.5, 0.5, 0.06] }] }],
+  "report": "your-walk.md"
+}
+```
+
+- Points are parts of the picture, 0 to 1 from the left and the top. A circle is its middle and its radius, and the radius is a part of the picture's **width**.
+- "What was found" beside the film lists the findings. A click plays that stretch once. While the film is in one, its words stand below the picture and its
+  drawing is on it. "Write about this" begins a note for that stretch, and the letter names the finding. "Show what was found" puts all of it away.
+- `report` is a `.md` file beside the film: headings, paragraphs, lists, tables, and pictures that are `.png` files beside it, each on a line of its own. "Read the whole study" opens it at `/study`. No html
+  is drawn from it, and links are only their words.
+- `node tests/wall/findings.js film.mp4` says what the page will show and what is wrong. What is wrong is left out, and the page says so.
+- A page that is open shows a changed file within ten seconds. Put the film there first and its `.json` last: while a film is being copied it is not in the list.
+- A film that was made again under the same name leaves its notes with the older version, but not its findings: the file beside it is about the new one.
+- **The public page shows nothing of this.** It would need the owner's yes and the check of words, as answers do.
 
 ## The public page
 

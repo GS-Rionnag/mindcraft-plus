@@ -2,7 +2,8 @@
 // A frame is known by its number. The server read from the file when each one shows.
 
 import { $, LOST, allBegun, begun, dayOf, drawVersion, make, put, setBegun } from '/make.js';
-import { MOST_TEXT, NoteList, afterWords, begunTo, button, fullWords, isFixed, isNew, oneAtATime, pairOf, placeOf as placeIn, restOf, strayWords } from '/notes.js';
+import { Findings } from '/findings.js';
+import { MOST_TEXT, NoteList, afterWords, begunTo, button, canBeAbout, fullWords, isFixed, isNew, oneAtATime, pairOf, placeOf as placeIn, restOf, strayWords } from '/notes.js';
 
 const video = $('video');
 const film = { id: null, times: [], notes: [], letters: [], run: null };
@@ -16,13 +17,15 @@ let go_on = null; // the note to open with the next film, since the owner wants 
 let near_count = 120; // frames in the lower strip
 let near_from = 0;
 let answers_timer = null;
+let once = null; // the frame where it stops, when only a stretch is played
 
 const two = (n) => String(n).padStart(2, '0');
 const clock = (s) => `${Math.floor(s / 60)}:${two(Math.floor(s % 60 + 1e-6))}.${two(Math.floor((s + 1e-6) * 100 % 100))}`;
 const last = () => film.times.length - 1;
 const within = (value, low, high) => Math.min(high, Math.max(low, value));
 // begun: the frame that was on the screen at the first word, which a note without a stretch belongs to
-const empty = () => ({ id: null, from: null, to: null, begun: null, text: '', lines: [], pictures: {} });
+// finding: the title of what an agent found, when the note is about that
+const empty = () => ({ id: null, from: null, to: null, begun: null, text: '', lines: [], pictures: {}, finding: null });
 const capital = (text) => text ? text[0].toUpperCase() + text.slice(1) : '';
 const failed = (error) => put($('state'), wrongWords(error));
 
@@ -59,6 +62,7 @@ addEventListener('pagehide', rememberPlace);
 
 let wanted = null; // where to go when the browser is done with the last jump
 function goTo(at) {
+    once = null;
     frame = within(Math.round(at), 0, last());
     if (video.seeking) wanted = frame;
     else video.currentTime = middleOf(frame);
@@ -81,6 +85,15 @@ video.addEventListener('pause', () => {
 });
 for (const event of ['play', 'pause', 'ended']) video.addEventListener(event, () => { put($('play'), video.paused ? 'Play' : 'Stop'); draw(); });
 
+/** Plays a stretch from its beginning and stops at its end, at the speed that is chosen. */
+function playOnce({ from, to }) {
+    setDraws(false);
+    setRepeats(false);
+    goTo(from);
+    once = to;
+    if (video.paused) video.play().catch(failed);
+}
+
 function play() {
     if (!video.paused) return video.pause();
     setDraws(false);
@@ -90,9 +103,16 @@ function play() {
 }
 
 function shown(_, { mediaTime }) {
-    if (!video.paused) {
+    // on its way to another place it may still show one of before, and that is not where the owner went
+    if (!video.paused && !video.seeking) {
         frame = frameAt(mediaTime);
-        if (repeats && marked()) {
+        if (once !== null) {
+            if (frame >= once) {
+                const end = once;
+                stop();
+                goTo(end);
+            }
+        } else if (repeats && marked()) {
             if (frame >= note.to) goTo(note.from);
         } else jumpPause();
         draw();
@@ -135,7 +155,7 @@ const marked = () => note !== null && note.from !== null;
 const placeOf = (id) => placeIn(film.id, id);
 /** Whether the note in the form was sent since it was opened. Then it stays as it is, and what is in the form becomes a new one. */
 const isMore = ({ id }) => !!id && isFixed(film.notes.find(kept => kept.id === id), film);
-const same = (a, b) => a.text === b.text && a.from === b.from && a.to === b.to && JSON.stringify(a.lines) === JSON.stringify(b.lines);
+const same = (a, b) => a.text === b.text && a.from === b.from && a.to === b.to && (a.finding ?? null) === (b.finding ?? null) && JSON.stringify(a.lines) === JSON.stringify(b.lines);
 
 /** Every word is stored as it is written, so that no click, key or closed page costs one. */
 function remember() {
@@ -172,7 +192,7 @@ function changed() {
 function openNote(kept) {
     note = { ...empty(), ...kept, lines: [...kept?.lines ?? []] };
     const words = begun(placeOf(kept?.id));
-    if (words && (words.from === null || words.to <= last())) Object.assign(note, { text: words.text, from: words.from, to: words.to, begun: words.begun ?? null, lines: words.lines ?? [] });
+    if (words && (words.from === null || words.to <= last())) Object.assign(note, { text: words.text, from: words.from, to: words.to, begun: words.begun ?? null, lines: words.lines ?? [], finding: words.finding ?? null });
     $('text').value = note.text;
     setDraws(false);
     setRepeats(repeats && marked());
@@ -192,9 +212,25 @@ function unmark() {
         return openNote(null);
     }
     // the words stay where they were begun, as those without a stretch do
-    Object.assign(note, { begun: note.text ? note.begun ?? note.from : null, from: null, to: null, lines: [], pictures: {} });
+    Object.assign(note, { begun: note.text ? note.begun ?? note.from : null, from: null, to: null, lines: [], pictures: {}, finding: null });
     setRepeats(false);
     changed();
+}
+
+/** Begins a note about something an agent found. */
+function writeAbout(finding) {
+    const { title, from, to } = finding;
+    if (note.id) openNote(null); // what was begun there stays there
+    stop();
+    setLarge(false);
+    if (!canBeAbout(note, finding)) put($('state'), 'Keep what stands in the field first, or delete it.');
+    else {
+        note.finding = title;
+        mark(from, to);
+        goTo(from);
+        showNear(from, to);
+    }
+    $('text').focus();
 }
 
 function setRepeats(on) {
@@ -220,8 +256,8 @@ const keep = oneAtATime(async () => {
     const place_of_mine = placeOf(mine.id), film_id = film.id;
     try {
         await makePictures();
-        const { id, from, to, text, lines, pictures } = mine;
-        const kept = await ask(`/films/${film_id}/keep`, { note: { id: more ? null : id, from, to, text, lines }, pictures });
+        const { id, from, to, text, lines, pictures, finding } = mine;
+        const kept = await ask(`/films/${film_id}/keep`, { note: { id: more ? null : id, from, to, text, lines, finding }, pictures });
         setBegun(place_of_mine, null);
         if (film.id !== film_id) return drawBegun();
         film.notes = [...film.notes.filter(other => other.id !== kept.note.id), kept.note].sort((a, b) => a.from - b.from || a.to - b.to);
@@ -296,9 +332,10 @@ async function again() {
     clearTimeout(answers_timer);
     const { id } = film;
     try {
-        const { notes, letters, run, version } = await ask(`/films/${id}`);
+        const { notes, letters, run, version, found } = await ask(`/films/${id}`);
         if (id !== film.id) return;
-        Object.assign(film, { notes, letters, run, version });
+        Object.assign(film, { notes, letters, run, version, found });
+        setFound();
         drawVersion($('version'), version);
         put($('trouble'), '');
         drawRun();
@@ -425,6 +462,7 @@ function drawNow() {
     // while it plays a drawing stays for a moment, or nobody would see it
     const lines = [...film.notes.filter(({ id }) => id !== note.id).flatMap(kept => kept.lines), ...note.lines]
         .filter(({ frame: at }) => at === frame || !video.paused && at < frame && film.times[frame] - film.times[at] < 0.7);
+    findings.drawAt(frame, pen, width, height);
     drawLines(pen, lines, width, height);
     $('undo').style.visibility = note.lines.length ? '' : 'hidden';
     drawWhole();
@@ -439,7 +477,7 @@ function drawWhole() {
     pen.fillStyle = colour('--edge');
     for (const { from, to } of film.run?.pauses ?? []) pen.fillRect(x(from), 0, x(to + 1) - x(from), height);
     pen.fillStyle = colour('--quiet');
-    for (const { from } of film.run?.chapters.slice(1) ?? []) pen.fillRect(x(from), 0, 1, height);
+    for (const { from } of chaptersOf().slice(1)) pen.fillRect(x(from), 0, 1, height);
     pen.fillStyle = colour('--edge');
     pen.fillRect(0, height / 2 - 2, width, 4);
     pen.fillStyle = colour('--quiet');
@@ -448,6 +486,8 @@ function drawWhole() {
         pen.fillStyle = colour(name);
         pen.fillRect(x(from), height / 2 - 7, Math.max(3, x(to + 1) - x(from)), 14);
     }
+    pen.fillStyle = colour('--found');
+    for (const { from, to } of findings.spans) pen.fillRect(x(from), 3, Math.max(3, x(to + 1) - x(from) - 1), 5);
     // which part of it the lower strip shows
     pen.strokeStyle = colour('--quiet');
     pen.strokeRect(x(Math.max(0, near_from)) + 0.5, 2.5, Math.max(4, x(Math.min(last() + 1, near_from + near_count)) - x(Math.max(0, near_from))) - 1, height - 5);
@@ -489,6 +529,8 @@ function drawNear() {
         pen.fillStyle = colour(name);
         for (const at of [x(from), x(to + 1) - 3]) pen.fillRect(at, top - 3, 3, tall + 6);
     }
+    pen.fillStyle = colour('--found');
+    for (const { from, to } of findings.spans) pen.fillRect(x(from), top - 4, x(to + 1) - x(from) - 1, 4);
     pen.fillStyle = colour('--ink');
     pen.fillRect(x(frame), top, Math.max(2, each), tall);
 }
@@ -503,6 +545,7 @@ function drawPlace() {
     const lines = note.lines.length ? `, ${plural(note.lines.length, 'line')} drawn` : '';
     put($('stretch'), marked() ? `${whereText(note)}, ${note.from === note.to ? `frame ${note.from}` : `frames ${note.from} to ${note.to}`}${lines}`
         : `${note.begun === null ? 'It will belong to the frame on the screen' : 'It belongs to the frame where you began to write'}: ${clock(film.times[at])}, frame ${at}`);
+    findings.drawNote(note);
     $('here').hidden = marked() || note.begun === null || note.begun === frame;
 }
 
@@ -514,6 +557,17 @@ function drawNote() {
     $('stretch_tools').hidden = !marked() && !note.id;
     put($('clear'), more ? 'Delete these words' : note.id ? 'Leave it as it was' : 'Unmark');
     put($('keep'), more ? 'Keep as a new note' : note.id ? 'Keep the change' : 'Keep note');
+}
+
+const findings = new Findings({ frameAt, where: whereText, play: playOnce, write: writeAbout, changed: () => layOut(), forget() {
+    note.finding = null;
+    changed();
+} });
+/** What an agent wrote beside the film, which may come or change while the page is open. */
+function setFound() {
+    const { room } = findings;
+    findings.set(film);
+    if (findings.room !== room) layOut();
 }
 
 const answer = (number, state, text = '') => ask(`/films/${film.id}/answer`, { number, state, text });
@@ -550,7 +604,8 @@ function drawNotes() {
 
 function drawRun() {
     const { run } = film;
-    $('told').hidden = $('chapters_box').hidden = !run;
+    $('told').hidden = !run;
+    drawChapters();
     $('full_label').hidden = !run?.pauses.length;
     if (!run) return;
     put($('summary'), run.summary);
@@ -562,7 +617,14 @@ function drawRun() {
     $('notices_box').hidden = !first;
     put($('notice'), first ? `${first}${others.length ? ` And ${others.length} more` : ''}` : '');
     $('notices').replaceChildren(...run.warnings.map(text => make('li', '', text)));
-    $('chapters').replaceChildren(...run.chapters.map(({ title, from, seconds, against, open, result }) => {
+}
+
+const chaptersOf = () => film.run?.chapters ?? findings.chapters;
+
+function drawChapters() {
+    const chapters = chaptersOf();
+    $('chapters_box').hidden = !chapters.length;
+    $('chapters').replaceChildren(...chapters.map(({ title, from, seconds, against, open, result }) => {
         const facts = [clock(seconds).slice(0, -3), against, result && result !== 'done' ? result : null].filter(text => text).join(', ');
         const row = button('', () => {
             stop();
@@ -575,8 +637,7 @@ function drawRun() {
 }
 
 function drawChapterOn() {
-    if (!film.run) return;
-    const on = film.run.chapters.findLastIndex(({ from }) => from <= frame);
+    const on = chaptersOf().findLastIndex(({ from }) => from <= frame);
     [...$('chapters').children].forEach((row, i) => row.firstChild.classList.toggle('on', i === on));
 }
 
@@ -705,7 +766,7 @@ function layOut() {
     if (!film.id) return;
     const { clientWidth } = $('watch');
     // the strips stay in view below it, and the chapters too where there is room
-    const below = isLarge() ? 100 : film.run && innerHeight > 850 ? 330 : 230;
+    const below = (isLarge() ? 100 : chaptersOf().length && innerHeight > 850 ? 330 : 230) + findings.room;
     const height = Math.max(200, innerHeight - $('watch').getBoundingClientRect().top - scrollY - below);
     const width = Math.min(clientWidth, height * film.width / film.height);
     Object.assign($('stage').style, { width: `${width}px`, height: `${width * film.height / film.width}px` });
@@ -879,6 +940,7 @@ async function open(id) {
     $('public_film').dataset.public = `film ${film.id}`;
     dropped = note = null;
     list.forget();
+    findings.set(film);
     put($('state'), '');
     // so that a reload shows this film again, also when a newer one has come
     history.replaceState(null, '', `#${id}`);
@@ -915,7 +977,7 @@ async function open(id) {
     drawVersion($('version'), film.version);
     layOut();
     drawNotes();
-    answers_timer = setTimeout(again, 20000);
+    answers_timer = setTimeout(again, 10000);
 }
 video.addEventListener('error', () => { if (!film.gone) put($('trouble'), 'The browser cannot play this film.'); });
 video.addEventListener('loadeddata', () => goTo(frame));
