@@ -314,6 +314,21 @@ test('in a boat, where the head turns only so far, it looks to one side and then
     }
 });
 
+test('when the game hung and makes up for its ticks at once, the head goes on the same way', async t => {
+    const { end, turned, steps } = await look(t, ctx => find(ctx, { block_type: 'gold_block' }, 24), { prepare: body => {
+        const [turn, clock] = [body._turn.bind(body), Date.now]; // look() sets the real clock again
+        let lost = 0, ticks = 0;
+        Date.now = () => clock() - lost;
+        body._turn = () => {
+            if (++ticks > 10 && ticks <= 22) lost += 50; // twelve ticks in no time, and no picture
+            else turn();
+        };
+    } });
+    assert.match(end.message, /looked all around/);
+    assert.ok(turned > 290, `turned only ${turned}`);
+    assert.ok(steps.every(step => step >= -0.5) || steps.every(step => step <= 0.5), 'it turned back');
+});
+
 test('the owner stops it in the middle, at any moment', async t => {
     for (let ticks = 1; ticks < 30; ticks += 3) {
         const body = new SimBody(new SimWorld());

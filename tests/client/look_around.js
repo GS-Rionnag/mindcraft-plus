@@ -324,9 +324,12 @@ const SCENES = {
                 await server(`setblock ${at.join(' ')} gold_block`);
                 await sleep(200);
                 const passing = watchPassing(at, () => told);
-                const { found, ends, begins } = await play(`${NOW} find`, { target: { block_type: 'gold_block' }, range: 64 });
+                const { found, ends, begins, turned, eyes, message } = await play(`${NOW} find`, { target: { block_type: 'gold_block' }, range: 64 });
                 if (passing()) missed.push(Math.round(far));
-                if (!found) lost++;
+                if (!found) {
+                    lost++;
+                    console.log(`      not found at ${angle.toFixed(0)} degrees, ${far.toFixed(1)} away: ${told ? 'told' : 'not told'}, turned ${turned.toFixed(0)} in ${((ends - begins) / 1000).toFixed(2)} s, eyes ${JSON.stringify(eyes)}: ${message}`);
+                }
                 seconds_each.push((ends - begins) / 1000);
                 link.off('event', onSeen);
                 await server(`setblock ${at.join(' ')} air`);

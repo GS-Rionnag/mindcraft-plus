@@ -47,7 +47,7 @@ export async function lookAround(ctx, { notice, eyes, height, last, look_well, r
     const reaction = person.look_reaction_ms + (random() * 2 - 1) * person.look_reaction_varies_ms;
     let found = null, seen_for = null, turned = 0, { yaw } = state;
     const yaws = []; // one for each state on the way
-    let side = way ?? wayRound(body.memory, state, last, random), still = 0, stuck = false;
+    let side = way ?? wayRound(body.memory, state, last, random), still = 0, moved = Date.now(), stuck = false;
     const goRound = (degrees = CIRCLE) => body.lookRound({
         turn: degrees * side, pitch: clamp(state.pitch, height),
         speed: again ? person.look_again_speed : person.look_speed, varies: person.look_speed_varies_percent / 100, drift: person.look_height_drift,
@@ -64,6 +64,7 @@ export async function lookAround(ctx, { notice, eyes, height, last, look_well, r
         const step = Math.abs(wrap(state.yaw - yaw));
         turned += step;
         still = step < 0.1 ? still + 1 : 0;
+        if (!still) moved = Date.now();
         ({ yaw } = state);
         yaws.push(yaw);
         if (eyes) {
@@ -94,13 +95,14 @@ export async function lookAround(ctx, { notice, eyes, height, last, look_well, r
         if (found) seen_for = seen_for === null ? inViewFor(found, yaws, state) : seen_for + TICK_MS;
         if (found && seen_for + LAG_MS >= reaction - TICK_MS / 2) break;
         if (state.aimed) break;
-        if (still < STUCK) continue;
+        // after a hang the game makes up for its ticks at once, before it draws a picture, and the head moves with the pictures
+        if (still < STUCK || Date.now() - moved < STUCK * TICK_MS) continue;
         if (stuck) { // on this side too
             await body.aimAlong(yaw, state.pitch);
             break;
         }
         stuck = true;
-        [side, still, turned] = [-side, 0, 0];
+        [side, still, moved, turned] = [-side, 0, Date.now(), 0];
         if (eyes) eyes.gaze.way = side;
         await goRound();
     }
