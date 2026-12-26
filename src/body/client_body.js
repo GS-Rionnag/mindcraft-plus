@@ -180,12 +180,13 @@ export class ClientBody extends EventEmitter {
     /**
      * Holds exactly these until told otherwise: forward, back, left, right, jump, sneak, sprint, and the mouse buttons attack
      * and use. state.target is what the buttons would act on: {block: [x, y, z], name}, {entity: id} or null.
-     * @param {number[]} [on] - a block. The mouse buttons are then down only while the crosshair is on it. Give it whenever
-     *   there is one: it stops by itself when the block is gone, which is sooner than a message can.
+     * @param {number[] | number[][]} [on] - a block, or several. The mouse buttons are then only for these. Give it whenever
+     *   there is one: use is down only while the crosshair is on them. Attack stays down also while the view goes on to the
+     *   next, over blocks that are to stay, but never so long that one of those breaks, and goes down only on one of these.
      * @param {string} [why] - what the owner reads on screen in place of who has control, until the next hold.
      */
     hold(keys, on, why) {
-        return this.link.ask('hold', { keys, on, why });
+        return this.link.ask('hold', { keys, on: on && (on.length && !Array.isArray(on[0]) ? [on] : on), why });
     }
 
     /** Selects a slot of the hotbar, 0 to 8. */

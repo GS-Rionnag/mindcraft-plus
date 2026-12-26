@@ -212,7 +212,12 @@ OutsideAgents ─────┘                  src/body/skills/              
 - `ClientLink` listens; the mod connects. Port and token are in `~/.mindcraft-plus/client.json`
   (`MINDCRAFT_CLIENT_FILE` overrides the path). It refuses a wrong token, any browser (an Origin header, or a Host that is not this PC), and a second mod.
 - `skills/mine.js` finds, digs and picks up; `use.js` eats and places; `names.js` knows what "wood" and "grass" mean. They
-  hold the buttons with `hold(keys, on)`, which ties them to one block. `digProblem` in `mine.js` decides what is not safe to dig.
+  hold the buttons with `hold(keys, on)`, which ties them to one or several blocks. `digProblem` in `mine.js` decides what is
+  not safe to dig.
+- `digAll` in `mine.js` is how everything is dug: one press for all blocks within reach. It asks its caller before each block
+  what is still to go, for lava can show behind the last one. `skills/line.js` finds the view that goes through the most of
+  them one behind the other, and how far the view may lean to the next while this one still cracks. The game waits 5 ticks
+  after each block, and the view moves in those. `node tests/client/digging.js` measures the ticks from a break to the next crack.
 - `skills/screen.js` is the hands in an inventory screen. `Work` compares every click with what the game's rules make of it
   (`afterClick`), and after a misclick puts down what is on the cursor and looks again. `inScreen` closes the screen
   whatever happens. `container.js` gets to a chest, table or furnace and opens it, `items.js` equips, discards and uses
@@ -232,7 +237,8 @@ OutsideAgents ─────┘                  src/body/skills/              
 - Travel does not wait for the answers to `hold` and `aim`: that would cost ticks. A refusal ends it at the next state.
 - `skills/follow.js` stays near somebody. `skills/track.js` keeps what was seen of them: the way they took, how fast they go and
   whether they come at the bot. `Companion` walks with `travel`, ends a walk when they do something that calls for another,
-  steps aside, and looks for them where they went out of view. `skills/give.js` is built on it, and throws only when `skills/toss.js`,
+  steps aside, and looks for them where they went out of view. Where nothing is in the way it walks towards them by itself, since
+  `travel` looks at the next block of its way, which so near sways. `skills/give.js` is built on it, and throws only when `skills/toss.js`,
   which flies the item by the game's rules, says that it lands at their feet. `skills/place.js` has `stay` and `moveAway`.
 - `travel` watches the air in every state under water. It keeps the way it swam in by, and when the air left is only just
   enough for the way to air, it drops everything and swims there. Only when the way it came by gets long does it search for a
@@ -326,7 +332,7 @@ that is all that holds it back.
 | `screen/` | `Screens`: which open screen is the bot's own, clicks in it, and closing it without a loss. `ScreenReader`: what it shows. `CursorPath`: the way of the cursor |
 | `link/Link` | Connects, retries every 2 s, and drops a connection that is silent for 5 s |
 | `buildSrc/` | `checkInputOnly`: reads the compiled mod and allows only members listed in `input-only-allowed.txt`. `checkInputOnlyCatches` runs it on `src/violations/`, which must all be caught |
-| `src/dev/` | A second mod for the tests in `tests/client/`: plays the owner, runs commands in the test world, watches the head move. Not in the jar |
+| `src/dev/` | A second mod for the tests in `tests/client/`: plays the owner, runs commands in the test world, watches the head move, and lets the game run without a window. Not in the jar |
 
 - While the bot has control, `MinecraftMixin` tells the game its window is active, or it would pause and ignore the mouse
   in the background. `Guard` reads the real focus.
@@ -339,7 +345,10 @@ that is all that holds it back.
   none, the screen stays open and the owner is told.
 - Where a slot is on the screen is found by asking the screen which slot is under a point, so GUI scale, window size and an
   open recipe book need no arithmetic of ours. Every click is made only while the cursor is over its slot.
-- `Motor` lets go of the mouse buttons in the tick the crosshair leaves the block they were asked for. Node would be late.
+- `Motor` decides each tick whether a mouse button may stay down, for Node would be late. Use is let go when the crosshair
+  leaves the blocks it was asked for. Attack stays down over others, as a person holds it while turning to the next block.
+  `AttackHold` lets go when one that is to stay has cracked for half its breaking time, or would break at once, and never
+  begins a press on such a block or on a creature.
 - `Leftovers` keeps letting go after the bot lost control, until the game shows every key up: it drops a release while it loads
   resource packs, and turns toggled keys on again when chat closes. What the owner presses is left alone.
 - `AimCurve` rests once the view is on the target, and starts again only when it is nearly off it. How far that is comes from
@@ -348,4 +357,8 @@ that is all that holds it back.
 ## Tests
 
 See [tests/README.md](../tests/README.md). `tests/unit/` needs nothing running. `tests/agent/` needs a live world, and
-`tests/challenges/` a Paper server, and `tests/client/` a desktop. None of them calls an LLM.
+`tests/challenges/` a Paper server, and `tests/client/` a real
+Minecraft client that it starts itself, without a window unless `CLIENT_TEST_WINDOW=1`. None of them calls an LLM.
+
+Without a window the game runs as always, 60 frames and 20 ticks a second, and `src/dev/` leaves out only the drawing: `Drawing` decides
+that for each frame, and has one drawn when a picture is asked for. What that changes: [tests/client/README.md](../tests/client/README.md).

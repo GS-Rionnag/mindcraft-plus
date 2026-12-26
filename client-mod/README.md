@@ -133,6 +133,11 @@ cannot see the switch itself, but it can see a player walk straight to hidden or
 | `/bot eat something` | Eats one food from the hotbar that does no harm: no rotten flesh, raw chicken or pufferfish unless you name it |
 | `/bot put down a torch` | Places one block on the ground in front of it |
 
+It digs as you would: the button stays down from the first block to the last, and the crosshair goes where several blocks lie
+behind each other. Blocks that it passes on the way to the next one get a crack but do not break.
+In the game's options under Controls, leave Attack/Destroy on Hold: on Toggle, letting go is a click of its own, which breaks a torch
+or flower that is just then under the crosshair.
+
 It uses only what is in the hotbar; it can move things there, see below. It does not dig what it stands on, blocks with lava or water against them, or what would
 fall on it, and it leaves stone alone when it has no pickaxe.
 
@@ -190,4 +195,4 @@ Dig or build its way, use an anvil, enchanting table or villager, or fight. If y
   `input-only-allowed.txt`.
 - `node tests/client/screens.js --times 5` in the main folder does inventory work in a real client and counts the items.
 - `npm run test:client` in the main folder plays through all of this, outside agents too, in
-  a separate test client. It never touches your instances.
+  a separate test client that has no window. It never touches your instances. `CLIENT_TEST_WINDOW=1` gives it a window.
