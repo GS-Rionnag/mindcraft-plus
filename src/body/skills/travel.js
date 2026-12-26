@@ -842,8 +842,11 @@ class Traveller {
     /** Whether it has been trying to move and gets nowhere. */
     _stuck() {
         const { mark, state } = this;
-        if (distance(mark, state) > 0.4 || this.waiting) {
-            this.mark = { x: state.x, y: state.y, z: state.z, states: 0 };
+        // up and down at the surface it goes most of a block, and that is not getting on
+        const bobs = state.in_water || mark.wet;
+        const moved = bobs ? flatDistance(mark, state) > 0.4 || Math.abs(state.y - mark.y) > 1 : distance(mark, state) > 0.4;
+        if (moved || this.waiting) {
+            this.mark = { x: state.x, y: state.y, z: state.z, wet: state.in_water, states: 0 };
             return false;
         }
         return ++mark.states > STUCK_STATES;
@@ -1378,7 +1381,17 @@ class Traveller {
         this.aim(yaw, this.keep([-5, 25]), left < 1.5 ? 8 : 2.5);
         const keys = left > 0.2 ? keysTowards(state, { x: to.x - state.x, z: to.z - state.z }) : [];
         const surface = !this.world.get(move.to[0], move.to[1] + 1, move.to[2])?.liquid;
-        if (!wet || state.y < move.to[1] + (surface ? 0.55 : 0.2)) keys.push('jump');
+        // Under a rock that hangs low over the water: down to that height first. Pressing against the rock lifts a swimmer
+        // each time, and then its head bobs against it for ever
+        const over = (ahead) => { // what hangs over the way there, as wide as it is itself
+            const x = state.x + (to.x - state.x) * ahead, z = state.z + (to.z - state.z) * ahead;
+            return [-0.3, 0.3].some(dx => [-0.3, 0.3].some(dz => this.world.get(Math.floor(x + dx), move.to[1] + 2, Math.floor(z + dz))?.bottom === 0));
+        };
+        const low = wet && [0, 0.4, 0.8].some(blocks => over(Math.min(1, blocks / Math.max(left, 0.01))));
+        if (low) {
+            if (state.y > move.to[1] + 0.18) return this.hold(['sneak']);
+            if (state.y < move.to[1] + 0.02) keys.push('jump');
+        } else if (!wet || state.y < move.to[1] + (surface ? 0.55 : 0.2)) keys.push('jump');
         else if (state.y > move.to[1] + 1 && state.in_water) keys.push('sneak');
         this.hold(keys);
     }

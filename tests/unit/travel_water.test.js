@@ -4,7 +4,7 @@ import { travel } from '../../src/body/skills/travel.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
 import { goTo } from '../../src/body/skills/walk.js';
 import { SimBody, SimWorld } from './helpers/sim_body.js';
-import { go, least, near, oldAir, wait, withRunner } from './helpers/travel.js';
+import { go, learnAll, least, near, oldAir, wait, withRunner } from './helpers/travel.js';
 
 test('through water and out of it', async () => {
     const world = new SimWorld();
@@ -246,5 +246,20 @@ test('swims on over a wide lake on a computer that thinks slowly', async () => {
         near(await go(world, [0, 64, 96], { start: { x: 0.5, y: 64, z: 0.5 }, states: 1500 }), [0, 64, 96]);
     } finally {
         performance.now = now;
+    }
+});
+
+test('under a rock that hangs low over the water', async () => {
+    // it pressed against the rock, which lifts a swimmer, and took bobbing up and down there for getting on: for ever
+    const world = new SimWorld(() => 50);
+    world.fill(-3, 50, -3, 14, 60, 3, 'stone');
+    world.fill(-3, 56, 0, 14, 60, 0, 'air');
+    world.fill(0, 50, 0, 10, 55, 0, 'water');
+    world.fill(1, 58, 0, 3, 58, 0, 'stone');
+    world.fill(4, 57, 0, 6, 60, 0, 'stone');
+    const goal = [12, 56, 0];
+    const before = ({ memory }) => learnAll(memory, world, [-3, 49, -3], [14, 61, 3]);
+    for (const [x, y, z, yaw] of [[2.66, 55.74, 0.48, 13], [2.88, 55.73, 0.49, 270], [3.6, 55.21, 0.65, 81]]) {
+        near(await go(world, goal, { start: { x, y, z, yaw }, states: 400, before }), goal);
     }
 });

@@ -144,6 +144,7 @@ export class SimBody extends EventEmitter {
         if (player.isInWater && holds('sneak')) player.vel.y -= 0.04; // swims down, which the simulation leaves out
         const held_back = holds('sneak') && player.onGround && this._supported(before);
         this.physics.simulatePlayer(player, this.world);
+        if (!player.isInWater && player.isCollidedHorizontally) this._lifted();
         if (held_back) this._stayOnEdge(before);
         if (holds('use')) this._use();
         else this.used = false;
@@ -153,6 +154,18 @@ export class SimBody extends EventEmitter {
         this.trace.push({ ...this.state, keys: this.keys.join(), moved: Math.hypot(player.pos.x - before.x, player.pos.y - before.y, player.pos.z - before.z) });
         this.on_tick?.(this);
         this.emit('state', this.state);
+    }
+
+    /**
+     * Whoever swims against a wall at the surface is pushed up. The simulation lets go of the water 0.4 blocks too early
+     * for that on the way down, so it sank under a rock that the game lifts it against again and again.
+     */
+    _lifted() {
+        const { player } = this;
+        const { x, y, z } = player.pos;
+        const at = (height) => this.world.kind(Math.floor(x), Math.floor(height), Math.floor(z));
+        const free = [0.6, 1.5, 2.39].every(up => !at(y + up).boxes.length && !at(y + up).seen.liquid);
+        if (at(y).seen.liquid && y - Math.floor(y) < 0.88 && free) player.vel.y = 0.3;
     }
 
     _state() {
