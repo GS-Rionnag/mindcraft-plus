@@ -47,7 +47,8 @@ test('a ridge known from both sides is opened where that is quickest for the too
 test('looking in vain for the end of a cliff makes looking further on dearer', () => {
     const [size, start] = BANK, blocks = made(size, bank(40)), goal = { x: 40.5, y: 10, z: 34.5 };
     const at = { x: 2, y: 8, z: 14 };
-    assert.ok(plan(blocks, start, goal, HAND, { looked: [{ x: 2, z: 16, times: 1 }] })._unseen(at) > 1.4 * plan(blocks, start, goal, HAND)._unseen(at));
+    // without what a wall that was seen adds, which is as much in both
+    assert.ok(plan(blocks, start, goal, HAND, { looked: [{ x: 2, z: 16, times: 1 }], shut: 0 })._unseen(at) > 1.4 * plan(blocks, start, goal, HAND, { shut: 0 })._unseen(at));
 });
 
 test('the check finds what the search must never send', () => {
