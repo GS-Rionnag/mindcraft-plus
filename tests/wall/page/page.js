@@ -86,8 +86,10 @@ function noPicture(run) {
     if (!run.sees) return 'This one cannot show a picture yet';
     if (!waits_since.has(run.key)) waits_since.set(run.key, Date.now());
     const waited = Date.now() - waits_since.get(run.key);
-    if (waited > (run.doing ? 20000 : 180000)) return 'No picture comes from this game. The test goes on all the same';
-    return run.doing ? 'The picture comes in a moment' : 'The game is not open yet';
+    // several games beside each other take a minute or two to open
+    const opens = !run.doing || run.doing === 'The game is starting';
+    if (waited > (opens ? 240000 : 20000)) return 'No picture comes from this game. The test goes on all the same';
+    return opens ? 'The game is not open yet' : 'The picture comes in a moment';
 }
 
 function drawTile(key) {
