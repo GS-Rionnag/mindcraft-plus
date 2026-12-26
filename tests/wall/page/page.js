@@ -269,7 +269,7 @@ function drawNotes() {
             picture.loading = 'lazy';
         }
         const row = make('li', '', picture, words);
-        if (note.state === 'sent' && !note.note) row.dataset.public = note.id; // public.js puts the check box there
+        if (note.state === 'sent' && !note.note) row.dataset.public = `ask ${note.id}`; // public.js puts the check box there
         return row;
     }));
     if (!notes.length && !rows.length) $('said').append(make('li', 'empty', 'Open a test and say what the agent should know. The answers come here.'));

@@ -18,7 +18,8 @@ import { PublicFilms, cleanJpeg, pictureName } from './public_films.js';
 import { Limits } from './public_limits.js';
 import { OwnerPage, WIDTH } from './public_owner.js';
 import { PublicState } from './public_state.js';
-import { NOW, PAGE, askForAll, filmForAll, gate, isAsk, isShown, isSure, runForAll } from './public_view.js';
+import { NOW, PAGE, askForAll, filmForAll, gate, hasPicture, isAsk, isShown, isSure, quotesOf, runForAll } from './public_view.js';
+import { addressFor, yesToAsk, yesToFilm, yesToWish } from './public_yes.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const TICK_MS = 500;
@@ -37,9 +38,12 @@ const DAYS = 24 * 3600;
 const HEADERS = {
     'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', 'cross-origin-opener-policy': 'same-origin', 'cross-origin-resource-policy': 'same-origin',
+    'x-robots-tag': 'noarchive', // it may be found, but what the owner takes back must not stay in an archive
     'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()', 'cache-control': 'no-store',
 };
-const forever = { 'cache-control': `public, max-age=${30 * DAYS}, immutable` };
+const forever = { 'cache-control': `public, max-age=${30 * DAYS}, immutable` }; // the page's own files
+// films and pictures: five minutes at Cloudflare and an hour in a browser, so that what the owner takes back is gone soon
+const a_while = { 'cache-control': 'public, max-age=3600, s-maxage=300', 'cdn-cache-control': 'public, max-age=300' };
 
 const made_up = () => randomBytes(8).toString('hex');
 const etagOf = (body) => `"${createHash('sha256').update(body).digest('hex').slice(0, 24)}"`;
@@ -62,6 +66,7 @@ function pageFiles() {
         html = html.replaceAll(`/${name}`, address);
         off = off.replaceAll(`/${name}`, address);
     }
+    files.set('/robots.txt', ready('User-agent: *\nAllow: /\n', 'text/plain; charset=utf-8', { 'cache-control': 'public, max-age=3600' }));
     files.set('/', ready(html, 'text/html; charset=utf-8', { 'cache-control': 'no-cache' }));
     const say = (title, words) => ready(off.replaceAll('TITLE', title).replaceAll('WORDS', words), 'text/html; charset=utf-8');
     return { files, off: say('This page is resting', 'It will be back later.'), busy: say('Many people are watching', 'Try again in a minute.') };
@@ -75,12 +80,11 @@ export class PublicPage {
         this.owner = new OwnerPage({ port: owner_port, told: () => { this.now_at = 0; }, picture: (key, picture) => this._picture(key, picture) });
         this.page_files = pageFiles();
         this.on = state.settings().on;
-        this.hidden_known = state.settings().hidden.join();
+        this.shown_known = JSON.stringify(state.settings().shown);
         this.ids = new Map(); // inner name: the made-up one, the same as long as the program runs
         this.live = new Map(); // key: {pictures: [names], at}
         this.live_pictures = new Map(); // name: Buffer
-        this.stills = new Map(); // name: Buffer, those kept with a letter
-        this.still_of = new Map(); // id of a letter: name or null
+        this.still_of = new Map(); // id of a letter: its picture, or null
         this.asked = new Map(); // key: when pictures were asked for first
         this.now_at = 0;
         this.now = null;
@@ -120,7 +124,6 @@ export class PublicPage {
 
     _tick() {
         const settings = this.state.settings();
-        const hidden = settings.hidden.join();
         if (settings.on !== this.on) {
             this.on = settings.on;
             if (!this.on) {
@@ -130,12 +133,14 @@ export class PublicPage {
                 this.live_pictures.clear();
             }
         }
-        if (this.hidden_known !== hidden) {
-            // if it cannot be built anew, nothing is shown rather than what is to be hidden, and it is tried again
+        const shown = settings.on ? JSON.stringify(settings.shown) : this.shown_known;
+        if (this.shown_known !== shown) {
+            // if it cannot be built anew, nothing is shown rather than what is taken back, and it is tried again
             this.page = this._ready(PAGE, { films: [], asks: [], wishes: {} });
-            this.shown_stills = this.shown_films = this.shown_posters = null;
+            this.pictures = this.shown_films = null;
             this._build();
-            this.hidden_known = hidden;
+            this.shown_known = shown;
+            this.read_at = 0; // the films that were allowed are fetched
         }
         const watching = this.on ? this.limits.count('seen', STAYS_MS) : 0;
         if (watching !== this.watching) {
@@ -195,7 +200,7 @@ export class PublicPage {
         const hopes = ({ key, sees }) => sees === 'live' && Date.now() - (this.asked.get(key) ?? Infinity) < HOPE_MS;
         const runs = all.filter(view => isSure(view) && (this.live.has(view.key) || !this.asked.has(view.key) && view.sees === 'live' || hopes(view))).slice(0, MOST_GAMES);
         this.now = this._ready(NOW, { reached: this.owner.reached, more: all.length - runs.length,
-            runs: runs.map(view => runForAll({ id: this._id(view.key), view, now: this.owner.runs.get(view.key).now, picture: this.live.get(view.key)?.pictures.at(-1) ?? null })) });
+            runs: runs.map(view => runForAll({ id: this._id(view.key), view, names: this.state.names(), now: this.owner.runs.get(view.key).now, picture: this.live.get(view.key)?.pictures.at(-1) ?? null })) });
         this.now_at = Date.now();
         return this.now;
     }
@@ -224,65 +229,74 @@ export class PublicPage {
         for (let tries = 0; !owner.letters && tries < 50; tries++) await new Promise(resolve => { setTimeout(resolve, 100); });
         await this._readStills();
         this._build();
-        const wanted = new Map(listed.filter(({ id }) => known.has(id)).map(({ id }) => [this._film(id), () => owner.video(id)]));
-        // of a note whose film is gone there is still a short piece
-        for (const { note, before, after } of changed) if (before?.clip && after?.found) wanted.set(`clip ${note.number}`, () => owner.video(before.id, note.number));
-        const { hidden } = this.state.settings();
-        for (const [of, open] of wanted) {
-            if (hidden.includes(of.split(' ')[0])) continue;
-            await this.films.make(of, open);
+        // a film is not even copied before the owner has allowed it, and only if it is still the one they saw
+        const wanted = () => new Map(this.inner.listed.flatMap(film => { const yes = this._yesToFilm(film); return yes ? [[yes.sha, film.id]] : []; }));
+        for (const [sha, id] of wanted()) {
+            await this.films.make(sha, () => owner.video(id), sha);
             this._build();
         }
-        if (listed.length) this.films.keepOnly(new Set(wanted.keys()));
+        if (listed.length) this.films.keepOnly(new Set(wanted().keys()));
     }
 
-    /** What the copy of a film is known by. */
-    _film(id) { return `${id} ${this.inner.known.get(id)?.size}`; }
+    _yesToFilm(film) {
+        const known = this.inner.known.get(film.id);
+        return known ? yesToFilm(this.state.settings().shown, film, known.run) : null;
+    }
+
+    _yesToAsk(entry) { return yesToAsk(this.state.settings().shown, entry, this.inner.known.get(entry.film?.id)?.notes ?? []); }
 
     async _readStills() {
-        for (const { id, picture, moment } of this._letters()) {
-            if (!picture || moment?.old || this.still_of.has(id)) continue;
-            const body = cleanJpeg(await this.owner.kept(id).catch(() => Buffer.alloc(0)))?.body;
-            const name = body && body.length < MOST_STILL ? pictureName(body) : null;
-            if (name) this.stills.set(name, ready(body, 'image/jpeg', forever));
-            this.still_of.set(id, name);
+        for (const entry of this._letters()) {
+            if (!hasPicture(entry) || this.still_of.has(entry.id)) continue;
+            const body = cleanJpeg(await this.owner.kept(entry.id).catch(() => Buffer.alloc(0)))?.body;
+            this.still_of.set(entry.id, body && body.length < MOST_STILL ? body : null);
         }
     }
 
-    /** The letters that may be shown, the newest first. */
-    _letters() {
-        const { hidden } = this.state.settings();
-        const at = ({ at: when }) => when;
-        return (this.owner.letters ?? []).filter(entry => isAsk(entry) && !hidden.includes(entry.id) && !hidden.includes(entry.film?.id)).sort((a, b) => at(b) - at(a));
-    }
+    /** The letters the owner has allowed, the newest first. */
+    _letters() { return (this.owner.letters ?? []).filter(entry => isAsk(entry) && this._yesToAsk(entry)).sort((a, b) => b.at - a.at); }
 
     _build() {
         const names = this.state.names();
-        const { hidden } = this.state.settings();
+        const { shown } = this.state.settings();
         const { listed, known, changed, wishes } = this.inner;
-        const copy = (id) => hidden.includes(id) ? null : this.films.get(this._film(id));
+        const pictures = new Map(), files = new Map(); // public name: what is there
+        const add = (key, what, body) => {
+            const name = addressFor(key, what);
+            pictures.set(name, { plain: body, small: null, headers: { 'content-type': 'image/jpeg', etag: `"${name}"`, ...a_while } });
+            return name;
+        };
+        const copies = new Map(); // inner id of a film: its copy under its public names
+        for (const film of listed) {
+            const yes = this._yesToFilm(film), copy = yes && this.films.get(yes.sha);
+            if (!copy) continue;
+            const id = addressFor(yes.key, copy.id);
+            files.set(id, this.films.files.get(copy.id));
+            copies.set(film.id, { ...copy, id, poster: add(yes.key, copy.poster, this.films.posters.get(copy.poster)) });
+        }
         // only where the newer run came to the same part. Without it there is nothing to compare, or its film is gone
-        const pairOf = ({ note, before, after }) => {
-            const [old, now] = [before.film ? copy(before.id) : hidden.includes(before.id) ? null : this.films.get(`clip ${note.number}`), copy(after.id)];
-            return old && now && { before: { film: old.id, from_s: before.film ? before.from_s : 0, to_s: before.film ? before.to_s : old.end }, now: { film: now.id, from_s: after.from_s, to_s: after.to_s } };
+        const pairOf = ({ before, after }) => {
+            const [old, now] = [before.film ? copies.get(before.id) : null, copies.get(after.id)];
+            return old && now && { before: { film: old.id, from_s: before.from_s, to_s: before.to_s }, now: { film: now.id, from_s: after.from_s, to_s: after.to_s } };
         };
         const asks = [], ask_ids = new Map();
         for (const entry of this._letters()) {
-            const notes = known.get(entry.film?.id)?.notes ?? [];
+            const { key, answers } = this._yesToAsk(entry);
             const pairs = changed.filter(({ note, after }) => note.letter === entry.id && after?.found).map(pairOf).filter(pair => pair);
-            const ask = askForAll({ id: this._id(entry.id), entry, notes, film: entry.film && copy(entry.film.id)?.id, picture: this.still_of.get(entry.id) ?? null, pairs, names });
+            const still = this.still_of.get(entry.id);
+            const ask = askForAll({ id: addressFor(key, entry.id), entry, answers, film: copies.get(entry.film?.id)?.id, picture: still ? add(key, 'picture', still) : null, pairs, names });
             if (!ask) continue;
             asks.push(ask);
-            ask_ids.set(entry.id, ask.id);
+            ask_ids.set(entry.id, { id: ask.id, texts: quotesOf(entry).map(({ text }) => text) });
         }
-        const films = listed.filter(({ id }) => known.has(id) && copy(id)).map(film => filmForAll({ listed: film, known: known.get(film.id), kept: copy(film.id), asks: ask_ids }));
-        const page = gate(PAGE, { films, asks, wishes }, names);
+        const films = listed.filter(({ id }) => copies.has(id)).map(film => filmForAll({ listed: film, known: known.get(film.id), kept: copies.get(film.id), asks: ask_ids }));
+        const allowed = Object.fromEntries(Object.entries(wishes).map(([group, all]) => [group, all.filter(wish => yesToWish(shown, wish))]));
+        const page = gate(PAGE, { films, asks, wishes: allowed }, names);
         for (const group of Object.values(page.wishes)) group.splice(0, group.length, ...group.filter(({ say }) => say));
         this.page = ready(JSON.stringify(page), 'application/json; charset=utf-8');
         // what is not on the page any more cannot be got either
-        this.shown_stills = new Set(asks.map(({ picture }) => picture).filter(name => name));
-        this.shown_films = new Set([...films.map(({ id }) => id), ...asks.flatMap(({ pairs }) => pairs.flatMap(({ before, now }) => [before.film, now.film]))]);
-        this.shown_posters = new Set(films.map(({ poster }) => poster));
+        this.pictures = pictures;
+        this.shown_films = files;
     }
 
     // ---- a visitor ----
@@ -301,19 +315,18 @@ export class PublicPage {
         if (this.page_files.files.has(address)) return this.page_files.files.get(address);
         const [, kind, name] = address.match(/^\/(live|picture|film)\/([0-9a-f]{16}|[0-9a-f]{32})\.(?:jpg|mp4)$/) ?? [];
         if (kind === 'live' && address.endsWith('.jpg')) return this.live_pictures.get(name) ?? null;
-        if (kind === 'picture' && address.endsWith('.jpg')) {
-            if (this.shown_stills?.has(name)) return this.stills.get(name) ?? null;
-            const poster = this.shown_posters?.has(name) && this.films.posters.get(name);
-            return poster ? { plain: poster, small: null, headers: { 'content-type': 'image/jpeg', etag: `"${name}"`, ...forever } } : null;
-        }
-        if (kind === 'film' && address.endsWith('.mp4') && this.shown_films?.has(name) && this.films.files.has(name)) return { film: this.films.files.get(name), name };
+        if (kind === 'picture' && address.endsWith('.jpg')) return this.pictures?.get(name) ?? null;
+        if (kind === 'film' && address.endsWith('.mp4') && this.shown_films?.has(name)) return { film: this.shown_films.get(name), name };
         return null;
     }
 }
 
 /** Sends a film, or the piece of it that was asked for, no faster than all films together may go. */
 async function sendFilm(req, res, { film: { file, size }, name }, limits, visitor) {
-    const headers = { ...HEADERS, ...forever, 'content-type': 'video/mp4', 'accept-ranges': 'bytes', etag: `"${name}"` };
+    const etag = `"${name}"`;
+    const headers = { ...HEADERS, ...a_while, 'content-type': 'video/mp4', 'accept-ranges': 'bytes', etag };
+    // who has it already, as Cloudflare after five minutes, does not get it again
+    if (req.headers['if-none-match'] === etag) return res.writeHead(304, headers).end();
     let from = 0, to = size - 1;
     const range = req.headers.range?.match(/^bytes=(\d{0,15})-(\d{0,15})$/);
     const part = !!(range && (range[1] || range[2]));

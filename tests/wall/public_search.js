@@ -2,17 +2,21 @@
 //
 // Usage: node tests/wall/public_search.js [port, 8610]
 //
-// What it looks for it takes from this PC itself: users, computers, workspaces, agents, ids of runs and letters, ports, processes.
+// What it looks for it takes from this PC itself: users, computers, workspaces and projects in every way they can be written or spoken,
+// agents, ids of runs and letters, ports, processes. Besides that numbers that could be a telephone, times more exact than a day, and
+// what ffprobe finds in the films. It does not know what is private in ordinary words, nor what stands in a picture: it prints
+// all texts that go out, for a person to read.
 
 import { Buffer } from 'node:buffer';
 import { execFileSync } from 'node:child_process';
-import { hostname, homedir, userInfo } from 'node:os';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { hostname, homedir, tmpdir, userInfo } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { workspaces } from './orca.js';
 import { PublicState } from './public_state.js';
-import { namesIn, secretIn } from './public_words.js';
+import { plain, secretIn } from './public_words.js';
 import { Source } from './source.mjs';
 
 const PORT = Number(process.argv[2] ?? 8610);
@@ -21,6 +25,23 @@ const CODE = 'https://github.com/GS-Rionnag/mindcraft-plus';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const at = `http://127.0.0.1:${PORT}`;
 const wait = (ms) => new Promise(resolve => { setTimeout(resolve, ms); });
+
+/** A text with nothing between its letters and digits, as a name can be spoken. */
+const bare = (text) => plain(text).toLowerCase().replaceAll(/[-_\s]+/g, '');
+
+/** What else a film's file says besides its pictures. */
+function tagsOf(film) {
+    const dir = mkdtempSync(path.join(tmpdir(), 'public-search-'));
+    try {
+        const file = path.join(dir, 'film.mp4');
+        writeFileSync(file, film);
+        const { format, streams, chapters } = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_format', '-show_streams', '-show_chapters', '-of', 'json', file], { encoding: 'utf8', windowsHide: true }));
+        const usual = /^(?:major_brand|minor_version|compatible_brands|language|vendor_id|handler_name=VideoHandler)/;
+        return [...[format, ...streams].flatMap(({ tags }) => Object.entries(tags ?? {}).map(pair => pair.join('='))).filter(tag => !usual.test(tag)), ...streams.filter(({ codec_type }) => codec_type !== 'video').map(({ codec_type }) => codec_type), ...chapters.map(() => 'a chapter')];
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+}
 
 async function forbidden() {
     const git = (...args) => { try { return execFileSync('git', args, { cwd: root, encoding: 'utf8' }); } catch { return ''; } };
@@ -44,8 +65,9 @@ async function forbidden() {
 
 async function main() {
     const never = await forbidden();
-    const names = new PublicState().names();
-    const found = [];
+    const state = new PublicState();
+    const names = state.names(), places = [...new Set(state.settings().places)].map(name => ({ name, spoken: bare(name) })).filter(({ spoken }) => spoken.length > 5);
+    const found = [], look_at = new Set(), said = new Set();
     let answers = 0, bytes = 0;
     const search = (where, text, binary = false) => {
         const low = text.toLowerCase();
@@ -70,6 +92,15 @@ async function main() {
     }
     /** Each text of the page, by itself, through the check it should have gone through. */
     function texts(where, value) {
+        // by itself, and not by the check it came through
+        if (typeof value === 'number' && value > 1e8) found.push(`${where}: a time or another long number, ${value}`);
+        if (typeof value === 'string' && !/^[0-9a-f]{16,32}$/.test(value)) {
+            said.add(value);
+            const digits = value.replaceAll(/\d{4}-\d\d-\d\d/g, '').match(/\d(?:[ ()./-]{0,3}\d){6,}/);
+            if (digits) found.push(`${where}: a number that may be a telephone's, "${digits[0]}"`);
+            if (/\d{4}-\d\d-\d\d[T ]\d|\b\d{1,2}:\d\d(?::\d\d)?\s*(?:[ap]m\b|o'clock)|\b\d\d:\d\d:\d\d\b/i.test(value)) found.push(`${where}: a time of the day in "${value.slice(0, 80)}"`);
+            for (const { name, spoken } of places) if (bare(value).includes(spoken)) look_at.add(`"${name}" in "${value.slice(0, 80)}"`);
+        }
         if (typeof value === 'string') {
             const secret = /^[0-9a-f]{16,32}$/.test(value) ? null : secretIn(value, names);
             if (secret) found.push(`${where}: ${secret.why} "${secret.found}"`);
@@ -90,7 +121,7 @@ async function main() {
     }
     const films = new Set([...page.films.map(({ id }) => id), ...page.asks.flatMap(({ pairs }) => pairs.flatMap(({ before, now }) => [before.film, now.film]))]);
     const pictures = new Set([...page.films.map(({ poster }) => poster), ...page.asks.map(({ picture }) => picture)].filter(one => one));
-    for (const id of films) await look(`/film/${id}.mp4`);
+    for (const id of films) for (const tag of tagsOf((await look(`/film/${id}.mp4`)).body)) found.push(`/film/${id}.mp4: ${tag}`);
     for (const id of pictures) await look(`/picture/${id}.jpg`);
     let live = 0;
     const seen = new Set();
@@ -114,7 +145,10 @@ async function main() {
         if (status !== 404) found.push(`${method}: ${status} and not 404`);
     }
     console.log(`Searched ${answers} answers, ${(bytes / 1e6).toFixed(1)} MB, for ${never.length} words: ${page.films.length} films, ${page.asks.length} prompts, ${pictures.size} pictures, ${live} live pictures.`);
-    console.log(found.length ? `${found.length} found:\n${found.join('\n')}` : 'Nothing found that may not go out.');
+    console.log(`\nAll texts that go out:\n${[...said].map(text => `- ${text}`).join('\n')}\n`);
+    if (look_at.size) console.log(`Names of workspaces and projects that may be meant in them:\n${[...look_at].join('\n')}\n`);
+    console.log(found.length ? `${found.length} found:\n${found.join('\n')}` : 'None of the words, numbers and times above were found.');
+    console.log('Not looked for: what is private in ordinary words, and what stands in the pictures and films. Read the texts and look at the pictures.');
     process.exit(found.length ? 1 : 0);
 }
 

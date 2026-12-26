@@ -18,7 +18,7 @@ const wait = (ms) => new Promise(resolve => { setTimeout(resolve, ms); });
 const part = (values, share) => [...values].sort((a, b) => a - b)[Math.floor(share * (values.length - 1))] ?? 0;
 const ms = (value) => `${value.toFixed(value < 10 ? 1 : 0)} ms`;
 const end = Date.now() + 5000 + seconds * 1000;
-const told = { answers: {}, bytes: 0, times: [], pictures: 0, pictures_late: 0 };
+const told = { answers: {}, bytes: 0, times: [], pictures: 0, pictures_late: 0, lost: {} };
 
 function ask(where, { address, agent, to = port, headers = {} }) {
     return new Promise(resolve => {
@@ -28,14 +28,18 @@ function ask(where, { address, agent, to = port, headers = {} }) {
             res.on('data', data => parts.push(data));
             res.on('close', () => resolve({ status: res.statusCode, ms: performance.now() - began, body: Buffer.concat(parts) }));
         });
-        req.setTimeout(20000, () => req.destroy());
-        req.on('error', () => resolve({ status: 0, ms: performance.now() - began, body: Buffer.alloc(0) }));
+        req.setTimeout(20000, () => req.destroy(new Error(`nothing for 20 s, ${req.socket?.connecting ?? true ? 'not connected' : 'connected'}`)));
+        req.on('error', error => resolve({ status: 0, why: error.code ?? error.message, ms: performance.now() - began, body: Buffer.alloc(0) }));
     });
 }
 async function counted(where, options) {
     const answer = await ask(where, options);
     told.answers[answer.status] = (told.answers[answer.status] ?? 0) + 1;
     told.bytes += answer.body.length;
+    if (!answer.status) {
+        const what = `${where.split('/')[1] || 'the page'}: ${answer.why}, asked after ${Math.floor((performance.now() - answer.ms) / 5000) * 5} s`;
+        told.lost[what] = (told.lost[what] ?? 0) + 1;
+    }
     if (!/mp4/.test(where)) told.times.push(answer.ms);
     return answer;
 }
@@ -101,6 +105,7 @@ async function main() {
     const [during] = await Promise.all([owner(end), ...Array.from({ length: visitors }, (_, i) => visit(i)), ...flood ? Array.from({ length: 20 }, (_, i) => harm(i)) : []]);
     const last = costs(), took = (Date.now() - began) / 1000;
     console.log(`${visitors} visitors${flood ? ' and 20 who mean harm' : ''}, ${Math.round(took)} s: ${Object.entries(told.answers).map(([status, many]) => `${many} times ${status === '0' ? 'no answer' : status}`).join(', ')}. ${(told.bytes / 1e6 / took).toFixed(1)} MB a second.`);
+    for (const [what, many] of Object.entries(told.lost)) console.log(`No answer ${many} times: ${what}`);
     console.log(`An answer took ${ms(part(told.times, 0.5))}, 1 of 20 ${ms(part(told.times, 0.95))}, 1 of 100 ${ms(part(told.times, 0.99))}. Live pictures: ${told.pictures} came, ${told.pictures_late} did not.`);
     console.log(`The program took ${((last.cpu - first.cpu) / took * 100).toFixed(0)}% of one core and ${last.memory.toFixed(0)} MB.`);
     console.log(`The owner's page answered in ${ms(part(before, 0.5))}, 1 of 20 in ${ms(part(before, 0.95))} before, and in ${ms(part(during, 0.5))}, 1 of 20 in ${ms(part(during, 0.95))}, longest ${ms(Math.max(0, ...during))} meanwhile.`);

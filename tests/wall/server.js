@@ -16,6 +16,7 @@ import { Feedback } from './feedback.js';
 import { Films, sendFilm } from './films.js';
 import { Far, Here } from './machines.js';
 import { workspaces } from './orca.js';
+import { cleanJpeg } from './public_films.js';
 import { PublicSwitch } from './public_switch.js';
 import { Recordings } from './recordings.js';
 import { Wishes, commitAt } from './wishes.js';
@@ -337,7 +338,8 @@ export class Wall {
             for (const [socket, page] of this.pages) if (page.tiles[entry.key] && !page.small && socket.readyState === 1 && socket.bufferedAmount < SLOW_LINK) socket.send(entry.last);
             if ([...this.pages.values()].some(page => page.small && page.tiles[entry.key]) && Date.now() - (entry.small_at ?? 0) >= SMALL.ms) {
                 entry.small_at = Date.now();
-                const picture = width > SMALL.width ? Buffer.concat([size, head, await small(body, SMALL.width)]) : entry.last;
+                // by what came and not by what was asked for: a game draws one width for all, also for another page that looks at it
+                const picture = !(cleanJpeg(body)?.width <= SMALL.width) ? Buffer.concat([size, head, await small(body, SMALL.width)]) : entry.last;
                 for (const [socket, page] of this.pages) if (page.small && page.tiles[entry.key] && socket.readyState === 1 && socket.bufferedAmount < SLOW_LINK) socket.send(picture);
             }
             // without the small pictures of the game, each costs it a whole one
@@ -399,7 +401,7 @@ export class Wall {
                 const { view, run, now } = known;
                 const { port, token, ...told } = run;
                 entry = this.feedback.keep({
-                    ...note, test: { key, about: view.about, part: moment?.part ?? view.part, whose: view.whose, session: view.session, why: view.why, machine: view.machine, command: (run.command ?? []).join(' ') },
+                    ...note, test: { key, about: view.about, about_told: view.about_told, by_queue: view.by_queue, part: moment?.part ?? view.part, whose: view.whose, session: view.session, why: view.why, machine: view.machine, command: (run.command ?? []).join(' ') },
                     more: { key, run: told, now },
                 });
             } else {
@@ -568,8 +570,8 @@ export function serve(wall, port) {
         }
         const [, what, one, two, three, name] = pathname.split('/').map(decodeURIComponent);
         if (pathname === '/public') {
-            if (req.method === 'POST') wall.for_all.change(await said(req, MOST_BODY));
-            return json(wall.for_all.told(wall));
+            if (req.method === 'POST') await wall.for_all.change(await said(req, MOST_BODY), wall);
+            return json(await wall.for_all.told(wall));
         }
         if (req.method === 'POST' && what === 'films') return json(await wall.noteFilm(one, two, await said(req, MOST_NOTE)));
         if (req.method !== 'GET') return res.writeHead(405).end();

@@ -83,19 +83,23 @@ export class PublicFilms {
      * Makes the copy of a film. One at a time.
      * @param {string} of - what the film is known by. Another film has another.
      * @param {() => Promise<ReadableStream>} open - gives the film.
+     * @param {string} sha - the hash its file must have. Another film under the same name is not the one that was allowed.
      */
-    async make(of, open) {
+    async make(of, open, sha) {
         if (this.kept.has(of) || Date.now() - (this.failed.get(of) ?? 0) < 600000) return;
         const [raw, clean, still] = ['new-raw.mp4', 'new-clean.mp4', 'new-poster.jpg'].map(name => this._file(name));
         try {
             const { bavail, bsize } = statfsSync(this.dir);
             if (bavail * bsize < FREE + MOST_FILM) throw new Error('the disk is nearly full');
             let length = 0;
+            const whole = createHash('sha256');
             const limit = new Transform({ transform(part, _, done) {
                 length += part.length;
+                whole.update(part);
                 done(length > MOST_FILM ? new Error('the film is too large') : null, part);
             } });
             await pipeline(Readable.fromWeb(await open()), limit, createWriteStream(raw));
+            if (whole.digest('hex') !== sha) throw new Error('it is not the one that was allowed');
             // only what one sees: no sound, no title, no chapters, nothing on how and where it was made
             await ffmpeg(['-i', raw, '-map', '0:v:0', '-c', 'copy', '-map_metadata', '-1', '-map_chapters', '-1', '-fflags', '+bitexact', '-movflags', '+faststart', clean]);
             const about = frames(clean);

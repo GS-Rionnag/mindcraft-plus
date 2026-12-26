@@ -84,16 +84,22 @@ this PC, so neither program ever decides by a visitor's address what they may se
   gives orders to a game. It reads the owner's page as a browser on this PC does. Nothing a visitor sends is passed on or used as a path.
 - `public_view.js` names each field that goes out and its kind. A new field inside does not show until it is written there.
 - Films, pictures and letters have made-up names. The copies of films lose their sound, chapters and other data, and pictures all that is not the picture.
-- Texts of the owner and the answers go through `public_words.js`. One with a path, mail address, IP address, key, commit or a name on the
-  list is not shown, and the owner's page says so under "held back". The names are the user and the computers of this PC, the workspaces with a
-  `-`, `_` or digit in their name, and `names` in the settings. **A workspace named by a plain word, such as `mining`, is not found.**
-- A live picture is only of a game that the queue started. If that is not certain, the test is counted but not shown.
+- **Nothing the owner wrote and no film goes out before they said yes**, on their own page. A yes holds for what they saw: the words, and the
+  whole file of a film. A new answer or a film made again waits for a new yes, and what was allowed stays as it was. `public_yes.js`
+  has the rules; the public program checks them itself, and does not even copy a film without a yes. Live test games need none.
+- Besides that, texts go through `public_words.js`. One with a path, file, mail or web address, telephone number, key, commit or a name on the
+  list stays off even with a yes, and the owner is told why. Names are found with dashes, spaces or nothing between their parts: the user and
+  the computers, all workspaces and projects of Orca, and `names` in the settings. A name that is an ordinary word of our own docs, such as
+  `mining`, or a workspace of this project written as normal words, is only marked in the owner's list.
+- Only the day of a note or film goes out, never the time.
+- A live picture is only of a game that the queue started, and so is the picture kept with a note. What a test was about shows only if the test said it.
 - **What stands in a picture or film is not checked.** The chat and the names in the game show as they are.
 
-**The owner's side** is on the pages on 8600: whether it is on, how many watch, a switch that turns it off within half a second and cuts off films
-under way, and "Do not show publicly" at each note. Notes that were sent together are hidden together. It writes
-`%LOCALAPPDATA%\mindcraft-plus-tests\public\settings.json` (`TEST_PUBLIC_DIR`): `on`, `hidden`, `places`, and by hand `names`, more words that
-must never show, and `address`, where the link leads. If the file cannot be read, the page is off.
+**The owner's side** is on the pages on 8600: whether it is on, how many watch, and a switch that turns it off within half a second and cuts off
+films under way. "New, not public yet" opens the list of what waits, with "Show all of these publicly" above it. Each note and film also has a
+box "Show publicly"; notes that were sent together go together. It writes `%LOCALAPPDATA%\mindcraft-plus-tests\public\settings.json`
+(`TEST_PUBLIC_DIR`): `on`, `shown`, `places`, `own`, and by hand `names`, more words that must never show, and `address`, where the link leads. If the file
+cannot be read, the page is off.
 
 **Many visitors** (`public_limits.js`): one picture a second of each game for all, 640 pixels wide, and none when nobody looks. A test that a visitor
 opens shows the same pictures. A smooth video is only for the owner's page: there is no address for it here, and `public_owner.js` never asks for it. One visitor gets 15
@@ -102,8 +108,9 @@ visitor is the address in `CF-Connecting-IP`; without it all count as one. Who i
 
 **Try it**
 
-- `node tests/wall/public_search.js [port]` gets everything the page has, and searches it for the users, computers, workspaces, branches, commits, agents, commands and
-  ids of this PC.
+- `node tests/wall/public_search.js [port]` gets everything the page has, and searches it for the users, computers, workspaces, branches, commits, agents,
+  commands and ids of this PC, for numbers like a telephone's, times of the day and tags in films. It prints all texts that go out: whether one is
+  private in ordinary words only a person can tell.
 - `node tests/wall/public_crowd.js [visitors] [seconds] [--flood]` sends many visitors; `--flood` adds 20 who ask as fast as they can.
 - `node tests/wall/measure.js 2 --crowd`, through the queue, does so while a bot walks:
 
@@ -116,9 +123,10 @@ terminal of Orca for the owner's page to send mail. Its logs are beside the sett
 
 - The tunnel may lead to `http://127.0.0.1:8610` and nothing else. The page answers only to the hosts in `TEST_PUBLIC_HOSTS` (`mindcraft.rionnag.net`) and
   to this PC.
-- Films may be kept for 30 days and live pictures for a minute. Cloudflare needs a rule to keep `/film/*` and `/live/*`, and must not keep
-  `/`, `/page.json` or `/now.json`.
-- **The switch and "Do not show publicly" do not reach what Cloudflare or a visitor has kept.** Purge Cloudflare's cache after hiding a film.
+- Cloudflare needs a rule that keeps `/film/*` and `/picture/*` as long as the page says, which is 5 minutes, and `/live/*` a minute. It must not keep
+  `/`, `/page.json` or `/now.json`. After the 5 minutes it asks whether the film is the same, and does not get it again.
+- What the owner takes back is gone here at once, at Cloudflare after 5 minutes, and in a browser that has it after an hour. Shown again it has
+  new addresses. A visitor may have saved it.
 - Cloudflare must not add scripts of its own (Web Analytics, Rocket Loader, email obfuscation): the content policy refuses them.
 
 ## What a test has to do

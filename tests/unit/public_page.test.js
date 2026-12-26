@@ -19,7 +19,8 @@ import { Limits, Measure, visitorOf } from '../wall/public_limits.js';
 import { PublicState } from '../wall/public_state.js';
 import { PublicSwitch } from '../wall/public_switch.js';
 import { NOW, PAGE, gate, isShown, isSure, runForAll } from '../wall/public_view.js';
-import { namesIn, secretIn } from '../wall/public_words.js';
+import { namesIn, namesSeen, secretIn } from '../wall/public_words.js';
+import { itemOf, standOf, yesFor } from '../wall/public_yes.js';
 import { Recordings } from '../wall/recordings.js';
 import { Wall, serve } from '../wall/server.js';
 import { Wishes } from '../wall/wishes.js';
@@ -49,11 +50,12 @@ function jpeg(width = 640) {
 
 test('texts that tell too much are held back', () => {
     const never = {
-        'a file path': ['see C:\\Users\\x', 'in C:/work', 'at /home/me/it', 'under ~/things', 'the folder tests/client/topics', '..\\up', '/etc/passwd', 'src/body/skills'],
-        'a file name': ['look at travel.js', 'calm.mp4 is new', 'keys.json'],
-        'a mail address': ['write to someone@example.com'], 'an IP address': ['at 192.168.1.20', 'at fe80::1ff:fe23:4567:890a', 'on 2001:db8:0:0:1:0:0:1'],
-        'a web address': ['go to https://x.y/z', 'my-tunnel.trycloudflare.com', 'on pc.local'],
-        'a key or password': ['sk-ant-api03-abcdefgh', 'ghp_abcdefghijklmnop', 'the password is hunter2', 'token: abc', 'Zm9vYmFyYmF6cXV4MTIzNDU2'],
+        'a file path': ['see C:\\Users\\x', 'in C:/work', 'at /home/me/it', 'under ~/things', '~bob/private', '//nas/photos', 'the folder tests/client/topics', '..\\up', '/etc/passwd', 'src/body/skills'],
+        'a file name': ['look at travel.js', 'calm.mp4 is new', 'keys.json', 'tax2025.docx', 'the salary.xlsx', 'invoice.pdf'],
+        'a telephone or card number': ['call 0171 2345678', '+49 (171) 234-5678', '555-123-4567', '4111 1111 1111 1111'], 'an account number': ['DE89 3704 0044 0532 0130 00'], 'an address': ['12 Long Garden Street', 'Gartenstraße 12'], 'a place': ['48.13743, 11.57549'],
+        'a mail address': ['write to someone@example.com', 'bob (at) example (dot) com', 'bob dot miller at gmail dot com'], 'an IP address': ['at 192.168.1.20', 'at fe80::1ff:fe23:4567:890a', 'on 2001:db8:0:0:1:0:0:1'],
+        'a web address': ['go to https://x.y/z', 'my-tunnel.trycloudflare.com', 'on pc.local', 'my shop.xyz'],
+        'a key or password': ['sk-ant-api03-abcdefgh', 'ghp_abcdefghijklmnop', 'the password is hunter2', 'password "hunter2"', 'log in as bob with that', 'token: abc', 'Zm9vYmFyYmF6cXV4MTIzNDU2'],
         'a port': ['it runs on port 8600', 'localhost', 'at :8610'], 'a commit': ['fixed in 7caa8e10', '9fae17be2c0d4b1f'], 'an id': ['msg_72ebd243dcd4', 'task_f8083256fad1', 'dispatch:ctx1', '71fa3a88-4d7d-4e13-8cee-96e5f0de59a5'],
         'the name of a branch': ['on someone/film-note-place', 'origin/main'], 'a command': ['npm run wall', 'git push it', 'with --alone', 'ssh box'], 'a process number': ['process 48368', 'pid 12'], 'a setting of the computer': ['in %LOCALAPPDATA%', 'TEST_WALL_FILMS'],
     };
@@ -62,16 +64,21 @@ test('texts that tell too much are held back', () => {
     for (const text of ['C\u200b:\\Users', '/ho\u00adme/me/it', 'someone＠example.com', '%43%3A%5CUsers', 'C:\u202e\\x']) assert.ok(secretIn(text), JSON.stringify(text));
 });
 
-test('names are found in each way they are written, and plain words are none', () => {
-    const names = namesIn({ people: ['giri', 'nzxt'], places: ['tunnel-run', 'mining', 'dev_tmp'] });
-    for (const text of ['Giri said', 'girish', 'on NZXT', 'in tunnel-run', 'in tunnel_run', 'tunnelrun', 'dev-tmp']) assert.equal(secretIn(text, names)?.why, 'a name', text);
-    for (const text of ['a tunnel run is fast', 'mining is slow', 'the origin', 'my dev tmpx']) assert.equal(secretIn(text, names), null, text);
-    assert.equal(namesIn({ people: ['', 'ab'], places: ['plain'] }), null);
+test('names are found in each way they are written or spoken', () => {
+    const names = namesIn({ people: ['giri', 'nzxt'], places: ['tunnel-run', 'garden-robot', 'FukuiLabs', 'thelab', 'Path Of Exile', 'mining', 'dev_tmp'], own: ['tunnel-run', 'mining'], ordinary: new Set(['mining']) });
+    for (const text of ['Giri said', 'girish', 'on NZXT', 'in tunnel-run', 'in tunnel_run', 'tunnelrun', 'dev-tmp', 'my dev tmp', 'the garden robot', 'Garden_Robot', 'gardenrobot', 'garden robot first try', 'at fukui labs', 'the lab', 'path of exile', 'POE is pathofexile'])
+        assert.equal(secretIn(text, names)?.why, 'a name', text);
+    for (const text of ['the origin', 'my dev tmpx', 'gardening robots']) assert.equal(secretIn(text, names), null, text);
+    // ordinary words are not held back, but the owner is told
+    assert.equal(secretIn('a Tunnel run is fast, mining is slow', names), null);
+    assert.deepEqual(namesSeen('a Tunnel run is fast, mining is slow', names), ['tunnel run', 'mining']);
+    assert.equal(secretIn('Nethra', namesIn({ places: ['Nethra'], ordinary: new Set(['mining']) }))?.why, 'a name', 'one word that is no ordinary one');
+    assert.deepEqual(namesIn({ people: ['', 'ab'], places: [''] }), { never: null, seen: null });
 });
 
 test('plain words of the owner and the answers pass', () => {
     for (const text of ['it should try to optimize its speed by doing head hitters, right?', 'A stair of 21 blocks took 18 seconds instead of 35, with 3 or 4 presses instead of 21.', 'It turned 363/s, and/or 9 instead of 27 times per 100 blocks (0 to 10 degrees).',
-        'fix a small drift with a short tap of A or D', 'At 1:05, 5.0 s faster than last time. 0:05 more for thinking', 'hold M1... they do not like stop the M1', 'Pull request 22 brings it', 'The bot fights: a spider by day with a sword', '10/10 went well; W/A/S/D', 'It says /bot resume in the chat'])
+        'fix a small drift with a short tap of A or D', 'At 1:05, 5.0 s faster than last time. 0:05 more for thinking', 'hold M1... they do not like stop the M1', 'Pull request 22 brings it', 'The bot fights: a spider by day with a sword', '10/10 went well; W/A/S/D', 'It says /bot resume in the chat', 'like a human at all. there it is', 'good at math. so', 'From 2026-12-25 on, 1200 of 1500'])
         assert.equal(secretIn(text), null, text);
 });
 
@@ -91,6 +98,10 @@ test('only fields that are named go out, each of its kind', () => {
     for (const form of [NOW, PAGE]) assert.doesNotMatch(JSON.stringify(gate(form, poison(form))), /LEAK/);
     const inherited = Object.create({ about: 'LEAK' });
     assert.doesNotMatch(JSON.stringify(gate(NOW, { runs: [inherited] })), /LEAK/);
+});
+
+test('a live test whose words are held back has other ones', () => {
+    assert.equal(runForAll({ id: 'a', view: view({ about: 'See C:\\LEAK' }) }).about, 'The bot plays in the real game');
 });
 
 test('a part that is the whole test is not told twice', () => {
@@ -123,6 +134,19 @@ test('a picture keeps nothing but what one sees', () => {
     for (const wrong of [Buffer.alloc(0), Buffer.from('LEAK'), jpeg().subarray(0, 60), Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0xff, 0xff])]) assert.equal(cleanJpeg(wrong), null);
 });
 
+test('a yes counts for what was seen, and a new part of it waits again', () => {
+    const item = (what, answers) => itemOf('ask', 'x', { parts: { what, answers } });
+    assert.equal(standOf({}, item('a', [])), 'new');
+    const yes = yesFor(null, item('a', ['1']));
+    assert.equal(standOf({ 'ask x': yes }, item('a', ['1'])), 'yes');
+    assert.equal(standOf({ 'ask x': yes }, item('a', ['1', '2'])), 'more');
+    assert.equal(standOf({ 'ask x': yes }, item('b', ['1'])), 'more');
+    assert.equal(standOf({ 'ask x': { no: true } }, item('b', ['1'])), 'no');
+    assert.equal(yesFor(yes, item('a', ['1', '2'])).key, yes.key, 'its address stays when an answer comes');
+    assert.notEqual(yesFor({ no: true }, item('a', ['1'])).key, yes.key, 'after it was taken back it has a new one');
+    assert.notEqual(item('a', ['1']).see, item('a', ['2']).see);
+});
+
 // ---- the program has nothing else in it ----
 
 test('no code that writes notes, sends mail or gives orders is loaded', () => {
@@ -137,7 +161,7 @@ test('no code that writes notes, sends mail or gives orders is loaded', () => {
         if (name !== 'public_films.js') assert.doesNotMatch(text, /child_process/);
     };
     read('public.js');
-    assert.deepEqual([...seen].sort(), ['mp4.js', 'public.js', 'public_films.js', 'public_limits.js', 'public_owner.js', 'public_state.js', 'public_view.js', 'public_words.js']);
+    assert.deepEqual([...seen].sort(), ['mp4.js', 'public.js', 'public_films.js', 'public_limits.js', 'public_owner.js', 'public_state.js', 'public_view.js', 'public_words.js', 'public_yes.js']);
 });
 
 // ---- limits ----
@@ -204,11 +228,13 @@ test('there is only what is on the list of addresses, and only to look at', asyn
         assert.equal(status(html), 200);
         const files = [...html.matchAll(/(?:src|href)="(\/[^"]+)"/g)].map(([, where]) => where);
         assert.equal(files.length, 3);
+        assert.match(await get('/robots.txt'), /Allow: \//);
         for (const where of ['/', '/page.json', '/now.json', ...files]) {
             const answer = await get(where);
             assert.equal(status(answer), 200, where);
             assert.match(answer, /content-security-policy: default-src 'none';/);
             assert.match(answer, /x-frame-options: DENY/);
+            assert.match(answer, /x-robots-tag: noarchive/);
             assert.doesNotMatch(answer, /set-cookie|x-powered-by|access-control/i);
             const head = await get(where, {}, 'HEAD');
             assert.equal(status(head), 200);
@@ -369,7 +395,7 @@ test('nonsense from the owner\'s page does not end the public one', async () => 
         page.page = { ...page.page, plain: Buffer.from('to be hidden'), small: null };
         assert.match(await get('/page.json'), /to be hidden/);
         page.shown_films = new Set(['x']);
-        page.hidden_known = 'other';
+        page.shown_known = 'other';
         await wait(1200); // some ticks, each of which fails
         const answer = await get('/page.json');
         assert.equal(status(answer), 200);
@@ -424,8 +450,13 @@ test('a letter and a film go from the owner\'s page to everyone, without anythin
     await wall.noteFilm(id, 'keep', { note: { from: 5, to: 5, text: 'LEAK not sent yet' } });
     const [first] = feedback.entries;
     first.answers.push({ id: 'LEAK', text: 'It does now.', at: '2026-12-25T20:45:15Z' }, { id: 'LEAK2', text: 'See C:\\LEAK', at: '2026-12-25T20:46:15Z' });
-    const live = feedback.keep({ at: Date.now(), text: 'why does it look down', test: { about: 'The bot walks', whose: 'LEAK', session: 'LEAK', why: 'LEAK', command: 'LEAK' }, moment: { at: 1, body: jpeg(), doing: 'LEAK' }, before: [] });
+    const live = feedback.keep({ at: Date.now(), text: 'why does it look down', test: { about: 'The bot walks', about_told: true, by_queue: true, whose: 'LEAK', session: 'LEAK', why: 'LEAK', command: 'LEAK' }, moment: { at: 1, body: jpeg(), doing: 'LEAK' }, before: [] });
     await feedback.send(live.id);
+    // what it was about is the agent's reason, and nobody knows whose window the picture shows
+    const unsure = feedback.keep({ at: 1000, text: 'and this one', test: { about: 'LEAK reason', about_told: false, by_queue: false }, moment: { at: 1, body: jpeg() }, before: [] });
+    await feedback.send(unsure.id);
+    const older = feedback.keep({ at: 900, text: 'an old one', test: { about: 'LEAK perhaps' }, moment: { at: 1, body: jpeg() }, before: [] });
+    await feedback.send(older.id);
     const secret = feedback.keep({ at: Date.now(), text: 'it says LEAK.js there', test: { about: 'The bot walks' } });
     await feedback.send(secret.id);
 
@@ -439,10 +470,26 @@ test('a letter and a film go from the owner\'s page to everyone, without anythin
     const { port } = server.address();
     try {
         const read = async () => (await fetch(`http://127.0.0.1:${port}/page.json`)).json();
+        // before the owner says yes there is nothing, not even a copy
+        const all_told = await until('the owner is asked about each', async () => { const now = await ask('/public'); return state.settings().places.length && now.items?.some(({ kind }) => kind === 'film') && now; });
+        assert.equal(all_told.items.length, 8);
+        assert.ok(all_told.items.every(({ stand }) => stand === 'new'));
+        await until('the public page has read all', () => page.inner.listed.length && !page.reading);
+        const none = await read();
+        assert.deepEqual([none.films, none.asks, none.wishes], [[], [], { there: [], checked: [], built: [] }]);
+        assert.equal(page.films.files.size, 0);
+        const item = (told, name) => told.items.find(one => one.id === name);
+        await ask('/public', { show: all_told.items.map(({ id: name, see }) => ({ id: name, see })) });
+
         const got = await until('the film is there', async () => { const now = await read(); return now.films.length && now.asks.length && now; });
         assert.doesNotMatch(JSON.stringify(got), /LEAK|7caa8e10|msg_|low_tunnel/);
-        assert.equal(got.asks.length, 2);
-        const [about_live, about_film] = got.asks;
+        assert.equal(got.asks.length, 4);
+        const [about_live, about_film, ...others] = got.asks;
+        assert.deepEqual(others.map(({ about, picture, quotes }) => [about, picture, quotes[0].text]), [[null, null, 'and this one'], [null, null, 'an old one']]);
+        assert.equal(about_live.about, 'The bot walks');
+        assert.doesNotMatch(JSON.stringify(got), /"at"|[^\w.]\d{10}|T\d\d:|\d\d:\d\d/, 'no time more exact than a day');
+        assert.match(about_live.day, /^\d{4}-\d\d-\d\d$/);
+        assert.equal(about_film.answers[0].at, undefined);
         assert.deepEqual(about_live.quotes.map(({ text }) => text), ['why does it look down']);
         assert.deepEqual(about_film.answers.map(({ text }) => text), ['It does now.']);
         assert.deepEqual(about_film.quotes, [{ text: 'keep the head still here', from_s: 0.5, to_s: 1.5 }]);
@@ -456,7 +503,10 @@ test('a letter and a film go from the owner\'s page to everyone, without anythin
 
         const where = `http://127.0.0.1:${port}/film/${got.films[0].id}.mp4`;
         const whole = await fetch(where);
-        assert.match(whole.headers.get('cache-control'), /public, max-age=\d{6,}, immutable/);
+        assert.match(whole.headers.get('cache-control'), /public, max-age=3600, s-maxage=300/);
+        assert.match(whole.headers.get('cdn-cache-control'), /max-age=300/);
+        const same = await fetch(where, { headers: { 'if-none-match': whole.headers.get('etag') } });
+        assert.equal(same.status, 304, 'who has it does not get it again');
         const body = Buffer.from(await whole.arrayBuffer());
         assert.doesNotMatch(body.toString('latin1'), /LEAK|soun/, 'no title, no comment, no sound');
         const piece = await fetch(where, { headers: { range: 'bytes=100-199' } });
@@ -470,19 +520,48 @@ test('a letter and a film go from the owner\'s page to everyone, without anythin
             assert.doesNotMatch(Buffer.from(await picture.arrayBuffer()).toString('latin1'), /LEAK|Exif/);
         }
 
-        // the owner is told, and hides one
-        const told = await until('the workspaces are known', async () => { const now = await ask('/public'); return state.settings().places.length && now; });
+        // the owner is told what stays off even so
+        let told = await ask('/public');
         assert.equal(told.running, true);
-        assert.match(told.held[first.id].join(), /an answer holds a file path/);
-        assert.match(told.held[secret.id].join(), /your note holds a file name \("LEAK\.js"\)/);
-        assert.equal(told.others.length, 1);
+        assert.match(item(told, `ask ${first.id}`).held.join(), /an answer holds a file path/);
+        assert.match(item(told, `ask ${secret.id}`).held.join(), /your note holds a file name \("LEAK\.js"\)/);
+        assert.equal(told.items.filter(({ kind, held }) => kind === 'wish' && held.length).length, 1);
+
+        // a new answer waits, and what was allowed stays
+        first.answers.push({ id: 'n', text: 'A new answer', at: '2026-12-25T21:45:15Z' });
+        wall._tellFeedback();
+        const stale = told.items.find(one => one.id === `ask ${first.id}`).see;
+        await wait(700);
+        assert.deepEqual((await read()).asks.find(one => one.id === about_film.id).answers, [{ text: 'It does now.' }]);
+        told = await ask('/public');
+        assert.equal(item(told, `ask ${first.id}`).stand, 'more');
+        const late = await fetch(`http://127.0.0.1:${owner_port}/public`, { method: 'POST', headers: { origin: `http://127.0.0.1:${owner_port}` }, body: JSON.stringify({ show: [{ id: `ask ${first.id}`, see: stale }] }) });
+        assert.equal(late.ok, false, 'a yes to what was there before is none to the new answer');
+        await ask('/public', { show: [{ id: `ask ${first.id}`, see: item(told, `ask ${first.id}`).see }] });
+        await until('the new answer is there', async () => (await read()).asks.find(one => one.id === about_film.id)?.answers.length === 2, 5000);
+
+        // taken back, and shown again under other addresses
         const shown_picture = `http://127.0.0.1:${port}/picture/${about_live.picture}.jpg`;
-        await ask('/public', { id: live.id, hidden: true });
-        await until('it is gone', async () => (await read()).asks.length === 1, 3000);
+        await ask('/public', { hide: [`ask ${live.id}`] });
+        await until('it is gone', async () => (await read()).asks.length === 3, 3000);
         assert.equal((await fetch(shown_picture)).status, 404, 'and its picture with it');
-        await ask('/public', { id, hidden: true });
-        await until('the film is gone, and what was said to it', async () => { const now = await read(); return !now.films.length && !now.asks.length; }, 3000);
+        await ask('/public', { hide: [`film ${id}`] });
+        await until('the film is gone', async () => !(await read()).films.length, 3000);
         assert.equal((await fetch(where)).status, 404);
+        told = await ask('/public');
+        assert.equal(item(told, `film ${id}`).stand, 'no');
+        await ask('/public', { show: [{ id: `film ${id}`, see: item(told, `film ${id}`).see }] });
+        const back = await until('the film is there again', async () => (await read()).films[0], 8000);
+        assert.notEqual(back.id, shown);
+        assert.notEqual(back.poster, got.films[0].poster);
+        assert.equal((await fetch(where)).status, 404, 'the old address is gone');
+
+        // another film under the same name and with the same yes is not taken
+        const { shown: allowed } = state.settings();
+        state.change({ shown: { ...allowed, [`film ${id}`]: { ...allowed[`film ${id}`], what: 'f'.repeat(64) } } });
+        await until('it is not shown', async () => !(await read()).films.length, 3000);
+        await until('it was tried', () => page.films.failed.size, 8000);
+        assert.equal((await read()).films.length, 0);
         const refused = await fetch(`http://127.0.0.1:${owner_port}/public`, { method: 'POST', body: '{"on":true}' });
         assert.equal(refused.status, 403, 'another page in the browser cannot turn it on');
     } finally {

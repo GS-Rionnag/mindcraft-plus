@@ -113,7 +113,7 @@ export class NoteList {
             make('div', 'foot', facts, go_on, fixed ? null : button('Delete', () => does.drop(kept))));
         // public.js puts the check box there. What was sent in one letter has one answer, so it is shown or hidden together
         if (!isNew(kept, film)) {
-            row.setAttribute('data-public', kept.letter);
+            row.setAttribute('data-public', `ask ${kept.letter}`);
             row.setAttribute('data-together', film.notes.filter(({ letter }) => letter === kept.letter).length);
         }
         return row;

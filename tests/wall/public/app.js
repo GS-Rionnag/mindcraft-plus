@@ -31,7 +31,7 @@ const picture_of = (id) => `/picture/${id}.jpg`;
 const length = (s) => `${Math.floor(Math.round(s) / 60)}:${String(Math.round(s) % 60).padStart(2, '0')}`;
 const lasts = (s) => s < 90 ? `${s} seconds` : `${Math.round(s / 60)} minutes`;
 const capital = (text) => text ? text[0].toUpperCase() + text.slice(1) : '';
-const day = (at) => new Date(at).toLocaleDateString([], { day: 'numeric', month: 'long' });
+const dayWords = (day) => new Date(`${day}T12:00`).toLocaleDateString([], { day: 'numeric', month: 'long' });
 const titleOf = (film) => capital(film.name) || 'A film';
 
 /** A picture that is asked for again when the page had too much to do. */
@@ -133,7 +133,7 @@ function drawGame() {
 
 function filmCard(film) {
     const image = pictureIn(film.width / film.height > 2 ? 'whole' : '', film.poster);
-    const facts = [film.older ? 'An earlier version of the bot' : film.best ? 'The best run so far' : day(film.at), film.notes.length ? `${film.notes.length} ${film.notes.length === 1 ? 'note' : 'notes'}` : ''].filter(text => text);
+    const facts = [film.older ? 'An earlier version of the bot' : film.best ? 'The best run so far' : dayWords(film.day), film.notes.length ? `${film.notes.length} ${film.notes.length === 1 ? 'note' : 'notes'}` : ''].filter(text => text);
     const box = button('tile', '', () => { location.hash = `film-${film.id}`; });
     box.append(make('span', 'view', image, make('span', 'long', length(film.seconds))), make('span', 'words', make('b', '', titleOf(film)), make('small', '', facts.join(', '))));
     return box;
@@ -320,7 +320,7 @@ function foldable(element, text) {
 function askItem(ask) {
     const { id, about, quotes, answers, picture, pairs } = ask;
     const shown = page.films.find(one => one.id === ask.film);
-    const said = make('div', 'said', make('h3', '', `${day(ask.at)}, ${shown ? 'about a film' : 'about a live test'}`));
+    const said = make('div', 'said', make('h3', '', `${dayWords(ask.day)}, ${shown ? 'about a film' : 'about a live test'}`));
     if (picture) said.append(pictureIn('', picture, 'What was on the screen at that moment'));
     if (about) said.append(make('p', 'none', about));
     for (const quote of quotes) said.append(...foldable(make('blockquote', '', quote.text), quote.text));

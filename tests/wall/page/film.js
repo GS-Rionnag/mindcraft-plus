@@ -846,7 +846,7 @@ async function open(id) {
     const got = await ask(`/films/${id}`);
     clearTimeout(answers_timer);
     Object.assign(film, got);
-    $('public_film').dataset.public = film.id;
+    $('public_film').dataset.public = `film ${film.id}`;
     dropped = note = null;
     list.forget();
     put($('state'), '');
