@@ -13,6 +13,7 @@ import { ClientBody } from '../../src/body/client_body.js';
 import { ClientLink } from '../../src/body/client_link.js';
 import { HABITS } from '../../src/body/skills/fight.js';
 import { TASKS } from '../../src/body/skills/index.js';
+import { useVersion } from '../../src/utils/mcdata.js';
 import { TaskRunner } from '../../src/body/task_runner.js';
 import { killAll, seconds, sleep, until } from './lib/checks.js';
 import { KEY, driver, endGame, newWorld, press, release, removeWorld, server, startGame, status, type } from './lib/game.js';
@@ -26,6 +27,7 @@ if (args.includes('--plain')) HABITS.criticals = args.splice(args.indexOf('--pla
 const times = args.includes('--times') ? Number(args.splice(args.indexOf('--times'), 2)[1]) : 1;
 
 const link = new ClientLink({ port: RELAY_PORT, token });
+useVersion('26.1'); // the names of all blocks, which ClientAgent gives the skills in play
 const body = new ClientBody(link);
 const runner = new TaskRunner(body, TASKS);
 watchRunner(runner);

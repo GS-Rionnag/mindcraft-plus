@@ -19,6 +19,7 @@ import mindcraftplus.client.control.Vision;
 import mindcraftplus.client.input.InputOut;
 import mindcraftplus.client.link.Link;
 import mindcraftplus.client.motor.Human;
+import mindcraftplus.client.motor.LookRound;
 import mindcraftplus.client.motor.Motor;
 import mindcraftplus.client.motor.OwnSlot;
 import mindcraftplus.client.reader.Everything;
@@ -27,6 +28,7 @@ import mindcraftplus.client.reader.Hurt;
 import mindcraftplus.client.reader.Reader;
 import mindcraftplus.client.reader.Seen;
 import mindcraftplus.client.reader.Sight;
+import mindcraftplus.client.reader.Wanted;
 import mindcraftplus.client.reader.Work;
 import mindcraftplus.client.screen.Screens;
 import net.fabricmc.api.ClientModInitializer;
@@ -65,6 +67,8 @@ public final class MindcraftClient implements ClientModInitializer {
     private static final Motor motor = new Motor();
     private static final Screens screens = new Screens(MindcraftClient::reply);
     private static final Map<Integer, Work> looks = new LinkedHashMap<>();
+    private static final Set<Integer> botLooks = new HashSet<>(); // those of them that nobody waits for once the bot has no control
+    private static Wanted lookedFor;
     private static final Vision vision = new Vision();
     private static final Seen seen = new Seen(vision);
     private static final Hurt hurt = new Hurt();
@@ -162,6 +166,9 @@ public final class MindcraftClient implements ClientModInitializer {
         waitingFor = null;
         sendControl(reason);
         screens.forget("The owner has control.");
+        // or those of a search that was stopped would hold up the next one
+        for (int id : botLooks) if (looks.remove(id) != null) reply(id, error("The owner has control."));
+        botLooks.clear();
         return had_screen;
     }
 
@@ -292,6 +299,7 @@ public final class MindcraftClient implements ClientModInitializer {
     private static void endTick(Minecraft minecraft) {
         if (minecraft.player == null || minecraft.level == null) {
             looks.clear();
+            lookedFor = null;
             return;
         }
         if (!link.connected()) return;
@@ -299,8 +307,11 @@ public final class MindcraftClient implements ClientModInitializer {
         // one at a time, so that several cannot add up to a slow tick
         Map.Entry<Integer, Work> look = looks.isEmpty() ? null : looks.entrySet().iterator().next();
         boolean finished = look != null && look.getValue().tick();
-        if (finished) looks.remove(look.getKey());
-        JsonObject news = seen.tick(minecraft);
+        if (finished) {
+            looks.remove(look.getKey());
+            botLooks.remove(look.getKey());
+        }
+        JsonObject news = seen.tick(minecraft, motor.looksRound());
         // before the state and the answer, so that Node knows what is there when it gets those
         if (news != null) link.send(news);
         if (finished) reply(look.getKey(), look.getValue().result());
@@ -309,6 +320,7 @@ public final class MindcraftClient implements ClientModInitializer {
         state.addProperty("world", seen.world(minecraft));
         state.addProperty("bot", botHasControl);
         state.addProperty("aimed", motor.aimed());
+        state.addProperty("half_view", Math.round(Sight.now().halfWidth()));
         state.addProperty("strikes", motor.strikes());
         state.addProperty("shots", motor.shots());
         state.add("hurt", hurt.tick(minecraft));
@@ -398,7 +410,8 @@ public final class MindcraftClient implements ClientModInitializer {
             case "view" -> {
                 double range = request.get("range").getAsDouble();
                 looks.put(id, vision.seesAll() ? new Everything.Look(Math.clamp(range, 1, 512), names(request), request.has("open") && request.get("open").getAsBoolean(), seen)
-                    : new Sight.Sweep(Math.clamp(range, 1, 128), seen));
+                    : new Sight.Sweep(Math.clamp(range, 1, 128), wanted(names(request), Math.clamp(range, 1, 128)), seen));
+                if (botHasControl && request.has("while_bot")) botLooks.add(id);
                 return null; // answered when it is done
             }
             case "region" -> {
@@ -427,7 +440,8 @@ public final class MindcraftClient implements ClientModInitializer {
         if (!botHasControl) return error("The owner has control.");
         switch (op) {
             case "aim" -> {
-                if (request.has("entity")) motor.aimAt(orders(request));
+                if (request.has("turn")) motor.lookRound(round(request));
+                else if (request.has("entity")) motor.aimAt(orders(request));
                 else if (request.has("yaw")) motor.aimAlong(number(request, "yaw"), number(request, "pitch"));
                 else motor.aimAt(new Vec3(number(request, "x"), number(request, "y"), number(request, "z")),
                     request.has("room") ? Math.clamp(number(request, "room"), 0.005, 1) : AIM_ROOM);
@@ -481,6 +495,13 @@ public final class MindcraftClient implements ClientModInitializer {
     }
 
     /** The names of blocks that are asked for, or null when it is all of them. */
+    /** What is looked for, or null. The same one as before when the search goes on. */
+    private static Wanted wanted(Set<String> names, double range) {
+        if (names == null || names.isEmpty()) lookedFor = null;
+        else if (lookedFor == null || !lookedFor.fits(names, range)) lookedFor = new Wanted(names, range);
+        return lookedFor;
+    }
+
     private static Set<String> names(JsonObject request) {
         if (!request.has("only")) return null;
         Set<String> names = new HashSet<>();
@@ -491,6 +512,12 @@ public final class MindcraftClient implements ClientModInitializer {
     private static BlockPos position(JsonElement element) {
         JsonArray at = element.getAsJsonArray();
         return new BlockPos(at.get(0).getAsInt(), at.get(1).getAsInt(), at.get(2).getAsInt());
+    }
+
+    private static LookRound.Round round(JsonObject request) {
+        return new LookRound.Round(Math.clamp(number(request, "turn"), -720, 720), Math.clamp(number(request, "pitch"), -90, 90),
+            Math.clamp(number(request, "speed"), 10, 1000), Math.clamp(number(request, "varies"), 0, 0.5), Math.clamp(number(request, "drift"), 0, 20),
+            Math.clamp(number(request, "speed_up"), 0.05, 2), Math.clamp(number(request, "slow_down"), 0.1, 2));
     }
 
     private static double number(JsonObject request, String name) {
