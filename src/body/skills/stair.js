@@ -3,7 +3,7 @@ import { isOutside } from '../outside.js';
 import { HOTBAR, aim, placeText, wholeOf } from './hands.js';
 import { distance, flatDistance, settle, yawTo } from './look.js';
 import { CannotDig, FALLS, SOFT, digAll, keysTo } from './mine.js';
-import { placeAgainst } from './place.js';
+import { placeAgainst } from './place_block.js';
 import { travelTo } from './walk.js';
 
 // Digging a way down or up. It is a stair, one block wide and three high, so that one can walk back, never digs what one
