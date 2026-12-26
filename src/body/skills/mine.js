@@ -103,6 +103,9 @@ async function blockAt(ctx, at) {
     return block;
 }
 
+/** Whether sand or gravel lies on a block. When it came down just now it can hide it, which looks as if the block were gone. */
+export const isUnderSand = (memory, [x, y, z]) => FALLS.test(memory.get(x, y + 1, z)?.name);
+
 /** Puts a tool for a block in hand, and gives how many ticks it takes. Throws CannotDig. */
 async function tooledUp(ctx, at, any_tool) {
     const { body } = ctx;
@@ -127,7 +130,8 @@ async function tooledUp(ctx, at, any_tool) {
  * @param {{yaw, pitch}} [options.view] - that has the crosshair on it. Without one it goes to a part of it that is seen.
  * @param {function(Object): Object | null} [options.next] - the view for the block after it. The crosshair goes there as far as
  *   it can stay on this one.
- * @returns {Promise<boolean>} false for one that was gone before it broke, such as sand that fell out of its place.
+ * @returns {Promise<boolean>} false for one that was gone before it broke, such as sand that fell out of its place, and for one
+ *   that sand came down on, which hides it.
  */
 async function digOne(ctx, { at, name }, { cleared = 0, any_tool = false, view = null, next = null } = {}) {
     const { body } = ctx;
@@ -196,7 +200,7 @@ async function digOne(ctx, { at, name }, { cleared = 0, any_tool = false, view =
         part = await body.partOf(at);
         ctx.check();
         // where a block was can be hidden, as in the leaves of a tree. No part of it is left where one was just now
-        if (!now && part.x === undefined && state.target?.entity === undefined) return broke();
+        if (!now && part.x === undefined && state.target?.entity === undefined) return !isUnderSand(body.memory, at) && broke();
         // something walked in between, or the view is a little off. A leaf that is still there after another try goes
         const { block, name: other } = state.target ?? {};
         if (aims && block && SOFT.test(other) && cleared < MAX_CLEARED) {

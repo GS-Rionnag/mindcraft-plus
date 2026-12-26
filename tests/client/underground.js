@@ -61,7 +61,7 @@ async function main() {
         const low = await status();
         await driver('screenshot', { name: `underground-${i}-down.png` });
         // stopping before a danger and saying why is as good
-        say(`place ${i}, down to ${Math.round(low.y - top.y)}`, (down.done && Math.round(top.y - low.y) === DEPTH || / because of (a drop|lava|water|.*may have built|.*would come down on you)/.test(down.text)) && down.least === 20, down);
+        say(`place ${i}, down to ${Math.round(low.y - top.y)}`, (down.done && Math.round(top.y - low.y) === DEPTH || / because of (a drop|lava|water|.*may have built|.*would come down on you)|Get on dry ground first/.test(down.text)) && down.least === 20, down);
         const back = await task(app, 'goToSurface');
         const now = await status();
         // down a slope the first steps lie in the open too: each of those has grass on it

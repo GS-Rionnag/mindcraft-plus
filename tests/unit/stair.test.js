@@ -229,6 +229,14 @@ test('a block that comes back once, as on a server that lags, is dug again', asy
     }
 });
 
+test('gravel that slides over the stone it digs does not make it take that for dug, nor for a block that comes back', async () => {
+    for (const [what, thick] of [['gravel', 3], ['gravel', 4], ['gravel', 5], ['sand', 4]]) for (const yaw of [0, 90, 180, -90]) {
+        const { results: [result], body } = await play(w => w.fill(-14, 63 - thick, -14, 14, 63, 14, what), [down(9)], { start: { yaw } });
+        assert.equal(result.status, 'done', `${what} ${thick}, ${yaw}: ${result.message}`);
+        assert.equal(Number(/(\d+) grass_block/.exec(result.message)[1]), body.broken.filter(text => text.endsWith('grass_block')).length, result.message);
+    }
+});
+
 test('lava that shows while it walks stops it and it goes back', async () => {
     // beside the upper blocks of the third step
     for (const y of [61, 62]) for (const x of [-1, 1]) {

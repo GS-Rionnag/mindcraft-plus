@@ -2,7 +2,7 @@ import { DIRECTIONS, HURTS } from '../path/blocks.js';
 import { isOutside } from '../outside.js';
 import { HOTBAR, aim, placeText, wholeOf } from './hands.js';
 import { distance, flatDistance, settle, yawTo } from './look.js';
-import { CannotDig, FALLS, SOFT, digAll } from './mine.js';
+import { CannotDig, FALLS, SOFT, digAll, isUnderSand } from './mine.js';
 import { placeAgainst } from './place_block.js';
 import { travelTo } from './walk.js';
 
@@ -290,7 +290,7 @@ class Stair {
     }
 
     /** Opens all places of a step, with the button down until they are, and also while sand or gravel comes down. */
-    async openAll(cells) {
+    async openAll(cells, tries = 0) {
         const { ctx } = this;
         let falls = 0; // states until nothing more can have come down
         let fell = 0;
@@ -330,7 +330,7 @@ class Stair {
                     for (let i = 0; i < 2; i++) await ctx.nextState();
                     this.checkLiquid(last.at);
                     const may_fall = mayFall(last.at);
-                    const down = FALLS.test(last.name);
+                    const down = FALLS.test(last.name) || last.hidden;
                     if (down && ++fell > MOST_FALLING) throw new Blocked(`more and more comes down at ${placeText(cells[0])}`);
                     if (!down) times.set(last.at.join(), (times.get(last.at.join()) ?? 0) + 1);
                     falls = down || may_fall ? FALLING : falls - 2;
@@ -342,8 +342,10 @@ class Stair {
                 this.ahead.set(block.at.join(), block.name);
                 this.count(block.at);
                 this.with_tool = block.name;
-            }, fell: block => { last = block; } });
+            }, fell: block => { last = { ...block, hidden: isUnderSand(this.memory, block.at) }; } });
         } catch (error) {
+            // sand that came down a moment ago hides it: that goes first
+            if (error instanceof CannotDig && !FALLS.test(error.block.name) && isUnderSand(this.memory, error.block.at) && tries < MOST_TRIES) return this.openAll(cells, tries + 1);
             if (error instanceof CannotDig) throw new Blocked(`${error.block.name} at ${placeText(error.block.at)}: ${error.message}`);
             throw error;
         }
