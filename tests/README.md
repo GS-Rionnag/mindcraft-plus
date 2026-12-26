@@ -4,10 +4,10 @@ Five kinds, from quick to thorough. None needs a language model or an API key.
 
 | what | where | needs | run with |
 | --- | --- | --- | --- |
-| Unit tests | `unit/` | nothing | `npm test` |
+| Unit tests | `unit/` | nothing | `npm test`. A file that takes over 45 minutes is ended as hung, but on Windows only a hanging test is named and nothing ends: the longest takes up to 14 on a busy machine |
 | In-world tests | `agent/` | a Minecraft world with cheats | `npm run test:agent` |
-| Client test | `client/` | a desktop, see below | `npm run test:client` |
-| Practice courses | `client/courses/` | a desktop | `node tests/client/courses/run.js` |
+| Client test | `client/` | nothing, see below | `npm run test:client` |
+| Practice courses | `client/courses/` | nothing | `node tests/client/courses/run.js` |
 | Challenges | `challenges/` | a Paper server with RCON | `npm run challenge` |
 
 ## Unit tests
@@ -27,11 +27,11 @@ Keep these minimal. A test that asks "can the bot get through this situation" is
 
 Plays through a real Minecraft client with the mod from `client-mod/`: a development client with its own folder
 (`client-mod/run/dev`), offline, in a new flat world, with the real agent and the mock model. A second mod plays the
-owner by calling the window's own input callbacks, so nothing is sent to the operating system. The window opens in the
-background. It takes about four minutes, and leaves screenshots and `agent.log` in that folder.
+owner by calling the window's own input callbacks, so nothing is sent to the operating system. The game has no
+window unless `CLIENT_TEST_WINDOW=1` gives it one, in the background: [client/README.md](client/README.md). It takes about four minutes, and leaves screenshots and `agent.log` in that folder.
 
 `run.js` starts the game once and plays the files in `client/topics/`, one after the other. `npm run test:client -- walk
-owner` plays only those, and `-- --list` names them all. `real_focus` runs only when named: it takes the computer's real
+owner` plays only those, and `-- --list` names them all. `real_focus` runs only when named, and with a window: it takes the computer's real
 focus for a few seconds. To add a test, add a file there; the top of `run.js` says what it exports. `client/lib/` is what
 they share.
 

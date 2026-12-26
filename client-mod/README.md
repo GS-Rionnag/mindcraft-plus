@@ -184,4 +184,4 @@ Dig or build its way, use an anvil, enchanting table or villager, or fight. If y
   `input-only-allowed.txt`.
 - `node tests/client/screens.js --times 5` in the main folder does inventory work in a real client and counts the items.
 - `npm run test:client` in the main folder plays through all of this, outside agents too, in
-  a separate test client. It never touches your instances.
+  a separate test client that has no window. It never touches your instances. `CLIENT_TEST_WINDOW=1` gives it a window.
