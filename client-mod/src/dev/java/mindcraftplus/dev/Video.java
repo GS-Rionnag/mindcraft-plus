@@ -50,7 +50,10 @@ final class Video {
     private static final long JUDGED = SECOND;
     private static final double BEGINS = 0.87; // share of the frames that came, see judge()
     private static final double GOOD = 0.93; // then all pictures are made
-    private static final double BAD = 0.8; // and then half as many. One second in which the game stands is not enough for that
+    private static final double BAD = 0.88; // and then half as many: two pictures missing several times a second are worse to look at
+    private static final double WORST = 0.5; // that one second counts, so that the game may stand still once
+    private static final int COUNTED = 4; // frames that one long frame counts as missing: a fast game may stand still twice in a row
+    private static final int STANDS = 6; // frames. What takes longer than these is no measure of what a picture costs
     private static final long TRIED_AGAIN = 10 * SECOND; // for all of them, after so long. Twice as long after each time that did not last
     private static final long TRIED_AT_MOST = 160 * SECOND;
     private static final long LASTED = 60 * SECOND;
@@ -149,6 +152,9 @@ final class Video {
     private long judged;
     private int frames;
     private int lost;
+    private long drew; // when the frame of a picture began
+    private long work; // of these frames, since it was judged
+    private int drawn;
     private double came = BEGINS;
     private long tries;
     private long waits = TRIED_AGAIN / 2;
@@ -281,6 +287,7 @@ final class Video {
             return false; // the line is slow, not the game
         }
         shows = true;
+        drew = now;
         return true;
     }
 
@@ -299,15 +306,23 @@ final class Video {
 
     private void await(int limit) {
         long step = full * Math.max(1, Math.round((double) SECOND / full / limit));
+        long took = System.nanoTime() - drew;
+        if (drew != 0 && took < STANDS * step) {
+            work += took;
+            drawn++;
+        }
+        drew = 0;
         slot += step;
         frames++;
         long late = System.nanoTime() - slot;
-        if (late > CATCHES_UP * step) {
-            long left_out = late / step;
-            slot += left_out * step;
-            frames += left_out;
-            lost += left_out;
-        }
+        long left_out = 0;
+        // a game that cannot make 60 frames makes one less between two pictures, so that the pictures come evenly
+        if (slot < due && late > step / 2) left_out = 1;
+        // one after the other when it is only a little too slow: one picture missing is hardly seen, two are
+        if (late > CATCHES_UP * step) left_out = Math.max(left_out, late / step - 1);
+        slot += left_out * step;
+        frames += Math.min(left_out, COUNTED);
+        lost += Math.min(left_out, COUNTED);
         for (long left; (left = slot - System.nanoTime()) > 0; ) {
             if (left > SPIN) LockSupport.parkNanos(left - SPIN);
             else Thread.onSpinWait();
@@ -321,8 +336,12 @@ final class Video {
     private void judge(long now) {
         if (now - judged < JUDGED) return;
         judged = now;
-        came += ((frames == 0 ? 0 : 1 - (double) lost / frames) - came) / 6;
-        frames = lost = 0;
+        double share = Math.max(WORST, frames == 0 ? 0 : 1 - (double) lost / frames);
+        // with half the pictures the frames in between are cheap. What the others take says whether there is time for all
+        if (every != full && drawn > 0) share = Math.min(share, (double) drawn * full / work);
+        came += (share - came) / 6;
+        frames = lost = drawn = 0;
+        work = 0;
         if (full > SECOND / 31) return;
         if (every == full && came < BAD) {
             waits = now - since > LASTED ? TRIED_AGAIN : Math.min(2 * waits, TRIED_AT_MOST);
