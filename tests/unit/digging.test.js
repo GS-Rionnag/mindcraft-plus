@@ -271,12 +271,38 @@ test('leaves that somebody put there are not cut open to look for a trunk', asyn
             for (const [x, z] of [[5, 3], [9, 3], [5, 7], [9, 7]]) w.fill(x, 64, z, x, 65, z, 'oak_fence');
             w.fill(5, 66, 3, 9, 67, 7, 'oak_leaves');
         },
+        'a high hedge one step down': w => {
+            w.fill(4, 63, -20, 20, 63, 20, 'air');
+            w.fill(5, 63, 1, 7, 66, 8, 'oak_leaves');
+        },
+        'a hedge 3 high one step down': w => {
+            w.fill(4, 63, -20, 20, 63, 20, 'air');
+            w.fill(5, 63, 1, 6, 65, 8, 'oak_leaves');
+        },
+        'a hedge on the lawn, seen from a raised bed': w => {
+            w.fill(-3, 64, 2, 3, 64, 6, 'grass_block');
+            w.fill(0, 68, 4, 0, 68, 4, 'oak_log');
+            w.fill(-7, 64, 10, 7, 66, 10, 'oak_leaves');
+        },
+        'a hedge right behind a low wall': w => {
+            w.fill(-8, 64, 8, 8, 64, 8, 'cobblestone');
+            w.fill(-8, 64, 9, 8, 66, 9, 'oak_leaves');
+        },
+        'a hedge a step behind a low wall': w => {
+            w.fill(-8, 64, 7, 8, 64, 7, 'cobblestone');
+            w.fill(-8, 64, 9, 8, 66, 9, 'oak_leaves');
+        },
+        'a curtain under a beam': w => {
+            for (const z of [1, 8]) w.fill(5, 64, z, 5, 67, z, 'spruce_log');
+            w.fill(5, 67, 2, 5, 67, 7, 'spruce_log axis=z');
+            w.fill(5, 65, 2, 5, 66, 7, 'oak_leaves');
+        },
     };
     for (const [what, build] of Object.entries(built)) for (const seed of [1, 2, 3]) {
         const { status, body } = await collect(w => {
             w.fill(0, 64, 4, 0, 67, 4, 'oak_log');
             build(w);
-        }, 'wood', 8, { seed });
+        }, 'oak_log', 8, { seed });
         assert.equal(status, 'failed', what);
         assert.ok(walked(body) < 15, `${what}: walked ${walked(body)}`);
         assert.deepEqual(body.broken.filter(text => !text.endsWith('oak_log')), [], what);
