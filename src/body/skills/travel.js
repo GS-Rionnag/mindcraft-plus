@@ -330,7 +330,7 @@ class Traveller {
         }
         if (this.thinking && this._settled()) {
             const { planning, walk_on } = this.thinking;
-            const plan = planning.advance({ ms: this.speed < 0.02 && !walk_on ? REST_MS : THINK_MS });
+            const plan = planning.advance({ ms: this.speed < 0.02 && (!walk_on || this.index >= this.moves.length) ? REST_MS : THINK_MS });
             if (plan) {
                 const end = this._follow(plan);
                 if (end !== undefined) return end;
