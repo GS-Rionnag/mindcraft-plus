@@ -116,11 +116,20 @@ class Stair {
         const places = over(x).flatMap(px => over(z).map(pz => [px, feet, pz]));
         if (places.length === 1) return places[0];
         places.sort((a, b) => Math.hypot(a[0] + 0.5 - x, a[2] + 0.5 - z) - Math.hypot(b[0] + 0.5 - x, b[2] + 0.5 - z));
-        for (const at of places) {
-            const under = [at[0], feet - 1, at[2]];
+        const under = (at) => [at[0], feet - 1, at[2]];
+        const open = places.filter(at => {
             const inside = this.memory.get(...at);
-            if (inside && !isFree(inside) && inside.top >= 1) continue; // a wall it leans on
-            if (carries(this.memory.get(...under) ?? await this.see(under))) return at;
+            return !inside || isFree(inside) || !(inside.top >= 1); // else a wall it leans on
+        });
+        const known = open.find(at => this.memory.get(...under(at)) && carries(this.memory.get(...under(at))));
+        if (known) return known;
+        // something carries it. What it remembers can be from before the ground was made
+        for (const at of open) {
+            try {
+                if (carries(await this.see(under(at)))) return at;
+            } catch (error) {
+                if (!(error instanceof Blocked)) throw error;
+            }
         }
         throw new Blocked('nothing firm is under you');
     }

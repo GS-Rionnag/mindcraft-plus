@@ -5,7 +5,8 @@
 // README.md here says how it works. While no page is open it does nothing at all.
 
 import { Buffer } from 'node:buffer';
-import { readFileSync, realpathSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFileSync, readdirSync, realpathSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import process from 'node:process';
@@ -15,6 +16,7 @@ import { WebSocketServer } from 'ws';
 import { Feedback } from './feedback.js';
 import { Films, sendFilm } from './films.js';
 import { Far, Here } from './machines.js';
+import { LiveVideo } from './video.js';
 import { workspaces } from './orca.js';
 import { commandWords, keyWords, withoutGame, momentWords, outcome, partWords } from './words.js';
 
@@ -28,16 +30,21 @@ const BIG = { fps: 12, now_ms: 250 };
 const MOST_TILES = 1000;
 const SLOW_LINK = 512 * 1024; // bytes on the way to a page, above which it gets no more pictures
 const FILES = { '/': ['index.html', 'text/html'], '/page.js': ['page.js', 'text/javascript'], '/page.css': ['page.css', 'text/css'],
-    '/film': ['film.html', 'text/html'], '/film.js': ['film.js', 'text/javascript'], '/film.css': ['film.css', 'text/css'], '/make.js': ['make.js', 'text/javascript'], '/seen.js': ['seen.js', 'text/javascript'] };
+    '/film': ['film.html', 'text/html'], '/film.js': ['film.js', 'text/javascript'], '/video.js': ['video.js', 'text/javascript'], '/film.css': ['film.css', 'text/css'], '/make.js': ['make.js', 'text/javascript'], '/seen.js': ['seen.js', 'text/javascript'] };
 // workspaces that build tools: what they run is a check of those, whatever the bot does in it
 const TOOL_MAKERS = (process.env.TEST_WALL_TOOLS ?? 'test-wall,test-client').split(',');
 const MOST_BODY = 4 * 1024 * 1024; // words, with the one picture they are about
 const MOST_NOTE = 24 * 1024 * 1024; // with the pictures that were drawn on
 const HEADERS = { 'content-security-policy': "default-src 'self'; img-src 'self' blob: data:; frame-ancestors 'none'", 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' };
 
+// an open page loads itself anew when the server that comes back has other files
+const VERSION = readdirSync(path.join(here, 'page')).sort().reduce((hash, name) => hash.update(readFileSync(path.join(here, 'page', name))), createHash('sha256')).digest('hex').slice(0, 12);
+
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const folder = (text) => String(text ?? '').replaceAll('\\', '/').toLowerCase().replace(/\/$/, '');
 const whoseName = (text) => String(text).replaceAll(/[^A-Za-z0-9]/g, '_');
+/** Whether the test can be opened as a smooth video. null if its branch is older than that: only the machine without a screen has it at all. */
+const givesVideo = ({ name }, { live, test }) => live && test && test.video === undefined && name !== 'here' ? null : !!(live && test?.video);
 
 /** Any picture as a small JPEG. */
 async function small(body, width) {
@@ -66,6 +73,7 @@ export class Wall {
         this.who = who;
         this.films = films;
         this.mail_at = 0;
+        this.video = new LiveVideo(this);
         this.runs = new Map(); // key: {machine, run, now, view, watched}
         this.order = [];
         this.pages = new Map(); // socket: {tiles: {key: width}, big: key, told: what it was told of each run}
@@ -167,7 +175,7 @@ export class Wall {
             doing: run.state === 'runs' ? momentWords(known, now) : null, ...whose, why: instead ? null : why,
             tool: run.test?.tool ?? (!!tool || TOOL_MAKERS.some(name => whose.whose === name.replaceAll(/[_-]+/g, ' '))),
             queued: run.queued, started: run.started, first: run.kind === 0, last: run.kind === 3, passed: told?.passed ?? 0, failed: told?.failed ?? 0,
-            game: run.game ?? !withoutGame(run.command), sees: run.live || machine.windows && !elsewhere ? 'live' : run.shot_at ? 'shot' : null, told: !!(run.test || run.log?.lines.length), ...ended,
+            game: run.game ?? !withoutGame(run.command), sees: run.live || machine.windows && !elsewhere ? 'live' : run.shot_at ? 'shot' : null, told: !!(run.test || run.log?.lines.length), video: givesVideo(machine, run), ...ended,
         };
     }
 
@@ -222,7 +230,8 @@ export class Wall {
         let wanted = null;
         for (const { tiles, big } of this.pages.values()) {
             if (!tiles[key]) continue;
-            const { fps, now_ms } = big === key ? BIG : TILE;
+            // while the video comes, single pictures are only there for when it breaks off
+            const { fps, now_ms } = big === key && !this.video.comes(key) ? BIG : TILE;
             wanted = { width: Math.max(tiles[key], wanted?.width ?? 0), fps: Math.max(fps, wanted?.fps ?? 0), now_ms: Math.min(now_ms, wanted?.now_ms ?? Infinity) };
         }
         return wanted;
@@ -260,17 +269,21 @@ export class Wall {
     _watchState(entry) {
         return this._while(entry, async ({ now_ms }) => {
             if (!entry.run.live) return 2000;
-            const now = await entry.machine.now(entry.run.id);
-            entry.now = now;
-            entry.view = this._view(entry);
-            const moment = this._moment(entry);
-            if (!same(entry.moment_told, moment)) {
-                entry.moment_told = moment;
-                for (const [socket, { tiles }] of this.pages) if (tiles[entry.key]) this._send(socket, { now: { key: entry.key, ...moment } });
-            }
-            for (const [socket, page] of this.pages) if (page.big === entry.key) this._tellBig(socket, page);
+            if (!this.video.tells(entry.key)) this._isNow(entry, await entry.machine.now(entry.run.id));
             return now_ms;
         });
+    }
+
+    /** What the test says it does now goes to all who look at it. */
+    _isNow(entry, now) {
+        entry.now = now;
+        entry.view = this._view(entry);
+        const moment = this._moment(entry);
+        if (!same(entry.moment_told, moment)) {
+            entry.moment_told = moment;
+            for (const [socket, { tiles }] of this.pages) if (tiles[entry.key]) this._send(socket, { now: { key: entry.key, ...moment } });
+        }
+        for (const [socket, page] of this.pages) if (page.big === entry.key) this._tellBig(socket, page);
     }
 
     _moment({ view, now }) {
@@ -302,13 +315,16 @@ export class Wall {
     connect(socket) {
         const page = { tiles: {}, big: null, told: new Map() };
         this.pages.set(socket, page);
+        this._send(socket, { version: VERSION });
         this._wake();
         this._tellFeedback(socket);
         this._tellRuns();
         socket.on('message', data => {
-            let message;
-            try { message = JSON.parse(data.toString()); } catch { return; }
-            if (message.look) this._pageLooks(socket, page, message.look);
+            // whatever else comes must not end the server
+            try {
+                const { look } = JSON.parse(data.toString()) ?? {};
+                if (look) this._pageLooks(socket, page, { tiles: look.tiles ?? {}, big: look.big ?? null });
+            } catch { /* not ours */ }
         });
         socket.on('close', () => {
             this.pages.delete(socket);
@@ -461,9 +477,13 @@ export function serve(wall, port) {
         return res.writeHead(404, HEADERS).end();
     }
 
-    const sockets = new WebSocketServer({ server, path: '/live', maxPayload: 100000, verifyClient: ({ req }) => ours(req, true) });
-    sockets.on('error', () => {}); // the server below tells it
-    sockets.on('connection', socket => wall.connect(socket));
+    const sockets = new WebSocketServer({ noServer: true, maxPayload: 100000, perMessageDeflate: false });
+    server.on('upgrade', (req, socket, head) => {
+        socket.on('error', () => {}); // whoever is refused may be gone before the answer
+        const connect = { '/live': page => wall.connect(page), '/video': page => wall.video.connect(page) }[req.url];
+        if (!connect || !ours(req, true)) return socket.end(`HTTP/1.1 ${connect ? '401 Unauthorized' : '404 Not Found'}\r\n\r\n`);
+        sockets.handleUpgrade(req, socket, head, connect);
+    });
     return new Promise((resolve, reject) => {
         server.once('error', reject);
         server.listen(port, '127.0.0.1', () => resolve(server));

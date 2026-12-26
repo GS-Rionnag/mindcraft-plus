@@ -25,10 +25,7 @@ const BESIDE = 1.05; // from the middle of a block to that of the one in front o
 const WAY_CLEARED = 12; // leaves taken out of one way
 const MAX_CLEARED = 5; // things taken away to get at one block, one behind the other
 const FALL_STATES = 14; // until a drop has come down two blocks
-const CROWN = 2; // blocks from a trunk to the leaves furthest from it
 const LEAVES_WITHIN = 8; // blocks
-const MOST_CROWNS = 4; // that it looks into for a trunk
-const CROWN_LAYERS = 2; // of a tree that show at least. A roof can be flat
 const VEIN = 3; // blocks. Where one cannot be got to, those this near cannot either
 const COMES_DOWN = 14; // states until the sand over one that broke lies in its place
 const AT_ONCE = 10; // blocks dug before their drops are fetched
@@ -328,8 +325,6 @@ class Collecting {
         this.skipped = new Map(); // key: why
         this.hidden = new Map(); // of those, what may show once other blocks are gone: key: how many were broken then
         this.trees = []; // that it began: {last, logs}, the log dug last and the places of all
-        this.no_trunks = []; // where it looked for one behind leaves
-        this.no_crowns = new Set(); // places of leaves that belong to no tree
         this.peeked = new Set(); // places looked at for more, by key
         this.rounded = new Set(); // blocks dug that it went up to for that, by key
         this.broken = 0;
@@ -660,82 +655,11 @@ class Collecting {
         this.recallNear(await ctx.nextState());
     }
 
-    /**
-     * Whether leaves can be those of a tree. They hang on its trunk, so what lies on the ground or against anything else is a hedge
-     * or a roof that somebody built, which is not to be cut open. A tree that touches a slope is taken for one too.
-     */
-    isCrown(leaves) {
-        const { memory } = this.ctx.body;
-        const isOther = (at) => {
-            const block = memory.get(...at);
-            return block?.top !== undefined && !isLeaves(block.name) && !isLog(block.name);
-        };
-        const sides = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-        const lies = ([x, y, z]) => isOther([x, y - 1, z]) || isOther([x, y + 1, z])
-            // the ground under it does not show, but that beside it does
-            || sides.some(([dx, dz]) => isOther([x + dx, y, z + dz]) || isOther([x + dx, y - 1, z + dz]) && !isLeaves(memory.get(x + dx, y, z + dz)?.name));
-        return new Set(leaves.map(({ at }) => at[1])).size >= CROWN_LAYERS && !leaves.some(({ at }) => lies(at));
-    }
-
-    /** Whether nothing seen speaks against standing there: no water, lava or drop. */
-    canStandAt({ x, y, z }) {
-        const { memory } = this.ctx.body;
-        return [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].every(([dx, dz]) => {
-            const { height } = this.landing({ x: x + dx, y, z: z + dz });
-            const under = memory.get(Math.floor(x + dx), Math.floor(height + 0.01) - 1, Math.floor(z + dz));
-            return Math.abs(height - y) < 1.1 && !under?.liquid && under?.name !== 'lava';
-        });
-    }
-
     /** Adds a log that was dug to its tree. The logs of one touch each other, and it can have begun it at two ends. */
     toTree(log) {
         const own = this.trees.filter(({ logs }) => logs.some(at => touch(at, log.at)));
         this.trees = this.trees.filter(tree => !own.includes(tree));
         this.trees.push({ last: log, logs: [...own.flatMap(({ logs }) => logs), log.at] });
-    }
-
-    /** Leaves near here that belong to none of the trunks it dug have one of their own, though they hide it: goes there, and in if need be. @returns whether there were any. */
-    async lookBehindLeaves() {
-        const { ctx } = this;
-        const { memory } = ctx.body;
-        if (!this.trees.length || this.no_trunks.length >= MOST_CROWNS) return false;
-        const state = await ctx.nextState();
-        const [cx, cy, cz] = [state.x, state.y, state.z].map(Math.floor);
-        const own = [...this.trees.flatMap(({ logs }) => logs), ...this.no_trunks];
-        const leaves = [];
-        for (let x = cx - LEAVES_WITHIN; x <= cx + LEAVES_WITHIN; x++) for (let z = cz - LEAVES_WITHIN; z <= cz + LEAVES_WITHIN; z++) {
-            if (own.some(at => Math.max(Math.abs(at[0] - x), Math.abs(at[2] - z)) <= CROWN)) continue;
-            for (let y = cy; y < cy + 6; y++) {
-                const name = memory.get(x, y, z)?.name;
-                if (name && isLeaves(name) && this.wanted(name.replace('_leaves', '_log'))) leaves.push({ at: [x, y, z], x: x + 0.5, z: z + 0.5 });
-            }
-        }
-        let crown = null;
-        for (;;) {
-            const left = leaves.filter(({ at }) => !this.no_crowns.has(key(at)));
-            if (!left.length) return false;
-            const near = left.reduce((best, leaf) => flatDistance(leaf, state) < flatDistance(best, state) ? leaf : best);
-            crown = leaves.filter(leaf => flatDistance(leaf, near) <= 2 * CROWN);
-            if (this.isCrown(crown)) break;
-            for (const { at } of crown) this.no_crowns.add(key(at));
-        }
-        const middle = (axis) => crown.reduce((sum, leaf) => sum + leaf[axis], 0) / crown.length;
-        const foot = { x: middle('x'), y: cy, z: middle('z') };
-        this.no_trunks.push([foot.x, foot.y, foot.z].map(Math.floor)); // once each
-        if (!this.canStandAt(foot)) return false;
-        const problem = await travelTo(ctx, { name: 'the next tree', point: foot }, CROWN + 1.5, SEARCH);
-        await ctx.body.hold([]);
-        if (problem) return false;
-        this.recallNear(await ctx.nextState());
-        if (this.best(ctx.body.state)) return true;
-        await aim(ctx, { ...foot, y: foot.y + 0.3 });
-        this.recallNear(await ctx.nextState());
-        if (this.best(ctx.body.state)) return true;
-        await this.clearWay(foot);
-        await travelTo(ctx, { name: 'the next tree', point: foot }, 0.8, SEARCH);
-        await ctx.body.hold([]);
-        this.recallNear(await ctx.nextState());
-        return true;
     }
 
     /** A vein can go on round the corner of the last block dug, out of view from here: goes up to it and looks. */
@@ -840,9 +764,6 @@ class Collecting {
         const found = this.best(state) ?? await this.view();
         if (found) return found;
         if (this.again()) return this.best(state); // before turning all round for others
-        await this.lookBehindLeaves();
-        state = await ctx.nextState();
-        if (this.best(state)) return this.best(state);
         const pitch = Math.max(0, Math.min(25, state.pitch));
         for (let i = 1; i < LOOKS_AROUND; i++) {
             await ctx.body.aimAlong(state.yaw + i * 360 / LOOKS_AROUND, pitch);
@@ -850,8 +771,6 @@ class Collecting {
             const seen = await this.view();
             if (seen) return seen;
         }
-        // it can have seen the leaves of another tree only now
-        if (await this.lookBehindLeaves()) return this.find();
         return null;
     }
 
