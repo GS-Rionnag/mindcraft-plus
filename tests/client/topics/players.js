@@ -136,7 +136,7 @@ async function followed(play, { most = 14, end = 6, passes = false, paced = fals
     if (paced) console.log(`      it stood still ${stops} times while they walked`);
     const good = !early && !stops && (!passes || seen.least < 2) && seen.least >= BODY && seen.most <= most && last <= end && !now.down.length;
     if (good) console.log(`      ${numbers}`);
-    else console.log(seen.path.slice(0, 60).map(line => `        ${line}`).join('\n'));
+    else console.log(seen.path.filter((_, i) => i % 3 === 0).map(line => `        ${line}`).join('\n'));
     return good ? null : `${numbers}, held ${now.down}${early ? `, ended early: ${flat(early.text)}` : ''}`;
 }
 
