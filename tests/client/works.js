@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import path from 'node:path';
 import process from 'node:process';
 import { AGENT, connected, startAgent } from './lib/agent.js';
-import { check, count, killAll, seconds, sleep } from './lib/checks.js';
+import { check, count, killAll, seconds, sleep, until } from './lib/checks.js';
 import { driver, endGame, focus, newWorld, removeWorld, server, startGame, status } from './lib/game.js';
 import { connectApp } from './lib/outside.js';
 import { game, removeTemp, root } from './lib/places.js';
@@ -39,9 +39,19 @@ async function blocks(x) {
 
 let places = 0;
 
+/** Waits until the mod told of a block here: on a busy machine the ground of a new place can take longer than the bot stands there. */
+const seesBlock = (what, after, holds) => until(what, () => {
+    for (; after < relay.from_mod.length; after++) {
+        const { event, cells } = relay.from_mod[after].message;
+        for (let i = 0; event === 'seen' && i < cells.length; i += 4) if (holds(cells[i + 1], cells[i + 2], cells[i + 3])) return true;
+    }
+    return false;
+}, 60);
+
 async function walk(app, name, change, picture) {
     const { build, goal, back, hotbar } = SCENES[name], x = 256 * ++places;
     await app.call('stop');
+    await focus(); // when the bot lets go, a game without the focus stands still
     await server('gamemode creative @a');
     await server(`forceload add ${x - HALF} -8 ${x + HALF} 40`);
     await server(`tp @a ${x + 0.5} ${F + 12} -6 180 -80`); // where it sees nothing of what is built
@@ -52,7 +62,9 @@ async function walk(app, name, change, picture) {
     await server('clear @a');
     for (const item of hotbar) await server(`give @a ${item} 1`);
     await server('effect give @a saturation infinite 0 true');
+    const built = relay.from_mod.length;
     await server(`tp @a ${x + 0.5} ${F} 0.5 0 5`);
+    await seesBlock('the bot to see the ground before it', built, (at_x, y, z) => Math.abs(at_x - x) < 3 && y === F - 1 && z > 2 && z < 9);
     await server('gamemode survival @a');
     await app.call('resume', { restart_task: false });
     await sleep(picture ? 11000 : 800); // what stands in the chat fades
@@ -60,6 +72,9 @@ async function walk(app, name, change, picture) {
     if (back) { // it gets to know the ridge from both sides, as who came by there before
         for (const [z, yaw] of [[3, 0], [34, 180]]) for (const at of [-45, -15, 15, 45]) {
             await server(`tp @a ${x + at + 0.5} ${F} ${z}.5 ${yaw} 5`);
+            // the side of the ridge that is turned to it. Its middle was seen from the place before too, but not these blocks
+            const side = z < 14 ? [14, 14] : [15, 17];
+            await seesBlock('the bot to see the ridge from there', built, (at_x, y, at_z) => Math.abs(at_x - x - at) < 3 && y >= F && y < F + 3 && at_z >= side[0] && at_z <= side[1]);
             await sleep(1200);
         }
         await server(`tp @a ${there[0] + 0.5} ${F} ${there[2] + 0.5} 180 5`);
