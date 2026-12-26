@@ -63,7 +63,7 @@ const FAR = 14; // blocks to the place on its way whose direction it goes in
 const LEFT = 10; // blocks to the goal from which on it begins none, and it ends one at half of that
 const CLEAR = 4; // blocks over the feet that nothing may be in: a jump hits a lower roof
 const NEAR_HOLE = 4; // blocks to a drop within which it has none
-const ASKEW = 12; // degrees by which the view may be off the way when one begins
+const ASKEW = 35; // degrees by which the view may be off the way when one begins. It rests for long, and is seldom just on it
 const PATIENCE = 8; // ticks in a row that one may cost too much before it is broken off
 const JERK = 20; // and ticks that count for three such, as when a slip would end over ground nobody has seen. What counts is a second off, and it can go back until then
 const UNSEEN = 0.05; // half hearts that ground nobody has seen counts for
@@ -346,7 +346,7 @@ export class CalmPlanner extends Planner {
         }
         if (!going) {
             const off = wrap(wrist.yaw - way_on);
-            if (!now.on_ground || Math.abs(off) > ASKEW) return best;
+            if (Math.abs(off) > ASKEW) return best;
             style.begin(t, off);
             if (!style.now) return best;
             this.heading = way_on;

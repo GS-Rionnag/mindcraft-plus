@@ -11,10 +11,10 @@
         "moods: what each mood does to the chance, the degrees and the rest. Danger, a drop, a roof and little health switch habits off in every mood."
     ],
     "slower": 4,
-    "ahead": 6.5,
-    "wide": 1,
+    "ahead": 5,
+    "wide": 0.8,
     "rest": [2, 24],
-    "spells": { "on": [160, 440], "off": [50, 200] },
+    "spells": { "on": [160, 440], "off": [40, 140] },
     "habits": {
         "weave": { "weight": 6, "sides": [3, 8], "degrees": [10, 22], "hold": [1, 14], "turn": [11, 19], "jump": true, "tired": 0.45, "fresh": 160 },
         "slant": { "weight": 1.5, "sides": [1, 2], "degrees": [8, 18], "hold": [22, 50], "turn": [12, 20], "jump": true, "tired": 0.2, "fresh": 300 },
