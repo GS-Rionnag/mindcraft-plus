@@ -333,7 +333,13 @@ public final class DevDriver implements ClientModInitializer {
                     } else if (op.equals("tape")) {
                         tape(minecraft, request, answer, out);
                         if (!request.has("stop")) continue;
-                    } else if (op.equals("video")) Video.start(request);
+                    } else if (op.equals("video")) {
+                        try {
+                            Video.start(request);
+                        } catch (OutOfMemoryError e) { // the test goes on without it
+                            throw new IllegalStateException("no memory for a video", e);
+                        }
+                    }
                     else if (op.equals("screenshot") && Drawing.WINDOWLESS) {
                         // it has to be drawn first. The answer comes when it is taken, and other requests go on meanwhile
                         minecraft.execute(() -> {
@@ -529,6 +535,7 @@ public final class DevDriver implements ClientModInitializer {
             }
             // how evenly it ran since this was last asked
             case "pace" -> {
+                answer.add("video", Video.rate());
                 answer.add("frames", frame_pace.take());
                 answer.add("ticks", tick_pace.take());
                 answer.add("server", server_pace.take());
