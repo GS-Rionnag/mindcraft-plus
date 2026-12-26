@@ -122,7 +122,9 @@ net/minecraft/client/multiplayer/ClientChunkCache.hasChunk
 net/minecraft/client/multiplayer/ClientLevel.dimension
 net/minecraft/client/multiplayer/ClientLevel.entitiesForRendering
 net/minecraft/client/multiplayer/ClientLevel.getBlockState
+net/minecraft/client/multiplayer/ClientLevel.getBrightness
 net/minecraft/client/multiplayer/ClientLevel.getChunkSource
+net/minecraft/client/multiplayer/ClientLevel.getMaxLocalRawBrightness
 net/minecraft/client/multiplayer/ClientLevel.getMinSectionY
 net/minecraft/client/multiplayer/ClientLevel.isInsideBuildHeight
 net/minecraft/client/multiplayer/MultiPlayerGameMode.getPlayerMode
@@ -284,6 +286,7 @@ net/minecraft/world/item/trading/MerchantOffers.get
 net/minecraft/world/item/trading/MerchantOffers.size
 net/minecraft/world/level/BlockGetter.traverseBlocks
 net/minecraft/world/level/GameType.getName
+net/minecraft/world/level/LightLayer.SKY
 net/minecraft/world/level/block/Blocks.END_GATEWAY
 net/minecraft/world/level/block/Blocks.END_PORTAL
 net/minecraft/world/level/block/Blocks.POWDER_SNOW

@@ -218,6 +218,13 @@ OutsideAgents ─────┘                  src/body/skills/              
   what is still to go, for lava can show behind the last one. `skills/line.js` finds the view that goes through the most of
   them one behind the other, and how far the view may lean to the next while this one still cracks. The game waits 5 ticks
   after each block, and the view moves in those. `node tests/client/digging.js` measures the ticks from a break to the next crack.
+- `skills/stair.js` digs down and gets up to the surface, always by a stair: never what the player stands on, and each block
+  comes into view before the next step. What it may dig is the list `NATURAL`; anything else may be somebody's build.
+  What it may not dig is also a block that holds a torch, a door or the like (`heldBy`). `skills/place_block.js` places one block
+  against a side of another, for other skills to use. When lava or water comes in it stops for good: from a stair down it
+  climbs out, and above a stair up it closes the hole, since lava runs down after one. Its report says which of them worked.
+- `outside.js` tells whether the player is out in the open, from `sky` in the state (the daylight where its eyes are) and what
+  was seen around it. `skills/pit.js` tells the foot of a pit or ravine from that. `body.way_out` is where it last was so, which is the way out of a cave or mine it went into.
 - `skills/screen.js` is the hands in an inventory screen. `Work` compares every click with what the game's rules make of it
   (`afterClick`), and after a misclick puts down what is on the cursor and looks again. `inScreen` closes the screen
   whatever happens. `container.js` gets to a chest, table or furnace and opens it, `items.js` equips, discards and uses
@@ -344,6 +351,12 @@ OutsideAgents ─────┘                  src/body/skills/              
 - The way it swam is sure, and what it remembers may be gone. Air it saw only before it set off does not replace that way,
   and air beside or under water is taken as unseen, for the water would have flowed there.
 - After a task `TaskRunner` lets go of all keys, except in deep water, where it holds jump. After a stop it never does.
+- What it remembers may lead the way. But a jump, or a drop of more than a block, needs a landing that it saw in the last 5
+  minutes, since it was last away (dead, in another world, not in the game), and since anything within 2 blocks of it was seen
+  to change. `_checkLanding` asks the mod in every state on the way there whether any other landing is in view (`blocksAt`).
+  If not, there is a short glance from 2 blocks before the edge: down no lower than shows the landing, and up again as soon as
+  it is seen (`_overEdge`), but at first only by 5.5 degrees, since more is a nod. While it is not seen, it slows down, sneaks up
+  to the edge and does not leave the ground. Steps of one block get no look.
 - On an edge with a drop that hurts, `travel` turns while it sneaks, and does not jump while it still slides to the side. In
   the air it works out where it comes down with the keys it holds, and steers back to the way when that is beside it.
 - A plan begins at the middle of a block, and the player may hang half over its edge, or have moved on while it thought. With
