@@ -34,6 +34,9 @@ export function yesToFilm(shown, listed, run) {
     return yes?.key && typeof yes.what === 'string' && yes.texts === filmTextsHash(listed, run) ? { key: yes.key, sha: yes.what } : null;
 }
 
+/** Which films may be copied: the hash each file must have, and its id. */
+export const filmsAllowed = (shown) => new Map(Object.entries(shown).filter(([name, yes]) => name.startsWith('film ') && yes?.key && /^[0-9a-f]{64}$/.test(yes.what)).map(([name, { what }]) => [what, name.slice(5)]));
+
 export const yesToWish = (shown, wish) => !!shown[`wish ${wishHash(wish)}`]?.key;
 
 /**

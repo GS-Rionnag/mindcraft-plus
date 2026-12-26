@@ -13,21 +13,17 @@ import { fileURLToPath } from 'node:url';
 import { namesIn } from './public_words.js';
 
 export const public_folder = process.env.TEST_PUBLIC_DIR || path.join(process.env.LOCALAPPDATA || path.join(homedir(), '.local/share'), 'mindcraft-plus-tests', 'public');
-
-/** What the public program is told of the environment it is started from, in which there may be keys: only what it needs. */
-export function publicEnv(env) {
-    return Object.fromEntries(Object.entries(env).filter(([name]) => /^(?:SystemRoot|PATH|LOCALAPPDATA|USERPROFILE|USERNAME|TEMP|TEST_\w+)$/i.test(name)));
-}
 const FIRST = { on: true, shown: {}, names: [], places: [], own: [] };
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..');
+export const docs = ['README.md', 'AGENTS.md', 'docs/ARCHITECTURE.md', 'docs/FORK.md', 'tests/README.md', 'tests/wall/README.md', 'tests/client/README.md', 'client-mod/README.md'].map(name => path.join(root, name));
 
 let ordinary = null;
 /** The small words of this repository's own texts. They are public, so a name that is one of them tells nothing. */
 function ordinaryWords() {
     if (ordinary) return ordinary;
     ordinary = new Set();
-    for (const name of ['README.md', 'AGENTS.md', 'docs/ARCHITECTURE.md', 'docs/FORK.md', 'tests/README.md', 'tests/wall/README.md', 'tests/client/README.md', 'client-mod/README.md']) {
-        try { for (const [word] of readFileSync(path.join(root, name), 'utf8').matchAll(/(?<![\w-])\p{L}\p{Ll}+(?![\w-])/gu)) ordinary.add(word.toLowerCase()); } catch { /* then without it */ }
+    for (const file of docs) {
+        try { for (const [word] of readFileSync(file, 'utf8').matchAll(/(?<![\w-])\p{L}\p{Ll}+(?![\w-])/gu)) ordinary.add(word.toLowerCase()); } catch { /* then without it */ }
     }
     return ordinary;
 }
@@ -42,9 +38,10 @@ export class PublicState {
     _file(name) { return path.join(this.dir, name); }
 
     _write(name, value) {
-        mkdirSync(this.dir, { recursive: true });
         const fresh = this._file(`${name}.${process.pid}`);
-        writeFileSync(fresh, JSON.stringify(value, null, 1));
+        const write = () => writeFileSync(fresh, JSON.stringify(value, null, 1));
+        // the public program may not make folders, and need not
+        try { write(); } catch (error) { if (error.code !== 'ENOENT') throw error; mkdirSync(this.dir, { recursive: true }); write(); }
         renameSync(fresh, this._file(name));
     }
 

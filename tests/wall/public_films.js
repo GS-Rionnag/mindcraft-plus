@@ -1,19 +1,12 @@
 // The films and pictures that everyone gets: copies with nothing in them but what one sees, under names made from what is in them.
+// public_copies.js makes the copies of films. The page only reads them, since it may start no other program and so no ffmpeg.
 
 import { Buffer } from 'node:buffer';
-import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createReadStream, createWriteStream, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { Readable, Transform } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
-import { frames } from './mp4.js';
 
-const MOST_FILM = 500 * 1024 * 1024; // Cloudflare keeps none that is larger than 512 MB
-const FREE = 5 * 1024 ** 3; // that has to stay on the disk
-const FFMPEG_MS = 120000;
-
-const nameFor = (hash) => hash.digest('hex').slice(0, 32);
+export const nameFor = (hash) => hash.digest('hex').slice(0, 32);
 
 /**
  * A JPEG with only what is needed to draw it: no comments, no place, camera or program. null if it is none, or wider than allowed.
@@ -44,94 +37,45 @@ export function cleanJpeg(data, widest = Infinity) {
 
 export const pictureName = (body) => nameFor(createHash('sha256').update(body));
 
-function ffmpeg(args) {
-    return new Promise((resolve, reject) => {
-        execFile('ffmpeg', ['-nostdin', '-y', '-loglevel', 'error', ...args], { windowsHide: true, timeout: FFMPEG_MS }, error => error ? reject(error) : resolve());
-    });
-}
-
+/** The copies as they are on the disk. */
 export class PublicFilms {
     constructor(dir) {
         this.dir = dir;
+        this.at = null; // which list was read
+        this._empty();
+        this.refresh();
+    }
+
+    _empty() {
         this.kept = new Map(); // what it is of: {id, poster, width, height, times, end, size}
-        this.failed = new Map(); // what it is of: when
         this.files = new Map(); // name: {file, size}
         this.posters = new Map(); // name: Buffer
-        this.busy = null;
-        mkdirSync(dir, { recursive: true });
-        for (const name of readdirSync(dir)) if (name.startsWith('new-')) rmSync(path.join(dir, name), { force: true });
-        try {
-            for (const [of, entry] of JSON.parse(readFileSync(path.join(dir, 'films.json'), 'utf8'))) this._add(of, entry);
-        } catch { /* none yet */ }
     }
 
     _file(name) { return path.join(this.dir, name); }
 
     _add(of, entry) {
         const { size } = statSync(this._file(`${entry.id}.mp4`));
-        this.posters.set(entry.poster, readFileSync(this._file(`${entry.poster}.jpg`)));
+        this.posters.set(entry.poster, this.posters.get(entry.poster) ?? readFileSync(this._file(`${entry.poster}.jpg`)));
         this.files.set(entry.id, { file: this._file(`${entry.id}.mp4`), size });
         this.kept.set(of, entry);
     }
 
-    _save() { writeFileSync(this._file('films.json'), JSON.stringify([...this.kept])); }
+    /** Reads the list if there is a new one. Says whether there was. */
+    refresh() {
+        let at, list;
+        try {
+            const { mtimeMs, size } = statSync(this._file('films.json'));
+            at = `${mtimeMs} ${size}`;
+            if (at === this.at) return false;
+            list = JSON.parse(readFileSync(this._file('films.json'), 'utf8'));
+        } catch { return false; } // none yet, or it is being written
+        this.at = at;
+        this._empty();
+        for (const [of, entry] of list) try { this._add(of, entry); } catch { /* its file is gone */ }
+        return true;
+    }
 
     /** The copy of a film, or null while there is none. */
     get(of) { return this.kept.get(of) ?? null; }
-
-    /**
-     * Makes the copy of a film. One at a time.
-     * @param {string} of - what the film is known by. Another film has another.
-     * @param {() => Promise<ReadableStream>} open - gives the film.
-     * @param {string} sha - the hash its file must have. Another film under the same name is not the one that was allowed.
-     */
-    async make(of, open, sha) {
-        if (this.kept.has(of) || Date.now() - (this.failed.get(of) ?? 0) < 600000) return;
-        const [raw, clean, still] = ['new-raw.mp4', 'new-clean.mp4', 'new-poster.jpg'].map(name => this._file(name));
-        try {
-            const { bavail, bsize } = statfsSync(this.dir);
-            if (bavail * bsize < FREE + MOST_FILM) throw new Error('the disk is nearly full');
-            let length = 0;
-            const whole = createHash('sha256');
-            const limit = new Transform({ transform(part, _, done) {
-                length += part.length;
-                whole.update(part);
-                done(length > MOST_FILM ? new Error('the film is too large') : null, part);
-            } });
-            await pipeline(Readable.fromWeb(await open()), limit, createWriteStream(raw));
-            if (whole.digest('hex') !== sha) throw new Error('it is not the one that was allowed');
-            // only what one sees: no sound, no title, no chapters, nothing on how and where it was made
-            await ffmpeg(['-i', raw, '-map', '0:v:0', '-c', 'copy', '-map_metadata', '-1', '-map_chapters', '-1', '-fflags', '+bitexact', '-movflags', '+faststart', clean]);
-            const about = frames(clean);
-            if (!about) throw new Error('the film cannot be read');
-            await ffmpeg(['-ss', String(about.end * 0.4), '-i', clean, '-frames:v', '1', '-vf', 'scale=\'min(960,iw)\':-2', '-q:v', '4', still]);
-            const poster = cleanJpeg(readFileSync(still))?.body;
-            if (!poster) throw new Error('the film has no picture');
-            const hash = createHash('sha256');
-            for await (const part of createReadStream(clean)) hash.update(part);
-            const [id, poster_id] = [nameFor(hash), pictureName(poster)];
-            writeFileSync(this._file(`${poster_id}.jpg`), poster);
-            renameSync(clean, this._file(`${id}.mp4`));
-            this._add(of, { id, poster: poster_id, ...about });
-            this._save();
-        } catch (error) {
-            this.failed.set(of, Date.now());
-            console.error(`A film cannot be shown on the public page: ${error.message}`); // here only
-        } finally {
-            for (const file of [raw, clean, still]) rmSync(file, { force: true });
-        }
-    }
-
-    /** Lets go of all films but these. */
-    keepOnly(wanted) {
-        const gone = [...this.kept].filter(([of]) => !wanted.has(of));
-        if (!gone.length) return;
-        for (const [of] of gone) this.kept.delete(of);
-        const used = new Set([...this.kept.values()].flatMap(({ id, poster }) => [id, poster]));
-        for (const [, { id, poster }] of gone) {
-            if (!used.has(id)) { this.files.delete(id); rmSync(this._file(`${id}.mp4`), { force: true }); }
-            if (!used.has(poster)) { this.posters.delete(poster); rmSync(this._file(`${poster}.jpg`), { force: true }); }
-        }
-        this._save();
-    }
 }

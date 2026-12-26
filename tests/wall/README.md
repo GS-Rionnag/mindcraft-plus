@@ -75,7 +75,7 @@ npm run wall:public   then open http://127.0.0.1:8610
 ```
 
 The same films, running tests, prompts and wishes for everyone, to look at only. `public.js` is a program of its own, and the only one that
-may be reached from the internet; the owner's page on 8600 never is. Everything that comes through a tunnel looks as if it came from
+may be reached from the internet; the owner's page on 8600 never is. `start.mjs public`, which this runs, starts it with `public_copies.js` beside it. Everything that comes through a tunnel looks as if it came from
 this PC, so neither program ever decides by a visitor's address what they may see.
 
 **What keeps it safe**
@@ -87,6 +87,10 @@ this PC, so neither program ever decides by a visitor's address what they may se
 - **Nothing the owner wrote and no film goes out before they said yes**, on their own page. A yes holds for what they saw: the words, and the
   whole file of a film. A new answer or a film made again waits for a new yes, and what was allowed stays as it was. `public_yes.js`
   has the rules; the public program checks them itself, and does not even copy a film without a yes. Live test games need none.
+- If somebody took it over all the same, node (`--permission`, `public_start.js`) lets it read only `tests/wall`, the public folder and the docs of this
+  repository, write only `state.json`, and start no program. It is not told the rest of the environment it is started from, in which there may be
+  keys. The copies of films need ffmpeg, so `public_copies.js` makes them: it goes by the owner's settings, and the public program cannot tell it
+  anything. Node has no such limit for the network here, so other programs that listen on this PC could still be reached from it.
 - Besides that, texts go through `public_words.js`. One with a path, file, mail or web address, telephone number, key, commit or a name on the
   list stays off even with a yes, and the owner is told why. Names are found with dashes, spaces or nothing between their parts: the user and
   the computers, all workspaces and projects of Orca, and `names` in the settings. A name that is an ordinary word of our own docs, such as
@@ -125,8 +129,7 @@ as one. Who is over it gets an empty 503, and at `/` "Many people are watching, 
   which would give most of them its copies: here six of seven live pictures were over the limit of 3 MB a second, and a visitor got the next one.
 
 **After a restart of the PC** `node tests/wall/start.mjs` brings up both pages and brings back one that ends. Nothing registers it. It has to be started from a
-terminal of Orca for the owner's page to send mail. Its logs are beside the settings. The public page is not told the rest of that terminal's environment,
-in which there may be keys.
+terminal of Orca for the owner's page to send mail. Its logs are beside the settings.
 
 **Before it goes on the internet**
 

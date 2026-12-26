@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
@@ -14,9 +14,11 @@ import { Feedback } from '../wall/feedback.js';
 import { Films } from '../wall/films.js';
 import { PublicPage, servePublic } from '../wall/public.js';
 import { OwnerPage } from '../wall/public_owner.js';
+import { Copier, FilmCopies } from '../wall/public_copies.js';
 import { PublicFilms, cleanJpeg } from '../wall/public_films.js';
 import { Limits, Measure, visitorOf } from '../wall/public_limits.js';
-import { PublicState, publicEnv } from '../wall/public_state.js';
+import { publicEnv, publicFlags } from '../wall/public_start.js';
+import { PublicState } from '../wall/public_state.js';
 import { PublicSwitch } from '../wall/public_switch.js';
 import { NOW, PAGE, gate, isShown, isSure, runForAll } from '../wall/public_view.js';
 import { namesIn, namesSeen, secretIn } from '../wall/public_words.js';
@@ -158,10 +160,10 @@ test('no code that writes notes, sends mail or gives orders is loaded', () => {
         for (const [, other] of text.matchAll(/from '\.\/([^']+)'/g)) read(other);
         for (const [, other] of text.matchAll(/from '([^']+)'/g)) assert.match(other, /^(node:|\.\/)/, `${name} uses a package`);
         assert.doesNotMatch(text, /\bimport\(|\beval\(|new Function/);
-        if (name !== 'public_films.js') assert.doesNotMatch(text, /child_process/);
+        assert.doesNotMatch(text, /child_process/, `${name} starts programs`);
     };
     read('public.js');
-    assert.deepEqual([...seen].sort(), ['mp4.js', 'public.js', 'public_films.js', 'public_limits.js', 'public_owner.js', 'public_state.js', 'public_view.js', 'public_words.js', 'public_yes.js']);
+    assert.deepEqual([...seen].sort(), ['public.js', 'public_films.js', 'public_limits.js', 'public_owner.js', 'public_state.js', 'public_view.js', 'public_words.js', 'public_yes.js']);
 });
 
 // ---- limits ----
@@ -212,7 +214,46 @@ test('words have a limit in bytes, for one visitor and for all', () => {
 test('the public program is not told the keys of whoever starts it', () => {
     const env = { SystemRoot: 'a', Path: 'b', LOCALAPPDATA: 'c', USERPROFILE: 'd', USERNAME: 'e', TEMP: 'f', TEST_PUBLIC_PORT: '1' };
     assert.deepEqual(publicEnv({ ...env, OPENAI_API_KEY: 'x', GH_TOKEN: 'x', NODE_OPTIONS: '--inspect', PATHEXT: 'x', MY_TEST_KEY: 'x' }), env);
-    assert.match(readFileSync('tests/wall/start.mjs', 'utf8'), /script: 'public\.js'[^}]*env: publicEnv\(process\.env\)/);
+    const start = readFileSync(path.join(wall_dir, 'start.mjs'), 'utf8');
+    assert.match(start, /env = publicEnv\(process\.env\)/);
+    assert.match(start, /script: 'public\.js'[^}]* env, flags: publicFlags\(\) }/);
+});
+
+test('the public program runs with what it is allowed, and could not start a program, read elsewhere or change the owner\'s yes', async () => {
+    const dir = folder();
+    const state = new PublicState(dir);
+    state.begin();
+    const flags = publicFlags(dir), env = { ...publicEnv(process.env), TEST_PUBLIC_DIR: dir, TEST_WALL_PORT: '1' };
+    const probe = `
+        const fs = require('node:fs'), tries = {
+            start: () => require('node:child_process').execFileSync(process.execPath, ['-v']),
+            thread: () => new (require('node:worker_threads').Worker)('1', { eval: true }),
+            keys: () => fs.readFileSync(${JSON.stringify(path.join(wall_dir, '../../keys.example.json'))}),
+            home: () => fs.readdirSync(require('node:os').homedir()),
+            code: () => fs.writeFileSync(${JSON.stringify(path.join(wall_dir, 'probe.tmp'))}, ''),
+            yes: () => fs.writeFileSync(${JSON.stringify(path.join(dir, 'settings.json'))}, '{}'),
+            film: () => fs.writeFileSync(${JSON.stringify(path.join(dir, 'films.json'))}, '[]'),
+            settings: () => fs.readFileSync(${JSON.stringify(path.join(dir, 'settings.json'))}),
+        };
+        console.log(JSON.stringify(Object.fromEntries(Object.entries(tries).map(([name, go]) => { try { go(); return [name, 'may']; } catch (error) { return [name, error.code]; } }))));`;
+    const { stdout, stderr } = spawnSync(process.execPath, [...flags, '-e', probe], { env, encoding: 'utf8' });
+    const no = 'ERR_ACCESS_DENIED';
+    assert.deepEqual(JSON.parse(stdout || 'null'), { start: no, thread: no, keys: no, home: no, code: no, yes: no, film: no, settings: 'may' }, stderr);
+
+    const free = net.createServer().listen(0, '127.0.0.1');
+    await new Promise(resolve => { free.once('listening', resolve); });
+    const { port } = free.address();
+    await new Promise(resolve => { free.close(resolve); });
+    const program = spawn(process.execPath, [...flags, path.join(wall_dir, 'public.js')], { env: { ...env, TEST_PUBLIC_PORT: String(port), TEST_WALL_DEBUG: '1' }, stdio: ['ignore', 'ignore', 'pipe'] });
+    let wrong = '';
+    program.stderr.on('data', part => { wrong += part; });
+    try {
+        await until(`it answers: ${wrong}`, () => fetch(`http://127.0.0.1:${port}/page.json`).then(({ ok }) => ok, () => false));
+        await until('it tells the owner who watches', () => state.told()?.watching === 1, 5000);
+        assert.doesNotMatch(wrong, /ERR_ACCESS_DENIED/);
+    } finally {
+        program.kill();
+    }
 });
 
 // ---- the server ----
@@ -530,6 +571,8 @@ test('the owner\'s page knows by the message that small pictures are enough', ()
         assert.equal(wall.pages.get(socket).small, false);
     } finally {
         heard.close();
+        wall.timers.forEach(clearInterval);
+        clearTimeout(wall.closing);
     }
 });
 
@@ -575,6 +618,7 @@ test('a letter and a film go from the owner\'s page to everyone, without anythin
     const page = new PublicPage({ state, owner_port });
     const server = await servePublic(page, 0);
     const { port } = server.address();
+    const copier = new Copier({ state, owner_port });
     try {
         const read = async () => (await fetch(`http://127.0.0.1:${port}/page.json`)).json();
         // before the owner says yes there is nothing, not even a copy
@@ -667,12 +711,15 @@ test('a letter and a film go from the owner\'s page to everyone, without anythin
         const { shown: allowed } = state.settings();
         state.change({ shown: { ...allowed, [`film ${id}`]: { ...allowed[`film ${id}`], what: 'f'.repeat(64) } } });
         await until('it is not shown', async () => !(await read()).films.length, 3000);
-        await until('it was tried', () => page.films.failed.size, 8000);
+        await until('it was tried', () => copier.films.failed.size, 8000);
         assert.equal((await read()).films.length, 0);
         const refused = await fetch(`http://127.0.0.1:${owner_port}/public`, { method: 'POST', body: '{"on":true}' });
         assert.equal(refused.status, 403, 'another page in the browser cannot turn it on');
     } finally {
+        copier.stop();
+        await copier.busy;
         for (const [other] of wall.pages) other.terminate();
+        await until('the owner\'s page knows that nobody looks', () => !wall.pages.size, 3000); // which sets its last timer
         for (const one of [server, owner]) { one.close(); one.closeAllConnections(); }
         wall.timers.forEach(clearInterval);
         clearTimeout(wall.closing);
@@ -681,7 +728,7 @@ test('a letter and a film go from the owner\'s page to everyone, without anythin
 
 test('copies of films that are gone are deleted', () => {
     const dir = folder();
-    const films = new PublicFilms(dir);
+    const films = new FilmCopies(dir), read = new PublicFilms(dir);
     for (const id of ['a', 'b']) {
         writeFileSync(path.join(dir, `${id}.mp4`), id);
         writeFileSync(path.join(dir, 'p.jpg'), 'p');
@@ -692,4 +739,5 @@ test('copies of films that are gone are deleted', () => {
     assert.equal(films.files.has('a'), false);
     assert.ok(films.posters.has('p'), 'the other one has the same picture');
     assert.deepEqual([...new PublicFilms(dir).kept.keys()], ['b'], 'and it is still known after a restart');
+    assert.deepEqual([read.refresh(), [...read.kept.keys()], read.refresh()], [true, ['b'], false], 'the page finds out by itself');
 });

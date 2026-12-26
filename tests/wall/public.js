@@ -1,6 +1,7 @@
 // The page for everyone: films, tests that run now, and what the owner asked for. To look at only.  http://127.0.0.1:8610
 //
-// Usage: npm run wall:public      TEST_PUBLIC_PORT=8610  TEST_WALL_PORT=8600, where the owner's page is
+// Usage: npm run wall:public, which also starts public_copies.js, without which there are no new films.
+//        TEST_PUBLIC_PORT=8610  TEST_WALL_PORT=8600, where the owner's page is
 //
 // It is a program of its own, and the only one that may ever be reached from the internet. README.md here says how it is kept safe.
 // Before adding anything: no address, header or word of a visitor goes anywhere but into the look-ups in answer().
@@ -142,8 +143,8 @@ export class PublicPage {
             this.pictures = this.shown_films = null;
             this._build();
             this.shown_known = shown;
-            this.read_at = 0; // the films that were allowed are fetched
-        }
+            this.read_at = 0; // the pictures that were allowed are fetched
+        } else if (this.films.refresh()) this._build();
         const watching = this.on ? this.limits.count('seen', STAYS_MS) : 0;
         if (watching !== this.watching) {
             this.watching = watching;
@@ -231,13 +232,6 @@ export class PublicPage {
         for (let tries = 0; !owner.letters && tries < 50; tries++) await new Promise(resolve => { setTimeout(resolve, 100); });
         await this._readStills();
         this._build();
-        // a film is not even copied before the owner has allowed it, and only if it is still the one they saw
-        const wanted = () => new Map(this.inner.listed.flatMap(film => { const yes = this._yesToFilm(film); return yes ? [[yes.sha, film.id]] : []; }));
-        for (const [sha, id] of wanted()) {
-            await this.films.make(sha, () => owner.video(id), sha);
-            this._build();
-        }
-        if (listed.length) this.films.keepOnly(new Set(wanted().keys()));
     }
 
     _yesToFilm(film) {
