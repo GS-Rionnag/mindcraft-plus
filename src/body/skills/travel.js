@@ -1094,7 +1094,7 @@ class Traveller {
         const miss = flatDistance(to, state) * Math.sin(off * Math.PI / 180);
         const key = miss > 0 ? 'right' : 'left';
         if (Math.abs(off) > 70) return { keys: keysTowards(state, { x: to.x - state.x, z: to.z - state.z }), turn: off };
-        if (Math.abs(miss) < (this.held.includes(key) ? 0.08 : 0.25)) return { keys: ['forward'], turn: 0 };
+        if (Math.abs(miss) < (this.held.includes(key) ? 0.1 : 0.4)) return { keys: ['forward'], turn: 0 };
         return { keys: ['forward', key], turn: Math.sign(miss) * 45 };
     }
 
@@ -1228,7 +1228,7 @@ class Traveller {
     _open({ x, y, z }) {
         const wall = (dx, dz) => this._inTheWay(x + dx, y, z + dz);
         if (this.world.get(Math.floor(x), y, Math.floor(z))?.top !== undefined || wall(0.6, 0) && wall(-0.6, 0) || wall(0, 0.6) && wall(0, -0.6)) return false;
-        return [-0.9, 0.9].every(dx => [-0.9, 0.9].every(dz => wall(dx, dz) || this._holdsUp({ x: x + dx, y, z: z + dz }, 1.1)));
+        return [-0.9, 0.9].every(dx => [-0.9, 0.9].every(dz => wall(dx, dz) || this._firm({ x: x + dx, y, z: z + dz }, 0)));
     }
 
     /** It drifted off the straight line to a move further on: back to the nearest ones it had left out for that. */
