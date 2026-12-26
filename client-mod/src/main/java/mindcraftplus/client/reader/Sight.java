@@ -223,6 +223,7 @@ public final class Sight {
             block.addProperty("top", collision.max(Direction.Axis.Y));
         }
         if (!state.getFluidState().isEmpty()) block.addProperty("liquid", true);
+        if (state.getFluidState().isSource()) block.addProperty("source", true);
         if (state.is(BlockTags.CLIMBABLE)) block.addProperty("climbable", true);
         state.getOptionalValue(BlockStateProperties.OPEN).ifPresent(open -> block.addProperty("open", open));
         state.getOptionalValue(BlockStateProperties.HORIZONTAL_FACING).ifPresent(facing -> block.addProperty("facing", String.valueOf(facing)));

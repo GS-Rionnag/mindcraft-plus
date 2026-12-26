@@ -162,10 +162,13 @@ net/minecraft/core/DefaultedRegistry.getKey
 net/minecraft/core/NonNullList.get
 net/minecraft/core/NonNullList.iterator
 net/minecraft/core/NonNullList.size
+net/minecraft/core/Holder.getRegisteredName
 net/minecraft/core/Registry.getKey
 net/minecraft/core/component/DataComponentPatch.isEmpty
 net/minecraft/core/component/DataComponents.CONSUMABLE
+net/minecraft/core/component/DataComponents.ENCHANTMENTS
 net/minecraft/core/component/DataComponents.FOOD
+net/minecraft/core/component/DataComponents.STORED_ENCHANTMENTS
 net/minecraft/core/registries/BuiltInRegistries.BLOCK
 net/minecraft/core/registries/BuiltInRegistries.ENTITY_TYPE
 net/minecraft/core/registries/BuiltInRegistries.ITEM
@@ -233,6 +236,7 @@ net/minecraft/world/inventory/AbstractContainerMenu.getType
 net/minecraft/world/inventory/AbstractContainerMenu.slots
 net/minecraft/world/inventory/AbstractFurnaceMenu.getBurnProgress
 net/minecraft/world/inventory/AbstractFurnaceMenu.isLit
+net/minecraft/world/inventory/MerchantMenu.getOffers
 net/minecraft/world/inventory/Slot.container
 net/minecraft/world/inventory/Slot.getContainerSlot
 net/minecraft/world/inventory/Slot.getItem
@@ -260,6 +264,14 @@ net/minecraft/world/item/ItemStack.isCorrectToolForDrops
 net/minecraft/world/item/ItemStack.isDamageableItem
 net/minecraft/world/item/ItemStack.isEmpty
 net/minecraft/world/item/ItemStack.isSameItemSameComponents
+net/minecraft/world/item/enchantment/ItemEnchantments.getLevel
+net/minecraft/world/item/enchantment/ItemEnchantments.keySet
+net/minecraft/world/item/trading/MerchantOffer.getCostA
+net/minecraft/world/item/trading/MerchantOffer.getCostB
+net/minecraft/world/item/trading/MerchantOffer.getResult
+net/minecraft/world/item/trading/MerchantOffer.isOutOfStock
+net/minecraft/world/item/trading/MerchantOffers.get
+net/minecraft/world/item/trading/MerchantOffers.size
 net/minecraft/world/level/BlockGetter.traverseBlocks
 net/minecraft/world/level/GameType.getName
 net/minecraft/world/level/block/Blocks.END_GATEWAY
@@ -289,6 +301,7 @@ net/minecraft/world/level/chunk/LevelChunkSection.maybeHas
 net/minecraft/world/level/chunk/status/ChunkStatus.FULL
 net/minecraft/world/level/material/FluidState.is
 net/minecraft/world/level/material/FluidState.isEmpty
+net/minecraft/world/level/material/FluidState.isSource
 net/minecraft/world/level/storage/LevelResource.ROOT
 net/minecraft/world/phys/BlockHitResult.getBlockPos
 net/minecraft/world/phys/BlockHitResult.getDirection
