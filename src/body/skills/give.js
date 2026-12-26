@@ -19,6 +19,8 @@ const TURNS = 45; // states with only their name tag in view, in which it has tu
 const LIES = 3; // blocks from where they stood. What lies further off is something else
 const POCKETS = 36; // slots of the hotbar and the inventory. After them come the armour and the off hand
 const COMES_BACK = 10; // states
+const LOOKS_UP = -10; // degrees. With its head further up than that it does not see the ground near by
+const DOWN = 20;
 
 class Giver extends Companion {
     constructor(ctx, found) {
@@ -91,7 +93,8 @@ class Giver extends Companion {
     _ready(state) {
         const { track } = this;
         const plan = !track.moving && track.unseen < AIMING ? this._plan(state) : null;
-        return !!plan && (track.in_view || plan.sure);
+        // over a fence it looks so far up that it loses sight of them by that alone
+        return !!plan && (track.in_view || plan.sure || this._isBlocked());
     }
 
     /** Goes after them until they are near and stand. */
@@ -298,6 +301,13 @@ async function report(ctx, giver, { gift, others }) {
     const fresh = (entities) => giver.lying(entities, names).filter(({ id }) => !others.has(id));
     for (let i = 0; i < PICKED_UP_AFTER + 10; i++) await giver.ctx.nextState();
     const seen = fresh(ctx.body.memory.entities).length > 0;
+    // After a throw up a ledge its head is up still. What had fallen down in front of it was then told as picked up
+    const { pitch, yaw } = await giver.ctx.nextState();
+    if (pitch < LOOKS_UP) {
+        await ctx.body.aimAlong(yaw, DOWN);
+        await settle(ctx);
+        for (let i = 0; i < 4; i++) await giver.ctx.nextState();
+    }
     const lie = fresh((await ctx.body.view()).entities);
     const { has } = sorted(await ctx.body.inventory());
     ctx.check();
@@ -309,6 +319,8 @@ async function report(ctx, giver, { gift, others }) {
         if (names.every(name => back[name] >= (thrown[name] ?? 0))) return;
     }
     const what = lie.length ? `They lie at (${[lie[0].x, lie[0].y, lie[0].z].map(Math.floor).join(', ')}), ${flatDistance(lie[0], track.at).toFixed(1)} blocks from them, and are not picked up yet`
+        // the fence or the ledge that keeps it from them can hide what lies behind it
+        : seen && giver._isBlocked() ? 'You do not see them lie there any more: they were picked up, or lie where you cannot see them'
         : seen ? 'They are gone from the ground, so they were most likely picked up' : 'You did not see where they landed';
     ctx.log(`You threw ${listed(Object.fromEntries(names.map(name => [name, (thrown[name] ?? 0) - back[name]])))} to ${track.name}. ${what}. You have ${rest} left.`);
 }
