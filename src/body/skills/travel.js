@@ -100,8 +100,10 @@ class Traveller {
         // for finding air. A way that failed on foot may still do
         this.waters = { get: (x, y, z) => { const key = `${x},${y},${z}`; return this.felt.get(key) ?? this.memory.get(x, y, z) ?? this.been.get(key); } };
         this.own = new Map(); // what must be where the body is, seen or not. It counts more than an old look
-        // what it saw, and what it would have to have seen
-        const seen = { get: (x, y, z) => this.own.get(`${x},${y},${z}`) ?? this.memory.get(x, y, z) };
+        const seen = {
+            get: (x, y, z) => this.own.get(`${x},${y},${z}`) ?? this.memory.get(x, y, z),
+            wasOpened: (x, y, z) => this.memory.wasOpened(x, y, z),
+        };
         this.world = {
             get: (x, y, z) => {
                 const key = `${x},${y},${z}`;
