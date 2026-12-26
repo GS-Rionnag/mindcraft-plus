@@ -1155,6 +1155,15 @@ class Traveller {
         const yaw = state.yaw * Math.PI / 180;
         let { x, y, z } = state, { x: vx, z: vz } = velocity;
         const lowest = (this.stood ?? y) - 1.1; // not of where the way began: steps up, that is the ground far below
+        if (sure) { // off the ground, where a key does more, and at a sprint a jump pushes forwards
+            const push = (force === 0 ? 0 : force === 0.02 ? 0.1 : 0.33);
+            [vx, vz] = [vx * 0.546 - Math.sin(yaw) * push, vz * 0.546 + Math.cos(yaw) * push];
+            y += vy;
+            if (this._inTheWay(x + vx, state.y, z)) vx = 0;
+            x += vx;
+            if (this._inTheWay(x, state.y, z + vz)) vz = 0;
+            z += vz;
+        }
         for (let i = 0; i < 30 && y > lowest; i++) {
             vy = (vy - 0.08) * 0.98;
             vx = vx * 0.91 - Math.sin(yaw) * force;
