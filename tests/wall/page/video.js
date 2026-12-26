@@ -10,6 +10,7 @@ const RECENT = 1200; // packets by which the line is judged
 const GOT_MS = 80; // how often the other side is told what has arrived
 const QUIET_MS = 4000; // no packet for so long: the line is broken
 const AGAIN_MS = 5000;
+const WELL_MS = 10000; // one that went well for so long is asked for again at once
 
 /** Where in a picture its units begin: [{type, at}]. */
 export function units(data) {
@@ -101,7 +102,8 @@ export class Video {
     }
 
     _later() {
-        this.again = setTimeout(() => { if (this.key) this._start(); }, AGAIN_MS);
+        const well = this.since && performance.now() - this.since > WELL_MS;
+        this.again = setTimeout(() => { if (this.key) this._start(); }, well ? 500 : AGAIN_MS);
     }
 
     _stop() {
