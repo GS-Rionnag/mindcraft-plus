@@ -48,7 +48,8 @@ async function idOf(type) {
 const recipe = (buy, count, sell, gets, more = '', uses = 0) => `{buy:{id:"${buy}",count:${count}},sell:{id:"${sell}",count:${gets}},maxUses:12,uses:${uses},rewardExp:0b,xp:0,priceMultiplier:0f${more}}`;
 const OFFERS = [recipe('wheat', 20, 'emerald', 1), recipe('emerald', 1, 'bread', 6), recipe('emerald', 2, 'cake', 1, ',buyB:{id:"bread",count:3}'), recipe('emerald', 1, 'apple', 4, '', 12)];
 const MANY = [...OFFERS, ...['cookie', 'melon_slice', 'pumpkin_pie', 'golden_carrot', 'clock', 'compass'].map(name => recipe('emerald', 1, name, 2))];
-const villager = (offers) => `summon villager 1.5 -60 6.5 {VillagerData:{profession:"farmer",level:3,type:"plains"},Xp:80,Offers:{Recipes:[${offers.join()}]}}`;
+// slower than others, which are behind the bot before it has looked
+const villager = (offers) => `summon villager 1.5 -60 6.5 {VillagerData:{profession:"farmer",level:3,type:"plains"},Xp:80,attributes:[{id:"minecraft:movement_speed",base:0.2}],Offers:{Recipes:[${offers.join()}]}}`;
 
 const uses = (tool_name, target, right) => async () => {
     const { done, text } = await task('useOn', { tool_name, target });
