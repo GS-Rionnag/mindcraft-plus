@@ -58,7 +58,8 @@ async function main() {
     const dir = mkdtempSync(path.join(tmpdir(), 'wall-pretend-'));
     const slots = path.join(dir, 'slots');
     mkdirSync(slots);
-    const env = { ...process.env, MINDCRAFT_TESTS_DIR: dir, CLIENT_SLOT_DIR: slots, TEST_WALL_FEEDBACK: path.join(dir, 'feedback'), TEST_WALL_FAR: '', TEST_WALL_PORT: process.env.TEST_WALL_PORT ?? '8601', TEST_WALL_BOT: 'bot:nobody' };
+    // TEST_PUBLIC_DIR too: its page has the switch of the public page, which would else be the owner's real one
+    const env = { ...process.env, TEST_PUBLIC_DIR: path.join(dir, 'public'), MINDCRAFT_TESTS_DIR: dir, CLIENT_SLOT_DIR: slots, TEST_WALL_FEEDBACK: path.join(dir, 'feedback'), TEST_WALL_FAR: '', TEST_WALL_PORT: process.env.TEST_WALL_PORT ?? '8601', TEST_WALL_BOT: 'bot:nobody' };
     const children = [spawn(process.execPath, [path.join(path.dirname(me), 'server.js')], { env, stdio: 'inherit' })];
     writeFileSync(path.join(slots, `wait-2-${String(Date.now()).padStart(15, '0')}-${process.pid}-mining`), '');
     for (let i = 0; i < many; i++) {

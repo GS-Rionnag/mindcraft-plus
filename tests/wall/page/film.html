@@ -15,7 +15,6 @@
 <header>
     <nav><a href="/film" aria-current="page">Films and the big run</a><a href="/live">Live tests</a><a href="/asked">What you asked for</a></nav>
     <label id="which_label">Film <select id="which"></select></label>
-    <span id="public_film"></span>
     <button id="changed" type="button" class="act" hidden></button>
     <p id="trouble" role="status"></p>
 </header>
@@ -50,6 +49,7 @@
         <canvas id="near" aria-label="The frames around this one. Drag to mark a stretch"></canvas>
         <p id="hint">Drag over the frames to mark a stretch, or press <kbd>I</kbd> where it begins and <kbd>O</kbd> where it ends. <kbd>N</kbd> stops the film, marks the last 3 seconds and lets you write.</p>
         <section id="chapters_box" hidden><h2>Chapters</h2><ol id="chapters"></ol></section>
+        <div id="public_film"></div>
     </section>
     <aside>
         <form id="note">

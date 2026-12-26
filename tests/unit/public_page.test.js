@@ -33,6 +33,12 @@ after(() => rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDe
 let made = 0;
 const folder = () => { const dir = path.join(temp, String(made++)); mkdirSync(dir); return dir; };
 const wait = (ms) => new Promise(resolve => { setTimeout(resolve, ms); });
+/** Uses a measure up, and it does not fill again before what this returns is called: on a slow machine enough comes back before the next request. */
+function used(measure) {
+    const { per_s, left } = measure;
+    Object.assign(measure, { per_s: 0, left: 0 });
+    return () => Object.assign(measure, { per_s, left });
+}
 async function until(what, fn, limit = 15000) {
     for (const end = Date.now() + limit; Date.now() < end; await wait(40)) { const got = await fn(); if (got) return got; }
     assert.fail(`waited too long: ${what}`);
@@ -261,7 +267,7 @@ test('the public program runs with what it is allowed, and could not start a pro
     const dir = folder();
     const state = new PublicState(dir);
     state.begin();
-    state.change({ names: ['somebody'] });
+    state.change({ on: true, sure: true, names: ['somebody'] });
     const flags = publicFlags(dir), env = { ...publicEnv(process.env), TEST_PUBLIC_DIR: dir, TEST_WALL_PORT: '1' };
     const probe = `
         const fs = require('node:fs'), tries = {
@@ -307,27 +313,72 @@ test('a word without an end is held back at once', () => {
     assert.equal(secretIn('the bot walks '.repeat(400)), null);
 });
 
-test('without the owner\'s own names the page does not start by itself, and running tests wait for a yes', () => {
+/** The owner's switch, and what their page is told: whether it is on, whether live tests show, and the file where their names are missing. */
+function switchOf(state) {
+    const owner = new PublicSwitch(state), wall = { feedback: { entries: [] }, films: {}, recordings: {}, wishes: { list: () => [] }, filmList: () => [] };
+    return { change: what => owner.change(what, wall), told: () => { const { on, live, unnamed } = owner.told(wall); return [on, live, unnamed]; } };
+}
+const written = (state) => JSON.parse(readFileSync(path.join(state.dir, 'settings.json'), 'utf8'));
+
+test('a new page is off, and a name in the list does not turn it on', () => {
     const state = new PublicState(folder());
     state.begin();
-    const owner = new PublicSwitch(state), wall = { feedback: { entries: [] }, films: {}, recordings: {}, wishes: { list: () => [] }, filmList: () => [] };
-    const told = () => { const { on, live, unnamed } = owner.told(wall); return [on, live, unnamed]; };
-    const file = path.join(state.dir, 'settings.json');
-    assert.deepEqual(told(), [false, false, file]);
-    state.change({ places: ['x-y'] });
-    state.change({ names: [' '] });
-    assert.deepEqual(told(), [false, false, file], 'also after something else was written');
+    assert.equal(written(state).on, false);
+    const { told } = switchOf(state);
+    assert.deepEqual(told(), [false, false, state.file]);
     state.change({ names: ['somebody'] });
-    assert.deepEqual(told(), [true, false, null]);
+    assert.deepEqual(told(), [false, false, null]);
+});
+
+test('settings that say on, but not that the owner pressed it, are off and stay off whatever else changes', () => {
+    // as the first version of the page wrote them
+    const old = { on: true, sure: false, live: false, shown: {}, names: [], places: ['x-y'], own: ['x-y'], address: null };
+    const changes = { nothing: () => {}, 'a film allowed': ({ state }) => state.change({ shown: { 'film x': { what: 'a' } } }), 'something kept private': ({ state, owner }) => { state.change({ shown: { 'film x': { what: 'a' } } }); owner.change({ hide: ['film x'] }); },
+        'live tests': ({ owner }) => { owner.change({ live: true }); owner.change({ live: false }); }, places: ({ state }) => state.change({ places: ['x-y', 'z-z'], own: [] }), names: ({ state }) => state.change({ names: ['somebody'] }) };
+    for (const names of [[], [' '], ['somebody']]) for (const [what, change] of Object.entries(changes)) {
+        const state = new PublicState(folder());
+        writeFileSync(state.file, JSON.stringify({ ...old, names }));
+        const owner = switchOf(state), why = `${what}, names ${JSON.stringify(names)}`;
+        assert.equal(owner.told()[0], false, why);
+        change({ state, owner });
+        assert.equal(owner.told()[0], false, `after ${why}`);
+        // and a name that is written into the file by hand after that
+        writeFileSync(state.file, JSON.stringify({ ...written(state), names: ['somebody', 'another'] }));
+        assert.equal(new PublicState(state.dir).settings().on, false, `a name by hand after ${why}`);
+    }
+});
+
+test('only the owner turns the page on, and is told then that their names are missing', () => {
+    const state = new PublicState(folder());
+    state.begin();
+    const { change, told } = switchOf(state);
+    change({ on: true });
+    assert.deepEqual(told(), [true, false, state.file]);
+    state.change({ names: ['somebody'] });
+    assert.deepEqual(told(), [true, false, null], 'and it stays on');
+    change({ on: false });
     state.change({ names: [] });
-    owner.change({ on: true }, wall);
-    assert.deepEqual(told(), [true, false, file], 'the owner turned it on themselves, and is still told');
-    owner.change({ on: false }, wall);
     state.change({ names: ['somebody'] });
     assert.deepEqual(told(), [false, false, null], 'off stays off');
-    owner.change({ live: true }, wall);
-    assert.deepEqual(told(), [false, true, null]);
-    assert.throws(() => owner.change({ live: 'yes' }, wall), /Not known/);
+    change({ live: true });
+    assert.deepEqual(told(), [false, true, null], 'running tests have a yes of their own');
+    assert.throws(() => change({ live: 'yes' }), /Not known/);
+});
+
+test('the page of made-up tests has a public switch of its own, not the owner\'s', async () => {
+    const owners = folder(), server = net.createServer();
+    const port = await new Promise(resolve => { server.listen(0, '127.0.0.1', () => { const { port: free } = server.address(); server.close(() => resolve(free)); }); });
+    const env = { ...process.env, TEST_PUBLIC_DIR: owners, TEST_WALL_PORT: String(port), TEST_WALL_NOTES: folder(), TEST_WALL_FILMS: folder(), TEST_WALL_RECORDINGS: folder() };
+    const child = spawn(process.execPath, [path.join(wall_dir, 'pretend.js'), '0', '6'], { env, stdio: 'ignore' });
+    const over = new Promise(resolve => { child.on('exit', resolve); });
+    try {
+        const url = `http://127.0.0.1:${port}`;
+        const press = () => fetch(`${url}/public`, { method: 'POST', headers: { origin: url }, body: '{"on":true}' }).then(answer => answer.ok && answer.json(), () => null);
+        assert.equal((await until('it is turned on', press, 5000)).on, true);
+        assert.deepEqual(readdirSync(owners), [], 'nothing is written where the owner\'s would be');
+    } finally {
+        await over; // it ends by itself, and its page with it
+    }
 });
 
 // ---- the server ----
@@ -348,7 +399,7 @@ async function site({ settings = {}, limits, hosts } = {}) {
     const dir = folder();
     const state = new PublicState(dir);
     state.begin();
-    state.change({ names: ['somebody'], live: true, ...settings });
+    state.change({ on: true, sure: true, names: ['somebody'], live: true, ...settings });
     const page = new PublicPage({ state, limits, owner_port: 1 });
     const server = await servePublic(page, 0, { hosts });
     const { port } = server.address();
@@ -422,16 +473,19 @@ test('too many are told to come back, and the switch turns it off at once', asyn
         assert.equal(status(bare), 503);
         assert.match(bare, /retry-after: 60/);
         assert.ok(bare.length < 150, `a refusal is ${bare.length} bytes`);
-        page.limits.refusal_bytes.left = 0;
+        let again = used(page.limits.refusal_bytes);
+        await wait(50);
         assert.ok((await from('1.1.1.1')).length < 150, 'also at / when too many are refused');
+        again();
         assert.equal(status(await from('1.1.1.2')), 200, 'another visitor feels nothing of it');
-        page.limits.word_bytes.left = 0;
+        again = used(page.limits.word_bytes);
+        await wait(50);
         assert.ok((await from('1.1.1.5')).length < 150, 'words have a limit for all');
-        page.limits.word_bytes.left = 3e6;
+        again();
         // pictures that are refused take nothing from the words
         const picture = 'c'.repeat(32);
         page.pictures = new Map([[picture, { plain: Buffer.alloc(5000), small: null, headers: { 'content-type': 'image/jpeg', etag: '"c"' } }]]);
-        page.limits.picture_bytes.per_s = page.limits.picture_bytes.left = 0;
+        used(page.limits.picture_bytes);
         page.limits.word_bytes.per_s = 0;
         const words = page.limits.word_bytes.left;
         assert.equal(status(await get(`/picture/${picture}.jpg`, { 'cf-connecting-ip': '1.1.1.6' })), 503);
@@ -445,7 +499,7 @@ test('too many are told to come back, and the switch turns it off at once', asyn
             assert.equal(status(answer), 503, where);
             assert.match(answer, /resting/);
         }
-        state.change({ on: true });
+        state.change({ on: true, sure: true });
         await until('it is on', () => page.on, 2000);
         assert.equal(status(await from('4.4.4.4')), 200);
         // what is hidden is not known any more
@@ -702,7 +756,7 @@ test('a letter and a film go from the owner\'s page to everyone, without anythin
     const [{ id }] = films.list();
     const state = new PublicState(dir);
     state.begin();
-    state.change({ names: ['somebody'] });
+    state.change({ on: true, sure: true, names: ['somebody'] });
     const wall = new Wall({ machines: [], feedback, films, recordings: new Recordings(folder()), wishes: new Wishes(wishes_file), who: () => Promise.resolve([{ path: 'C:/x/LEAK-place', name: 'LEAK-place', agents: [] }]), for_all: new PublicSwitch(state) });
     const owner = await serve(wall, 0);
     const owner_port = owner.address().port;
@@ -742,6 +796,7 @@ test('a letter and a film go from the owner\'s page to everyone, without anythin
         assert.deepEqual([none.films, none.asks, none.wishes], [[], [], { there: [], checked: [], built: [] }]);
         assert.equal(page.films.files.size, 0);
         const item = (told, name) => told.items.find(one => one.id === name);
+        assert.equal(all_told.main, '/live', 'the page that / shows, which has the line while the public page is off');
         await ask('/public', { show: all_told.items.map(({ id: name, see }) => ({ id: name, see })) });
 
         const got = await until('the film is there', async () => { const now = await read(); return now.films.length && now.asks.length && now; });
