@@ -37,7 +37,7 @@ const BEHIND = 40; // states for which one that hit and was not seen is taken to
 const TURN = 14; // states to turn round to it
 const JUMP = 14; // states
 const NO_NEARER = 20 * 8; // states of a journey that brings it no nearer
-const STRAY = 10; // blocks. Where no known way leads to it, it would go and look at ground it does not know, ever further off
+const STRAY = 14; // blocks. Where no known way leads to it, it would go and look at ground it does not know, ever further off
 const NO_WAY = 3; // journeys that led nowhere
 const NO_WAYS = 5; // of them, to whomever, after which the others are not tried either
 const NO_BLOW = 20; // states with the weapon ready and it in reach, after which it goes round to hit it from elsewhere
@@ -571,7 +571,8 @@ export class Fight {
         };
         let reason = null, there = false;
         try {
-            reason = await travelTo(cutShort(this.ctx, comesUp), { name: foe.type, point: foe, entity: foe }, foe.type === 'creeper' ? CREEPER_LIGHTS + 1 : 1.5, undefined, STRAY);
+            // with a bow it goes there to get far enough off, or a free line, and need not arrive
+            reason = await travelTo(cutShort(this.ctx, comesUp), { name: foe.type, point: foe, entity: foe }, foe.type === 'creeper' ? CREEPER_LIGHTS + 1 : 1.5, undefined, this.shoot ? undefined : STRAY);
         } catch (error) {
             if (!(error instanceof CutShort)) throw error;
         }
@@ -586,6 +587,8 @@ export class Fight {
         if (reason || !there && !nearer && this.state.health >= health && (!cut || cut_for >= NO_NEARER)) {
             this.no_way.set(foe.id, reason === NONE_NEAR ? NO_WAY : (this.no_way.get(foe.id) ?? 0) + 1);
             this.no_ways++;
+            // now, since it may be out of view here, and then nothing else would strike it off
+            if (reason === NONE_NEAR && this._leaves(foe, UNREACHED)) this.no_way.delete(foe.id);
         } else if (!cut) {
             this.no_way.delete(foe.id);
         }
@@ -616,6 +619,8 @@ export class Fight {
 // ---- tasks ----
 
 const listed = (names) => Object.entries(Object.groupBy(names, name => name)).map(([name, all]) => `${all.length} ${name}`).join(' and ');
+
+const noWay = (name, { why }) => `You cannot get to the ${name}${why ? `: ${why}` : ''}.`;
 
 /** One to fight that is in view, looking for it when there is none. Null when there is none, with the reason told. */
 async function findOne(ctx, target, asked, range, left_alone) {
@@ -680,7 +685,9 @@ async function fightThem(ctx, target, wanted, what, { num = 1, min_health, once 
             if (fight.fell_by_itself) return over(`The ${what} died, but not by your hand.`);
             if (fight.blown_up || fight.lit?.swelling > 0.6) return over('The creeper blew up.'); // the last that was seen of it
             last = fight.target && name; // one that was killed did not get away
-            losses += 1 + Math.max(0, ...fight.no_way.values());
+            const journeys = fight.no_way.get(fight.target?.id) ?? 0; // to this one. Another may have been out of reach
+            if (journeys >= NO_WAY) return over(noWay(name, fight));
+            losses += 1 + journeys;
             if (losses < LOSSES) continue;
             return over(`The ${name} keeps getting out of view, so you stopped.`);
         }
@@ -690,7 +697,7 @@ async function fightThem(ctx, target, wanted, what, { num = 1, min_health, once 
         if (ended === 'no arrows') return over('You have no bow or crossbow in your hotbar, or no arrows.');
         if (ended === 'no blow' && friend) return over(`You cannot hit the ${name} without hitting the ${nameOf(friend)} beside it.`);
         if (ended === 'no blow') return over(`You cannot hit the ${name}: something is in the way, or one that must not be hit.`);
-        if (ended === 'no way') return over(`You cannot get to the ${name}${fight.why ? `: ${fight.why}` : ''}.`);
+        if (ended === 'no way') return over(noWay(name, fight));
         return over(`You fought the ${name} for three minutes and it is still alive, so you stopped.`);
     }
     ctx.log(`${so_far()}${await situation(ctx)}`);

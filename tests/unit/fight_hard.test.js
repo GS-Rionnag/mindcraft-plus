@@ -305,6 +305,31 @@ test('it does not run about for long when it cannot get to any of them', async (
     assert.ok(far < 15, `${far.toFixed(0)} blocks off`);
 });
 
+test('one up on a cliff that it cannot get to does not end the hunt for the others', async () => {
+    const r = (i) => { let seed = 1000 + i * 7919; const next = () => (seed = seed * 16807 % 2147483647) / 2147483647; next(); next(); return next; };
+    // placements in which it was out of view when the bot gave up on it, and the hunt ended with that
+    for (const i of [11, 12]) {
+        const next = r(i);
+        const h = 4 + Math.floor(next() * 2), z = 4 + Math.floor(next() * 3), side = (16 + Math.floor(next() * 4)) * (next() < 0.5 ? 1 : -1);
+        const world = new SimWorld();
+        world.fill(-24, 64, z, 24, 64 + h, z + 14, 'stone');
+        for (let k = 0; k <= h; k++) world.fill(side, 64 + k, z + k, side, 70, z + k, 'air'); // the way up, far to the side
+        const cows = [at('cow', next() * 4 - 1.5, z + 0.6, { y: 65 + h, still: true }), ...[1, 2].map(() => at('cow', next() * 16 - 8, -9 - next() * 6, { still: true }))];
+        const { log } = await among(cows, attack('cow', 2), { world, seed: i + 1 });
+        assert.match(log, /You killed 2 cow/, `placement ${i}`);
+    }
+});
+
+test('with a bow it does not give up on one on a roof close by', async () => {
+    const skeleton = { target: { entity_type: 'skeleton' }, when_near: 'fight' };
+    for (const [h, z, x] of [[4, 4, 0.5], [4, 5, 0.5], [5, 4, 0.5], [5, 5, 0.5]]) {
+        const world = new SimWorld();
+        world.fill(-3, 64, z, 3, 63 + h, z + 6, 'stone');
+        const { log } = await among([at('skeleton', x, z + 0.5, { y: 64 + h, speed: 0, damage: 1 })], task('shoot', skeleton), { world, items: BOW });
+        assert.match(log, /You killed 1 skeleton/, `${h} high, ${z} off`);
+    }
+});
+
 test('an enemy behind a trunk is not struck off because others come up', async () => {
     const world = new SimWorld();
     world.fill(0, 64, 3, 0, 67, 3, 'oak_log');
