@@ -20,7 +20,7 @@ record MiddlePart(double upper, double lower, double side) {
     private static final double SOON = 5; // blocks off from which one is about to be there
     private static final double REACH = 2.9;
     private static final double FALLS_FROM = 2.5; // blocks off at which a blow out of a jump falls
-    private static final double FALLS_ON = 0.62; // of its height, at most: the hand comes there late, and so a little high
+    private static final double FALLS_ON = 0.58; // of its height, at most: the hand comes there late, and so a little high
     private static final double HITS = 2.3; // blocks off at which a quick one is hit
     private static final double ROOM = 0.06; // of its height beside the part, where a blow is good enough
 
