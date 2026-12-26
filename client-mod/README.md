@@ -198,7 +198,7 @@ leave and come back, because it cannot tell whether that is the same world.
 | `/bot get me iron` | It looks into chests until it finds some, and remembers what was in each. The next time, also after a restart, it goes straight to the right one |
 | `/bot where did we have coal?` | It answers from memory, without moving |
 | `/bot never take from my barrel` | That barrel stays shut, whoever asks, and it is not dug either. It reads your words back to you with the place, so check that it is the right one |
-| `/bot you can use my barrel again` | It asks whether it may open that one, and does so from then on when you say yes. One yes is for all that it asked about |
+| `/bot you can use my barrel again` | It asks whether it may open that one, and does so from then on when you say yes, or `ok`, `sure`, `open it`. After anything else it stays shut. One yes is for all that it asked about |
 | `/bot this is Tom's server` | Say it once for each server. When you join it again, the bot says "I take this to be Tom's server" and uses what it noted there. Until a server has a name, it forgets its notes of it when you leave |
 
 - A ban is for one block at one place. If it knows of other chests, barrels or furnaces near there, it says which ones are still allowed.

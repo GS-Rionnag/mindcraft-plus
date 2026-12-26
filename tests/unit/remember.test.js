@@ -530,6 +530,26 @@ test('the owner may edit yours.txt: a line taken out lifts the ban and is said o
     }
 });
 
+test('a line added to a yours.txt that was lost ends none of the bans in it', async t => {
+    const places = [[1, 64, 1], [2, 64, 2], [3, 64, 3], BARREL];
+    const blocks = Object.fromEntries(places.map(at => [at.join(), { name: 'barrel' }]));
+    for (const damage of ['', '\0'.repeat(300), null]) for (const own of [true, false]) {
+        const all = folder(t), file = path.join(all, 'andy', 'yours.txt'), what = JSON.stringify([damage, own]);
+        const andy = open(path.join(all, 'andy'), { all, blocks });
+        for (const at of places.slice(0, 3)) andy.forbid(at, `not ${at}`);
+        await andy.saved();
+        if (damage === null) rmSync(file);
+        else writeFileSync(file, damage);
+        // andy goes on and gets one more, or another bot lifts one of andy's
+        const claude = own ? andy : open(path.join(all, 'claude'), { all, blocks });
+        if (own) assert.ok(claude.forbid(BARREL, 'nor this').done);
+        else assert.ok(claude.permit(places[0], 'it is mine now').done);
+        const held = own ? places : places.slice(1, 3);
+        await claude.saved();
+        for (const notes of [claude, open(path.join(all, 'andy'), { all, blocks })]) assert.deepEqual(places.filter(at => notes.banOn(at, 'barrel')), held, what);
+    }
+});
+
 // ---- files ----
 
 test('a damaged file is read from its copy, and does not damage that', async t => {
@@ -683,7 +703,8 @@ test('a no and the same request once more lift nothing, and one yes is for all t
         assert.equal(shut(), 3);
         await turn('yes', ...barrels.map(lift));
         assert.equal(shut(), 0);
-        assert.equal(agent.said.filter(text => /told me/.test(text)).length, 8);
+        assert.equal(agent.said.filter(text => /told me/.test(text)).length, 6);
+        assert.equal(agent.said.filter(text => /^It stays shut\. Say "yes"/.test(text)).length, 3, 'once for each question');
 
         // a goal's turn asks about the ones that the owner's own turn had no room for
         notes.forbid(BARREL, 'never take from my barrels');
@@ -691,6 +712,40 @@ test('a no and the same request once more lift nothing, and one yes is for all t
         await agent.for_goal.run({ goal: agent.self_prompter }, () => clientActions().find(({ name }) => name === '!mayOpenAgain').perform(agent, { block_loc: BARREL }));
         assert.ok(agent.lift.asked.has(String(BARREL)));
     }, {}, Object.fromEntries(barrels.map(at => [at.join(), 'barrel'])));
+});
+
+test('only a clear yes lifts a ban, and anything else is told once what is one', { timeout: 60000 }, async () => {
+    await withOutside(async t => {
+        const agent = brainAgent(t);
+        const { notes } = t.body;
+        const lift = use('mayOpenAgain', { block: { block_loc: BARREL } });
+        const turn = async (text, ...answers) => {
+            agent.hear('owner', text);
+            for (const answer of [...answers, 'Fine.']) {
+                await until(t.body, () => agent.asked.some(({ answered }) => !answered));
+                agent.asked.find(({ answered }) => !answered).answer(answer);
+            }
+            await until(t.body, () => !agent.period.turns);
+        };
+        const hints = () => agent.said.filter(text => /^It stays shut\. Say "yes" if I may open it\.$/.test(text)).length;
+        const shutAfter = async (text) => {
+            if (!notes.banOn(BARREL, 'barrel')) notes.forbid(BARREL, 'never take from my barrel');
+            agent._startPeriods();
+            await turn('get me 5 iron', lift);
+            const before = hints();
+            await turn(text, lift);
+            const shut = notes.banOn(BARREL, 'barrel') !== null;
+            assert.equal(hints() - before, shut ? 1 : 0, text);
+            return shut;
+        };
+        for (const text of ['leave it alone', 'nah', 'hurry up', 'nein', 'stop', 'why?', 'get me 5 iron', 'ok, leave it then', 'yes, but not now', 'yesterday it was open', 'can you get me iron from the other chest', 'you can get it from the other chest', 'non', 'don\u2019t open it'])
+            assert.ok(await shutAfter(text), text);
+        for (const text of ['yes', 'Yes, no problem!', 'y', 'ok', 'sure, why not', 'open it', 'you may', 'you can open it', 'oui', 'S\u00ed, \u00e1brelo', '\u0434\u0430', 'ja', 'yes, open it, I don\'t mind'])
+            assert.ok(!await shutAfter(text), text);
+        assert.ok(await shutAfter('hurry up'));
+        await turn('yes', lift); // after being told
+        assert.equal(notes.banOn(BARREL, 'barrel'), null);
+    }, {}, { [BARREL.join()]: 'barrel' });
 });
 
 test('with a goal going on, a ban that takes a look first is made in the owner\'s words', { timeout: 20000 }, async () => {

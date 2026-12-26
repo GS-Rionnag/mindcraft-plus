@@ -36,8 +36,11 @@ When the owner says to leave a chest, barrel, furnace or crafting table alone, u
 <REMEMBERED>
 `;
 const REMEMBERED = '<REMEMBERED>'; // where that goes in a prompt
-const REFUSES = /\b(no|nope|not|never|don['’]?t|won['’]?t|shut|closed|nee|niet|nooit)\b/i; // "yes, no problem" is asked once more
-const AGREES = /^\W*(yes|yeah|yep|ok|okay|sure|fine|ja|go ahead)\b/i;
+// Whether an answer lifts a ban. In doubt it does not: then the bot asks for a plain yes, and nothing is lost
+const AGREES = /^[^\p{L}\p{N}]*(y|yes|yeah|yep|yup|ok|okay|sure|fine|of course|al+ ?right|absolutely|definitely|please do|go ahead|go for it|do it|(please )?open (it|them)|you (may|can)(?=\W*$| (now )?(open|use) (it|them))|ja|jawel|klar|oui|sí|si|sim|claro|да)(?![\p{L}\p{N}])/iu;
+const REFUSES = /(?<![\p{L}\p{N}])(no|nope|nah|not|never|leave|alone|stop|wait|later|cancel|keep|shut|closed|locked|hands off|nee|niet|nooit|laat|nein|nicht|non|нет)(?![\p{L}\p{N}])|n['’]t(?![\p{L}\p{N}])|\bdont\b/iu;
+const HARMLESS = /\b(no problem|no worries|not a problem|why not|(i )?don['’]?t (mind|worry))\b/gi; // words of a yes that sound like a no
+const isYes = (words) => AGREES.test(words) && !REFUSES.test(words.replace(HARMLESS, ''));
 const SPOKEN = 3; // of the owner's latest messages say what is being talked about
 
 const VISION_MODES = {
@@ -249,7 +252,7 @@ export class ClientAgent extends Agent {
         this.begun = new AsyncLocalStorage(); // the period in which the code that asks was begun
         this.heard = []; // what the owner said and was not begun to be answered
         this.last_words = null; // what they said last, for a ban that takes the model a look first
-        this.lift = { asked: new Set(), answered: new Set(), requests: new Set() }; // the blocks of which the owner was asked whether they may be opened, those their latest message can have said yes to, and the messages that led to such a question
+        this.lift = { asked: new Set(), answered: new Set(), told: false }; // the blocks of which the owner was asked whether they may be opened, those their latest message said yes to, and whether they were told that it takes a yes
         this.for_goal = new AsyncLocalStorage(); // {goal, next, words}: the SelfPrompter a turn was begun by, null when it was not a goal, the one after it when the turn itself ended the goal, and what the owner said when they began it
         this.cut = { task: null, goal: null, turn: false, ...stopped }; // what a stop cut off, for /bot resume
         this.runner.on('stopped', (reason, driver) => this._stopped(reason, driver));
@@ -594,15 +597,24 @@ export class ClientAgent extends Agent {
         if (this.no_brain && (source === 'system' || !containsLegacyCommand(message))) return this._sayNoBrain();
         // several that came at once are answered together
         const last = source === 'system' ? -1 : this.heard.lastIndexOf(message);
-        const words = last < 0 ? null : this.heard.splice(0, last + 1).join(' ');
+        const heard = last < 0 ? null : this.heard.splice(0, last + 1);
+        const words = heard && heard.join(' ');
         if (words !== null) {
-            // a no is no yes, and neither is a request that led to the question, said once more
-            const yes = !REFUSES.test(words) && (AGREES.test(words) || !this.lift.requests.has(words.trim().toLowerCase()));
             this.last_words = words;
-            this.lift = { ...this.lift, asked: new Set(), answered: yes ? this.lift.asked : new Set() };
+            this._hearAnswer(heard);
         }
         // only the goal's loop asks without a limit
         return this.for_goal.run({ goal: max_responses === -1 ? this.self_prompter : null, next: null, words }, () => this._turn(() => super.handleMessage(source, message, max_responses)));
+    }
+
+    /** Whether what the owner wrote lifts the bans they were asked about. If it is no clear yes they are told once what is. */
+    _hearAnswer(heard) {
+        const { asked, told } = this.lift;
+        const yes = heard.some(isYes) && !heard.some(words => REFUSES.test(words.replace(HARMLESS, '')));
+        const tell = !yes && !told && asked.size > 0;
+        // the question stands for one message more when they are told
+        this.lift = { asked: tell ? asked : new Set(), answered: yes ? asked : new Set(), told: tell };
+        if (tell) this.openChat('It stays shut. Say "yes" if I may open it.').catch(err => console.error('Error telling the owner:', err));
     }
 
     async _sayNoBrain() {
