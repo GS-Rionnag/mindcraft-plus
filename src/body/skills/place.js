@@ -17,6 +17,7 @@ const ROOM = 3.5; // blocks to keep from others on the way. A creeper goes off w
 const NOBODY = new Set();
 const NEAR = 24; // blocks from one of those, within which it rather turns its back on it: it walks here meanwhile
 const WIDE = 4.5; // blocks of water. A bank further off than that is no longer just across
+const BEYOND = 3; // blocks of ground there have to be behind it
 const DEEP = 4; // blocks. It goes down less than that by itself
 const SEARCH = 30; // blocks walked without getting nearer, on top of twice the distance
 
@@ -85,31 +86,54 @@ const pointAt = ({ x, z }, yaw, away) => ({ x: x - Math.sin(yaw * Math.PI / 180)
 const isWater = ({ get }, { x, z }, y) => [0, -1].some(up => get(Math.floor(x), Math.floor(y + 0.01) + up, Math.floor(z))?.liquid);
 
 /**
- * How far a straight way leads by what was seen, also through water that is not wide: {length, unseen, shut}. shut is whether it ends
- * at a deep drop, or at water without a bank seen on the other side. A person wades through a brook and jumps over a ditch. Taken for
- * a shore, every channel in a field turned it round, until the zombie was there.
+ * How far a straight way leads by what was seen: {length, unseen, shut}. shut is whether it ends where one does not get away to: at a
+ * deep drop or at water. It leads on over a ditch or a brook, but only when it is sure that one gets out on the other side and
+ * can go on from there. Taken for a shore, every channel in a field turned it round, until the zombie was there.
  */
 function wayTo(world, from, to) {
     let start = { x: from.x, y: from.y, z: from.z }, length = 0;
     for (;;) {
         const line = lineOver(world, start, to);
-        length += line.length;
-        if (!/^water/.test(line.problem ?? '')) return { length, unseen: line.unseen, shut: isDeep(world, line) };
-        const whole = flatDistance(start, to);
-        const way = { x: (to.x - start.x) / whole, z: (to.z - start.z) / whole };
-        let bank = null, unseen = false, wide = 0;
-        for (; wide < WIDE && !bank && !unseen; wide += 0.25) {
-            const far = Math.max(line.length, 0) + 0.5 + wide;
-            const point = { x: start.x + way.x * far, z: start.z + way.z * far };
-            const y = groundAt(world, point.x, start.y, point.z);
-            if (y !== null && Math.abs(y - start.y) < 1.1) bank = { ...point, y };
-            else unseen = !world.get(Math.floor(point.x), Math.floor(start.y + 0.01) - 1, Math.floor(point.z));
+        const shut = { length: length + line.length, shut: true };
+        if (!/^water/.test(line.problem ?? '')) {
+            // round lava on this side it finds its way
+            const burns = length > 0 && /^lava/.test(line.problem ?? '');
+            return { length: shut.length, unseen: line.unseen, shut: burns || isDeep(world, line) };
         }
-        if (!bank) return { length, unseen, shut: !unseen };
-        if (flatDistance(start, bank) >= whole) return { length: length + whole - line.length, shut: false };
-        length += flatDistance(start, bank) - line.length;
+        const bank = bankOver(world, start, to, line);
+        if (!bank) return shut;
+        const whole = flatDistance(start, to), over = flatDistance(start, bank);
+        const beyond = (over + BEYOND) / whole;
+        const on = lineOver(world, bank, { x: start.x + (to.x - start.x) * beyond, z: start.z + (to.z - start.z) * beyond });
+        // a strip between that and something worse is no place to go to
+        if (on.problem && !on.unseen && !on.problem.startsWith('water')) return shut;
+        if (over >= whole) return { length: length + whole, shut: false };
+        length += over;
         start = bank;
     }
+}
+
+/** The ground on the other side of the water that a line ends at, or null when none is near that one surely gets up on. */
+function bankOver(world, start, to, { length, at: water }) {
+    const whole = flatDistance(start, to);
+    const way = { x: (to.x - start.x) / whole, z: (to.z - start.z) / whole };
+    for (let wide = 0; wide < WIDE; wide += 0.25) {
+        const far = Math.max(length, 0) + 0.5 + wide;
+        const point = { x: start.x + way.x * far, z: start.z + way.z * far };
+        const y = standAt(world, point, start.y);
+        // out of the water one gets no higher than onto a block level with it, and over a narrow ditch one jumps
+        if (y !== null) return y <= water[1] + 1 || wide < 2 && y <= start.y + 0.1 ? { ...point, y } : null;
+    }
+    return null;
+}
+
+/** Where the feet are on the ground that was seen at a point, about as high as y, or null. Farmland and paths are a little lower than a block. */
+function standAt({ get }, { x, z }, y) {
+    const [cx, cz] = [x, z].map(Math.floor);
+    const open = (level) => { const block = get(cx, level, cz); return block && block.top === undefined && !block.liquid; };
+    const under = Math.ceil(y - 0.01) - 1;
+    const level = [under + 1, under, under - 1].find(level => get(cx, level, cz)?.top >= 0.8);
+    return level !== undefined && open(level + 1) && open(level + 2) ? level + get(cx, level, cz).top : null;
 }
 
 /** Whether a line ends at a drop that was seen, and is too deep to go down, as far as is known. It does not lean out to look. */

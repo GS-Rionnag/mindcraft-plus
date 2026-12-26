@@ -635,10 +635,36 @@ test('moveAway does not take to the water with a zombie at its back', async () =
     assert.deepEqual(wrong, []);
 });
 
+test('moveAway goes over water only when it gets out on the other side', async () => {
+    const wrong = [];
+    // {far: how much higher the other bank is, low: how much lower the water}
+    const river = (wide, { far = 0, low = 0, lava = false } = {}) => (world, near) => {
+        world.fill(-45, 60, near - wide + 1, 45, 63 - low, near, 'water');
+        if (low) world.fill(-45, 64 - low, near - wide + 1, 45, 63, near, 'air');
+        if (far) world.fill(-45, 64, -45, 45, 63 + far, near - wide, 'stone');
+        if (lava) world.fill(-45, 62, -45, 45, 63, near - wide - 1, 'lava');
+    };
+    const rivers = { 'a level one': [river(3), 60], 'a higher bank': [river(3, { far: 1 }), 20], 'both banks high': [river(3, { low: 1 }), 20], 'lava behind': [river(3, { lava: true }), 20] };
+    for (const [name, [build, most_wet]] of Object.entries(rivers)) for (const near of [-3, -5]) for (const off of [6, 8]) for (const distance of [6, 10]) {
+        const world = new SimWorld();
+        build(world, near);
+        let wet = 0, took = 0, burns = false;
+        const { failed, message } = await flees(world, { id: 300, type: 'zombie', enemy: true, x: 0.5, y: 64, z: 0.5 + off, height: 1.9 }, distance, ({ went, state, player }) => {
+            if (went) return;
+            took++;
+            if (state.in_water) wet++;
+            burns ||= player.isInLava;
+        });
+        if (failed || burns || wet > most_wet || took > 200) wrong.push(`${name}, ${-near} behind, ${off} off, going ${distance}: ${wet} states in water, ${took} in all${burns ? ', in lava' : ''}. ${message}`);
+    }
+    assert.deepEqual(wrong, []);
+});
+
 test('moveAway goes over ditches and through a brook', async () => {
     const wrong = [];
     const channels = (every, shift) => (world) => { for (let z = -40 + shift; z < 40; z += every) if (z) world.fill(-45, 63, z, 45, 63, z, 'water'); };
-    const grounds = { 'every 4': channels(4, 1), 'every 5': channels(5, 2), 'every 9': channels(9, 3), brook: (world) => world.fill(-45, 63, -1, 45, 63, 1, 'water') };
+    const grounds = { 'every 4': channels(4, 1), 'every 5': channels(5, 2), 'every 9': channels(9, 3), brook: (world) => world.fill(-45, 63, -1, 45, 63, 1, 'water'),
+        farmland: (world) => { world.fill(-45, 63, -45, 45, 63, 45, 'farmland'); channels(9, 3)(world); } };
     for (const [name, build] of Object.entries(grounds)) for (const off of [4, 7]) for (const distance of [6, 10, 15]) for (const from of [0, 130]) {
         const world = new SimWorld();
         build(world);
