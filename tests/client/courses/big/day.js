@@ -1,7 +1,7 @@
 // Plays the big run once, as a process of its own: one game, one bot with the stand-in for its model, and one recording.
 // days.js starts it, with what to do as JSON in BIG_DAY: {world, claude, chapter, starts, day, recordings, film, commit, branch, command}. It tells how it went with process.send.
 
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -11,11 +11,12 @@ import { kill, killAll, sleep, start, until } from '../../lib/checks.js';
 import { driver, endGame, focus, gameRuns, removeWorld, startGame, status, type } from '../../lib/game.js';
 import { AGENT_PORT, MINDSERVER_PORT, removeTemp, root, tempFile, token } from '../../lib/places.js';
 import { relay, relayOpen, startRelay } from '../../lib/relay.js';
-import { about as aboutTest, doing, part, said, task } from '../../lib/wall.js';
+import { about as aboutTest, doing, part } from '../../lib/wall.js';
 import { GAME_OPTIONS } from '../lib/one_game.js';
 import { serve } from './brain.js';
 import { realBrain } from './claude.js';
-import { CHAPTERS, GOAL, Story, chaptersOf, isHome } from './index.js';
+import { CHAPTERS, GOAL, Story, chaptersOf, howItEnded, isHome } from './index.js';
+import { knowCommands, listen } from './listen.js';
 import { giveBack, saveStart, startOf } from './starts.js';
 import { open, run } from './world.js';
 
@@ -50,35 +51,19 @@ async function happened(events) {
     for (const { kind, tick, wall, ...data } of happenings) events.push({ tick, wall, kind, text: data.block ?? data.cause ?? data.foe ?? '', data });
 }
 
-/** The questions, answers, tasks and reports, as the stand-in sees them. */
-function listen(events, state) {
-    return ({ kind, wall, text, data }) => {
-        events.push({ wall, kind, text, data });
-        // and for the page that shows all tests
-        if (kind === 'question') {
-            task(null);
-            doing('The bot thinks about what to do next');
-        }
-        if (kind === 'report') said('report', text);
-        if (kind !== 'answer') return;
-        doing(null);
-        said('bot', text.replace(/\s*\{"name".*\}\s*$/s, ''));
-        const command = text.match(/(\{"name".*\})\s*$/)?.[1];
-        if (!command) return;
-        const { name, params } = JSON.parse(command);
-        task(name, params ?? {});
-        events.push({ wall: wall + 1, kind: 'task', text: `${name}${params ? ` ${JSON.stringify(params)}` : ''}`, data: { name, params: params ?? {} } });
-        if (name === 'endGoal') state.ended = true;
-    };
-}
-
 const titleOf = (id) => CHAPTERS.find(chapter => chapter.id === id).title;
+
+/** How long the first chapter took from its first task on: one played alone begins with a question, and in the whole day it does not. */
+function ownSeconds(rows, events, [first]) {
+    const begun = events.find(({ kind }) => kind === 'task')?.n ?? 0;
+    return first ? Math.round(rows.slice(begun, first.to + 1).filter(({ waits }) => !waits).length / 20) : 0;
+}
 
 /** Watches the day until it is over. @returns why it ended */
 async function watch(events, state, describes, dir) {
     const story = new Story(describes), live = new LiveRows(dir);
     const began = Date.now();
-    let last = '', gained = Date.now(), deaths = 0, looks = 0;
+    let last = '', gained = Date.now(), deaths = 0, looks = 0, kept = 0, out = false;
     const places = [];
     while (true) {
         await sleep(LOOK_S * 1000);
@@ -86,11 +71,16 @@ async function watch(events, state, describes, dir) {
         if (bot.exitCode !== null) return 'the bot went down';
         await happened(events);
         const now = await status();
+        // a day that breaks off keeps what was asked and answered. At its end the file is written anew, in order
+        appendFileSync(path.join(dir, 'events.jsonl'), events.slice(kept).map(event => `${JSON.stringify(event)}\n`).join(''));
+        kept = events.length;
         const inventory = await run('data get entity TestOwner Inventory');
         // who dies stands at home again in the same moment, so the game counts
         const died = Number((await run('scoreboard players get TestOwner died')).match(/has (\d+)/)?.[1] ?? 0);
+        const deaths_before = deaths;
         if (died > deaths) {
             deaths = died;
+            out = false;
             events.push({ wall: Date.now(), kind: 'died', text: '', data: { deaths } });
             if (deaths > 1) return 'died twice';
             doing('The bot died and starts again from home');
@@ -101,8 +91,9 @@ async function watch(events, state, describes, dir) {
         // without a number, as another order is no fault and some never come
         if (begun.length) part({ name: titleOf(begun.at(-1)) });
         if (begun.length && chapter) return `went on to ${begun[0]}`;
-        if (starts) for (const id of begun) await saveStart(starts, id, { ...describes, begun: story.begun }, { memory: path.join(root, 'bots', NAME, 'memory.json'), seen: relay.from_mod }).catch(error => console.error(error)); // the day goes on without it
+        if (starts) for (const id of begun) await saveStart(starts, id, { ...describes, begun: story.begun }, { memory: path.join(root, 'bots', NAME, 'memory.json'), last_answer: state.last_answer, seen: relay.from_mod }).catch(error => console.error(error)); // the day goes on without it
         const at = [now.x, now.y, now.z];
+        if (died === deaths_before) out ||= !isHome(at, describes); // or it is the place where it died
         if (inventory !== last || !places.some(place => Math.hypot(...place.map((value, i) => value - at[i])) < NEW_PLACE)) {
             gained = Date.now();
             last = inventory;
@@ -112,7 +103,7 @@ async function watch(events, state, describes, dir) {
         if (state.ended) {
             await sleep(2000);
             await happened(events);
-            return isHome(at, describes) ? 'home' : 'ended away from home';
+            return howItEnded(at, describes, { deaths, out });
         }
         // to go home and think is no gain, and takes less than this
         if (Date.now() - gained > STUCK_S * 1000) {
@@ -130,6 +121,7 @@ async function main() {
     const orders = tempFile('orders.jsonl', '');
     writeFileSync(orders, '');
     startRelay();
+    knowCommands();
     aboutTest(chapter ? `The big run, only one part of the day: ${titleOf(chapter)}` : `The big run, day ${day}`);
     const saved = chapter && chapter !== CHAPTERS[0].id ? startOf(world, chapter) : null; // the day itself starts with the first
     doing('The world is being opened');
@@ -171,11 +163,11 @@ async function main() {
     writeEvents(dir, [...events, ...asked]);
     writeFileSync(path.join(dir, 'seen.jsonl'), relay.from_mod.filter(({ message }) => message.event === 'seen').map(({ text }) => `${text}\n`).join(''));
     const { rows, events: all } = finish(dir, { result, ended: Date.now(), carried, ...film ? { film: packFilm(dir, { ...FILM, ...taped.film }) } : {} });
-    const chapters = chaptersOf(rows, all, describes);
+    const chapters = chaptersOf(rows, all, describes, result);
     writeRun(dir, { ...readRunJson(dir), chapters });
     writeEvents(dir, [...all, ...chapters.map(({ from, id, title }) => ({ n: from, tick: rows[from].tick, wall: rows[from].wall, kind: 'chapter', text: title, data: { id } }))].sort((a, b) => a.n - b.n || a.wall - b.wall));
     writeFileSync(path.join(dir, 'bot.log'), bot.text.slice(-400000));
-    process.send?.({ day: { dir, result, carried, seconds: Math.round(rows.length / 20), chapters: chapters.map(({ id }) => id), spans: chapters.map(({ from, to }) => Math.round((to - from + 1) / 20)), questions: all.filter(({ kind }) => kind === 'question').length, claude: real?.used ?? null } });
+    process.send?.({ day: { dir, result, carried, seconds: Math.round(rows.length / 20), chapters: chapters.map(({ id }) => id), spans: chapters.map(({ from, to }) => Math.round((to - from + 1) / 20)), own: ownSeconds(rows, all, chapters), questions: all.filter(({ kind }) => kind === 'question').length, claude: real?.used ?? null } });
     await brain.close();
 }
 

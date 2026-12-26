@@ -8,6 +8,7 @@ export const GOAL = 'Get ready for your first night.';
 const flat = (a, b) => Math.hypot(a[0] - b[0], a[2] - b[2]);
 const AWAY = 14; // blocks from the first tree, from which it has left the trees
 const HOME = 6; // blocks from the start that count as home
+const FLOORS = 5; // blocks up or down that are still the house
 const OUT = 25; // from home, so far it must have been before it can set out for it
 
 /** The chapters in the order one would expect. begins(day, row, task) tells whether one begins with a row of a recording, and task is what the bot was told in it. Another order, or one that never comes, is a result and no fault. */
@@ -19,7 +20,7 @@ export const CHAPTERS = [
     { id: 'mine', title: 'The old mine', about: ['front', 'room'], begins: ({ places }, { at }) => flat(at, places.front) < 3.5 },
     { id: 'deeper', title: 'Digging for more', about: ['room'], begins: (day, row, task) => !!task?.startsWith('digDown') },
     { id: 'furnace', title: 'At the furnace', about: [], begins: (day, { screen }) => /Furnace/.test(screen ?? '') },
-    { id: 'dusk', title: 'Home at dusk', about: ['front', 'over', 'door'], begins: ({ places }, { at }, task) => {
+    { id: 'dusk', title: 'The way home', about: ['front', 'over', 'door'], begins: ({ places }, { at }, task) => {
         const to = task?.match(/^goTo.*?\[(-?\d+),(-?\d+),(-?\d+)\]/)?.slice(1).map(Number);
         return !!to && flat(to, places.start) <= HOME && flat(at, places.start) > OUT;
     } },
@@ -43,9 +44,9 @@ export class Story {
 
 /**
  * The chapters of a day that was played, in the order they came.
- * @param {Object[]} rows @param {Object[]} events - both of the recording. @param {Object} world - of world.js.
+ * @param {Object[]} rows @param {Object[]} events - both of the recording. @param {Object} world - of world.js. @param {string} [result] - how the day ended, which is how its last chapter did.
  */
-export function chaptersOf(rows, events, world) {
+export function chaptersOf(rows, events, world, result = 'home') {
     const { places, hash, chapter } = world;
     const story = new Story(world);
     const tasks = new Map(events.filter(({ kind }) => kind === 'task').map(({ n, text }) => [n, text]));
@@ -55,8 +56,15 @@ export function chaptersOf(rows, events, world) {
         const { title, about } = CHAPTERS.find(chapter => chapter.id === id);
         // until there are saved starts, a chapter is as old as the whole land
         const edition = createHash('sha256').update(JSON.stringify([hash, about.map(name => places[name])])).digest('hex').slice(0, 12);
-        return { id, title, edition, from, to: (found[i + 1]?.[1] ?? rows.length) - 1, result: 'done' };
+        return { id, title, edition, from, to: (found[i + 1]?.[1] ?? rows.length) - 1, result: i < found.length - 1 || /^(home$|went on to )/.test(result) ? 'done' : result };
     });
 }
 
-export const isHome = (at, { places }) => flat(at, places.start) <= HOME;
+/** Near the start, and neither in a mine under it nor on a hill over it. */
+export const isHome = (at, { places }) => flat(at, places.start) <= HOME && Math.abs(at[1] - places.start[1]) <= FLOORS;
+
+/** How a day whose goal has ended went. Who dies stands at home again at once. @param {{deaths: number, out: boolean}} how - out: whether it was away from home since the last death. */
+export function howItEnded(at, world, { deaths, out }) {
+    if (!isHome(at, world)) return 'ended away from home';
+    return !deaths ? 'home' : out ? 'home, after dying' : 'home only by dying';
+}
