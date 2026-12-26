@@ -553,8 +553,10 @@ const SCENES = {
         await server('gamerule natural_health_regeneration false');
         try {
             const told = await ordered(round, 'enemy: ignore, leave at 10', ({ end, blows, message }) => end === 'failed' && !blows && /health/.test(message), 12);
-            const at = trace.findIndex(({ health }) => health <= 10), early = shown_by_then.filter(line => /away/.test(line)).length;
-            if (at < 0 || early !== 1) throw new Error(`away was shown ${early} times: ${shown_by_then}`);
+            const at = trace.findIndex(({ health }) => health <= 10);
+            // it does not waver. When it is followed all the way, and hit again, it runs again
+            const lines = shown_by_then.map(line => /away/.test(line)), first = lines.indexOf(true);
+            if (at < 0 || first < 0 || lines.slice(first).includes(false) || lines.length > first + 1 && !/clear/.test(told)) throw new Error(`shown: ${shown_by_then}. ${told}`);
             return told;
         } finally {
             await server('gamerule natural_health_regeneration true');
