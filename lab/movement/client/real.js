@@ -8,6 +8,7 @@ import { driver, endGame, focus, newWorld, removeWorld, server, startGame, statu
 import { RELAY_PORT, game, token } from '../../../tests/client/lib/places.js';
 import { FLOOR } from '../courses.js';
 import { AIR, KEYS, SLAB } from '../physics.js';
+import { HUMAN } from '../../../src/body/human.js';
 
 export const FLOOR_Y = -56; // the game's height of FLOOR, a little above the grass of a flat world: a fall is a failure and not a death
 const LEAD = 4; // ticks of doing nothing before a tape, so that its first mouse steps have the frames they need
@@ -54,7 +55,7 @@ export class Client {
         await focus();
         for (const line of ['gamerule send_command_feedback false', 'gamerule advance_time false', 'time set noon', 'gamerule spawn_mobs false', 'kill @e[type=!player]', 'forceload add -32 -32 111 143']) await server(line);
         await sleep(1500);
-        await this.link.ask('take', { driver: 'movement lab' });
+        await this.link.ask('take', { driver: 'movement lab', human: HUMAN });
     }
 
     async connect() {
@@ -70,7 +71,7 @@ export class Client {
         await this.connect();
         await until('the mod', () => this.link.connected, 30);
         await sleep(300);
-        await this.link.ask('take', { driver: 'movement lab' });
+        await this.link.ask('take', { driver: 'movement lab', human: HUMAN });
     }
 
     /** Puts the course where the last one was, with its corner at 0, 0. */
