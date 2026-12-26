@@ -32,6 +32,15 @@ test('not into a deep hole beside its feet that it has not looked into', async (
     assert.equal(falls, 0);
 });
 
+test('sets off over level ground without a crouch, though it has not seen what is under its feet', async () => {
+    let crouched = 0;
+    for (const x of [0.2, 0.5, 0.75]) for (const z of [0.3, 0.8]) for (const yaw of [-170, -60, 45, 130]) {
+        const { trace } = await go(new SimWorld(), [9, 64, 6], { start: { x, z, yaw } });
+        if (trace.some(({ keys }) => keys.includes('sneak'))) crouched++;
+    }
+    assert.equal(crouched, 0);
+});
+
 test('sets off from ground under its feet that it has not seen', async () => {
     const slabs = new SimWorld();
     slabs.fill(-12, 64, -12, 12, 64, 12, 'smooth_stone_slab type=bottom');

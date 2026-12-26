@@ -24,6 +24,7 @@ function shapes({ name, facing, open, half }) {
     }
     const panel = ([x, , z]) => [[x < 0 ? 1 - THIN : 0, 0, z < 0 ? 1 - THIN : 0, x > 0 ? THIN : 1, 1, z > 0 ? THIN : 1]];
     if (name === 'ladder') return panel(FACE[facing]);
+    if (name.endsWith('_trapdoor')) return open ? panel(FACE[facing]) : [half === 'top' ? [0, 1 - THIN, 0, 1, 1, 1] : [0, 0, 0, 1, THIN, 1]];
     if (name.endsWith('_door')) {
         const [x, , z] = FACE[facing];
         return panel(open ? [-z, 0, x] : [x, 0, z]);
@@ -79,7 +80,7 @@ export class SimWorld {
     getBlock(pos) {
         const [x, y, z] = [pos.x, pos.y, pos.z].map(Math.floor);
         const { type, boxes } = this.kind(x, y, z);
-        return { position: new Vec3(x, y, z), type, shapes: boxes, metadata: 0, _properties: {}, boundingBox: 'empty' }; // which is read only for currents, and makes one along walls over water that is not in the game
+        return { position: new Vec3(x, y, z), type, shapes: boxes, metadata: 0, _properties: this.kind(x, y, z).seen, boundingBox: 'empty' }; // which is read only for currents, and makes one along walls over water that is not in the game
     }
 }
 
@@ -178,10 +179,12 @@ export class SimBody extends EventEmitter {
         const target = this._aimedBlock();
         return {
             x, y, z, eye: y + 1.62, yaw: this.yaw, pitch: this.pitch, on_ground: this.player.onGround, in_water: this.player.isInWater,
-            climbing: /ladder|vine/.test(this.world.kind(...[x, y, z].map(Math.floor)).seen.name), air: this.air, health: this.health, food: 20,
+            climbing: this.climbs(...[x, y, z].map(Math.floor)), air: this.air, health: this.health, food: 20,
             world: 'sim', dimension: 'overworld', aimed: this.aimed, target,
         };
     }
+
+    climbs(x, y, z) { const k = this.world.kind(x, y, z).seen; if (/ladder|vine/.test(k.name)) return true; const b = this.world.kind(x, y - 1, z).seen; return k.name.endsWith('_trapdoor') && k.open === true && b.name === 'ladder' && b.facing === k.facing; }
 
     /** Whether something is under the body, less than a step down. */
     _supported({ x, y, z }) {

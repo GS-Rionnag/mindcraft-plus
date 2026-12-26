@@ -33,6 +33,7 @@ const FULL_AIR = 300; // states with the head under water
 const SPARE_AIR = 40; // states of air kept on top of what the way up takes
 const SEARCH_MS = 8; // of a state, for a shorter way to air than the one it came by
 const WALK_KEYS = new Set(['forward', 'back', 'left', 'right']);
+const MAX_WAITS = 5; // states to stand while it does not know what holds it
 // where to look for the rest of a ladder it hangs on, nearest first: of a long one it may have seen only the top
 const LADDER_NEAR = Array.from({ length: 32 }, (_, i) => i % 2 ? -(i + 1) / 2 : i / 2 + 1);
 const QUICK_STATES = 8; // for a block, when it swims on without stopping. SWIM_STATES is for setting off in time
@@ -102,7 +103,11 @@ class Traveller {
     hold(keys, on) {
         // it cannot tell which block holds it. Sneaking it does not go over the edge of that
         // A jump would be lost with that, and in water there is nothing to fall off
-        if (this.guess && !this.state?.in_water && !keys.includes('jump') && !this._amidGround() && keys.some(key => WALK_KEYS.has(key))) keys = [...keys.filter(key => WALK_KEYS.has(key)), 'sneak'];
+        if (this.guess && !this.state?.in_water && !keys.includes('jump') && !this._amidGround() && !this._staysOnKnown(keys) && keys.some(key => WALK_KEYS.has(key))) {
+            // while it turns at the start of a walk more comes into view, and a crouch of one state shows more than a short wait
+            this.waits = this.speed < 0.02 ? (this.waits ?? 0) + 1 : MAX_WAITS + 1;
+            keys = this.waits <= MAX_WAITS ? [] : [...keys.filter(key => WALK_KEYS.has(key)), 'sneak'];
+        }
         // let go of on an edge it would slide over, also when it seems to stand still: the edge holds it, not its speed
         if (!keys.length && this.held.includes('sneak') && this.state?.on_ground && (this.speed > 0.01 || this.guess || this._overDrop())) keys = ['sneak'];
         const text = keys.join() + (on ?? '');
@@ -443,6 +448,7 @@ class Traveller {
     _ground(columns, feet) {
         const { state } = this;
         this.guess = false;
+        this.held_by_known = false; // by a block at its side, at least
         this.beside = false; // what holds it is not under its middle
         if (!state.on_ground) return null;
         const inside = state.y - feet > 0.05; // on a slab or a path, which is in the block of its feet
@@ -456,6 +462,7 @@ class Traveller {
         if (columns.some(([x, z]) => holds(x, z))) {
             // one at its side can. Whether there is anything under its middle it did not see
             this.guess = !this.memory.get(own[0], y, own[2]);
+            this.held_by_known = this.guess;
             this.beside = !this.guess && !holds(own[0], own[2]);
             return null;
         }
@@ -1116,6 +1123,20 @@ class Traveller {
         return holds >= 4;
     }
 
+    /** Whether with these keys it goes over ground it has seen, from the first step on. Then what is under its middle does not matter. */
+    _staysOnKnown(keys) {
+        if (!this.held_by_known) return false;
+        const { state, velocity } = this;
+        const ahead = keys.includes('forward') - keys.includes('back'), right = keys.includes('right') - keys.includes('left');
+        const yaw = state.yaw * Math.PI / 180;
+        const way = { x: -Math.sin(yaw) * ahead - Math.cos(yaw) * right, z: Math.cos(yaw) * ahead - Math.sin(yaw) * right };
+        const long = Math.hypot(way.x, way.z);
+        if (!long) return false;
+        // as far as it needs to stop, and where it slides to meanwhile
+        return [0.15, 0.3, 0.45].every(far => [0, 3].every(states =>
+            this._holdsUp({ x: state.x + way.x / long * far + velocity.x * states, y: state.y, z: state.z + way.z / long * far + velocity.z * states }, 1.1)));
+    }
+
     /** Whether a point is neither in a gap, such as a doorway, nor beside a drop. There it goes to the middle itself. */
     _open({ x, y, z }) {
         const wall = (dx, dz) => this._inTheWay(x + dx, y, z + dz);
@@ -1173,7 +1194,7 @@ class Traveller {
         // what stops it that way holds it as well as ground does
         if (this._inTheWay(slid.x, state.y, state.z)) slid.x = state.x;
         if (this._inTheWay(slid.x, state.y, slid.z)) slid.z = state.z;
-        if (!state.on_ground || this._holdsUp(slid, 3.1)) return [];
+        if (!state.on_ground || this.guess && this.speed < 0.01 || this._holdsUp(slid, 3.1)) return []; // standing on what it did not see it does not slide
         return [...keysTowards(state, { x: to.x - state.x, z: to.z - state.z }), 'sneak'];
     }
 
@@ -1409,7 +1430,8 @@ class Traveller {
         const left = flatDistance(to, state);
         const on = this.world.get(...move.to);
         const vertical = from[0] === move.to[0] && from[2] === move.to[2];
-        const climbs = on?.climbable;
+        const under = this.world.get(move.to[0], move.to[1] - 1, move.to[2]);
+        const climbs = on?.climbable || on?.open === true && on.name.endsWith('_trapdoor') && under?.climbable && under.facing === on.facing; // an open hatch is climbed like its ladder
         if (!climbs) { // off it, to the side
             if (state.on_ground && left < 0.45 && Math.abs(state.y - move.to[1]) < 0.7) return this._done(move);
             const along = { x: to.x - from[0] - 0.5, z: to.z - from[2] - 0.5 };
@@ -1444,8 +1466,15 @@ class Traveller {
             if (on_top) {
                 const yaw = yawTo(middle(from), to);
                 this.aim(yaw, this.keep([-20, 45]));
-                const side = Math.abs((state.x - from[0] - 0.5) * Math.cos(yaw * Math.PI / 180) + (state.z - from[2] - 0.5) * Math.sin(yaw * Math.PI / 180));
-                if (this.phase !== 'onto' && (Math.abs(wrap(yaw - state.yaw)) > 20 || side > 0.2)) return void this._stepOnto(middle(from), 0.2);
+                const lane = middle(from);
+                let room = 0.2;
+                if (wall !== undefined && Math.abs(Math.cos((wall - yaw) * Math.PI / 180)) < 0.5) { // the ladder's own thickness is at its side
+                    lane.x += Math.sin(wall * Math.PI / 180) * 0.11;
+                    lane.z -= Math.cos(wall * Math.PI / 180) * 0.11;
+                    room = 0.08;
+                }
+                const side = Math.abs((state.x - lane.x) * Math.cos(yaw * Math.PI / 180) + (state.z - lane.z) * Math.sin(yaw * Math.PI / 180));
+                if (this.phase !== 'onto' && (Math.abs(wrap(yaw - state.yaw)) > 20 || side > room)) return void this._stepOnto(lane, room);
                 if (this.phase !== 'onto') this.states_still = 0;
                 this.phase = 'onto';
                 // as far as sneaking gets it, and from standing there one tap over the edge, or it slides past the ladder
@@ -1455,7 +1484,8 @@ class Traveller {
                 if (tap) this.states_still = -3; // until that shows
                 this.tapped = tap ? 4 : Math.max(0, (this.tapped ?? 0) - 1);
                 const ahead = keysTowards(state, { x: to.x - from[0] - 0.5, z: to.z - from[2] - 0.5 });
-                return this.hold(tap ? ahead : this.tapped ? [] : [...ahead, 'sneak']);
+                const last = move.to[1] === from[1] && !this._goesOnBelow(move.to); // nothing under it to hold on to while it sinks to it
+                return this.hold(tap ? last ? [...ahead, 'jump'] : ahead : this.tapped ? last ? ahead : [] : [...ahead, 'sneak']);
             }
             if (this.phase === 'onto') {
                 // sneaking it hardly steers, so it brakes first and holds on then

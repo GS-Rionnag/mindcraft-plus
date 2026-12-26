@@ -257,3 +257,48 @@ test('off the last rung of a ladder over lava into a tunnel at its side', async 
         assert.ok(lowest > 53.95, `came down to ${lowest}`);
     }
 });
+
+test('onto the last rung of a ladder, level with the ledge and with a pit or lava under it, and up', async () => {
+    for (const under of ['air', 'lava']) for (const [wall, x] of [['west', 6], ['north', 4]]) {
+        const world = new SimWorld();
+        world.fill(4, 46, 4, 4, 63, 4, 'air');
+        world.fill(4, 55, 4, 4, 63, 4, `ladder facing=${wall}`);
+        if (under === 'lava') world.fill(4, 53, 4, 4, 54, 4, 'lava');
+        const tunnel = wall === 'west' ? [0, 55, 4, 3, 56, 4] : [4, 55, 0, 4, 56, 3];
+        world.fill(...tunnel, 'air');
+        const start = wall === 'west' ? { x: 0.5, y: 55, z: 4.5, yaw: 40 } : { x: 4.5, y: 55, z: 0.5, yaw: 90 };
+        const result = await go(world, [x, 64, 9], { start, before: ({ memory }) => learnAll(memory, world, [-4, 44, -4], [10, 67, 12]) });
+        near(result, [x, 64, 9]);
+        const lowest = Math.min(...result.trace.map(({ y }) => y));
+        assert.ok(lowest > 54.9, `came down to ${lowest} over ${under}`);
+    }
+});
+
+test('down through an open trapdoor on top of a ladder, without going to and fro over it', async () => {
+    for (const [x, z, yaw] of [[0.5, 0.5, 0], [7.5, 5.5, 90], [4.5, 9.5, 120]]) {
+        const world = new SimWorld();
+        world.fill(4, 56, 4, 4, 62, 4, 'ladder facing=south');
+        world.set(4, 63, 4, 'oak_trapdoor facing=south half=top open=true');
+        world.fill(4, 56, 5, 4, 57, 9, 'air');
+        const result = await go(world, [4, 56, 9], { start: { x, z, yaw }, before: ({ memory }) => learnAll(memory, world, [-4, 50, -4], [12, 67, 14]) });
+        near(result, [4, 56, 9]);
+        let passes = 0, over = false;
+        for (const { x: at_x, y, z: at_z } of result.trace) {
+            const now = y > 63.5 && Math.floor(at_x) === 4 && Math.floor(at_z) === 4;
+            if (now && !over) passes++;
+            over = now;
+        }
+        assert.ok(passes <= 2, `${passes} times over the hole`);
+    }
+});
+
+test('into a ladder shaft from a tunnel at the side of the ladder', async () => {
+    for (const x of [0.32, 0.5, 0.68]) for (const facing of ['north', 'south']) {
+        const world = new SimWorld();
+        world.fill(4, 50, 4, 4, 63, 4, `ladder facing=${facing}`);
+        world.fill(0, 57, 4, 3, 58, 4, 'air');
+        world.fill(5, 50, 4, 8, 51, 4, 'air');
+        const result = await go(world, [8, 50, 4], { start: { x: 0.5, y: 57, z: 4 + x, yaw: -90 }, before: ({ memory }) => learnAll(memory, world, [-4, 46, -4], [12, 67, 12]) });
+        near(result, [8, 50, 4]);
+    }
+});
