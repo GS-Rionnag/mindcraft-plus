@@ -302,6 +302,25 @@ test('out of flames it steps to the side that is safe, wherever it looks', async
     }
 });
 
+test('with flames on all sides it steps out of them first, and then puts itself out in water', async () => {
+    for (const yaw of [0, 90, 180, 270]) {
+        const world = new SimWorld();
+        world.fill(5, 63, 3, 7, 63, 5, 'water');
+        world.fill(-1, 64, -1, 2, 64, 2, 'fire');
+        await among([], async ({ body, runner }) => {
+            burning(body);
+            const seen = [], cells = [];
+            for (let x = -8; x <= 9; x++) for (let z = -8; z <= 8; z++) for (let y = 62; y <= 66; y++) cells.push(seen.push(world.kind(x, y, z).seen) - 1, x, y, z);
+            const [name, dimension] = JSON.parse(body.memory.place_name);
+            body.memory.learn({ world: name, dimension, types: seen, cells });
+            runner.tasks = { ...TASKS, wait: { run: async (ctx) => { for (let i = 0; i < 200; i++) await ctx.nextState(); } } };
+            const { message } = await runner.run('wait', {}, me);
+            assert.match(message, /put it out in water/);
+            assert.ok(body.in_flames < 25, `${body.in_flames} ticks in the flames`);
+        }, { world, items: [], start: { x: 0.5, y: 64, z: 0.5, yaw } });
+    }
+});
+
 test('burning it still jumps over gaps, and tells once that it knows no water', async () => {
     const world = new SimWorld(() => 40);
     for (const z of [-3, 5, 13]) world.fill(-1, 60, z, 1, 63, z + 4, 'stone');

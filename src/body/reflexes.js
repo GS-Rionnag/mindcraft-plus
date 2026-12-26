@@ -336,6 +336,9 @@ export class Reflexes {
         const { body } = ctx;
         this.rest.fire = Date.now() + 4000;
         let state = await ctx.nextState();
+        // no way that it plans leads through flames, and with them on all sides it stood in them and looked round for one
+        if (this._inFlames(state)) await this._stepOut(ctx);
+        state = await ctx.nextState();
         // it stops when it is out
         const own = Object.create(ctx);
         let out = 0, wet = false;
