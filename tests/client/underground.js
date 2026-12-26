@@ -44,7 +44,7 @@ async function main() {
         const low = await status();
         await driver('screenshot', { name: `underground-${i}-down.png` });
         // stopping before a danger and saying why is as good
-        say(`place ${i}, down to ${Math.round(low.y - top.y)}`, (down.done && Math.round(top.y - low.y) === DEPTH || / because of (a drop|lava|water|.*may have built)/.test(down.text)) && down.least === 20, down);
+        say(`place ${i}, down to ${Math.round(low.y - top.y)}`, (down.done && Math.round(top.y - low.y) === DEPTH || / because of (a drop|lava|water|.*may have built|.*would come down on you)/.test(down.text)) && down.least === 20, down);
         const back = await task(app, 'goToSurface');
         const now = await status();
         say(`place ${i}, back up to ${Math.round(now.y - top.y)}`, back.done && now.y > top.y - 3 && back.least === 20, back);
