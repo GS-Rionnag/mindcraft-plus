@@ -11,6 +11,8 @@ const STEEPEST = 0.7; // blocks sideways for one ahead: more costs speed, and lo
 const ROOM = 0.08; // kept from corners, as the walk itself does
 const AFTER = 3; // blocks that must be free beyond the creature
 const LEVEL = 0.1;
+const NEAR = 3; // blocks before they are level, from which the ground beyond the creature has to be seen too
+const GETS_ACROSS = 0.4; // blocks sideways for one ahead that it really makes, from a run straight on
 const WAITS = 6; // blocks before they are level, until which it waits to see the ground on the nearer side
 
 /** Finds where to head for so as to pass creatures at a distance. */
@@ -67,14 +69,18 @@ export class Aside {
                 const shift = shifted(side, part);
                 if (shift * side <= 0) return {}; // far enough from the straight way as it is
                 const point = this._at(state, way, Math.max(ahead, 1.5), shift);
-                const lines = [[state, point], [point, { x: point.x + way.x * AFTER, z: point.z + way.z * AFTER }]].map(([from, to]) => this._line(state, from, to));
-                if (lines.every(({ level }) => level)) return { point };
-                unseen ||= lines.every(line => line.level || line.unseen);
+                const there = this._line(state, state, point);
+                const beyond = this._line(state, point, { x: point.x + way.x * AFTER, z: point.z + way.z * AFTER });
+                // what lies beyond comes in view on the way there, and this is asked again at every step
+                if (there.level && (beyond.level || beyond.unseen && ahead > NEAR)) return { point };
+                unseen ||= (there.level || there.unseen) && (beyond.level || beyond.unseen);
             }
             return null;
         };
         const sides = track.side ? [track.side] : beside > 0 ? [-1, 1] : [1, -1]; // the shorter way round first. Once begun it stays
         for (const side of sides) {
+            // across in front of the creature only when that leaves more room than to run straight on
+            if (!track.side && beside * side > 0.3 && ahead * GETS_ACROSS - Math.abs(beside) < Math.abs(beside)) continue;
             const found = free(side);
             // the other side leads across in front of the creature, and that takes longer than one more look at this one
             if (!found && unseen && ahead > WAITS) return null;

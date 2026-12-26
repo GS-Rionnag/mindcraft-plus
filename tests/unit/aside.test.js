@@ -54,3 +54,12 @@ test('with little space it passes closer, but never heads for the creature itsel
         if (to) assert.ok(Math.abs(to.x - 2.5) >= 1.4, `${to.x} with free ground to ${edge}`);
     }
 });
+
+test('the ground beyond the creature may come in view later, and close by it does not run across in front', () => {
+    const later = heads(flat(), [2.5, 12.5], { unseen: (x, y, z) => z > 13 });
+    assert.ok(later.x < 0.5, `${later?.x}`);
+    // the nearer side ends in a drop, and there is no time left for the other one
+    const drop = new SimWorld((x) => x < 0 ? 50 : 63);
+    assert.ok(!(heads(drop, [1.5, 5])?.x > 0.5));
+    assert.ok(heads(drop, [1.5, 12.5]).x > 2.5);
+});
