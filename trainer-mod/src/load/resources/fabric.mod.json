@@ -1,0 +1,8 @@
+{
+    "schemaVersion": 1,
+    "id": "mindcraft-trainer-load",
+    "version": "1",
+    "name": "Mindcraft Trainer load test",
+    "environment": "client",
+    "entrypoints": { "client": ["mindcraftplus.trainerload.Load"] }
+}

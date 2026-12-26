@@ -1,0 +1,59 @@
+plugins {
+    id 'net.fabricmc.fabric-loom' version "${loom_version}"
+}
+
+sourceSets {
+    // the shape of the one class of client-mod that is asked whether the bot acts. It is not in the jar
+    stub
+    main { compileClasspath += stub.output }
+    // code that does everything the read-only check must catch. Never part of the mod
+    violations { compileClasspath += sourceSets.main.compileClasspath + sourceSets.main.output }
+    // a second mod that moves the mouse as fast as a good one does and measures the game. Only for tests/client/trainer
+    load { compileClasspath += sourceSets.main.compileClasspath }
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(25)
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 25
+    options.encoding = 'UTF-8'
+}
+
+processResources {
+    def version = project.version
+    inputs.property 'version', version
+    filesMatching('fabric.mod.json') { expand 'version': version }
+}
+
+// The mod may only read the game. See buildSrc/src/main/java/ReadOnly.java
+tasks.register('checkReadOnly', ReadOnlyCheck) {
+    description = 'Fails if the mod uses anything of the game that is not on the reviewed list of what only reads.'
+    classes.from sourceSets.main.output.classesDirs
+    allowedList = file('read-only-allowed.txt')
+    report = layout.buildDirectory.file('reports/read-only.txt')
+}
+
+tasks.register('checkReadOnlyCatches', ReadOnlyCheck) {
+    description = 'Fails if the read-only check lets any of the deliberate violations through.'
+    classes.from sourceSets.violations.output.classesDirs
+    allowedList = file('read-only-allowed.txt')
+    report = layout.buildDirectory.file('reports/read-only-violations.txt')
+    allMustFail = true
+}
+
+tasks.named('check') { dependsOn 'checkReadOnly', 'checkReadOnlyCatches' }
+// not even a jar comes out of code that breaks the rule
+tasks.named('jar') { dependsOn 'checkReadOnly', 'checkReadOnlyCatches' }
+
+tasks.register('loadJar', Jar) {
+    archiveClassifier = 'load-test'
+    from sourceSets.load.output
+}
