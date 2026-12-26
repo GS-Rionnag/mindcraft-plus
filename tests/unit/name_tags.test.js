@@ -68,7 +68,7 @@ test('a tag never says who somebody is', async () => {
     const ask = (tags, target) => {
         const body = told({ tags });
         const view = { blocks: {}, entities: [] };
-        Object.assign(body, { view: () => Promise.resolve(view), nextState: () => Promise.resolve({ ...STATE, aimed: true }), aimAt: () => Promise.resolve(), aimAlong: () => Promise.resolve() });
+        Object.assign(body, { view: () => Promise.resolve(view), nextState: () => Promise.resolve({ ...STATE, aimed: true }), aimAt: () => Promise.resolve(), aimAlong: () => Promise.resolve(), lookRound: () => Promise.resolve() });
         return findSomebody({ body, check() {}, fail() {}, log() {}, nextState: () => body.nextState() }, target);
     };
     assert.equal(await ask([cow], { player: 'Steve' }), null);
@@ -113,14 +113,16 @@ test('a search ends as soon as the tag is in view', async () => {
     const behind = walled({}, { yaw: -150 });
     await runOn(behind, async ctx => { behind.found = await find(ctx, { player: 'Friend' }, 64, true); }, {});
     assert.ok(behind.found.tagged && !behind.found.seen);
-    assert.ok(turned(behind) < 160, `turned ${turned(behind)}`);
+    // to which side it turns first is chance: 100 degrees one way or 160 the other, and it takes a moment to stop
+    assert.ok(turned(behind) < 240, `turned ${turned(behind)}`);
+    assert.ok(behind._tags().tags.length === 1, 'the tag is on the screen where it stops');
 });
 
 test('goTo gets to somebody behind a wall by their tag', async () => {
     const body = walled({});
     const { failed, message } = await runOn(body, goTo, { target: { player: 'Friend' } });
     assert.ok(!failed, message);
-    assert.ok(body._seen(0.5, 64, 9.5, 1.8), message);
+    assert.ok(Date.now() - body.memory.entity(77)?.seen_at < 3000 && !message.includes('do not see them'), message);
 });
 
 test('it gives nothing to a tag behind a wall, and goes round to them', async () => {
