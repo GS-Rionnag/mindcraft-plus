@@ -17,6 +17,7 @@ import { killAll, seconds, sleep, until } from './lib/checks.js';
 import { KEY, driver, endGame, newWorld, press, release, removeWorld, server, startGame, status, type } from './lib/game.js';
 import { nod } from './lib/nod.js';
 import { RELAY_PORT, game, removeTemp, token } from './lib/places.js';
+import { about, checked, part, watchRunner } from './lib/wall.js';
 
 const args = process.argv.slice(2);
 const tracing = args.includes('--trace') && args.splice(args.indexOf('--trace'), 1).length > 0;
@@ -25,6 +26,7 @@ const times = args.includes('--times') ? Number(args.splice(args.indexOf('--time
 const link = new ClientLink({ port: RELAY_PORT, token });
 const body = new ClientBody(link);
 const runner = new TaskRunner(body, TASKS);
+watchRunner(runner);
 let trace = [];
 body.on('state', state => { if (body.has_control) trace.push(state); });
 
@@ -466,12 +468,20 @@ for (const kind of ['zombie', 'skeleton', 'spider', 'creeper']) for (const when 
         return fight(kind, 1, { may_flee: true, .../bow$/.test(kit) && { task: 'shoot', when_near: 'fight' } });
     };
 
+/** A case in words, for whoever watches: "zombie:night:sword" is "A zombie at night, with a sword". */
+function words(name) {
+    const [kind, when, kit] = name.split(':');
+    const text = kit ? `${/^[aeiou]/.test(kind) ? 'an' : 'a'} ${kind} ${when === 'day' ? 'by day' : 'at night'}, with ${kit === 'fists' ? 'bare hands' : `a ${kit}`}` : kind.replaceAll('_', ' ');
+    return text[0].toUpperCase() + text.slice(1);
+}
+
 const MAIN = Object.keys(SCENES).filter(name => !/:(shield|bow|crossbow|miner)$/.test(name));
 
 async function main() {
     const chosen = args.length ? args : MAIN;
     const unknown = chosen.filter(name => !SCENES[name]);
     if (unknown.length) throw new Error(`No such case: ${unknown}`);
+    about('The bot fights creatures, or gets away from them, and has to stay alive');
     await link.listen();
     await startGame();
     await driver('pause_unfocused', { on: false }); // the server stands still in a paused game
@@ -487,6 +497,7 @@ async function main() {
         const lines = [];
         let disturbed = 0;
         for (let round = 0; round < times; round++) {
+            part({ n: chosen.indexOf(name) * times + round + 1, of: chosen.length * times, name, about: `${words(name)}${times > 1 ? `, time ${round + 1} of ${times}` : ''}` });
             const focus_changes = (await status()).outside_focus.length;
             const before = await deaths();
             trace = [];
@@ -514,6 +525,7 @@ async function main() {
             if (wrong !== null) await driver('screenshot', { name: `fight-${name.replaceAll(':', '-')}-${round + 1}.png` });
         }
         if (count.died || count.failed) bad++;
+        checked(words(name), !count.died && !count.failed, `won ${count.won} of ${times}, died ${count.died}`);
         console.log(`${count.died || count.failed ? 'FAIL' : 'PASS'}  ${name}: won ${count.won} of ${times}, died ${count.died}  [${lines.join('; ')}]${disturbed ? `, ${disturbed} disturbed and done again` : ''} (${seconds()} s)`);
     }
     return bad;

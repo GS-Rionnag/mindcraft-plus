@@ -97,6 +97,7 @@ test('what goes on is said from the task, the keys and the test, in that order',
     const status = { x: 1, bot: true, screen: null, down: ['key.forward', 'key.sprint', 'key.jump'] };
     assert.equal(momentWords(run, { status, task: { name: 'goTo', params: { target: { block_type: 'gold_block' } } } }), 'The bot goes to the gold block, running and jumping');
     assert.equal(momentWords(run, { status }), 'The bot is running and jumping: a pit in the way');
+    assert.equal(momentWords({ state: 'runs', started: Date.now(), test: {}, log: { lines: [] } }, { status: { x: 1, bot: true, down: [] } }), null, 'the game has begun, whatever the test says');
     assert.equal(momentWords(run, null), 'A pit in the way');
     assert.equal(momentWords({ ...run, test: null, log: null }), null);
     assert.deepEqual(keyWords(['key.forward', 'key.attack', 'key.hotbar.3']), ['W', 'Left button', '3']);

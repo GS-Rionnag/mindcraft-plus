@@ -193,6 +193,7 @@ export function momentWords(run, now = null) {
     if (does) return `The bot ${does}${moves ? `, ${moves}` : ''}`;
     if (moves && status?.bot) return `The bot is ${moves}${told ? `: ${told}` : ''}`;
     if (told) return capital(told);
+    if (status) return null; // the player stands in the world, whatever the test says or not
     if (run.state === 'runs' && !test?.part) {
         const begun = log?.topics || log?.passed || log?.failed || log?.part || test?.section || Date.now() - run.started > 90000;
         return begun || !test && !log?.lines.length ? null : 'The game is starting';

@@ -31,8 +31,9 @@ const facts = (...parts) => parts.filter(text => text).map(text => capital(text)
 const clock = (at) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const capital = (text) => text ? text[0].toUpperCase() + text.slice(1) : '';
 
-/** Whose it is and why it runs, as far as that is known. */
-const whoText = ({ whose, why }) => capital(whose && why ? `${whose}, for: ${why}` : whose ?? why ?? '');
+/** Why it runs, and whose it is. The reason first: a workspace keeps the name of its first job through many others. */
+const whoText = ({ whose, why }) => capital(why ? `${why}${inWhose({ whose, why })}` : whose ?? '');
+const inWhose = ({ whose, why }) => why && whose && whose !== why ? ` (${whose})` : '';
 
 const several = () => new Set([...runs.values()].map(({ machine }) => machine)).size > 1;
 
@@ -114,8 +115,8 @@ function drawTile(key) {
     const who = `${run.whose ?? ''}|${run.why ?? ''}`;
     if (tile.who_said !== who) {
         tile.who_said = who;
-        tile.who.replaceChildren(capital(run.whose ?? run.why ?? ''), make('span', 'why', run.whose && run.why ? `, for: ${run.why}` : ''));
-        tile.who.title = run.why ?? '';
+        tile.who.replaceChildren(capital(run.why ?? run.whose ?? ''), make('span', 'whose', inWhose(run)));
+        tile.who.title = whoText(run);
     }
     tile.box.classList.toggle('faults', run.failed > 0);
 }
