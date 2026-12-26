@@ -127,7 +127,7 @@ class Traveller {
         this.hung = 0; // states on the leaf of an open door
         this.failures = 0;
         this.feet_looks = 0;
-        this.held = '';
+        this.held = '?'; // whoever had the hands before may have keys down yet
         this.aimed = null;
         this.moves = [];
         this.index = 0;

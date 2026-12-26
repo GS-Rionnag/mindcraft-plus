@@ -552,6 +552,33 @@ test('poison, hunger and fire are no blows to one that keeps away or flees', asy
     }
 });
 
+test('on a ridge no key stays down when the enemy is out of its way and it has to think of another', async () => {
+    for (const seed of [1, 15, 35, 79]) {
+        let random = (seed + 50) * 7919 + 13;
+        const next = () => (random = random * 16807 % 2147483647) / 2147483647;
+        const wide = seed % 2; // blocks more than one
+        const world = new SimWorld((x, z) => x >= 0 && x <= wide || z >= 14 || z < -3 ? 63 : 55);
+        for (let i = 0; i < 3; i++) {
+            const z = 2 + Math.floor(next() * 10);
+            world.fill(0, 64, z, wide, 64, z, 'stone');
+        }
+        let lowest = Infinity;
+        await among([at('zombie', 0.5 + next(), 15.5 + next() * 3)], attack('zombie'), { world, seed, on_tick: ({ player }) => { lowest = Math.min(lowest, player.pos.y); } });
+        assert.ok(lowest > 63, `seed ${seed}: down to ${lowest}`); // it ran on over the edge with the keys of the fight
+    }
+});
+
+test('it does not stand for good before an enemy that stopped out of reach', async () => {
+    // on both slopes the ground beside its own feet does not show while it looks at the zombie
+    const slopes = [(x, z) => 63 + Math.max(-2, Math.min(3, Math.floor((z - x) / 2))), (x, z) => 63 + Math.max(-3, Math.min(3, z - 1 - x))];
+    for (const height of slopes) {
+        const { log } = await among([at('zombie', 1.7, 8.1, { y: height(1, 8) + 1 })], attack('zombie'), { world: new SimWorld(height), start: { x: 0.57, y: height(0, 0) + 1, z: 0.45 }, states: 500, on_tick: ({ mobs, player }) => {
+            if (mobs[0] && Math.hypot(mobs[0].x - player.pos.x, mobs[0].z - player.pos.z) < 3.6) mobs[0].speed = 0;
+        } });
+        assert.match(log, /You killed 1 zombie/);
+    }
+});
+
 test('a creeper that lights beside it, with nothing known of the ground behind, does not get it', async () => {
     for (const degrees of [-150, -100, -60, 60, 100]) {
         const x = 0.5 + Math.sin(degrees * Math.PI / 180) * 9, z = 0.5 + Math.cos(degrees * Math.PI / 180) * 9;

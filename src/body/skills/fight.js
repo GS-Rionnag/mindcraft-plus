@@ -51,6 +51,7 @@ const ROUND = 8; // states of going round, of every so many
 const GIVES_UP = 100; // of the same, after which it is let be
 const LOSSES = 3; // times it goes out of view
 const WAITS = 200; // states at most that it stands and looks at one that comes over ground on which there is no straight line, since the last blow
+const STUCK = 40; // states without a step to one that stands off
 const COMING = 15; // states for which one that came is taken to be coming yet
 const MAX_STATES = 20 * 180;
 const MOVED = 1; // blocks
@@ -98,6 +99,7 @@ export class Fight {
         this.left_alone = left_alone; // only for the choice of whom to face. One of them that comes is got out of the way of like any other
         this.waited = 0; // states
         this.came = { id: null, at: 0 }; // who came nearer last, and the state in which it did
+        this.stuck = 0; // states without a step to an enemy that is out of reach
         this.held_back = 0; // states
         this.no_blow = 0; // states
         this.no_ways = 0;
@@ -271,7 +273,7 @@ export class Fight {
         if (!foe.fresh && foe.type === 'creeper') return this._lookFor(foe);
         const line = lineTo(this.memory, state, foe, 0.02, inShallows(this.memory, foe));
         const reach = reachTo(foe, state);
-        const free = reach > 0 && (foe.away - 1.2 < line.length || foe.away < reach); // 0 for one that is too far up or down
+        const free = reach > 0 && (foe.away - 1.2 < line.length && !(this.stuck > STUCK) || foe.away < reach); // 0 for one that is too far up or down
         const crowd = this.threats.filter(({ id, away }) => id !== foe.id && away < 5);
         const behind = this._behind();
         if (behind) crowd.push(behind);
@@ -299,7 +301,7 @@ export class Fight {
                 this.no_way.delete(foe.id);
                 return undefined;
             }
-            if (this._comes(foe) && this.waited++ < WAITS) {
+            if (!(this.stuck > STUCK) && this._comes(foe) && this.waited++ < WAITS) {
                 stance.face(foe.id, blowAt(foe, state, this.toSpare(), this.fair(), false));
                 stance.hold(state.in_water ? ['jump'] : []);
                 return undefined;
@@ -329,6 +331,7 @@ export class Fight {
         // off the ground the steps are judged as from where it jumped
         const steps = wish && step(this.memory, this.jumped ? { ...state, y: this.ground } : state, wish, { last: stance.keys, wade: inShallows(this.memory, foe) && wish.x * (foe.x - state.x) + wish.z * (foe.z - state.z) > 0 });
         this.cornered = !!wish && !steps;
+        this.stuck = this.cornered && foe.away > reach ? this.stuck + 1 : 0; // no step is known to be safe: a journey looks at the ground and plans
         const keys = steps ? [...steps.keys] : [];
         if (steps?.jump || critical || this._jumpsForIt(foe)) keys.push('jump');
         if (sprint && !this.jumped && keys.includes('forward') && !keys.includes('left') && !keys.includes('right') && state.food > 6 && !shield) keys.push('sprint');
@@ -657,6 +660,7 @@ export class Fight {
     async _goNear() {
         const { way: foe, stance } = this;
         this.way = null;
+        stance.hold([]); // the journey thinks first, and does not know which keys are down
         const before = await this.stance.next();
         const { hurt, health } = before;
         // from where the first journey began, or each would lead further off than the last
@@ -679,8 +683,8 @@ export class Fight {
             if (away < nearest - 0.5) [nearest, since] = [away, 0];
             // it goes round and round, further and further away, when there is a way for a cow and not for a player
             lost_way = since > NO_NEARER || this.states > MAX_STATES;
-            there = (state.on_ground || state.in_water) && away < 6 && reachTo(at, state) > 0 && Date.now() - at.seen_at < FRESH_MS && lineTo(this.memory, state, at, 0.02, inShallows(this.memory, at)).length > away - 1.2;
-            comes = (state.on_ground || state.in_water) && this.waited < WAITS && this._comes({ ...at, away, fresh: Date.now() - at.seen_at < FRESH_MS });
+            there = (state.on_ground || state.in_water) && away < 6 && reachTo(at, state) > 0 && Date.now() - at.seen_at < FRESH_MS && lineTo(this.memory, state, at, 0.02, inShallows(this.memory, at)).length > away - 1.2 && (!(this.stuck > STUCK) || away < reachTo(at, state));
+            comes = !(this.stuck > STUCK) && (state.on_ground || state.in_water) && this.waited < WAITS && this._comes({ ...at, away, fresh: Date.now() - at.seen_at < FRESH_MS });
             cut = others && !there && !lost_way;
             return others || there || lost_way || comes;
         };
@@ -693,6 +697,7 @@ export class Fight {
         } catch (error) {
             if (!(error instanceof CutShort)) throw error;
         }
+        this.stuck = 0;
         stance.forget();
         this.state = await stance.next();
         // hit on the way, or there at once, it is not that there is no way
