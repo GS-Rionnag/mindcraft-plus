@@ -3,7 +3,7 @@ import { HOTBAR, itemCounts, middleOf, placeText, plain, sameBlock } from './han
 import { takeInHand } from './items.js';
 import { distance, flatDistance, settle, yawTo } from './look.js';
 import { CannotDig, digAll, turnTo } from './mine.js';
-import { FACES, needsSneak, placeAgainst, placeInJump } from './place.js';
+import { FACES, needsSneak, placeAgainst, placeInJump } from './place_block.js';
 import { mayDig } from './stair.js';
 import { travelTo } from './walk.js';
 
