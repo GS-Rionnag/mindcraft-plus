@@ -3,6 +3,7 @@ import { KeptStops } from './kept_stops.js';
 import { WorldMemory } from './memory.js';
 import { entitiesText, inventoryText, viewText, whereSeen } from './skills/look.js';
 import { TASKS } from './skills/index.js';
+import { nightTold } from './skills/night.js';
 import { ToldPlaces } from './told_places.js';
 import { TOOLS, WAIT_MS } from './tools.js';
 
@@ -239,7 +240,7 @@ export class OutsideAgents {
         if ((this.stopped || this.runner.stopped) && this.task?.result?.by !== 'owner') lines.push(`You are STOPPED. ${this._stopText()}`);
         lines.push(this.task ? this._taskText(this.task).text : 'No task has been started yet.');
         lines.push(state ? gameData(`Playing as: ${this.body.player}\nPosition: ${place(state)}\nFacing: yaw ${Math.round(state.yaw)}, pitch ${Math.round(state.pitch)}\n` +
-            `Dimension: ${state.dimension}\nGamemode: ${state.gamemode}\nHealth: ${Math.round(state.health)} / 20\nHunger: ${state.food} / 20`) : NO_WORLD);
+            `Dimension: ${state.dimension}\nGamemode: ${state.gamemode}\nHealth: ${Math.round(state.health)} / 20\nHunger: ${state.food} / 20\n${nightTold(this.body)}`) : NO_WORLD);
         return ok(lines.join('\n'));
     }
 

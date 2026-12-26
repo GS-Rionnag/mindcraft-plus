@@ -2,6 +2,7 @@ import { actionsList } from '../agent/commands/actions.js';
 import { queryList } from '../agent/commands/queries.js';
 import { targetParam } from '../agent/commands/target.js';
 import { TASKS } from './skills/index.js';
+import { nightTold } from './skills/night.js';
 import { craftingPlan } from './skills/craft.js';
 import { entitiesText, inventoryText, viewText, whereSeen } from './skills/look.js';
 
@@ -54,12 +55,12 @@ export const endedByStop = (commands) => commands.map(command => ({
 export function clientQueries() {
     return [
         rebuilt(queryList, '!stats', {
-            description: "Get your location, health and hunger.",
+            description: "Get your location, health and hunger, the time, and towards the night how far a bed is and who is near.",
             perform: needsWorld((agent) => {
                 const { x, y, z, gamemode, health, food, dimension } = agent.body.state;
                 const position = Object.entries({ x, y, z }).map(([axis, value]) => `${axis}: ${value.toFixed(2)}`).join(', ');
                 return Promise.resolve(`STATS\n- Playing as: ${agent.body.player}\n- Position: ${position}\n- Dimension: ${dimension}\n- Gamemode: ${gamemode}` +
-                    `\n- Health: ${Math.round(health)} / 20\n- Hunger: ${food} / 20\n- Current Action: ${agent.isIdle() ? 'Idle' : agent.actions.currentActionLabel}`);
+                    `\n- Health: ${Math.round(health)} / 20\n- Hunger: ${food} / 20\n- ${nightTold(agent.body).replaceAll('\n', '\n- ')}\n- Current Action: ${agent.isIdle() ? 'Idle' : agent.actions.currentActionLabel}`);
             }),
         }),
         rebuilt(queryList, '!inventory', {
@@ -157,6 +158,16 @@ export function clientActions() {
             description: TASKS.clearFurnace.description,
             perform: (agent, furnace) => agent.runTask('clearFurnace', { furnace }),
         }),
+        rebuilt(actionsList, '!goToBed', {
+            description: TASKS.goToBed.description.replace('takeShelter', '!takeShelter'),
+            perform: (agent, bed) => agent.runTask('goToBed', { bed }),
+        }),
+        {
+            name: '!takeShelter',
+            description: TASKS.takeShelter.description,
+            params: {},
+            perform: (agent) => agent.runTask('takeShelter', {}),
+        },
         rebuilt(actionsList, '!attack', {
             description: `${TASKS.attack.description.replace(NO_PLAYERS, '')} ${BY_NAME}`,
             params: { target: from(actionsList, '!attack').params.target, num: { ...NUM, description: TASKS.attack.params.num.description }, min_health: MIN_HEALTH },

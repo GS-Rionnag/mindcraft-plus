@@ -17,7 +17,7 @@ const task_tools = Object.entries(TASKS).map(([name, { description, params, opti
 }));
 
 export const TOOLS = [
-    { name: 'status', description: 'Get the player\'s position, health and hunger, who is playing, and how the latest task stands.', inputSchema: NONE, annotations: reads },
+    { name: 'status', description: 'Get the player\'s position, health and hunger, the time, towards the night how far a bed is and who is near, who is playing, and how the latest task stands.', inputSchema: NONE, annotations: reads },
     { name: 'inventory', description: 'Get what the player carries, wears and holds.', inputSchema: NONE, annotations: reads },
     {
         name: 'view',

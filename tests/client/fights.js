@@ -34,6 +34,13 @@ const run = (name, params) => {
     runner.allow();
     return runner.run(name, /^(attack|hitOnce|shoot|raiseShield)$/.test(name) ? { min_health: 6, ...params } : params);
 };
+const FASTER = 5;
+/** Dusk, after which the time goes on. */
+async function night() {
+    await server('time set 13000');
+    await server('gamerule advance_time true');
+    await sleep(300);
+}
 const near = (from, to) => from + Math.random() * (to - from);
 
 // what a summoned creature lacks that one of the wild has. By day the undead burn, and a helmet keeps them from it
@@ -71,7 +78,7 @@ async function calm() {
 
 async function reset({ when = 'night', kit = 'sword', health = 20 }) {
     await calm();
-    for (const command of ['kill @e[type=!player]', 'clear @p', 'effect clear @p', `tp @p 0.5 ${G} 0.5 0 0`, `fill -30 ${G} -30 30 ${G + 7} 30 air`, `fill -30 ${G - 1} -30 30 ${G - 1} 30 grass_block`,
+    for (const command of ['tick rate 20', 'gamerule advance_time false', 'kill @e[type=!player]', 'clear @p', 'effect clear @p', `tp @p 0.5 ${G} 0.5 0 0`, `fill -30 ${G} -30 30 ${G + 7} 30 air`, `fill -30 ${G - 1} -30 30 ${G - 1} 30 grass_block`,
         `time set ${when === 'day' ? 'noon' : 'midnight'}`, 'effect give @p instant_health 1 20', 'effect give @p saturation 1 20', ...KIT[kit]]) {
         // a fill that is too large does nothing, and says so only here
         const said = await ask(command);
@@ -457,6 +464,66 @@ const SCENES = {
         if (end !== 'interrupted') throw new Error(`after ${hand} the task was ${end}`);
         if (kit === 'bow' && await arrowsShot() - body.state.shots > flying) throw new Error(`an arrow left the bow after ${hand}`);
         return `stopped by ${hand} with ${kit}, ${took} ms`;
+    },
+    // ---- the night ----
+
+    /** A bed in sight, or every other time one it carries. The night goes by at its own speed: the server ends it when all sleep. */
+    async bed(round) {
+        await reset({});
+        await night();
+        const carried = round % 2 === 1;
+        await server(carried ? 'item replace entity @p hotbar.4 with red_bed' : `setblock 4 ${G} 9 red_bed[facing=south,part=foot]`);
+        if (!carried) await server(`setblock 4 ${G} 10 red_bed[facing=south,part=head]`);
+        await sleep(300);
+        const { status: end, message } = await run('goToBed', {});
+        const now = await status();
+        if (end !== 'done' || body.state.sleeping || now.screen || body.state.time > 1000) throw new Error(`${end} at ${body.state.time}, ${now.screen}: ${message}`);
+        const has = (await body.inventory()).items.some(({ name }) => name === 'red_bed');
+        if (carried && !has) throw new Error(`the bed is not back: ${message}`);
+        return message.replaceAll('\n', ' ');
+    },
+    /** The owner's key while the bot lies in bed. */
+    async bed_owner() {
+        await reset({});
+        await night();
+        await server(`setblock 4 ${G} 9 red_bed[facing=south,part=foot]`);
+        await server(`setblock 4 ${G} 10 red_bed[facing=south,part=head]`);
+        const task = run('goToBed', {});
+        await until('it to sleep', () => body.state.sleeping, 20);
+        await driver('focus_event', { focused: true });
+        await press(KEY.W);
+        await release(KEY.W);
+        await until('the owner to have control', async () => !(await status()).bot, 1);
+        const { status: end } = await task;
+        if (end !== 'interrupted' || (await status()).down.length) throw new Error(`${end}, held ${(await status()).down}`);
+        return '';
+    },
+    async bed_by_day() {
+        await reset({ when: 'day' });
+        await server(`setblock 4 ${G} 9 red_bed[facing=south,part=foot]`);
+        await server(`setblock 4 ${G} 10 red_bed[facing=south,part=head]`);
+        const { status: end, message } = await run('goToBed', {});
+        if (end !== 'failed' || !/only sleep at night/.test(message)) throw new Error(`${end}: ${message}`);
+        return message;
+    },
+    /** From dusk to morning in a hole, with zombies, a skeleton, a spider and a creeper about. The time runs FASTER times as fast, for them too. */
+    async shelter() {
+        await reset({ kit: 'fists' });
+        await night();
+        const task = run('takeShelter', {});
+        await until('the lid', () => runner.current?.log.some(line => /over your head/.test(line)) || !runner.current, 60);
+        for (const [kind, x, z] of [['zombie', 6, 6], ['zombie', -6, 6], ['skeleton', 8, -5], ['spider', -5, -6], ['creeper', 5, 9]]) await summon(kind, x, z);
+        const { health } = body.state;
+        await server(`tick rate ${20 * FASTER}`);
+        await sleep(3000);
+        await driver('screenshot', { name: 'shelter.png' });
+        await until('the morning', () => body.time < 2000 || !runner.current, 700 / FASTER);
+        await server('tick rate 20');
+        await server('kill @e[type=!player,type=!item]'); // what does not burn by day is another case
+        const { status: end, message } = await task;
+        const holes = Number(/\d+/.exec(await ask(`execute if blocks -10 ${G - 3} -10 10 ${G - 1} 10 100 ${G - 3} 100 all`))?.[0] ?? 0);
+        if (end !== 'done' || body.state.health < health) throw new Error(`${end}, health ${health} to ${body.state.health}: ${message}`);
+        return `health ${Math.round(body.state.health)}, ${holes ? 'level again' : 'the ground is not as before (grass is dirt)'}. ${message.replaceAll('\n', ' ')}`;
     },
 };
 for (const kind of ['zombie', 'skeleton', 'spider', 'creeper']) for (const when of ['day', 'night']) for (const kit of Object.keys(KIT))

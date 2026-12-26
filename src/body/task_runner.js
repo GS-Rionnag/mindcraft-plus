@@ -31,7 +31,7 @@ class Interrupted extends Error {}
 export class TaskRunner extends EventEmitter {
     /**
      * @param {ClientBody} body
-     * @param {Object<string, {run: function(TaskContext, Object): Promise}>} tasks - by name.
+     * @param {Object<string, {run: function(TaskContext, Object): Promise, in_bed}>} tasks - by name. in_bed: it need not get up first.
      */
     constructor(body, tasks) {
         super();
@@ -87,6 +87,7 @@ export class TaskRunner extends EventEmitter {
             const context = new TaskContext(this.body, run);
             context.check();
             await this._closeLeft();
+            if (this.body.state?.sleeping && !task.in_bed) await this.body.leaveBed();
             context.check();
             await task.run(context, params);
             if (run.failed) status = 'failed';

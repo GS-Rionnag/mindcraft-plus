@@ -177,6 +177,15 @@ the off hand it blocks arrows. At the health the model chose for this fight it s
 When you take over or open chat while it draws a bow, it changes to another hotbar slot first, so that no arrow flies off. When chat closes it takes
 the bow again.
 
+## The night
+
+| | |
+| --- | --- |
+| `/bot go to bed` | Sleeps in a bed it sees, or puts down one it carries and takes it along again in the morning. Only at night, and never outside the Overworld, where beds blow up |
+| `/bot take shelter for the night` | Without a bed: digs a hole 3 deep in level ground beside it, gets in and puts a block over its head. In the morning it climbs out and fills the hole. Grass is dirt then. It takes up to 10 minutes |
+
+It tells you what it did to the ground. In bed any key gives you the controls, as elsewhere, and you stay in bed until you get up.
+
 ## Getting around
 
 It goes to things in view and to things it saw earlier, and finds a way over what it has seen: around walls, up and down

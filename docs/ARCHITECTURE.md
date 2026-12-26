@@ -235,6 +235,9 @@ OutsideAgents ─────┘                  src/body/skills/              
   `skills/foes.js` says who is a threat, who is spared and what the best weapon is; `skills/footwork.js` which keys lead somewhere while the
   eyes are on something else, over ground that was seen. A player is attacked only through `attackPlayer`, and the brain gets to that only
   with a name the owner wrote (`ClientAgent.ownerNamed`), since what other players write reaches the brain too.
+- `skills/night.js` has `goToBed` and `takeShelter`. Why the game refuses a bed is in the state as `bed_says`, by the key of the game's own line.
+  `nightTold` gives a driver what it needs to choose between bed, hiding and going on; no code chooses. `body.time` is the time of day: the mod tells it only while the sky is in view, and from then on it is reckoned. The screen the game
+  shows in bed is a kind of chat, but the owner did not open it, so the bot does not wait for it and a key there stops the bot.
 - `recipes.js` knows how to craft and smelt, from `recipes-26.1.2.json`. That is made from the game's own files by
   `tests/make_recipes.js`, because minecraft-data has only one of the possible ingredients for many recipes and nothing on
   smelting. For another version of the game, make the file again.
@@ -334,7 +337,7 @@ that is all that holds it back.
 | `input/InputOut` | The only code that acts: hands key, button and mouse-move events to the game's own handlers |
 | `control/Guard` | For each physical event: let it pass, swallow it, or stop the bot. An event is physical unless `InputOut` is sending |
 | `motor/` | Per tick makes the held keys match what was asked; per frame moves the mouse along `AimCurve`. Follows a creature by the middle part of its body (`MiddlePart`, over what is in the way by `Heights`), clicks when it is under the crosshair and the weapon is charged, and lets go of a bow when the arrow would hit (`Flight`). Neither goes off when something to spare is in the way, or was a moment ago (`Spared`). `BowInHand`: when to change the slot, so that a drawn bow does not go off because a button came up |
-| `reader/` | `Reader`: the player's own state. `Sight`: what a ray from the eye reaches inside the field of view. `Seen`: looks along each tick, for 2 ms, and sends the blocks that are new, changed or not sent for 8 s. `Looks`: what one sees of a creature, such as whether it is tame, angry or draws a bow. A name goes along only when the game shows it. Of others comes just `named`, for sparing them: do not tell the model. `Hurt`: from where the player was hurt, and by whom if that is in view. `Hands`: what the crosshair is on, where to aim at a block, how fast each tool breaks it |
+| `reader/` | `Reader`: the player's own state. `Sight`: what a ray from the eye reaches inside the field of view. `Seen`: looks along each tick, for 2 ms, and sends the blocks that are new, changed or not sent for 8 s. `Looks`: what one sees of a creature, such as whether it is tame, angry or draws a bow. A name goes along only when the game shows it. Of others comes just `named`, for sparing them: do not tell the model. `Hurt`: from where the player was hurt, and by whom if that is in view. `Night`: the time while the sky is in view, and what the game says of a bed. `Hands`: what the crosshair is on, where to aim at a block, how fast each tool breaks it |
 | `control/Vision` | The vision mode, and whether the owner typed the command for it |
 | `reader/Everything` | For see-all: the nearest blocks of each type, a box of blocks, and all entities, read from the loaded chunks |
 | `screen/` | `Screens`: which open screen is the bot's own, clicks in it, and closing it without a loss. `ScreenReader`: what it shows. `CursorPath`: the way of the cursor |

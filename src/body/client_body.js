@@ -3,6 +3,7 @@ import { HUMAN } from './human.js';
 import { WorldMemory } from './memory.js';
 
 // names of players come from the server, which can put anything in them: a line of its own, for instance
+const DAY = 24000; // ticks
 const plainName = (name) => name.replace(/\p{C}+/gu, ' ').slice(0, 40);
 const LOOKS = ['view', 'region', 'blocks', 'dig', 'part', 'inventory', 'screen']; // what is asked to know something, and not to do it
 const VIEW = 64;
@@ -38,6 +39,7 @@ export class ClientBody extends EventEmitter {
         this.vision_id = 0; // another one after each switch
         this.regions = new Map(); // when each part of the world was asked for, by place
         this.memory = this.sight_memory = new WorldMemory(); // what was seen, also what is out of view now
+        this.sky = null; // the time when the sky was last seen, and what has passed since
         link.on('connected', hello => {
             this.player = hello.player;
             this._vision(hello);
@@ -52,6 +54,8 @@ export class ClientBody extends EventEmitter {
         link.on('event', event => {
             if (event.event === 'state') {
                 this.memory.enter(event.world, event.dimension);
+                if (event.time !== undefined) this.sky = { time: event.time, world: event.world, dimension: event.dimension };
+                else if (this.sky) this.sky.time = (this.sky.time + 1) % DAY; // one state a tick
                 this.state = event.creature ? { ...event, creature: named(event.creature) } : event;
                 this.emit('state', this.state);
             } else if (event.event === 'seen') {
@@ -85,6 +89,15 @@ export class ClientBody extends EventEmitter {
     }
 
     // ---- sensing ----
+
+    /**
+     * The time of day in ticks, from 0 at six in the morning to 23999, by the sky when it was last in view and the time that has passed
+     * since. Null when the sky was not seen in this world and dimension. Somebody who sleeps meanwhile makes it wrong.
+     */
+    get time() {
+        const { sky, state } = this;
+        return sky && state && sky.world === state.world && sky.dimension === state.dimension ? sky.time : null;
+    }
 
     /** The next state from the client. */
     nextState() {
@@ -191,6 +204,11 @@ export class ClientBody extends EventEmitter {
      */
     hold(keys, on, why) {
         return this.link.ask('hold', { keys, on: on && (on.length && !Array.isArray(on[0]) ? [on] : on), why });
+    }
+
+    /** Gets out of the bed. state.sleeping tells whether the player is in one, and bed_says why the game did not let them into it, by its key. */
+    leaveBed() {
+        return this.link.ask('leave_bed');
     }
 
     /** Selects a slot of the hotbar, 0 to 8. */

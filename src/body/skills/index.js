@@ -4,6 +4,7 @@ import { flee, keepAway, raiseShield } from './evade.js';
 import { attack, attackPlayer, hitOnce, shoot } from './fight.js';
 import { lookAt } from './look.js';
 import { collectBlocks } from './mine.js';
+import { goToBed, takeShelter } from './night.js';
 import { consume, placeHere } from './use.js';
 import { goTo } from './walk.js';
 
@@ -30,6 +31,7 @@ const block = (description) => ({
     additionalProperties: false,
 });
 const CHEST = block('Which chest or barrel. The nearest one you see if not given.');
+const BED = block('Which bed. The nearest one you see, or one you carry, if not given.');
 const FURNACE = block('Which furnace. The nearest one you see if not given.');
 const itemCounts = (description) => ({ type: 'object', description, minProperties: 1, additionalProperties: { type: 'integer', minimum: 1 } });
 const TIMES = { type: 'integer', minimum: 1, maximum: 2304 };
@@ -195,6 +197,21 @@ export const TASKS = {
         description: 'Turn round and run from a creature or player, over ground you have seen, until you are some way off.',
         params: { target: AVOIDED, distance: { type: 'number', minimum: 6, maximum: 48, description: 'How far off is enough, in blocks. 18 if not given.' } },
         optional: ['target', 'distance'],
+    },
+    goToBed: {
+        run: goToBed,
+        in_bed: true,
+        description: 'Go to a bed and sleep until the morning: the nearest, or the one given. When you see none and carry one, you put it down, and take it with you again afterwards. ' +
+            'It only works at night, in the Overworld, and with no enemies near. Without a bed use takeShelter.',
+        params: { bed: BED },
+        optional: ['bed'],
+    },
+    takeShelter: {
+        run: takeShelter,
+        description: 'Wait for the morning, safe from enemies, when there is no bed: you dig a hole 3 deep in the ground beside you, get in and close it over your head with a block. ' +
+            'In the morning you open it, climb out and fill the hole. It takes up to 10 minutes.',
+        params: {},
+        optional: [],
     },
     attackPlayer: {
         run: attackPlayer,
