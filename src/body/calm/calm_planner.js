@@ -17,6 +17,7 @@ export const EASY = {
     again: 5, // ticks after which it works out the way again, if it saw something new
     most: 500, // places that it goes over in one tick to work out the way
     steepest: 80, // degrees down that it looks for something at most
+    wonders: 6, // ticks that it wants to see something before the head moves for it
     stare: 8, // ticks near something it wants to see, after which it gives that up. With 20 it stood there for a second
     unseen: 12, // ticks that a plan costs which ends at something it has not seen
     effort: {
@@ -91,6 +92,7 @@ export class CalmPlanner extends Planner {
         this.heights = []; // degrees down that it saw itself looking
         this.roof_for = undefined; // until it knows what is over it
         this.came_with = start.pitch ?? 0;
+        this.wondered = 0; // ticks for which it has wanted to see something out of view
         this.nods = []; // and the steps it told the mouse to go up or down
         this.nodding = options.mouse ? random((options.seed ?? 1) + 31000) : null;
         this.turned = { way: 0, at: -100 }; // the last movement of the view, and when
@@ -192,11 +194,15 @@ export class CalmPlanner extends Planner {
         // it goes on looking as the walker did, which knew: up from there and down again was a nod at each handover
         else if (this.roof_for === undefined) pitch = Math.max(settings.eyes_from, Math.min(settings.roofed, this.came_with));
         const rest = pitch;
-        if (question) {
+        if (!question) this.wondered = 0;
+        else {
             const far = Math.hypot(question.x - now.x, question.z - now.z);
             const at = Math.max(-45, Math.min(settings.steepest, Math.atan2(now.y + 1.62 - question.y, far) * 180 / Math.PI));
-            // no further than brings it into view
-            pitch = Math.max(at - IN_VIEW, Math.min(at + IN_VIEW, pitch));
+            // No further than brings it into view, and not at once: mostly it was in view just now, and the answer is on its way.
+            // The head went after a block that it was passing, saw nothing by it, and came up again
+            const seen_from = Math.max(at - IN_VIEW, Math.min(at + IN_VIEW, pitch));
+            this.wondered = seen_from === pitch ? 0 : this.wondered + 1;
+            if (this.wondered > settings.wonders) pitch = seen_from;
             // up from there only once, when it is out
             if (roofed) pitch = Math.max(settings.roofed, pitch);
             const key = `${question.x} ${question.y} ${question.z}`;
