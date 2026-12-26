@@ -63,9 +63,9 @@ function ask({ question, at, struck = [], keep = null }) {
     const key = ({ stand, exit }) => keyOf({ stand: moved(stand, -1), exit: moved(exit, -1) });
     Object.assign(way.settings, { struck: new Set(struck.map(key)), keep: keep && key(keep) });
     way.freshen();
-    // where all of the line was seen and is free, there is nothing to win. In all other cases one search weighs each job against
+    // where nothing that was seen is in the way to the goal, there is nothing to win. In all other cases one search weighs each job against
     // the way on foot. To work out that one first took longer than the search itself, just where the way round is long
-    const floor = way.standsOn(here), open = !!floor && way.straight(here, floor) !== 0;
+    const floor = way.standsOn(here), open = !!floor && way.straight(here, floor) < 0;
     let plan = null;
     for (let i = 0; open && i < TRIES; i++) {
         plan = way.again(here, true, MOST) ? way.best(here) : null;

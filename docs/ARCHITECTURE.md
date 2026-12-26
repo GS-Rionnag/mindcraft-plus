@@ -271,8 +271,8 @@ OutsideAgents ─────┘                  src/body/skills/              
   Only in the owner's own worlds, in survival and in sight mode. `may_dig.js` is the only place that says what may be broken: natural
   ground by name, and nothing beside what somebody built. Not known is never allowed. `prices.js` works out from the game's own
   numbers how long a block takes, `search.js` looks for the quickest way with such jobs in it, `check.js` looks at each plan again
-  without knowing the search. They run in a thread of their own (`worker.js`), which does nothing where the line to the goal was seen
-  and is free, and the walk never waits for them. `works.js` is the side in the main thread: it takes its place while it walks up, looks at every
+  without knowing the search. They run in a thread of their own (`worker.js`), which does nothing where nothing seen is in
+  the way to the goal, and the walk never waits for them. `works.js` is the side in the main thread: it takes its place while it walks up, looks at every
   block once more before it presses the button, and walks round when anything is not as planned. The digging itself is `digAll`.
   `node lab/movement/works.js` counts on real ground how often digging is quicker, and each job the bot does is a line in
   `bots/<name>/works.jsonl`, with the time reckoned and the time taken.

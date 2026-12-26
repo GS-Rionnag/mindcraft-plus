@@ -8,6 +8,7 @@ import { KEY, driver, focus, press, release, status } from '../../../tests/clien
 import { build } from '../courses.js';
 import { KEYS } from '../physics.js';
 import { Client, step } from './real.js';
+import { HUMAN } from '../../../src/body/human.js';
 
 const OWNER = {
     'a key': () => press(KEY.TAB),
@@ -23,7 +24,7 @@ async function main() {
         await client.build(build('low'));
         for (const [what, touch] of Object.entries(OWNER)) {
             await focus();
-            await client.link.ask('take', { driver: 'movement lab' });
+            await client.link.ask('take', { driver: 'movement lab', human: HUMAN });
             await client.toStart();
             const run = KEYS.forward | KEYS.sprint;
             await client.link.ask('play', { steps: Array.from({ length: 200 }, (_, t) => step(t % 3 < 2 ? run | KEYS.jump : run, 1)) });

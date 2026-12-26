@@ -7,6 +7,7 @@ import { GENTLE, LIMITS, PERSON } from '../../lab/movement/limits.js';
 import { clearAhead } from '../../lab/movement/hop.js';
 import { look, rates, sway } from '../../lab/movement/look.js';
 import { planIt } from '../../lab/movement/natural.js';
+import { handsOf } from '../../lab/movement/person.js';
 import { CalmPlanner, EASY } from '../../src/body/calm/calm_planner.js';
 import { downCost } from '../../src/body/calm/ground_way.js';
 import { Blocks, FULL, ICE, KEYS, Player, UNKNOWN } from '../../lab/movement/physics.js';
@@ -262,6 +263,27 @@ test('it goes straight at the goal over what it has not seen yet, but not at wha
     assert.ok(!straight(blocks(all => all.fill(0, 0, 12, 19, 3, 15, 0)), 4.5)); // a hole
 });
 
+test('it reckons with slips in the ticks that it has not seen yet', () => {
+    const blocks = new Blocks(5, 8, 60);
+    blocks.fill(0, 0, 0, 4, 3, 59, FULL);
+    const start = { x: 2.5, y: 4, z: 4.5, yaw: 0 }, mind = new CalmPlanner(blocks, { start, goal: { x: 2.5, y: 4, z: 55.5 } }, { ...handsOf('person', 'fast', 3) });
+    const me = new Player(blocks, start);
+    let state = { ...start, pitch: 0 }, inside = 0, all = 0;
+    for (let t = 0; t < 60; t++) {
+        const { keys, mouse } = mind.act(t, state);
+        if (t > 20) {
+            const where = Array.from({ length: 24 }, (_, luck) => mind._start(luck).player.z);
+            const [low, high] = [Math.min(...where), Math.max(...where)];
+            assert.ok(high - low < 1, `${high - low}`);
+            all++;
+            if (me.z > low - 0.02 && me.z < high + 0.02) inside++;
+        }
+        me.tick(keys, mouse * LIMITS.degrees_per_step);
+        state = { x: me.x, y: me.y, z: me.z, yaw: me.yaw, pitch: 0 };
+    }
+    assert.ok(inside > all * 0.8, `${inside} of ${all}`);
+});
+
 test('at an edge it lets go when nothing else it thought of is safe', () => {
     const blocks = new Blocks(5, 40, 40);
     for (let z = 0; z < 20; z++) for (let x = 0; x < 5; x++) for (let y = 0; y < 30; y++) blocks.set(x, y, z, FULL);
@@ -269,6 +291,36 @@ test('at an edge it lets go when nothing else it thought of is safe', () => {
     for (const plan of mind.group) [plan.keys, plan.yaw] = [plan.keys.fill(RUN), plan.yaw.fill(0)];
     mind.act(0, { x: 2.5, y: 30, z: 19.3, yaw: 0, pitch: 0 });
     assert.ok(mind.next.keys.every(keys => keys === 0), String(mind.next.keys));
+});
+
+/** A floor with a ridge across it, of which its front, a niche and the back of the niche were seen, but not a corner in there. */
+function ridge(change) {
+    const all = new Blocks(40, 14, 40);
+    all.cells.fill(UNKNOWN);
+    all.fill(0, 0, 0, 39, 3, 19, FULL);
+    all.fill(0, 4, 0, 39, 13, 19, 0);
+    all.fill(0, 4, 20, 39, 7, 20, FULL); // its top was not seen
+    all.fill(18, 4, 20, 20, 7, 21, 0);
+    all.fill(18, 3, 20, 20, 3, 21, FULL);
+    all.fill(16, 4, 22, 22, 7, 22, FULL);
+    all.fill(20, 3, 21, 20, 7, 21, UNKNOWN);
+    change?.(all);
+    const start = { x: 20.5, y: 4, z: 5.5, yaw: 0 }, { way } = new CalmPlanner(all, { start, goal: { x: 20.5, y: 4, z: 37.5 } });
+    return { way, straight: way.straight(start, way.floorUnder(start)) };
+}
+
+test('what is unseen in front of a wall is no way through', () => {
+    const { way, straight } = ridge();
+    assert.equal(straight, -1);
+    assert.ok(way._shut({ x: 20.5, y: 4.5, z: 21.5 })); // the corner in the niche
+    // the wall itself, of which nobody saw the top
+    assert.equal(ridge(all => all.fill(0, 4, 20, 39, 7, 20, FULL)).straight, -1);
+    // a trunk, which one goes round, and nothing at all
+    const open = (all) => all.fill(0, 3, 20, 39, 13, 39, UNKNOWN), trunk = ridge(all => { open(all); all.fill(20, 4, 24, 20, 9, 24, FULL); });
+    assert.ok(ridge(open).straight > 0);
+    assert.ok(!trunk.way._shut({ x: 20.5, y: 4.5, z: 20.5 }));
+    // one step up is no wall
+    assert.ok(ridge(all => { open(all); all.fill(0, 4, 20, 39, 4, 20, FULL); }).straight > 0);
 });
 
 test('at a run it cannot stop on the last block before an edge, and knows it', () => {

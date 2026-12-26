@@ -34,6 +34,7 @@ export const EASY = {
     pitch: 6, // degrees down that it looks when nothing asks for more
     eyes_from: 0, // degrees down between which the eyes rest while it walks, as the owner wants to see it
     eyes_to: 10,
+    astray: true, // whether a try with slips starts from where slips may have brought it already
     stops: true, // whether a plan has to end where it can stop
     first: 8, // ticks it looks before it goes, from the first thing it sees
     eyes: 0.05, // ticks for a degree by which the view, at the end of a plan, misses something near that it has to see
@@ -271,9 +272,9 @@ export class CalmPlanner extends Planner {
 
     /** Ticks to the goal if it did this, and what the movements cost. */
     _try(plan, luck = -1) {
-        const unsteady = luck < 0 ? null : this.unsteady.copy(random(this.luck + luck)), mouse = luck < 0 || !this.mouse ? null : this.mouse.copy(random(this.luck + luck + 5000));
+        const start = luck < 0 ? null : this._start(luck), unsteady = start?.unsteady, mouse = start?.mouse;
         const { trial, way, course: { goal }, settings, did, later, before } = this, { effort } = settings, n = did.length;
-        Object.assign(trial, this.now);
+        Object.assign(trial, start?.player ?? this.now);
         const fingers = (this.other_fingers ??= this.fingers.copy()).become(this.fingers), wrist = Object.assign(this.other_wrist ??= new Wrist(0), this.wrist), hurt = trial.damage, told = this.told_keys ??= [];
         let steps_before = did[n - 1]?.mouse ?? 0, stood = this.level ?? trial.y, toil = 0, paid = false, pressed = this.told ?? 0, { way: turned, at: turned_at } = this.turned;
         for (let t = 0; t < settings.ahead; t++) {

@@ -4,7 +4,7 @@
 
 import { AROUND, GroundWay, Heap } from '../calm/ground_way.js';
 import { AIR, Blocks, UNKNOWN } from '../calm/physics.js';
-import { STUFF, carries, falls, isFirm, isFree, mayBreak, nameOf, objection } from './may_dig.js';
+import { STUFF, carries, falls, isFree, mayBreak, nameOf, objection } from './may_dig.js';
 import { PRICES, diggingTicks } from './prices.js';
 
 const { pace } = PRICES;
@@ -19,8 +19,6 @@ export const REACH = 4.2; // from the eye to a block
 const EYE = 1.62;
 const LOOKED = 24; // blocks around a place that was looked at in vain in which looking further on gets dearer
 const LIKELY = 2; // blocks from ground that was seen, within which unseen ground with free air over it goes on as high
-const BEHIND = 12; // blocks behind an unseen place in which a wall is looked for
-const SHUT = 100; // blocks of way that such a place costs more, so that it is tried last
 const SIDES = AROUND.slice(0, 4);
 const NEAR = Array.from({ length: (2 * LIKELY + 1) ** 2 }, (_, i) => [i % (2 * LIKELY + 1) - LIKELY, Math.floor(i / (2 * LIKELY + 1)) - LIKELY]);
 
@@ -108,24 +106,12 @@ export class WorksWay extends GroundWay {
         return column;
     }
 
-    /** Whether a wall that was seen is right behind an unseen place, towards the goal: from its other side, or over what hides its foot. */
-    _shut(at) {
-        const { goal, blocks: { stuffAt } } = this, far = Math.hypot(goal.x - at.x, goal.z - at.z);
-        let y = Math.floor(at.y);
-        for (let s = 0.4; s < Math.min(far, BEHIND); s += 0.4) {
-            const x = Math.floor(at.x + (goal.x - at.x) * s / far), z = Math.floor(at.z + (goal.z - at.z) * s / far), floor = this._step(x, z, y);
-            if (floor) y = Math.floor(floor.y + 0.01);
-            else if (isFirm(stuffAt(x, y + 1, z)) && (isFirm(stuffAt(x, y, z)) || isFirm(stuffAt(x, y + 2, z)))) return true;
-        }
-        return false;
-    }
-
     _unseen(at) {
         const { goal, settings } = this;
         let doubt = settings.doubt;
         // it went to see the end of something, and that goes on
         for (const { x, z, times } of settings.looked) if (Math.hypot(at.x - x, at.z - z) < LOOKED) doubt *= 1.5 ** times;
-        return (Math.hypot(goal.x - at.x, goal.z - at.z) + LEVEL_UNSEEN * Math.max(0, goal.y - at.y)) * doubt + 1 + (this._shut(at) ? SHUT : 0);
+        return (Math.hypot(goal.x - at.x, goal.z - at.z) + LEVEL_UNSEEN * Math.max(0, goal.y - at.y)) * doubt + 1 + (settings.shut && this._shut(at) ? settings.shut : 0);
     }
 
     /**

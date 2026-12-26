@@ -107,6 +107,19 @@ export function slanted(angle, far = 40) {
     return { terrain, walks: [{ start: { ...start, yaw: Math.atan2(start.x - goal.x, goal.z - start.z) * 180 / Math.PI }, goal }] };
 }
 
+/** A ridge too high to climb across the straight line, open only at one end, with niches in its front whose corners one does not see into from the side. */
+export function niches(seed) {
+    const width = 60, length = 56, height = 20, cells = new Uint16Array(width * height * length).fill(1, 0, 4 * width * length), chance = random(seed);
+    const put = (x, z, id) => { for (let y = 4; y < 12; y++) cells[(y * length + z) * width + x] = id; };
+    for (let x = 0; x < 50; x++) for (let z = 26; z < 34; z++) put(x, z, 1);
+    for (let x = 3 + Math.floor(chance() * 3); x < 46; x += 5 + Math.floor(chance() * 3)) {
+        const wide = 2 + Math.floor(chance() * 2), deep = 2 + Math.floor(chance() * 3);
+        for (let i = 0; i < wide; i++) for (let z = 26; z < 26 + deep; z++) put(x + i, z, 0);
+    }
+    const terrain = new Terrain({ x: 0, y: 0, z: 0, width, height, length, types: [NOTHING, EVEN], cells }), x = 18 + Math.floor(chance() * 12);
+    return { terrain, walks: [{ start: { x: x + 0.5, y: 4, z: 8.5, yaw: 0 }, goal: { x: x + 0.5, y: 4, z: 48.5 } }] };
+}
+
 /** The top of the ground under the open sky, or null if feet should not be there. */
 export function surface({ blocks }, x, z) {
     for (let y = blocks.height - 1; y > 0; y--) {

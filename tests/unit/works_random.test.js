@@ -79,7 +79,7 @@ test('on 200 small worlds no way with up to two jobs is quicker than the one it 
         const way = plan(blocks, null, goal, table), found = cost(way, start);
         if (way.best(start)?.jobs.length) {
             dug++;
-            assert.notEqual(way.straight(start, way.standsOn(start)), 0, `world ${seed}: it would not look for this job`);
+            assert.ok(way.straight(start, way.standsOn(start)) < 0, `world ${seed}: it would not look for this job`);
         }
         if (exact === Infinity && found === Infinity) continue;
         // the search looks for straight lines only from floor to floor, so it can be a little over or under what is put together here

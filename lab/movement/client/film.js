@@ -14,6 +14,7 @@ import { server, tap } from '../../../tests/client/lib/game.js';
 import { build } from '../courses.js';
 import { RESULTS } from '../train.js';
 import { Client, FLOOR_Y, pictures } from './real.js';
+import { HUMAN } from '../../../src/body/human.js';
 
 const F5 = 294;
 
@@ -46,7 +47,7 @@ async function main() {
         await client.open();
         await client.link.ask('release'); // or the key that shows the player from behind would stop the bot, as it should
         await tap(F5);
-        await client.link.ask('take', { driver: 'movement lab' });
+        await client.link.ask('take', { driver: 'movement lab', human: HUMAN });
         await client.build(build('low'));
         // a stripe every 5 blocks, to see how fast it goes
         for (let z = 6; z < 42; z += 5) await server(`fill 1 ${FLOOR_Y - 1} ${z} 3 ${FLOOR_Y - 1} ${z} red_concrete`);

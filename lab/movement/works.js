@@ -66,7 +66,7 @@ export function further(way, start, ticks) {
 function walksOn({ name, each, range }) {
     const terrain = surveyed(name), blocks = known(terrain), rows = [];
     for (const { start, goal } of shortWalks(terrain, 1, each, range)) for (const [tools, hotbar] of Object.entries(HOTBARS)) {
-        const began = performance.now(), way = new WorksWay(blocks, goal, { ...GROUND, table: priceTable(hotbar), idle: true }), open = way.straight(start, way.standsOn(start)) !== 0;
+        const began = performance.now(), way = new WorksWay(blocks, goal, { ...GROUND, table: priceTable(hotbar), idle: true }), open = way.straight(start, way.standsOn(start)) < 0;
         way.again(start);
         const ms = performance.now() - began, best = way.best(start), { entries } = way;
         way.again(start, false);
@@ -116,7 +116,7 @@ function walksBySight({ name, each, range }) {
             if (t % 10 === 9) for (const [tools, way] of ways) {
                 const began = performance.now();
                 way.freshen();
-                const floor = way.standsOn(state), open = !!floor && way.straight(state, floor) !== 0, jobs = open && way.again(state) ? way.best(state)?.jobs ?? [] : [];
+                const floor = way.standsOn(state), open = !!floor && way.straight(state, floor) < 0, jobs = open && way.again(state) ? way.best(state)?.jobs ?? [] : [];
                 asks.push({ tools, t, open, ms: performance.now() - began, jobs });
             }
             const { keys, mouse, down } = planner.act(t, state);
