@@ -3,6 +3,8 @@
 //
 // node tests/client/go_to/film.js [--routes 'meadow|forest'] [--ways main,calm,weaver] [--out go-to.mp4] [--crf 27] [--take 1]
 //
+// A route at night is shown brighter than the game is, and says so: else there is nothing to see.
+//
 // --take: which walk of each way, from 0, if run.js had --times. The first one in a game is no good: the world still loads, and the film jerks.
 
 import { spawnSync } from 'node:child_process';
@@ -15,6 +17,7 @@ import { WAYS } from './ways.js';
 const RESULTS = path.resolve('results/go-to'), FILMS = path.join(RESULTS, 'films'), PARTS = path.join(FILMS, 'parts');
 const RATE = 60, WIDE = 640, HIGH = 360, BAND = 56; // pixels of a picture, and of the bands with words over and under it
 const BEFORE = 1, AFTER = 1.5; // seconds shown before the order, and after the last one is there
+const LIGHT = Number(process.env.LIGHT ?? 2.4); // gamma for a route at night
 const FONTS = ['C:/Windows/Fonts/segoeui.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', '/usr/share/fonts/TTF/DejaVuSans.ttf', '/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf'];
 
 const option = (name, other) => { const at = process.argv.indexOf(name); return at < 0 ? other : process.argv[at + 1]; };
@@ -46,6 +49,7 @@ function words(text, { x, y, size = 26, from = 0, to = 1e6, color = 'white' }) {
 }
 
 function part(name, ways, crf) {
+    const dark = ROUTES.find(route => route.name === name).night, light = dark ? `eq=gamma=${LIGHT},` : '';
     const walks = ways.map(way => {
         const dir = folderOf(name, way), about = JSON.parse(readFileSync(path.join(dir, 'told.json'), 'utf8'));
         return { way, about, film: path.join(dir, 'film.mkv'), from: toldAt(dir, about) };
@@ -53,14 +57,14 @@ function part(name, ways, crf) {
     const long = BEFORE + Math.max(...walks.map(({ about }) => about.seconds)) + AFTER, out = path.join(PARTS, `${slug(name)}.mp4`);
     const width = WIDE * walks.length, height = HIGH + 2 * BAND;
     const inputs = walks.flatMap(({ film, from }) => ['-ss', Math.max(0, from - BEFORE).toFixed(3), '-i', film]);
-    const each = walks.map((_, i) => `[${i}:v]fps=${RATE},scale=${WIDE}:${HIGH}:flags=lanczos,setsar=1,tpad=stop_mode=clone:stop_duration=60,trim=duration=${long.toFixed(3)},setpts=PTS-STARTPTS[p${i}]`);
+    const each = walks.map((_, i) => `[${i}:v]${light}fps=${RATE},scale=${WIDE}:${HIGH}:flags=lanczos,setsar=1,tpad=stop_mode=clone:stop_duration=60,trim=duration=${long.toFixed(3)},setpts=PTS-STARTPTS[p${i}]`);
     const said = walks.flatMap(({ way, about }, i) => {
         const x = i * WIDE + 16, y = HIGH + BAND + 12, there = BEFORE + about.seconds, end = about.arrived ? `there after ${about.seconds.toFixed(1)} s${about.hurt ? `, hurt ${about.hurt / 2} hearts` : ''}` : 'did not get there';
         const { title } = WAYS[way];
         return [words(title[0].toUpperCase() + title.slice(1), { x, y }), words(end, { x: `${(i + 1) * WIDE - 16}-text_w`, y, from: there, color: about.arrived ? '0x9be28f' : '0xff9a8a' })];
     });
     const { length: count } = walks;
-    const all = `${each.join(';')};${walks.map((_, i) => `[p${i}]`).join('')}hstack=inputs=${count},pad=${width}:${height}:0:${BAND}:color=0x16181c,${[words(name, { x: '(w-text_w)/2', y: 11, size: 30 }), ...said].join(',')}[all]`;
+    const all = `${each.join(';')};${walks.map((_, i) => `[p${i}]`).join('')}hstack=inputs=${count},pad=${width}:${height}:0:${BAND}:color=0x16181c,${[words(dark ? `${name} (picture made brighter)` : name, { x: '(w-text_w)/2', y: 11, size: 30 }), ...said].join(',')}[all]`;
     ffmpeg([...inputs, '-filter_complex', all, '-map', '[all]', '-an', '-r', String(RATE), '-c:v', 'libx264', '-preset', 'slow', '-crf', String(crf), '-pix_fmt', 'yuv420p', out]);
     return { out, long };
 }

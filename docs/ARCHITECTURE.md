@@ -363,9 +363,12 @@ OutsideAgents ─────┘                  src/body/skills/              
   (`calm_planner.js`). Turning, pressing keys and coming down ledges cost something, and its hands are as uneven as a person's.
   It thinks in a thread (`thinker.js`), and says seven ticks ahead what the keys do, each with the number of its tick, so that a
   slow thought holds up no key. It knows no water, ladder, door or stairs, and is slow at deep edges
-  (`leave.js`): `travel` then goes on with the walker and gives it back later. With a style (`style.js`, `styles/*.json`: numbers,
-  no code) it has habits, such as going left and right over open ground. The planner plays each ahead, and drops it when it costs
+  (`leave.js`): `travel` then goes on with the walker and gives it back later. The walker also sets off for it, and takes over in the
+  tick in which it comes to a halt, since people do not stop on their way. With a style (`style.js`, `styles/*.json`: numbers,
+  no code) it has habits, such as going left and right over open ground, in moods that come and go. The planner plays each ahead, and drops it when it costs
   time or anything is near. How it was made and measured is in `lab/movement/README.md`.
+- Before the first plan `travel` walks towards the goal while it still looks (`_glanceAhead`), over ground that it knows or can stop
+  before. Not to a foe: that took it into a creeper.
 - `skills/ground.js` judges a straight walk by the blocks seen. Unseen is a problem of its own, never air.
 - `path/plan.js` plans a way over the blocks that were seen, with `Planning`, which the caller holds and gives a little
   time in every state until it has an answer. It knows no body: it gets the blocks through `get(x, y, z)` and gives moves,
