@@ -1,4 +1,6 @@
-const LOOKS_AROUND = 5; // views that make a full circle at normal settings
+import { Lookout, restingPlace } from './look_around.js';
+
+const HEIGHT = [-10, 25]; // the head stays as high as it is when it looks around, unless that is at the sky or its feet
 const EYE = 1.62;
 
 const round = (value) => Math.round(value);
@@ -17,6 +19,19 @@ export async function settle(ctx, states = 60) {
         if ((await ctx.nextState()).aimed) return true;
     }
     return false;
+}
+
+/**
+ * Looks to a point to see what is there, and gives the state then. The head turns until the point is well on the screen, and
+ * not at all when it is already.
+ */
+export async function glanceAt(ctx, point) {
+    const state = await ctx.nextState();
+    const rest = restingPlace(state, point);
+    if (rest === state) return state;
+    await ctx.body.aimAlong(rest.yaw, rest.pitch);
+    await settle(ctx);
+    return ctx.nextState();
 }
 
 /** How long ago, in words. */
@@ -58,10 +73,10 @@ function recall(memory, target, state, range) {
 const describe = (target) => target.player ? `player ${target.player}` : target.entity_id !== undefined ? `entity ${target.entity_id}` : target.entity_type ?? target.block_type;
 
 /**
- * Turns to a target. When it is not in view it goes by where it was seen before, and only then looks around.
+ * Finds a target and puts the crosshair on it. When it is not in view it goes by where it was seen before, and only then looks around.
  * @param {Object} target - one of block_loc, block_type, entity_type, entity_id, player, as commands take them.
  * @param {number} [range]
- * @param {boolean} [to_go] - it is only to go there, so there is no need to turn to it first.
+ * @param {boolean} [to_go] - it is only to go there, so it is enough to have seen it. The head turns only as far as it takes to see it.
  * @returns {Promise<{name, point, block, entity, seen, known, remembered} | null>} null when it was not found. The task has
  *   then failed, with the reason logged. seen is false for a position that is hidden, and known when it was never seen
  *   either. remembered is true when it is out of view and was seen before.
@@ -83,36 +98,36 @@ export async function find(ctx, target, range = 64, to_go = false) {
         return { name: block?.name ?? 'something you cannot see', point, block: target.block_loc, seen: seen.length > 0, known: !!block, remembered: !seen.length && !!block };
     }
     if (body.sees_all) return findAnywhere(ctx, target, range, to_go);
-    let looked = 0;
     const missed = new Set(); // what was not where it was remembered
-    for (;;) {
-        const view = await body.view(range);
-        ctx.check();
-        const state = await ctx.nextState();
-        const found = pick(view, target, state);
-        if (found && distance(found.point, state) <= range) {
-            if (!to_go) {
-                await body.aimAt(found.point);
-                await settle(ctx);
+    const eyes = new Lookout(ctx, target.block_type
+        ? { names: [target.block_type], block: (name, at) => name === target.block_type ? foundBlock(name, at) : null }
+        : { entity: entity => matches(entity, target) ? foundEntity(entity) : null }, range);
+    try {
+        for (;;) {
+            let [found] = await eyes.glance();
+            if (found && !to_go) await body.aimAt(found.point);
+            if (!found) {
+                const state = await ctx.nextState();
+                const known = recall(memory, target, state, range);
+                const key = known && String(known.block ?? known.entity.id);
+                if (known && !missed.has(key)) {
+                    if (to_go) return { ...known, seen: false, known: true, remembered: true };
+                    missed.add(key);
+                    await body.aimAt(known.point);
+                    await settle(ctx);
+                    // it can still be there behind something else
+                    const [hidden] = known.block ? await body.blocksAt([known.block]) : [];
+                    if (known.block ? hidden?.name === known.name : false) return { ...known, seen: true, known: true };
+                    continue;
+                }
+                [found] = await eyes.around({ height: HEIGHT, exact: !to_go, last: known ? undefined : recall(memory, target, state, Infinity)?.point });
             }
+            if (!found) break;
+            if (!to_go) await settle(ctx);
             return { ...found, seen: true, known: true };
         }
-        const known = recall(memory, target, state, range);
-        const key = known && String(known.block ?? known.entity.id);
-        if (known && !missed.has(key)) {
-            if (to_go) return { ...known, seen: false, known: true, remembered: true };
-            missed.add(key);
-            await body.aimAt(known.point);
-            await settle(ctx);
-            // it can still be there behind something else
-            const [hidden] = known.block ? await body.blocksAt([known.block]) : [];
-            if (known.block ? hidden?.name === known.name : false) return { ...known, seen: true, known: true };
-            continue;
-        }
-        if (++looked === LOOKS_AROUND) break;
-        // the head stays as it is, unless that is at the sky or its feet
-        await body.aimAlong(state.yaw + 360 / LOOKS_AROUND, Math.min(Math.max(state.pitch, -10), 25));
-        await settle(ctx);
+    } finally {
+        eyes.close();
     }
     const before = recall(memory, target, await ctx.nextState(), range);
     if (before) {

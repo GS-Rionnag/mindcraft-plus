@@ -1,5 +1,6 @@
 import { isOpaque } from './ground.js';
-import { flatDistance, settle, yawTo } from './look.js';
+import { flatDistance, settle } from './look.js';
+import { lookAround } from './look_around.js';
 import { HOTBAR, aim, placeText, plain, sameBlock, selectSlot } from './hands.js';
 import { turnTo } from './mine.js';
 import { meant } from './names.js';
@@ -135,35 +136,40 @@ export async function placeOnGround(ctx, item_name) {
     const { item, problem } = await inHotbar(ctx, item_name, ({ block }) => block, 'place');
     if (problem) return { problem };
     await selectSlot(ctx, item.slot);
-    let state = await ctx.nextState();
-    const start = state.yaw;
     const tried = new Set();
     const hidden = new Map(); // places it cannot click on: the spot and what is in the way
     const clicked = [];
-    // as it stands, and then a look at each side where there is ground that it has not seen yet
-    for (let turn = -1; turn < 4 && tried.size < MOST_AIMS; turn++) {
-        if (turn >= 0) {
-            const yaw = start + turn * 90;
-            if (!unseenAt(ctx, state, yaw)) continue;
-            await body.aimAlong(yaw, 45);
-            await settle(ctx);
+    /** Those it can click on, as far as it knows. */
+    const untried = async (state) => (await spots(ctx, state)).filter(({ spot, ground }) => {
+        if (tried.has(spot.join())) return false;
+        const by = inFront(body.memory, state, ground);
+        if (by) hidden.set(spot.join(), { spot, by }); // no look will show it
+        else hidden.delete(spot.join());
+        return !by;
+    });
+    // as it stands, then with a look down in front, and then round once, as long as there is ground that it has not seen
+    const looks = [async state => {
+        await body.aimAlong(state.yaw, 45);
+        await settle(ctx);
+    }, () => lookAround(ctx, { height: [45, 45], notice: async now => {
+        const [first] = await untried(now);
+        return first ? { point: { x: first.spot[0] + 0.5, y: first.spot[1], z: first.spot[2] + 0.5 } } : null;
+    } })];
+    while (tried.size < MOST_AIMS) {
+        let state = await ctx.nextState();
+        let free = await untried(state);
+        while (!free.length && looks.length && unseen(ctx, state)) {
+            await looks.shift()(state);
             state = await ctx.nextState();
+            free = await untried(state);
         }
-        for (const { spot, ground } of await spots(ctx, state)) {
-            if (tried.has(spot.join()) || tried.size >= MOST_AIMS) continue;
-            const before_it = inFront(body.memory, state, ground);
-            if (before_it) { // no look will show it
-                hidden.set(spot.join(), { spot, by: before_it });
-                continue;
-            }
-            tried.add(spot.join());
-            hidden.delete(spot.join());
-            const done = await placeOn(ctx, item, spot, ground);
-            if (done.left !== undefined) return done;
-            if (done.clicked) clicked.push(spot);
-            else hidden.set(spot.join(), { spot, by: done.by });
-            state = await ctx.nextState();
-        }
+        if (!free.length) break;
+        const [{ spot, ground }] = free;
+        tried.add(spot.join());
+        const done = await placeOn(ctx, item, spot, ground);
+        if (done.left !== undefined) return done;
+        if (done.clicked) clicked.push(spot);
+        else hidden.set(spot.join(), { spot, by: done.by });
     }
     const start_of = `The ${item.name} did not get placed`;
     const where = [...hidden.values()].map(({ spot, by }) => `${placeText(spot)}, where ${by ? `${nameAt(by)} is in the way` : 'you cannot click on the ground'}`);
@@ -236,15 +242,13 @@ function columnsAround(state) {
 
 const feet = (state) => Math.floor(state.y + 0.01);
 
-/** Whether a look that way can show ground that is not known yet. */
-function unseenAt(ctx, state, yaw) {
+/** Whether there is ground around that is not known yet and that a look can show. */
+function unseen(ctx, state) {
     const { memory } = ctx.body;
     const y = feet(state);
     return columnsAround(state).some(([x, z]) => {
         const spot = memory.get(x, y, z), ground = memory.get(x, y - 1, z);
-        if (spot && spot.name !== 'air' || spot && ground) return false;
-        const off = yawTo(state, { x: x + 0.5, z: z + 0.5 }) - yaw;
-        return Math.abs(((off + 180) % 360 + 360) % 360 - 180) <= 50 && !inFront(memory, state, [x, y - 1, z]);
+        return !(spot && spot.name !== 'air' || spot && ground) && !inFront(memory, state, [x, y - 1, z]);
     });
 }
 

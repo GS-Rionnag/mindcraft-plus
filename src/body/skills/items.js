@@ -1,4 +1,5 @@
 import { settle } from './look.js';
+import { lookAround } from './look_around.js';
 import { HOTBAR, itemCounts, placeText, plain, selectSlot } from './hands.js';
 import { atBlock, given, search } from './container.js';
 import { Misclick, OUTSIDE, PLAYER, REFUSED, inInventory, roomIn, settleMoved } from './screen.js';
@@ -9,6 +10,10 @@ export const CHESTS = ['chest', 'trapped_chest', 'barrel'];
 const CHEST_SCREENS = [/^generic_9x\d$/];
 const MAX_CHESTS = 6; // looked into for one request
 export const PICKED_UP_AFTER = 50; // states. What was thrown can be picked up again after 40 ticks
+const THROW = 4.5; // blocks. With something nearer in front, what is thrown bounces back or lands at the feet
+const ROOM = 12; // degrees to keep from the edge of an opening, or half of it when it is narrower
+const SLIT = 4; // degrees. Narrower than this nothing gets through
+const BEHIND = 140; // degrees to each side of straight behind: all that is not on the screen
 const WORN = { helmet: 5, chestplate: 6, elytra: 6, leggings: 7, boots: 8, shield: 45 }; // slots of the inventory screen
 const HELD = 36; // the first slot of the hotbar in the inventory screen
 
@@ -111,14 +116,97 @@ export async function equip(ctx, { item_name }) {
 // ---- discard ----
 
 /** Turns if something within reach is in front, the ground too: what is thrown would bounce back or land at the feet. */
-async function faceOpenSpace(ctx) {
-    const { yaw, target } = await ctx.nextState();
-    for (let turn = 0, blocked = target; blocked && turn < 4; turn++) {
-        await ctx.body.aimAlong(yaw + turn * 90, 0);
+export async function faceOpenSpace(ctx) {
+    const { body } = ctx;
+    let state = await ctx.nextState();
+    if (!state.target) return;
+    const tried = []; // looked free, but something is there
+    const look = async (yaw) => {
+        await body.aimAlong(yaw, 0);
         await settle(ctx);
-        blocked = (await ctx.nextState()).target;
+        state = await ctx.nextState();
+        if (state.target) tried.push(state.yaw);
+        return !state.target;
+    };
+    if (await look(openWay(body.memory, state, state.yaw) ?? state.yaw)) return; // mostly it was only the ground
+    for (let i = 0; i < 2; i++) {
+        // the way one came in by is mostly out of view, and remembered
+        const yaw = openWay(body.memory, state, state.yaw, tried) ?? openWay(body.memory, { ...state, yaw: state.yaw + 180, half_view: BEHIND }, state.yaw, tried, true);
+        if (yaw === null) break;
+        if (await look(yaw)) return;
     }
+    const notice = (now, rests_at) => {
+        const yaw = openWay(body.memory, now, rests_at, tried);
+        return yaw === null ? null : { yaw, pitch: 0 };
+    };
+    if (await lookAround(ctx, { notice, height: [0, 0], way: airySide(body.memory, state) })) await settle(ctx);
 }
+
+/**
+ * The direction on the screen with free space in front of the eyes that is the least turning from another one, or null. By
+ * what was seen there: what is not known is not free.
+ * @param {number[]} [not] - directions that will not do.
+ * @param {boolean} [remembered] - an opening will do also when it is not known where it ends, as no more of it comes on the screen.
+ */
+export function openWay(memory, state, from, not = [], remembered = false) {
+    const { x, z, eye, yaw, half_view } = state;
+    const near = memory.entities.filter(entity => Date.now() - entity.seen_at < 3000 && Math.hypot(entity.x - x, entity.z - z) < THROW && entity.y < eye && entity.y + entity.height > eye - 1);
+    const FREE = 1, BLOCKED = 2, UNKNOWN = 3;
+    const ahead = (way) => {
+        const [dx, dz] = [-Math.sin(way * Math.PI / 180), Math.cos(way * Math.PI / 180)];
+        if (not.some(other => Math.abs(turn(way, other)) < ROOM)) return BLOCKED;
+        for (const entity of near) {
+            const along = (entity.x - x) * dx + (entity.z - z) * dz;
+            if (along > 0 && Math.abs((entity.x - x) * dz - (entity.z - z) * dx) < 0.8) return BLOCKED;
+        }
+        for (let away = 0; away <= THROW; away += 0.1) {
+            const block = memory.get(Math.floor(x + dx * away), Math.floor(eye), Math.floor(z + dz * away));
+            if (!block) return UNKNOWN;
+            if (block.top !== undefined) return BLOCKED;
+        }
+        return FREE;
+    };
+    const edge = Math.floor(half_view);
+    let best = null;
+    for (let side = -edge, begin = null, before = UNKNOWN; side <= edge + 1; side++) {
+        const what = side > edge ? UNKNOWN : ahead(yaw + side);
+        if (what === FREE) begin ??= { side, whole: before === BLOCKED };
+        else if (begin) {
+            const wide = side - begin.side;
+            // one that is not whole on the screen may be the beginning of a wider one
+            if (wide >= 2 * ROOM || wide >= SLIT && (remembered || begin.whole && what === BLOCKED)) {
+                const room = Math.min(ROOM, wide / 2);
+                const [first, last] = [begin.side + room - 0.5, side - room - 0.5];
+                // both ends too, for either can be the nearer one when all this is behind
+                for (const way of [Math.min(Math.max(turn(from, yaw), first), last), first, last])
+                    if (best === null || Math.abs(turn(yaw + way, from)) < Math.abs(turn(best, from))) best = yaw + way;
+            }
+            begin = null;
+        }
+        before = what;
+    }
+    return best;
+}
+
+/** The side on which more air is known near the eyes, as 1 or -1, or undefined. That is where an opening is, and not where nothing was seen yet. */
+function airySide(memory, { x, z, eye, yaw }) {
+    const known = (side) => {
+        let air = 0;
+        for (let off = 50; off < 180; off += 10) {
+            const way = (yaw + side * off) * Math.PI / 180;
+            for (let away = 1; away <= THROW; away += 0.5) {
+                const block = memory.get(Math.floor(x - Math.sin(way) * away), Math.floor(eye), Math.floor(z + Math.cos(way) * away));
+                if (!block || block.top !== undefined) break;
+                air++;
+            }
+        }
+        return air;
+    };
+    return Math.sign(known(1) - known(-1)) || undefined;
+}
+
+/** How many degrees it is to a yaw from another, the short way. */
+const turn = (to, from) => ((to - from + 180) % 360 + 360) % 360 - 180;
 
 /**
  * Throws items out of the inventory, to where the player looks.
@@ -187,14 +275,14 @@ const beside = (a, b) => a[1] === b[1] && Math.abs(a[0] - b[0]) + Math.abs(a[2] 
 /**
  * Opens one chest after the other until the work is done.
  * @param {function(Work, Object): Promise<boolean>} fn - returns whether that was all.
- * @param {boolean} [others] - whether to look around for other chests when these were not enough.
+ * @param {boolean} [others] - whether to look for other chests, one after the other, when these were not enough.
  */
 async function eachChest(ctx, places, fn, others = false) {
     let opened = 0;
     const done = [];
     const problems = [];
     const queue = [...places];
-    for (let place = queue.shift(); place; place = queue.shift() ?? (others && opened < MAX_CHESTS ? await more() : undefined)) {
+    for (let place = queue.shift(); place; place = queue.shift() ?? (others && opened + problems.length < MAX_CHESTS ? await more() : undefined)) {
         // the other half of a double chest that was looked into
         if (done.some(other => other.big && other.name === place.name && beside(other.block, place.block))) continue;
         const { problem, result } = await atBlock(ctx, place, CHEST_SCREENS, async work => {
@@ -210,8 +298,9 @@ async function eachChest(ctx, places, fn, others = false) {
     }
 
     async function more() {
-        others = false;
-        queue.push(...(await search(ctx, CHESTS, 32, places)).slice(0, MAX_CHESTS - opened));
+        const found = (await search(ctx, CHESTS, 32, places)).slice(0, MAX_CHESTS - opened);
+        places.push(...found);
+        queue.push(...found);
         return queue.shift();
     }
     if (!opened) problems.forEach(problem => ctx.fail(problem));
