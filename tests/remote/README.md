@@ -26,9 +26,9 @@ names: Linux with Node 22 and git, and nothing else installed. All options are a
   for it.
 - **Stopping it** here, by Ctrl+C, by killing it or by losing the connection, ends everything the command started there.
 - The machine is somebody's own. One of its cores, 8 GB of memory and 40 GB of disk stay free, everything is in `~/mindcraft-tests` and
-  runs with a low priority, nothing listens for connections from outside. Only games that are filmed use its graphics card, about 185 MB
-  each, and one while somebody watches its video, 250 MB and 300 for the one encoder. No more of them at once than
-  `tests/client/lib/card.js` allows, and only while 2 GB of it stay free. The run that is watched goes before the others. To take it all away again,
+  runs with a low priority, nothing listens for connections from outside. A game uses its graphics card
+  only while somebody watches its video or while it is filmed, 250 MB each and 300 for the one encoder, five games at most, and a video only
+  while 2 GB of it stay free (`tests/client/lib/card.js`). The run that is watched goes before the others. To take it all away again,
   delete that folder.
 
 ## Working on that machine itself

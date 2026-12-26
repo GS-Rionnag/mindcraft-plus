@@ -34,7 +34,7 @@ test('a game that is filmed keeps the card when nobody watches its video any mor
     let looked = 0;
     leave({ watched: () => false, opens: () => false, still: () => Promise.resolve(++looked < 2), every: 5 });
     await new Promise(resolve => { setTimeout(resolve, 200); });
-    assert.equal(looked, 1); // and it does not look for ever
+    assert.equal(looked, 0); // it need not look: such a game never leaves it
     // it still has its place, so it asks for no other
     await roomForFilm({ first, most: 0, wait: 0 });
     giveCardBack();

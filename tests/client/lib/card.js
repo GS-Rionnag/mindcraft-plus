@@ -156,13 +156,11 @@ let leaving = null;
  */
 export function leave({ watched, opens, still, every = 1000 }) {
     leaving ??= setTimeout(async () => {
-        const on_card = await still();
+        const on_card = !for_film && await still(); // a filmed game never leaves it
         leaving = null;
         if (watched()) return; // its end comes here again
-        // a film needs the card until the game ends
-        if (for_film && !opens()) return void await goFirst(false);
         if (on_card || opens()) return leave({ watched, opens, still, every });
-        giveCardBack();
+        if (!for_film) giveCardBack();
         await goFirst(false);
     }, every).unref();
 }
