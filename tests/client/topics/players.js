@@ -94,9 +94,13 @@ async function pastOthers() {
                 await sleep(50);
             }
         })();
-        const wrong = await followed(() => friend.go([[0.5, 7], [2.3, 10.5], [0.5, 14], [-1.3, 17.5], [0.5, 21], [0.5, 30]]), { most: 16 });
-        on = false;
-        await watching;
+        let wrong = null;
+        try {
+            wrong = await followed(() => friend.go([[0.5, 7], [2.3, 10.5], [0.5, 14], [-1.3, 17.5], [0.5, 21], [0.5, 30]]), { most: 16 });
+        } finally {
+            on = false;
+            await watching;
+        }
         console.log(`      ${least.toFixed(1)} blocks from the nearest of the others`);
         return wrong ?? (least >= BODY ? null : `it came as near to somebody else as ${least.toFixed(1)} blocks`);
     } finally {
