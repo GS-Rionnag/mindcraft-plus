@@ -337,6 +337,8 @@ test('whose a run is: by its workspace, by its agent, and else the folder it was
     assert.equal(whose({ for: 'dev.tmp', by: 'a-1' }), 'Looks at the floor again');
     assert.equal(whose({ for: 'dev.tmp' }), 'folder dev.tmp');
     assert.equal(whose({ for: 'other' }), null);
+    wall.places = [];
+    assert.equal(whose({ for: 'dev.tmp' }), null, 'Orca has not answered yet');
 });
 
 test('a run that plays on another computer promises no picture from a window here', () => {

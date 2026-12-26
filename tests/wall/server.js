@@ -159,8 +159,9 @@ export class Wall {
             ?? this.places.find(({ agents }) => by && agents.some(({ id }) => id === by))
             ?? this.places.find(({ path: at }) => at && (root && folder(at) === folder(root) || whose && whoseName(path.basename(at)) === whose));
         const agent = place?.agents.find(({ id }) => id === by) ?? place?.agents.find(({ works, does }) => works && does) ?? place?.agents.find(({ does }) => does);
-        // a copy of the code in some folder, started by nobody Orca knows, has only the name of that folder
-        const name = place?.name ?? (for_whom && for_whom !== 'other' ? `folder ${for_whom}` : null);
+        // a copy of the code in some folder, started by nobody Orca knows, has only the name of that folder. Before Orca has
+        // answered nobody is known, and that says nothing
+        const name = place?.name ?? (this.places.length && for_whom && for_whom !== 'other' ? `folder ${for_whom}` : null);
         return { whose: name && name.replaceAll(/[_-]+/g, ' '), session: by ?? agent?.id ?? null, why: why ?? agent?.does ?? null };
     }
 
