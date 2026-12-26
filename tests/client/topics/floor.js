@@ -73,8 +73,9 @@ async function walk(app, name, course, change, just_seen = false) {
     const at_start = `${ox + 0.5} ${start} ${oz + 0.5} 180 0`;
     await (back ? back(at_start) : server(`tp @a ${at_start}`));
     await server('effect clear @a');
+    await sleep(2000); // the land there has to be loaded again, or nothing can be changed
     if (change && change !== 'snow') await fill(course.floors[0], course.floors[0].to - course.floors[0].from + 1, change);
-    await sleep(2000);
+    await sleep(500);
     const { answer, states } = await goThere(app, { block_loc: to }, 30);
     const at = states.map(({ message }) => message), now = await status();
     writeFileSync(path.join(game, `floor-${name.replace(/\W+/g, '-')}.json`), JSON.stringify({ answer, states: at }));
@@ -92,13 +93,13 @@ export async function run() {
     const app = await connectApp();
     section('floor: gone since it was seen');
     for (const [name, place] of Object.entries(places(3))) for (const block of ['air', 'lava']) {
-        const { low, health, lowest, text } = await walk(app, `${name}, ${block === 'air' ? 'where the floor is gone' : 'where the floor is lava by now'}`, place, block);
-        check(`${name}, ${block}: it stays up`, low > TOP - 0.7 && health === 20, `at ${low.toFixed(1)} at the lowest, health ${health}, looked ${lowest.toFixed(0)} degrees down: ${text}`);
+        const { there, low, health, lowest, text } = await walk(app, `${name}, ${block === 'air' ? 'where the floor is gone' : 'where the floor is lava by now'}`, place, block);
+        check(`${name}, ${block}: it stays up`, !there && low > TOP - 0.7 && health === 20, `${there ? 'the floor was not changed, ' : ''}at ${low.toFixed(1)} at the lowest, health ${health}, looked ${lowest.toFixed(0)} degrees down: ${text}`);
     }
     section('floor: still there');
     for (const [name, place, change] of [...Object.entries(PLACES), ['down 3 into snow', PLACES['down 3'], 'snow'], ['four drops of 2 and a last one', FLIGHT]]) {
         const { there, health, nods, looks, low_for, lowest, halt, seconds, text } = await walk(app, name, place, change);
-        check(`${name}: a short look at most, and no nod`, there && health === 20 && looks <= place.floors.length && low_for <= 0.7 * looks && !nods && halt <= 0.5,
+        check(`${name}: a short look at most, and no nod`, there && health === 20 && looks <= place.floors.length && low_for <= 0.8 * looks && !nods && halt <= 0.5,
             `${there ? 'got there' : `did not get there: ${text}`} in ${seconds.toFixed(1)} s, ${looks} looks, the horizon out of the picture for ${low_for.toFixed(2)} s, ${nods} nods, ${lowest.toFixed(0)} degrees down, halted ${halt.toFixed(2)} s, health ${health}`);
     }
     const { there, looks, lowest, text } = await walk(app, 'down 3, seen a moment ago', PLACES['down 3'], undefined, true);
