@@ -21,7 +21,6 @@ export async function run() {
     try {
         await zombie();
         relay.said.length = 0;
-        const before = asked();
         await type('/bot walk past the zombie');
         await until('walking', walking);
         const line = await until('the line for the owner', () => relay.said.find(text => /zombie.*: ignore \(order\)/.test(text)), 10);
@@ -29,7 +28,8 @@ export async function run() {
         await driver('screenshot', { name: 'orders.png' });
         await bot(false, 30);
         check('it arrived', (await status()).z > 22, `z ${(await status()).z.toFixed(1)}`);
-        check('the model was asked once', asked() - before === 1, `${asked() - before} times`);
+        // or in a topic before this one, if it had a job there
+        check('the model was asked once', asked() === 1, `${asked()} times`);
 
         section('other orders, while the bot has no job');
         await server('kill @e[type=zombie]');
@@ -44,7 +44,7 @@ export async function run() {
         await until('the line for the owner', () => relay.said.find(text => /zombie.*: kill \(order\)/.test(text)), 10);
         await bot(false, 40);
         check('it killed it, and arrived', (await status()).z > 22 && !/passed/.test((await driver('console', { command: 'execute if entity @e[type=zombie]' })).text));
-        check('the model was not asked again', asked() - before === 1);
+        check('the model was not asked again', asked() === 1);
     } finally {
         await server('difficulty peaceful');
     }

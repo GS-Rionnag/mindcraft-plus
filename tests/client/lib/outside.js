@@ -22,7 +22,7 @@ export async function connectApp(title = 'Test App') {
         if (!SAME_TASK.includes(name)) task(name, args);
         const { content, isError } = await mcp.callTool({ name, arguments: args });
         heard.push(content[0].text);
-        if (!content[0].text.startsWith('STILL RUNNING')) {
+        if (!content[0].text.includes('STILL RUNNING')) {
             if (!ASKS.includes(name)) said('report', content[0].text);
             task(null);
         }
@@ -30,7 +30,12 @@ export async function connectApp(title = 'Test App') {
     };
     const app = {
         call,
-        to: (block_type) => call('goTo', { target: { block_type }, closeness: 2 }),
+        /** Walks there and gives how that ended. The first task of an app is answered early, to ask for its orders for creatures. */
+        to: async (block_type) => {
+            let answer = await call('goTo', { target: { block_type }, closeness: 2 });
+            while (answer.text.includes('STILL RUNNING')) answer = await call('wait');
+            return answer;
+        },
         heard,
         tools: async () => (await mcp.listTools()).tools.map(tool => tool.name),
         close: async () => {
