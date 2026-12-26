@@ -6,6 +6,8 @@ import { AIR, NOT_FOR_FEET, TOPS, UNKNOWN } from './physics.js';
 const UP = 1.05, DOWN = 3.05; // blocks one can jump up, and drop without being hurt
 const BEYOND = 25; // blocks of way beyond the body that are worked out too
 const HALF = 0.3;
+const BEHIND = 12; // blocks behind an unseen place in which a wall is looked for
+const WIDE = 2; // blocks to both sides that it has to reach, since a trunk is no wall
 const AROUND = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2]];
 
 export const GROUND = {
@@ -18,6 +20,7 @@ export const GROUND = {
     blind: 15,
     onward: 12,
     sure: 8, // blocks towards the goal that were seen, with nothing in the way beyond them, make it go straight on. 0: never
+    shut: 100, // blocks of way that a place nobody has seen costs more if a wall that was seen is right behind it, so that it is tried last
     deep: 300, // and for a drop of more than 3 blocks, which is worse than any way round
     deepest: DOWN, // blocks down that are a way at all. Where only a deeper drop leads on, the walker has to see to it
 };
@@ -146,7 +149,7 @@ export class GroundWay {
 
     /** From the goal, and from every place where one would have to go and look. `next` is what comes out of it. */
     _begin() {
-        const { goal, settings, columns, blocks: { width } } = this, heap = new Heap();
+        const { goal, columns, blocks: { width } } = this, heap = new Heap();
         for (let i = 0; i < columns.length; i++) {
             const x = i % width, z = Math.floor(i / width);
             for (const floor of columns[i].floors) {
@@ -157,13 +160,45 @@ export class GroundWay {
                     const edge = this._edge(x, z, floor);
                     if (!edge) continue;
                     const to = { x: edge.x + 0.5, y: edge.y + 0.5, z: edge.z + 0.5, to: null, unknown: true };
-                    to.left = Math.hypot(goal.x - to.x, goal.z - to.z) * settings.doubt + 1;
+                    to.left = this._unseen(to);
                     Object.assign(next, { left: to.left + 1, to, ahead: 0 });
                 }
                 heap.push(next.left, floor);
             }
         }
         return heap;
+    }
+
+    /** What the way costs from a place that nobody has seen. */
+    _unseen(at) {
+        const { goal, settings } = this;
+        return Math.hypot(goal.x - at.x, goal.z - at.z) * settings.doubt + 1 + (settings.shut && this._shut(at) ? settings.shut : 0);
+    }
+
+    /**
+     * Whether a wall that was seen is right behind an unseen place, towards the goal. All that was not seen counted as open, so it
+     * went along the foot of a ridge from niche to niche.
+     */
+    _shut(at) {
+        const { goal } = this, far = Math.hypot(goal.x - at.x, goal.z - at.z), dx = (goal.x - at.x) / far, dz = (goal.z - at.z) / far;
+        if (!far) return false;
+        for (const side of [0, -WIDE, WIDE]) if (!this._wallOn(at.x - dz * side, at.y, at.z + dx * side, dx, dz, Math.min(far, BEHIND))) return false;
+        return true;
+    }
+
+    _wallOn(x, y, z, dx, dz, far) {
+        for (let s = 0; s < far; s += 0.4) {
+            const cx = Math.floor(x + dx * s), cz = Math.floor(z + dz * s), floor = this._step(cx, cz, y);
+            if (floor) ({ y } = floor);
+            else if (this._isWall(cx, y, cz)) return true;
+        }
+        return false;
+    }
+
+    /** Whether what was seen of a column leaves no room for a body that comes at this height, however high it goes on. */
+    _isWall(x, y, z) {
+        const { blocks } = this, feet = Math.floor(y + 0.01), firm = (at) => blocks.get(x, at, z) !== UNKNOWN && TOPS[blocks.get(x, at, z)] >= 1;
+        return firm(feet + 1) && (firm(feet) || firm(feet + 2));
     }
 
     /** @returns {boolean} whether it is done, and holds from now on */
@@ -301,13 +336,17 @@ export class GroundWay {
     }
 
     _straight(x1, y, z1, goal, sure) {
-        const dx = goal.x - x1, dz = goal.z - z1, far = Math.hypot(dx, dz), sx = far && -dz / far * HALF, sz = far && dx / far * HALF;
+        const { shut } = this.settings, dx = goal.x - x1, dz = goal.z - z1, far = Math.hypot(dx, dz), sx = far && -dz / far * HALF, sz = far && dx / far * HALF;
         for (let s = 0.4, last_x = Math.floor(x1), last_z = Math.floor(z1); s < far; s += 0.4) {
             const x = x1 + dx * s / far, z = z1 + dz * s / far, cx = Math.floor(x), cz = Math.floor(z);
             for (const [ax, az] of [[cx, cz], [Math.floor(x + sx), Math.floor(z + sz)], [Math.floor(x - sx), Math.floor(z - sz)]]) {
                 if (ax === last_x && az === last_z) continue;
                 const floor = this._step(ax, az, y, UP);
-                if (!floor) return s >= sure && (this._at(ax, az)?.unknown ?? true) ? far - s : -1;
+                if (!floor) {
+                    const open = s >= sure && (this._at(ax, az)?.unknown ?? true);
+                    // the top of a wall may not have been seen, but that it is one
+                    return open && !(shut && (this._isWall(ax, y, az) || this._shut({ x, y, z }))) ? far - s : -1;
+                }
                 if (ax === cx && az === cz) [y, last_x, last_z] = [floor.y, cx, cz];
             }
         }

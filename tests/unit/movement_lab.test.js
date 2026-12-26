@@ -293,6 +293,36 @@ test('at an edge it lets go when nothing else it thought of is safe', () => {
     assert.ok(mind.next.keys.every(keys => keys === 0), String(mind.next.keys));
 });
 
+/** A floor with a ridge across it, of which its front, a niche and the back of the niche were seen, but not a corner in there. */
+function ridge(change) {
+    const all = new Blocks(40, 14, 40);
+    all.cells.fill(UNKNOWN);
+    all.fill(0, 0, 0, 39, 3, 19, FULL);
+    all.fill(0, 4, 0, 39, 13, 19, 0);
+    all.fill(0, 4, 20, 39, 7, 20, FULL); // its top was not seen
+    all.fill(18, 4, 20, 20, 7, 21, 0);
+    all.fill(18, 3, 20, 20, 3, 21, FULL);
+    all.fill(16, 4, 22, 22, 7, 22, FULL);
+    all.fill(20, 3, 21, 20, 7, 21, UNKNOWN);
+    change?.(all);
+    const start = { x: 20.5, y: 4, z: 5.5, yaw: 0 }, { way } = new CalmPlanner(all, { start, goal: { x: 20.5, y: 4, z: 37.5 } });
+    return { way, straight: way.straight(start, way.floorUnder(start)) };
+}
+
+test('what is unseen in front of a wall is no way through', () => {
+    const { way, straight } = ridge();
+    assert.equal(straight, -1);
+    assert.ok(way._shut({ x: 20.5, y: 4.5, z: 21.5 })); // the corner in the niche
+    // the wall itself, of which nobody saw the top
+    assert.equal(ridge(all => all.fill(0, 4, 20, 39, 7, 20, FULL)).straight, -1);
+    // a trunk, which one goes round, and nothing at all
+    const open = (all) => all.fill(0, 3, 20, 39, 13, 39, UNKNOWN), trunk = ridge(all => { open(all); all.fill(20, 4, 24, 20, 9, 24, FULL); });
+    assert.ok(ridge(open).straight > 0);
+    assert.ok(!trunk.way._shut({ x: 20.5, y: 4.5, z: 20.5 }));
+    // one step up is no wall
+    assert.ok(ridge(all => { open(all); all.fill(0, 4, 20, 39, 4, 20, FULL); }).straight > 0);
+});
+
 test('at a run it cannot stop on the last block before an edge, and knows it', () => {
     const blocks = new Blocks(5, 40, 40);
     blocks.cells.fill(UNKNOWN);
