@@ -406,6 +406,122 @@ export class Source {
 }
 
 /** On the other computer: a line {id, op, ...} comes in, a line {id, ...} goes out. */
+// ---- the video of the one test that is opened ----
+
+/** Cuts a stream into packets, each with its length before it in 4 bytes. head bytes before that length stay with the packet. */
+export class Packets {
+    constructor(each, head = 0) {
+        Object.assign(this, { each, head, parts: [], bytes: 0 });
+    }
+
+    push(part) {
+        this.parts.push(part);
+        this.bytes += part.length;
+        for (;;) {
+            if (this.bytes < this.head + 4) return;
+            if (this.parts[0].length < this.head + 4) this.parts = [Buffer.concat(this.parts)];
+            const size = this.head + 4 + this.parts[0].readUInt32BE(this.head);
+            if (this.bytes < size) return;
+            const all = this.parts.length === 1 ? this.parts[0] : Buffer.concat(this.parts);
+            this.parts = [all.subarray(size)];
+            this.bytes -= size;
+            this.each(all.subarray(0, size));
+        }
+    }
+}
+
+/** A packet that only says something. */
+export function saying(what) {
+    const text = Buffer.from(JSON.stringify(what));
+    const sizes = Buffer.alloc(8);
+    sizes.writeUInt32BE(4 + text.length);
+    sizes.writeUInt32BE(text.length, 4);
+    return Buffer.concat([sizes, text]);
+}
+
+/**
+ * Asks a running test for its video.
+ * @param {{port, token}} run
+ * @param {function} each - gets each packet whole, as the test sent it
+ * @param {function} ended - called once, with why
+ * @returns {{got(n), key(), close()}}
+ */
+export function openVideo({ port, token }, { width, height, fps }, each, ended) {
+    const agent = new http.Agent({ keepAlive: true });
+    let open = true;
+    const over = (why) => {
+        if (!open) return;
+        open = false;
+        agent.destroy();
+        ended(why);
+    };
+    const options = { host: '127.0.0.1', port, headers: { authorization: token } };
+    const req = http.get({ ...options, path: `/video?width=${width}&height=${height}&fps=${fps}` }, res => {
+        // a game of before the videos answers everything with a single picture
+        if (res.statusCode !== 200 || res.headers['content-type'] !== 'application/octet-stream') {
+            res.resume();
+            return over('This test gives no video');
+        }
+        const packets = new Packets(packet => { if (open) each(packet); });
+        res.on('data', part => packets.push(part));
+        res.on('close', () => over('The video ended'));
+    });
+    req.on('error', () => over('The test gives no more pictures'));
+    const post = (where) => {
+        if (!open) return;
+        const asks = http.request({ ...options, agent, method: 'POST', path: where, timeout: 3000 }, res => res.resume());
+        asks.on('error', () => {}); // the video itself says when the test is gone
+        asks.end();
+    };
+    return {
+        got: n => post(`/video/got?n=${n}`),
+        key: () => post('/video/key'),
+        close: () => {
+            open = false;
+            req.destroy();
+            agent.destroy();
+        },
+    };
+}
+
+/**
+ * The end of the line for videos: one at a time, as {open: {id, run, width, height, fps}}, {got: n}, {key: true}, {close: true} and
+ * {ping} on the input. On the output packets, each with the id of what was opened before it. It is a program beside the one
+ * for the pictures, so that neither waits for the other.
+ */
+function serveVideo() {
+    const source = new Source();
+    let video = null;
+    const put = (id, packet) => {
+        const head = Buffer.alloc(4);
+        head.writeUInt32BE(id);
+        process.stdout.write(head);
+        process.stdout.write(packet);
+    };
+    const ops = {
+        open({ id, run, ...size }) {
+            video?.close();
+            source.scan();
+            const found = source.current.get(run);
+            const over = (end) => put(id, saying({ end, again: true }));
+            video = found?.live ? openVideo(found, size, packet => put(id, packet), over) : null;
+            if (!video) over('This test gives no video');
+        },
+        got: n => video?.got(n),
+        key: () => video?.key(),
+        close() {
+            video?.close();
+            video = null;
+        },
+        ping: ping => put(0, saying({ ping, at: Date.now() })),
+    };
+    put(0, saying({ ready: true }));
+    const lines = createInterface({ input: process.stdin });
+    lines.on('line', line => { for (const [op, params] of Object.entries(JSON.parse(line))) ops[op]?.(params); });
+    lines.on('close', () => process.exit(0));
+    process.stdout.on('error', () => process.exit(0));
+}
+
 function serve() {
     const source = new Source();
     const lines = createInterface({ input: process.stdin });
@@ -433,3 +549,4 @@ function serve() {
 }
 
 if (process.argv[2] === '--serve' && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) serve();
+if (process.argv[2] === '--video' && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) serveVideo();
