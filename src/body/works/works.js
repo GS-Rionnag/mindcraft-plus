@@ -89,6 +89,8 @@ export class Works {
         this.answer = (message) => { if (message.id === id) this._hear(message); };
         this.seen = ({ types, cells }) => this.thread.postMessage({ what: 'seen', types, cells });
         this.gone = () => { this.failed = Infinity; };
+        // it need not stand and wait for that
+        body.inventory().then(({ items }) => { this.table = priceTable(items.filter(({ slot }) => slot < HOTBAR).map(({ name }) => name)); }, this.gone);
         this.thread.on('message', this.answer);
         this.thread.on('error', this.gone);
         this.memory.on('learned', this.seen);
@@ -103,7 +105,6 @@ export class Works {
 
     async walk() {
         for (;;) {
-            this.table ??= priceTable((await this.body.inventory()).items.filter(({ slot }) => slot < HOTBAR).map(({ name }) => name));
             const { job } = this, going = this.states > 0, done = await calmWalk(this.ctx, () => this._heading(), { going });
             if (!this.job) {
                 if (done.there && this._near(this.goal()) || !done.there) return done;
@@ -145,7 +146,7 @@ export class Works {
     }
 
     _ask() {
-        if (this.failed >= MOST_FAILED || this._shut() || !this.body.state) return;
+        if (!this.table || this.failed >= MOST_FAILED || this._shut() || !this.body.state) return;
         const { state } = this.body, goal = this.goal(), { asked } = this;
         if (!asked || distance(goal, asked.goal) > MOVED || room(asked.low, state) < EDGE && room(asked.low, goal) < 4) {
             const low = lowOf(state, goal);

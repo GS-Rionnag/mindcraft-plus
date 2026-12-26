@@ -9,6 +9,7 @@ export const relay = {
     connections: 0, // how often the mod was put through to one
     from_mod: [], // {text, message}
     asked: [], // {after, message}: how the bot moved the head and keys, and after how many messages of the mod
+    ops: [], // {after, op, keys}: all it asked of the mod, and for play whether a key is down in it
     said: [], // what the bot showed to the owner
     sockets: [],
     views: new Map(),
@@ -36,7 +37,8 @@ export function startRelay() {
             early.forEach(text => to_agent.send(text));
         });
         to_agent.on('message', data => {
-            const { id, op, text } = JSON.parse(data.toString());
+            const { id, op, text, steps } = JSON.parse(data.toString());
+            relay.ops.push({ after: relay.from_mod.length, op, keys: !!steps?.some(({ keys }) => keys.length) });
             if (['aim', 'hold'].includes(op)) relay.asked.push({ after: relay.from_mod.length, message: JSON.parse(data.toString()) });
             if (op === 'say') {
                 relay.said.push(text);

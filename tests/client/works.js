@@ -63,7 +63,7 @@ async function walk(app, name, change, picture) {
         const { text } = await by(there), { x: at_x, z: at_z } = await status();
         if (Math.hypot(at_x - there[0] - 0.5, at_z - there[2] - 0.5) > 3) throw new Error(`${name}: it did not get to the other side: ${text.slice(0, 400)}`);
     }
-    const to = back ? [x, F, 0] : there, before = await blocks(x), jobs = logged().length, from = relay.from_mod.length;
+    const to = back ? [x, F, 0] : there, before = await blocks(x), jobs = logged().length, from = relay.from_mod.length, ops = relay.ops.length;
     await focus();
     if (picture) await driver('film', { name: picture });
     await driver('digging');
@@ -74,11 +74,16 @@ async function walk(app, name, change, picture) {
     const began = states.findIndex((state, i) => i && Math.hypot(state.x - states[0].x, state.z - states[0].z) > 0.1);
     const came = states.findIndex(state => Math.hypot(state.x - to[0] - 0.5, state.z - to[2] - 0.5) < 1.5 && Math.abs(state.y - to[1]) < 0.6);
     const now = await status(), done = logged().slice(jobs);
+    // where the time before the first step goes: ticks from the first thing the bot asks of the game
+    const tickAt = (after) => relay.from_mod.slice(0, after).findLast(({ message }) => message.event === 'state')?.message.tick, asked = relay.ops.slice(ops);
+    const at = (wanted) => { const one = asked.find(wanted); return one && tickAt(one.after); }, start = at(({ op }) => op !== 'view');
+    const stands = Object.entries({ inventory: at(({ op }) => op === 'inventory'), plays: at(({ op }) => op === 'play'), keys: at(({ op, keys: down }) => op === 'play' && down) }).map(([what, tick]) => [what, tick - start]);
     const { first } = done[0] ?? {}, step = states[Math.max(0, began)].tick;
     return {
         name, change, x, arrived: result.done && came >= 0 && Math.hypot(now.x - to[0] - 0.5, now.z - to[2] - 0.5) < 2, ticks: came < 0 ? null : states[came].tick - states[Math.max(0, began)].tick,
         // ticks from its first question about digging to the answer, and to its first step
         answer: first && first.answered - first.asked, step: first && step - first.asked,
+        stands: { task: start - states[0].tick, ...Object.fromEntries(stands), moves: step - start, ops: asked.slice(0, 8).map(({ op, after }) => `${op} ${tickAt(after) - start}`) },
         jobs: done, gone: before.filter((block, i) => block !== after[i]).length, least: result.least,
         presses: Array.from({ length: Math.floor(keys.length / 5) }, (_, i) => keys[i * 5]).filter((down, i, all) => down && !all[i - 1]).length, text: result.text.slice(0, 300),
         way: states.filter((_, i) => i % 5 === 0).map(({ tick, x: at_x, y, z }) => [tick - states[0].tick, Math.round((at_x - x) * 10) / 10, Math.round((y - F) * 10) / 10, Math.round(z * 10) / 10]),
@@ -146,7 +151,7 @@ async function main() {
             doing(change === 'dig' ? 'The bot may dig on its way' : 'To compare, the bot walks round and may not dig');
             const picture = film && i === 0 ? `works-${name}-${change}-` : null, row = await walk(app, name, change, picture);
             rows.push(row);
-            console.log(`      ${name}, ${change}, time ${i + 1}: ${row.arrived ? inSeconds(row.ticks) : 'did not arrive'}, ${row.jobs.map(job => `${job.kind} at ${job.stand.join(' ')}: ${job.blocks.length} blocks in ${job.taken} of ${job.reckoned} ticks, ${job.end}`).join('; ') || 'nothing dug'}${row.answer === undefined ? '' : `. Its first answer came after ${row.answer} ticks, its first step after ${row.step}`}`);
+            console.log(`      ${name}, ${change}, time ${i + 1}: ${row.arrived ? inSeconds(row.ticks) : 'did not arrive'}, ${row.jobs.map(job => `${job.kind} at ${job.stand.join(' ')}: ${job.blocks.length} blocks in ${job.taken} of ${job.reckoned} ticks, ${job.end}`).join('; ') || 'nothing dug'}${row.answer === undefined ? '' : `. Its first answer came after ${row.answer} ticks, its first step after ${row.step}`}. Stands: ${JSON.stringify(row.stands)}`);
             if (picture) takes.push({ picture, row });
         }
         if (film) {
