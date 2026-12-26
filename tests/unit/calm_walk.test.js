@@ -36,18 +36,28 @@ test('the calm walk goes round a wall and stands at the goal, and no key waits f
     assert.equal(walks.length, 1);
     assert.ok(walks[0].there, walks[0].why);
     assert.deepEqual(body.keys, []);
-    const sprinted = body.trace.filter(tick => tick.keys.includes('sprint')).length;
-    assert.ok(sprinted > 40, `${sprinted} ticks with sprint`);
+    // by the speed: once it runs, it may let go of the key and goes on running
+    const fast = body.trace.filter(tick => tick.moved > 0.23).length;
+    assert.ok(fast > 40, `${fast} ticks faster than walking`);
     assert.ok(walks[0].thinking.ticks > 60);
 });
 
-test('at water the walker takes over, and gives back on the other side', async () => {
+test('at water with no way round the walker takes over', async () => {
     const world = new SimWorld();
-    world.fill(-20, 61, 8, 20, 63, 11, 'water');
-    const { result, body, walks } = await going(world, { x: 0.5, y: 64, z: 30.5 }, travel);
+    world.fill(-150, 61, 8, 150, 63, 14, 'water');
+    const { result, body, walks } = await going(world, { x: 0.5, y: 64, z: 24.5 }, travel);
     assert.equal(result.reason, null);
-    assert.ok(Math.hypot(body.state.x - 0.5, body.state.z - 30.5) < 1);
-    assert.ok(walks.length >= 2 && walks.at(-1).there, JSON.stringify(walks));
+    assert.ok(Math.hypot(body.state.x - 0.5, body.state.z - 24.5) < 1);
+    assert.ok(!walks[0].there, JSON.stringify(walks));
+});
+
+test('out of the water the walker brings it to land, and gives back there', async () => {
+    const world = new SimWorld();
+    world.fill(-150, 61, -4, 150, 63, 4, 'water');
+    const { result, body, walks } = await going(world, { x: 0.5, y: 64, z: 34.5 }, travel, { x: 0.5, y: 62, z: 0.5 });
+    assert.equal(result.reason, null);
+    assert.ok(Math.hypot(body.state.x - 0.5, body.state.z - 34.5) < 1);
+    assert.ok(walks.length >= 2 && !walks[0].there && walks.at(-1).there, JSON.stringify(walks));
 });
 
 test('it ends with the task, and lets go of the keys', async () => {

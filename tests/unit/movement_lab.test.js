@@ -262,6 +262,15 @@ test('it goes straight at the goal over what it has not seen yet, but not at wha
     assert.ok(!straight(blocks(all => all.fill(0, 0, 12, 19, 3, 15, 0)), 4.5)); // a hole
 });
 
+test('at an edge it lets go when nothing else it thought of is safe', () => {
+    const blocks = new Blocks(5, 40, 40);
+    for (let z = 0; z < 20; z++) for (let x = 0; x < 5; x++) for (let y = 0; y < 30; y++) blocks.set(x, y, z, FULL);
+    const keeps = EASY.keeps, mind = new CalmPlanner(blocks, { start: { x: 2.5, y: 30, z: 19.3, yaw: 0 }, goal: { x: 2.5, y: 30, z: 37.5 } }, { settings: { ...EASY, tries: keeps, tries_near_holes: keeps } });
+    for (const plan of mind.group) [plan.keys, plan.yaw] = [plan.keys.fill(RUN), plan.yaw.fill(0)];
+    mind.act(0, { x: 2.5, y: 30, z: 19.3, yaw: 0, pitch: 0 });
+    assert.ok(mind.next.keys.every(keys => keys === 0), String(mind.next.keys));
+});
+
 test('at a run it cannot stop on the last block before an edge, and knows it', () => {
     const blocks = new Blocks(5, 40, 40);
     blocks.cells.fill(UNKNOWN);

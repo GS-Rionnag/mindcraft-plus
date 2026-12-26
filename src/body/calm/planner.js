@@ -163,13 +163,12 @@ export class Planner {
         this.order = Array.from({ length: Math.max(settings.slips, settings.slips_near_holes) }, (_, i) => i);
         this._findHoles();
         for (const plan of group) plan.score = this._rate(plan, Infinity);
+        // to let go of everything has to be among them. At an edge all its plans had gone bad at once, that one did not come up by
+        // chance, and it jumped down six blocks with the least bad of the others
+        if (settings.stops && this.any_hole) this._offer({ keys: new Uint8Array(settings.ahead), yaw: new Float32Array(settings.ahead).fill(this.wrist.yaw) });
         for (let i = group.length; i < (this.risky ? settings.tries_near_holes : settings.tries) && this.work < settings.work && !(this.until && performance.now() > this.until); i++) {
             const [a, b] = [group[Math.floor(chance() * group.length)], group[Math.floor(chance() * group.length)]];
-            const plan = this._change(a.score < b.score ? a : b);
-            let worst = 0;
-            for (let j = 1; j < group.length; j++) if (group[j].score > group[worst].score) worst = j;
-            plan.score = this._rate(plan, group[worst].score);
-            if (plan.score <= group[worst].score) group[worst] = plan;
+            this._offer(this._change(a.score < b.score ? a : b));
         }
         let best = group.reduce((a, b) => b.score < a.score ? b : a);
         // another plan that is as good is no reason to turn round: the hands went to and fro between the two
@@ -177,6 +176,15 @@ export class Planner {
         this.last = settings.keep ? best : null;
         if (this.last && !group.includes(best)) group[group.reduce((worst, plan, i) => plan.score > group[worst].score ? i : worst, 0)] = best;
         return best;
+    }
+
+    /** Keeps a plan in the place of the worst one, if it is better. */
+    _offer(plan) {
+        const { group } = this;
+        let worst = 0;
+        for (let j = 1; j < group.length; j++) if (group[j].score > group[worst].score) worst = j;
+        plan.score = this._rate(plan, group[worst].score);
+        if (plan.score <= group[worst].score) group[worst] = plan;
     }
 
     _correct(at) {
