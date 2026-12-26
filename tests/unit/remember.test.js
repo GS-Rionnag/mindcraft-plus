@@ -199,8 +199,10 @@ test('when two noted chests are not there and none was, the name is set aside, s
     const restarted = open(dir, { world });
     assert.deepEqual([restarted.server, restarted.news, noted(restarted)], [null, [], [false, false, false]]);
     await restarted.saved();
-    const last = open(dir, { world: visit() });
+    const blocks = {}; // what it saw on this visit
+    const last = open(dir, { world: visit(), blocks });
     assert.deepEqual([...noted(last), last.chest([40, 64, 1])], [true, true, true, null]);
+    Object.assign(blocks, { [IRON.join()]: { name: 'air' }, [COAL.join()]: { name: 'stone' } });
     last.see(seen(IRON, 'air'));
     last.see(seen(COAL, 'stone'));
     assert.equal(last.server, null);
@@ -208,8 +210,7 @@ test('when two noted chests are not there and none was, the name is set aside, s
     last.see(seen(GOLD, 'chest'));
     assert.match(last.news[0], /This is "Tom's server" after all/);
     assert.equal(last.server, 'Tom\'s server');
-    assert.ok(noted(last).includes(true), 'the one that is there');
-    assert.ok(noted(last).includes(false), 'those that are gone');
+    assert.deepEqual(noted(last), [false, false, true], 'only the one that is there');
     await last.saved();
 });
 
