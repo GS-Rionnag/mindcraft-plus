@@ -5,6 +5,7 @@ import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { decide, serve } from '../client/courses/big/brain.js';
+import { failureOf, faultsOf, neverCame } from '../client/courses/big/faults.js';
 import { Story, chaptersOf } from '../client/courses/big/index.js';
 import { build } from '../client/courses/big/land.js';
 import { Land as Survey, sites } from '../client/courses/big/search.js';
@@ -203,6 +204,23 @@ test('the chapters of a day are found, and a chapter saved in it goes on to the 
         assert.equal(alone[0].to + 1, to - from);
         assert.equal(alone[0].edition, whole[i].edition);
     }
+});
+
+test('faults are counted by chapter and by day, and a fault of every day comes before one of a single day', () => {
+    assert.equal(failureOf('SYSTEM: Action output: You crafted 4 stick, and have 4 now.'), null);
+    const refused = (at) => `SYSTEM: Action output: Crafting stone_pickaxe takes a crafting table. You cannot click on the crafting_table at (${at}): no side of it is in view.`;
+    assert.equal(failureOf(refused('-176, 63, 79')), failureOf(refused('4, 60, 1')));
+    const day = (id, reports) => {
+        const { rows, events } = walked();
+        const all = [...events, ...reports.map(([n, text]) => ({ kind: 'report', n, wall: rows[n].wall, text }))];
+        return { run: { id, result: 'home', chapters: chaptersOf(rows, all, WAY) }, rows, events: all };
+    };
+    const lost = 'You could not get to (1, 2, 3): there is no way.';
+    const days = [day('one', [[60, lost]]), day('two', [[61, lost], [95, refused('1, 2, 3')], [96, refused('1, 2, 3')]])];
+    const failed = faultsOf(days).filter(({ kind }) => kind === 'failed');
+    assert.deepEqual(failed.map(({ chapter, days, times }) => [chapter, days, times]), [['hill', 2, 2], ['mine', 1, 2]]);
+    assert.deepEqual(failed[0].example, { id: 'one', n: 60 });
+    assert.deepEqual(neverCame(days), ['deeper', 'furnace']);
 });
 
 test('the rows of a day are read while it goes on, with the task given in each', () => {

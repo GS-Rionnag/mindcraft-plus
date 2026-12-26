@@ -24,6 +24,7 @@ compare it with how it went in the whole day.
 | `brain.js` | decides in place of a model |
 | `day.js`, `days.js` | play one day in one game, and several at once |
 | `starts.js` | saves the starts of chapters, and gives the bot back what it knew |
+| `faults.js` | lists what went wrong in a set of days, by chapter and in how many of them, and the chapters that never came: `faults.js results/<name>/recordings` |
 | `survey.js` | makes maps of natural lands: `--seeds 11,12` |
 | `search.js` | finds on them a house site, a stream, trees and a hill in a row, each in sight of the one before |
 | `land.js` | what people left there: the house, a footbridge with two planks missing, a rock with coal, the old mine, and a path with lanterns to it |
