@@ -13,7 +13,7 @@
       { "name": "channel, near side", "at": [148, 57] },
       { "name": "red hill, north door", "at": [135, 203], "build": [
         "setblock ~3 ~ ~ hay_block", "setblock ~3 ~1 ~ campfire[signal_fire=true]",
-        "fill 134 84 210 136 87 240 terracotta outline", "fill 134 70 255 136 73 259 terracotta outline",
+        "fill 134 84 210 136 87 240 terracotta outline", "fill 134 70 255 136 73 262 terracotta outline",
         "fill 134 83 241 136 88 241 terracotta", "setblock 135 84 241 sandstone_stairs[facing=north]", "fill 135 85 241 135 87 241 air",
         "fill 134 82 242 136 87 242 terracotta", "setblock 135 83 242 sandstone_stairs[facing=north]", "fill 135 84 242 135 86 242 air",
         "fill 134 81 243 136 86 243 terracotta", "setblock 135 82 243 sandstone_stairs[facing=north]", "fill 135 83 243 135 85 243 air",
@@ -30,9 +30,11 @@
         "fill 134 70 254 136 75 254 terracotta", "setblock 135 71 254 sandstone_stairs[facing=north]", "fill 135 72 254 135 74 254 air",
         "fill 134 84 206 134 86 206 spruce_log", "fill 136 84 206 136 86 206 spruce_log", "fill 134 87 206 136 87 206 spruce_planks", "setblock 135 88 206 lantern",
         "fill 134 70 263 134 72 263 spruce_log", "fill 136 70 263 136 72 263 spruce_log", "fill 134 73 263 136 73 263 spruce_planks", "setblock 135 74 263 lantern",
-        "fill 135 85 205 135 86 241 air", "fill 135 71 254 135 72 264 air", "setblock 135 84 220 sea_lantern", "setblock 135 84 233 sea_lantern", "setblock 135 70 256 sea_lantern"] },
+        "fill 135 85 205 135 86 241 air", "fill 135 71 254 135 72 263 air",
+        "fill 134 69 264 136 69 264 terracotta", "setblock 135 70 264 sandstone_stairs[facing=north]", "setblock 135 69 265 sandstone_stairs[facing=north]", "fill 135 71 264 135 73 264 air", "fill 135 70 265 135 72 265 air",
+        "setblock 135 84 220 glowstone", "setblock 135 84 233 glowstone", "setblock 135 70 256 glowstone"] },
       { "name": "in the tunnel", "at": [135, 230], "y": 85 },
-      { "name": "red hill, south door", "at": [135, 264], "build": [
+      { "name": "red hill, south door", "at": [135, 268], "build": [
         "setblock ~2 ~ ~ hay_block", "setblock ~2 ~1 ~ campfire[signal_fire=true]"] },
       { "name": "green shore", "at": [30, 310], "build": [
         "setblock ~3 ~ ~ hay_block", "setblock ~3 ~1 ~ campfire[signal_fire=true]", "setblock ~-3 ~ ~2 poppy", "setblock ~-4 ~ ~1 cornflower", "setblock ~-2 ~ ~4 dandelion"] },
