@@ -293,6 +293,67 @@ test('one that lies dying is no enemy that comes too near', async () => {
 
 // ---- what the second review found ----
 
+test('it does not run about for long when it cannot get to any of them', async () => {
+    const world = new SimWorld();
+    world.fill(-2, 64, 4, 4, 64, 10, 'oak_fence');
+    const cows = Array.from({ length: 6 }, (_, i) => at('cow', -0.5 + i % 3 * 1.5, 6 + 2 * Math.floor(i / 3)));
+    const { body, log, failed } = await among(cows, attack('cow'), { world, known: true });
+    assert.equal(failed, true, log);
+    assert.match(log, /cannot (get to|hit) the cow/);
+    assert.ok(body.ticks < 20 * 20, `${body.ticks / 20} s`);
+    const far = Math.max(...body.trace.map(({ x, z }) => Math.hypot(x - 1, z - 7)));
+    assert.ok(far < 15, `${far.toFixed(0)} blocks off`);
+});
+
+test('one up on a cliff that it cannot get to does not end the hunt for the others', async () => {
+    const r = (i) => { let seed = 1000 + i * 7919; const next = () => (seed = seed * 16807 % 2147483647) / 2147483647; next(); next(); return next; };
+    // placements in which it was out of view when the bot gave up on it, and the hunt ended with that
+    for (const i of [11, 12]) {
+        const next = r(i);
+        const h = 4 + Math.floor(next() * 2), z = 4 + Math.floor(next() * 3), side = (16 + Math.floor(next() * 4)) * (next() < 0.5 ? 1 : -1);
+        const world = new SimWorld();
+        world.fill(-24, 64, z, 24, 64 + h, z + 14, 'stone');
+        for (let k = 0; k <= h; k++) world.fill(side, 64 + k, z + k, side, 70, z + k, 'air'); // the way up, far to the side
+        const cows = [at('cow', next() * 4 - 1.5, z + 0.6, { y: 65 + h, still: true }), ...[1, 2].map(() => at('cow', next() * 16 - 8, -9 - next() * 6, { still: true }))];
+        const { log } = await among(cows, attack('cow', 2), { world, seed: i + 1 });
+        assert.match(log, /You killed 2 cow/, `placement ${i}`);
+    }
+});
+
+test('after a long chase without a blow it still goes to one near the place where it set out', async () => {
+    const world = new SimWorld();
+    world.fill(-2, 64, 3, 3, 66, 3, 'stone'); // it has to go round this, and so sets out here
+    let chased = false;
+    const { log } = await among([at('cow', 0.5, 6), at('cow', 0.5, 1, { hidden: true })], attack('cow'), {
+        world, on_tick: ({ mobs: [first, second], player: { pos }, memory }) => {
+            if (chased) return;
+            if (pos.z > 4 && first.z < pos.z + 6) first.z = pos.z + 6; // always a little quicker
+            if (pos.z < 40) return;
+            chased = first.hidden = true;
+            second.hidden = false;
+            world.fill(-14, 64, 20, 14, 67, 20, 'stone');
+            memory.place.sections.clear(); // and what lies between is ground it does not know
+            for (const { id } of [...memory.entities]) memory.forgetEntity(id);
+        },
+    });
+    assert.ok(chased);
+    assert.match(log, /You killed 1 cow/);
+});
+
+test('with a bow it does not give up on one on a roof close by', async () => {
+    const skeleton = { target: { entity_type: 'skeleton' }, when_near: 'fight' };
+    const told = [];
+    for (const [h, z, x] of [[4, 4, 0.5], [4, 5, 0.5], [5, 4, 0.5], [5, 5, 0.5], [4, 4, -0.8], [5, 4, 1.8]]) {
+        const world = new SimWorld();
+        world.fill(-3, 64, z, 3, 63 + h, z + 6, 'stone');
+        const { log } = await among([at('skeleton', x, z + 0.5, { y: 64 + h, speed: 0, damage: 1 })], task('shoot', skeleton), { world, items: BOW });
+        told.push(log);
+    }
+    assert.ok(!told.some(log => /no way leads there/.test(log)), told.join('\n')); // it need not get there
+    // now and then it finds no place to shoot from
+    assert.ok(told.filter(log => /You killed 1 skeleton/.test(log)).length >= 4, told.join('\n'));
+});
+
 test('an enemy behind a trunk is not struck off because others come up', async () => {
     const world = new SimWorld();
     world.fill(0, 64, 3, 0, 67, 3, 'oak_log');
